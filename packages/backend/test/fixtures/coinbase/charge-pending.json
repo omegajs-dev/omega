@@ -1,0 +1,34 @@
+{
+  "attempt_number": 1,
+  "id": "_test-delivery-pending",
+  "scheduled_for": "2026-09-01T18:19:56Z",
+  "event": {
+    "api_version": "2018-03-22",
+    "created_at": "2026-09-01T18:19:55Z",
+    "id": "_test-evt-charge-pending",
+    "resource": "event",
+    "type": "charge:pending",
+    "data": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "code": "T3STC0DE",
+      "resource": "charge",
+      "name": "Starter Library",
+      "hosted_url": "https://commerce.coinbase.com/charges/T3STC0DE",
+      "created_at": "2026-09-01T18:12:19Z",
+      "expires_at": "2026-09-01T19:12:19Z",
+      "pricing_type": "fixed_price",
+      "pricing": {
+        "local": { "amount": "49.99", "currency": "USD" }
+      },
+      "metadata": {
+        "uid": "_test-coinbase-buyer",
+        "orderId": "_test-order-coinbase-1",
+        "productId": "launch-kit"
+      },
+      "timeline": [
+        { "status": "NEW", "context": "OTHER", "time": "2026-09-01T18:12:19Z" },
+        { "status": "PENDING", "context": "OTHER", "time": "2026-09-01T18:19:55Z" }
+      ]
+    }
+  }
+}
