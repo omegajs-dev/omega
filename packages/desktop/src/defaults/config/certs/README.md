@@ -1,60 +1,40 @@
-# `config/certs/` — Code-signing certificates and provisioning profiles
+# `config/certs/`: signing material on a RUNNER, and nothing else
 
-**Never commit anything in this directory.** The parent `.gitignore` excludes `*.p12`, `*.cer`, `*.mobileprovision`, `*.p8`, `*.pem` — and the entire `config/certs/` subdirectory is also ignored as a defense-in-depth measure.
+**Never commit anything in this directory.** The target's `.gitignore` ignores everything here except this file, which is tracked so the explanation travels with the repo.
 
-## File inventory
+## Locally: nothing lives here
 
-### macOS (signing + notarization)
+Signing material is READ IN PLACE from the signing tree ([#891](https://github.com/Omega-JS-Stack/omega/issues/891)), never copied into a target:
 
-| File | Source | Used by | Env var pointing at it |
-|---|---|---|---|
-| `developer-id-application.p12` | Apple Developer → Certificates → "Developer ID Application" | electron-builder for code signing | `CSC_LINK` |
-| `developer-id-installer.p12` | Apple Developer → Certificates → "Developer ID Installer" | electron-builder for `.pkg` signing (only if you ship a pkg installer) | `CSC_INSTALLER_LINK` |
-| `AuthKey_XXXXXXXXXX.p8` | App Store Connect → Users and Access → Keys | Notarization via notarytool API | `APPLE_API_KEY` (path), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` |
-| `<app-name>.provisionprofile` | Apple Developer → Profiles → Developer ID Provisioning Profile | Required if your app uses entitlements requiring Apple's review (push notifications, in-app purchase, network extensions, etc.) | electron-builder auto-discovers in `build/` |
+```
+<company root>/company/.omega/certificates/apple/    # first, when the brand names a company
+<brand root>/.omega/certificates/apple/              # second
+```
 
-You also need (in `.env`, not in this directory):
-- `CSC_KEY_PASSWORD` — password for the `.p12` files
-- `APPLE_API_KEY_ID` — 10-char Key ID (matches the `XXXXXXXXXX` in the `.p8` filename)
-- `APPLE_API_ISSUER` — issuer UUID from App Store Connect
-- `APPLE_TEAM_ID` — 10-char team ID from developer.apple.com
+The `omega manage --service certificates` walk produces that tree, and every desktop boot (the CLI and gulp alike) derives the paths into it once, through `@omega.js/devkit/signing-env`:
 
-### Windows (signing)
+| Env var | Derived from |
+|---|---|
+| `CSC_LINK` | `certificates/DEVELOPER_ID_APPLICATION_G2.p12` in the tree, when `CSC_KEY_PASSWORD` opens it |
+| `APPLE_API_KEY` | `AuthKey_<APPLE_API_KEY_ID>.p8` in the tree |
 
-For self-hosted EV USB token:
-| File / value | Source | Env var |
-|---|---|---|
-| (USB token plugged into self-hosted runner) | Sectigo / DigiCert / etc. EV cert physical token | `WIN_EV_TOKEN_PATH`, `WIN_CSC_KEY_PASSWORD` |
+So the build, `omega validate-certs` and the deploy precheck's secret publish all read one answer. An EXPLICIT `CSC_LINK` or `APPLE_API_KEY` in the env always wins, and with neither set nor derivable, electron-builder falls back to macOS Keychain identity discovery.
 
-For cloud signing (future):
-- Azure Trusted Signing — service principal creds in `.env`
-- SSL.com eSigner — username + password + credential ID in `.env`
-- DigiCert KeyLocker — API token + endpoint in `.env`
+There is no provisioning profile: Developer ID is DIRECT distribution, signed and notarized, and needs none.
 
-No file lives in `config/certs/` for Windows — credentials are env-vars-only.
+## On the runner: this directory is the decode target
 
-## Are these per-brand or universal?
+The generated `.github/workflows/build.yml` decodes the pushed base64 secrets back to disk here (`config/certs/dev-id.p12`, `config/certs/AuthKey.p8`) and points `CSC_LINK` / `APPLE_API_KEY` at the decoded files. `omega deploy`'s precheck is what pushes those secrets; a mac leg with either secret missing exits 1 rather than shipping an unsigned app.
 
-**Universal across brands you ship as the same Apple Developer team:**
-- `developer-id-application.p12` — one per team, valid for all your apps
-- `developer-id-installer.p12` — same
-- `AuthKey_*.p8` — one per team, used for notarization across all apps
-- Apple Team ID, Apple ID, app-specific password
-- Windows EV token (one per team)
+## The rest of the signing set
 
-**Per-brand / per-app:**
-- Provisioning profile (`*.provisionprofile`) — only required if entitlements demand it; tied to a specific bundle ID (`com.itwcw.<app>`)
-- Icons (separate concern, live in `build/`, not `config/certs/`)
+These are values, not files, and live in the brand `.env` (never here):
 
-## Setup walkthrough
+- `CSC_KEY_PASSWORD`: the password for the `.p12`
+- `APPLE_API_KEY_ID`: 10-char Key ID (it also names the `.p8` file in the tree)
+- `APPLE_API_ISSUER`: issuer UUID from App Store Connect
+- `APPLE_TEAM_ID`: 10-char team ID from developer.apple.com
 
-1. Drop the relevant cert files into this directory.
-2. Edit `.env` at the repo root and point env vars at them (typically just `CSC_LINK=config/certs/developer-id-application.p12`).
-3. Run `npx omega validate-certs` to check the OS sees them and notarization creds are wired.
-4. `npm run release` to do a signed + notarized build.
+Windows keeps no file here at all: the self-hosted EV USB token is addressed by `WIN_EV_TOKEN_PATH` / `WIN_CSC_KEY_PASSWORD`, and each cloud provider by its own env set.
 
-For full details see [`docs/signing.md`](../../docs/signing.md) at the @omega.js/desktop repo root.
-
-## CI
-
-In CI (GitHub Actions), certs are passed via secrets, not files. The workflow base64-decodes secret values into temp files at runtime, points env vars at them, then nukes the files after the build. See `src/defaults/.github/workflows/build.yml` (when added in Pass 3).
+For the whole picture see [`docs/signing.md`](../../docs/signing.md).
