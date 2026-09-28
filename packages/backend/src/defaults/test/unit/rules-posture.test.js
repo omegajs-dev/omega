@@ -1,30 +1,13 @@
 /**
  * Rules-posture guard: every rule this brand opens is a rule someone reviewed.
- *
- * `firestore.rules` is YOUR half of the compiled model: `omega build` splices it
- * together with the framework half into `dist/firestore.rules`, and that is what
- * the emulator and `firebase deploy` read. A match block you add here widens (or
- * tightens) real access to real user data, so this suite makes adding one a
- * DELIBERATE act: list the path in `AUTHORED_FIRESTORE_PATHS` below, with a
- * comment saying why it is open, or the suite goes red.
- *
- * Same deal for Storage: the scaffold denies every path, and each one you expose
- * goes in `EXPOSED_STORAGE_PATHS`.
- *
- * Static + emulator-free: reads the rules FILES, compares text. Behavioral rules
- * coverage (allow/deny against a real Firestore) lives in the emulator suite
- * (`npx omega test`), which boots the database it asserts against.
- *
- * Lives under `_unit/` on purpose: the framework's test discovery skips
- * `_`-prefixed paths, so this file runs in the static lane and never inside the
- * emulator lane.
- *
- *   node --require ./test/_helpers/connect-trap.js --test test/_unit/rules-posture.test.js
+ * `firestore.rules` is YOUR half of the compiled model, so adding a match block
+ * is a DELIBERATE act: list the path below with why it is open, or the suite goes
+ * red. Reads the rules FILES; a file this target does not carry skips its case.
  */
 const assert = require('node:assert/strict');
-const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
+const defineCases = require('@omega.js/backend/dist/vendor/devkit/test/define-cases.js');
 
 const APP_DIR = path.join(__dirname, '..', '..');
 
@@ -40,8 +23,11 @@ const AUTHORED_FIRESTORE_PATHS = [];
 const EXPOSED_STORAGE_PATHS = [];
 // ────────────────────────────────────────────────────────────────────────────
 
-function read(file) {
-  return fs.readFileSync(path.join(APP_DIR, file), 'utf8');
+// A custom-server backend carries no Firebase rules files, so a case whose file is absent skips
+function read(file, skip) {
+  const full = path.join(APP_DIR, file);
+  if (!fs.existsSync(full)) skip(`no ${file} in this target`);
+  return fs.readFileSync(full, 'utf8');
 }
 
 // Comments carry no posture: strip them before any rule text is read, so a
@@ -55,47 +41,66 @@ function rulePaths(contents) {
   return [...live.matchAll(/match\s+(\/\S+)/g)].map((match) => match[1]);
 }
 
-test('firestore.rules opens exactly the paths this brand declared', () => {
-  const authored = rulePaths(read('firestore.rules'))
-    // The scope opener every rules file carries, not a rule.
-    .filter((rulePath) => !rulePath.startsWith('/databases/'));
+module.exports = defineCases({
+  description: 'Rules posture: every open path is a declared one',
+  type: 'group',
 
-  assert.deepEqual(
-    authored,
-    AUTHORED_FIRESTORE_PATHS,
-    'firestore.rules opens a path this suite does not declare: add it to AUTHORED_FIRESTORE_PATHS with the reason, or take the rule out',
-  );
-});
+  tests: [
+    {
+      name: 'firestore-rules-open-exactly-the-declared-paths',
 
-test('storage.rules denies every path this brand has not exposed', () => {
-  const storage = read('storage.rules');
+      run({ skip }) {
+        const authored = rulePaths(read('firestore.rules', skip))
+          // The scope opener every rules file carries, not a rule.
+          .filter((rulePath) => !rulePath.startsWith('/databases/'));
 
-  assert.ok(
-    /match \/\{allPaths=\*\*\} \{\s*\n\s*allow read, write: if false;/.test(storage),
-    'the storage deny-all default is gone: every path without its own rule is now open',
-  );
+        assert.deepEqual(
+          authored,
+          AUTHORED_FIRESTORE_PATHS,
+          'firestore.rules opens a path this suite does not declare: add it to AUTHORED_FIRESTORE_PATHS with the reason, or take the rule out',
+        );
+      },
+    },
 
-  const exposed = rulePaths(storage)
-    .filter((rulePath) => !rulePath.startsWith('/b/') && rulePath !== '/{allPaths=**}');
+    {
+      name: 'storage-rules-deny-every-path-not-exposed',
 
-  assert.deepEqual(
-    exposed,
-    EXPOSED_STORAGE_PATHS,
-    'storage.rules exposes a path this suite does not declare: add it to EXPOSED_STORAGE_PATHS with the reason, or take the rule out',
-  );
-});
+      run({ skip }) {
+        const storage = read('storage.rules', skip);
 
-test('firebase.json reads the COMPILED firestore rules, not the source half', () => {
-  const firebase = JSON.parse(read('firebase.json'));
+        assert.ok(
+          /match \/\{allPaths=\*\*\} \{\s*\n\s*allow read, write: if false;/.test(storage),
+          'the storage deny-all default is gone: every path without its own rule is now open',
+        );
 
-  // `firestore.rules` here is source: on its own it carries none of the
-  // framework's gating. Pointed at directly, a deploy would ship whatever this
-  // file alone says, which for a fresh brand is nothing at all.
-  assert.equal(
-    firebase.firestore.rules,
-    'dist/firestore.rules',
-    'firestore rules no longer read the compiled artifact: the framework half is not being deployed',
-  );
-  assert.equal(firebase.database.rules, 'database.rules.json', 'the Realtime Database rules file moved');
-  assert.equal(firebase.storage.rules, 'storage.rules', 'the Storage rules file moved');
+        const exposed = rulePaths(storage)
+          .filter((rulePath) => !rulePath.startsWith('/b/') && rulePath !== '/{allPaths=**}');
+
+        assert.deepEqual(
+          exposed,
+          EXPOSED_STORAGE_PATHS,
+          'storage.rules exposes a path this suite does not declare: add it to EXPOSED_STORAGE_PATHS with the reason, or take the rule out',
+        );
+      },
+    },
+
+    {
+      name: 'firebase-json-reads-the-compiled-firestore-rules',
+
+      run({ skip }) {
+        const firebase = JSON.parse(read('firebase.json', skip));
+
+        // `firestore.rules` here is source: on its own it carries none of the
+        // framework's gating. Pointed at directly, a deploy would ship whatever this
+        // file alone says, which for a fresh brand is nothing at all.
+        assert.equal(
+          firebase.firestore.rules,
+          'dist/firestore.rules',
+          'firestore rules no longer read the compiled artifact: the framework half is not being deployed',
+        );
+        assert.equal(firebase.database.rules, 'database.rules.json', 'the Realtime Database rules file moved');
+        assert.equal(firebase.storage.rules, 'storage.rules', 'the Storage rules file moved');
+      },
+    },
+  ],
 });

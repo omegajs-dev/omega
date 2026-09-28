@@ -1,43 +1,60 @@
 /**
- * The static lane's socket-free contract, asserted rather than assumed.
- *
- * `test/_helpers/connect-trap.js` is preloaded into every test process by the
- * `test` script. If that flag is ever dropped from package.json, or node stops
- * forwarding execArgv to test children, the rest of this lane would still pass,
- * quietly able to reach the REAL Firebase project through the framework tree
- * registration.test.js loads, with whatever credentials the environment happens
- * to carry. This file is what turns that silent regression into a red test.
- *
+ * The socket-free contract, asserted rather than assumed: a plain `omega test`
+ * arms the runner's connect trap before any suite runs, so nothing here can reach
+ * the REAL Firebase project with whatever credentials the environment carries.
  * Nothing here is yours to fill in: leave it as shipped.
- *
- *   node --require ./test/_helpers/connect-trap.js --test test/_unit/socket-free.test.js
  */
 const assert = require('node:assert/strict');
-const test = require('node:test');
 const net = require('node:net');
 const dns = require('node:dns');
+const defineCases = require('@omega.js/backend/dist/vendor/devkit/test/define-cases.js');
 
-test('the connect trap is loaded in this test process', () => {
-  assert.ok(
-    globalThis.__omegaConnectTrap?.installed,
-    'the connect-trap preload is missing: the static lane can reach the network',
-  );
-});
+// `--extended` and `--lane=` runs exist to reach real services, so the runner arms no trap there
+const STANDS_DOWN = process.env.TEST_EXTENDED_MODE || process.env.OMEGA_TEST_LANE
+  ? 'the connect trap stands down under --extended and --lane='
+  : false;
 
-test('opening a TCP socket is refused', () => {
-  const socket = new net.Socket();
+module.exports = defineCases({
+  description: 'Socket-free: the connect trap is armed and refuses',
+  type: 'group',
 
-  assert.throws(
-    () => socket.connect(443, 'firestore.googleapis.com'),
-    (e) => e.code === 'CONNECT_TRAP',
-    'a TCP connect went through: the live Firestore is one call away',
-  );
-});
+  tests: [
+    {
+      name: 'the-connect-trap-is-armed',
+      skip: STANDS_DOWN,
 
-test('resolving a hostname is refused', () => {
-  assert.throws(
-    () => dns.lookup('firestore.googleapis.com', () => {}),
-    (e) => e.code === 'CONNECT_TRAP',
-    'a DNS lookup went through',
-  );
+      run() {
+        assert.ok(
+          globalThis.__omegaConnectTrap?.installed,
+          'the connect trap is not armed: a plain run can reach the network',
+        );
+      },
+    },
+
+    {
+      name: 'a-tcp-connect-past-loopback-is-refused',
+      skip: STANDS_DOWN,
+
+      run() {
+        assert.throws(
+          () => new net.Socket().connect(443, 'firestore.googleapis.com'),
+          (e) => e.code === 'CONNECT_TRAP',
+          'a TCP connect went through: the live Firestore is one call away',
+        );
+      },
+    },
+
+    {
+      name: 'resolving-a-hostname-past-loopback-is-refused',
+      skip: STANDS_DOWN,
+
+      run() {
+        assert.throws(
+          () => dns.lookup('firestore.googleapis.com', () => {}),
+          (e) => e.code === 'CONNECT_TRAP',
+          'a DNS lookup went through',
+        );
+      },
+    },
+  ],
 });
