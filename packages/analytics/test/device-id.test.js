@@ -3,7 +3,7 @@
  * ([#396](https://github.com/Omega-JS-Stack/omega/issues/396)): the stored value
  * wins, the host's seed strategy is next, and a UUID is the floor.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 
 const core = require('../src/core.js');
 
@@ -27,85 +27,66 @@ function memoryStore(initial = null) {
   };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'device-id',
-  tests: [
-    {
-      name: 'persistence is REQUIRED — a host without one is a programmer error',
-      run: (ctx) => {
-        ctx.expect(() => core.deriveDeviceId()).toThrow(/requires get and set/);
-        ctx.expect(() => core.deriveDeviceId({ get: () => null })).toThrow(/requires get and set/);
-        ctx.expect(() => core.deriveDeviceId({ set: () => {} })).toThrow(/requires get and set/);
-      },
-    },
+describe('device-id', () => {
+  test('persistence is REQUIRED — a host without one is a programmer error', () => {
+    expect(() => core.deriveDeviceId()).toThrow(/requires get and set/);
+    expect(() => core.deriveDeviceId({ get: () => null })).toThrow(/requires get and set/);
+    expect(() => core.deriveDeviceId({ set: () => {} })).toThrow(/requires get and set/);
+  });
 
-    {
-      name: 'the stored id wins — a second call re-reads it and never re-derives',
-      run: (ctx) => {
-        const { store, get, set } = memoryStore('11111111-2222-4333-8444-555555555555');
-        let seeds = 0;
-        const seed = () => {
-          seeds++;
-          return 'aa:bb:cc:dd:ee:ff';
-        };
+  test('the stored id wins — a second call re-reads it and never re-derives', () => {
+    const { store, get, set } = memoryStore('11111111-2222-4333-8444-555555555555');
+    let seeds = 0;
+    const seed = () => {
+      seeds++;
+      return 'aa:bb:cc:dd:ee:ff';
+    };
 
-        ctx.expect(core.deriveDeviceId({ get, set, seed })).toBe('11111111-2222-4333-8444-555555555555');
-        ctx.expect(core.deriveDeviceId({ get, set, seed })).toBe('11111111-2222-4333-8444-555555555555');
-        ctx.expect(seeds, 'a stored id never asks the seed strategy').toBe(0);
-        ctx.expect(store.writes, 'a stored id is never rewritten').toBe(0);
-      },
-    },
+    expect(core.deriveDeviceId({ get, set, seed })).toBe('11111111-2222-4333-8444-555555555555');
+    expect(core.deriveDeviceId({ get, set, seed })).toBe('11111111-2222-4333-8444-555555555555');
+    expect(seeds, 'a stored id never asks the seed strategy').toBe(0);
+    expect(store.writes, 'a stored id is never rewritten').toBe(0);
+  });
 
-    {
-      name: 'the seed strategy is next — its value is what persists (desktop MAC)',
-      run: (ctx) => {
-        const { store, get, set } = memoryStore();
+  test('the seed strategy is next — its value is what persists (desktop MAC)', () => {
+    const { store, get, set } = memoryStore();
 
-        const first = core.deriveDeviceId({ get, set, seed: () => 'aa:bb:cc:dd:ee:ff' });
+    const first = core.deriveDeviceId({ get, set, seed: () => 'aa:bb:cc:dd:ee:ff' });
 
-        ctx.expect(first, 'the seed strategy owns the first derivation').toBe('aa:bb:cc:dd:ee:ff');
-        ctx.expect(store.value, 'and it is persisted for the next boot').toBe('aa:bb:cc:dd:ee:ff');
-        ctx.expect(store.writes).toBe(1);
+    expect(first, 'the seed strategy owns the first derivation').toBe('aa:bb:cc:dd:ee:ff');
+    expect(store.value, 'and it is persisted for the next boot').toBe('aa:bb:cc:dd:ee:ff');
+    expect(store.writes).toBe(1);
 
-        // Round-trip: the same store, a seed that would answer differently now
-        const second = core.deriveDeviceId({ get, set, seed: () => '00:11:22:33:44:55' });
+    // Round-trip: the same store, a seed that would answer differently now
+    const second = core.deriveDeviceId({ get, set, seed: () => '00:11:22:33:44:55' });
 
-        ctx.expect(second, 'the persisted id outlives a changed seed').toBe('aa:bb:cc:dd:ee:ff');
-      },
-    },
+    expect(second, 'the persisted id outlives a changed seed').toBe('aa:bb:cc:dd:ee:ff');
+  });
 
-    {
-      name: 'no seed and an empty seed both fall to a generated UUID (web/client)',
-      run: (ctx) => {
-        const withoutSeed = memoryStore();
-        const generated = core.deriveDeviceId({ get: withoutSeed.get, set: withoutSeed.set });
+  test('no seed and an empty seed both fall to a generated UUID (web/client)', () => {
+    const withoutSeed = memoryStore();
+    const generated = core.deriveDeviceId({ get: withoutSeed.get, set: withoutSeed.set });
 
-        ctx.expect(generated, 'the generated path is a real UUID, never a random string').toMatch(UUID_V4);
-        ctx.expect(withoutSeed.store.value, 'persisted, so the second call returns it').toBe(generated);
-        ctx.expect(core.deriveDeviceId({ get: withoutSeed.get, set: withoutSeed.set })).toBe(generated);
+    expect(generated, 'the generated path is a real UUID, never a random string').toMatch(UUID_V4);
+    expect(withoutSeed.store.value, 'persisted, so the second call returns it').toBe(generated);
+    expect(core.deriveDeviceId({ get: withoutSeed.get, set: withoutSeed.set })).toBe(generated);
 
-        // A seed that finds nothing (no non-internal MAC) is the same as no seed
-        const emptySeed = memoryStore();
-        const fallback = core.deriveDeviceId({ get: emptySeed.get, set: emptySeed.set, seed: () => null });
+    // A seed that finds nothing (no non-internal MAC) is the same as no seed
+    const emptySeed = memoryStore();
+    const fallback = core.deriveDeviceId({ get: emptySeed.get, set: emptySeed.set, seed: () => null });
 
-        ctx.expect(fallback).toMatch(UUID_V4);
-        ctx.expect(fallback, 'each install generates its own').not.toBe(generated);
-      },
-    },
+    expect(fallback).toMatch(UUID_V4);
+    expect(fallback, 'each install generates its own').not.toBe(generated);
+  });
 
-    {
-      name: 'the derived id is what client_id is hashed from',
-      run: (ctx) => {
-        const { get, set } = memoryStore();
+  test('the derived id is what client_id is hashed from', () => {
+    const { get, set } = memoryStore();
 
-        const deviceId = core.deriveDeviceId({ get, set, seed: () => 'aa:bb:cc:dd:ee:ff' });
-        const namespace = core.deriveNamespace('proj-x');
+    const deviceId = core.deriveDeviceId({ get, set, seed: () => 'aa:bb:cc:dd:ee:ff' });
+    const namespace = core.deriveNamespace('proj-x');
 
-        // uuidv5('aa:bb:cc:dd:ee:ff', uuidv5('proj-x', uuidv5.URL)) — hard-coded so a
-        // change in either derivation is caught here rather than agreeing with itself.
-        ctx.expect(core.deriveClientId(deviceId, namespace)).toBe('82818a95-efc5-581c-8e9f-a137330db9e0');
-      },
-    },
-  ],
+    // uuidv5('aa:bb:cc:dd:ee:ff', uuidv5('proj-x', uuidv5.URL)) — hard-coded so a
+    // change in either derivation is caught here rather than agreeing with itself.
+    expect(core.deriveClientId(deviceId, namespace)).toBe('82818a95-efc5-581c-8e9f-a137330db9e0');
+  });
 });

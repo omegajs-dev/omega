@@ -6,7 +6,7 @@
  * single-target command (`fanout: 'none'`) passes through to the framework's
  * own CLI with the exact argv. Real brand monorepos on disk; nothing is spawned.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -43,167 +43,130 @@ function withTargets(options, fn) {
   }
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'framework-bin',
-  tests: [
-    {
-      name: 'a framework target runs its own `npm run <verb>`, the brand flags after --',
-      run: (ctx) => {
-        withTargets({ web: { build: 'omega build' } }, (targets) => {
-          const run = resolveTargetRun(targets.web, 'build', ['--quick']);
-          ctx.expect(run.kind).toBe('framework');
-          ctx.expect(run.framework).toBe('@omega.js/web');
-          ctx.expect(run.command).toBe('npm');
-          ctx.expect(run.args).toEqual(['run', 'build', '--', '--quick']);
-          ctx.expect(run.label).toBe('npm run build -- --quick');
+describe('framework-bin', () => {
+  test('a framework target runs its own `npm run <verb>`, the brand flags after --', () => {
+    withTargets({ web: { build: 'omega build' } }, (targets) => {
+      const run = resolveTargetRun(targets.web, 'build', ['--quick']);
+      expect(run.kind).toBe('framework');
+      expect(run.framework).toBe('@omega.js/web');
+      expect(run.command).toBe('npm');
+      expect(run.args).toStrictEqual(['run', 'build', '--', '--quick']);
+      expect(run.label).toBe('npm run build -- --quick');
 
-          const bare = resolveTargetRun(targets.web, 'build', []);
-          ctx.expect(bare.args, 'no flags, no separator').toEqual(['run', 'build']);
-          ctx.expect(bare.label).toBe('npm run build');
-        });
-      },
-    },
+      const bare = resolveTargetRun(targets.web, 'build', []);
+      expect(bare.args, 'no flags, no separator').toStrictEqual(['run', 'build']);
+      expect(bare.label).toBe('npm run build');
+    });
+  });
 
-    {
-      name: 'a custom target takes the SAME lane, and its own script runs bare',
-      run: (ctx) => {
-        withTargets({ api: { deploy: 'render deploy' } }, (targets) => {
-          const run = resolveTargetRun(targets.api, 'deploy', ['--snapshot=abc']);
-          ctx.expect(run.kind).toBe('custom');
-          ctx.expect(run.framework).toBe(undefined);
-          ctx.expect(run.frameworkScript).toBe(false);
-          ctx.expect(run.args, 'a brand-owned script has no contract for the brand flags').toEqual(['run', 'deploy']);
-          ctx.expect(run.label).toBe('npm run deploy');
-        });
-      },
-    },
+  test('a custom target takes the SAME lane, and its own script runs bare', () => {
+    withTargets({ api: { deploy: 'render deploy' } }, (targets) => {
+      const run = resolveTargetRun(targets.api, 'deploy', ['--snapshot=abc']);
+      expect(run.kind).toBe('custom');
+      expect(run.framework).toBe(undefined);
+      expect(run.frameworkScript).toBe(false);
+      expect(run.args, 'a brand-owned script has no contract for the brand flags').toStrictEqual(['run', 'deploy']);
+      expect(run.label).toBe('npm run deploy');
+    });
+  });
 
-    {
-      name: 'the one predicate: only a script that is exactly `omega <verb>` is the framework\'s own and hears the flags',
-      run: (ctx) => {
-        ctx.expect(isFrameworkScript('omega deploy', 'deploy')).toBe(true);
-        for (const command of ['render deploy', 'omega deploy --direct', 'npx omega deploy', 'gulp build']) {
-          ctx.expect(isFrameworkScript(command, 'deploy'), command).toBe(false);
-        }
+  test('the one predicate: only a script that is exactly `omega <verb>` is the framework\'s own and hears the flags', () => {
+    expect(isFrameworkScript('omega deploy', 'deploy')).toBe(true);
+    for (const command of ['render deploy', 'omega deploy --direct', 'npx omega deploy', 'gulp build']) {
+      expect(isFrameworkScript(command, 'deploy'), command).toBe(false);
+    }
 
-        withTargets({ web: { build: 'gulp build', deploy: 'omega deploy' }, backend: { test: 'node --test' }, projectType: 'custom' }, (targets) => {
-          ctx.expect(resolveTargetRun(targets.web, 'deploy', ['--direct']).args).toEqual(['run', 'deploy', '--', '--direct']);
-          ctx.expect(resolveTargetRun(targets.web, 'deploy', ['--direct']).frameworkScript).toBe(true);
-          ctx.expect(resolveTargetRun(targets.web, 'build', ['--quick']).args, 'a framework target\'s own edit of a script runs bare too').toEqual(['run', 'build']);
-          ctx.expect(resolveTargetRun(targets.backend, 'test', ['--extended', 'framework:']).args, 'a custom-mode backend\'s test is the brand\'s').toEqual(['run', 'test']);
-        });
-      },
-    },
+    withTargets({ web: { build: 'gulp build', deploy: 'omega deploy' }, backend: { test: 'node --test' }, projectType: 'custom' }, (targets) => {
+      expect(resolveTargetRun(targets.web, 'deploy', ['--direct']).args).toStrictEqual(['run', 'deploy', '--', '--direct']);
+      expect(resolveTargetRun(targets.web, 'deploy', ['--direct']).frameworkScript).toBe(true);
+      expect(resolveTargetRun(targets.web, 'build', ['--quick']).args, 'a framework target\'s own edit of a script runs bare too').toStrictEqual(['run', 'build']);
+      expect(resolveTargetRun(targets.backend, 'test', ['--extended', 'framework:']).args, 'a custom-mode backend\'s test is the brand\'s').toStrictEqual(['run', 'test']);
+    });
+  });
 
-    {
-      name: 'a target with no such script steps aside loudly, framework or custom',
-      run: (ctx) => {
-        withTargets({}, (targets) => {
-          for (const name of ['web', 'api']) {
-            const run = resolveTargetRun(targets[name], 'clean', []);
-            ctx.expect(run.kind).toBe('skip');
-            ctx.expect(run.detail).toMatch(new RegExp(`no "clean" script in targets/${name}/package.json`));
-          }
-        });
-      },
-    },
+  test('a target with no such script steps aside loudly, framework or custom', () => {
+    withTargets({}, (targets) => {
+      for (const name of ['web', 'api']) {
+        const run = resolveTargetRun(targets[name], 'clean', []);
+        expect(run.kind).toBe('skip');
+        expect(run.detail).toMatch(new RegExp(`no "clean" script in targets/${name}/package.json`));
+      }
+    });
+  });
 
-    {
-      name: 'every spelling of a fan-out verb runs the script its row names',
-      run: (ctx) => {
-        withTargets({ web: { build: 'omega build' }, backend: { clean: 'omega clean' } }, (targets) => {
-          ctx.expect(resolveTargetRun(targets.web, '--build', []).args).toEqual(['run', 'build']);
-          ctx.expect(resolveTargetRun(targets.backend, 'clean:npm', []).args).toEqual(['run', 'clean']);
-        });
-      },
-    },
+  test('every spelling of a fan-out verb runs the script its row names', () => {
+    withTargets({ web: { build: 'omega build' }, backend: { clean: 'omega clean' } }, (targets) => {
+      expect(resolveTargetRun(targets.web, '--build', []).args).toStrictEqual(['run', 'build']);
+      expect(resolveTargetRun(targets.backend, 'clean:npm', []).args).toStrictEqual(['run', 'clean']);
+    });
+  });
 
-    {
-      name: 'a single-target command is never a fan-out lane: resolveTargetRun refuses it as a caller\'s bug',
-      run: (ctx) => {
-        withTargets({ backend: { emulator: 'omega emulator' } }, (targets) => {
-          ctx.expect(() => resolveTargetRun(targets.backend, 'emulator', [])).toThrow(/"emulator" is a single-target command/);
-        });
-      },
-    },
+  test('a single-target command is never a fan-out lane: resolveTargetRun refuses it as a caller\'s bug', () => {
+    withTargets({ backend: { emulator: 'omega emulator' } }, (targets) => {
+      expect(() => resolveTargetRun(targets.backend, 'emulator', [])).toThrow(/"emulator" is a single-target command/);
+    });
+  });
 
-    {
-      name: 'a single-target command passes through to the framework\'s own CLI, the argv exactly as typed',
-      run: (ctx) => {
-        withTargets({}, (targets) => {
-          const root = join(targets.web.path, '..', '..');
-          jetpack.write(join(root, 'node_modules', '@omega.js', 'backend', 'package.json'), { name: '@omega.js/backend', bin: { omega: 'bin/omega' } });
-          const bin = join(root, 'node_modules', '@omega.js', 'backend', 'bin', 'omega');
+  test('a single-target command passes through to the framework\'s own CLI, the argv exactly as typed', () => {
+    withTargets({}, (targets) => {
+      const root = join(targets.web.path, '..', '..');
+      jetpack.write(join(root, 'node_modules', '@omega.js', 'backend', 'package.json'), { name: '@omega.js/backend', bin: { omega: 'bin/omega' } });
+      const bin = join(root, 'node_modules', '@omega.js', 'backend', 'bin', 'omega');
 
-          const run = resolveTargetCommand(targets.backend, 'firestore:set', ['firestore:set', 'users/abc', '{"a":1}']);
-          ctx.expect(run.kind).toBe('framework');
-          ctx.expect(run.framework).toBe('@omega.js/backend');
-          ctx.expect(run.command).toBe(process.execPath);
-          ctx.expect(run.args, 'the alias reaches the CLI as typed').toEqual([bin, 'firestore:set', 'users/abc', '{"a":1}']);
-          ctx.expect(run.label).toBe('omega firestore:set users/abc {"a":1}');
-        });
-      },
-    },
+      const run = resolveTargetCommand(targets.backend, 'firestore:set', ['firestore:set', 'users/abc', '{"a":1}']);
+      expect(run.kind).toBe('framework');
+      expect(run.framework).toBe('@omega.js/backend');
+      expect(run.command).toBe(process.execPath);
+      expect(run.args, 'the alias reaches the CLI as typed').toStrictEqual([bin, 'firestore:set', 'users/abc', '{"a":1}']);
+      expect(run.label).toBe('omega firestore:set users/abc {"a":1}');
+    });
+  });
 
-    {
-      name: 'a single-target command on a custom target steps aside, naming the framework and the target',
-      run: (ctx) => {
-        withTargets({}, (targets) => {
-          const run = resolveTargetCommand(targets.api, 'emulators', ['emulators']);
-          ctx.expect(run.kind).toBe('skip');
-          ctx.expect(run.detail).toBe('emulators is a @omega.js/backend command; api is custom');
-        });
-      },
-    },
+  test('a single-target command on a custom target steps aside, naming the framework and the target', () => {
+    withTargets({}, (targets) => {
+      const run = resolveTargetCommand(targets.api, 'emulators', ['emulators']);
+      expect(run.kind).toBe('skip');
+      expect(run.detail).toBe('emulators is a @omega.js/backend command; api is custom');
+    });
+  });
 
-    {
-      name: 'a single-target command whose framework is not installed is an error, never a silent pass',
-      run: (ctx) => {
-        withTargets({}, (targets) => {
-          const run = resolveTargetCommand(targets.backend, 'emulator', ['emulator']);
-          ctx.expect(run.kind).toBe('error');
-          ctx.expect(run.detail).toMatch(/@omega\.js\/backend is not installed/);
-        });
-      },
-    },
+  test('a single-target command whose framework is not installed is an error, never a silent pass', () => {
+    withTargets({}, (targets) => {
+      const run = resolveTargetCommand(targets.backend, 'emulator', ['emulator']);
+      expect(run.kind).toBe('error');
+      expect(run.detail).toMatch(/@omega\.js\/backend is not installed/);
+    });
+  });
 
-    {
-      name: 'a dry run stops at the plan unless the script is the framework\'s own verb, which honors the flag',
-      run: (ctx) => {
-        withTargets({
-          web: { build: 'omega build', deploy: 'omega deploy' },
-          backend: { deploy: 'render deploys create' },
-          api: { deploy: 'render deploy' },
-          projectType: 'custom',
-        }, (targets) => {
-          // A verb whose row says the root answers --dry-run itself plans on every target
-          const build = resolveTargetRun(targets.web, 'build', [], { dryRun: true });
-          ctx.expect(build.kind).toBe('plan');
-          ctx.expect(build.detail).toBe('would run npm run build in targets/web');
+  test('a dry run stops at the plan unless the script is the framework\'s own verb, which honors the flag', () => {
+    withTargets({
+      web: { build: 'omega build', deploy: 'omega deploy' },
+      backend: { deploy: 'render deploys create' },
+      api: { deploy: 'render deploy' },
+      projectType: 'custom',
+    }, (targets) => {
+      // A verb whose row says the root answers --dry-run itself plans on every target
+      const build = resolveTargetRun(targets.web, 'build', [], { dryRun: true });
+      expect(build.kind).toBe('plan');
+      expect(build.detail).toBe('would run npm run build in targets/web');
 
-          // The framework's own `omega deploy` takes the flag and plans itself
-          const deploy = resolveTargetRun(targets.web, 'deploy', ['--dry-run'], { dryRun: true });
-          ctx.expect(deploy.kind).toBe('framework');
-          ctx.expect(deploy.args).toEqual(['run', 'deploy', '--', '--dry-run']);
+      // The framework's own `omega deploy` takes the flag and plans itself
+      const deploy = resolveTargetRun(targets.web, 'deploy', ['--dry-run'], { dryRun: true });
+      expect(deploy.kind).toBe('framework');
+      expect(deploy.args).toStrictEqual(['run', 'deploy', '--', '--dry-run']);
 
-          // A brand's own script has no such contract: a custom-mode backend and a custom target plan
-          for (const name of ['backend', 'api']) {
-            const run = resolveTargetRun(targets[name], 'deploy', ['--dry-run'], { dryRun: true });
-            ctx.expect(run.kind, name).toBe('plan');
-            ctx.expect(run.detail).toBe(`would run npm run deploy in targets/${name}`);
-          }
-        });
-      },
-    },
+      // A brand's own script has no such contract: a custom-mode backend and a custom target plan
+      for (const name of ['backend', 'api']) {
+        const run = resolveTargetRun(targets[name], 'deploy', ['--dry-run'], { dryRun: true });
+        expect(run.kind, name).toBe('plan');
+        expect(run.detail).toBe(`would run npm run deploy in targets/${name}`);
+      }
+    });
+  });
 
-    {
-      name: 'a verb the table does not know is a caller\'s bug',
-      run: (ctx) => {
-        withTargets({}, (targets) => {
-          ctx.expect(() => resolveTargetRun(targets.web, 'notaverb', [])).toThrow(/"notaverb" has no row/);
-        });
-      },
-    },
-  ],
+  test('a verb the table does not know is a caller\'s bug', () => {
+    withTargets({}, (targets) => {
+      expect(() => resolveTargetRun(targets.web, 'notaverb', [])).toThrow(/"notaverb" has no row/);
+    });
+  });
 });

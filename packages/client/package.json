@@ -17,7 +17,7 @@
   },
   "scripts": {
     "start": "npm run prepare:watch",
-    "test": "npm run prepare && node --require ./test/setup.js ../devkit/src/test/cli.js --isolation=process",
+    "test": "npm run prepare && workkit test",
     "prepare_": "node -e 'require(`prepare-package`)()'",
     "prepare": "node -e \"require('../devkit/tools/prepare-guard').run()\"",
     "prepare:watch": "node -e \"require('prepare-package/watch')()\""
@@ -59,6 +59,7 @@
     "@omega.js/analytics": "*",
     "@omega.js/devkit": "*",
     "@omega.js/monitoring": "*",
-    "prepare-package": "^2.2.0"
+    "prepare-package": "^2.2.0",
+    "workkit-core": "^0.111.4"
   }
 }

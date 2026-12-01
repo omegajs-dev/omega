@@ -18,7 +18,7 @@
  *
  * Run: node --test scripts/log-tags.test.js
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -121,129 +121,104 @@ function sourceFiles() {
   return files;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'log-tags',
-  tests: [
-    {
-      name: 'fixture: hand-written tags are caught',
-      run: (ctx) => {
-        const source = [
-          "console.warn('[Sentry] Caught error:', error);",
-          'logger.log(`[watcher] Watching for changes...`);',
-          "this.logger.log('[AUTH] syncAuth: Already in sync');",
-          "console.log('[DRY-RUN] would write');",
-          "console.log('%c[Checkout Dev] window._checkout available', 'color: #2563EB');",
-        ].join('\n');
+describe('log-tags', () => {
+  test('fixture: hand-written tags are caught', () => {
+    const source = [
+      "console.warn('[Sentry] Caught error:', error);",
+      'logger.log(`[watcher] Watching for changes...`);',
+      "this.logger.log('[AUTH] syncAuth: Already in sync');",
+      "console.log('[DRY-RUN] would write');",
+      "console.log('%c[Checkout Dev] window._checkout available', 'color: #2563EB');",
+    ].join('\n');
 
-        const found = findHandWrittenTags(source);
-        ctx.expect(found.map((f) => f.tag)).toEqual(['Sentry', 'watcher', 'AUTH', 'DRY-RUN', 'Checkout Dev']);
-      },
-    },
+    const found = findHandWrittenTags(source);
+    expect(found.map((f) => f.tag)).toStrictEqual(['Sentry', 'watcher', 'AUTH', 'DRY-RUN', 'Checkout Dev']);
+  });
 
-    {
-      name: 'fixture: a chalk-wrapped tag is caught (the manager house style)',
-      run: (ctx) => {
-        const source = [
-          // Chalk as the first argument, and chalk opening a template literal — both
-          // are the same hand-written tag wearing a color.
-          "logger.log(chalk.yellow('[Stripe] Would create product'));",
-          "log(`${chalk.cyan('[SEO]')} Would update description`);",
-        ].join('\n');
+  test('fixture: a chalk-wrapped tag is caught (the manager house style)', () => {
+    const source = [
+      // Chalk as the first argument, and chalk opening a template literal — both
+      // are the same hand-written tag wearing a color.
+      "logger.log(chalk.yellow('[Stripe] Would create product'));",
+      "log(`${chalk.cyan('[SEO]')} Would update description`);",
+    ].join('\n');
 
-        ctx.expect(findHandWrittenTags(source).map((f) => f.tag)).toEqual(['Stripe', 'SEO']);
-      },
-    },
+    expect(findHandWrittenTags(source).map((f) => f.tag)).toStrictEqual(['Stripe', 'SEO']);
+  });
 
-    {
-      name: 'fixture: a bare-function line printer is caught (injected `log`/`warn` sinks)',
-      run: (ctx) => {
-        const source = [
-          "warn(`[sections] ${key}: nothing inherited`);",
-          "log('[Migrate] would move the file');",
-          // …while a same-named property access is not a bare call, and words merely
-          // ending in the method name are not calls at all.
-          "const url = catalog('[not-a-tag] x');",
-          "const entry = blog('[not-a-tag] y');",
-        ].join('\n');
+  test('fixture: a bare-function line printer is caught (injected `log`/`warn` sinks)', () => {
+    const source = [
+      "warn(`[sections] ${key}: nothing inherited`);",
+      "log('[Migrate] would move the file');",
+      // …while a same-named property access is not a bare call, and words merely
+      // ending in the method name are not calls at all.
+      "const url = catalog('[not-a-tag] x');",
+      "const entry = blog('[not-a-tag] y');",
+    ].join('\n');
 
-        ctx.expect(findHandWrittenTags(source).map((f) => f.tag)).toEqual(['sections', 'Migrate']);
-      },
-    },
+    expect(findHandWrittenTags(source).map((f) => f.tag)).toStrictEqual(['sections', 'Migrate']);
+  });
 
-    {
-      name: 'fixture: the identity tag, the DRY RUN marker, and interpolated brackets pass',
-      run: (ctx) => {
-        const source = [
-          // The runtime tag, hand-written or from a logger — either way it IS the tag.
-          "console.log('[@omega.js/client:push] Subscribed');",
-          "console.log('[@omega.js/client:push:sync] Synced');",
-          // The one surviving mode marker.
-          "console.log('[DRY RUN] would write');",
-          // Data in the message, not an identity tag.
-          'logger.log(`[${lang}] Messages translation saved`);',
-          'logger.log(`[Memory ${label}] RSS: ${mem.rss}MB`);',
-          // A logger that names itself carries no bracket in the message at all.
-          "logger.log('Watching for changes...');",
-          // The marker survives its chalk coat too — this is the manager's live shape
-          // (src/lib/product-create.js), a report row through an injected line
-          // printer, not a module tag.
-          "log(`${chalk.yellow('[DRY RUN]')} Would create ${chalk.cyan(collection)} doc`);",
-        ].join('\n');
+  test('fixture: the identity tag, the DRY RUN marker, and interpolated brackets pass', () => {
+    const source = [
+      // The runtime tag, hand-written or from a logger — either way it IS the tag.
+      "console.log('[@omega.js/client:push] Subscribed');",
+      "console.log('[@omega.js/client:push:sync] Synced');",
+      // The one surviving mode marker.
+      "console.log('[DRY RUN] would write');",
+      // Data in the message, not an identity tag.
+      'logger.log(`[${lang}] Messages translation saved`);',
+      'logger.log(`[Memory ${label}] RSS: ${mem.rss}MB`);',
+      // A logger that names itself carries no bracket in the message at all.
+      "logger.log('Watching for changes...');",
+      // The marker survives its chalk coat too — this is the manager's live shape
+      // (src/lib/product-create.js), a report row through an injected line
+      // printer, not a module tag.
+      "log(`${chalk.yellow('[DRY RUN]')} Would create ${chalk.cyan(collection)} doc`);",
+    ].join('\n');
 
-        ctx.expect(findHandWrittenTags(source)).toEqual([]);
-      },
-    },
+    expect(findHandWrittenTags(source)).toStrictEqual([]);
+  });
 
-    {
-      name: 'fixture: an @omega.js tag without the colon form is caught; the colon form passes',
-      run: (ctx) => {
-        const source = [
-          "console.error('[@omega.js/backend MCP] Request failed:', error);",
-          "console.warn('[@omega.js/backend] config warnings');",
-          "console.error('[@omega.js/backend:mcp] Request failed:', error);",
-        ].join('\n');
-        const writes = [
-          "process.stderr.write('[@omega.js/backend MCP] Request failed\\n');",
-          "process.stderr.write('[@omega.js/backend:mcp] Request failed\\n');",
-        ].join('\n');
+  test('fixture: an @omega.js tag without the colon form is caught; the colon form passes', () => {
+    const source = [
+      "console.error('[@omega.js/backend MCP] Request failed:', error);",
+      "console.warn('[@omega.js/backend] config warnings');",
+      "console.error('[@omega.js/backend:mcp] Request failed:', error);",
+    ].join('\n');
+    const writes = [
+      "process.stderr.write('[@omega.js/backend MCP] Request failed\\n');",
+      "process.stderr.write('[@omega.js/backend:mcp] Request failed\\n');",
+    ].join('\n');
 
-        ctx.expect(findHandWrittenTags(source).map((f) => f.tag)).toEqual(['@omega.js/backend MCP', '@omega.js/backend']);
-        ctx.expect(findHandWrittenWriteTags(writes).map((f) => f.tag)).toEqual(['@omega.js/backend MCP']);
-      },
-    },
+    expect(findHandWrittenTags(source).map((f) => f.tag)).toStrictEqual(['@omega.js/backend MCP', '@omega.js/backend']);
+    expect(findHandWrittenWriteTags(writes).map((f) => f.tag)).toStrictEqual(['@omega.js/backend MCP']);
+  });
 
-    {
-      name: 'fixture: a raw stream write that hand-types its tag is caught; a timestamp or the family tag passes',
-      run: (ctx) => {
-        const source = [
-          // The router's two sinks before they took the family tag.
-          'process.stderr.write(`[mcp-router ${level}] ${args.join(\' \')}\\n`);',
-          'process.stderr.write(`[omega-extension ${level}] ${args.join(\' \')}\\n`);',
-          "process.stdout.write('[Build] done\\n');",
-          // Data first, the family tag, and a non-word bracket all pass.
-          'process.stdout.write(`[${ts}] signed ${file}\\n`);',
-          "process.stderr.write(`[@omega.js/mcp-router:${name}] ${level}: ${line}\\n`);",
-          'process.stdout.write(`[??] ${jsonLine}\\n`);',
-        ].join('\n');
+  test('fixture: a raw stream write that hand-types its tag is caught; a timestamp or the family tag passes', () => {
+    const source = [
+      // The router's two sinks before they took the family tag.
+      'process.stderr.write(`[mcp-router ${level}] ${args.join(\' \')}\\n`);',
+      'process.stderr.write(`[omega-extension ${level}] ${args.join(\' \')}\\n`);',
+      "process.stdout.write('[Build] done\\n');",
+      // Data first, the family tag, and a non-word bracket all pass.
+      'process.stdout.write(`[${ts}] signed ${file}\\n`);',
+      "process.stderr.write(`[@omega.js/mcp-router:${name}] ${level}: ${line}\\n`);",
+      'process.stdout.write(`[??] ${jsonLine}\\n`);',
+    ].join('\n');
 
-        ctx.expect(findHandWrittenWriteTags(source).map((f) => f.tag)).toEqual(['mcp-router ${level}', 'omega-extension ${level}', 'Build']);
-      },
-    },
+    expect(findHandWrittenWriteTags(source).map((f) => f.tag)).toStrictEqual(['mcp-router ${level}', 'omega-extension ${level}', 'Build']);
+  });
 
-    {
-      name: 'live: no framework source hand-writes a log tag',
-      run: (ctx) => {
-        const offenders = [];
-        for (const file of sourceFiles()) {
-          const source = fs.readFileSync(file, 'utf8');
-          for (const hit of [...findHandWrittenTags(source), ...findHandWrittenWriteTags(source)]) {
-            offenders.push(`${path.relative(ROOT, file)} — ${hit.receiver}.${hit.method}('[${hit.tag}] …`);
-          }
-        }
+  test('live: no framework source hand-writes a log tag', () => {
+    const offenders = [];
+    for (const file of sourceFiles()) {
+      const source = fs.readFileSync(file, 'utf8');
+      for (const hit of [...findHandWrittenTags(source), ...findHandWrittenWriteTags(source)]) {
+        offenders.push(`${path.relative(ROOT, file)} — ${hit.receiver}.${hit.method}('[${hit.tag}] …`);
+      }
+    }
 
-        ctx.expect(offenders, `hand-written log tags found — route them through the package's logger instead:\n${offenders.join('\n')}`).toEqual([]);
-      },
-    },
-  ],
+    expect(offenders, `hand-written log tags found — route them through the package's logger instead:\n${offenders.join('\n')}`).toStrictEqual([]);
+  });
 });

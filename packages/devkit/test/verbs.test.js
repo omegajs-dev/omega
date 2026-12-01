@@ -3,7 +3,7 @@
  * CLI, and every CLI's own table covered, so a verb added to a CLI without a
  * registry row fails here. The CLIs are read from their real source files.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -62,121 +62,93 @@ function clis(expect) {
   };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'verbs',
-  tests: [
-    {
-      name: 'verbs: every row carries every field, each with an allowed value',
-      run: (ctx) => {
-        const CLIS = clis(ctx.expect);
-        for (const entry of VERBS) {
-          ctx.expect(Object.keys(entry).sort(), `${entry.name} carries exactly the registry fields`).toEqual([...FIELDS].sort());
-          ctx.expect(typeof entry.name).toBe('string');
-          ctx.expect(Array.isArray(entry.aliases), `${entry.name}.aliases is an array`).toBeTruthy();
-          ctx.expect(SCOPES.includes(entry.scope), `${entry.name}.scope "${entry.scope}"`).toBeTruthy();
-          ctx.expect(FANOUTS.includes(entry.fanout), `${entry.name}.fanout "${entry.fanout}"`).toBeTruthy();
-          ctx.expect(entry.owners.length > 0, `${entry.name} has an owner`).toBeTruthy();
-          for (const owner of entry.owners) ctx.expect(owner in CLIS, `${entry.name} owner ${owner} is one of the five CLIs`).toBeTruthy();
-          // The one order constant, by reference: a per-row copy is the drift this table exists to stop
-          ctx.expect(entry.order, `${entry.name}.order`).toBe(entry.fanout === 'each' ? TARGET_ORDER : null);
-          ctx.expect(typeof entry.dryRun, `${entry.name}.dryRun`).toBe('boolean');
-          ctx.expect(typeof entry.readOnly, `${entry.name}.readOnly`).toBe('boolean');
+describe('verbs', () => {
+  test('verbs: every row carries every field, each with an allowed value', () => {
+    const CLIS = clis(expect);
+    for (const entry of VERBS) {
+      expect(Object.keys(entry).sort(), `${entry.name} carries exactly the registry fields`).toStrictEqual([...FIELDS].sort());
+      expect(typeof entry.name).toBe('string');
+      expect(Array.isArray(entry.aliases), `${entry.name}.aliases is an array`).toBeTruthy();
+      expect(SCOPES.includes(entry.scope), `${entry.name}.scope "${entry.scope}"`).toBeTruthy();
+      expect(FANOUTS.includes(entry.fanout), `${entry.name}.fanout "${entry.fanout}"`).toBeTruthy();
+      expect(entry.owners.length > 0, `${entry.name} has an owner`).toBeTruthy();
+      for (const owner of entry.owners) expect(owner in CLIS, `${entry.name} owner ${owner} is one of the five CLIs`).toBeTruthy();
+      // The one order constant, by reference: a per-row copy is the drift this table exists to stop
+      expect(entry.order, `${entry.name}.order`).toBe(entry.fanout === 'each' ? TARGET_ORDER : null);
+      expect(typeof entry.dryRun, `${entry.name}.dryRun`).toBe('boolean');
+      expect(typeof entry.readOnly, `${entry.name}.readOnly`).toBe('boolean');
+    }
+  });
+
+  test('verbs: names and aliases are unique, and the one shared token means one verb per CLI', () => {
+    const CLIS = clis(expect);
+    const names = VERBS.map((entry) => entry.name);
+    expect(names, 'no name repeats').toStrictEqual([...new Set(names)]);
+
+    const aliases = VERBS.flatMap((entry) => entry.aliases);
+    expect(aliases, 'no alias repeats').toStrictEqual([...new Set(aliases)]);
+
+    const rowsOf = (token) => VERBS.filter((entry) => tokensOf(entry).includes(token));
+    const shared = [...new Set(VERBS.flatMap(tokensOf))].filter((token) => rowsOf(token).length > 1);
+    expect(shared, 'serve (a dev alias AND the backend verb) is the only token two rows share').toStrictEqual(['serve']);
+
+    const [dev, serve] = rowsOf('serve');
+    // A CLI owning both rows answers the token as the row that NAMES it, so its dev never lists it
+    for (const owner of dev.owners.filter((owner) => serve.owners.includes(owner))) {
+      expect((CLIS[owner].dev || []).includes('serve'), `${owner} answers serve as its own verb, never as dev`).toBe(false);
+    }
+    expect(findVerb('serve'), 'the row that NAMES a token answers it').toBe(serve);
+  });
+
+  test('verbs: every CLI\'s alias table and command set is a subset of the registry', () => {
+    for (const [owner, surface] of Object.entries(clis(expect))) {
+      for (const [verb, aliases] of Object.entries(surface)) {
+        const entry = VERBS.find((row) => row.name === verb);
+        expect(entry, `${owner} answers "${verb}", which has no registry row`).toBeTruthy();
+        expect(entry.owners.includes(owner), `the "${verb}" row names ${owner} among its owners`).toBeTruthy();
+        for (const alias of aliases) {
+          expect(entry.aliases.includes(alias), `${owner}'s "${verb}" alias "${alias}" is in the registry row`).toBeTruthy();
         }
-      },
-    },
+      }
+    }
+  });
 
-    {
-      name: 'verbs: names and aliases are unique, and the one shared token means one verb per CLI',
-      run: (ctx) => {
-        const CLIS = clis(ctx.expect);
-        const names = VERBS.map((entry) => entry.name);
-        ctx.expect(names, 'no name repeats').toEqual([...new Set(names)]);
+  test('verbs: every owner a row names really answers that verb', () => {
+    const CLIS = clis(expect);
+    for (const entry of VERBS) {
+      for (const owner of entry.owners) {
+        expect(entry.name in CLIS[owner], `${owner} is listed as owning "${entry.name}" but its CLI has no such verb`).toBeTruthy();
+      }
+    }
+  });
 
-        const aliases = VERBS.flatMap((entry) => entry.aliases);
-        ctx.expect(aliases, 'no alias repeats').toEqual([...new Set(aliases)]);
+  test('verbs: status is contextless, the manager\'s alone, and runs once natively', () => {
+    const row = findVerb('status');
+    expect(row, 'the status row exists').toBeTruthy();
+    expect({ scope: row.scope, owners: row.owners, fanout: row.fanout }).toStrictEqual({ scope: 'contextless', owners: ['@omega.js/manager'], fanout: 'root' });
+  });
 
-        const rowsOf = (token) => VERBS.filter((entry) => tokensOf(entry).includes(token));
-        const shared = [...new Set(VERBS.flatMap(tokensOf))].filter((token) => rowsOf(token).length > 1);
-        ctx.expect(shared, 'serve (a dev alias AND the backend verb) is the only token two rows share').toEqual(['serve']);
+  test('verbs: status says on its row that it reads only, and a verb that writes says it does not', () => {
+    expect(findVerb('status').readOnly).toBe(true);
+    for (const name of ['onboard', 'manage', 'deploy']) expect(findVerb(name).readOnly, name).toBe(false);
+  });
 
-        const [dev, serve] = rowsOf('serve');
-        // A CLI owning both rows answers the token as the row that NAMES it, so its dev never lists it
-        for (const owner of dev.owners.filter((owner) => serve.owners.includes(owner))) {
-          ctx.expect((CLIS[owner].dev || []).includes('serve'), `${owner} answers serve as its own verb, never as dev`).toBe(false);
-        }
-        ctx.expect(findVerb('serve'), 'the row that NAMES a token answers it').toBe(serve);
-      },
-    },
+  test('verbs: the dispatcher derives its contextless and box sets from the registry', () => {
+    const { CONTEXTLESS_VERBS, BOX_VERBS } = require('../src/omega-bin.js');
+    const contextless = VERBS.filter((entry) => entry.scope === 'contextless').flatMap(tokensOf);
 
-    {
-      name: 'verbs: every CLI\'s alias table and command set is a subset of the registry',
-      run: (ctx) => {
-        for (const [owner, surface] of Object.entries(clis(ctx.expect))) {
-          for (const [verb, aliases] of Object.entries(surface)) {
-            const entry = VERBS.find((row) => row.name === verb);
-            ctx.expect(entry, `${owner} answers "${verb}", which has no registry row`).toBeTruthy();
-            ctx.expect(entry.owners.includes(owner), `the "${verb}" row names ${owner} among its owners`).toBeTruthy();
-            for (const alias of aliases) {
-              ctx.expect(entry.aliases.includes(alias), `${owner}'s "${verb}" alias "${alias}" is in the registry row`).toBeTruthy();
-            }
-          }
-        }
-      },
-    },
+    expect([...CONTEXTLESS_VERBS].sort()).toStrictEqual(contextless.sort());
+    expect([...BOX_VERBS].sort()).toStrictEqual(['runner', 'sign-windows']);
+  });
 
-    {
-      name: 'verbs: every owner a row names really answers that verb',
-      run: (ctx) => {
-        const CLIS = clis(ctx.expect);
-        for (const entry of VERBS) {
-          for (const owner of entry.owners) {
-            ctx.expect(entry.name in CLIS[owner], `${owner} is listed as owning "${entry.name}" but its CLI has no such verb`).toBeTruthy();
-          }
-        }
-      },
-    },
+  test('verbs: the brand guide\'s verb table lists every root verb, and names no verb the registry lacks', () => {
+    const guide = fs.readFileSync(path.join(PACKAGES, '..', 'docs', 'manager', 'brand.md'), 'utf8');
+    const section = guide.slice(guide.indexOf('## Verbs'), guide.indexOf('\n## ', guide.indexOf('## Verbs') + 1));
+    // The table's first column is the verb's name in a code span
+    const documented = [...section.matchAll(/^\| `([^`]+)` \|/gm)].map(([, name]) => name);
 
-    {
-      name: 'verbs: status is contextless, the manager\'s alone, and runs once natively',
-      run: (ctx) => {
-        const row = findVerb('status');
-        ctx.expect(row, 'the status row exists').toBeTruthy();
-        ctx.expect({ scope: row.scope, owners: row.owners, fanout: row.fanout }).toEqual({ scope: 'contextless', owners: ['@omega.js/manager'], fanout: 'root' });
-      },
-    },
-
-    {
-      name: 'verbs: status says on its row that it reads only, and a verb that writes says it does not',
-      run: (ctx) => {
-        ctx.expect(findVerb('status').readOnly).toBe(true);
-        for (const name of ['onboard', 'manage', 'deploy']) ctx.expect(findVerb(name).readOnly, name).toBe(false);
-      },
-    },
-
-    {
-      name: 'verbs: the dispatcher derives its contextless and box sets from the registry',
-      run: (ctx) => {
-        const { CONTEXTLESS_VERBS, BOX_VERBS } = require('../src/omega-bin.js');
-        const contextless = VERBS.filter((entry) => entry.scope === 'contextless').flatMap(tokensOf);
-
-        ctx.expect([...CONTEXTLESS_VERBS].sort()).toEqual(contextless.sort());
-        ctx.expect([...BOX_VERBS].sort()).toEqual(['runner', 'sign-windows']);
-      },
-    },
-
-    {
-      name: 'verbs: the brand guide\'s verb table lists every root verb, and names no verb the registry lacks',
-      run: (ctx) => {
-        const guide = fs.readFileSync(path.join(PACKAGES, '..', 'docs', 'manager', 'brand.md'), 'utf8');
-        const section = guide.slice(guide.indexOf('## Verbs'), guide.indexOf('\n## ', guide.indexOf('## Verbs') + 1));
-        // The table's first column is the verb's name in a code span
-        const documented = [...section.matchAll(/^\| `([^`]+)` \|/gm)].map(([, name]) => name);
-
-        const root = VERBS.filter((entry) => entry.scope === 'root').map((entry) => entry.name);
-        ctx.expect(root.filter((name) => !documented.includes(name)), 'every root verb has a row in docs/manager/brand.md § Verbs').toEqual([]);
-        ctx.expect(documented.filter((name) => !root.includes(name)), 'every row there names a root verb of the registry').toEqual([]);
-      },
-    },
-  ],
+    const root = VERBS.filter((entry) => entry.scope === 'root').map((entry) => entry.name);
+    expect(root.filter((name) => !documented.includes(name)), 'every root verb has a row in docs/manager/brand.md § Verbs').toStrictEqual([]);
+    expect(documented.filter((name) => !root.includes(name)), 'every row there names a root verb of the registry').toStrictEqual([]);
+  });
 });

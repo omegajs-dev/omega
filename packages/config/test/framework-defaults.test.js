@@ -3,7 +3,7 @@
  * brand, or scaffolds into one) loads STRICTLY with zero errors, through each
  * target it declares: a consumer never inherits a legacy shape from us.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -19,32 +19,25 @@ const DEFAULT_CONFIGS = [
   'web/scaffold',
 ];
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'framework-defaults',
-  tests: [
-    {
-      name: 'each framework default config loads with zero errors, whole-file and per declared target',
-      run: (ctx) => {
-        // A load records its brand in the machine registry: keep that off the real one
-        const previous = process.env.OMEGA_HOME;
-        process.env.OMEGA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-home-'));
-        ctx.after(() => {
-          if (previous === undefined) delete process.env.OMEGA_HOME;
-          else process.env.OMEGA_HOME = previous;
-        });
+describe('framework-defaults', () => {
+  test('each framework default config loads with zero errors, whole-file and per declared target', (t) => {
+    // A load records its brand in the machine registry: keep that off the real one
+    const previous = process.env.OMEGA_HOME;
+    process.env.OMEGA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-home-'));
+    t.after(() => {
+      if (previous === undefined) delete process.env.OMEGA_HOME;
+      else process.env.OMEGA_HOME = previous;
+    });
 
-        for (const relative of DEFAULT_CONFIGS) {
-          const dir = path.join(PACKAGES, relative);
-          const raw = JSON5.parse(fs.readFileSync(path.join(dir, 'config', 'omega.json5'), 'utf8'));
-          const types = new Set(Object.values(raw.targets || {}).map((entry) => entry && entry.type).filter((type) => TARGETS.includes(type)));
+    for (const relative of DEFAULT_CONFIGS) {
+      const dir = path.join(PACKAGES, relative);
+      const raw = JSON5.parse(fs.readFileSync(path.join(dir, 'config', 'omega.json5'), 'utf8'));
+      const types = new Set(Object.values(raw.targets || {}).map((entry) => entry && entry.type).filter((type) => TARGETS.includes(type)));
 
-          for (const target of [undefined, ...types]) {
-            const { errors } = loadConfig(dir, target);
-            ctx.expect(errors, `${relative} (${target || 'whole file'}): ${errors.join(' | ')}`).toEqual([]);
-          }
-        }
-      },
-    },
-  ],
+      for (const target of [undefined, ...types]) {
+        const { errors } = loadConfig(dir, target);
+        expect(errors, `${relative} (${target || 'whole file'}): ${errors.join(' | ')}`).toStrictEqual([]);
+      }
+    }
+  });
 });

@@ -10,7 +10,7 @@
  * sweep), the min-diff event webhook, and the dry-run zero-mutation
  * guarantee.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const { fieldsFor, segmentsFor, BACKEND_GROUP_KEYS } = require('../src/lib/backend-marketing.js');
@@ -311,970 +311,812 @@ function runService(config, { sendgrid, cloudflare = null, options = {}, service
   });
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'campaigns',
-  tests: [
-    // ─── Setup / skip semantics ──────────────────────────────────────────────────
+describe('campaigns', () => {
+  // ─── Setup / skip semantics ──────────────────────────────────────────────────
+  test('campaigns: marketing.campaigns.enabled = false skips the service', async () => {
+    const result = await runService(brandConfig({ campaigns: { enabled: false } }), { sendgrid: fakeSendgrid() });
+    expect(result.status).toBe('skipped');
+    expect(result.reason).toMatch(/marketing\.campaigns\.enabled/);
+  });
 
-    {
-      name: 'campaigns: marketing.campaigns.enabled = false skips the service',
-      run: async (ctx) => {
-        const result = await runService(brandConfig({ campaigns: { enabled: false } }), { sendgrid: fakeSendgrid() });
-        ctx.expect(result.status).toBe('skipped');
-        ctx.expect(result.reason).toMatch(/marketing\.campaigns\.enabled/);
+  test('campaigns: a different campaigns provider skips the service', async () => {
+    const result = await runService(brandConfig({ campaigns: { providers: { other: {} } } }), { sendgrid: fakeSendgrid() });
+    expect(result.status).toBe('skipped');
+    expect(result.reason).toMatch(/marketing\.campaigns\.providers\.other/);
+  });
+
+  test('campaigns: an empty providers block means none chosen — the service skips (#425)', async () => {
+    const result = await runService(brandConfig({ campaigns: { providers: {} } }), { sendgrid: fakeSendgrid() });
+    expect(result.status).toBe('skipped');
+    expect(result.reason).toMatch(/no marketing\.campaigns\.providers entry/);
+  });
+
+  test('campaigns: the service answers to the provider row of the campaigns role', async () => {
+    const row = emailProviderForRole('campaigns');
+    const otherRole = emailProviderForRole('newsletter');
+
+    const unkeyed = await runService(brandConfig()); // no injected api, so the credential check applies
+    expect(unkeyed.status).toBe('skipped');
+    expect(unkeyed.reason, 'the missing credential is the row\'s env key').toContain(row.envKey);
+
+    // The newsletter role's provider chosen under campaigns is not this service's
+    const misrouted = await runService(brandConfig({ campaigns: { providers: { [otherRole.id]: {} } } }), { sendgrid: fakeSendgrid() });
+    expect(misrouted.status).toBe('skipped');
+    expect(misrouted.reason).toContain(`marketing.campaigns.providers.${otherRole.id}`);
+  });
+
+  test('campaigns: skips without brand.url', async () => {
+    const result = await runService(brandConfig({ url: '' }), { sendgrid: fakeSendgrid() });
+    expect(result.status).toBe('skipped');
+    expect(result.reason).toMatch(/brand\.url/);
+  });
+
+  test('campaigns: a default Pages brand.url is no domain, so setup skips with the one reason before any client call', async () => {
+    const sendgrid = fakeSendgrid();
+    const cloudflare = fakeCf();
+
+    const result = await runService(brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }), { sendgrid, cloudflare });
+
+    expect(result.status).toBe('skipped');
+    expect(result.reason).toBe('brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
+    expect(sendgrid.calls).toStrictEqual([]);
+    expect(cloudflare.requests).toStrictEqual([]);
+  });
+
+  test('campaigns: the defaults carry no company parent URL', () => {
+    // omega-manager defaulted parent to the company's brand URL — the manager
+    // defaults layer must leave the choice to config. Since #677 the parent IS
+    // the resolved company, and `parent` is retired outright.
+    expect('parent' in DEFAULTS).toBe(false);
+    expect(DEFAULTS.marketing.campaigns.providers.sendgrid.listId).toBe(null);
+  });
+
+  // ─── Converged no-op ─────────────────────────────────────────────────────────
+  test('campaigns: fully converged brand is a zero-mutation no-op across all 6 operations', async () => {
+    const api = fakeSendgrid(convergedResponses());
+
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.mutations()).toStrictEqual([]);
+    expect(result.state.listId).toBe('lst_1');
+    expect(result.output.customFields.created).toBe(0);
+    expect(result.output.segments.created).toBe(0);
+    expect(result.output.eventWebhook.url).toBe('converged');
+  });
+
+  // ─── domain-auth ─────────────────────────────────────────────────────────────
+  test('campaigns: missing domain auth is created, DNS written, validated once — pending warns', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getAuthenticatedDomains: [],
+      authenticateDomain: { id: 111, domain: DOMAIN, dns: DNS_FIXTURE },
+      validateDomain: VALIDATION_PENDING,
+    });
+    const cf = fakeCf();
+
+    const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('warned');
+    expect(api.callsTo('authenticateDomain')[0].args).toStrictEqual([DOMAIN, 'emailauth']);
+    expect(api.callsTo('validateDomain').length).toBe(1); // ONCE — no poll loop
+
+    const writes = cf.writes();
+    expect(writes.length).toBe(3);
+    expect(writes[0]).toStrictEqual({
+      method: 'POST',
+      path: '/zones/zone-1/dns_records',
+      body: { type: 'CNAME', name: `emailauth.${DOMAIN}`, content: 'u123.wl001.sendgrid.net', ttl: 1, proxied: false, comment: 'SendGrid mail_cname' },
+    });
+    expect(result.output.domainAuth.valid).toBe(false);
+  });
+
+  test('campaigns: invalid domain auth with a wrong DNS record patches it and converges when validation passes', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getAuthenticatedDomains: [{ id: 111, domain: DOMAIN, valid: false, dns: DNS_FIXTURE }],
+      validateDomain: VALIDATION_OK,
+    });
+    const cf = fakeCf({
+      records: [{ id: 'rec-1', type: 'CNAME', name: `emailauth.${DOMAIN}`, content: 'stale.sendgrid.net' }],
+    });
+
+    const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('authenticateDomain').length).toBe(0); // reused, not recreated
+
+    const writes = cf.writes();
+    expect(writes.length).toBe(3);
+    expect(writes[0].method).toBe('PATCH');
+    expect(writes[0].path).toBe('/zones/zone-1/dns_records/rec-1');
+    expect(writes[1].method).toBe('POST');
+    expect(result.output.domainAuth.valid).toBe(true);
+  });
+
+  test('campaigns: no Cloudflare token → manual records + validation still attempted', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getAuthenticatedDomains: [],
+      authenticateDomain: { id: 111, domain: DOMAIN, dns: DNS_FIXTURE },
+      validateDomain: VALIDATION_PENDING,
+    });
+
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('warned');
+    expect(api.callsTo('validateDomain').length).toBe(1);
+    expect(result.output.domainAuth.manualRecords.length).toBe(3);
+    expect(result.output.domainAuth.manualRecords[0].name).toBe(`emailauth.${DOMAIN}`);
+  });
+
+  // ─── link-branding (#693) ────────────────────────────────────────────────────
+  // Run 1 on a fresh brand: the edge service wrote NO SendGrid records (its live
+  // domain-auth read found nothing yet), so this operation owns both link CNAMEs
+  // — and they must land BEFORE SendGrid is asked to validate them.
+  test('campaigns: a fresh brand gets both link CNAMEs written, then validated, then proxied', async () => {
+    const cf = fakeCf(); // empty zone — nothing wrote the emailurl record yet
+    let writesAtValidation = null;
+
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getBrandedLinks: [],
+      createBrandedLink: { id: 333, domain: DOMAIN, subdomain: LINK_SUBDOMAIN, valid: false, dns: LINK_DNS_FIXTURE },
+      validateBrandedLink: () => {
+        writesAtValidation = cf.writes().length;
+        return structuredClone(LINK_VALIDATION_OK);
       },
-    },
+    });
 
-    {
-      name: 'campaigns: a different campaigns provider skips the service',
-      run: async (ctx) => {
-        const result = await runService(brandConfig({ campaigns: { providers: { other: {} } } }), { sendgrid: fakeSendgrid() });
-        ctx.expect(result.status).toBe('skipped');
-        ctx.expect(result.reason).toMatch(/marketing\.campaigns\.providers\.other/);
+    const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('createBrandedLink')[0].args).toStrictEqual([DOMAIN, LINK_SUBDOMAIN]);
+    expect(writesAtValidation, 'both CNAMEs land BEFORE SendGrid is asked to validate').toBe(2);
+
+    const writes = cf.writes();
+    expect(writes.length).toBe(3);
+    expect(writes[0]).toStrictEqual({
+      method: 'POST',
+      path: '/zones/zone-1/dns_records',
+      body: { type: 'CNAME', name: LINK_HOST, content: 'sendgrid.net', ttl: 1, proxied: false, comment: 'SendGrid domain_cname' },
+    });
+    expect(writes[1].body).toStrictEqual({ type: 'CNAME', name: LINK_OWNER_HOST, content: 'sendgrid.net', ttl: 1, proxied: false, comment: 'SendGrid owner_cname' });
+    expect(writes[2].method, 'and only then does the record ride the proxy').toBe('PATCH');
+    expect(writes[2].body.name).toBe(LINK_HOST);
+    expect(writes[2].body.proxied).toBe(true);
+    expect(result.output.linkBranding).toStrictEqual({ id: 333, valid: true, proxied: true });
+  });
+
+  test('campaigns: missing link branding is created and validated once — pending warns', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getBrandedLinks: [],
+      createBrandedLink: { id: 333, domain: DOMAIN, subdomain: LINK_SUBDOMAIN, valid: false, dns: LINK_DNS_FIXTURE },
+      validateBrandedLink: LINK_VALIDATION_PENDING,
+    });
+    // The emailurl CNAME the edge service already wrote this run, grey
+    const cf = fakeCf({ records: [EMAILURL_RECORD] });
+
+    const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('warned');
+    expect(api.callsTo('createBrandedLink')[0].args).toStrictEqual([DOMAIN, LINK_SUBDOMAIN]);
+    expect(api.callsTo('validateBrandedLink').length).toBe(1); // ONCE — no poll loop
+    expect(result.output.linkBranding.valid).toBe(false);
+
+    const writes = cf.writes();
+    expect(writes.length, 'the matching emailurl record is left alone; only the owner CNAME is missing').toBe(1);
+    expect(writes[0].body.name).toBe(LINK_OWNER_HOST);
+    expect(!writes.some((w) => w.method === 'PATCH'), 'nothing is proxied until SendGrid validates').toBeTruthy();
+  });
+
+  test('campaigns: link branding that already validated is a read-only converge that still flips a grey record', async () => {
+    const api = fakeSendgrid(convergedResponses());
+    const cf = fakeCf({ records: [EMAILURL_RECORD] });
+
+    const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('createBrandedLink').length).toBe(0);
+    expect(api.callsTo('validateBrandedLink').length).toBe(0);
+    expect(result.output.linkBranding).toStrictEqual({ id: 333, valid: true });
+
+    // A validated branding whose record is still grey costs no extra walk
+    expect(cf.writes()).toStrictEqual([{
+      method: 'PATCH',
+      path: '/zones/zone-1/dns_records/rec-url',
+      body: { type: 'CNAME', name: LINK_HOST, content: 'sendgrid.net', ttl: 1, proxied: true, comment: 'SendGrid URL tracking' },
+    }]);
+  });
+
+  test('campaigns: an interactive run waits for validation, then flips the emailurl CNAME proxied', async () => {
+    let validations = 0;
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getBrandedLinks: [{ id: 333, domain: DOMAIN, subdomain: LINK_SUBDOMAIN, valid: false, dns: LINK_DNS_FIXTURE }],
+      validateBrandedLink: () => {
+        validations++;
+        return structuredClone(validations === 1 ? LINK_VALIDATION_PENDING : LINK_VALIDATION_OK);
       },
-    },
+    });
+    const cf = fakeCf({ records: [EMAILURL_RECORD] });
+    const tty = openTtyPrompt();
 
-    {
-      name: 'campaigns: an empty providers block means none chosen — the service skips (#425)',
-      run: async (ctx) => {
-        const result = await runService(brandConfig({ campaigns: { providers: {} } }), { sendgrid: fakeSendgrid() });
-        ctx.expect(result.status).toBe('skipped');
-        ctx.expect(result.reason).toMatch(/no marketing\.campaigns\.providers entry/);
+    try {
+      const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
+
+      expect(result.status).toBe('success');
+      expect(api.callsTo('createBrandedLink').length).toBe(0); // reused, not recreated
+      expect(validations).toBe(2); // initial attempt + the poll's first re-check
+      expect(result.output.linkBranding).toStrictEqual({ id: 333, valid: true, proxied: true });
+
+      const writes = cf.writes();
+      expect(writes[0].body.name).toBe(LINK_OWNER_HOST); // the missing half of the record set
+      expect(writes[1]).toStrictEqual({
+        method: 'PATCH',
+        path: '/zones/zone-1/dns_records/rec-url',
+        body: { type: 'CNAME', name: LINK_HOST, content: 'sendgrid.net', ttl: 1, proxied: true, comment: 'SendGrid URL tracking' },
+      });
+    } finally {
+      tty.close();
+    }
+  });
+
+  test('campaigns: no Cloudflare token → the validated branding warns with the manual flip', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getBrandedLinks: [{ id: 333, domain: DOMAIN, subdomain: LINK_SUBDOMAIN, valid: false, dns: LINK_DNS_FIXTURE }],
+      validateBrandedLink: LINK_VALIDATION_OK,
+    });
+
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('warned');
+    expect(result.output.linkBranding).toStrictEqual({ id: 333, valid: true, proxied: false });
+  });
+
+  // A subdomain brand's apex records belong to the PARENT brand's walk — the
+  // same line the edge service draws — so a branding created here would wait on
+  // CNAMEs this brand never writes.
+  test('campaigns: a subdomain project leaves link branding to the parent brand', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getAuthenticatedDomains: [],
+      authenticateDomain: { id: 112, domain: `app.${DOMAIN}`, dns: DNS_FIXTURE },
+      validateDomain: VALIDATION_OK,
+    });
+    const cf = fakeCf();
+
+    // An unresolved company keeps the run to the operations under test: the
+    // webhook op has nothing to point at, exactly as its own test pins.
+    const result = await runService(brandConfig({ url: `https://app.${DOMAIN}`, company: { id: 'parent-brand', url: null, images: {} } }), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('getBrandedLinks').length, 'the operation steps aside before it reads').toBe(0);
+    expect(result.output.linkBranding).toBe(undefined);
+  });
+
+  // ─── sender-identity ─────────────────────────────────────────────────────────
+  test('campaigns: a brand with no verified sender gets one per backend sender row', async () => {
+    const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount().responses });
+
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status, result.error).toBe('success');
+    expect(createdSenders(api), 'each row made with its address, name and nickname').toStrictEqual(expectedSenders(SENDER_KEYS));
+    expect(api.callsTo('deleteVerifiedSender')).toStrictEqual([]);
+  });
+
+  test('campaigns: a verified offers@ sender is kept whatever its nickname, and the other rows are made', async () => {
+    const offers = { id: 222, nickname: BRAND_NAME, from_email: SENDER_ROWS.marketing.email, verified: true };
+    const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount([offers]).responses });
+
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status, result.error).toBe('success');
+    expect(api.callsTo('deleteVerifiedSender'), 'the verified offers@ sender is kept').toStrictEqual([]);
+    expect(createdSenders(api)).toStrictEqual(expectedSenders(SENDER_KEYS.filter((key) => key !== 'marketing')));
+  });
+
+  test('campaigns: a second sender-identity run on a finished brand writes nothing', async () => {
+    const account = senderAccount();
+    const api = fakeSendgrid({ ...convergedResponses(), ...account.responses });
+
+    await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+    const firstRunWrites = api.mutations().length;
+
+    expect(account.senders.map((sender) => sender.from_email).sort(), 'the first run finished every row').toStrictEqual(SENDER_KEYS.map((key) => SENDER_ROWS[key].email).sort());
+
+    const second = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(second.status, second.error).toBe('success');
+    expect(api.mutations().slice(firstRunWrites), 'the second run makes no call that writes').toStrictEqual([]);
+  });
+
+  test('campaigns: one row\'s unverified sender is remade and the other rows are left alone', async () => {
+    const senders = rowSenders().map((sender) => (sender.from_email === SENDER_ROWS.hello.email ? { ...sender, verified: false } : sender));
+    const unverified = senders.find((sender) => !sender.verified);
+    const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount(senders).responses });
+
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status, result.error).toBe('success');
+    expect(api.callsTo('deleteVerifiedSender').map((call) => call.args), 'only the unverified one is removed').toStrictEqual([[unverified.id]]);
+    expect(createdSenders(api), 'only that row is made again').toStrictEqual([expectedSender('hello')]);
+  });
+
+  test('campaigns: a row\'s nickname on another address is replaced when unverified and warns when verified, for that row only', async () => {
+    // The newsletter row's nickname holds an address from before the contact domain moved
+    const squatted = (verified) => rowSenders().map((sender) => (sender.nickname === nicknameOf('newsletter')
+      ? { id: 9376, nickname: sender.nickname, from_email: 'newsletter@old-domain.test', verified }
+      : sender));
+
+    const unverifiedApi = fakeSendgrid({ ...convergedResponses(), ...senderAccount(squatted(false)).responses });
+    const replaced = await runService(brandConfig(), { sendgrid: unverifiedApi, serviceData: { listId: 'lst_1' } });
+
+    expect(replaced.status, replaced.error).toBe('success');
+    expect(unverifiedApi.callsTo('deleteVerifiedSender').map((call) => call.args), 'the unverified squatter is removed').toStrictEqual([[9376]]);
+    expect(createdSenders(unverifiedApi), 'and that row alone is made').toStrictEqual([expectedSender('newsletter')]);
+
+    const verifiedApi = fakeSendgrid({ ...convergedResponses(), ...senderAccount(squatted(true)).responses });
+    const warned = await runService(brandConfig(), { sendgrid: verifiedApi, serviceData: { listId: 'lst_1' } });
+    const identities = warned.output.senderIdentities;
+
+    expect(warned.status).toBe('warned');
+    expect(verifiedApi.mutations(), 'a verified squatter is never deleted, and nothing else is written').toStrictEqual([]);
+    expect(identities.newsletter.staleNickname, 'the warning is on the newsletter row').toBe('newsletter@old-domain.test');
+    expect(SENDER_KEYS.filter((key) => key !== 'newsletter' && identities[key]?.staleNickname), 'no other row warns').toStrictEqual([]);
+  });
+
+  test('campaigns: no brand.address and no prompt warns once and makes no sender', async () => {
+    const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount().responses });
+
+    const result = await runService(brandConfig({ address: null }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('warned');
+    expect(result.warned.filter((entry) => entry.operation === 'sender-identity').length, 'one warning for the operation').toBe(1);
+    expect(api.callsTo('createVerifiedSender')).toStrictEqual([]);
+  });
+
+  test('campaigns: a missing brand.address is ASKED for once, behind ONE gate, and every row is made with it (#635)', async () => {
+    const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
+    const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount().responses });
+
+    const tty = openTtyPrompt();
+    try {
+      const run = runService(brandConfig({ address: null }), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot });
+      await tty.answer('Set up now?', '\r');                       // ONE gate for all five fields
+      await tty.answer('Street address', '500 Fixture Ave\r');
+      await tty.answer('City', 'Testville\r');
+      await tty.answer('State / region', 'CA\r');
+      await tty.answer('Postal code', '90210\r');
+      await tty.answer('Country', 'USA\r');
+      const result = await run;
+
+      // A second ask would wait on keys never typed, so the run settling proves one ask
+      expect(result.status, result.error).toBe('success');
+      expect(createdSenders(api), 'every row is made on the address just entered').toStrictEqual(expectedSenders(SENDER_KEYS, {
+        line1: '500 Fixture Ave', line2: '', city: 'Testville', region: 'CA', postalCode: '90210', country: 'USA',
+      }));
+      // ...and it landed as ONE brand.address object, comments intact
+      const written = readConfigSource(brandRoot);
+      expect(written).toMatch(/500 Fixture Ave/);
+      expect(written).toMatch(/Testville/);
+      expect(written).toMatch(/\/\/ stays single-quoted/);
+    } finally {
+      tty.close();
+    }
+  });
+
+  test('campaigns: skipping the address gate keeps the CAN-SPAM warn and writes nothing (#635)', async () => {
+    const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
+    const api = fakeSendgrid({ ...convergedResponses(), getVerifiedSenders: [] });
+
+    const tty = openTtyPrompt();
+    try {
+      const run = runService(brandConfig({ address: null }), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot });
+      await tty.answer('Set up now?', `${DOWN}\r`);                 // Skip for now
+      const result = await run;
+
+      expect(result.status).toBe('warned');
+      expect(result.warned.filter((entry) => entry.operation === 'sender-identity').length).toBe(1);
+      expect(api.callsTo('createVerifiedSender').length).toBe(0);
+      expect(readConfigSource(brandRoot)).not.toMatch(/address/);
+    } finally {
+      tty.close();
+    }
+  });
+
+  // ─── list ────────────────────────────────────────────────────────────────────
+  test('campaigns: a configured listId is verified and kept', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getList: { id: 'lst_cfg', name: 'Renamed In SendGrid' },
+    });
+
+    const result = await runService(brandConfig({ listId: 'lst_cfg' }), { sendgrid: api });
+
+    expect(api.callsTo('getList')[0].args).toStrictEqual(['lst_cfg']);
+    expect(api.callsTo('createList').length).toBe(0);
+    expect(result.state.listId).toBe('lst_cfg');
+  });
+
+  test('campaigns: a stale known id falls back to name lookup', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getList: () => null,
+      getListByName: { id: 'lst_2', name: BRAND_NAME },
+    });
+
+    const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_gone' }, brandRoot });
+
+    expect(result.state.listId).toBe('lst_2');
+    expect(api.callsTo('createList').length).toBe(0);
+
+    const written = readConfigSource(brandRoot);
+    expect(written.includes('listId: "lst_2",')).toBeTruthy();
+    expect(written.includes("id: 'fixture-brand', // stays single-quoted")).toBeTruthy();
+  });
+
+  test('campaigns: no list anywhere → created and stored in state', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getListByName: () => undefined,
+      createList: { id: 'lst_new', name: BRAND_NAME },
+    });
+
+    const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
+    const result = await runService(brandConfig(), { sendgrid: api, brandRoot });
+
+    expect(api.callsTo('createList')[0].args).toStrictEqual([BRAND_NAME]);
+    expect(result.state.listId).toBe('lst_new');
+    expect(api.callsTo('getList').length).toBe(0); // nothing known to verify
+
+    const written = readConfigSource(brandRoot);
+    expect(written.includes('listId: "lst_new",')).toBeTruthy();
+    expect(written.includes('// Fixture Brand — hand-edited writeback target')).toBeTruthy();
+  });
+
+  test('campaigns: config-known id writes nothing; a state-known id is promoted into omega.json5', async () => {
+    // Config already carries the id — the file stays byte-identical (the group
+    // ids are in the file too, or the unsubscribe-groups op would land them)
+    const configuredRoot = makeBrandRoot(GROUPS_WRITEBACK_CONFIG);
+    const before = readConfigSource(configuredRoot);
+    await runService(brandConfig({ listId: 'lst_1', groups: GROUP_IDS }), { sendgrid: fakeSendgrid(convergedResponses()), brandRoot: configuredRoot });
+    expect(readConfigSource(configuredRoot)).toBe(before);
+
+    // The same id known only from state — promoted into the file
+    const stateRoot = makeBrandRoot(WRITEBACK_CONFIG);
+    await runService(brandConfig(), { sendgrid: fakeSendgrid(convergedResponses()), serviceData: { listId: 'lst_1' }, brandRoot: stateRoot });
+    expect(readConfigSource(stateRoot).includes('listId: "lst_1",')).toBeTruthy();
+  });
+
+  // ─── unsubscribe-groups ──────────────────────────────────────────────────────
+  test('campaigns: the group table covers every key @omega.js/backend sends through', () => {
+    // The keys are @omega.js/backend's SSOT; the names/descriptions are this
+    // service's. A key with no row would send through a group nothing provisions.
+    expect(GROUP_KEYS).toStrictEqual(BACKEND_GROUP_KEYS);
+    for (const key of BACKEND_GROUP_KEYS) {
+      expect(GROUP_DEFINITIONS[key].name, `${key} has a group name`).toBeTruthy();
+      expect(GROUP_DEFINITIONS[key].description, `${key} has a recipient-facing description`).toBeTruthy();
+    }
+    // Brand-neutral names: sibling brands on ONE account must match the same groups
+    const names = BACKEND_GROUP_KEYS.map((key) => GROUP_DEFINITIONS[key].name);
+    expect(new Set(names).size, 'group names are unique').toBe(names.length);
+    expect(!names.some((name) => name.includes(BRAND_NAME)), 'no brand name in a group name').toBeTruthy();
+  });
+
+  test('campaigns: an account with no groups gets all seven created, ids written to omega.json5', async () => {
+    const created = [];
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getUnsubscribeGroups: [],
+      createUnsubscribeGroup: (name, description) => {
+        created.push({ name, description });
+        const key = GROUP_KEYS.find((k) => GROUP_DEFINITIONS[k].name === name);
+        return { id: GROUP_IDS[key], name, description };
       },
-    },
+    });
 
-    {
-      name: 'campaigns: the service answers to the provider row of the campaigns role',
-      run: async (ctx) => {
-        const row = emailProviderForRole('campaigns');
-        const otherRole = emailProviderForRole('newsletter');
+    const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot });
 
-        const unkeyed = await runService(brandConfig()); // no injected api, so the credential check applies
-        ctx.expect(unkeyed.status).toBe('skipped');
-        ctx.expect(unkeyed.reason, 'the missing credential is the row\'s env key').toContain(row.envKey);
+    expect(result.status).toBe('success');
+    expect(created).toStrictEqual(GROUP_KEYS.map((key) => ({ name: GROUP_DEFINITIONS[key].name, description: GROUP_DEFINITIONS[key].description })));
+    expect(result.output.unsubscribeGroups.created).toBe(GROUP_KEYS.length);
 
-        // The newsletter role's provider chosen under campaigns is not this service's
-        const misrouted = await runService(brandConfig({ campaigns: { providers: { [otherRole.id]: {} } } }), { sendgrid: fakeSendgrid() });
-        ctx.expect(misrouted.status).toBe('skipped');
-        ctx.expect(misrouted.reason).toContain(`marketing.campaigns.providers.${otherRole.id}`);
+    const written = readConfigSource(brandRoot);
+    for (const key of GROUP_KEYS) {
+      expect(written.includes(`${key}: ${GROUP_IDS[key]},`), `${key} id landed in omega.json5`).toBeTruthy();
+    }
+    expect(written.includes('// Fixture Brand — hand-edited writeback target')).toBeTruthy();
+  });
+
+  test('campaigns: groups already on the account are matched by NAME, never recreated', async () => {
+    // The sibling-brand case: another brand on this SendGrid account made them,
+    // so this brand adopts the SAME ids instead of creating duplicates
+    const api = fakeSendgrid(convergedResponses());
+
+    const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot });
+
+    expect(api.callsTo('createUnsubscribeGroup').length).toBe(0);
+    expect(result.output.unsubscribeGroups.created).toBe(0);
+
+    const written = readConfigSource(brandRoot);
+    for (const key of GROUP_KEYS) {
+      expect(written.includes(`${key}: ${GROUP_IDS[key]},`), `${key} id landed in omega.json5`).toBeTruthy();
+    }
+  });
+
+  test('campaigns: only the groups missing from the account are created', async () => {
+    const present = GROUP_KEYS.filter((key) => key !== 'security' && key !== 'internal');
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getUnsubscribeGroups: accountGroups(present),
+      createUnsubscribeGroup: (name, description) => {
+        const key = GROUP_KEYS.find((k) => GROUP_DEFINITIONS[k].name === name);
+        return { id: GROUP_IDS[key], name, description };
       },
-    },
+    });
 
-    {
-      name: 'campaigns: skips without brand.url',
-      run: async (ctx) => {
-        const result = await runService(brandConfig({ url: '' }), { sendgrid: fakeSendgrid() });
-        ctx.expect(result.status).toBe('skipped');
-        ctx.expect(result.reason).toMatch(/brand\.url/);
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot: makeBrandRoot(WRITEBACK_CONFIG) });
+
+    expect(api.callsTo('createUnsubscribeGroup').map((c) => c.args[0])).toStrictEqual([GROUP_DEFINITIONS.security.name, GROUP_DEFINITIONS.internal.name]);
+    expect(result.output.unsubscribeGroups.created).toBe(2);
+  });
+
+  test('campaigns: a brand whose config already carries the ids writes nothing', async () => {
+    const configuredRoot = makeBrandRoot(GROUPS_WRITEBACK_CONFIG);
+    const before = readConfigSource(configuredRoot);
+
+    const result = await runService(
+      brandConfig({ listId: 'lst_1', groups: GROUP_IDS }),
+      { sendgrid: fakeSendgrid(convergedResponses()), brandRoot: configuredRoot },
+    );
+
+    expect(result.output.unsubscribeGroups.written).toBe(0);
+    expect(readConfigSource(configuredRoot)).toBe(before);
+  });
+
+  // ─── custom-fields ───────────────────────────────────────────────────────────
+  test('campaigns: the two name fields SendGrid stores natively are never custom fields (#695)', async () => {
+    // First/last name live in SendGrid's RESERVED contact columns, native on its
+    // provider row, so the one `fieldsForProvider()` derivation leaves them out on
+    // BOTH sides: never provisioned here, never written by the contact sync.
+    const names = SENDGRID_FIELDS.map((field) => field.name);
+    expect(!names.includes('user_personal_name_first'), `the first-name field is native, got ${names.join(', ')}`).toBeTruthy();
+    expect(!names.includes('user_personal_name_last'), `the last-name field is native, got ${names.join(', ')}`).toBeTruthy();
+
+    // And an account carrying that view converges with nothing created — the two
+    // names are not missing fields, they are fields SendGrid owns
+    const api = fakeSendgrid(convergedResponses());
+
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(result.output.customFields.total).toBe(SENDGRID_FIELDS.length);
+    expect(api.callsTo('createCustomField')).toStrictEqual([]);
+  });
+
+  test('campaigns: missing and type-mismatched fields are created/recreated from the SSOT', async () => {
+    const converged = convergedResponses().getCustomFields;
+    const initial = converged.slice(1); // first field missing
+    initial[0] = { ...initial[0], field_type: 'Text' === initial[0].field_type ? 'Number' : 'Text' }; // second mismatched
+
+    let reads = 0;
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getCustomFields: () => (reads += 1) === 1 ? structuredClone(initial) : structuredClone(converged),
+      deleteCustomField: null,
+      createCustomField: { id: 'f_new' },
+    });
+
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('deleteCustomField')[0].args).toStrictEqual([initial[0].id]);
+    expect(api.callsTo('createCustomField').length).toBe(2); // the missing one + the recreated one
+    expect(result.output.customFields.created).toBe(1);
+    expect(result.output.customFields.recreated).toBe(1);
+  });
+
+  // ─── segments ────────────────────────────────────────────────────────────────
+  test('campaigns: stale segments PATCH in place, missing ones are created, __temp_ orphans are swept', async () => {
+    const list = convergedResponses().getSegments;
+    const initial = [{ id: 'tmp1', name: '__temp_leak' }, ...list.slice(1)]; // segment 0 missing
+    const staleId = 'seg1';
+    const expectedDsl = (i) => buildQueryDsl(SENDGRID_SEGMENTS[i].conditions, SENDGRID_SEGMENTS[i].logic);
+
+    let reads = 0;
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getSegments: () => (reads += 1) === 1 ? structuredClone(initial) : structuredClone(list),
+      getSegment: (id) => id === staleId
+        ? { id, name: SENDGRID_SEGMENTS[1].name, query_dsl: 'SELECT stale' }
+        : convergedResponses().getSegment(id),
+      updateSegment: {},
+      deleteSegment: null,
+      createSegment: { id: 'seg_new' },
+    });
+
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('deleteSegment')[0].args).toStrictEqual(['tmp1']);
+    expect(api.callsTo('updateSegment')[0].args).toStrictEqual([staleId, SENDGRID_SEGMENTS[1].name, expectedDsl(1)]);
+    expect(api.callsTo('createSegment')[0].args).toStrictEqual([SENDGRID_SEGMENTS[0].name, expectedDsl(0)]);
+  });
+
+  test('campaigns: a rejected segment PATCH falls back to delete + recreate', async () => {
+    const list = convergedResponses().getSegments;
+    const staleId = 'seg2';
+
+    let reads = 0;
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getSegments: () => { reads += 1; return structuredClone(list); },
+      getSegment: (id) => id === staleId
+        ? { id, name: SENDGRID_SEGMENTS[2].name, query_dsl: 'SELECT stale' }
+        : convergedResponses().getSegment(id),
+      updateSegment: () => { throw new Error('PATCH not supported for this segment'); },
+      deleteSegment: null,
+      createSegment: { id: 'seg_recreated' },
+    });
+
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('deleteSegment')[0].args).toStrictEqual([staleId]);
+    expect(api.callsTo('createSegment')[0].args[0]).toBe(SENDGRID_SEGMENTS[2].name);
+  });
+
+  // ─── event-webhook ───────────────────────────────────────────────────────────
+  test('campaigns: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped (#635)', async () => {
+    const api = fakeSendgrid({ ...convergedResponses(), updateEventWebhookSettings: {} });
+
+    await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' }, webhookKey: false });
+
+    // OMEGA mints its own key, so the run never steps aside for it
+    const minted = process.env.OMEGA_WEBHOOK_KEY;
+    expect(minted).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // ...and the freshly minted key is what the forwarder URL is built from
+    expect(api.callsTo('getEventWebhookSettings').length).toBe(1);
+    expect(api.callsTo('updateEventWebhookSettings').map((c) => c.args)).toStrictEqual([
+      [{ url: `https://api.${DOMAIN}/omega/marketing/webhook/forward?provider=sendgrid&key=${minted}` }],
+    ]);
+  });
+
+  test('campaigns: a company that resolved no url → nothing to point the webhook at', async () => {
+    const api = fakeSendgrid(convergedResponses());
+
+    const result = await runService(brandConfig({ company: { id: 'parent-brand', url: null, images: {} } }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('getEventWebhookSettings').length).toBe(0);
+    expect(result.output.eventWebhook).toBe(undefined);
+  });
+
+  test('campaigns: a company on a default Pages host points the Event Webhook at its project\'s Cloud Functions forwarder', async () => {
+    const api = fakeSendgrid({ ...convergedResponses(), updateEventWebhookSettings: {} });
+
+    const result = await runService(
+      brandConfig({ company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {} } }),
+      { sendgrid: api, serviceData: { listId: 'lst_1' }, companyConfig: { cloud: { config: { projectId: 'parent-app' } } } },
+    );
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('updateEventWebhookSettings')[0].args[0]).toStrictEqual({
+      url: `https://us-central1-parent-app.cloudfunctions.net/omega_api/omega/marketing/webhook/forward?provider=sendgrid&key=${WEBHOOK_KEY}`,
+    });
+  });
+
+  test('campaigns: a company on a default Pages host with no project id is no forwarder to point the Event Webhook at', async () => {
+    const api = fakeSendgrid(convergedResponses());
+
+    const result = await runService(brandConfig({ company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {} } }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('getEventWebhookSettings').length, 'never api.parent-org.github.io, a host nobody serves').toBe(0);
+    expect(result.output.eventWebhook).toBe(undefined);
+  });
+
+  test('campaigns: company.webhooks = false is the deliberate account opt-out (#677)', async () => {
+    // The playground's real state: the SendGrid ACCOUNT is shared with brands
+    // this walk does not own, and its one account-level webhook is theirs.
+    const api = fakeSendgrid(convergedResponses());
+
+    const result = await runService(brandConfig({ webhooks: false }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status).toBe('success');
+    expect(api.callsTo('getEventWebhookSettings').length).toBe(0);
+    expect(result.output.eventWebhook).toBe(undefined);
+  });
+
+  test('campaigns: webhook drift is patched with the minimum diff against the parent forwarder', async () => {
+    const parentUrl = `https://api.parent-brand.test/omega/marketing/webhook/forward?provider=sendgrid&key=${WEBHOOK_KEY}`;
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getEventWebhookSettings: {
+        enabled: true, url: 'https://old.example.com/hook',
+        bounce: true, dropped: false, spam_report: true, unsubscribe: true, group_unsubscribe: true,
       },
-    },
+      updateEventWebhookSettings: {},
+    });
 
-    {
-      name: 'campaigns: a default Pages brand.url is no domain, so setup skips with the one reason before any client call',
-      run: async (ctx) => {
-        const sendgrid = fakeSendgrid();
-        const cloudflare = fakeCf();
+    const result = await runService(brandConfig({ company: { id: 'parent-brand', url: 'https://parent-brand.test', images: {} } }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
 
-        const result = await runService(brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }), { sendgrid, cloudflare });
+    expect(result.status).toBe('success');
+    expect(api.callsTo('updateEventWebhookSettings')[0].args[0]).toStrictEqual({ url: parentUrl, dropped: true });
+  });
 
-        ctx.expect(result.status).toBe('skipped');
-        ctx.expect(result.reason).toBe('brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
-        ctx.expect(sendgrid.calls).toEqual([]);
-        ctx.expect(cloudflare.requests).toEqual([]);
+  // ─── no person ───────────────────────────────────────────────────────────────
+  test('campaigns: the walk has no contact-person operation and converges without a person', async () => {
+    expect(OPERATIONS.campaigns.map((operation) => operation.name).includes('contact-person')).toBe(false);
+
+    const api = fakeSendgrid(convergedResponses());
+    const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+
+    expect(result.status, result.error).toBe('success');
+    expect(api.mutations()).toStrictEqual([]);
+  });
+
+  // ─── Dry-run ─────────────────────────────────────────────────────────────────
+  test('campaigns: dry-run on a fully drifted brand performs zero mutations', async () => {
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getAuthenticatedDomains: [],
+      getBrandedLinks: [],
+      getVerifiedSenders: [],
+      getListByName: () => undefined,
+      getUnsubscribeGroups: [],
+      getCustomFields: [],
+      getSegments: [{ id: 'tmp1', name: '__temp_leak' }],
+      getEventWebhookSettings: { enabled: false, url: '', bounce: false, dropped: false, spam_report: false, unsubscribe: false, group_unsubscribe: false },
+    });
+    const cf = fakeCf();
+
+    const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, options: { dryRun: true } });
+
+    expect(api.mutations()).toStrictEqual([]);
+    expect(cf.writes()).toStrictEqual([]);
+    expect(result.output.domainAuth.planned).toStrictEqual(['authenticate-domain', 'dns-records', 'validate']);
+    expect(result.output.linkBranding.planned).toStrictEqual(['brand-links', 'dns-records', 'validate', 'proxy-record']);
+    expect(Object.entries(result.output.senderIdentities || {}).map(([key, row]) => [key, row.planned]).sort(), 'one planned sender per row')
+      .toStrictEqual(SENDER_KEYS.map((key) => [key, 'create-sender']).sort());
+    expect(result.output.list.planned).toBe('create');
+    expect(result.output.unsubscribeGroups.planned.create).toStrictEqual(GROUP_KEYS.map((key) => GROUP_DEFINITIONS[key].name));
+    expect(result.output.customFields.planned.create.length).toBe(SENDGRID_FIELDS.length);
+    expect(result.output.segments.planned.create.length).toBe(SENDGRID_SEGMENTS.length);
+    expect(result.output.segments.planned.sweepOrphans).toBe(1);
+    expect(result.output.eventWebhook.planned.includes('url')).toBeTruthy();
+  });
+
+  // ─── domain-auth: interactive validation poll ────────────────────────────────
+  test('campaigns: interactive run polls validation until DNS propagates', async () => {
+    let validations = 0;
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getAuthenticatedDomains: [],
+      authenticateDomain: { id: 111, domain: DOMAIN, dns: DNS_FIXTURE },
+      validateDomain: () => {
+        validations++;
+        return structuredClone(validations === 1 ? VALIDATION_PENDING : VALIDATION_OK);
       },
-    },
-
-    {
-      name: 'campaigns: the defaults carry no company parent URL',
-      run: (ctx) => {
-        // omega-manager defaulted parent to the company's brand URL — the manager
-        // defaults layer must leave the choice to config. Since #677 the parent IS
-        // the resolved company, and `parent` is retired outright.
-        ctx.expect('parent' in DEFAULTS).toBe(false);
-        ctx.expect(DEFAULTS.marketing.campaigns.providers.sendgrid.listId).toBe(null);
-      },
-    },
-
-    // ─── Converged no-op ─────────────────────────────────────────────────────────
-
-    {
-      name: 'campaigns: fully converged brand is a zero-mutation no-op across all 6 operations',
-      run: async (ctx) => {
-        const api = fakeSendgrid(convergedResponses());
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.mutations()).toEqual([]);
-        ctx.expect(result.state.listId).toBe('lst_1');
-        ctx.expect(result.output.customFields.created).toBe(0);
-        ctx.expect(result.output.segments.created).toBe(0);
-        ctx.expect(result.output.eventWebhook.url).toBe('converged');
-      },
-    },
-
-    // ─── domain-auth ─────────────────────────────────────────────────────────────
-
-    {
-      name: 'campaigns: missing domain auth is created, DNS written, validated once — pending warns',
-      run: async (ctx) => {
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getAuthenticatedDomains: [],
-          authenticateDomain: { id: 111, domain: DOMAIN, dns: DNS_FIXTURE },
-          validateDomain: VALIDATION_PENDING,
-        });
-        const cf = fakeCf();
-
-        const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('warned');
-        ctx.expect(api.callsTo('authenticateDomain')[0].args).toEqual([DOMAIN, 'emailauth']);
-        ctx.expect(api.callsTo('validateDomain').length).toBe(1); // ONCE — no poll loop
-
-        const writes = cf.writes();
-        ctx.expect(writes.length).toBe(3);
-        ctx.expect(writes[0]).toEqual({
-          method: 'POST',
-          path: '/zones/zone-1/dns_records',
-          body: { type: 'CNAME', name: `emailauth.${DOMAIN}`, content: 'u123.wl001.sendgrid.net', ttl: 1, proxied: false, comment: 'SendGrid mail_cname' },
-        });
-        ctx.expect(result.output.domainAuth.valid).toBe(false);
-      },
-    },
-
-    {
-      name: 'campaigns: invalid domain auth with a wrong DNS record patches it and converges when validation passes',
-      run: async (ctx) => {
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getAuthenticatedDomains: [{ id: 111, domain: DOMAIN, valid: false, dns: DNS_FIXTURE }],
-          validateDomain: VALIDATION_OK,
-        });
-        const cf = fakeCf({
-          records: [{ id: 'rec-1', type: 'CNAME', name: `emailauth.${DOMAIN}`, content: 'stale.sendgrid.net' }],
-        });
-
-        const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('authenticateDomain').length).toBe(0); // reused, not recreated
-
-        const writes = cf.writes();
-        ctx.expect(writes.length).toBe(3);
-        ctx.expect(writes[0].method).toBe('PATCH');
-        ctx.expect(writes[0].path).toBe('/zones/zone-1/dns_records/rec-1');
-        ctx.expect(writes[1].method).toBe('POST');
-        ctx.expect(result.output.domainAuth.valid).toBe(true);
-      },
-    },
-
-    {
-      name: 'campaigns: no Cloudflare token → manual records + validation still attempted',
-      run: async (ctx) => {
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getAuthenticatedDomains: [],
-          authenticateDomain: { id: 111, domain: DOMAIN, dns: DNS_FIXTURE },
-          validateDomain: VALIDATION_PENDING,
-        });
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('warned');
-        ctx.expect(api.callsTo('validateDomain').length).toBe(1);
-        ctx.expect(result.output.domainAuth.manualRecords.length).toBe(3);
-        ctx.expect(result.output.domainAuth.manualRecords[0].name).toBe(`emailauth.${DOMAIN}`);
-      },
-    },
-
-    // ─── link-branding (#693) ────────────────────────────────────────────────────
-
-    // Run 1 on a fresh brand: the edge service wrote NO SendGrid records (its live
-    // domain-auth read found nothing yet), so this operation owns both link CNAMEs
-    // — and they must land BEFORE SendGrid is asked to validate them.
-    {
-      name: 'campaigns: a fresh brand gets both link CNAMEs written, then validated, then proxied',
-      run: async (ctx) => {
-        const cf = fakeCf(); // empty zone — nothing wrote the emailurl record yet
-        let writesAtValidation = null;
-
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getBrandedLinks: [],
-          createBrandedLink: { id: 333, domain: DOMAIN, subdomain: LINK_SUBDOMAIN, valid: false, dns: LINK_DNS_FIXTURE },
-          validateBrandedLink: () => {
-            writesAtValidation = cf.writes().length;
-            return structuredClone(LINK_VALIDATION_OK);
-          },
-        });
-
-        const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('createBrandedLink')[0].args).toEqual([DOMAIN, LINK_SUBDOMAIN]);
-        ctx.expect(writesAtValidation, 'both CNAMEs land BEFORE SendGrid is asked to validate').toBe(2);
-
-        const writes = cf.writes();
-        ctx.expect(writes.length).toBe(3);
-        ctx.expect(writes[0]).toEqual({
-          method: 'POST',
-          path: '/zones/zone-1/dns_records',
-          body: { type: 'CNAME', name: LINK_HOST, content: 'sendgrid.net', ttl: 1, proxied: false, comment: 'SendGrid domain_cname' },
-        });
-        ctx.expect(writes[1].body).toEqual({ type: 'CNAME', name: LINK_OWNER_HOST, content: 'sendgrid.net', ttl: 1, proxied: false, comment: 'SendGrid owner_cname' });
-        ctx.expect(writes[2].method, 'and only then does the record ride the proxy').toBe('PATCH');
-        ctx.expect(writes[2].body.name).toBe(LINK_HOST);
-        ctx.expect(writes[2].body.proxied).toBe(true);
-        ctx.expect(result.output.linkBranding).toEqual({ id: 333, valid: true, proxied: true });
-      },
-    },
-
-    {
-      name: 'campaigns: missing link branding is created and validated once — pending warns',
-      run: async (ctx) => {
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getBrandedLinks: [],
-          createBrandedLink: { id: 333, domain: DOMAIN, subdomain: LINK_SUBDOMAIN, valid: false, dns: LINK_DNS_FIXTURE },
-          validateBrandedLink: LINK_VALIDATION_PENDING,
-        });
-        // The emailurl CNAME the edge service already wrote this run, grey
-        const cf = fakeCf({ records: [EMAILURL_RECORD] });
-
-        const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('warned');
-        ctx.expect(api.callsTo('createBrandedLink')[0].args).toEqual([DOMAIN, LINK_SUBDOMAIN]);
-        ctx.expect(api.callsTo('validateBrandedLink').length).toBe(1); // ONCE — no poll loop
-        ctx.expect(result.output.linkBranding.valid).toBe(false);
-
-        const writes = cf.writes();
-        ctx.expect(writes.length, 'the matching emailurl record is left alone; only the owner CNAME is missing').toBe(1);
-        ctx.expect(writes[0].body.name).toBe(LINK_OWNER_HOST);
-        ctx.expect(!writes.some((w) => w.method === 'PATCH'), 'nothing is proxied until SendGrid validates').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'campaigns: link branding that already validated is a read-only converge that still flips a grey record',
-      run: async (ctx) => {
-        const api = fakeSendgrid(convergedResponses());
-        const cf = fakeCf({ records: [EMAILURL_RECORD] });
-
-        const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('createBrandedLink').length).toBe(0);
-        ctx.expect(api.callsTo('validateBrandedLink').length).toBe(0);
-        ctx.expect(result.output.linkBranding).toEqual({ id: 333, valid: true });
-
-        // A validated branding whose record is still grey costs no extra walk
-        ctx.expect(cf.writes()).toEqual([{
-          method: 'PATCH',
-          path: '/zones/zone-1/dns_records/rec-url',
-          body: { type: 'CNAME', name: LINK_HOST, content: 'sendgrid.net', ttl: 1, proxied: true, comment: 'SendGrid URL tracking' },
-        }]);
-      },
-    },
-
-    {
-      name: 'campaigns: an interactive run waits for validation, then flips the emailurl CNAME proxied',
-      run: async (ctx) => {
-        let validations = 0;
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getBrandedLinks: [{ id: 333, domain: DOMAIN, subdomain: LINK_SUBDOMAIN, valid: false, dns: LINK_DNS_FIXTURE }],
-          validateBrandedLink: () => {
-            validations++;
-            return structuredClone(validations === 1 ? LINK_VALIDATION_PENDING : LINK_VALIDATION_OK);
-          },
-        });
-        const cf = fakeCf({ records: [EMAILURL_RECORD] });
-        const tty = openTtyPrompt();
-
-        try {
-          const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
-
-          ctx.expect(result.status).toBe('success');
-          ctx.expect(api.callsTo('createBrandedLink').length).toBe(0); // reused, not recreated
-          ctx.expect(validations).toBe(2); // initial attempt + the poll's first re-check
-          ctx.expect(result.output.linkBranding).toEqual({ id: 333, valid: true, proxied: true });
-
-          const writes = cf.writes();
-          ctx.expect(writes[0].body.name).toBe(LINK_OWNER_HOST); // the missing half of the record set
-          ctx.expect(writes[1]).toEqual({
-            method: 'PATCH',
-            path: '/zones/zone-1/dns_records/rec-url',
-            body: { type: 'CNAME', name: LINK_HOST, content: 'sendgrid.net', ttl: 1, proxied: true, comment: 'SendGrid URL tracking' },
-          });
-        } finally {
-          tty.close();
-        }
-      },
-    },
-
-    {
-      name: 'campaigns: no Cloudflare token → the validated branding warns with the manual flip',
-      run: async (ctx) => {
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getBrandedLinks: [{ id: 333, domain: DOMAIN, subdomain: LINK_SUBDOMAIN, valid: false, dns: LINK_DNS_FIXTURE }],
-          validateBrandedLink: LINK_VALIDATION_OK,
-        });
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('warned');
-        ctx.expect(result.output.linkBranding).toEqual({ id: 333, valid: true, proxied: false });
-      },
-    },
-
-    // A subdomain brand's apex records belong to the PARENT brand's walk — the
-    // same line the edge service draws — so a branding created here would wait on
-    // CNAMEs this brand never writes.
-    {
-      name: 'campaigns: a subdomain project leaves link branding to the parent brand',
-      run: async (ctx) => {
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getAuthenticatedDomains: [],
-          authenticateDomain: { id: 112, domain: `app.${DOMAIN}`, dns: DNS_FIXTURE },
-          validateDomain: VALIDATION_OK,
-        });
-        const cf = fakeCf();
-
-        // An unresolved company keeps the run to the operations under test: the
-        // webhook op has nothing to point at, exactly as its own test pins.
-        const result = await runService(brandConfig({ url: `https://app.${DOMAIN}`, company: { id: 'parent-brand', url: null, images: {} } }), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('getBrandedLinks').length, 'the operation steps aside before it reads').toBe(0);
-        ctx.expect(result.output.linkBranding).toBe(undefined);
-      },
-    },
-
-    // ─── sender-identity ─────────────────────────────────────────────────────────
-
-    {
-      name: 'campaigns: a brand with no verified sender gets one per backend sender row',
-      run: async (ctx) => {
-        const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount().responses });
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status, result.error).toBe('success');
-        ctx.expect(createdSenders(api), 'each row made with its address, name and nickname').toEqual(expectedSenders(SENDER_KEYS));
-        ctx.expect(api.callsTo('deleteVerifiedSender')).toEqual([]);
-      },
-    },
-
-    {
-      name: 'campaigns: a verified offers@ sender is kept whatever its nickname, and the other rows are made',
-      run: async (ctx) => {
-        const offers = { id: 222, nickname: BRAND_NAME, from_email: SENDER_ROWS.marketing.email, verified: true };
-        const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount([offers]).responses });
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status, result.error).toBe('success');
-        ctx.expect(api.callsTo('deleteVerifiedSender'), 'the verified offers@ sender is kept').toEqual([]);
-        ctx.expect(createdSenders(api)).toEqual(expectedSenders(SENDER_KEYS.filter((key) => key !== 'marketing')));
-      },
-    },
-
-    {
-      name: 'campaigns: a second sender-identity run on a finished brand writes nothing',
-      run: async (ctx) => {
-        const account = senderAccount();
-        const api = fakeSendgrid({ ...convergedResponses(), ...account.responses });
-
-        await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-        const firstRunWrites = api.mutations().length;
-
-        ctx.expect(account.senders.map((sender) => sender.from_email).sort(), 'the first run finished every row').toEqual(SENDER_KEYS.map((key) => SENDER_ROWS[key].email).sort());
-
-        const second = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(second.status, second.error).toBe('success');
-        ctx.expect(api.mutations().slice(firstRunWrites), 'the second run makes no call that writes').toEqual([]);
-      },
-    },
-
-    {
-      name: 'campaigns: one row\'s unverified sender is remade and the other rows are left alone',
-      run: async (ctx) => {
-        const senders = rowSenders().map((sender) => (sender.from_email === SENDER_ROWS.hello.email ? { ...sender, verified: false } : sender));
-        const unverified = senders.find((sender) => !sender.verified);
-        const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount(senders).responses });
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status, result.error).toBe('success');
-        ctx.expect(api.callsTo('deleteVerifiedSender').map((call) => call.args), 'only the unverified one is removed').toEqual([[unverified.id]]);
-        ctx.expect(createdSenders(api), 'only that row is made again').toEqual([expectedSender('hello')]);
-      },
-    },
-
-    {
-      name: 'campaigns: a row\'s nickname on another address is replaced when unverified and warns when verified, for that row only',
-      run: async (ctx) => {
-        // The newsletter row's nickname holds an address from before the contact domain moved
-        const squatted = (verified) => rowSenders().map((sender) => (sender.nickname === nicknameOf('newsletter')
-          ? { id: 9376, nickname: sender.nickname, from_email: 'newsletter@old-domain.test', verified }
-          : sender));
-
-        const unverifiedApi = fakeSendgrid({ ...convergedResponses(), ...senderAccount(squatted(false)).responses });
-        const replaced = await runService(brandConfig(), { sendgrid: unverifiedApi, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(replaced.status, replaced.error).toBe('success');
-        ctx.expect(unverifiedApi.callsTo('deleteVerifiedSender').map((call) => call.args), 'the unverified squatter is removed').toEqual([[9376]]);
-        ctx.expect(createdSenders(unverifiedApi), 'and that row alone is made').toEqual([expectedSender('newsletter')]);
-
-        const verifiedApi = fakeSendgrid({ ...convergedResponses(), ...senderAccount(squatted(true)).responses });
-        const warned = await runService(brandConfig(), { sendgrid: verifiedApi, serviceData: { listId: 'lst_1' } });
-        const identities = warned.output.senderIdentities;
-
-        ctx.expect(warned.status).toBe('warned');
-        ctx.expect(verifiedApi.mutations(), 'a verified squatter is never deleted, and nothing else is written').toEqual([]);
-        ctx.expect(identities.newsletter.staleNickname, 'the warning is on the newsletter row').toBe('newsletter@old-domain.test');
-        ctx.expect(SENDER_KEYS.filter((key) => key !== 'newsletter' && identities[key]?.staleNickname), 'no other row warns').toEqual([]);
-      },
-    },
-
-    {
-      name: 'campaigns: no brand.address and no prompt warns once and makes no sender',
-      run: async (ctx) => {
-        const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount().responses });
-
-        const result = await runService(brandConfig({ address: null }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('warned');
-        ctx.expect(result.warned.filter((entry) => entry.operation === 'sender-identity').length, 'one warning for the operation').toBe(1);
-        ctx.expect(api.callsTo('createVerifiedSender')).toEqual([]);
-      },
-    },
-
-    {
-      name: 'campaigns: a missing brand.address is ASKED for once, behind ONE gate, and every row is made with it (#635)',
-      run: async (ctx) => {
-        const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
-        const api = fakeSendgrid({ ...convergedResponses(), ...senderAccount().responses });
-
-        const tty = openTtyPrompt();
-        try {
-          const run = runService(brandConfig({ address: null }), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot });
-          await tty.answer('Set up now?', '\r');                       // ONE gate for all five fields
-          await tty.answer('Street address', '500 Fixture Ave\r');
-          await tty.answer('City', 'Testville\r');
-          await tty.answer('State / region', 'CA\r');
-          await tty.answer('Postal code', '90210\r');
-          await tty.answer('Country', 'USA\r');
-          const result = await run;
-
-          // A second ask would wait on keys never typed, so the run settling proves one ask
-          ctx.expect(result.status, result.error).toBe('success');
-          ctx.expect(createdSenders(api), 'every row is made on the address just entered').toEqual(expectedSenders(SENDER_KEYS, {
-            line1: '500 Fixture Ave', line2: '', city: 'Testville', region: 'CA', postalCode: '90210', country: 'USA',
-          }));
-          // ...and it landed as ONE brand.address object, comments intact
-          const written = readConfigSource(brandRoot);
-          ctx.expect(written).toMatch(/500 Fixture Ave/);
-          ctx.expect(written).toMatch(/Testville/);
-          ctx.expect(written).toMatch(/\/\/ stays single-quoted/);
-        } finally {
-          tty.close();
-        }
-      },
-    },
-
-    {
-      name: 'campaigns: skipping the address gate keeps the CAN-SPAM warn and writes nothing (#635)',
-      run: async (ctx) => {
-        const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
-        const api = fakeSendgrid({ ...convergedResponses(), getVerifiedSenders: [] });
-
-        const tty = openTtyPrompt();
-        try {
-          const run = runService(brandConfig({ address: null }), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot });
-          await tty.answer('Set up now?', `${DOWN}\r`);                 // Skip for now
-          const result = await run;
-
-          ctx.expect(result.status).toBe('warned');
-          ctx.expect(result.warned.filter((entry) => entry.operation === 'sender-identity').length).toBe(1);
-          ctx.expect(api.callsTo('createVerifiedSender').length).toBe(0);
-          ctx.expect(readConfigSource(brandRoot)).not.toMatch(/address/);
-        } finally {
-          tty.close();
-        }
-      },
-    },
-
-    // ─── list ────────────────────────────────────────────────────────────────────
-
-    {
-      name: 'campaigns: a configured listId is verified and kept',
-      run: async (ctx) => {
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getList: { id: 'lst_cfg', name: 'Renamed In SendGrid' },
-        });
-
-        const result = await runService(brandConfig({ listId: 'lst_cfg' }), { sendgrid: api });
-
-        ctx.expect(api.callsTo('getList')[0].args).toEqual(['lst_cfg']);
-        ctx.expect(api.callsTo('createList').length).toBe(0);
-        ctx.expect(result.state.listId).toBe('lst_cfg');
-      },
-    },
-
-    {
-      name: 'campaigns: a stale known id falls back to name lookup',
-      run: async (ctx) => {
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getList: () => null,
-          getListByName: { id: 'lst_2', name: BRAND_NAME },
-        });
-
-        const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_gone' }, brandRoot });
-
-        ctx.expect(result.state.listId).toBe('lst_2');
-        ctx.expect(api.callsTo('createList').length).toBe(0);
-
-        const written = readConfigSource(brandRoot);
-        ctx.expect(written.includes('listId: "lst_2",')).toBeTruthy();
-        ctx.expect(written.includes("id: 'fixture-brand', // stays single-quoted")).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'campaigns: no list anywhere → created and stored in state',
-      run: async (ctx) => {
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getListByName: () => undefined,
-          createList: { id: 'lst_new', name: BRAND_NAME },
-        });
-
-        const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
-        const result = await runService(brandConfig(), { sendgrid: api, brandRoot });
-
-        ctx.expect(api.callsTo('createList')[0].args).toEqual([BRAND_NAME]);
-        ctx.expect(result.state.listId).toBe('lst_new');
-        ctx.expect(api.callsTo('getList').length).toBe(0); // nothing known to verify
-
-        const written = readConfigSource(brandRoot);
-        ctx.expect(written.includes('listId: "lst_new",')).toBeTruthy();
-        ctx.expect(written.includes('// Fixture Brand — hand-edited writeback target')).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'campaigns: config-known id writes nothing; a state-known id is promoted into omega.json5',
-      run: async (ctx) => {
-        // Config already carries the id — the file stays byte-identical (the group
-        // ids are in the file too, or the unsubscribe-groups op would land them)
-        const configuredRoot = makeBrandRoot(GROUPS_WRITEBACK_CONFIG);
-        const before = readConfigSource(configuredRoot);
-        await runService(brandConfig({ listId: 'lst_1', groups: GROUP_IDS }), { sendgrid: fakeSendgrid(convergedResponses()), brandRoot: configuredRoot });
-        ctx.expect(readConfigSource(configuredRoot)).toBe(before);
-
-        // The same id known only from state — promoted into the file
-        const stateRoot = makeBrandRoot(WRITEBACK_CONFIG);
-        await runService(brandConfig(), { sendgrid: fakeSendgrid(convergedResponses()), serviceData: { listId: 'lst_1' }, brandRoot: stateRoot });
-        ctx.expect(readConfigSource(stateRoot).includes('listId: "lst_1",')).toBeTruthy();
-      },
-    },
-
-    // ─── unsubscribe-groups ──────────────────────────────────────────────────────
-
-    {
-      name: 'campaigns: the group table covers every key @omega.js/backend sends through',
-      run: (ctx) => {
-        // The keys are @omega.js/backend's SSOT; the names/descriptions are this
-        // service's. A key with no row would send through a group nothing provisions.
-        ctx.expect(GROUP_KEYS).toEqual(BACKEND_GROUP_KEYS);
-        for (const key of BACKEND_GROUP_KEYS) {
-          ctx.expect(GROUP_DEFINITIONS[key].name, `${key} has a group name`).toBeTruthy();
-          ctx.expect(GROUP_DEFINITIONS[key].description, `${key} has a recipient-facing description`).toBeTruthy();
-        }
-        // Brand-neutral names: sibling brands on ONE account must match the same groups
-        const names = BACKEND_GROUP_KEYS.map((key) => GROUP_DEFINITIONS[key].name);
-        ctx.expect(new Set(names).size, 'group names are unique').toBe(names.length);
-        ctx.expect(!names.some((name) => name.includes(BRAND_NAME)), 'no brand name in a group name').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'campaigns: an account with no groups gets all seven created, ids written to omega.json5',
-      run: async (ctx) => {
-        const created = [];
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getUnsubscribeGroups: [],
-          createUnsubscribeGroup: (name, description) => {
-            created.push({ name, description });
-            const key = GROUP_KEYS.find((k) => GROUP_DEFINITIONS[k].name === name);
-            return { id: GROUP_IDS[key], name, description };
-          },
-        });
-
-        const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(created).toEqual(GROUP_KEYS.map((key) => ({ name: GROUP_DEFINITIONS[key].name, description: GROUP_DEFINITIONS[key].description })));
-        ctx.expect(result.output.unsubscribeGroups.created).toBe(GROUP_KEYS.length);
-
-        const written = readConfigSource(brandRoot);
-        for (const key of GROUP_KEYS) {
-          ctx.expect(written.includes(`${key}: ${GROUP_IDS[key]},`), `${key} id landed in omega.json5`).toBeTruthy();
-        }
-        ctx.expect(written.includes('// Fixture Brand — hand-edited writeback target')).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'campaigns: groups already on the account are matched by NAME, never recreated',
-      run: async (ctx) => {
-        // The sibling-brand case: another brand on this SendGrid account made them,
-        // so this brand adopts the SAME ids instead of creating duplicates
-        const api = fakeSendgrid(convergedResponses());
-
-        const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot });
-
-        ctx.expect(api.callsTo('createUnsubscribeGroup').length).toBe(0);
-        ctx.expect(result.output.unsubscribeGroups.created).toBe(0);
-
-        const written = readConfigSource(brandRoot);
-        for (const key of GROUP_KEYS) {
-          ctx.expect(written.includes(`${key}: ${GROUP_IDS[key]},`), `${key} id landed in omega.json5`).toBeTruthy();
-        }
-      },
-    },
-
-    {
-      name: 'campaigns: only the groups missing from the account are created',
-      run: async (ctx) => {
-        const present = GROUP_KEYS.filter((key) => key !== 'security' && key !== 'internal');
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getUnsubscribeGroups: accountGroups(present),
-          createUnsubscribeGroup: (name, description) => {
-            const key = GROUP_KEYS.find((k) => GROUP_DEFINITIONS[k].name === name);
-            return { id: GROUP_IDS[key], name, description };
-          },
-        });
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot: makeBrandRoot(WRITEBACK_CONFIG) });
-
-        ctx.expect(api.callsTo('createUnsubscribeGroup').map((c) => c.args[0])).toEqual([GROUP_DEFINITIONS.security.name, GROUP_DEFINITIONS.internal.name]);
-        ctx.expect(result.output.unsubscribeGroups.created).toBe(2);
-      },
-    },
-
-    {
-      name: 'campaigns: a brand whose config already carries the ids writes nothing',
-      run: async (ctx) => {
-        const configuredRoot = makeBrandRoot(GROUPS_WRITEBACK_CONFIG);
-        const before = readConfigSource(configuredRoot);
-
-        const result = await runService(
-          brandConfig({ listId: 'lst_1', groups: GROUP_IDS }),
-          { sendgrid: fakeSendgrid(convergedResponses()), brandRoot: configuredRoot },
-        );
-
-        ctx.expect(result.output.unsubscribeGroups.written).toBe(0);
-        ctx.expect(readConfigSource(configuredRoot)).toBe(before);
-      },
-    },
-
-    // ─── custom-fields ───────────────────────────────────────────────────────────
-
-    {
-      name: 'campaigns: the two name fields SendGrid stores natively are never custom fields (#695)',
-      run: async (ctx) => {
-        // First/last name live in SendGrid's RESERVED contact columns, native on its
-        // provider row, so the one `fieldsForProvider()` derivation leaves them out on
-        // BOTH sides: never provisioned here, never written by the contact sync.
-        const names = SENDGRID_FIELDS.map((field) => field.name);
-        ctx.expect(!names.includes('user_personal_name_first'), `the first-name field is native, got ${names.join(', ')}`).toBeTruthy();
-        ctx.expect(!names.includes('user_personal_name_last'), `the last-name field is native, got ${names.join(', ')}`).toBeTruthy();
-
-        // And an account carrying that view converges with nothing created — the two
-        // names are not missing fields, they are fields SendGrid owns
-        const api = fakeSendgrid(convergedResponses());
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(result.output.customFields.total).toBe(SENDGRID_FIELDS.length);
-        ctx.expect(api.callsTo('createCustomField')).toEqual([]);
-      },
-    },
-
-    {
-      name: 'campaigns: missing and type-mismatched fields are created/recreated from the SSOT',
-      run: async (ctx) => {
-        const converged = convergedResponses().getCustomFields;
-        const initial = converged.slice(1); // first field missing
-        initial[0] = { ...initial[0], field_type: 'Text' === initial[0].field_type ? 'Number' : 'Text' }; // second mismatched
-
-        let reads = 0;
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getCustomFields: () => (reads += 1) === 1 ? structuredClone(initial) : structuredClone(converged),
-          deleteCustomField: null,
-          createCustomField: { id: 'f_new' },
-        });
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('deleteCustomField')[0].args).toEqual([initial[0].id]);
-        ctx.expect(api.callsTo('createCustomField').length).toBe(2); // the missing one + the recreated one
-        ctx.expect(result.output.customFields.created).toBe(1);
-        ctx.expect(result.output.customFields.recreated).toBe(1);
-      },
-    },
-
-    // ─── segments ────────────────────────────────────────────────────────────────
-
-    {
-      name: 'campaigns: stale segments PATCH in place, missing ones are created, __temp_ orphans are swept',
-      run: async (ctx) => {
-        const list = convergedResponses().getSegments;
-        const initial = [{ id: 'tmp1', name: '__temp_leak' }, ...list.slice(1)]; // segment 0 missing
-        const staleId = 'seg1';
-        const expectedDsl = (i) => buildQueryDsl(SENDGRID_SEGMENTS[i].conditions, SENDGRID_SEGMENTS[i].logic);
-
-        let reads = 0;
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getSegments: () => (reads += 1) === 1 ? structuredClone(initial) : structuredClone(list),
-          getSegment: (id) => id === staleId
-            ? { id, name: SENDGRID_SEGMENTS[1].name, query_dsl: 'SELECT stale' }
-            : convergedResponses().getSegment(id),
-          updateSegment: {},
-          deleteSegment: null,
-          createSegment: { id: 'seg_new' },
-        });
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('deleteSegment')[0].args).toEqual(['tmp1']);
-        ctx.expect(api.callsTo('updateSegment')[0].args).toEqual([staleId, SENDGRID_SEGMENTS[1].name, expectedDsl(1)]);
-        ctx.expect(api.callsTo('createSegment')[0].args).toEqual([SENDGRID_SEGMENTS[0].name, expectedDsl(0)]);
-      },
-    },
-
-    {
-      name: 'campaigns: a rejected segment PATCH falls back to delete + recreate',
-      run: async (ctx) => {
-        const list = convergedResponses().getSegments;
-        const staleId = 'seg2';
-
-        let reads = 0;
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getSegments: () => { reads += 1; return structuredClone(list); },
-          getSegment: (id) => id === staleId
-            ? { id, name: SENDGRID_SEGMENTS[2].name, query_dsl: 'SELECT stale' }
-            : convergedResponses().getSegment(id),
-          updateSegment: () => { throw new Error('PATCH not supported for this segment'); },
-          deleteSegment: null,
-          createSegment: { id: 'seg_recreated' },
-        });
-
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('deleteSegment')[0].args).toEqual([staleId]);
-        ctx.expect(api.callsTo('createSegment')[0].args[0]).toBe(SENDGRID_SEGMENTS[2].name);
-      },
-    },
-
-    // ─── event-webhook ───────────────────────────────────────────────────────────
-
-    {
-      name: 'campaigns: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped (#635)',
-      run: async (ctx) => {
-        const api = fakeSendgrid({ ...convergedResponses(), updateEventWebhookSettings: {} });
-
-        await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' }, webhookKey: false });
-
-        // OMEGA mints its own key, so the run never steps aside for it
-        const minted = process.env.OMEGA_WEBHOOK_KEY;
-        ctx.expect(minted).toMatch(/^[A-Za-z0-9_-]{43}$/);
-        // ...and the freshly minted key is what the forwarder URL is built from
-        ctx.expect(api.callsTo('getEventWebhookSettings').length).toBe(1);
-        ctx.expect(api.callsTo('updateEventWebhookSettings').map((c) => c.args)).toEqual([
-          [{ url: `https://api.${DOMAIN}/omega/marketing/webhook/forward?provider=sendgrid&key=${minted}` }],
-        ]);
-      },
-    },
-
-    {
-      name: 'campaigns: a company that resolved no url → nothing to point the webhook at',
-      run: async (ctx) => {
-        const api = fakeSendgrid(convergedResponses());
-
-        const result = await runService(brandConfig({ company: { id: 'parent-brand', url: null, images: {} } }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('getEventWebhookSettings').length).toBe(0);
-        ctx.expect(result.output.eventWebhook).toBe(undefined);
-      },
-    },
-
-    {
-      name: 'campaigns: a company on a default Pages host points the Event Webhook at its project\'s Cloud Functions forwarder',
-      run: async (ctx) => {
-        const api = fakeSendgrid({ ...convergedResponses(), updateEventWebhookSettings: {} });
-
-        const result = await runService(
-          brandConfig({ company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {} } }),
-          { sendgrid: api, serviceData: { listId: 'lst_1' }, companyConfig: { cloud: { config: { projectId: 'parent-app' } } } },
-        );
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('updateEventWebhookSettings')[0].args[0]).toEqual({
-          url: `https://us-central1-parent-app.cloudfunctions.net/omega_api/omega/marketing/webhook/forward?provider=sendgrid&key=${WEBHOOK_KEY}`,
-        });
-      },
-    },
-
-    {
-      name: 'campaigns: a company on a default Pages host with no project id is no forwarder to point the Event Webhook at',
-      run: async (ctx) => {
-        const api = fakeSendgrid(convergedResponses());
-
-        const result = await runService(brandConfig({ company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {} } }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('getEventWebhookSettings').length, 'never api.parent-org.github.io, a host nobody serves').toBe(0);
-        ctx.expect(result.output.eventWebhook).toBe(undefined);
-      },
-    },
-
-    {
-      name: 'campaigns: company.webhooks = false is the deliberate account opt-out (#677)',
-      run: async (ctx) => {
-        // The playground's real state: the SendGrid ACCOUNT is shared with brands
-        // this walk does not own, and its one account-level webhook is theirs.
-        const api = fakeSendgrid(convergedResponses());
-
-        const result = await runService(brandConfig({ webhooks: false }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('getEventWebhookSettings').length).toBe(0);
-        ctx.expect(result.output.eventWebhook).toBe(undefined);
-      },
-    },
-
-    {
-      name: 'campaigns: webhook drift is patched with the minimum diff against the parent forwarder',
-      run: async (ctx) => {
-        const parentUrl = `https://api.parent-brand.test/omega/marketing/webhook/forward?provider=sendgrid&key=${WEBHOOK_KEY}`;
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getEventWebhookSettings: {
-            enabled: true, url: 'https://old.example.com/hook',
-            bounce: true, dropped: false, spam_report: true, unsubscribe: true, group_unsubscribe: true,
-          },
-          updateEventWebhookSettings: {},
-        });
-
-        const result = await runService(brandConfig({ company: { id: 'parent-brand', url: 'https://parent-brand.test', images: {} } }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(api.callsTo('updateEventWebhookSettings')[0].args[0]).toEqual({ url: parentUrl, dropped: true });
-      },
-    },
-
-    // ─── no person ───────────────────────────────────────────────────────────────
-
-    {
-      name: 'campaigns: the walk has no contact-person operation and converges without a person',
-      run: async (ctx) => {
-        ctx.expect(OPERATIONS.campaigns.map((operation) => operation.name).includes('contact-person')).toBe(false);
-
-        const api = fakeSendgrid(convergedResponses());
-        const result = await runService(brandConfig(), { sendgrid: api, serviceData: { listId: 'lst_1' } });
-
-        ctx.expect(result.status, result.error).toBe('success');
-        ctx.expect(api.mutations()).toEqual([]);
-      },
-    },
-
-    // ─── Dry-run ─────────────────────────────────────────────────────────────────
-
-    {
-      name: 'campaigns: dry-run on a fully drifted brand performs zero mutations',
-      run: async (ctx) => {
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getAuthenticatedDomains: [],
-          getBrandedLinks: [],
-          getVerifiedSenders: [],
-          getListByName: () => undefined,
-          getUnsubscribeGroups: [],
-          getCustomFields: [],
-          getSegments: [{ id: 'tmp1', name: '__temp_leak' }],
-          getEventWebhookSettings: { enabled: false, url: '', bounce: false, dropped: false, spam_report: false, unsubscribe: false, group_unsubscribe: false },
-        });
-        const cf = fakeCf();
-
-        const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, options: { dryRun: true } });
-
-        ctx.expect(api.mutations()).toEqual([]);
-        ctx.expect(cf.writes()).toEqual([]);
-        ctx.expect(result.output.domainAuth.planned).toEqual(['authenticate-domain', 'dns-records', 'validate']);
-        ctx.expect(result.output.linkBranding.planned).toEqual(['brand-links', 'dns-records', 'validate', 'proxy-record']);
-        ctx.expect(Object.entries(result.output.senderIdentities || {}).map(([key, row]) => [key, row.planned]).sort(), 'one planned sender per row')
-          .toEqual(SENDER_KEYS.map((key) => [key, 'create-sender']).sort());
-        ctx.expect(result.output.list.planned).toBe('create');
-        ctx.expect(result.output.unsubscribeGroups.planned.create).toEqual(GROUP_KEYS.map((key) => GROUP_DEFINITIONS[key].name));
-        ctx.expect(result.output.customFields.planned.create.length).toBe(SENDGRID_FIELDS.length);
-        ctx.expect(result.output.segments.planned.create.length).toBe(SENDGRID_SEGMENTS.length);
-        ctx.expect(result.output.segments.planned.sweepOrphans).toBe(1);
-        ctx.expect(result.output.eventWebhook.planned.includes('url')).toBeTruthy();
-      },
-    },
-
-    // ─── domain-auth: interactive validation poll ────────────────────────────────
-
-    {
-      name: 'campaigns: interactive run polls validation until DNS propagates',
-      run: async (ctx) => {
-        let validations = 0;
-        const api = fakeSendgrid({
-          ...convergedResponses(),
-          getAuthenticatedDomains: [],
-          authenticateDomain: { id: 111, domain: DOMAIN, dns: DNS_FIXTURE },
-          validateDomain: () => {
-            validations++;
-            return structuredClone(validations === 1 ? VALIDATION_PENDING : VALIDATION_OK);
-          },
-        });
-        const cf = fakeCf();
-        const tty = openTtyPrompt();
-
-        try {
-          const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
-
-          ctx.expect(result.status).toBe('success');
-          ctx.expect(result.output.domainAuth.valid).toBe(true);
-          ctx.expect(validations).toBe(2); // initial attempt + the poll's first re-check
-        } finally {
-          tty.close();
-        }
-      },
-    },
-  ],
+    });
+    const cf = fakeCf();
+    const tty = openTtyPrompt();
+
+    try {
+      const result = await runService(brandConfig(), { sendgrid: api, cloudflare: cf, serviceData: { listId: 'lst_1' } });
+
+      expect(result.status).toBe('success');
+      expect(result.output.domainAuth.valid).toBe(true);
+      expect(validations).toBe(2); // initial attempt + the poll's first re-check
+    } finally {
+      tty.close();
+    }
+  });
 });

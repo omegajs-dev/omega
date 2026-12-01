@@ -3,7 +3,8 @@
 // tested pieces (discoverTargets, resolveTargetNode, watch-all's forwarding
 // pattern); the SELECTION is the behavior with rules worth pinning: default
 // set, --target=/--all, unknown tokens, backend-first ordering.
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -376,890 +377,722 @@ async function bootWithCaPem({ pem, inherited, brandRoot }) {
   return legEnvs;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'dev',
-  tests: [
-    {
-      name: 'default set is the local web loop — web + backend, GUI targets stay down',
-      run: (ctx) => {
-        const { selected } = selectDevTargets({ available: ALL_TARGETS });
+describe('dev', () => {
+  test('default set is the local web loop — web + backend, GUI targets stay down', () => {
+    const { selected } = selectDevTargets({ available: ALL_TARGETS });
 
-        ctx.expect(selected, 'backend boots first (publishes the port map)').toEqual(['backend', 'web']);
+    expect(selected, 'backend boots first (publishes the port map)').toStrictEqual(['backend', 'web']);
+  });
+
+  test('the boot order is by TYPE: a backend NAMED api still boots first', () => {
+    const available = named(['site', 'web'], ['api', 'backend']);
+
+    expect(selectDevTargets({ available, target: 'site,api' }).selected, 'the emulator publishes the port map the web leg reads, whatever it is called').toStrictEqual(['api', 'site']);
+    expect(selectDevTargets({ available, all: true }).selected).toStrictEqual(['api', 'site']);
+  });
+
+  test('--target= is the exact set; --all boots every leg', () => {
+    expect(selectDevTargets({ available: ALL_TARGETS, target: 'web' }).selected).toStrictEqual(['web']);
+    expect(selectDevTargets({ available: ALL_TARGETS, target: 'desktop,web' }).selected, '--target= can opt GUI targets in — a GUI leg still needs naming').toStrictEqual(['desktop', 'web']);
+    expect(selectDevTargets({ available: ALL_TARGETS, all: true }).selected, 'backend still first under --all').toStrictEqual(['backend', 'web', 'desktop', 'extension']);
+  });
+
+  test('a token naming no dev leg STOPS the boot — never a matched subset', () => {
+    assert.throws(() => selectDevTargets({ available: named(['web', 'web']), target: 'web,mobile' }), (error) => {
+        expect(error.refusal).toBe(true);
+        expect(error.message, 'no mobile dev leg exists (MAM parked)').toMatch(/Unknown --target token "mobile"/);
+        expect(error.message, 'the error names the legs this brand HAS').toMatch(/this brand's targets are web/);
+        return true;
+      });
+  });
+
+  // The vocabulary is the brand's declared NAMES, the same list `test`, `deploy`
+  // and `update` take (#886): a type word this brand never named is a typo, and
+  // a typo stops the boot instead of quietly booting the rest.
+  test('a type word that names no target in THIS brand is refused, not skipped', () => {
+    assert.throws(() => selectDevTargets({ available: named(['web', 'web']), target: 'web,backend' }), (error) => {
+        expect(error.refusal).toBe(true);
+        expect(error.message).toMatch(/Unknown --target token "backend"/);
+        expect(error.message).toMatch(/this brand's targets are web/);
+        return true;
+      });
+
+    // A brand whose web target is NAMED site answers to `site`, never to `web`
+    expect(selectDevTargets({ available: named(['site', 'web']), target: 'site' }).selected).toStrictEqual(['site']);
+    expect(() => selectDevTargets({ available: named(['site', 'web']), target: 'web' })).toThrow(/Unknown --target token "web"/);
+  });
+
+  test('a web-only brand defaults to just web — no phantom backend leg', () => {
+    const { selected } = selectDevTargets({ available: named(['web', 'web']) });
+
+    expect(selected, 'the default set adapts to the brand instead of warning').toStrictEqual(['web']);
+  });
+
+  // The retired pickers (#780) — refused before anything boots, never ignored
+  // and never aliased onto --target=
+  test('--only and --except are REFUSED, naming --target=', async () => {
+    const root = stageBrand();
+
+    await assert.rejects((() => bootDev(root, { only: 'web' }))(), (error) => {
+        expect(error.refusal, 'a refusal prints its message alone (no stack)').toBe(true);
+        expect(error.message).toMatch(/--only is retired: pick targets with --target=/);
+        return true;
+      });
+    await expect((() => bootDev(root, { except: 'backend' }))()).rejects.toThrow(/--except is retired/);
+    await expect((() => bootDev(root, { target: 'mobile' }))()).rejects.toThrow(/Unknown --target token "mobile"/);
+  });
+
+  // ─── Boot sequence ───────────────────────────────────────────────────────────
+  test('boot opens with the manage cycle, THEN spawns the target legs — brand asset edits land on restart', async () => {
+    boot.length = 0;
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    const outcome = await bootDev(root, { target: 'web' });
+
+    expect(outcome, 'the orchestrator stays alive after booting').toBe('running');
+    expect(boot, 'the full service walk runs against the brand root before any target leg starts').toStrictEqual(['sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
+  });
+
+  test('a manage cycle with errors stops dev boot loudly — no target leg spawns', async () => {
+    boot.length = 0;
+    manageReport = { hasErrors: true, results: {}, brand: {} };
+    const root = stageBrand();
+
+    await expect((() => bootDev(root, { target: 'web' }))()).rejects.toThrow(/manage/i);
+    expect(boot, 'nothing booted on top of a broken brand').toStrictEqual(['sweep:@omega.js/web', `manage:${root}`]);
+  });
+
+  test('the boot manage cycle runs non-interactive — human gates skip instead of blocking the boot', async () => {
+    resetRecorders();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    await bootDev(root, { target: 'web' });
+
+    expect(nonInteractiveAt.manage, 'the boot walk runs under OMEGA_NON_INTERACTIVE — no console confirm, consent flow, or secret paste can stall it').toStrictEqual(['1']);
+  });
+
+  test('the non-interactive switch is restored before any leg spawns — the dev servers stay interactive', async () => {
+    resetRecorders();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    await bootDev(root, { target: 'web' });
+
+    expect(boot, 'the boot still runs manage, then the leg').toStrictEqual(['sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
+    expect(nonInteractiveAt.spawn, 'the switch is off the process env again by spawn time').toStrictEqual([undefined]);
+    expect(nonInteractiveAt.spawnEnv, "the leg's inherited env carries no switch").toStrictEqual([undefined]);
+    expect(process.env.OMEGA_NON_INTERACTIVE, 'and nothing leaks past the boot').toBe(undefined);
+  });
+
+  test('omega dev --local links the whole brand from the monorepo once, before the sweep and the legs', async () => {
+    resetRecorders();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    await bootDev(root, { target: 'web', local: true });
+
+    expect(boot).toStrictEqual([`link:${root}<-/the/monorepo`, 'sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
+  });
+
+  test('a clean report with pending human gates still boots the legs — pending is not an error', async () => {
+    resetRecorders();
+    manageReport = {
+      hasErrors: false,
+      brand: {},
+      results: {
+        cloud: {
+          status: 'warned',
+          output: { billing: { needsInteractive: 'pick a billing account' } },
+        },
       },
-    },
-
-    {
-      name: 'the boot order is by TYPE: a backend NAMED api still boots first',
-      run: (ctx) => {
-        const available = named(['site', 'web'], ['api', 'backend']);
-
-        ctx.expect(selectDevTargets({ available, target: 'site,api' }).selected, 'the emulator publishes the port map the web leg reads, whatever it is called').toEqual(['api', 'site']);
-        ctx.expect(selectDevTargets({ available, all: true }).selected).toEqual(['api', 'site']);
-      },
-    },
-
-    {
-      name: '--target= is the exact set; --all boots every leg',
-      run: (ctx) => {
-        ctx.expect(selectDevTargets({ available: ALL_TARGETS, target: 'web' }).selected).toEqual(['web']);
-        ctx.expect(selectDevTargets({ available: ALL_TARGETS, target: 'desktop,web' }).selected, '--target= can opt GUI targets in — a GUI leg still needs naming').toEqual(['desktop', 'web']);
-        ctx.expect(selectDevTargets({ available: ALL_TARGETS, all: true }).selected, 'backend still first under --all').toEqual(['backend', 'web', 'desktop', 'extension']);
-      },
-    },
-
-    {
-      name: 'a token naming no dev leg STOPS the boot — never a matched subset',
-      run: (ctx) => {
-        ctx.expect(() => selectDevTargets({ available: named(['web', 'web']), target: 'web,mobile' })).toThrow((error) => {
-            ctx.expect(error.refusal).toBe(true);
-            ctx.expect(error.message, 'no mobile dev leg exists (MAM parked)').toMatch(/Unknown --target token "mobile"/);
-            ctx.expect(error.message, 'the error names the legs this brand HAS').toMatch(/this brand's targets are web/);
-            return true;
-          });
-      },
-    },
-
-    // The vocabulary is the brand's declared NAMES, the same list `test`, `deploy`
-    // and `update` take (#886): a type word this brand never named is a typo, and
-    // a typo stops the boot instead of quietly booting the rest.
-    {
-      name: 'a type word that names no target in THIS brand is refused, not skipped',
-      run: (ctx) => {
-        ctx.expect(() => selectDevTargets({ available: named(['web', 'web']), target: 'web,backend' })).toThrow((error) => {
-            ctx.expect(error.refusal).toBe(true);
-            ctx.expect(error.message).toMatch(/Unknown --target token "backend"/);
-            ctx.expect(error.message).toMatch(/this brand's targets are web/);
-            return true;
-          });
-
-        // A brand whose web target is NAMED site answers to `site`, never to `web`
-        ctx.expect(selectDevTargets({ available: named(['site', 'web']), target: 'site' }).selected).toEqual(['site']);
-        ctx.expect(() => selectDevTargets({ available: named(['site', 'web']), target: 'web' })).toThrow(/Unknown --target token "web"/);
-      },
-    },
-
-    {
-      name: 'a web-only brand defaults to just web — no phantom backend leg',
-      run: (ctx) => {
-        const { selected } = selectDevTargets({ available: named(['web', 'web']) });
-
-        ctx.expect(selected, 'the default set adapts to the brand instead of warning').toEqual(['web']);
-      },
-    },
-
-    // The retired pickers (#780) — refused before anything boots, never ignored
-    // and never aliased onto --target=
-    {
-      name: '--only and --except are REFUSED, naming --target=',
-      run: async (ctx) => {
-        const root = stageBrand();
-
-        await ctx.expect((() => bootDev(root, { only: 'web' }))()).rejects.toThrow((error) => {
-            ctx.expect(error.refusal, 'a refusal prints its message alone (no stack)').toBe(true);
-            ctx.expect(error.message).toMatch(/--only is retired: pick targets with --target=/);
-            return true;
-          });
-        await ctx.expect((() => bootDev(root, { except: 'backend' }))()).rejects.toThrow(/--except is retired/);
-        await ctx.expect((() => bootDev(root, { target: 'mobile' }))()).rejects.toThrow(/Unknown --target token "mobile"/);
-      },
-    },
-
-    // ─── Boot sequence ───────────────────────────────────────────────────────────
-
-    {
-      name: 'boot opens with the manage cycle, THEN spawns the target legs — brand asset edits land on restart',
-      run: async (ctx) => {
-        boot.length = 0;
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        const outcome = await bootDev(root, { target: 'web' });
-
-        ctx.expect(outcome, 'the orchestrator stays alive after booting').toBe('running');
-        ctx.expect(boot, 'the full service walk runs against the brand root before any target leg starts').toEqual(['sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
-      },
-    },
-
-    {
-      name: 'a manage cycle with errors stops dev boot loudly — no target leg spawns',
-      run: async (ctx) => {
-        boot.length = 0;
-        manageReport = { hasErrors: true, results: {}, brand: {} };
-        const root = stageBrand();
-
-        await ctx.expect((() => bootDev(root, { target: 'web' }))()).rejects.toThrow(/manage/i);
-        ctx.expect(boot, 'nothing booted on top of a broken brand').toEqual(['sweep:@omega.js/web', `manage:${root}`]);
-      },
-    },
-
-    {
-      name: 'the boot manage cycle runs non-interactive — human gates skip instead of blocking the boot',
-      run: async (ctx) => {
-        resetRecorders();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        await bootDev(root, { target: 'web' });
-
-        ctx.expect(nonInteractiveAt.manage, 'the boot walk runs under OMEGA_NON_INTERACTIVE — no console confirm, consent flow, or secret paste can stall it').toEqual(['1']);
-      },
-    },
-
-    {
-      name: 'the non-interactive switch is restored before any leg spawns — the dev servers stay interactive',
-      run: async (ctx) => {
-        resetRecorders();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        await bootDev(root, { target: 'web' });
-
-        ctx.expect(boot, 'the boot still runs manage, then the leg').toEqual(['sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
-        ctx.expect(nonInteractiveAt.spawn, 'the switch is off the process env again by spawn time').toEqual([undefined]);
-        ctx.expect(nonInteractiveAt.spawnEnv, "the leg's inherited env carries no switch").toEqual([undefined]);
-        ctx.expect(process.env.OMEGA_NON_INTERACTIVE, 'and nothing leaks past the boot').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'omega dev --local links the whole brand from the monorepo once, before the sweep and the legs',
-      run: async (ctx) => {
-        resetRecorders();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        await bootDev(root, { target: 'web', local: true });
-
-        ctx.expect(boot).toEqual([`link:${root}<-/the/monorepo`, 'sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
-      },
-    },
-
-    {
-      name: 'a clean report with pending human gates still boots the legs — pending is not an error',
-      run: async (ctx) => {
-        resetRecorders();
-        manageReport = {
-          hasErrors: false,
-          brand: {},
-          results: {
-            cloud: {
-              status: 'warned',
-              output: { billing: { needsInteractive: 'pick a billing account' } },
-            },
-          },
-        };
-        const root = stageBrand();
-
-        const outcome = await bootDev(root, { target: 'web' });
-
-        ctx.expect(outcome).toBe('running');
-        ctx.expect(boot, "the summary's ⚑ pending list is the report — the stack boots regardless").toEqual(['sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
-      },
-    },
-
-    {
-      name: '--target= takes the target NAME, the one token every brand-root verb takes (#780, #886)',
-      run: async (ctx) => {
-        resetRecorders();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        const outcome = await bootDev(root, { target: 'web' });
-
-        ctx.expect(outcome).toBe('running');
-        ctx.expect(boot, 'the name IS the folder, so one word picks the leg').toEqual(['sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
-      },
-    },
-
-    {
-      name: 'a pre-existing OMEGA_NON_INTERACTIVE survives the boot — the restore is not a blind delete',
-      run: async (ctx) => {
-        resetRecorders();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-        process.env.OMEGA_NON_INTERACTIVE = '1';
-
-        try {
-          await bootDev(root, { target: 'web' });
-
-          ctx.expect(nonInteractiveAt.manage).toEqual(['1']);
-          ctx.expect(process.env.OMEGA_NON_INTERACTIVE, "the caller's own switch is put back, not dropped").toBe('1');
-          ctx.expect(nonInteractiveAt.spawnEnv, 'so the legs inherit what the caller asked for').toEqual(['1']);
-        } finally {
-          delete process.env.OMEGA_NON_INTERACTIVE;
-        }
-      },
-    },
-
-    // ─── Boot lane (#228) ────────────────────────────────────────────────────────
-
-    {
-      name: 'the boot walks the LOCAL lane only, and says where the full setup lives',
-      run: async (ctx) => {
-        resetRecorders();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        const log = await captureLogAsync(() => bootDev(root, { target: 'web' }));
-
-        ctx.expect(manageOptions, 'the dev legs consume the local slice — the slow services must not hold the boot').toEqual([{ lane: 'boot' }]);
-        ctx.expect(log, 'and the boot names the one command that runs the rest').toMatch(/npm run manage/);
-        ctx.expect(boot, 'still manage, then the legs').toEqual(['sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
-      },
-    },
-
-    {
-      name: 'omega dev --full boots on the whole manage walk instead of the lane',
-      run: async (ctx) => {
-        resetRecorders();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        const log = await captureLogAsync(() => bootDev(root, { target: 'web', full: true }));
-
-        ctx.expect(manageOptions, 'no lane — the full walk').toEqual([{}]);
-        ctx.expect(nonInteractiveAt.manage, 'and it is still quiet').toEqual(['1']);
-        ctx.expect(!/local lane/.test(log), 'nothing to point at — this run WAS the full setup').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'omega dev --full is declared boolean, so it never eats the next token',
-      run: (ctx) => {
-        const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
-        const { parseArgv } = require('@omega.js/devkit/argv');
-        ctx.expect(BOOLEAN_FLAGS.includes('full'), '--full takes no value, so it must be declared boolean').toBeTruthy();
-        ctx.expect(parseArgv(['dev', '--full', 'web'], { booleans: BOOLEAN_FLAGS })._).toEqual(['dev', 'web']);
-      },
-    },
-
-    {
-      name: 'omega manage --execute is declared boolean, so it never eats the next token',
-      run: (ctx) => {
-        const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
-        const { parseArgv } = require('@omega.js/devkit/argv');
-        ctx.expect(BOOLEAN_FLAGS.includes('execute'), '--execute takes no value, so it must be declared boolean').toBeTruthy();
-        ctx.expect(parseArgv(['manage', '--execute', 'users'], { booleans: BOOLEAN_FLAGS })._).toEqual(['manage', 'users']);
-      },
-    },
-
-    {
-      name: 'every target\'s dev leg is its own `npm run start`, whatever its kind',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand({ types: ['web', 'backend', 'desktop', 'extension'], custom: 'api' });
-
-        const outcome = await bootDev(root, { all: true });
-
-        ctx.expect(outcome).toBe('running');
-        ctx.expect([...legCommands].sort(), 'one leg for every kind: the target\'s own start script').toEqual([
-          'api: npm run start',
-          'backend: npm run start',
-          'desktop: npm run start',
-          'extension: npm run start',
-          'web: npm run start',
-        ]);
-        ctx.expect(legCommands[0], 'the backend still boots first').toBe('backend: npm run start');
-      },
-    },
-
-    {
-      name: 'every flag the fan-out does not consume reaches the leg after --, and --target stays the root\'s',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
-        const { parseArgv } = require('@omega.js/devkit/argv');
-        const root = stageFanOutBrand();
-
-        await bootDev(root, parseArgv(['dev', '--target=web', '--port=3001', '--no-https'], { booleans: BOOLEAN_FLAGS }));
-
-        ctx.expect(legCommands, 'web\'s start hears its own flags as typed, never the picker').toEqual(['web: npm run start -- --port=3001 --no-https']);
-      },
-    },
-
-    {
-      name: 'omega dev --target=backend boots the backend\'s own dev leg: the root form of its serve',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
-        const { parseArgv } = require('@omega.js/devkit/argv');
-        const root = stageFanOutBrand();
-
-        await bootDev(root, parseArgv(['dev', '--target=backend'], { booleans: BOOLEAN_FLAGS }));
-
-        ctx.expect(legCommands, 'one leg, the backend\'s start (its omega dev, the emulator suite)').toEqual(['backend: npm run start']);
-      },
-    },
-
-    {
-      name: 'a selected target with no `start` script is skipped loudly, and nothing spawns for it',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand({ withoutStart: ['backend'] });
-
-        const log = await captureLogAsync(() => bootDev(root));
-
-        ctx.expect(legCommands, 'only the target with a start script boots').toEqual(['web: npm run start']);
-        ctx.expect(log, `the skip names the target and the missing script: ${log}`).toMatch(/backend: no `start` script/);
-      },
-    },
-
-    {
-      name: 'a fresh target gains its `start` script from the manage cycle and boots (onboard, then dev)',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand({ withoutStart: ['web', 'backend'] });
-        manageSideEffect = (brandRoot) => {
-          for (const type of ['web', 'backend']) {
-            const manifestPath = path.join(brandRoot, 'targets', type, 'package.json');
-            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-            fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, scripts: { start: 'omega dev' } }));
-          }
-        };
-
-        try {
-          const outcome = await bootDev(root);
-
-          ctx.expect(outcome).toBe('running');
-          ctx.expect(legCommands, 'both legs boot on the scripts the cycle wrote').toEqual(['backend: npm run start', 'web: npm run start']);
-        } finally {
-          manageSideEffect = () => {};
-        }
-      },
-    },
-
-    {
-      name: 'the freshness sweep runs ONCE, before the manage cycle and before any leg spawns (#340)',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand();
-
-        await bootDev(root);
-
-        ctx.expect(boot, 'one check pass covers every lane — a lane that rebuilds after the fan-out purges a sibling\'s dispatcher').toEqual([
-          'sweep:@omega.js/backend,@omega.js/web',
-          `manage:${root}`,
-          'spawn:backend',
-          'spawn:web',
-        ]);
-        ctx.expect(sweepHosts.length, 'ONE sweep, not one per lane').toBe(1);
-      },
-    },
-
-    {
-      name: 'the sweep is handed each selected lane\'s framework host, resolved from its target (#340)',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand();
-
-        await bootDev(root);
-
-        ctx.expect(sweepHosts[0], 'each host resolves from the target that declares it — the same chain the lane itself would walk').toEqual([
-          { packageName: '@omega.js/backend', fromDir: path.join(root, 'targets', 'backend') },
-          { packageName: '@omega.js/web', fromDir: path.join(root, 'targets', 'web') },
-        ]);
-      },
-    },
-
-    {
-      name: 'a lane whose framework is unpicked is not swept — --target= narrows the pass too (#340)',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand();
-
-        await bootDev(root, { target: 'web' });
-
-        ctx.expect(sweepHosts[0].map((host) => host.packageName)).toEqual(['@omega.js/web']);
-      },
-    },
-
-    {
-      name: 'a stale monorepo-linked dist stops the boot before the manage cycle — nothing spawns (#340)',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        sweepResult = {
-          checked: [],
-          healed: [],
-          staleLinked: [{ packageName: '@omega.js/web', reason: 'dist/ is missing' }],
-          healFailed: [],
-          failed: [],
-        };
-        const root = stageFanOutBrand();
-
-        await ctx.expect((() => bootDev(root, { target: 'web' }))()).rejects.toThrow(/@omega\.js\/web/);
-        ctx.expect(boot, 'the watch owns that dist — half-booting the stack on it is what the loud stop prevents').toEqual(['sweep:@omega.js/web']);
-      },
-    },
-
-    {
-      name: 'a monorepo-linked dist whose sweep heal FAILED stops the boot too (#398)',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        sweepResult = {
-          checked: [],
-          healed: [],
-          staleLinked: [],
-          healFailed: [{ packageName: '@omega.js/web', reason: 'dist/ is missing' }],
-          failed: [],
-        };
-        const root = stageFanOutBrand();
-
-        await ctx.expect((() => bootDev(root, { target: 'web' }))()).rejects.toThrow(/@omega\.js\/web/);
-        ctx.expect(boot, 'with the watch down and the rebuild broken, no leg boots on that dist').toEqual(['sweep:@omega.js/web']);
-      },
-    },
-
-    {
-      name: 'a heal before the fan-out is announced, so the boot pause has a reason (#340)',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        sweepResult = { checked: [], healed: ['@omega.js/web'], staleLinked: [], healFailed: [], failed: [] };
-        const root = stageFanOutBrand();
-
-        const log = await captureLogAsync(() => bootDev(root, { target: 'web' }));
-
-        ctx.expect(log).toMatch(/@omega\.js\/web/);
-      },
-    },
-
-    {
-      name: '#587: a locally-linked brand boots the monorepo watch — after the manage cycle, before the legs',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        spawned.length = 0;
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand();
-        const monorepo = stageMonorepo();
-        linkedMonorepo = monorepo;
-
-        try {
-          const booting = bootDev(root);
-          const watchChild = await waitForSpawn(1);
-
-          // #670: a fresh watch rewrites every dist in its initial prepare pass, so
-          // the legs stay down until it reports ready — a leg booting into that
-          // rewrite loads a half-written CLI.
-          ctx.expect(boot, 'no leg boots while the watch is still preparing').toEqual([
-            'sweep:@omega.js/backend,@omega.js/web',
-            `manage:${root}`,
-            `spawn:${path.basename(monorepo)}`,
-          ]);
-
-          reportWatchReady(watchChild, ['backend', 'web']);
-          await booting;
-
-          ctx.expect(boot, 'the watch starts after the sweep has settled every dist, and before any leg reads one').toEqual([
-            'sweep:@omega.js/backend,@omega.js/web',
-            `manage:${root}`,
-            `spawn:${path.basename(monorepo)}`,
-            'spawn:backend',
-            'spawn:web',
-          ]);
-          ctx.expect(spawned.length, 'ONE watch child, plus the two legs').toBe(3);
-        } finally {
-          linkedMonorepo = null;
-          fs.rmSync(monorepo, { recursive: true, force: true });
-        }
-      },
-    },
-
-    {
-      name: '#587: the watch dies with the session — one exit hook, and it kills the child',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        spawned.length = 0;
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand();
-        const monorepo = stageMonorepo();
-        linkedMonorepo = monorepo;
-
-        try {
-          const hooks = await exitHooksAddedBy(() => bootDev(root));
-          const watch = spawned[0];
-
-          ctx.expect(watch.killedWith, 'nothing killed while the session runs').toBe(undefined);
-
-          // The boot registers other exit hooks too (the log-file tee closes its fd),
-          // so the watch's own is identified by what it DOES.
-          const killers = hooks.filter((hook) => {
-            watch.killedWith = undefined;
-            hook();
-            return watch.killedWith === 'SIGTERM';
-          });
-
-          ctx.expect(killers.length, 'the session ending takes the watch with it, once — no orphan, no pile-up').toBe(1);
-        } finally {
-          linkedMonorepo = null;
-          fs.rmSync(monorepo, { recursive: true, force: true });
-        }
-      },
-    },
-
-    {
-      name: '#587: a watch already running is reused, never doubled',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand();
-        const monorepo = stageMonorepo();
-        linkedMonorepo = monorepo;
-        realLocal.acquireWatchLock(monorepo); // held by a live process — this one
-
-        try {
-          await bootDev(root);
-
-          ctx.expect(boot, 'the lock says a watch is already on the job — the legs boot, nothing else spawns').toEqual([
-            'sweep:@omega.js/backend,@omega.js/web',
-            `manage:${root}`,
-            'spawn:backend',
-            'spawn:web',
-          ]);
-        } finally {
-          realLocal.releaseWatchLock(monorepo);
-          linkedMonorepo = null;
-          fs.rmSync(monorepo, { recursive: true, force: true });
-        }
-      },
-    },
-
-    {
-      name: '#622: an already-running watch mid-prepare still holds the legs — the boot reads its log',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        spawned.length = 0;
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand();
-        const monorepo = stageMonorepo();
-        linkedMonorepo = monorepo;
-        realLocal.acquireWatchLock(monorepo); // held by a live process — this one
-        const logPath = stageWatchLog(monorepo, { pid: process.pid, packages: ['backend', 'web'], reported: ['backend'] });
-
-        try {
-          await bootDev(root);
-
-          // The playground's normal branch: Ian keeps the root watch up, so the boot
-          // never spawns one — and skipping the wait let a leg require a dist the
-          // watch was mid-purge on.
-          ctx.expect(boot, 'web has not reported — no leg boots on a dist the running watch is still writing').toEqual([
-            'sweep:@omega.js/backend,@omega.js/web',
-            `manage:${root}`,
-          ]);
-
-          fs.appendFileSync(logPath, `[web] [02:00:01] 'prepare-package': Ready for changes!\n`);
-          await waitForSpawn(2);
-
-          ctx.expect(boot, 'the pass landed in the log — the legs boot, and nothing extra spawned').toEqual([
-            'sweep:@omega.js/backend,@omega.js/web',
-            `manage:${root}`,
-            'spawn:backend',
-            'spawn:web',
-          ]);
-        } finally {
-          realLocal.releaseWatchLock(monorepo);
-          linkedMonorepo = null;
-          fs.rmSync(monorepo, { recursive: true, force: true });
-        }
-      },
-    },
-
-    {
-      name: '#622: a long-idle watch costs the boot nothing — its log says every package reported',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        spawned.length = 0;
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand();
-        const monorepo = stageMonorepo();
-        linkedMonorepo = monorepo;
-        realLocal.acquireWatchLock(monorepo); // held by a live process — this one
-        stageWatchLog(monorepo, { pid: process.pid, packages: ['backend', 'web'], reported: ['backend', 'web'] });
-
-        try {
-          await bootDev(root);
-
-          ctx.expect(boot, 'nothing is in flight — the gate reads the log and lets the boot straight through').toEqual([
-            'sweep:@omega.js/backend,@omega.js/web',
-            `manage:${root}`,
-            'spawn:backend',
-            'spawn:web',
-          ]);
-        } finally {
-          realLocal.releaseWatchLock(monorepo);
-          linkedMonorepo = null;
-          fs.rmSync(monorepo, { recursive: true, force: true });
-        }
-      },
-    },
-
-    {
-      name: '#587: a registry-installed brand spawns no watch, and says so once',
-      run: async (ctx) => {
-        resetRecorders();
-        resetSweep();
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageFanOutBrand();
-
-        const log = await captureLogAsync(() => bootDev(root));
-
-        ctx.expect(boot, 'nothing to watch — the frameworks came from the registry').toEqual([
-          'sweep:@omega.js/backend,@omega.js/web',
-          `manage:${root}`,
-          'spawn:backend',
-          'spawn:web',
-        ]);
-        ctx.expect(log, 'the skip is stated, not silent').toMatch(/registry/);
-        ctx.expect(log.match(/registry/g).length, 'one line, not one per target').toBe(1);
-      },
-    },
-
-    {
-      name: 'consecutive duplicates collapse to the first line plus one count note',
-      run: (ctx) => {
-        ctx.expect(dedupe([LOADED, LOADED, LOADED, LOADED, '✔  functions: emulator started']), 'the emulator re-prints its infra lines once per function instance — a human reads them once').toEqual([LOADED, '  (repeated 3×)', '✔  functions: emulator started']);
-      },
-    },
-
-    {
-      name: 'the rule is consecutive duplicates, not a list of known noisy lines',
-      run: (ctx) => {
-        ctx.expect(dedupe(['[watch] rebuilding…', '[watch] rebuilding…', 'done'])).toEqual(['[watch] rebuilding…', '  (repeated 1×)', 'done']);
-      },
-    },
-
-    {
-      name: 'a line that comes back later is not a duplicate — only runs collapse',
-      run: (ctx) => {
-        ctx.expect(dedupe(['A', 'B', 'A'])).toEqual(['A', 'B', 'A']);
-      },
-    },
-
-    {
-      name: 'the pending count surfaces at end of stream — a leg that goes quiet never eats it',
-      run: (ctx) => {
-        ctx.expect(dedupe(['A', 'A', 'A'])).toEqual(['A', '  (repeated 2×)']);
-      },
-    },
-
-    {
-      name: 'blank lines pass through — a note in place of them reads louder than they do',
-      run: (ctx) => {
-        ctx.expect(dedupe(['', '', 'A'])).toEqual(['', '', 'A']);
-      },
-    },
-
-    {
-      name: 'each stream carries its own run — legs never dedup against each other',
-      run: (ctx) => {
-        const backend = createLineDeduper();
-        const web = createLineDeduper();
-
-        ctx.expect(backend.push(LOADED)).toEqual([LOADED]);
-        ctx.expect(web.push(LOADED), "the sibling leg still prints its own first line").toEqual([LOADED]);
-      },
-    },
-
-    {
-      name: 'the booted leg prints the collapsed stream — the chatter lands once, then the count',
-      run: async (ctx) => {
-        resetRecorders();
-        spawned.length = 0;
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        const log = await captureLogAsync(async () => {
-          await bootDev(root, { target: 'web' });
-          spawned[0].stdout.emit('data', Buffer.from(`${LOADED}\n${LOADED}\n${LOADED}\n✔  ready\n`));
-        });
-
-        ctx.expect((log.match(/Loaded environment variables/g) || []).length, 'the repeated infra line reaches the terminal exactly once').toBe(1);
-        ctx.expect(log, 'and the repeats are counted, not silently dropped').toMatch(/\(repeated 2×\)/);
-        ctx.expect(log, 'the leg prefix still rides every line').toMatch(/\[web\] ✔  ready/);
-      },
-    },
-
-    {
-      name: 'a leg booted from a terminal carries FORCE_COLOR — piped stdio would strip chalk at the source (#395)',
-      run: async (ctx) => {
-        ctx.expect(await forceColorForLeg({ isTTY: true }), 'the leg pipes to the orchestrator, so chalk downstream reads the switch instead of a TTY it will never see').toEqual(['1']);
-      },
-    },
-
-    {
-      name: 'no terminal, no forced color — and a caller that asked for it still wins (#395)',
-      run: async (ctx) => {
-        ctx.expect(await forceColorForLeg({ isTTY: false }), 'nothing is painting for — a runner\'s capture stays plain').toEqual(['0']);
-        ctx.expect(await forceColorForLeg({ isTTY: false, inherited: '1' }), "the caller's own switch passes straight through").toEqual(['1']);
-      },
-    },
-
-    {
-      name: 'every leg trusts the local certificate — one CAROOT lookup, handed to all of them (#795)',
-      run: async (ctx) => {
-        const envs = await bootWithCaPem({ pem: '/fixture/mkcert/rootCA.pem', brandRoot: stageFanOutBrand() });
-
-        ctx.expect(envs.map((env) => env.NODE_EXTRA_CA_CERTS), "a brand's own leg calling the public https port VERIFIES the mkcert certificate instead of reaching for the proxy's internal port").toEqual(['/fixture/mkcert/rootCA.pem', '/fixture/mkcert/rootCA.pem']);
-        ctx.expect(caRootPemCalls, 'resolved once before the leg loop, not per leg').toBe(1);
-      },
-    },
-
-    {
-      name: 'a shell-set NODE_EXTRA_CA_CERTS wins verbatim — the boot never overwrites a trust the caller chose',
-      run: async (ctx) => {
-        const envs = await bootWithCaPem({ pem: '/fixture/mkcert/rootCA.pem', inherited: '/corp/bundle.pem', brandRoot: stageBrand() });
-
-        ctx.expect(envs.map((env) => env.NODE_EXTRA_CA_CERTS)).toEqual(['/corp/bundle.pem']);
-      },
-    },
-
-    {
-      name: 'no mkcert on the host → the key is ABSENT, never an empty path Node would fail to read',
-      run: async (ctx) => {
-        const envs = await bootWithCaPem({ pem: null, brandRoot: stageBrand() });
-
-        ctx.expect('NODE_EXTRA_CA_CERTS' in envs[0]).toBe(false);
-      },
-    },
-
-    // ─── Verb log (#197, #231) ───────────────────────────────────────────────────
-
-    {
-      name: 'boot tees the brand-level fan-out to <brandRoot>/logs/dev.log, ANSI stripped',
-      run: async (ctx) => {
-        boot.length = 0;
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        // The tee declines under a runner by design; this asserts what it does when
-        // it does not decline, so the signal is lifted for the duration.
-        const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
-        try {
-          await withoutCI(() => bootDev(root, { target: 'web' }));
-        } finally {
-          // dev() never returns, so nothing else would restore the writers.
-          restoreTee();
-        }
-
-        const contents = fs.readFileSync(path.join(root, 'logs', 'dev.log'), 'utf8');
-        ctx.expect(contents, "the boot banner is in the brand's dev log").toMatch(/omega dev — booting web/);
-        ctx.expect(!contents.includes('\x1B['), 'the file is ANSI-free').toBeTruthy();
-        ctx.expect(!fs.existsSync(path.join(root, 'logs', 'manage.log')), 'manage.log stays the service walk\'s record — a boot never truncates it (#231)').toBeTruthy();
-      },
-    },
-
-    // ─── Shutdown signals the whole chain (#690) ─────────────────────────────────
-
-    {
-      name: 'legs spawn detached — each leg owns its process group, so shutdown can reach the grandchild (#690)',
-      run: async (ctx) => {
-        boot.length = 0;
-        spawnDetached.length = 0;
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        await bootDev(root, { target: 'web' });
-
-        ctx.expect(spawnDetached, 'a leg is a chain (npm → the real server); a same-group leg leaks the grandchild on a programmatic stop').toEqual([true]);
-      },
-    },
-
-    {
-      name: 'stopChild signals the process GROUP, and falls back to the direct child when the group is gone (#690)',
-      run: (ctx) => {
-        const calls = [];
-        const child = { pid: 4242, kill: (signal) => calls.push(`direct:${signal}`) };
-
-        devCommand.stopChild(child, (pid, signal) => calls.push(`group:${pid}:${signal}`));
-        ctx.expect(calls, 'the group signal reaches npm AND the emulator behind it').toEqual(['group:-4242:SIGTERM']);
-
-        calls.length = 0;
-        devCommand.stopChild(child, () => { throw new Error('ESRCH'); });
-        ctx.expect(calls, 'a dead group still gets the direct kill').toEqual(['direct:SIGTERM']);
-      },
-    },
-
-    {
-      name: '#629: the boot registers the ONE stop-signal list — a closed terminal (SIGHUP) unwinds the legs too',
-      run: async (ctx) => {
-        boot.length = 0;
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        // A signal with no listener is not a shutdown: node kills the orchestrator
-        // outright, and the legs (detached, so its group signal never reaches them)
-        // orphan with the emulator tree behind them. So the diff is per signal, and
-        // the list is the devkit one every supervisor registers, never a subset
-        // typed here.
-        const before = Object.fromEntries(STOP_SIGNALS.map((signal) => [signal, process.listeners(signal)]));
-        const added = {};
-
-        await bootDev(root, { target: 'web' });
-
-        try {
-          STOP_SIGNALS.forEach((signal) => {
-            added[signal] = process.listeners(signal).filter((fn) => !before[signal].includes(fn));
-
-            ctx.expect(added[signal].length, `${signal} must reach the orchestrator's shutdown, or the run dies with its legs still up`).toBe(1);
-          });
-        } finally {
-          // This process outlives the case; a handler left behind would answer for
-          // every case after it.
-          STOP_SIGNALS.forEach((signal) => (added[signal] || []).forEach((fn) => process.removeListener(signal, fn)));
-        }
-      },
-    },
-
-    // ─── The lockstep gate (#794) ────────────────────────────────────────────────
-
-    {
-      name: 'a drifted @omega.js version REFUSES the boot before anything runs — no sweep, no manage, no leg',
-      run: async (ctx) => {
-        boot.length = 0;
-        manageReport = { hasErrors: false, results: {}, brand: {} };
-        const root = stageBrand();
-
-        // The target's installed framework is a release behind the manager: what
-        // `omega update` exists to fix, and what nothing downstream can see
-        const installed = path.join(root, 'targets', 'web', 'node_modules', '@omega.js', 'web');
-        fs.mkdirSync(installed, { recursive: true });
-        fs.writeFileSync(path.join(installed, 'package.json'), JSON.stringify({ name: '@omega.js/web', version: '0.0.1' }));
-
-        await ctx.expect((() => bootDev(root, { target: 'web' }))()).rejects.toThrow((error) => {
-            ctx.expect(error.refusal, 'a refusal prints its message alone').toBe(true);
-            ctx.expect(error.message).toMatch(/@omega\.js\/web 0\.0\.1/);
-            ctx.expect(error.message).toMatch(/fix: run `omega update` at the brand root/);
-            return true;
-          });
-
-        ctx.expect(boot, 'the gate is the FIRST thing the boot does — the sweep never even ran').toEqual([]);
-      },
-    },
-  ],
+    };
+    const root = stageBrand();
+
+    const outcome = await bootDev(root, { target: 'web' });
+
+    expect(outcome).toBe('running');
+    expect(boot, "the summary's ⚑ pending list is the report — the stack boots regardless").toStrictEqual(['sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
+  });
+
+  test('--target= takes the target NAME, the one token every brand-root verb takes (#780, #886)', async () => {
+    resetRecorders();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    const outcome = await bootDev(root, { target: 'web' });
+
+    expect(outcome).toBe('running');
+    expect(boot, 'the name IS the folder, so one word picks the leg').toStrictEqual(['sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
+  });
+
+  test('a pre-existing OMEGA_NON_INTERACTIVE survives the boot — the restore is not a blind delete', async () => {
+    resetRecorders();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+    process.env.OMEGA_NON_INTERACTIVE = '1';
+
+    try {
+      await bootDev(root, { target: 'web' });
+
+      expect(nonInteractiveAt.manage).toStrictEqual(['1']);
+      expect(process.env.OMEGA_NON_INTERACTIVE, "the caller's own switch is put back, not dropped").toBe('1');
+      expect(nonInteractiveAt.spawnEnv, 'so the legs inherit what the caller asked for').toStrictEqual(['1']);
+    } finally {
+      delete process.env.OMEGA_NON_INTERACTIVE;
+    }
+  });
+
+  // ─── Boot lane (#228) ────────────────────────────────────────────────────────
+  test('the boot walks the LOCAL lane only, and says where the full setup lives', async () => {
+    resetRecorders();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    const log = await captureLogAsync(() => bootDev(root, { target: 'web' }));
+
+    expect(manageOptions, 'the dev legs consume the local slice — the slow services must not hold the boot').toStrictEqual([{ lane: 'boot' }]);
+    expect(log, 'and the boot names the one command that runs the rest').toMatch(/npm run manage/);
+    expect(boot, 'still manage, then the legs').toStrictEqual(['sweep:@omega.js/web', `manage:${root}`, 'spawn:web']);
+  });
+
+  test('omega dev --full boots on the whole manage walk instead of the lane', async () => {
+    resetRecorders();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    const log = await captureLogAsync(() => bootDev(root, { target: 'web', full: true }));
+
+    expect(manageOptions, 'no lane — the full walk').toStrictEqual([{}]);
+    expect(nonInteractiveAt.manage, 'and it is still quiet').toStrictEqual(['1']);
+    expect(!/local lane/.test(log), 'nothing to point at — this run WAS the full setup').toBeTruthy();
+  });
+
+  test('omega dev --full is declared boolean, so it never eats the next token', () => {
+    const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
+    const { parseArgv } = require('@omega.js/devkit/argv');
+    expect(BOOLEAN_FLAGS.includes('full'), '--full takes no value, so it must be declared boolean').toBeTruthy();
+    expect(parseArgv(['dev', '--full', 'web'], { booleans: BOOLEAN_FLAGS })._).toStrictEqual(['dev', 'web']);
+  });
+
+  test('omega manage --execute is declared boolean, so it never eats the next token', () => {
+    const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
+    const { parseArgv } = require('@omega.js/devkit/argv');
+    expect(BOOLEAN_FLAGS.includes('execute'), '--execute takes no value, so it must be declared boolean').toBeTruthy();
+    expect(parseArgv(['manage', '--execute', 'users'], { booleans: BOOLEAN_FLAGS })._).toStrictEqual(['manage', 'users']);
+  });
+
+  test('every target\'s dev leg is its own `npm run start`, whatever its kind', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand({ types: ['web', 'backend', 'desktop', 'extension'], custom: 'api' });
+
+    const outcome = await bootDev(root, { all: true });
+
+    expect(outcome).toBe('running');
+    expect([...legCommands].sort(), 'one leg for every kind: the target\'s own start script').toStrictEqual([
+      'api: npm run start',
+      'backend: npm run start',
+      'desktop: npm run start',
+      'extension: npm run start',
+      'web: npm run start',
+    ]);
+    expect(legCommands[0], 'the backend still boots first').toBe('backend: npm run start');
+  });
+
+  test('every flag the fan-out does not consume reaches the leg after --, and --target stays the root\'s', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
+    const { parseArgv } = require('@omega.js/devkit/argv');
+    const root = stageFanOutBrand();
+
+    await bootDev(root, parseArgv(['dev', '--target=web', '--port=3001', '--no-https'], { booleans: BOOLEAN_FLAGS }));
+
+    expect(legCommands, 'web\'s start hears its own flags as typed, never the picker').toStrictEqual(['web: npm run start -- --port=3001 --no-https']);
+  });
+
+  test('omega dev --target=backend boots the backend\'s own dev leg: the root form of its serve', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
+    const { parseArgv } = require('@omega.js/devkit/argv');
+    const root = stageFanOutBrand();
+
+    await bootDev(root, parseArgv(['dev', '--target=backend'], { booleans: BOOLEAN_FLAGS }));
+
+    expect(legCommands, 'one leg, the backend\'s start (its omega dev, the emulator suite)').toStrictEqual(['backend: npm run start']);
+  });
+
+  test('a selected target with no `start` script is skipped loudly, and nothing spawns for it', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand({ withoutStart: ['backend'] });
+
+    const log = await captureLogAsync(() => bootDev(root));
+
+    expect(legCommands, 'only the target with a start script boots').toStrictEqual(['web: npm run start']);
+    expect(log, `the skip names the target and the missing script: ${log}`).toMatch(/backend: no `start` script/);
+  });
+
+  test('a fresh target gains its `start` script from the manage cycle and boots (onboard, then dev)', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand({ withoutStart: ['web', 'backend'] });
+    manageSideEffect = (brandRoot) => {
+      for (const type of ['web', 'backend']) {
+        const manifestPath = path.join(brandRoot, 'targets', type, 'package.json');
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, scripts: { start: 'omega dev' } }));
+      }
+    };
+
+    try {
+      const outcome = await bootDev(root);
+
+      expect(outcome).toBe('running');
+      expect(legCommands, 'both legs boot on the scripts the cycle wrote').toStrictEqual(['backend: npm run start', 'web: npm run start']);
+    } finally {
+      manageSideEffect = () => {};
+    }
+  });
+
+  test('the freshness sweep runs ONCE, before the manage cycle and before any leg spawns (#340)', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand();
+
+    await bootDev(root);
+
+    expect(boot, 'one check pass covers every lane — a lane that rebuilds after the fan-out purges a sibling\'s dispatcher').toStrictEqual([
+      'sweep:@omega.js/backend,@omega.js/web',
+      `manage:${root}`,
+      'spawn:backend',
+      'spawn:web',
+    ]);
+    expect(sweepHosts.length, 'ONE sweep, not one per lane').toBe(1);
+  });
+
+  test('the sweep is handed each selected lane\'s framework host, resolved from its target (#340)', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand();
+
+    await bootDev(root);
+
+    expect(sweepHosts[0], 'each host resolves from the target that declares it — the same chain the lane itself would walk').toStrictEqual([
+      { packageName: '@omega.js/backend', fromDir: path.join(root, 'targets', 'backend') },
+      { packageName: '@omega.js/web', fromDir: path.join(root, 'targets', 'web') },
+    ]);
+  });
+
+  test('a lane whose framework is unpicked is not swept — --target= narrows the pass too (#340)', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand();
+
+    await bootDev(root, { target: 'web' });
+
+    expect(sweepHosts[0].map((host) => host.packageName)).toStrictEqual(['@omega.js/web']);
+  });
+
+  test('a stale monorepo-linked dist stops the boot before the manage cycle — nothing spawns (#340)', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    sweepResult = {
+      checked: [],
+      healed: [],
+      staleLinked: [{ packageName: '@omega.js/web', reason: 'dist/ is missing' }],
+      healFailed: [],
+      failed: [],
+    };
+    const root = stageFanOutBrand();
+
+    await expect((() => bootDev(root, { target: 'web' }))()).rejects.toThrow(/@omega\.js\/web/);
+    expect(boot, 'the watch owns that dist — half-booting the stack on it is what the loud stop prevents').toStrictEqual(['sweep:@omega.js/web']);
+  });
+
+  test('a monorepo-linked dist whose sweep heal FAILED stops the boot too (#398)', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    sweepResult = {
+      checked: [],
+      healed: [],
+      staleLinked: [],
+      healFailed: [{ packageName: '@omega.js/web', reason: 'dist/ is missing' }],
+      failed: [],
+    };
+    const root = stageFanOutBrand();
+
+    await expect((() => bootDev(root, { target: 'web' }))()).rejects.toThrow(/@omega\.js\/web/);
+    expect(boot, 'with the watch down and the rebuild broken, no leg boots on that dist').toStrictEqual(['sweep:@omega.js/web']);
+  });
+
+  test('a heal before the fan-out is announced, so the boot pause has a reason (#340)', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    sweepResult = { checked: [], healed: ['@omega.js/web'], staleLinked: [], healFailed: [], failed: [] };
+    const root = stageFanOutBrand();
+
+    const log = await captureLogAsync(() => bootDev(root, { target: 'web' }));
+
+    expect(log).toMatch(/@omega\.js\/web/);
+  });
+
+  test('#587: a locally-linked brand boots the monorepo watch — after the manage cycle, before the legs', async () => {
+    resetRecorders();
+    resetSweep();
+    spawned.length = 0;
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand();
+    const monorepo = stageMonorepo();
+    linkedMonorepo = monorepo;
+
+    try {
+      const booting = bootDev(root);
+      const watchChild = await waitForSpawn(1);
+
+      // #670: a fresh watch rewrites every dist in its initial prepare pass, so
+      // the legs stay down until it reports ready — a leg booting into that
+      // rewrite loads a half-written CLI.
+      expect(boot, 'no leg boots while the watch is still preparing').toStrictEqual([
+        'sweep:@omega.js/backend,@omega.js/web',
+        `manage:${root}`,
+        `spawn:${path.basename(monorepo)}`,
+      ]);
+
+      reportWatchReady(watchChild, ['backend', 'web']);
+      await booting;
+
+      expect(boot, 'the watch starts after the sweep has settled every dist, and before any leg reads one').toStrictEqual([
+        'sweep:@omega.js/backend,@omega.js/web',
+        `manage:${root}`,
+        `spawn:${path.basename(monorepo)}`,
+        'spawn:backend',
+        'spawn:web',
+      ]);
+      expect(spawned.length, 'ONE watch child, plus the two legs').toBe(3);
+    } finally {
+      linkedMonorepo = null;
+      fs.rmSync(monorepo, { recursive: true, force: true });
+    }
+  });
+
+  test('#587: the watch dies with the session — one exit hook, and it kills the child', async () => {
+    resetRecorders();
+    resetSweep();
+    spawned.length = 0;
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand();
+    const monorepo = stageMonorepo();
+    linkedMonorepo = monorepo;
+
+    try {
+      const hooks = await exitHooksAddedBy(() => bootDev(root));
+      const watch = spawned[0];
+
+      expect(watch.killedWith, 'nothing killed while the session runs').toBe(undefined);
+
+      // The boot registers other exit hooks too (the log-file tee closes its fd),
+      // so the watch's own is identified by what it DOES.
+      const killers = hooks.filter((hook) => {
+        watch.killedWith = undefined;
+        hook();
+        return watch.killedWith === 'SIGTERM';
+      });
+
+      expect(killers.length, 'the session ending takes the watch with it, once — no orphan, no pile-up').toBe(1);
+    } finally {
+      linkedMonorepo = null;
+      fs.rmSync(monorepo, { recursive: true, force: true });
+    }
+  });
+
+  test('#587: a watch already running is reused, never doubled', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand();
+    const monorepo = stageMonorepo();
+    linkedMonorepo = monorepo;
+    realLocal.acquireWatchLock(monorepo); // held by a live process — this one
+
+    try {
+      await bootDev(root);
+
+      expect(boot, 'the lock says a watch is already on the job — the legs boot, nothing else spawns').toStrictEqual([
+        'sweep:@omega.js/backend,@omega.js/web',
+        `manage:${root}`,
+        'spawn:backend',
+        'spawn:web',
+      ]);
+    } finally {
+      realLocal.releaseWatchLock(monorepo);
+      linkedMonorepo = null;
+      fs.rmSync(monorepo, { recursive: true, force: true });
+    }
+  });
+
+  test('#622: an already-running watch mid-prepare still holds the legs — the boot reads its log', async () => {
+    resetRecorders();
+    resetSweep();
+    spawned.length = 0;
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand();
+    const monorepo = stageMonorepo();
+    linkedMonorepo = monorepo;
+    realLocal.acquireWatchLock(monorepo); // held by a live process — this one
+    const logPath = stageWatchLog(monorepo, { pid: process.pid, packages: ['backend', 'web'], reported: ['backend'] });
+
+    try {
+      await bootDev(root);
+
+      // The playground's normal branch: Ian keeps the root watch up, so the boot
+      // never spawns one — and skipping the wait let a leg require a dist the
+      // watch was mid-purge on.
+      expect(boot, 'web has not reported — no leg boots on a dist the running watch is still writing').toStrictEqual([
+        'sweep:@omega.js/backend,@omega.js/web',
+        `manage:${root}`,
+      ]);
+
+      fs.appendFileSync(logPath, `[web] [02:00:01] 'prepare-package': Ready for changes!\n`);
+      await waitForSpawn(2);
+
+      expect(boot, 'the pass landed in the log — the legs boot, and nothing extra spawned').toStrictEqual([
+        'sweep:@omega.js/backend,@omega.js/web',
+        `manage:${root}`,
+        'spawn:backend',
+        'spawn:web',
+      ]);
+    } finally {
+      realLocal.releaseWatchLock(monorepo);
+      linkedMonorepo = null;
+      fs.rmSync(monorepo, { recursive: true, force: true });
+    }
+  });
+
+  test('#622: a long-idle watch costs the boot nothing — its log says every package reported', async () => {
+    resetRecorders();
+    resetSweep();
+    spawned.length = 0;
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand();
+    const monorepo = stageMonorepo();
+    linkedMonorepo = monorepo;
+    realLocal.acquireWatchLock(monorepo); // held by a live process — this one
+    stageWatchLog(monorepo, { pid: process.pid, packages: ['backend', 'web'], reported: ['backend', 'web'] });
+
+    try {
+      await bootDev(root);
+
+      expect(boot, 'nothing is in flight — the gate reads the log and lets the boot straight through').toStrictEqual([
+        'sweep:@omega.js/backend,@omega.js/web',
+        `manage:${root}`,
+        'spawn:backend',
+        'spawn:web',
+      ]);
+    } finally {
+      realLocal.releaseWatchLock(monorepo);
+      linkedMonorepo = null;
+      fs.rmSync(monorepo, { recursive: true, force: true });
+    }
+  });
+
+  test('#587: a registry-installed brand spawns no watch, and says so once', async () => {
+    resetRecorders();
+    resetSweep();
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageFanOutBrand();
+
+    const log = await captureLogAsync(() => bootDev(root));
+
+    expect(boot, 'nothing to watch — the frameworks came from the registry').toStrictEqual([
+      'sweep:@omega.js/backend,@omega.js/web',
+      `manage:${root}`,
+      'spawn:backend',
+      'spawn:web',
+    ]);
+    expect(log, 'the skip is stated, not silent').toMatch(/registry/);
+    expect(log.match(/registry/g).length, 'one line, not one per target').toBe(1);
+  });
+
+  test('consecutive duplicates collapse to the first line plus one count note', () => {
+    expect(dedupe([LOADED, LOADED, LOADED, LOADED, '✔  functions: emulator started']), 'the emulator re-prints its infra lines once per function instance — a human reads them once').toStrictEqual([LOADED, '  (repeated 3×)', '✔  functions: emulator started']);
+  });
+
+  test('the rule is consecutive duplicates, not a list of known noisy lines', () => {
+    expect(dedupe(['[watch] rebuilding…', '[watch] rebuilding…', 'done'])).toStrictEqual(['[watch] rebuilding…', '  (repeated 1×)', 'done']);
+  });
+
+  test('a line that comes back later is not a duplicate — only runs collapse', () => {
+    expect(dedupe(['A', 'B', 'A'])).toStrictEqual(['A', 'B', 'A']);
+  });
+
+  test('the pending count surfaces at end of stream — a leg that goes quiet never eats it', () => {
+    expect(dedupe(['A', 'A', 'A'])).toStrictEqual(['A', '  (repeated 2×)']);
+  });
+
+  test('blank lines pass through — a note in place of them reads louder than they do', () => {
+    expect(dedupe(['', '', 'A'])).toStrictEqual(['', '', 'A']);
+  });
+
+  test('each stream carries its own run — legs never dedup against each other', () => {
+    const backend = createLineDeduper();
+    const web = createLineDeduper();
+
+    expect(backend.push(LOADED)).toStrictEqual([LOADED]);
+    expect(web.push(LOADED), "the sibling leg still prints its own first line").toStrictEqual([LOADED]);
+  });
+
+  test('the booted leg prints the collapsed stream — the chatter lands once, then the count', async () => {
+    resetRecorders();
+    spawned.length = 0;
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    const log = await captureLogAsync(async () => {
+      await bootDev(root, { target: 'web' });
+      spawned[0].stdout.emit('data', Buffer.from(`${LOADED}\n${LOADED}\n${LOADED}\n✔  ready\n`));
+    });
+
+    expect((log.match(/Loaded environment variables/g) || []).length, 'the repeated infra line reaches the terminal exactly once').toBe(1);
+    expect(log, 'and the repeats are counted, not silently dropped').toMatch(/\(repeated 2×\)/);
+    expect(log, 'the leg prefix still rides every line').toMatch(/\[web\] ✔  ready/);
+  });
+
+  test('a leg booted from a terminal carries FORCE_COLOR — piped stdio would strip chalk at the source (#395)', async () => {
+    expect(await forceColorForLeg({ isTTY: true }), 'the leg pipes to the orchestrator, so chalk downstream reads the switch instead of a TTY it will never see').toStrictEqual(['1']);
+  });
+
+  test('no terminal, no forced color — and a caller that asked for it still wins (#395)', async () => {
+    expect(await forceColorForLeg({ isTTY: false }), 'nothing is painting for — a runner\'s capture stays plain').toStrictEqual(['0']);
+    expect(await forceColorForLeg({ isTTY: false, inherited: '1' }), "the caller's own switch passes straight through").toStrictEqual(['1']);
+  });
+
+  test('every leg trusts the local certificate — one CAROOT lookup, handed to all of them (#795)', async () => {
+    const envs = await bootWithCaPem({ pem: '/fixture/mkcert/rootCA.pem', brandRoot: stageFanOutBrand() });
+
+    expect(envs.map((env) => env.NODE_EXTRA_CA_CERTS), "a brand's own leg calling the public https port VERIFIES the mkcert certificate instead of reaching for the proxy's internal port").toStrictEqual(['/fixture/mkcert/rootCA.pem', '/fixture/mkcert/rootCA.pem']);
+    expect(caRootPemCalls, 'resolved once before the leg loop, not per leg').toBe(1);
+  });
+
+  test('a shell-set NODE_EXTRA_CA_CERTS wins verbatim — the boot never overwrites a trust the caller chose', async () => {
+    const envs = await bootWithCaPem({ pem: '/fixture/mkcert/rootCA.pem', inherited: '/corp/bundle.pem', brandRoot: stageBrand() });
+
+    expect(envs.map((env) => env.NODE_EXTRA_CA_CERTS)).toStrictEqual(['/corp/bundle.pem']);
+  });
+
+  test('no mkcert on the host → the key is ABSENT, never an empty path Node would fail to read', async () => {
+    const envs = await bootWithCaPem({ pem: null, brandRoot: stageBrand() });
+
+    expect('NODE_EXTRA_CA_CERTS' in envs[0]).toBe(false);
+  });
+
+  // ─── Verb log (#197, #231) ───────────────────────────────────────────────────
+  test('boot tees the brand-level fan-out to <brandRoot>/logs/dev.log, ANSI stripped', async () => {
+    boot.length = 0;
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    // The tee declines under a runner by design; this asserts what it does when
+    // it does not decline, so the signal is lifted for the duration.
+    const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
+    try {
+      await withoutCI(() => bootDev(root, { target: 'web' }));
+    } finally {
+      // dev() never returns, so nothing else would restore the writers.
+      restoreTee();
+    }
+
+    const contents = fs.readFileSync(path.join(root, 'logs', 'dev.log'), 'utf8');
+    expect(contents, "the boot banner is in the brand's dev log").toMatch(/omega dev — booting web/);
+    expect(!contents.includes('\x1B['), 'the file is ANSI-free').toBeTruthy();
+    expect(!fs.existsSync(path.join(root, 'logs', 'manage.log')), 'manage.log stays the service walk\'s record — a boot never truncates it (#231)').toBeTruthy();
+  });
+
+  // ─── Shutdown signals the whole chain (#690) ─────────────────────────────────
+  test('legs spawn detached — each leg owns its process group, so shutdown can reach the grandchild (#690)', async () => {
+    boot.length = 0;
+    spawnDetached.length = 0;
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    await bootDev(root, { target: 'web' });
+
+    expect(spawnDetached, 'a leg is a chain (npm → the real server); a same-group leg leaks the grandchild on a programmatic stop').toStrictEqual([true]);
+  });
+
+  test('stopChild signals the process GROUP, and falls back to the direct child when the group is gone (#690)', () => {
+    const calls = [];
+    const child = { pid: 4242, kill: (signal) => calls.push(`direct:${signal}`) };
+
+    devCommand.stopChild(child, (pid, signal) => calls.push(`group:${pid}:${signal}`));
+    expect(calls, 'the group signal reaches npm AND the emulator behind it').toStrictEqual(['group:-4242:SIGTERM']);
+
+    calls.length = 0;
+    devCommand.stopChild(child, () => { throw new Error('ESRCH'); });
+    expect(calls, 'a dead group still gets the direct kill').toStrictEqual(['direct:SIGTERM']);
+  });
+
+  test('#629: the boot registers the ONE stop-signal list — a closed terminal (SIGHUP) unwinds the legs too', async () => {
+    boot.length = 0;
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    // A signal with no listener is not a shutdown: node kills the orchestrator
+    // outright, and the legs (detached, so its group signal never reaches them)
+    // orphan with the emulator tree behind them. So the diff is per signal, and
+    // the list is the devkit one every supervisor registers, never a subset
+    // typed here.
+    const before = Object.fromEntries(STOP_SIGNALS.map((signal) => [signal, process.listeners(signal)]));
+    const added = {};
+
+    await bootDev(root, { target: 'web' });
+
+    try {
+      STOP_SIGNALS.forEach((signal) => {
+        added[signal] = process.listeners(signal).filter((fn) => !before[signal].includes(fn));
+
+        expect(added[signal].length, `${signal} must reach the orchestrator's shutdown, or the run dies with its legs still up`).toBe(1);
+      });
+    } finally {
+      // This process outlives the case; a handler left behind would answer for
+      // every case after it.
+      STOP_SIGNALS.forEach((signal) => (added[signal] || []).forEach((fn) => process.removeListener(signal, fn)));
+    }
+  });
+
+  // ─── The lockstep gate (#794) ────────────────────────────────────────────────
+  test('a drifted @omega.js version REFUSES the boot before anything runs — no sweep, no manage, no leg', async () => {
+    boot.length = 0;
+    manageReport = { hasErrors: false, results: {}, brand: {} };
+    const root = stageBrand();
+
+    // The target's installed framework is a release behind the manager: what
+    // `omega update` exists to fix, and what nothing downstream can see
+    const installed = path.join(root, 'targets', 'web', 'node_modules', '@omega.js', 'web');
+    fs.mkdirSync(installed, { recursive: true });
+    fs.writeFileSync(path.join(installed, 'package.json'), JSON.stringify({ name: '@omega.js/web', version: '0.0.1' }));
+
+    await assert.rejects((() => bootDev(root, { target: 'web' }))(), (error) => {
+        expect(error.refusal, 'a refusal prints its message alone').toBe(true);
+        expect(error.message).toMatch(/@omega\.js\/web 0\.0\.1/);
+        expect(error.message).toMatch(/fix: run `omega update` at the brand root/);
+        return true;
+      });
+
+    expect(boot, 'the gate is the FIRST thing the boot does — the sweep never even ran').toStrictEqual([]);
+  });
 });

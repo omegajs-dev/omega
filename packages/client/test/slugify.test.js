@@ -8,7 +8,7 @@
  * the edges. UJM deleted apostrophes, so a migrating brand's "Beginner's
  * Guides" category lives at /beginners-guides and must stay there.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const { slugify } = require('../src/modules/slugify.js');
 
 // [input, slug, what the row proves]
@@ -27,13 +27,10 @@ const TABLE = [
   ['', '', 'the empty string stays empty'],
 ];
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'slugify',
-  tests: TABLE.map(([input, slug, proves]) => ({
-    name: `${JSON.stringify(input)} -> ${JSON.stringify(slug)}: ${proves}`,
-    run: (ctx) => {
-      ctx.expect(slugify(input)).toBe(slug);
-    },
-  })),
+describe('slugify', () => {
+  for (const [input, slug, proves] of TABLE) {
+    test(`${JSON.stringify(input)} -> ${JSON.stringify(slug)}: ${proves}`, () => {
+      expect(slugify(input)).toBe(slug);
+    });
+  }
 });

@@ -5,7 +5,8 @@
  * guard greps every surface that boots the client, so a reader added anywhere
  * fails here without needing a scenario that reaches it.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+require('./setup.js');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -46,46 +47,37 @@ function sourceFiles(dir) {
   });
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'firebase-readers-guard',
-  setup: createOmega,
-  cleanup: disposeOmega,
-  tests: [
-    {
-      name: 'the removed Firebase getters > should leave no reader of firebaseFirestore or firebaseMessaging in client, web, desktop or extension source (case 7)',
-      run: async (ctx) => {
-        await beforeEachHook();
-        const offenders = [];
+describe('firebase-readers-guard', () => {
+  before(() => createOmega());
+  after(() => disposeOmega());
 
-        for (const root of ROOTS) {
-          ctx.expect(fs.existsSync(root), `the guarded root exists: ${path.relative(PACKAGES, root)}`).toBeTruthy();
+  test('the removed Firebase getters > should leave no reader of firebaseFirestore or firebaseMessaging in client, web, desktop or extension source (case 7)', async () => {
+    await beforeEachHook();
+    const offenders = [];
 
-          for (const file of sourceFiles(root)) {
-            fs.readFileSync(file, 'utf8').split('\n').forEach((line, index) => {
-              if (REMOVED_READ.test(line)) {
-                offenders.push(`${path.relative(PACKAGES, file)}:${index + 1}: ${line.trim()}`);
-              }
-            });
+    for (const root of ROOTS) {
+      expect(fs.existsSync(root), `the guarded root exists: ${path.relative(PACKAGES, root)}`).toBeTruthy();
+
+      for (const file of sourceFiles(root)) {
+        fs.readFileSync(file, 'utf8').split('\n').forEach((line, index) => {
+          if (REMOVED_READ.test(line)) {
+            offenders.push(`${path.relative(PACKAGES, file)}:${index + 1}: ${line.trim()}`);
           }
-        }
+        });
+      }
+    }
 
-        ctx.expect(offenders, 'read through omega.loadFirebaseFirestore() / omega.loadFirebaseMessaging() instead').toEqual([]);
-      },
-    },
+    expect(offenders, 'read through omega.loadFirebaseFirestore() / omega.loadFirebaseMessaging() instead').toStrictEqual([]);
+  });
 
-    {
-      name: 'the removed Firebase getters > should carry neither getter on the instance, only the two loaders',
-      run: async (ctx) => {
-        await beforeEachHook();
-        const { Omega } = await import('../src/index.js');
-        const omega = new Omega();
+  test('the removed Firebase getters > should carry neither getter on the instance, only the two loaders', async () => {
+    await beforeEachHook();
+    const { Omega } = await import('../src/index.js');
+    const omega = new Omega();
 
-        ctx.expect('firebaseFirestore' in omega).toBe(false);
-        ctx.expect('firebaseMessaging' in omega).toBe(false);
-        ctx.expect(typeof omega.loadFirebaseFirestore).toBe('function');
-        ctx.expect(typeof omega.loadFirebaseMessaging).toBe('function');
-      },
-    },
-  ],
+    expect('firebaseFirestore' in omega).toBe(false);
+    expect('firebaseMessaging' in omega).toBe(false);
+    expect(typeof omega.loadFirebaseFirestore).toBe('function');
+    expect(typeof omega.loadFirebaseMessaging).toBe('function');
+  });
 });

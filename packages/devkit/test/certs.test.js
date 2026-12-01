@@ -9,7 +9,7 @@
  * still answers is WHERE the tree is, in two tiers, and that is what these
  * prove. The derivation that reads it lives in signing-env.test.js.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -27,55 +27,42 @@ function stage(t) {
   return root;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'certs',
-  tests: [
-    {
-      name: 'certs: the module exports the tree readers, and no delivery (#891)',
-      run: (ctx) => {
-        const certs = require('../src/certs.js');
+describe('certs', () => {
+  test('certs: the module exports the tree readers, and no delivery (#891)', () => {
+    const certs = require('../src/certs.js');
 
-        ctx.expect(Object.keys(certs).sort()).toEqual(['EXPIRY_WARN_DAYS', 'certificateExpiry', 'certsSourceDir', 'signingTree']);
-      },
-    },
+    expect(Object.keys(certs).sort()).toStrictEqual(['EXPIRY_WARN_DAYS', 'certificateExpiry', 'certsSourceDir', 'signingTree']);
+  });
 
-    {
-      name: 'certs: a brand of a company READS the company tree first, its own second',
-      run: (ctx) => {
-        const brandRoot = stage(ctx);
-        const companyRoot = `${brandRoot}-company`;
-        ctx.after(() => fs.rmSync(companyRoot, { recursive: true, force: true }));
+  test('certs: a brand of a company READS the company tree first, its own second', (t) => {
+    const brandRoot = stage(t);
+    const companyRoot = `${brandRoot}-company`;
+    t.after(() => fs.rmSync(companyRoot, { recursive: true, force: true }));
 
-        // The company holds the signing cert; only the API key is brand-local
-        jetpack.write(path.join(certsSourceDir(companyRoot), 'certificates/DEVELOPER_ID_APPLICATION_G2.p12'), 'company-p12-bytes');
-        jetpack.write(path.join(certsSourceDir(brandRoot), 'certificates/DEVELOPER_ID_APPLICATION_G2.p12'), 'brand-p12-bytes');
-        jetpack.write(path.join(certsSourceDir(brandRoot), 'AuthKey_FIXKEY123.p8'), 'brand-authkey-bytes');
+    // The company holds the signing cert; only the API key is brand-local
+    jetpack.write(path.join(certsSourceDir(companyRoot), 'certificates/DEVELOPER_ID_APPLICATION_G2.p12'), 'company-p12-bytes');
+    jetpack.write(path.join(certsSourceDir(brandRoot), 'certificates/DEVELOPER_ID_APPLICATION_G2.p12'), 'brand-p12-bytes');
+    jetpack.write(path.join(certsSourceDir(brandRoot), 'AuthKey_FIXKEY123.p8'), 'brand-authkey-bytes');
 
-        const tree = signingTree({ brandRoot, companyRoot });
+    const tree = signingTree({ brandRoot, companyRoot });
 
-        const cert = tree.find('certificates/DEVELOPER_ID_APPLICATION_G2.p12');
-        ctx.expect(cert.source).toBe('company');
-        ctx.expect(jetpack.read(cert.path)).toBe('company-p12-bytes');
-        ctx.expect(tree.find('AuthKey_FIXKEY123.p8').source).toBe('brand');
-      },
-    },
+    const cert = tree.find('certificates/DEVELOPER_ID_APPLICATION_G2.p12');
+    expect(cert.source).toBe('company');
+    expect(jetpack.read(cert.path)).toBe('company-p12-bytes');
+    expect(tree.find('AuthKey_FIXKEY123.p8').source).toBe('brand');
+  });
 
-    {
-      name: 'signingTree: writes go to the company tree when there is one, the brand tree otherwise',
-      run: (ctx) => {
-        const company = signingTree({ brandRoot: '/tmp/brand', companyRoot: '/tmp/parent/company' });
-        ctx.expect(company.writeDir).toBe(path.join('/tmp/parent/company', '.omega', 'certificates', 'apple'));
-        ctx.expect(company.readDirs).toEqual([
-          path.join('/tmp/parent/company', '.omega', 'certificates', 'apple'),
-          path.join('/tmp/brand', '.omega', 'certificates', 'apple'),
-        ]);
+  test('signingTree: writes go to the company tree when there is one, the brand tree otherwise', () => {
+    const company = signingTree({ brandRoot: '/tmp/brand', companyRoot: '/tmp/parent/company' });
+    expect(company.writeDir).toBe(path.join('/tmp/parent/company', '.omega', 'certificates', 'apple'));
+    expect(company.readDirs).toStrictEqual([
+      path.join('/tmp/parent/company', '.omega', 'certificates', 'apple'),
+      path.join('/tmp/brand', '.omega', 'certificates', 'apple'),
+    ]);
 
-        const standalone = signingTree({ brandRoot: '/tmp/brand', companyRoot: null });
-        ctx.expect(standalone.writeDir).toBe(path.join('/tmp/brand', '.omega', 'certificates', 'apple'));
-        ctx.expect(standalone.readDirs.length).toBe(1);
-        ctx.expect(standalone.find('certificates/NOPE.p12')).toBe(null);
-      },
-    },
-  ],
+    const standalone = signingTree({ brandRoot: '/tmp/brand', companyRoot: null });
+    expect(standalone.writeDir).toBe(path.join('/tmp/brand', '.omega', 'certificates', 'apple'));
+    expect(standalone.readDirs.length).toBe(1);
+    expect(standalone.find('certificates/NOPE.p12')).toBe(null);
+  });
 });

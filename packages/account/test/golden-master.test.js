@@ -16,8 +16,7 @@
  *   sentinels on both sides before the byte comparison
  * - deepStrictEqual for diffs + JSON.stringify equality for key-order parity
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const { mock } = require('node:test');
+const { describe, test, before, after, expect, mock } = require('@omega.js/devkit/test');
 const path = require('path');
 
 const UserService = require(path.join(__dirname, '..', '..', 'backend', 'src', 'omega', 'services', 'user.js'));
@@ -155,88 +154,69 @@ const FIXTURES = {
   },
 };
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'golden-master',
+describe('golden-master', () => {
   // The backend's user service asks its instance's utilities for the 8-char id:
   // the one seam, handed a fixed value so both sides agree
-  setup: (ctx) => {
+  before(() => {
     new UserService({
       utilities: {
         randomId: (options) => {
-          ctx.expect(options, '@omega.js/backend should request an 8-char randomId').toEqual({ size: 8 });
+          expect(options, '@omega.js/backend should request an 8-char randomId').toStrictEqual({ size: 8 });
           return RANDOM_ID;
         },
       },
     });
-  },
+  });
   // User.generators is process-wide: the next suite gets the empty default back.
-  cleanup: () => {
+  after(() => {
     User.generators = {};
-  },
-  tests: [
-    ...(() => {
-      const cases = [];
-      // ─── Byte-parity: resolveAccount vs the backend's new User() ───
+  });
 
-      for (const [name, fixture] of Object.entries(FIXTURES)) {
-        cases.push({
-          name: `golden master: ${name}`,
-          run: (ctx) => {
-            mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-            ctx.after(() => mock.timers.reset());
+  // ─── Byte-parity: resolveAccount vs the backend's new User() ───
 
-            const bem = normalizeBem(ctx.expect, bemDocument(clone(fixture)), fixture);
-            const ours = resolveAccount(clone(fixture), { generators: SENTINEL_GENERATORS });
+  for (const [name, fixture] of Object.entries(FIXTURES)) {
+    test(`golden master: ${name}`, (t) => {
+      mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
+      t.after(() => mock.timers.reset());
 
-            ctx.expect(ours).toEqual(bem);
-            ctx.expect(JSON.stringify(ours), 'key order must match too').toBe(JSON.stringify(bem));
-          },
-        });
+      const bem = normalizeBem(expect, bemDocument(clone(fixture)), fixture);
+      const ours = resolveAccount(clone(fixture), { generators: SENTINEL_GENERATORS });
 
-        cases.push({
-          name: `golden master (subscription getters): ${name}`,
-          run: (ctx) => {
-            mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-            ctx.after(() => mock.timers.reset());
+      expect(ours).toStrictEqual(bem);
+      expect(JSON.stringify(ours), 'key order must match too').toBe(JSON.stringify(bem));
+    });
 
-            const bem = new User(clone(fixture));
-            const ours = resolveAccount(clone(fixture), { generators: SENTINEL_GENERATORS });
+    test(`golden master (subscription getters): ${name}`, (t) => {
+      mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
+      t.after(() => mock.timers.reset());
 
-            ctx.expect(resolveSubscription(ours)).toEqual(subscriptionOf(bem));
-          },
-        });
-      }
-      return cases;
-    })(),
+      const bem = new User(clone(fixture));
+      const ours = resolveAccount(clone(fixture), { generators: SENTINEL_GENERATORS });
 
-    // No document at all: new User()
-    {
-      name: 'golden master: no settings at all',
-      run: (ctx) => {
-        mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-        ctx.after(() => mock.timers.reset());
+      expect(resolveSubscription(ours)).toStrictEqual(subscriptionOf(bem));
+    });
+  }
 
-        const bem = normalizeBem(ctx.expect, new User().toJSON(), undefined);
-        const ours = resolveAccount(undefined, { generators: SENTINEL_GENERATORS });
+  // No document at all: new User()
+  test('golden master: no settings at all', (t) => {
+    mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
+    t.after(() => mock.timers.reset());
 
-        ctx.expect(ours).toEqual(bem);
-        ctx.expect(JSON.stringify(ours)).toBe(JSON.stringify(bem));
-      },
-    },
+    const bem = normalizeBem(expect, new User().toJSON(), undefined);
+    const ours = resolveAccount(undefined, { generators: SENTINEL_GENERATORS });
 
-    // resolveSubscription reads a User instance the way it reads the plain document
-    {
-      name: 'golden master: resolveSubscription reads a User instance',
-      run: (ctx) => {
-        mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
-        ctx.after(() => mock.timers.reset());
+    expect(ours).toStrictEqual(bem);
+    expect(JSON.stringify(ours)).toBe(JSON.stringify(bem));
+  });
 
-        const user = new User(clone(FIXTURES['paid premium (everPaid)']));
+  // resolveSubscription reads a User instance the way it reads the plain document
+  test('golden master: resolveSubscription reads a User instance', (t) => {
+    mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
+    t.after(() => mock.timers.reset());
 
-        ctx.expect(resolveSubscription(user)).toEqual(subscriptionOf(user));
-        ctx.expect(user.everPaid).toBe(true);
-      },
-    },
-  ],
+    const user = new User(clone(FIXTURES['paid premium (everPaid)']));
+
+    expect(resolveSubscription(user)).toStrictEqual(subscriptionOf(user));
+    expect(user.everPaid).toBe(true);
+  });
 });

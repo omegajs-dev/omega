@@ -74,6 +74,7 @@
     "./bundle": "./src/bundle.js",
     "./browser-floor": "./src/browser-floor.js",
     "./build-json": "./src/build-json.js",
+    "./test": "./src/test/index.js",
     "./test/init-hooks": "./src/test/init-hooks.js",
     "./test/define-cases": "./src/test/define-cases.js",
     "./test/scope": "./src/test/scope.js",
@@ -113,7 +114,7 @@
     "./target-picker": "./src/target-picker.js"
   },
   "scripts": {
-    "test": "node src/test/cli.js --isolation=process"
+    "test": "workkit test"
   },
   "engines": {
     "node": ">=22.22"
@@ -132,5 +133,8 @@
     "minimatch": "^10.2.5",
     "node-powertools": "^3.0.0",
     "wonderful-version": "^1.3.2"
+  },
+  "devDependencies": {
+    "workkit-core": "^0.111.4"
   }
 }

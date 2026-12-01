@@ -6,7 +6,8 @@
  * Fixture framework roots live under `.temp/`, as in bundle.test.js: only a
  * path inside this monorepo resolves the installed esbuild.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, after, expect } = require('@omega.js/devkit/test');
+require('./_sweep-temp.js');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -34,83 +35,68 @@ function jsFiles(dir) {
   return fs.readdirSync(dir, { recursive: true }).filter((rel) => rel.endsWith('.js')).map((rel) => path.join(dir, rel));
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'bundle-target',
-  cleanup: () => fs.rmSync(TEMP, { recursive: true, force: true }),
-  tests: [
-    {
-      name: 'a build with no target lowers an es2021 form to es2020',
-      run: async (ctx) => {
-        const frameworkRoot = makeFramework();
-        const sources = makeDir('sources', { 'entry.js': LOGICAL_ASSIGNMENT });
-        const outdir = makeDir('out');
+describe('bundle-target', () => {
+  after(() => fs.rmSync(TEMP, { recursive: true, force: true }));
 
-        await bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], outdir, format: 'esm', dev: true });
+  test('a build with no target lowers an es2021 form to es2020', async () => {
+    const frameworkRoot = makeFramework();
+    const sources = makeDir('sources', { 'entry.js': LOGICAL_ASSIGNMENT });
+    const outdir = makeDir('out');
 
-        const out = fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8');
-        ctx.expect(out, 'the logical assignment is gone').not.toMatch(/\?\?=/);
-        ctx.expect(out, 'rewritten as its es2020 form').toMatch(/a \?\? \(a = b\)/);
-      },
-    },
+    await bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], outdir, format: 'esm', dev: true });
 
-    {
-      name: "a caller's own target is used, not the default",
-      run: async (ctx) => {
-        const frameworkRoot = makeFramework();
-        const sources = makeDir('sources', { 'entry.js': LOGICAL_ASSIGNMENT });
-        const outdir = makeDir('out');
+    const out = fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8');
+    expect(out, 'the logical assignment is gone').not.toMatch(/\?\?=/);
+    expect(out, 'rewritten as its es2020 form').toMatch(/a \?\? \(a = b\)/);
+  });
 
-        await bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], outdir, format: 'esm', dev: true, target: 'es2022' });
+  test("a caller's own target is used, not the default", async () => {
+    const frameworkRoot = makeFramework();
+    const sources = makeDir('sources', { 'entry.js': LOGICAL_ASSIGNMENT });
+    const outdir = makeDir('out');
 
-        ctx.expect(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8')).toMatch(/a \?\?= b/);
-      },
-    },
+    await bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], outdir, format: 'esm', dev: true, target: 'es2022' });
 
-    {
-      name: 'a node build with no target keeps esbuild\'s default, not the browser floor',
-      run: async (ctx) => {
-        const frameworkRoot = makeFramework();
-        const sources = makeDir('sources', { 'entry.js': LOGICAL_ASSIGNMENT });
-        const outdir = makeDir('out');
+    expect(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8')).toMatch(/a \?\?= b/);
+  });
 
-        await bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], outdir, platform: 'node', format: 'cjs', dev: true });
+  test('a node build with no target keeps esbuild\'s default, not the browser floor', async () => {
+    const frameworkRoot = makeFramework();
+    const sources = makeDir('sources', { 'entry.js': LOGICAL_ASSIGNMENT });
+    const outdir = makeDir('out');
 
-        ctx.expect(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8')).toMatch(/a \?\?= b/);
-      },
-    },
+    await bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], outdir, platform: 'node', format: 'cjs', dev: true });
 
-    {
-      name: 'a production build leaves a .map beside every file and ends each with its sourceMappingURL',
-      run: async (ctx) => {
-        const frameworkRoot = makeFramework();
-        // Two entries sharing a module, so splitting writes a chunk as well.
-        const sources = makeDir('sources', {
-          'shared.js': 'export const shared = () => "SHARED_SENTINEL";\n',
-          'one.js': 'import { shared } from "./shared.js";\nexport default shared() + "ONE";\n',
-          'two.js': 'import { shared } from "./shared.js";\nexport default shared() + "TWO";\n',
-          'worker.js': 'self.addEventListener("install", () => self.skipWaiting());\n',
-        });
-        const outdir = makeDir('out');
-        const outfile = path.join(makeDir('out'), 'service-worker.js');
+    expect(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8')).toMatch(/a \?\?= b/);
+  });
 
-        await bundle({
-          frameworkRoot,
-          entries: [path.join(sources, 'one.js'), path.join(sources, 'two.js')],
-          outdir,
-          format: 'esm',
-          splitting: true,
-        });
-        await bundle({ frameworkRoot, entries: [path.join(sources, 'worker.js')], outfile, format: 'iife' });
+  test('a production build leaves a .map beside every file and ends each with its sourceMappingURL', async () => {
+    const frameworkRoot = makeFramework();
+    // Two entries sharing a module, so splitting writes a chunk as well.
+    const sources = makeDir('sources', {
+      'shared.js': 'export const shared = () => "SHARED_SENTINEL";\n',
+      'one.js': 'import { shared } from "./shared.js";\nexport default shared() + "ONE";\n',
+      'two.js': 'import { shared } from "./shared.js";\nexport default shared() + "TWO";\n',
+      'worker.js': 'self.addEventListener("install", () => self.skipWaiting());\n',
+    });
+    const outdir = makeDir('out');
+    const outfile = path.join(makeDir('out'), 'service-worker.js');
 
-        const outputs = [...jsFiles(outdir), outfile];
-        ctx.expect(outputs.length >= 4, `two entries, a chunk and the worker, got ${outputs.map((file) => path.basename(file))}`).toBeTruthy();
-        for (const file of outputs) {
-          const name = path.basename(file);
-          ctx.expect(fs.existsSync(`${file}.map`), `${name}.map sits beside ${name}`).toBeTruthy();
-          ctx.expect(fs.readFileSync(file, 'utf8').trimEnd().endsWith(`//# sourceMappingURL=${name}.map`), `${name} ends with its sourceMappingURL`).toBeTruthy();
-        }
-      },
-    },
-  ],
+    await bundle({
+      frameworkRoot,
+      entries: [path.join(sources, 'one.js'), path.join(sources, 'two.js')],
+      outdir,
+      format: 'esm',
+      splitting: true,
+    });
+    await bundle({ frameworkRoot, entries: [path.join(sources, 'worker.js')], outfile, format: 'iife' });
+
+    const outputs = [...jsFiles(outdir), outfile];
+    expect(outputs.length >= 4, `two entries, a chunk and the worker, got ${outputs.map((file) => path.basename(file))}`).toBeTruthy();
+    for (const file of outputs) {
+      const name = path.basename(file);
+      expect(fs.existsSync(`${file}.map`), `${name}.map sits beside ${name}`).toBeTruthy();
+      expect(fs.readFileSync(file, 'utf8').trimEnd().endsWith(`//# sourceMappingURL=${name}.map`), `${name} ends with its sourceMappingURL`).toBeTruthy();
+    }
+  });
 });

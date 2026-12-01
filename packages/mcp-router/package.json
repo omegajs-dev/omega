@@ -26,7 +26,7 @@
     "start": "npm run prepare:watch",
     "prepare": "node -e \"require('../devkit/tools/prepare-guard').run()\"",
     "prepare:watch": "node -e \"require('prepare-package/watch')()\"",
-    "test": "node ../devkit/src/test/cli.js"
+    "test": "workkit test"
   },
   "preparePackage": {
     "input": "./src",
@@ -48,7 +48,8 @@
   },
   "devDependencies": {
     "@omega.js/devkit": "*",
-    "prepare-package": "^2.2.0"
+    "prepare-package": "^2.2.0",
+    "workkit-core": "^0.111.4"
   },
   "engines": {
     "node": ">=24"

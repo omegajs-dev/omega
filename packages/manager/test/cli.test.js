@@ -4,7 +4,7 @@
  * module is stubbed before cli.js resolves it, so "did the bare invocation
  * walk this brand?" is observable in-process without running anything.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
 const managePath = require.resolve('../src/commands/manage.js');
@@ -34,62 +34,46 @@ async function captureLogAsync(fn) {
   return lines.join('\n');
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'cli',
-  tests: [
-    {
-      name: 'cli: a bare omega prints help and runs NOTHING — no walk, no writes',
-      run: async (ctx) => {
-        manageCalls.length = 0;
-        const priorExitCode = process.exitCode;
+describe('cli', () => {
+  test('cli: a bare omega prints help and runs NOTHING — no walk, no writes', async () => {
+    manageCalls.length = 0;
+    const priorExitCode = process.exitCode;
 
-        const text = await captureLogAsync(() => new Main({}).process({ _: [] }));
+    const text = await captureLogAsync(() => new Main({}).process({ _: [] }));
 
-        ctx.expect(manageCalls.length, 'a bare CLI must never reconcile a brand behind the operator').toBe(0);
-        ctx.expect(text).toMatch(/Usage/);
-        ctx.expect(process.exitCode, 'printing help is a success').not.toBe(1);
-        process.exitCode = priorExitCode;
-      },
-    },
+    expect(manageCalls.length, 'a bare CLI must never reconcile a brand behind the operator').toBe(0);
+    expect(text).toMatch(/Usage/);
+    expect(process.exitCode, 'printing help is a success').not.toBe(1);
+    process.exitCode = priorExitCode;
+  });
 
-    {
-      name: 'cli: the help names the three verbs and the fresh-brand path',
-      run: async (ctx) => {
-        const text = await captureLogAsync(() => new Main({}).process({ _: [] }));
+  test('cli: the help names the three verbs and the fresh-brand path', async () => {
+    const text = await captureLogAsync(() => new Main({}).process({ _: [] }));
 
-        ctx.expect(text, 'the walk verb').toMatch(/omega manage/);
-        ctx.expect(text, 'the dev stack').toMatch(/omega dev/);
-        ctx.expect(text, 'the publish verb').toMatch(/omega deploy/);
-        ctx.expect(text, 'and how a stranger starts a brand at all').toMatch(/omega onboard/);
-      },
-    },
+    expect(text, 'the walk verb').toMatch(/omega manage/);
+    expect(text, 'the dev stack').toMatch(/omega dev/);
+    expect(text, 'the publish verb').toMatch(/omega deploy/);
+    expect(text, 'and how a stranger starts a brand at all').toMatch(/omega onboard/);
+  });
 
-    {
-      name: 'cli: omega manage runs the walk, with its flags intact',
-      run: async (ctx) => {
-        manageCalls.length = 0;
+  test('cli: omega manage runs the walk, with its flags intact', async () => {
+    manageCalls.length = 0;
 
-        await new Main({}).process({ _: ['manage'], service: 'assets', dryRun: true });
+    await new Main({}).process({ _: ['manage'], service: 'assets', dryRun: true });
 
-        ctx.expect(manageCalls.length).toBe(1);
-        ctx.expect(manageCalls[0].service, '--service reaches the walk').toBe('assets');
-        ctx.expect(manageCalls[0].dryRun).toBe(true);
-      },
-    },
+    expect(manageCalls.length).toBe(1);
+    expect(manageCalls[0].service, '--service reaches the walk').toBe('assets');
+    expect(manageCalls[0].dryRun).toBe(true);
+  });
 
-    {
-      name: 'cli: the walk answers to ONE name — the old positional aliases are gone',
-      run: async (ctx) => {
-        manageCalls.length = 0;
-        const priorExitCode = process.exitCode;
+  test('cli: the walk answers to ONE name — the old positional aliases are gone', async () => {
+    manageCalls.length = 0;
+    const priorExitCode = process.exitCode;
 
-        await captureLogAsync(() => new Main({}).process({ _: [] , m: true }));
-        await captureLogAsync(() => new Main({}).process({ _: ['run'] }));
+    await captureLogAsync(() => new Main({}).process({ _: [] , m: true }));
+    await captureLogAsync(() => new Main({}).process({ _: ['run'] }));
 
-        ctx.expect(manageCalls.length, '`-m` and `run` no longer walk anything').toBe(0);
-        process.exitCode = priorExitCode;
-      },
-    },
-  ],
+    expect(manageCalls.length, '`-m` and `run` no longer walk anything').toBe(0);
+    process.exitCode = priorExitCode;
+  });
 });

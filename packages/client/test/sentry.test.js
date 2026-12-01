@@ -1,4 +1,5 @@
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
 const beforeEachHook = clearStorage;
@@ -19,57 +20,42 @@ async function initOptions(config) {
   return sentry.config;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'sentry',
-  setup: createOmega,
-  cleanup: disposeOmega,
-  tests: [
-    {
-      name: 'Sentry release tagging > should tag the release brand.id@version when the host blob carries a version',
-      run: async (ctx) => {
-        await beforeEachHook();
-        // @omega.js/extension's build bakes the app's package version into the blob.
-        const options = await initOptions({ version: '1.2.3', buildTime: 1755648000000 });
-        ctx.expect(options.release).toBe('test@1.2.3');
-      },
-    },
+describe('sentry', () => {
+  before(() => createOmega());
+  after(() => disposeOmega());
 
-    {
-      name: 'Sentry release tagging > should fall back to the build stamp on a host whose blob carries no version',
-      run: async (ctx) => {
-        await beforeEachHook();
-        // @omega.js/web and the @omega.js/desktop renderer ship no version yet.
-        const options = await initOptions({ buildTime: 1755648000000 });
-        ctx.expect(options.release).toBe('test@1755648000000');
-      },
-    },
+  test('Sentry release tagging > should tag the release brand.id@version when the host blob carries a version', async () => {
+    await beforeEachHook();
+    // @omega.js/extension's build bakes the app's package version into the blob.
+    const options = await initOptions({ version: '1.2.3', buildTime: 1755648000000 });
+    expect(options.release).toBe('test@1.2.3');
+  });
 
-    // #817: the environment an event is tagged with comes from the ONE environment
-    // surface, the same module every OMEGA target answers from, never off
-    // `config.environment` by hand.
-    {
-      name: 'Sentry environment tagging > should tag the environment the one surface answers',
-      run: async (ctx) => {
-        await beforeEachHook();
-        const options = await initOptions({ environment: 'development' });
-        ctx.expect(options.environment).toBe('development');
-      },
-    },
+  test('Sentry release tagging > should fall back to the build stamp on a host whose blob carries no version', async () => {
+    await beforeEachHook();
+    // @omega.js/web and the @omega.js/desktop renderer ship no version yet.
+    const options = await initOptions({ buildTime: 1755648000000 });
+    expect(options.release).toBe('test@1755648000000');
+  });
 
-    {
-      name: 'Sentry environment tagging > should refuse to initialize by name when the artifact baked no environment',
-      run: async (ctx) => {
-        await beforeEachHook();
-        const omega = getOmega();
-        const { environment, ...withoutEnvironment } = TEST_CONFIG;
+  // #817: the environment an event is tagged with comes from the ONE environment
+  // surface, the same module every OMEGA target answers from, never off
+  // `config.environment` by hand.
+  test('Sentry environment tagging > should tag the environment the one surface answers', async () => {
+    await beforeEachHook();
+    const options = await initOptions({ environment: 'development' });
+    expect(options.environment).toBe('development');
+  });
 
-        // A build that baked no environment is a broken artifact, so the reporter
-        // says which fact is missing instead of tagging every event `undefined`.
-        await omega.initialize({ ...withoutEnvironment, serviceWorker: { enabled: false } });
+  test('Sentry environment tagging > should refuse to initialize by name when the artifact baked no environment', async () => {
+    await beforeEachHook();
+    const omega = getOmega();
+    const { environment, ...withoutEnvironment } = TEST_CONFIG;
 
-        await ctx.expect((() => omega.sentry.init({ dsn: 'https://key@o1.ingest.sentry.io/1' }))()).rejects.toThrow(/OMEGA_ENVIRONMENT/);
-      },
-    },
-  ],
+    // A build that baked no environment is a broken artifact, so the reporter
+    // says which fact is missing instead of tagging every event `undefined`.
+    await omega.initialize({ ...withoutEnvironment, serviceWorker: { enabled: false } });
+
+    await expect((() => omega.sentry.init({ dsn: 'https://key@o1.ingest.sentry.io/1' }))()).rejects.toThrow(/OMEGA_ENVIRONMENT/);
+  });
 });

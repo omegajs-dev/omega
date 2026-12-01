@@ -9,7 +9,7 @@
  *
  * Run: node --test test/temp-home.test.js
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -39,53 +39,43 @@ function recordFrom(expect, home, brandRoot, withHelper) {
   return JSON.parse(result.stderr);
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'temp-home',
-  tests: [
-    {
-      name: 'the helper redirects the registry: the real file keeps its hash, the temp home gets the line',
-      run: (ctx) => {
-        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-temp-home-'));
-        ctx.after(() => fs.rmSync(root, { recursive: true, force: true }));
+describe('temp-home', () => {
+  test('the helper redirects the registry: the real file keeps its hash, the temp home gets the line', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-temp-home-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-        const home = path.join(root, 'home');
-        const brandRoot = path.join(root, 'brand');
-        const real = path.join(home, '.omega', 'brands.json');
-        fs.mkdirSync(brandRoot, { recursive: true });
-        fs.mkdirSync(path.dirname(real), { recursive: true });
-        fs.writeFileSync(real, '{\n  "itw-creative-works": { "root": "/nowhere" }\n}\n');
-        const before = hash(real);
+    const home = path.join(root, 'home');
+    const brandRoot = path.join(root, 'brand');
+    const real = path.join(home, '.omega', 'brands.json');
+    fs.mkdirSync(brandRoot, { recursive: true });
+    fs.mkdirSync(path.dirname(real), { recursive: true });
+    fs.writeFileSync(real, '{\n  "itw-creative-works": { "root": "/nowhere" }\n}\n');
+    const before = hash(real);
 
-        const { file: redirected, registry } = recordFrom(ctx.expect, home, brandRoot, true);
+    const { file: redirected, registry } = recordFrom(expect, home, brandRoot, true);
 
-        ctx.expect(hash(real), 'the real registry is untouched').toBe(before);
-        ctx.expect(redirected).not.toBe(real);
-        ctx.expect(redirected.startsWith(fs.realpathSync(os.tmpdir())) || redirected.startsWith(os.tmpdir()), redirected).toBeTruthy();
-        ctx.expect(registry['fixture-brand'].root).toBe(brandRoot);
+    expect(hash(real), 'the real registry is untouched').toBe(before);
+    expect(redirected).not.toBe(real);
+    expect(redirected.startsWith(fs.realpathSync(os.tmpdir())) || redirected.startsWith(os.tmpdir()), redirected).toBeTruthy();
+    expect(registry['fixture-brand'].root).toBe(brandRoot);
 
-        // The control: the same run without the helper lands in the real file.
-        ctx.expect(recordFrom(ctx.expect, home, brandRoot, false).file).toBe(real);
-        ctx.expect(hash(real), 'without the helper the run writes the real registry').not.toBe(before);
-      },
-    },
+    // The control: the same run without the helper lands in the real file.
+    expect(recordFrom(expect, home, brandRoot, false).file).toBe(real);
+    expect(hash(real), 'without the helper the run writes the real registry').not.toBe(before);
+  });
 
-    {
-      name: 'the temp home is removed when the process that required the helper exits',
-      run: (ctx) => {
-        const script = `
+  test('the temp home is removed when the process that required the helper exits', () => {
+    const script = `
     const { OMEGA_HOME } = require(${JSON.stringify(HELPER)});
     require('node:fs').writeFileSync(require('node:path').join(OMEGA_HOME, 'brands.json'), '{}');
     process.stdout.write(OMEGA_HOME);
   `;
-        const env = { ...process.env };
-        delete env.OMEGA_HOME;
+    const env = { ...process.env };
+    delete env.OMEGA_HOME;
 
-        const result = spawnSync(process.execPath, ['-e', script], { env, encoding: 'utf8' });
-        ctx.expect(result.status, result.stderr).toBe(0);
-        ctx.expect(result.stdout.includes('omega-test-home-'), result.stdout).toBeTruthy();
-        ctx.expect(fs.existsSync(result.stdout), `${result.stdout} is left behind`).toBe(false);
-      },
-    },
-  ],
+    const result = spawnSync(process.execPath, ['-e', script], { env, encoding: 'utf8' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.includes('omega-test-home-'), result.stdout).toBeTruthy();
+    expect(fs.existsSync(result.stdout), `${result.stdout} is left behind`).toBe(false);
+  });
 });

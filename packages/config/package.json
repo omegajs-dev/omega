@@ -27,17 +27,20 @@
     "./winback": "./src/winback.js"
   },
   "scripts": {
-    "test": "node ../devkit/src/test/cli.js --isolation=process"
+    "test": "workkit test"
   },
   "dependencies": {
     "@omega.js/account": "*",
+    "@omega.js/devkit": "*",
     "dotenv": "^17.4.2",
-    "json5": "^2.2.3",
-    "@omega.js/devkit": "*"
+    "json5": "^2.2.3"
   },
   "engines": {
     "node": ">=22.22"
   },
   "author": "ITW Creative Works",
-  "license": "Elastic-2.0"
+  "license": "Elastic-2.0",
+  "devDependencies": {
+    "workkit-core": "^0.111.4"
+  }
 }

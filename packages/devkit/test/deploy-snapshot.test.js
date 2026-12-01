@@ -9,7 +9,8 @@
 // API the re-root calls, answered from the bare repo itself, and the remote URL,
 // rewritten to the bare repo by the injected exec).
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -172,10 +173,10 @@ function forcedPush(calls) {
 }
 
 /** Expect the recorded `verb` call to carry the credential and never the temporary index. */
-function expectAuthed(ctx, calls, verb) {
+function expectAuthed(t, calls, verb) {
   const call = calls.find((each) => each.args[0] === verb);
-  ctx.expect(call.options.env.GIT_CONFIG_VALUE_0, `the ${verb} carries the credential`).toBe(`AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`);
-  ctx.expect('GIT_INDEX_FILE' in call.options.env, `the ${verb} carries the temporary index`).toBe(false);
+  expect(call.options.env.GIT_CONFIG_VALUE_0, `the ${verb} carries the credential`).toBe(`AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`);
+  expect('GIT_INDEX_FILE' in call.options.env, `the ${verb} carries the temporary index`).toBe(false);
 }
 
 /**
@@ -329,703 +330,615 @@ function githubDouble({ held = {}, head = 'head0000000000' } = {}) {
   return { fetchFn, calls, written };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'deploy-snapshot',
-  tests: [
-    {
-      name: 'the pushed commit\'s root IS the brand folder, ignored files absent, staged files present',
-      run: async (ctx) => {
-        const { repo, brandRoot, bare } = buildFixture();
-        const calls = [];
-        const status = () => run('git', ['status', '--porcelain'], repo);
-        const before = status();
+describe('deploy-snapshot', () => {
+  test('the pushed commit\'s root IS the brand folder, ignored files absent, staged files present', async (t) => {
+    const { repo, brandRoot, bare } = buildFixture();
+    const calls = [];
+    const status = () => run('git', ['status', '--porcelain'], repo);
+    const before = status();
 
-        const sha = await pushSnapshot({
-          brandRoot,
-          owner: 'Omega-JS-Stack',
-          repo: 'playground-omega',
-          ref: 'main',
-          token: TOKEN,
-          message: 'chore(deploy): snapshot',
-          // What a LINKED brand's deploy staged, and therefore what this push exists
-          // to carry (#872)
-          require: ['omega_modules', 'package-lock.json'],
-          execFn: localRemote(bare, calls),
-          fetchFn: mirrorApi(bare).fetchFn,
-        });
+    const sha = await pushSnapshot({
+      brandRoot,
+      owner: 'Omega-JS-Stack',
+      repo: 'playground-omega',
+      ref: 'main',
+      token: TOKEN,
+      message: 'chore(deploy): snapshot',
+      // What a LINKED brand's deploy staged, and therefore what this push exists
+      // to carry (#872)
+      require: ['omega_modules', 'package-lock.json'],
+      execFn: localRemote(bare, calls),
+      fetchFn: mirrorApi(bare).fetchFn,
+    });
 
-        ctx.expect(sha, 'the pushed sha comes back').toMatch(/^[0-9a-f]{40}$/);
-        ctx.expect(run('git', ['rev-parse', 'main'], bare).trim(), 'the mirror ref points at it').toBe(sha);
+    expect(sha, 'the pushed sha comes back').toMatch(/^[0-9a-f]{40}$/);
+    expect(run('git', ['rev-parse', 'main'], bare).trim(), 'the mirror ref points at it').toBe(sha);
 
-        // The brand folder is the ROOT of the pushed tree: no brands/playground prefix
-        ctx.expect(treeOf(bare, 'main')).toEqual([
-          '.gitignore',
-          'omega_modules/omega.js-liba-1.0.0.tgz',
-          'package-lock.json',
-          'package.json',
-          'src/app.js',
-        ]);
+    // The brand folder is the ROOT of the pushed tree: no brands/playground prefix
+    expect(treeOf(bare, 'main')).toStrictEqual([
+      '.gitignore',
+      'omega_modules/omega.js-liba-1.0.0.tgz',
+      'package-lock.json',
+      'package.json',
+      'src/app.js',
+    ]);
 
-        // A mirror carries no history of the repo it was cut from
-        ctx.expect(run('git', ['rev-list', '--count', 'main'], bare).trim()).toBe('1');
+    // A mirror carries no history of the repo it was cut from
+    expect(run('git', ['rev-list', '--count', 'main'], bare).trim()).toBe('1');
 
-        // Nothing local moved: no branch, no index change, no working-tree change
-        ctx.expect(status(), 'the working tree is exactly as it was').toBe(before);
-        ctx.expect(run('git', ['branch', '--list'], repo).trim(), 'no snapshot branch was created').toBe('* main');
+    // Nothing local moved: no branch, no index change, no working-tree change
+    expect(status(), 'the working tree is exactly as it was').toBe(before);
+    expect(run('git', ['branch', '--list'], repo).trim(), 'no snapshot branch was created').toBe('* main');
 
-        // The token travels in the env, never in argv
-        for (const call of calls) {
-          ctx.expect(call.args.some((arg) => String(arg).includes(TOKEN)), `a ${call.file} argument carried the token`).toBe(false);
-        }
-        const push = calls.find((call) => call.args[0] === 'push');
-        ctx.expect(push.options.env.GIT_CONFIG_VALUE_0, 'the basic form git over https accepts').toBe(`AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`);
-        expectAuthed(ctx, calls, 'ls-remote');
+    // The token travels in the env, never in argv
+    for (const call of calls) {
+      expect(call.args.some((arg) => String(arg).includes(TOKEN)), `a ${call.file} argument carried the token`).toBe(false);
+    }
+    const push = calls.find((call) => call.args[0] === 'push');
+    expect(push.options.env.GIT_CONFIG_VALUE_0, 'the basic form git over https accepts').toBe(`AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`);
+    expectAuthed(t, calls, 'ls-remote');
+  });
+
+  // #883: this lane and the web deploy's gh-pages push both push to a repo their
+  // checkout is not authenticated for, and each used to spell the delivery and
+  // the redaction itself. One helper, so a credential cannot leak out of the lane
+  // that forgot a rule the other one kept.
+  test('git-auth: the credential travels as config env, and a scrub covers both its forms', () => {
+    expect(gitAuthEnv(TOKEN)).toStrictEqual({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+      GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`,
+    });
+
+    // No token, no half-set config: git asks for credentials itself.
+    expect(gitAuthEnv(null)).toStrictEqual({});
+    expect(gitAuthEnv('')).toStrictEqual({});
+
+    const said = scrubToken(`fatal: https://x-access-token:${TOKEN}@github.com (${gitAuthValue(TOKEN)})`, TOKEN);
+    expect(said.includes(TOKEN), 'the raw token is scrubbed').toBe(false);
+    expect(said.includes(gitAuthValue(TOKEN)), 'and so is the base64 the header carries').toBe(false);
+    expect(scrubToken('fatal: nothing secret here', null), 'no token, nothing to scrub').toBe('fatal: nothing secret here');
+  });
+
+  test('a failed snapshot push is rethrown with the token scrubbed out of git\'s message', async () => {
+    const { brandRoot, bare } = buildFixture();
+    const real = localRemote(bare, []);
+
+    const failing = (file, args, options) => {
+      if (args[0] === 'push') {
+        throw new Error(`Command failed: git push (AUTHORIZATION: basic ${gitAuthValue(TOKEN)}) token=${TOKEN}`);
+      }
+      return real(file, args, options);
+    };
+
+    let thrown = null;
+    try {
+      await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: failing, fetchFn: mirrorApi(bare).fetchFn });
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown.message, 'the failure names the mirror it was pushing to').toMatch(/Pushing the snapshot to acme\/acme-omega failed/);
+    expect(thrown.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
+    expect(thrown.message.includes(gitAuthValue(TOKEN)), 'and neither does its base64').toBe(false);
+  });
+
+  test('a second snapshot parents on the first and fast-forwards the mirror, with no force push', async (t) => {
+    const { brandRoot, bare } = buildFixture();
+    const calls = [];
+
+    const first = await pushTo(brandRoot, bare, 'main', calls);
+    jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// edited after the first snapshot\n');
+    const second = await pushTo(brandRoot, bare, 'main', calls);
+
+    expect(second, 'a new tree is a new commit').not.toBe(first);
+    expect(revOf(bare, 'main'), 'the mirror moved to it').toBe(second);
+    expect(revOf(bare, 'main^'), 'its parent is the first snapshot').toBe(first);
+    expect(countOf(bare, 'main')).toBe('2');
+    expect(forcedPush(calls), 'a push argv carried a force').toBe(false);
+    // Only a chained snapshot fetches: the first found no tip to fetch
+    expectAuthed(t, calls, 'fetch');
+  });
+
+  test('a fresh clone holding none of the earlier snapshots still chains on the re-rooted remote tip', async () => {
+    const { base, repo, brandRoot, bare } = buildFixture();
+    await pushTo(brandRoot, bare, 'omega-deploy');
+    jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// edited after the first snapshot\n');
+    const tip = await pushTo(brandRoot, bare, 'omega-deploy');
+
+    // --no-local clones over the transport, so only reachable objects arrive
+    const clone = path.join(base, 'clone');
+    run('git', ['clone', '-q', '--no-local', repo, clone], base);
+    run('git', ['config', 'user.email', 'snapshot@example.com'], clone);
+    run('git', ['config', 'user.name', 'Snapshot Test'], clone);
+    const cloneBrand = path.join(clone, 'brands', 'playground');
+    let held = true;
+    try {
+      execFileSync('git', ['cat-file', '-e', tip], { cwd: clone, stdio: 'ignore' });
+    } catch {
+      held = false;
+    }
+    expect(held, 'the clone already held the remote tip').toBe(false);
+
+    const api = mirrorApi(bare);
+    const third = await pushTo(cloneBrand, bare, 'omega-deploy', [], api);
+
+    expect(revOf(bare, 'omega-deploy'), 'the mirror moved to it').toBe(third);
+    expect(revOf(bare, 'omega-deploy^'), 'its parent is the root the re-root created').toBe(api.created[0]);
+    expect(revOf(bare, 'omega-deploy^^{tree}'), 'a root carrying the remote tip\'s tree').toBe(revOf(bare, `${tip}^{tree}`));
+    expect(countOf(bare, 'omega-deploy')).toBe('2');
+    expect(treeOf(bare, 'omega-deploy'), 'the clone\'s brand folder is the root').toStrictEqual(['.gitignore', 'package.json', 'src/app.js']);
+  });
+
+  test('a tip left by an older parentless snapshot becomes the next snapshot\'s parent', async () => {
+    const { base, brandRoot, bare } = buildFixture();
+
+    // The old lane's commit, built inside the mirror by hand, so the
+    // developer's repo has never held it.
+    const env = { ...process.env, GIT_INDEX_FILE: path.join(base, 'old-snapshot.index') };
+    const inBare = (args) => execFileSync('git', ['--git-dir', bare, '--work-tree', brandRoot, ...args], { cwd: brandRoot, encoding: 'utf8', env }).trim();
+    run('git', ['config', 'user.email', 'snapshot@example.com'], bare);
+    run('git', ['config', 'user.name', 'Snapshot Test'], bare);
+    inBare(['add', '-A']);
+    const old = inBare(['commit-tree', inBare(['write-tree']), '-m', 'chore(deploy): snapshot']);
+    inBare(['update-ref', 'refs/heads/omega-deploy', old]);
+
+    const calls = [];
+    const api = mirrorApi(bare);
+    const next = await pushTo(brandRoot, bare, 'omega-deploy', calls, api);
+
+    // A parentless tip is already a root: read, never rewritten
+    expect(routesOf(api)).toStrictEqual(['GET /git/ref/heads/omega-deploy', `GET /git/commits/${old}`]);
+    expect(revOf(bare, 'omega-deploy'), 'the mirror moved to it').toBe(next);
+    expect(revOf(bare, 'omega-deploy^'), 'its parent is the old parentless tip').toBe(old);
+    expect(countOf(bare, 'omega-deploy')).toBe('2');
+    expect(forcedPush(calls), 'a push argv carried a force').toBe(false);
+  });
+
+  test('a remote tip with a parent is re-rooted on its own tree server-side, and the snapshot chains on that root, unforced (#1147)', async () => {
+    const { brandRoot, bare } = buildFixture();
+    const first = await pushTo(brandRoot, bare, 'omega-deploy');
+    jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
+    const tip = await pushTo(brandRoot, bare, 'omega-deploy');
+    expect(revOf(bare, 'omega-deploy^'), 'the fixture tip has a parent').toBe(first);
+    const tipTree = revOf(bare, `${tip}^{tree}`);
+
+    jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the third snapshot\n');
+    const calls = [];
+    const api = mirrorApi(bare);
+    const next = await pushTo(brandRoot, bare, 'omega-deploy', calls, api);
+
+    expect(routesOf(api)).toStrictEqual([
+      'GET /git/ref/heads/omega-deploy',
+      `GET /git/commits/${tip}`,
+      'POST /git/commits',
+      'PATCH /git/refs/heads/omega-deploy',
+      // A ref that already answers the root takes one confirming read
+      'GET /git/ref/heads/omega-deploy',
+    ]);
+    const create = api.calls[2].body;
+    expect(create.parents, 'the root has no parent').toStrictEqual([]);
+    expect(create.tree, 'and the tip\'s own tree: no bytes move').toBe(tipTree);
+    expect(api.calls[3].body, 'the ref is forced onto the root').toStrictEqual({ sha: api.created[0], force: true });
+
+    expect(revOf(bare, 'omega-deploy'), 'the mirror moved to the new snapshot').toBe(next);
+    expect(revOf(bare, 'omega-deploy^'), 'its parent is the created root').toBe(api.created[0]);
+    expect(countOf(bare, 'omega-deploy'), 'the ref holds the root and the new snapshot').toBe('2');
+    expect(forcedPush(calls), 'a push argv carried a force').toBe(false);
+  });
+
+  test('no deploy ref on the mirror (a 404, or an empty repo\'s 409): the re-root writes nothing, and the first snapshot is parentless (#1147)', async () => {
+    for (const [answered, empty] of [['404', false], ['409', true]]) {
+      const { brandRoot, bare } = buildFixture();
+      const api = mirrorApi(bare, { empty });
+
+      const sha = await pushTo(brandRoot, bare, 'omega-deploy', [], api);
+
+      expect(routesOf(api), `one ref read, answered ${answered}, and no write`).toStrictEqual(['GET /git/ref/heads/omega-deploy']);
+      expect(revOf(bare, 'omega-deploy'), `the push after the ${answered} landed`).toBe(sha);
+      expect(countOf(bare, 'omega-deploy'), `with no parent after the ${answered}`).toBe('1');
+    }
+  });
+
+  test('a re-root write GitHub refuses rejects naming the step, token scrubbed, and pushes nothing (#1147)', async () => {
+    const said = {};
+    for (const [step, named] of [['create', /commit/i], ['patch', /ref/i]]) {
+      const { brandRoot, bare } = buildFixture();
+      await pushTo(brandRoot, bare, 'omega-deploy');
+      jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
+      const tip = await pushTo(brandRoot, bare, 'omega-deploy');
+
+      const calls = [];
+      await assert.rejects(pushTo(brandRoot, bare, 'omega-deploy', calls, mirrorApi(bare, { refuse: step })), (error) => {
+        said[step] = error.message;
+        expect(error.message, `the refused ${step} is named`).toMatch(named);
+        expect(error.message.includes(TOKEN), `the raw token never reaches the ${step} message`).toBe(false);
+        return true;
+      });
+
+      expect(calls.some((call) => call.args[0] === 'push'), `a push ran after the refused ${step}`).toBe(false);
+      expect(revOf(bare, 'omega-deploy'), `the ref still holds the tip after the refused ${step}`).toBe(tip);
+    }
+    expect(said.create, 'each refusal names its own step').not.toBe(said.patch);
+  });
+
+  test('a ref read that trails the re-root is polled until it answers the root, and only then fetched (#1147)', async () => {
+    const { brandRoot, bare } = buildFixture();
+    await pushTo(brandRoot, bare, 'omega-deploy');
+    jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
+    await pushTo(brandRoot, bare, 'omega-deploy');
+
+    jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the third snapshot\n');
+    const api = mirrorApi(bare, { lag: 2 });
+    const real = localRemote(bare, []);
+    // The git calls join the API log, so the order of the two is one list
+    const execFn = (file, args, options) => {
+      api.calls.push({ method: 'git', route: args[0] });
+      return real(file, args, options);
+    };
+    const next = await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN, execFn, fetchFn: api.fetchFn, refWait: { delayMs: 0 } });
+
+    const routes = routesOf(api);
+    const between = routes.slice(routes.indexOf('PATCH /git/refs/heads/omega-deploy'), routes.indexOf('git fetch'));
+    expect(routes.includes('git fetch'), 'the root was fetched').toBe(true);
+    expect(between.filter((route) => route === 'GET /git/ref/heads/omega-deploy').length >= 3, `two stale reads and the one that answers the root, before the fetch (got ${JSON.stringify(routes)})`).toBe(true);
+    expect(revOf(bare, 'omega-deploy'), 'the mirror moved to the new snapshot').toBe(next);
+    expect(revOf(bare, 'omega-deploy^'), 'its parent is the created root').toBe(api.created[0]);
+    expect(countOf(bare, 'omega-deploy')).toBe('2');
+  });
+
+  test('a ref that never answers the re-rooted root rejects naming the ref and the root it waited for, and pushes nothing (#1147)', async () => {
+    const { brandRoot, bare } = buildFixture();
+    await pushTo(brandRoot, bare, 'omega-deploy');
+    jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
+    await pushTo(brandRoot, bare, 'omega-deploy');
+    const api = mirrorApi(bare, { lag: Infinity });
+    const calls = [];
+
+    await assert.rejects(pushSnapshot({
+      brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN,
+      execFn: localRemote(bare, calls), fetchFn: api.fetchFn, refWait: { attempts: 3, delayMs: 0 },
+    }), (error) => {
+      expect(error.message, 'the ref it waited on').toMatch(/acme\/acme-omega#omega-deploy/);
+      expect(error.message.includes(api.created[0].slice(0, 7)), `the root it waited for (got ${error.message})`).toBe(true);
+      expect(error.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
+      return true;
+    });
+
+    expect(calls.some((call) => call.args[0] === 'push'), 'a push ran after the wait ran out').toBe(false);
+  });
+
+  test('an unchanged brand still lands a new snapshot and returns its sha', async () => {
+    const { brandRoot, bare } = buildFixture();
+
+    const first = await pushTo(brandRoot, bare, 'main');
+    const second = await pushTo(brandRoot, bare, 'main');
+
+    expect(second, 'the same tree is still a new commit').not.toBe(first);
+    expect(revOf(bare, 'main'), 'the returned sha is the one that landed').toBe(second);
+    expect(revOf(bare, 'main^'), 'chained on the first').toBe(first);
+  });
+
+  test('a ref moved between the tip read and the push fails naming the mirror, and the foreign commit stands', async () => {
+    const { brandRoot, bare } = buildFixture();
+    const first = await pushTo(brandRoot, bare, 'main');
+    jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// edited after the first snapshot\n');
+
+    // A concurrent deploy lands its own commit on the ref right before this push
+    run('git', ['config', 'user.email', 'other@example.com'], bare);
+    run('git', ['config', 'user.name', 'Other Deploy'], bare);
+    const real = localRemote(bare, []);
+    let foreign = null;
+    const racing = (file, args, options) => {
+      if (args[0] === 'push') {
+        foreign = run('git', ['commit-tree', `${first}^{tree}`, '-p', first, '-m', 'foreign'], bare).trim();
+        run('git', ['update-ref', 'refs/heads/main', foreign], bare);
+      }
+      return real(file, args, options);
+    };
+
+    let thrown = null;
+    try {
+      await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: racing, fetchFn: mirrorApi(bare).fetchFn });
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown && thrown.message, 'the push failed naming the mirror').toMatch(/Pushing the snapshot to acme\/acme-omega failed/);
+    expect(thrown.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
+    expect(thrown.message.includes(gitAuthValue(TOKEN)), 'and neither does its base64').toBe(false);
+    expect(revOf(bare, 'main'), 'the concurrent deploy\'s commit was not overwritten').toBe(foreign);
+  });
+
+  test('chained pushes leave the developer\'s tree, index, branches and refs exactly as they were', async () => {
+    const { repo, brandRoot, bare } = buildFixture();
+    const state = () => ({
+      status: run('git', ['status', '--porcelain'], repo),
+      index: run('git', ['ls-files', '--stage'], repo),
+      branches: run('git', ['branch', '--list'], repo),
+      refs: run('git', ['for-each-ref'], repo),
+    });
+    const before = state();
+
+    await pushTo(brandRoot, bare, 'omega-deploy');
+    await pushTo(brandRoot, bare, 'omega-deploy');
+
+    expect(state()).toStrictEqual(before);
+  });
+
+  test('a tip read that fails for any reason but a missing ref is rethrown naming the mirror, token scrubbed', async () => {
+    const { brandRoot, bare } = buildFixture();
+    const real = localRemote(bare, []);
+
+    const failing = (file, args, options) => {
+      if (args[0] === 'ls-remote') {
+        throw new Error(`Command failed: git ls-remote (AUTHORIZATION: basic ${gitAuthValue(TOKEN)}) token=${TOKEN}`);
+      }
+      return real(file, args, options);
+    };
+
+    let thrown = null;
+    try {
+      await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: failing, fetchFn: mirrorApi(bare).fetchFn });
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown && thrown.message, 'the failure names the mirror and ref it was reading').toMatch(/Reading acme\/acme-omega#main failed/);
+    expect(thrown.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
+    expect(thrown.message.includes(gitAuthValue(TOKEN)), 'and neither does its base64').toBe(false);
+  });
+
+  test('a brand that IS its own repo snapshots its whole tree', async () => {
+    const { repo, bare } = buildFixture();
+
+    const sha = await pushSnapshot({
+      brandRoot: repo, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn,
+    });
+
+    expect(run('git', ['rev-parse', 'omega-deploy'], bare).trim(), 'the snapshot branch carries it').toBe(sha);
+    expect(treeOf(bare, 'omega-deploy')).toStrictEqual([
+      '.gitignore',
+      'brands/playground/.gitignore',
+      'brands/playground/omega_modules/omega.js-liba-1.0.0.tgz',
+      'brands/playground/package-lock.json',
+      'brands/playground/package.json',
+      'brands/playground/src/app.js',
+      'packages/framework.js',
+    ]);
+  });
+
+  test('the pushed tree holds the tracked brandmark and no path under .omega/, a full manager mint on disk included', async () => {
+    const { repo, brandRoot, bare } = buildFixture();
+    jetpack.write(path.join(brandRoot, 'assets', 'logo', 'brandmark.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
+    run('git', ['add', '-A'], repo);
+    run('git', ['commit', '-qm', 'brandmark'], repo);
+
+    // What the manager's assets service leaves in the ignored folder; none of it is a build input
+    for (const relative of [
+      'assets/favicon/favicon.ico',
+      'assets/favicon/site.webmanifest',
+      'assets/logo/brandmark/color-x.svg',
+      'assets/logo/brandmark/color-512.png',
+      'assets/social/brandmark/color-1024.png',
+      'state.json',
+    ]) {
+      jetpack.write(path.join(brandRoot, '.omega', relative), 'minted\n');
+    }
+
+    await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn });
+
+    const tree = treeOf(bare, 'omega-deploy');
+    expect(tree.includes('assets/logo/brandmark.svg'), 'the brandmark rides as a tracked file').toBeTruthy();
+    expect(tree.filter((file) => file.startsWith('.omega/'))).toStrictEqual([]);
+  });
+
+  test('a brand whose own ignore rules hide the staged tarballs and lockfile still pushes them', async () => {
+    const { repo, brandRoot, bare } = buildFixture();
+    jetpack.write(path.join(brandRoot, '.gitignore'), 'dist/\nomega_modules/\npackage-lock.json\n');
+    const status = () => run('git', ['status', '--porcelain'], repo);
+    const before = status();
+
+    const sha = await pushStaged(brandRoot, bare);
+
+    expect(run('git', ['rev-parse', 'main'], bare).trim(), 'the push landed').toBe(sha);
+    const tree = treeOf(bare, 'main');
+    expect(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'the staged tarball rode').toBeTruthy();
+    expect(tree.includes('package-lock.json'), 'and the regenerated lockfile').toBeTruthy();
+    expect(status(), 'the forced adds stayed in the temporary index').toBe(before);
+  });
+
+  test('a nested brand whose enclosing repo ignores *.tgz still pushes its staged tarballs', async () => {
+    const { repo, brandRoot, bare } = buildFixture();
+    // A file pattern the brand inherits from the repo around it, never its own
+    jetpack.append(path.join(repo, '.gitignore'), '*.tgz\n');
+
+    await pushStaged(brandRoot, bare);
+
+    expect(treeOf(bare, 'main').includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'the staged tarball rode').toBeTruthy();
+  });
+
+  test('a required path that does not exist is skipped, and the push still lands', async () => {
+    const { brandRoot, bare } = buildFixture();
+    jetpack.write(path.join(brandRoot, '.gitignore'), 'dist/\nomega_modules/\npackage-lock.json\n');
+    jetpack.remove(path.join(brandRoot, 'package-lock.json'));
+
+    const sha = await pushStaged(brandRoot, bare);
+
+    expect(run('git', ['rev-parse', 'main'], bare).trim(), 'the push landed').toBe(sha);
+    const tree = treeOf(bare, 'main');
+    expect(tree.includes('package-lock.json'), 'the tree simply lacks the missing path').toBe(false);
+    expect(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'and the present one still rode').toBeTruthy();
+  });
+
+  test('an ignored file nobody required stays home', async () => {
+    const { brandRoot, bare } = buildFixture();
+    jetpack.write(path.join(brandRoot, '.gitignore'), 'dist/\nomega_modules/\nsecret.txt\n');
+    jetpack.write(path.join(brandRoot, 'secret.txt'), 'never rides\n');
+
+    await pushStaged(brandRoot, bare);
+
+    const tree = treeOf(bare, 'main');
+    expect(tree.includes('secret.txt'), 'the brand\'s own ignore rule still decides').toBe(false);
+    expect(tree.includes('dist/out.js'), 'and so does every other one').toBe(false);
+    expect(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'beside the forced staged set').toBeTruthy();
+  });
+
+  test('the resolved company layer is generated for the push and gone after it', async () => {
+    const fixture = buildFixture();
+    const { repo, brandRoot, bare } = fixture;
+
+    await pushWithCompany(fixture);
+
+    // It rode the mirror...
+    expect(treeOf(bare, 'main').includes('config/company-resolved.json5'), 'the runner receives what this machine resolved').toBeTruthy();
+
+    const carried = JSON5.parse(run('git', ['show', 'main:config/company-resolved.json5'], bare));
+    // `webhooks` rides too (#677): the runner's readers need the brand's opt-out
+    // statement as much as its public facts.
+    expect(carried.company).toStrictEqual({ id: 'acme-co', name: 'Acme Co', url: 'https://acme.test', images: { wordmark: '/wordmark.png' }, webhooks: true });
+    expect(carried.config.monitoring.providers.sentry.org, 'the company CONFIG layer rides too').toBe('acme-co');
+
+    // ...and the developer's tree is clean again.
+    expect(jetpack.exists(path.join(brandRoot, 'config', 'company-resolved.json5'))).toBe(false);
+    expect(run('git', ['status', '--porcelain'], repo).includes('company-resolved')).toBe(false);
+  });
+
+  test('the resolved company layer rides even when an ignore rule hides it', async () => {
+    const fixture = buildFixture();
+    jetpack.append(path.join(fixture.brandRoot, '.gitignore'), 'config/company-resolved.json5\n');
+
+    await pushWithCompany(fixture);
+
+    expect(treeOf(fixture.bare, 'main').includes('config/company-resolved.json5'), 'the runner still receives what this machine resolved').toBeTruthy();
+  });
+
+  test('a brand with no company generates nothing', async () => {
+    const { base, brandRoot, bare } = buildFixture();
+    jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), `{ brand: { id: 'playground', name: 'Playground' } }`);
+
+    const previousHome = process.env.OMEGA_HOME;
+    process.env.OMEGA_HOME = path.join(base, 'home');
+
+    try {
+      await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn });
+    } finally {
+      if (previousHome === undefined) delete process.env.OMEGA_HOME;
+      else process.env.OMEGA_HOME = previousHome;
+    }
+
+    expect(treeOf(bare, 'main').includes('config/company-resolved.json5')).toBe(false);
+  });
+
+  test('pushWorkflowFiles: every file already matches, so the default branch is NOT touched (#915)', async () => {
+    const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
+    const brandRoot = brandWithWorkflows({ 'web-build.yml': 'name: web\n', 'backend-deploy.yml': 'name: backend\n' });
+    const lines = [];
+    const github = githubDouble({ held: { 'web-build.yml': 'name: web\n', 'backend-deploy.yml': 'name: backend\n' } });
+
+    const result = await pushWorkflowFiles({
+      brandRoot,
+      owner: 'acme',
+      repo: 'acme-omega',
+      branch: 'main',
+      token: TOKEN,
+      fetchFn: github.fetchFn,
+      logger: { log: (line) => lines.push(line) },
+    });
+
+    expect(result.pushed, 'nothing was written').toStrictEqual([]);
+    expect(github.calls.every((call) => call.method === 'GET'), 'the branch was READ and nothing more').toBe(true);
+    expect(lines.length, 'one line says so').toBe(1);
+    expect(lines[0]).toMatch(/already carries/);
+
+    fs.rmSync(brandRoot, { recursive: true, force: true });
+  });
+
+  test('pushWorkflowFiles: one missing and one changed ride ONE conventional commit (#915)', async () => {
+    const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
+    const brandRoot = brandWithWorkflows({
+      'backend-deploy.yml': 'name: backend\n',
+      'desktop-build.yml': 'name: desktop v2\n',
+      'web-build.yml': 'name: web\n',
+    });
+    // backend matches, desktop differs, web is not there at all.
+    const github = githubDouble({
+      held: { 'backend-deploy.yml': 'name: backend\n', 'desktop-build.yml': 'name: desktop\n', 'web-build.yml': null },
+    });
+
+    const result = await pushWorkflowFiles({
+      brandRoot, owner: 'acme', repo: 'acme-omega', branch: 'main', token: TOKEN, fetchFn: github.fetchFn,
+    });
+
+    expect(result.pushed, 'exactly the two that differ').toStrictEqual(['desktop-build.yml', 'web-build.yml']);
+    expect(github.written.blobs, 'and only their bytes became blobs').toStrictEqual(['name: desktop v2\n', 'name: web\n']);
+    expect(github.written.tree.tree.map((entry) => entry.path)).toStrictEqual([
+      '.github/workflows/desktop-build.yml',
+      '.github/workflows/web-build.yml',
+    ]);
+    expect(github.written.tree.base_tree, 'on top of the branch\'s own tree: nothing else changes').toBe('tree-of-head');
+    expect(github.written.commit.message).toBe('chore(ci): compose desktop-build.yml, web-build.yml');
+    expect(github.written.commit.parents, 'a commit on the branch\'s head, never a rewrite of it').toStrictEqual(['head0000000000']);
+    expect(github.written.ref).toStrictEqual({
+      method: 'PATCH',
+      route: '/git/refs/heads/main',
+      body: { sha: 'commit-new-0000' },
+    });
+  });
+
+  test('pushWorkflowFiles: an EMPTY repo gets a parentless commit and a created ref (#915)', async () => {
+    const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
+    const brandRoot = brandWithWorkflows({ 'web-build.yml': 'name: web\n' });
+    const github = githubDouble({ held: {}, head: null });
+
+    const result = await pushWorkflowFiles({
+      brandRoot, owner: 'acme', repo: 'acme-omega', branch: 'main', token: TOKEN, fetchFn: github.fetchFn,
+    });
+
+    expect(result.pushed).toStrictEqual(['web-build.yml']);
+    expect(github.written.tree.base_tree, 'there is no tree to build on').toBe(undefined);
+    expect(github.written.commit.parents, 'and no head to parent it to').toStrictEqual([]);
+    expect(github.written.ref).toStrictEqual({
+      method: 'POST',
+      route: '/git/refs',
+      body: { ref: 'refs/heads/main', sha: 'commit-new-0000' },
+    });
+
+    fs.rmSync(brandRoot, { recursive: true, force: true });
+  });
+
+  test('pushWorkflowFiles: a RETIRED composed file leaves in the same commit, a hand-written one stays (#932)', async () => {
+    const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
+    const webHeader = '# GENERATED by the targets/web framework scaffold \u2014 do not edit.\n';
+    const websiteHeader = '# GENERATED by the targets/website framework scaffold \u2014 do not edit.\n';
+    const brandRoot = brandWithWorkflows({ 'web-build.yml': `${webHeader}name: web v2\n` });
+    // The rename left website-build.yml behind; release.yml is the brand's own.
+    const github = githubDouble({
+      held: {
+        'release.yml': 'name: release\n',
+        'web-build.yml': `${webHeader}name: web\n`,
+        'website-build.yml': `${websiteHeader}name: website\n`,
       },
-    },
-
-    // #883: this lane and the web deploy's gh-pages push both push to a repo their
-    // checkout is not authenticated for, and each used to spell the delivery and
-    // the redaction itself. One helper, so a credential cannot leak out of the lane
-    // that forgot a rule the other one kept.
-    {
-      name: 'git-auth: the credential travels as config env, and a scrub covers both its forms',
-      run: (ctx) => {
-        ctx.expect(gitAuthEnv(TOKEN)).toEqual({
-          GIT_CONFIG_COUNT: '1',
-          GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
-          GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`,
-        });
-
-        // No token, no half-set config: git asks for credentials itself.
-        ctx.expect(gitAuthEnv(null)).toEqual({});
-        ctx.expect(gitAuthEnv('')).toEqual({});
-
-        const said = scrubToken(`fatal: https://x-access-token:${TOKEN}@github.com (${gitAuthValue(TOKEN)})`, TOKEN);
-        ctx.expect(said.includes(TOKEN), 'the raw token is scrubbed').toBe(false);
-        ctx.expect(said.includes(gitAuthValue(TOKEN)), 'and so is the base64 the header carries').toBe(false);
-        ctx.expect(scrubToken('fatal: nothing secret here', null), 'no token, nothing to scrub').toBe('fatal: nothing secret here');
-      },
-    },
-
-    {
-      name: 'a failed snapshot push is rethrown with the token scrubbed out of git\'s message',
-      run: async (ctx) => {
-        const { brandRoot, bare } = buildFixture();
-        const real = localRemote(bare, []);
-
-        const failing = (file, args, options) => {
-          if (args[0] === 'push') {
-            throw new Error(`Command failed: git push (AUTHORIZATION: basic ${gitAuthValue(TOKEN)}) token=${TOKEN}`);
-          }
-          return real(file, args, options);
-        };
-
-        let thrown = null;
-        try {
-          await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: failing, fetchFn: mirrorApi(bare).fetchFn });
-        } catch (error) {
-          thrown = error;
-        }
-
-        ctx.expect(thrown.message, 'the failure names the mirror it was pushing to').toMatch(/Pushing the snapshot to acme\/acme-omega failed/);
-        ctx.expect(thrown.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
-        ctx.expect(thrown.message.includes(gitAuthValue(TOKEN)), 'and neither does its base64').toBe(false);
-      },
-    },
-
-    {
-      name: 'a second snapshot parents on the first and fast-forwards the mirror, with no force push',
-      run: async (ctx) => {
-        const { brandRoot, bare } = buildFixture();
-        const calls = [];
-
-        const first = await pushTo(brandRoot, bare, 'main', calls);
-        jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// edited after the first snapshot\n');
-        const second = await pushTo(brandRoot, bare, 'main', calls);
-
-        ctx.expect(second, 'a new tree is a new commit').not.toBe(first);
-        ctx.expect(revOf(bare, 'main'), 'the mirror moved to it').toBe(second);
-        ctx.expect(revOf(bare, 'main^'), 'its parent is the first snapshot').toBe(first);
-        ctx.expect(countOf(bare, 'main')).toBe('2');
-        ctx.expect(forcedPush(calls), 'a push argv carried a force').toBe(false);
-        // Only a chained snapshot fetches: the first found no tip to fetch
-        expectAuthed(ctx, calls, 'fetch');
-      },
-    },
-
-    {
-      name: 'a fresh clone holding none of the earlier snapshots still chains on the re-rooted remote tip',
-      run: async (ctx) => {
-        const { base, repo, brandRoot, bare } = buildFixture();
-        await pushTo(brandRoot, bare, 'omega-deploy');
-        jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// edited after the first snapshot\n');
-        const tip = await pushTo(brandRoot, bare, 'omega-deploy');
-
-        // --no-local clones over the transport, so only reachable objects arrive
-        const clone = path.join(base, 'clone');
-        run('git', ['clone', '-q', '--no-local', repo, clone], base);
-        run('git', ['config', 'user.email', 'snapshot@example.com'], clone);
-        run('git', ['config', 'user.name', 'Snapshot Test'], clone);
-        const cloneBrand = path.join(clone, 'brands', 'playground');
-        let held = true;
-        try {
-          execFileSync('git', ['cat-file', '-e', tip], { cwd: clone, stdio: 'ignore' });
-        } catch {
-          held = false;
-        }
-        ctx.expect(held, 'the clone already held the remote tip').toBe(false);
-
-        const api = mirrorApi(bare);
-        const third = await pushTo(cloneBrand, bare, 'omega-deploy', [], api);
-
-        ctx.expect(revOf(bare, 'omega-deploy'), 'the mirror moved to it').toBe(third);
-        ctx.expect(revOf(bare, 'omega-deploy^'), 'its parent is the root the re-root created').toBe(api.created[0]);
-        ctx.expect(revOf(bare, 'omega-deploy^^{tree}'), 'a root carrying the remote tip\'s tree').toBe(revOf(bare, `${tip}^{tree}`));
-        ctx.expect(countOf(bare, 'omega-deploy')).toBe('2');
-        ctx.expect(treeOf(bare, 'omega-deploy'), 'the clone\'s brand folder is the root').toEqual(['.gitignore', 'package.json', 'src/app.js']);
-      },
-    },
-
-    {
-      name: 'a tip left by an older parentless snapshot becomes the next snapshot\'s parent',
-      run: async (ctx) => {
-        const { base, brandRoot, bare } = buildFixture();
-
-        // The old lane's commit, built inside the mirror by hand, so the
-        // developer's repo has never held it.
-        const env = { ...process.env, GIT_INDEX_FILE: path.join(base, 'old-snapshot.index') };
-        const inBare = (args) => execFileSync('git', ['--git-dir', bare, '--work-tree', brandRoot, ...args], { cwd: brandRoot, encoding: 'utf8', env }).trim();
-        run('git', ['config', 'user.email', 'snapshot@example.com'], bare);
-        run('git', ['config', 'user.name', 'Snapshot Test'], bare);
-        inBare(['add', '-A']);
-        const old = inBare(['commit-tree', inBare(['write-tree']), '-m', 'chore(deploy): snapshot']);
-        inBare(['update-ref', 'refs/heads/omega-deploy', old]);
-
-        const calls = [];
-        const api = mirrorApi(bare);
-        const next = await pushTo(brandRoot, bare, 'omega-deploy', calls, api);
-
-        // A parentless tip is already a root: read, never rewritten
-        ctx.expect(routesOf(api)).toEqual(['GET /git/ref/heads/omega-deploy', `GET /git/commits/${old}`]);
-        ctx.expect(revOf(bare, 'omega-deploy'), 'the mirror moved to it').toBe(next);
-        ctx.expect(revOf(bare, 'omega-deploy^'), 'its parent is the old parentless tip').toBe(old);
-        ctx.expect(countOf(bare, 'omega-deploy')).toBe('2');
-        ctx.expect(forcedPush(calls), 'a push argv carried a force').toBe(false);
-      },
-    },
-
-    {
-      name: 'a remote tip with a parent is re-rooted on its own tree server-side, and the snapshot chains on that root, unforced (#1147)',
-      run: async (ctx) => {
-        const { brandRoot, bare } = buildFixture();
-        const first = await pushTo(brandRoot, bare, 'omega-deploy');
-        jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
-        const tip = await pushTo(brandRoot, bare, 'omega-deploy');
-        ctx.expect(revOf(bare, 'omega-deploy^'), 'the fixture tip has a parent').toBe(first);
-        const tipTree = revOf(bare, `${tip}^{tree}`);
-
-        jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the third snapshot\n');
-        const calls = [];
-        const api = mirrorApi(bare);
-        const next = await pushTo(brandRoot, bare, 'omega-deploy', calls, api);
-
-        ctx.expect(routesOf(api)).toEqual([
-          'GET /git/ref/heads/omega-deploy',
-          `GET /git/commits/${tip}`,
-          'POST /git/commits',
-          'PATCH /git/refs/heads/omega-deploy',
-          // A ref that already answers the root takes one confirming read
-          'GET /git/ref/heads/omega-deploy',
-        ]);
-        const create = api.calls[2].body;
-        ctx.expect(create.parents, 'the root has no parent').toEqual([]);
-        ctx.expect(create.tree, 'and the tip\'s own tree: no bytes move').toBe(tipTree);
-        ctx.expect(api.calls[3].body, 'the ref is forced onto the root').toEqual({ sha: api.created[0], force: true });
-
-        ctx.expect(revOf(bare, 'omega-deploy'), 'the mirror moved to the new snapshot').toBe(next);
-        ctx.expect(revOf(bare, 'omega-deploy^'), 'its parent is the created root').toBe(api.created[0]);
-        ctx.expect(countOf(bare, 'omega-deploy'), 'the ref holds the root and the new snapshot').toBe('2');
-        ctx.expect(forcedPush(calls), 'a push argv carried a force').toBe(false);
-      },
-    },
-
-    {
-      name: 'no deploy ref on the mirror (a 404, or an empty repo\'s 409): the re-root writes nothing, and the first snapshot is parentless (#1147)',
-      run: async (ctx) => {
-        for (const [answered, empty] of [['404', false], ['409', true]]) {
-          const { brandRoot, bare } = buildFixture();
-          const api = mirrorApi(bare, { empty });
-
-          const sha = await pushTo(brandRoot, bare, 'omega-deploy', [], api);
-
-          ctx.expect(routesOf(api), `one ref read, answered ${answered}, and no write`).toEqual(['GET /git/ref/heads/omega-deploy']);
-          ctx.expect(revOf(bare, 'omega-deploy'), `the push after the ${answered} landed`).toBe(sha);
-          ctx.expect(countOf(bare, 'omega-deploy'), `with no parent after the ${answered}`).toBe('1');
-        }
-      },
-    },
-
-    {
-      name: 'a re-root write GitHub refuses rejects naming the step, token scrubbed, and pushes nothing (#1147)',
-      run: async (ctx) => {
-        const said = {};
-        for (const [step, named] of [['create', /commit/i], ['patch', /ref/i]]) {
-          const { brandRoot, bare } = buildFixture();
-          await pushTo(brandRoot, bare, 'omega-deploy');
-          jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
-          const tip = await pushTo(brandRoot, bare, 'omega-deploy');
-
-          const calls = [];
-          await ctx.expect(pushTo(brandRoot, bare, 'omega-deploy', calls, mirrorApi(bare, { refuse: step }))).rejects.toThrow((error) => {
-            said[step] = error.message;
-            ctx.expect(error.message, `the refused ${step} is named`).toMatch(named);
-            ctx.expect(error.message.includes(TOKEN), `the raw token never reaches the ${step} message`).toBe(false);
-            return true;
-          });
-
-          ctx.expect(calls.some((call) => call.args[0] === 'push'), `a push ran after the refused ${step}`).toBe(false);
-          ctx.expect(revOf(bare, 'omega-deploy'), `the ref still holds the tip after the refused ${step}`).toBe(tip);
-        }
-        ctx.expect(said.create, 'each refusal names its own step').not.toBe(said.patch);
-      },
-    },
-
-    {
-      name: 'a ref read that trails the re-root is polled until it answers the root, and only then fetched (#1147)',
-      run: async (ctx) => {
-        const { brandRoot, bare } = buildFixture();
-        await pushTo(brandRoot, bare, 'omega-deploy');
-        jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
-        await pushTo(brandRoot, bare, 'omega-deploy');
-
-        jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the third snapshot\n');
-        const api = mirrorApi(bare, { lag: 2 });
-        const real = localRemote(bare, []);
-        // The git calls join the API log, so the order of the two is one list
-        const execFn = (file, args, options) => {
-          api.calls.push({ method: 'git', route: args[0] });
-          return real(file, args, options);
-        };
-        const next = await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN, execFn, fetchFn: api.fetchFn, refWait: { delayMs: 0 } });
-
-        const routes = routesOf(api);
-        const between = routes.slice(routes.indexOf('PATCH /git/refs/heads/omega-deploy'), routes.indexOf('git fetch'));
-        ctx.expect(routes.includes('git fetch'), 'the root was fetched').toBe(true);
-        ctx.expect(between.filter((route) => route === 'GET /git/ref/heads/omega-deploy').length >= 3, `two stale reads and the one that answers the root, before the fetch (got ${JSON.stringify(routes)})`).toBe(true);
-        ctx.expect(revOf(bare, 'omega-deploy'), 'the mirror moved to the new snapshot').toBe(next);
-        ctx.expect(revOf(bare, 'omega-deploy^'), 'its parent is the created root').toBe(api.created[0]);
-        ctx.expect(countOf(bare, 'omega-deploy')).toBe('2');
-      },
-    },
-
-    {
-      name: 'a ref that never answers the re-rooted root rejects naming the ref and the root it waited for, and pushes nothing (#1147)',
-      run: async (ctx) => {
-        const { brandRoot, bare } = buildFixture();
-        await pushTo(brandRoot, bare, 'omega-deploy');
-        jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
-        await pushTo(brandRoot, bare, 'omega-deploy');
-        const api = mirrorApi(bare, { lag: Infinity });
-        const calls = [];
-
-        await ctx.expect(pushSnapshot({
-          brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN,
-          execFn: localRemote(bare, calls), fetchFn: api.fetchFn, refWait: { attempts: 3, delayMs: 0 },
-        })).rejects.toThrow((error) => {
-          ctx.expect(error.message, 'the ref it waited on').toMatch(/acme\/acme-omega#omega-deploy/);
-          ctx.expect(error.message.includes(api.created[0].slice(0, 7)), `the root it waited for (got ${error.message})`).toBe(true);
-          ctx.expect(error.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
-          return true;
-        });
-
-        ctx.expect(calls.some((call) => call.args[0] === 'push'), 'a push ran after the wait ran out').toBe(false);
-      },
-    },
-
-    {
-      name: 'an unchanged brand still lands a new snapshot and returns its sha',
-      run: async (ctx) => {
-        const { brandRoot, bare } = buildFixture();
-
-        const first = await pushTo(brandRoot, bare, 'main');
-        const second = await pushTo(brandRoot, bare, 'main');
-
-        ctx.expect(second, 'the same tree is still a new commit').not.toBe(first);
-        ctx.expect(revOf(bare, 'main'), 'the returned sha is the one that landed').toBe(second);
-        ctx.expect(revOf(bare, 'main^'), 'chained on the first').toBe(first);
-      },
-    },
-
-    {
-      name: 'a ref moved between the tip read and the push fails naming the mirror, and the foreign commit stands',
-      run: async (ctx) => {
-        const { brandRoot, bare } = buildFixture();
-        const first = await pushTo(brandRoot, bare, 'main');
-        jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// edited after the first snapshot\n');
-
-        // A concurrent deploy lands its own commit on the ref right before this push
-        run('git', ['config', 'user.email', 'other@example.com'], bare);
-        run('git', ['config', 'user.name', 'Other Deploy'], bare);
-        const real = localRemote(bare, []);
-        let foreign = null;
-        const racing = (file, args, options) => {
-          if (args[0] === 'push') {
-            foreign = run('git', ['commit-tree', `${first}^{tree}`, '-p', first, '-m', 'foreign'], bare).trim();
-            run('git', ['update-ref', 'refs/heads/main', foreign], bare);
-          }
-          return real(file, args, options);
-        };
-
-        let thrown = null;
-        try {
-          await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: racing, fetchFn: mirrorApi(bare).fetchFn });
-        } catch (error) {
-          thrown = error;
-        }
-
-        ctx.expect(thrown && thrown.message, 'the push failed naming the mirror').toMatch(/Pushing the snapshot to acme\/acme-omega failed/);
-        ctx.expect(thrown.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
-        ctx.expect(thrown.message.includes(gitAuthValue(TOKEN)), 'and neither does its base64').toBe(false);
-        ctx.expect(revOf(bare, 'main'), 'the concurrent deploy\'s commit was not overwritten').toBe(foreign);
-      },
-    },
-
-    {
-      name: 'chained pushes leave the developer\'s tree, index, branches and refs exactly as they were',
-      run: async (ctx) => {
-        const { repo, brandRoot, bare } = buildFixture();
-        const state = () => ({
-          status: run('git', ['status', '--porcelain'], repo),
-          index: run('git', ['ls-files', '--stage'], repo),
-          branches: run('git', ['branch', '--list'], repo),
-          refs: run('git', ['for-each-ref'], repo),
-        });
-        const before = state();
-
-        await pushTo(brandRoot, bare, 'omega-deploy');
-        await pushTo(brandRoot, bare, 'omega-deploy');
-
-        ctx.expect(state()).toEqual(before);
-      },
-    },
-
-    {
-      name: 'a tip read that fails for any reason but a missing ref is rethrown naming the mirror, token scrubbed',
-      run: async (ctx) => {
-        const { brandRoot, bare } = buildFixture();
-        const real = localRemote(bare, []);
-
-        const failing = (file, args, options) => {
-          if (args[0] === 'ls-remote') {
-            throw new Error(`Command failed: git ls-remote (AUTHORIZATION: basic ${gitAuthValue(TOKEN)}) token=${TOKEN}`);
-          }
-          return real(file, args, options);
-        };
-
-        let thrown = null;
-        try {
-          await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: failing, fetchFn: mirrorApi(bare).fetchFn });
-        } catch (error) {
-          thrown = error;
-        }
-
-        ctx.expect(thrown && thrown.message, 'the failure names the mirror and ref it was reading').toMatch(/Reading acme\/acme-omega#main failed/);
-        ctx.expect(thrown.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
-        ctx.expect(thrown.message.includes(gitAuthValue(TOKEN)), 'and neither does its base64').toBe(false);
-      },
-    },
-
-    {
-      name: 'a brand that IS its own repo snapshots its whole tree',
-      run: async (ctx) => {
-        const { repo, bare } = buildFixture();
-
-        const sha = await pushSnapshot({
-          brandRoot: repo, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn,
-        });
-
-        ctx.expect(run('git', ['rev-parse', 'omega-deploy'], bare).trim(), 'the snapshot branch carries it').toBe(sha);
-        ctx.expect(treeOf(bare, 'omega-deploy')).toEqual([
-          '.gitignore',
-          'brands/playground/.gitignore',
-          'brands/playground/omega_modules/omega.js-liba-1.0.0.tgz',
-          'brands/playground/package-lock.json',
-          'brands/playground/package.json',
-          'brands/playground/src/app.js',
-          'packages/framework.js',
-        ]);
-      },
-    },
-
-    {
-      name: 'the pushed tree holds the tracked brandmark and no path under .omega/, a full manager mint on disk included',
-      run: async (ctx) => {
-        const { repo, brandRoot, bare } = buildFixture();
-        jetpack.write(path.join(brandRoot, 'assets', 'logo', 'brandmark.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
-        run('git', ['add', '-A'], repo);
-        run('git', ['commit', '-qm', 'brandmark'], repo);
-
-        // What the manager's assets service leaves in the ignored folder; none of it is a build input
-        for (const relative of [
-          'assets/favicon/favicon.ico',
-          'assets/favicon/site.webmanifest',
-          'assets/logo/brandmark/color-x.svg',
-          'assets/logo/brandmark/color-512.png',
-          'assets/social/brandmark/color-1024.png',
-          'state.json',
-        ]) {
-          jetpack.write(path.join(brandRoot, '.omega', relative), 'minted\n');
-        }
-
-        await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn });
-
-        const tree = treeOf(bare, 'omega-deploy');
-        ctx.expect(tree.includes('assets/logo/brandmark.svg'), 'the brandmark rides as a tracked file').toBeTruthy();
-        ctx.expect(tree.filter((file) => file.startsWith('.omega/'))).toEqual([]);
-      },
-    },
-
-    {
-      name: 'a brand whose own ignore rules hide the staged tarballs and lockfile still pushes them',
-      run: async (ctx) => {
-        const { repo, brandRoot, bare } = buildFixture();
-        jetpack.write(path.join(brandRoot, '.gitignore'), 'dist/\nomega_modules/\npackage-lock.json\n');
-        const status = () => run('git', ['status', '--porcelain'], repo);
-        const before = status();
-
-        const sha = await pushStaged(brandRoot, bare);
-
-        ctx.expect(run('git', ['rev-parse', 'main'], bare).trim(), 'the push landed').toBe(sha);
-        const tree = treeOf(bare, 'main');
-        ctx.expect(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'the staged tarball rode').toBeTruthy();
-        ctx.expect(tree.includes('package-lock.json'), 'and the regenerated lockfile').toBeTruthy();
-        ctx.expect(status(), 'the forced adds stayed in the temporary index').toBe(before);
-      },
-    },
-
-    {
-      name: 'a nested brand whose enclosing repo ignores *.tgz still pushes its staged tarballs',
-      run: async (ctx) => {
-        const { repo, brandRoot, bare } = buildFixture();
-        // A file pattern the brand inherits from the repo around it, never its own
-        jetpack.append(path.join(repo, '.gitignore'), '*.tgz\n');
-
-        await pushStaged(brandRoot, bare);
-
-        ctx.expect(treeOf(bare, 'main').includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'the staged tarball rode').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'a required path that does not exist is skipped, and the push still lands',
-      run: async (ctx) => {
-        const { brandRoot, bare } = buildFixture();
-        jetpack.write(path.join(brandRoot, '.gitignore'), 'dist/\nomega_modules/\npackage-lock.json\n');
-        jetpack.remove(path.join(brandRoot, 'package-lock.json'));
-
-        const sha = await pushStaged(brandRoot, bare);
-
-        ctx.expect(run('git', ['rev-parse', 'main'], bare).trim(), 'the push landed').toBe(sha);
-        const tree = treeOf(bare, 'main');
-        ctx.expect(tree.includes('package-lock.json'), 'the tree simply lacks the missing path').toBe(false);
-        ctx.expect(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'and the present one still rode').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'an ignored file nobody required stays home',
-      run: async (ctx) => {
-        const { brandRoot, bare } = buildFixture();
-        jetpack.write(path.join(brandRoot, '.gitignore'), 'dist/\nomega_modules/\nsecret.txt\n');
-        jetpack.write(path.join(brandRoot, 'secret.txt'), 'never rides\n');
-
-        await pushStaged(brandRoot, bare);
-
-        const tree = treeOf(bare, 'main');
-        ctx.expect(tree.includes('secret.txt'), 'the brand\'s own ignore rule still decides').toBe(false);
-        ctx.expect(tree.includes('dist/out.js'), 'and so does every other one').toBe(false);
-        ctx.expect(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'beside the forced staged set').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'the resolved company layer is generated for the push and gone after it',
-      run: async (ctx) => {
-        const fixture = buildFixture();
-        const { repo, brandRoot, bare } = fixture;
-
-        await pushWithCompany(fixture);
-
-        // It rode the mirror...
-        ctx.expect(treeOf(bare, 'main').includes('config/company-resolved.json5'), 'the runner receives what this machine resolved').toBeTruthy();
-
-        const carried = JSON5.parse(run('git', ['show', 'main:config/company-resolved.json5'], bare));
-        // `webhooks` rides too (#677): the runner's readers need the brand's opt-out
-        // statement as much as its public facts.
-        ctx.expect(carried.company).toEqual({ id: 'acme-co', name: 'Acme Co', url: 'https://acme.test', images: { wordmark: '/wordmark.png' }, webhooks: true });
-        ctx.expect(carried.config.monitoring.providers.sentry.org, 'the company CONFIG layer rides too').toBe('acme-co');
-
-        // ...and the developer's tree is clean again.
-        ctx.expect(jetpack.exists(path.join(brandRoot, 'config', 'company-resolved.json5'))).toBe(false);
-        ctx.expect(run('git', ['status', '--porcelain'], repo).includes('company-resolved')).toBe(false);
-      },
-    },
-
-    {
-      name: 'the resolved company layer rides even when an ignore rule hides it',
-      run: async (ctx) => {
-        const fixture = buildFixture();
-        jetpack.append(path.join(fixture.brandRoot, '.gitignore'), 'config/company-resolved.json5\n');
-
-        await pushWithCompany(fixture);
-
-        ctx.expect(treeOf(fixture.bare, 'main').includes('config/company-resolved.json5'), 'the runner still receives what this machine resolved').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'a brand with no company generates nothing',
-      run: async (ctx) => {
-        const { base, brandRoot, bare } = buildFixture();
-        jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), `{ brand: { id: 'playground', name: 'Playground' } }`);
-
-        const previousHome = process.env.OMEGA_HOME;
-        process.env.OMEGA_HOME = path.join(base, 'home');
-
-        try {
-          await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn });
-        } finally {
-          if (previousHome === undefined) delete process.env.OMEGA_HOME;
-          else process.env.OMEGA_HOME = previousHome;
-        }
-
-        ctx.expect(treeOf(bare, 'main').includes('config/company-resolved.json5')).toBe(false);
-      },
-    },
-
-    {
-      name: 'pushWorkflowFiles: every file already matches, so the default branch is NOT touched (#915)',
-      run: async (ctx) => {
-        const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
-        const brandRoot = brandWithWorkflows({ 'web-build.yml': 'name: web\n', 'backend-deploy.yml': 'name: backend\n' });
-        const lines = [];
-        const github = githubDouble({ held: { 'web-build.yml': 'name: web\n', 'backend-deploy.yml': 'name: backend\n' } });
-
-        const result = await pushWorkflowFiles({
-          brandRoot,
-          owner: 'acme',
-          repo: 'acme-omega',
-          branch: 'main',
-          token: TOKEN,
-          fetchFn: github.fetchFn,
-          logger: { log: (line) => lines.push(line) },
-        });
-
-        ctx.expect(result.pushed, 'nothing was written').toEqual([]);
-        ctx.expect(github.calls.every((call) => call.method === 'GET'), 'the branch was READ and nothing more').toBe(true);
-        ctx.expect(lines.length, 'one line says so').toBe(1);
-        ctx.expect(lines[0]).toMatch(/already carries/);
-
-        fs.rmSync(brandRoot, { recursive: true, force: true });
-      },
-    },
-
-    {
-      name: 'pushWorkflowFiles: one missing and one changed ride ONE conventional commit (#915)',
-      run: async (ctx) => {
-        const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
-        const brandRoot = brandWithWorkflows({
-          'backend-deploy.yml': 'name: backend\n',
-          'desktop-build.yml': 'name: desktop v2\n',
-          'web-build.yml': 'name: web\n',
-        });
-        // backend matches, desktop differs, web is not there at all.
-        const github = githubDouble({
-          held: { 'backend-deploy.yml': 'name: backend\n', 'desktop-build.yml': 'name: desktop\n', 'web-build.yml': null },
-        });
-
-        const result = await pushWorkflowFiles({
-          brandRoot, owner: 'acme', repo: 'acme-omega', branch: 'main', token: TOKEN, fetchFn: github.fetchFn,
-        });
-
-        ctx.expect(result.pushed, 'exactly the two that differ').toEqual(['desktop-build.yml', 'web-build.yml']);
-        ctx.expect(github.written.blobs, 'and only their bytes became blobs').toEqual(['name: desktop v2\n', 'name: web\n']);
-        ctx.expect(github.written.tree.tree.map((entry) => entry.path)).toEqual([
-          '.github/workflows/desktop-build.yml',
-          '.github/workflows/web-build.yml',
-        ]);
-        ctx.expect(github.written.tree.base_tree, 'on top of the branch\'s own tree: nothing else changes').toBe('tree-of-head');
-        ctx.expect(github.written.commit.message).toBe('chore(ci): compose desktop-build.yml, web-build.yml');
-        ctx.expect(github.written.commit.parents, 'a commit on the branch\'s head, never a rewrite of it').toEqual(['head0000000000']);
-        ctx.expect(github.written.ref).toEqual({
-          method: 'PATCH',
-          route: '/git/refs/heads/main',
-          body: { sha: 'commit-new-0000' },
-        });
-      },
-    },
-
-    {
-      name: 'pushWorkflowFiles: an EMPTY repo gets a parentless commit and a created ref (#915)',
-      run: async (ctx) => {
-        const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
-        const brandRoot = brandWithWorkflows({ 'web-build.yml': 'name: web\n' });
-        const github = githubDouble({ held: {}, head: null });
-
-        const result = await pushWorkflowFiles({
-          brandRoot, owner: 'acme', repo: 'acme-omega', branch: 'main', token: TOKEN, fetchFn: github.fetchFn,
-        });
-
-        ctx.expect(result.pushed).toEqual(['web-build.yml']);
-        ctx.expect(github.written.tree.base_tree, 'there is no tree to build on').toBe(undefined);
-        ctx.expect(github.written.commit.parents, 'and no head to parent it to').toEqual([]);
-        ctx.expect(github.written.ref).toEqual({
-          method: 'POST',
-          route: '/git/refs',
-          body: { ref: 'refs/heads/main', sha: 'commit-new-0000' },
-        });
-
-        fs.rmSync(brandRoot, { recursive: true, force: true });
-      },
-    },
-
-    {
-      name: 'pushWorkflowFiles: a RETIRED composed file leaves in the same commit, a hand-written one stays (#932)',
-      run: async (ctx) => {
-        const { pushWorkflowFiles } = require('../src/deploy-snapshot.js');
-        const webHeader = '# GENERATED by the targets/web framework scaffold \u2014 do not edit.\n';
-        const websiteHeader = '# GENERATED by the targets/website framework scaffold \u2014 do not edit.\n';
-        const brandRoot = brandWithWorkflows({ 'web-build.yml': `${webHeader}name: web v2\n` });
-        // The rename left website-build.yml behind; release.yml is the brand's own.
-        const github = githubDouble({
-          held: {
-            'release.yml': 'name: release\n',
-            'web-build.yml': `${webHeader}name: web\n`,
-            'website-build.yml': `${websiteHeader}name: website\n`,
-          },
-        });
-
-        const result = await pushWorkflowFiles({
-          brandRoot, owner: 'acme', repo: 'acme-omega', branch: 'main', token: TOKEN, fetchFn: github.fetchFn,
-        });
-
-        ctx.expect(result.pushed).toEqual(['web-build.yml']);
-        ctx.expect(result.removed, 'the retired composed file, and only it').toEqual(['website-build.yml']);
-        ctx.expect(github.written.tree.tree, 'a null sha deletes the file; release.yml is never in the tree').toEqual([
-          { path: '.github/workflows/web-build.yml', mode: '100644', type: 'blob', sha: 'blob-1' },
-          { path: '.github/workflows/website-build.yml', mode: '100644', type: 'blob', sha: null },
-        ]);
-        ctx.expect(github.written.tree.base_tree).toBe('tree-of-head');
-        ctx.expect(github.written.commit.message).toBe('chore(ci): compose web-build.yml, retire website-build.yml');
-        ctx.expect(github.written.ref).toEqual({
-          method: 'PATCH',
-          route: '/git/refs/heads/main',
-          body: { sha: 'commit-new-0000' },
-        });
-
-        fs.rmSync(brandRoot, { recursive: true, force: true });
-      },
-    },
-  ],
+    });
+
+    const result = await pushWorkflowFiles({
+      brandRoot, owner: 'acme', repo: 'acme-omega', branch: 'main', token: TOKEN, fetchFn: github.fetchFn,
+    });
+
+    expect(result.pushed).toStrictEqual(['web-build.yml']);
+    expect(result.removed, 'the retired composed file, and only it').toStrictEqual(['website-build.yml']);
+    expect(github.written.tree.tree, 'a null sha deletes the file; release.yml is never in the tree').toStrictEqual([
+      { path: '.github/workflows/web-build.yml', mode: '100644', type: 'blob', sha: 'blob-1' },
+      { path: '.github/workflows/website-build.yml', mode: '100644', type: 'blob', sha: null },
+    ]);
+    expect(github.written.tree.base_tree).toBe('tree-of-head');
+    expect(github.written.commit.message).toBe('chore(ci): compose web-build.yml, retire website-build.yml');
+    expect(github.written.ref).toStrictEqual({
+      method: 'PATCH',
+      route: '/git/refs/heads/main',
+      body: { sha: 'commit-new-0000' },
+    });
+
+    fs.rmSync(brandRoot, { recursive: true, force: true });
+  });
 });

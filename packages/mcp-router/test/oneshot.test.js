@@ -15,13 +15,13 @@
  * reaches this helper, and so both of its callers.
  */
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 
 const BUDGET_MS = 150;
 const ONESHOT = require.resolve('../src/lib/oneshot.js');
 
-// The suites share one process: load a private copy under the shrunk seam, then
-// hand back the env and the module cache so no other suite inherits the budget.
+// Load a private copy under the shrunk seam, then hand back the env and the
+// module cache so nothing later in this process inherits the budget.
 const shared = { seam: process.env.MCP_ROUTER_SPAWN_TIMEOUT_MS, module: require.cache[ONESHOT] };
 process.env.MCP_ROUTER_SPAWN_TIMEOUT_MS = String(BUDGET_MS);
 delete require.cache[ONESHOT];
@@ -36,7 +36,7 @@ const TOOLS = [{ name: 'echo', description: 'Echo the text back.', inputSchema: 
 /**
  * A stand-in for the SDK client/transport pair, recording what was called.
  *
- * @param {Function} expect - The calling case's `ctx.expect`
+ * @param {Function} expect - The door's `expect`
  * @param {object} [behavior] - `{ connect, listTools }` overrides returning a promise
  * @returns {object} `{ client, transport, calls, readOptions }`
  */
@@ -68,84 +68,59 @@ function pair(expect, behavior = {}) {
   return state;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'oneshot',
-  tests: [
-    {
-      name: 'the env seam sets the budget this helper runs on',
-      run: (ctx) => {
-        ctx.expect(SPAWN_TIMEOUT_MS).toBe(BUDGET_MS);
-      },
-    },
+describe('oneshot', () => {
+  test('the env seam sets the budget this helper runs on', () => {
+    expect(SPAWN_TIMEOUT_MS).toBe(BUDGET_MS);
+  });
 
-    {
-      name: 'a successful read returns the tools and closes through the client alone',
-      run: async (ctx) => {
-        const fake = pair(ctx.expect);
+  test('a successful read returns the tools and closes through the client alone', async () => {
+    const fake = pair(expect);
 
-        ctx.expect(await readToolsOnce(fake.client, fake.transport)).toEqual(TOOLS);
-        // Closing the transport as well would close a real one twice.
-        ctx.expect(fake.calls).toEqual(['client.connect', 'client.listTools', 'client.close']);
-      },
-    },
+    expect(await readToolsOnce(fake.client, fake.transport)).toStrictEqual(TOOLS);
+    // Closing the transport as well would close a real one twice.
+    expect(fake.calls).toStrictEqual(['client.connect', 'client.listTools', 'client.close']);
+  });
 
-    {
-      name: 'the read carries the router budget as its request options',
-      run: async (ctx) => {
-        const fake = pair(ctx.expect);
+  test('the read carries the router budget as its request options', async () => {
+    const fake = pair(expect);
 
-        await readToolsOnce(fake.client, fake.transport);
-        ctx.expect(fake.readOptions).toEqual({ timeout: BUDGET_MS });
-      },
-    },
+    await readToolsOnce(fake.client, fake.transport);
+    expect(fake.readOptions).toStrictEqual({ timeout: BUDGET_MS });
+  });
 
-    {
-      name: 'a failed connect closes the transport and rethrows',
-      run: async (ctx) => {
-        const fake = pair(ctx.expect, { connect: () => Promise.reject(new Error('spawn ENOENT')) });
+  test('a failed connect closes the transport and rethrows', async () => {
+    const fake = pair(expect, { connect: () => Promise.reject(new Error('spawn ENOENT')) });
 
-        await ctx.expect(readToolsOnce(fake.client, fake.transport)).rejects.toThrow(/spawn ENOENT/);
-        // Nothing else would terminate the child the transport already started.
-        ctx.expect(fake.calls).toEqual(['client.connect', 'transport.close']);
-      },
-    },
+    await expect(readToolsOnce(fake.client, fake.transport)).rejects.toThrow(/spawn ENOENT/);
+    // Nothing else would terminate the child the transport already started.
+    expect(fake.calls).toStrictEqual(['client.connect', 'transport.close']);
+  });
 
-    {
-      name: 'a connect that never settles fails at the deadline, with the transport closed',
-      run: async (ctx) => {
-        const fake = pair(ctx.expect, { connect: () => new Promise(() => {}) });
-        const started = Date.now();
+  test('a connect that never settles fails at the deadline, with the transport closed', async () => {
+    const fake = pair(expect, { connect: () => new Promise(() => {}) });
+    const started = Date.now();
 
-        await ctx.expect(readToolsOnce(fake.client, fake.transport)).rejects.toThrow(new RegExp(`handshake did not finish within ${BUDGET_MS}ms`));
-        // 10ms of slack: Node fires timers up to a few ms before Date.now agrees
-        // (timer rounding vs the clock) — the rejection MESSAGE above is the proof
-        // the deadline answered; this only pins that nothing answered early.
-        ctx.expect(Date.now() - started >= BUDGET_MS - 10, 'the deadline, not the fake, answered').toBeTruthy();
-        ctx.expect(fake.calls).toEqual(['client.connect', 'transport.close']);
-      },
-    },
+    await expect(readToolsOnce(fake.client, fake.transport)).rejects.toThrow(new RegExp(`handshake did not finish within ${BUDGET_MS}ms`));
+    // 10ms of slack: Node fires timers up to a few ms before Date.now agrees
+    // (timer rounding vs the clock) — the rejection MESSAGE above is the proof
+    // the deadline answered; this only pins that nothing answered early.
+    expect(Date.now() - started >= BUDGET_MS - 10, 'the deadline, not the fake, answered').toBeTruthy();
+    expect(fake.calls).toStrictEqual(['client.connect', 'transport.close']);
+  });
 
-    {
-      name: 'a failed read closes the transport and rethrows',
-      run: async (ctx) => {
-        const fake = pair(ctx.expect, { listTools: () => Promise.reject(new Error('tools/list is unavailable')) });
+  test('a failed read closes the transport and rethrows', async () => {
+    const fake = pair(expect, { listTools: () => Promise.reject(new Error('tools/list is unavailable')) });
 
-        await ctx.expect(readToolsOnce(fake.client, fake.transport)).rejects.toThrow(/tools\/list is unavailable/);
-        // The connect deadline is done with the transport by then, so this path owns
-        // the cleanup; closing through the client would leave the child running.
-        ctx.expect(fake.calls).toEqual(['client.connect', 'client.listTools', 'transport.close']);
-      },
-    },
+    await expect(readToolsOnce(fake.client, fake.transport)).rejects.toThrow(/tools\/list is unavailable/);
+    // The connect deadline is done with the transport by then, so this path owns
+    // the cleanup; closing through the client would leave the child running.
+    expect(fake.calls).toStrictEqual(['client.connect', 'client.listTools', 'transport.close']);
+  });
 
-    {
-      name: 'connectWithDeadline resolves without touching the transport',
-      run: async (ctx) => {
-        const fake = pair(ctx.expect);
+  test('connectWithDeadline resolves without touching the transport', async () => {
+    const fake = pair(expect);
 
-        await connectWithDeadline(fake.client, fake.transport);
-        ctx.expect(fake.calls).toEqual(['client.connect']);
-      },
-    },
-  ],
+    await connectWithDeadline(fake.client, fake.transport);
+    expect(fake.calls).toStrictEqual(['client.connect']);
+  });
 });
