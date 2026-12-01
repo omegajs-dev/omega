@@ -1,7 +1,7 @@
 /**
  * The tools a handler-loading case reads: a scratch tree of real handler
- * files, the outcome a promise settled with, and one real POST through the
- * `omega_api` dispatch.
+ * files, the outcome a promise settled with, and one real request served by a
+ * handler on a local server.
  * (Underscore-prefixed: the runner skips _ files in discovery.)
  */
 const fs = require('node:fs');
@@ -41,32 +41,28 @@ async function settle(promise) {
 }
 
 /**
- * One JSON POST through the real `omega_api` dispatch on a local express app
- * (the body parsed as Cloud Functions does), answered and closed.
- * @param {object} omega - The instance whose dispatch serves it.
- * @param {string} urlPath - The request path, `/omega/<route>`.
- * @param {object} body - The JSON body.
- * @param {object} [headers] - Extra request headers (the caller's credential).
+ * One request served by `handle` on a local express app (a JSON body parsed as
+ * Cloud Functions does), answered and closed.
+ * @param {Function} handle - `(req, res) => ...`, the app's one handler.
+ * @param {string|{ path: string, method?: string, body?: *, headers?: object }} request - A path, or the request; a body is sent as JSON.
  * @returns {Promise<{ status: number, text: string }>} The answer.
  */
-async function dispatchPost(omega, urlPath, body, headers = {}) {
+async function serveOnce(handle, request) {
+  const { path: urlPath, method = 'GET', body, headers = {} } = typeof request === 'string' ? { path: request } : request;
   const express = require('express');
-  const { dispatch } = require('../../dist/omega/router.js');
   const app = express();
 
   app.use(express.json());
-  app.use((req, res) => dispatch(omega, req, res));
+  app.use((req, res) => handle(req, res));
 
   const server = await new Promise((resolve) => {
     const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
   });
 
   try {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}${urlPath}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-    });
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${urlPath}`, body === undefined
+      ? { method, headers }
+      : { method, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
     return { status: response.status, text: await response.text() };
   } finally {
@@ -74,4 +70,4 @@ async function dispatchPost(omega, urlPath, body, headers = {}) {
   }
 }
 
-module.exports = { scratch, settle, dispatchPost };
+module.exports = { scratch, settle, serveOnce };

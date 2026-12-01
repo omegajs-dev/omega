@@ -128,6 +128,7 @@ export default async ({ ctx, omega, context }) => { };                          
 - Every handler file (route, schema, event, cron job, auth hook, payment transition, the consumer `mcp.js`) is an ES module with one default export, the form a web page module already takes.
 - ONE loader, `loadHandler(filePath)` (`src/omega/libraries/load-handler.js`), reads the default export of routes, schemas, events, cron jobs, auth hooks and payment transitions through devkit's one read; a CommonJS handler is refused by name: `<file> must be an ES module with one default export (export default async (...) => {})`.
 - The same loader reads the consumer's other files: a payment provider (`payment-providers/<productId>.js`, a class), the settings `defaults.js` (a function) and a connection provider (`connections/<name>.js`, an object, `loadHandler(file, 'object')`).
+  - A payment provider's `productId` is lowercase letters, digits and hyphens: `providerPath()` of `libraries/load-provider.js` builds its path, and the admin payment route answers any other id 400, loading nothing.
 - The consumer `mcp.js` is read by the same devkit check with the array kind (`src/mcp/utils.js`); its refusal: [mcp.md](mcp.md#consumer-mcp-tools).
 - A handler's body uses `import`, `await import()` for a lazy load, and `import.meta.dirname`; helper modules beside it and the entry `src/index.js` stay CommonJS.
 - No top-level `await`: the file is loaded by `require()`, which refuses an async module. An `await` goes inside the default export.

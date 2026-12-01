@@ -21,6 +21,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { resolveRoutePath, dispatch } = require('../../dist/omega/router.js');
 const { bootOmega } = require('./_boot-omega.js');
+const { serveOnce } = require('./_handler-cases.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 // The router only ever reads req.path.
@@ -35,25 +36,6 @@ function consumerCwd(route) {
   fs.writeFileSync(path.join(dir, 'get.js'), "export default async ({ ctx }) => ctx.respond({ from: 'consumer' });");
 
   return cwd;
-}
-
-// One real request through dispatch() on a real express app (the request and
-// response objects the pipeline reads), answered and closed
-async function dispatchOnce(omega, urlPath) {
-  const app = require('express')();
-
-  app.use((req, res) => dispatch(omega, req, res));
-
-  const server = await new Promise((resolveServer) => {
-    const listening = app.listen(0, '127.0.0.1', () => resolveServer(listening));
-  });
-
-  try {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}${urlPath}`);
-    return { status: response.status, text: await response.text() };
-  } finally {
-    server.close();
-  }
 }
 
 module.exports = defineCases({
@@ -182,7 +164,7 @@ module.exports = defineCases({
         const omega = bootOmega();
         omega.cwd = consumerCwd('only-in-consumer');
 
-        const answer = await dispatchOnce(omega, '/omega/only-in-consumer');
+        const answer = await serveOnce((req, res) => dispatch(omega, req, res), '/omega/only-in-consumer');
 
         expect(answer.status, 'the pipeline\'s missing-route answer').toBe(404);
         expect(answer.text, 'looked up under the framework\'s routes/').toMatch(/only-in-consumer\): route does not exist/);

@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#609](../../issues/609) - The playground carries four `_alternatives` fixtures so /alternatives and its comparison pages are checkable, and drops both its hand-written `download` map (derived) and its `translation.exclude` list (framework-owned).
 
 ### Fixed
+- [#1178](../../issues/1178) - `POST /omega/admin/payment` builds its provider path through the one provider name rule: a product id outside lowercase letters, digits and hyphens answers 400 and no file is loaded. devkit's `load-forms` exports `stripStrings`, on the same walk as `stripComments`, and `stripComments` no longer blanks a `//` inside a template's `${}`.
 - [#947](../../issues/947) - A desktop app that quits inside its `second-instance` handler no longer strands the next launch: the quit waits for the forwarded launch to exit (5 second limit), and a boot that stalls for 60 seconds logs its last step and exits.
 - [#1161](../../issues/1161) - One newsletter run creates one Beehiiv post: `sendCampaign` owns the publish, and the generator returns `contentTags` and a `report` instead of posting itself.
 - [#1162](../../issues/1162) - The monthly re-engagement email carries its text and goes only to the campaigns provider, which holds the engagement segments.

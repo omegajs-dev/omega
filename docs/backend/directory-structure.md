@@ -153,7 +153,7 @@ src/
                                       # module whose default export is a CLASS
                                       # (export default class); the route
                                       # constructs it, sets .omega, and awaits
-                                      # .process(data)
+                                      # .process(data). {productId} is [a-z0-9-]
   public/                             # OPTIONAL: hosting boilerplate overrides
 test/                                 # Project tests
 firebase.json  .firebaserc           # Firebase project config

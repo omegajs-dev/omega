@@ -4,6 +4,7 @@
  */
 import jetpack from 'fs-jetpack';
 import { loadHandler } from '../../../libraries/load-handler.js';
+import { providerPath as providerFile } from '../../../libraries/load-provider.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
 
@@ -23,7 +24,13 @@ export default async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('No productId', { code: 400 });
   }
 
-  const providerPath = `${omega.cwd}/payment-providers/${productId}.js`;
+  // The one provider name rule confines the file to payment-providers/
+  let providerPath;
+  try {
+    providerPath = providerFile(`${omega.cwd}/payment-providers`, productId);
+  } catch (e) {
+    return ctx.respond('Invalid productId', { code: 400 });
+  }
 
   ctx.log('Loading payment provider:', providerPath);
 

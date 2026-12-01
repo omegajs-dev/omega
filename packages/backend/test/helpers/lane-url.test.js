@@ -17,7 +17,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { stripComments } = require('../../dist/vendor/devkit/load-forms.js');
+const { stripComments, stripStrings } = require('../../dist/vendor/devkit/load-forms.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 // A call of the global fetch: never a method (`client.fetch(`) or a longer name (`prefetch(`)
@@ -27,64 +27,13 @@ const LANE_URL = /(?<![\w$])config\.apiUrl\b/;
 const OWN_SERVER = /\.listen\(\s*(?:0\s*[,)]|\{[^}]*\bport\s*:\s*0\b)/;
 
 /**
- * Source with each string literal's text blanked, offsets kept; a template's `${...}` stays code.
- * @param {string} code - Source with its comments already stripped.
- * @returns {string} The code alone.
- */
-function blankStrings(code) {
-  const out = code.split('');
-  let i = 0;
-
-  const blank = (from, to) => {
-    for (let k = from; k < to; k += 1) {
-      if (out[k] !== '\n') out[k] = ' ';
-    }
-  };
-
-  while (i < code.length) {
-    const quote = code[i];
-
-    if (quote === "'" || quote === '"') {
-      let end = i + 1;
-      while (end < code.length && code[end] !== quote && code[end] !== '\n') end += code[end] === '\\' ? 2 : 1;
-      blank(i + 1, end);
-      i = end + 1;
-    } else if (quote === '`') {
-      let k = i + 1;
-      while (k < code.length && code[k] !== '`') {
-        if (code[k] === '\\') {
-          blank(k, k + 2);
-          k += 2;
-        } else if (code[k] === '$' && code[k + 1] === '{') {
-          let depth = 1;
-          k += 2;
-          while (k < code.length && depth > 0) {
-            if (code[k] === '{') depth += 1;
-            if (code[k] === '}') depth -= 1;
-            k += 1;
-          }
-        } else {
-          blank(k, k + 1);
-          k += 1;
-        }
-      }
-      i = k + 1;
-    } else {
-      i += 1;
-    }
-  }
-
-  return out.join('');
-}
-
-/**
  * Whether a live-lane suite fetches a server it cannot follow: its code calls
  * fetch, and neither reads `config.apiUrl` nor starts its own server on port 0.
  * @param {string} source - The suite's source.
  * @returns {boolean} True when the guard names the suite.
  */
 function fetchesOffTheLane(source) {
-  const code = blankStrings(stripComments(source));
+  const code = stripStrings(stripComments(source));
 
   return FETCH_CALL.test(code) && !LANE_URL.test(code) && !OWN_SERVER.test(code);
 }

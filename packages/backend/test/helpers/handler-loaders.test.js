@@ -21,7 +21,7 @@ const { loadConsumerTools } = require('../../dist/mcp/utils.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { bootOmega } = require('./_boot-omega.js');
 const { captureOutput } = require('./_capture-output.js');
-const { scratch, settle } = require('./_handler-cases.js');
+const { scratch, settle, serveOnce } = require('./_handler-cases.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 const TRANSITIONS_DIR = path.dirname(require.resolve('../../dist/omega/events/firestore/payments-webhooks/transitions/index.js'));
@@ -46,23 +46,8 @@ function makeOmega(cwd) {
   return omega;
 }
 
-// One real request through pipeline.run() on a real express app, answered and closed
-async function request(omega, urlPath, options) {
-  const app = require('express')();
-
-  app.use((req, res) => pipeline.run(omega, 'thing', req, res, { authenticate: false, ...options }));
-
-  const server = await new Promise((resolve) => {
-    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
-  });
-
-  try {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}${urlPath}`);
-    return { status: response.status, text: await response.text() };
-  } finally {
-    server.close();
-  }
-}
+// The handler that runs the pipeline's `thing` route, signed out
+const thingRoute = (omega, options) => (req, res) => pipeline.run(omega, 'thing', req, res, { authenticate: false, ...options });
 
 // An error's message and every cause under it, as one text
 function errorText(error) {
@@ -115,7 +100,7 @@ module.exports = defineCases({
       async run({ expect, after }) {
         const routesDir = scratch(after, { 'thing/get.js': ECHO_ROUTE });
 
-        const answer = await request(makeOmega(), '/thing?n=7', { routesDir, validate: false });
+        const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, validate: false }), '/thing?n=7');
 
         expect(answer.status, answer.text).toBe(200);
         expect(JSON.parse(answer.text)).toEqual({ data: { n: '7' }, signedOut: true, hasOmega: true, hasUsage: true, hasAnalytics: true });
@@ -127,7 +112,7 @@ module.exports = defineCases({
       async run({ expect, after }) {
         const routesDir = scratch(after, { 'thing/get.js': "module.exports = async ({ ctx }) => ctx.respond({ ran: true });\n" });
 
-        const answer = await request(makeOmega(), '/thing', { routesDir, validate: false });
+        const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, validate: false }), '/thing');
 
         expect(answer.status, 'the route never answered').not.toBe(200);
         expect(answer.text).toContain(refusal(path.join(routesDir, 'thing', 'get.js')));
@@ -148,7 +133,7 @@ module.exports = defineCases({
           `,
         });
 
-        const answer = await request(makeOmega(), '/thing?n=7', { routesDir, schemasDir });
+        const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, schemasDir }), '/thing?n=7');
 
         expect(answer.status, answer.text).toBe(200);
         expect(JSON.parse(answer.text).data).toEqual({ n: 7, parts: 'body,geolocation,headers,method,path,query,user' });
@@ -161,7 +146,7 @@ module.exports = defineCases({
         const routesDir = scratch(after, { 'thing/get.js': ECHO_ROUTE });
         const schemasDir = scratch(after, { 'thing/get.js': "module.exports = () => ({ n: { type: 'number', default: 0 } });\n" });
 
-        const answer = await request(makeOmega(), '/thing?n=7', { routesDir, schemasDir });
+        const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, schemasDir }), '/thing?n=7');
 
         expect(answer.status, 'the route never answered').not.toBe(200);
         expect(answer.text).toContain(refusal(path.join(schemasDir, 'thing', 'get.js')));

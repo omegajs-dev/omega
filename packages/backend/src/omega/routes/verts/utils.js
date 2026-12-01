@@ -9,6 +9,7 @@
  */
 
 const { BRAND_ID_PATTERN } = require('@omega.js/config');
+const { renderVertDocument, applyVertUtm, UTM_MEDIUM } = require('@omega.js/client/modules/vert-document.js');
 
 const BATCH_SIZE = 500;
 const CACHE_TTL = 5 * 60 * 1000; // ~5 minutes
@@ -362,7 +363,6 @@ async function getVertById(omega, id, options) {
  * loads the client's ESM module through require() directly.
  */
 async function renderVertUnit(options) {
-  const { renderVertDocument } = require('@omega.js/client/modules/vert-document.js');
   const vert = options.vert || {};
 
   return renderVertDocument({
@@ -397,8 +397,6 @@ async function renderVertUnit(options) {
  * @returns {string} the tagged destination URL
  */
 function buildClickDestination(vert, parentHost, brandId) {
-  const { applyVertUtm, UTM_MEDIUM } = require('@omega.js/client/modules/vert-document.js');
-
   return applyVertUtm(vert.link, {
     source: brandId || parentHost,
     medium: UTM_MEDIUM,

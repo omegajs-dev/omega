@@ -30,6 +30,12 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-11-30: a payment product id is lowercase letters, digits and hyphens ([#1178](https://github.com/Omega-JS-Stack/omega/issues/1178))
+
+- `POST /omega/admin/payment` answers 400 `Invalid productId` for a product id (`payload.details.productIdGlobal`) holding any character outside lowercase letters, digits and hyphens, or that is not a string (a number), and loads nothing. Before, it loaded `payment-providers/<productId>.js` whatever the id held.
+- It hits a brand whose product ids break the rule (an uppercase letter, an underscore, a dot). A brand with no `payment-providers/` folder, or with ids such as `basic`, `premium` and `pro`, has nothing to do.
+- By hand: rename each such product id to lowercase letters, digits and hyphens everywhere the brand names it, the callers that send it included, and rename its `payment-providers/<productId>.js` file to match.
+
 ## 2026-11-12: handlers, hooks and integrations are ES modules ([#962](https://github.com/Omega-JS-Stack/omega/issues/962))
 
 - Every file-based handler is an ES module with one default export, taking the same payload as before. A `module.exports` file is refused: `<file> must be an ES module with one default export (export default async (...) => {})`.
@@ -868,7 +874,7 @@ alert payload still sends `processor`, and the route normalizes it onto our
 | Stored Firestore field | `processor` on `payments-orders` / `payments-intents` / `payments-webhooks`, `alert.processor` on `payments-disputes`, and `subscription.payment.processor` on `users` | `provider` / `alert.provider` / `subscription.payment.provider` | **This one has DATA.** Deploy the new backend, then run the backfill against the brand's Firestore: `npx omega manage --migration=payment-provider` audits (prints per-collection would-change counts and writes nothing), and `--migration=payment-provider --execute` performs it. Idempotent and re-runnable: a doc already on the new field is skipped, a doc carrying both keeps `provider` and drops the leftover. Order matters only in that the sweep is safe either side of the deploy — a doc written by the new code needs no fix |
 | Firestore composite index | `subscription.payment.processor` ASC + `subscription.cancellation.pending` ASC (the PayPal expiry cron's query) | Same index on `subscription.payment.provider` | The next verb's `ensureTarget()` rewrites `firestore.indexes.json`; deploy indexes before the backfill so the cron's query has one when the data lands. The old index is orphaned — delete it in the Firebase console once nothing queries the old field |
 | Payment module directory | `libraries/payment/processors/<vendor>.js`, the per-route `<route>/processors/` folders, and `libraries/load-processor.js` (`loadProcessor()`) | `libraries/payment/providers/`, `<route>/providers/`, `libraries/load-provider.js` (`loadProvider()`) | Only a brand that requires a framework payment module by path (a custom route, a custom cron) is affected: repoint the require and rename the call |
-| Admin payment sub-handler dir | `<brandRoot>/payment-processors/<productId>.js` — the per-product handler `POST /omega/admin/payment` loads | `<brandRoot>/payment-providers/<productId>.js` | Rename the directory. Nothing else about the handler contract changed; a brand with no such directory (almost all) has nothing to do |
+| Admin payment sub-handler dir | `<brandRoot>/payment-processors/<productId>.js` — the per-product handler `POST /omega/admin/payment` loads | `<brandRoot>/payment-providers/<productId>.js` | Rename the directory. The file name's rule: [2026-11-30](#2026-11-30-a-payment-product-id-is-lowercase-letters-digits-and-hyphens-1178); a brand with no such directory (almost all) has nothing to do |
 
 ## Two homes, not three — the `.omega/state.json` CACHE retired ([#434](https://github.com/Omega-JS-Stack/omega/issues/434))
 

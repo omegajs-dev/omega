@@ -9,54 +9,19 @@
  * sends one `tools/list` request. A refused file answers a JSON-RPC 500 naming
  * it; an ES module file answers its tools.
  */
-const http = require('node:http');
 const path = require('node:path');
 const { dispatch } = require('../../dist/omega/router.js');
 const { bootOmega } = require('../helpers/_boot-omega.js');
-const { scratch } = require('../helpers/_handler-cases.js');
+const { scratch, serveOnce } = require('../helpers/_handler-cases.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
-// One tools/list request through dispatch() on a real express app (parsing the
-// JSON body as Cloud Functions does), its status and body, then it closes
-async function listTools(omega) {
-  const express = require('express');
-  const app = express();
-
-  app.use(express.json());
-  app.use((req, res) => dispatch(omega, req, res));
-
-  const server = await new Promise((resolveServer) => {
-    const listening = app.listen(0, '127.0.0.1', () => resolveServer(listening));
-  });
-
-  try {
-    return await new Promise((resolveAnswer, rejectAnswer) => {
-      const request = http.request({
-        host: '127.0.0.1',
-        port: server.address().port,
-        path: '/omega/mcp',
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json, text/event-stream',
-          'Authorization': 'Bearer no-such-key',
-        },
-        signal: AbortSignal.timeout(10000),
-      }, (response) => {
-        let text = '';
-
-        response.setEncoding('utf8');
-        response.on('data', (chunk) => { text += chunk; });
-        response.on('end', () => resolveAnswer({ status: response.statusCode, text }));
-      });
-
-      request.on('error', rejectAnswer);
-      request.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }));
-    });
-  } finally {
-    server.close();
-  }
-}
+// One tools/list request through dispatch(), its status and body
+const listTools = (omega) => serveOnce((req, res) => dispatch(omega, req, res), {
+  path: '/omega/mcp',
+  method: 'POST',
+  headers: { 'Accept': 'application/json, text/event-stream', 'Authorization': 'Bearer no-such-key' },
+  body: { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+});
 
 // The JSON-RPC message of a body, plain JSON or its one SSE `data:` line
 function message(text) {
