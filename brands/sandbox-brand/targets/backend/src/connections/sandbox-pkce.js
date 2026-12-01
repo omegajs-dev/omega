@@ -21,7 +21,7 @@
 // listen, so the port lives here once.
 const AUTH_SERVER = 'http://127.0.0.1:5310';
 
-module.exports = {
+export default {
   provider: 'sandbox-pkce',
   name: 'Sandbox PKCE',
   urls: {

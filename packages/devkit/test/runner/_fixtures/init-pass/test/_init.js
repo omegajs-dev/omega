@@ -1,6 +1,6 @@
-const fs = require('node:fs');
+import fs from 'node:fs';
 
-module.exports = () => ({
+export default () => ({
   async setup() {
     fs.appendFileSync(process.env.FIXTURE_OUT, 'setup\n');
   },

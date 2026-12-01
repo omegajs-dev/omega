@@ -2,7 +2,10 @@
  * Owner-hook loader tests for @omega.js/config: call-site-mirroring nested
  * paths (config/hooks/<hookPath>.js), brand-over-company precedence through
  * the ONE inheritance rule (`company: { id }`, #677), absent-hook null, and
- * the loud failures (broken file, non-function export, malformed hook path).
+ * the loud failures (broken file, a `module.exports` hook, a default export
+ * that is not a function, malformed hook path). A hook is an ES module whose
+ * default export is the hook function, and an ES module loads once per
+ * process, so every case writes its own hook file.
  *
  * Fixtures are built under packages/config/.temp/ (gitignored), matching the
  * env cascade tests.
@@ -46,6 +49,9 @@ function useCompany(t, root, id = 'acme-co') {
   return path.join(root, 'parent', 'company');
 }
 
+// The refusal a hook of the wrong form gets, naming its file.
+const refusal = (file) => `${file} must be an ES module with one default export (`;
+
 module.exports = defineCases({
   type: 'group',
   description: 'hooks',
@@ -56,7 +62,7 @@ module.exports = defineCases({
       name: 'hooks: nested hook path resolves under the brand root',
       run: (ctx) => {
         const root = makeFixture('hooks-brand', {
-          'brand/config/hooks/account/password.js': 'module.exports = () => "brand-pw";\n',
+          'brand/config/hooks/account/password.js': 'export default () => "brand-pw";\n',
         });
         cleanup(ctx, root);
         const brandRoot = path.join(root, 'brand');
@@ -70,10 +76,10 @@ module.exports = defineCases({
       run: (ctx) => {
         const root = makeFixture('hooks-precedence', {
           'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
-          'parent/company/config/hooks/account/password.js': 'module.exports = ({ email }) => `company:${email}`;\n',
+          'parent/company/config/hooks/account/password.js': 'export default ({ email }) => `company:${email}`;\n',
           'brand-a/config/omega.json5': `{ brand: { id: 'a' }, company: { id: 'acme-co' } }`,
           'brand-b/config/omega.json5': `{ brand: { id: 'b' }, company: { id: 'acme-co' } }`,
-          'brand-b/config/hooks/account/password.js': 'module.exports = ({ email }) => `brand:${email}`;\n',
+          'brand-b/config/hooks/account/password.js': 'export default ({ email }) => `brand:${email}`;\n',
         });
         cleanup(ctx, root);
         const companyRoot = useCompany(ctx, root);
@@ -108,26 +114,41 @@ module.exports = defineCases({
     // ─── Loud failures ───
 
     {
-      name: 'hooks: a hook that exports a non-function throws with the file named',
+      name: 'hooks: a module.exports hook is refused, naming the file and the ES module form',
       run: (ctx) => {
-        const root = makeFixture('hooks-nonfn', {
-          'brand/config/hooks/account/password.js': 'module.exports = { nope: true };\n',
+        const root = makeFixture('hooks-commonjs', {
+          'brand/config/hooks/account/password.js': 'module.exports = () => "old-form-pw";\n',
         });
         cleanup(ctx, root);
+        const file = path.join(root, 'brand', 'config', 'hooks', 'account', 'password.js');
 
-        ctx.expect(() => loadHook(path.join(root, 'brand'), 'account/password')).toThrow(/account\/password.*must export a function/s);
+        ctx.expect(() => loadHook(path.join(root, 'brand'), 'account/password')).toThrow(refusal(file));
       },
     },
 
     {
-      name: 'hooks: a hook that fails to load surfaces the require error, never silent fallback',
+      name: 'hooks: a default export that is not a function gets the same refusal',
+      run: (ctx) => {
+        const root = makeFixture('hooks-nonfn', {
+          'brand/config/hooks/account/password.js': 'export default { nope: true };\n',
+        });
+        cleanup(ctx, root);
+        const file = path.join(root, 'brand', 'config', 'hooks', 'account', 'password.js');
+
+        ctx.expect(() => loadHook(path.join(root, 'brand'), 'account/password')).toThrow(refusal(file));
+      },
+    },
+
+    {
+      name: 'hooks: a hook that fails to load surfaces the load error naming the file, never silent fallback',
       run: (ctx) => {
         const root = makeFixture('hooks-broken', {
           'brand/config/hooks/account/password.js': 'this is not javascript {{{\n',
         });
         cleanup(ctx, root);
+        const file = path.join(root, 'brand', 'config', 'hooks', 'account', 'password.js');
 
-        ctx.expect(() => loadHook(path.join(root, 'brand'), 'account/password')).toThrow(/Hook account\/password failed to load/);
+        ctx.expect(() => loadHook(path.join(root, 'brand'), 'account/password')).toThrow(`Hook account/password failed to load (${file}): `);
       },
     },
 

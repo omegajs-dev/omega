@@ -14,7 +14,7 @@
 const http = require('http');
 const crypto = require('crypto');
 const { defineCases } = require('@omega.js/backend/test');
-const provider = require('../../src/connections/sandbox-pkce.js');
+const provider = require('../../src/connections/sandbox-pkce.js').default;
 
 const PROVIDER_ID = 'sandbox-pkce';
 const TOKEN_URL = new URL(provider.urls.token);

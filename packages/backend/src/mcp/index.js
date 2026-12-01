@@ -52,7 +52,7 @@ async function startServer(options) {
   const authInfo = resolveAuthInfo(token);
 
   if (authInfo.role === 'public') {
-    console.error('[@omega.js/backend MCP] No key or token set. Only public tools will be available.');
+    console.error('[@omega.js/backend:mcp] No key or token set. Only public tools will be available.');
   }
 
   // Build client with appropriate auth
@@ -126,18 +126,18 @@ async function startServer(options) {
   await server.connect(transport);
 
   // Log to stderr (stdout is reserved for MCP protocol)
-  console.error(`[@omega.js/backend MCP] Server running — connected to ${baseUrl}`);
-  console.error(`[@omega.js/backend MCP] Role: ${authInfo.role} | ${visibleTools.length}/${allTools.length} tools available`);
+  console.error(`[@omega.js/backend:mcp] Server running — connected to ${baseUrl}`);
+  console.error(`[@omega.js/backend:mcp] Role: ${authInfo.role} | ${visibleTools.length}/${allTools.length} tools available`);
 
   if (consumerTools.length > 0) {
-    console.error(`[@omega.js/backend MCP] ${consumerTools.length} consumer tool(s) loaded`);
+    console.error(`[@omega.js/backend:mcp] ${consumerTools.length} consumer tool(s) loaded`);
   }
 }
 
 // Allow direct execution or require
 if (require.main === module) {
   startServer().catch((error) => {
-    console.error('[@omega.js/backend MCP] Fatal error:', error);
+    console.error('[@omega.js/backend:mcp] Fatal error:', error);
     process.exit(1);
   });
 }

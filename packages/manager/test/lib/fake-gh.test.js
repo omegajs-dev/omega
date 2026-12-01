@@ -12,10 +12,11 @@ const path = require('node:path');
 const { git } = require('./onboard-seams.js');
 const { activate } = require('./fake-gh.js');
 
-/** The machine's real git, found on PATH before any case narrows it. */
-const REAL_GIT = process.env.PATH.split(path.delimiter)
-  .map((dir) => path.join(dir, 'git'))
-  .find((file) => fs.existsSync(file));
+/**
+ * The machine's real git binary, asked of git before any case narrows PATH:
+ * the first `git` on PATH may be a wrapper script that needs its own PATH.
+ */
+const REAL_GIT = path.join(childProcess.execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), 'git');
 
 /** A temp dir for one case, removed after it. */
 function tempDir(ctx, prefix) {

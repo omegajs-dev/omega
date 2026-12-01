@@ -1,17 +1,51 @@
 /**
- * The test/_init.js contract: a factory taking `{ projectRoot, ...factoryArgs }`
- * whose `setup` runs once per root, in root order, and an InitHookError naming
- * the file for every way a hook can break.
+ * The test/_init.js contract: an ES module whose default export is a factory
+ * taking `{ projectRoot, ...factoryArgs }`, whose `setup` runs once per root,
+ * in root order, and an InitHookError naming the file for every way a hook can
+ * break, a `module.exports` hook included. Every scaffold and brand
+ * `test/_init.js` in this repo loads through the same loader.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const defineCases = require('../../src/test/define-cases.js');
-const { runInitSetups, InitHookError } = require('../../src/test/init-hooks.js');
-const { fixtureDir, tempPath, removeAll } = require('./_fixtures/helpers.js');
+const { loadInitHooks, runInitSetups, InitHookError } = require('../../src/test/init-hooks.js');
+const { fixtureDir, tempPath, removeAll, runScenario, takeFile } = require('./_fixtures/helpers.js');
 
 const PROJECT_ROOT = fixtureDir('init');
+const REPO = path.join(__dirname, '..', '..', '..', '..');
 const root = (name) => ({ dir: fixtureDir(path.join('init', name)), label: name });
 const hookFile = (name) => path.join(fixtureDir(path.join('init', name)), '_init.js');
+
+// A wrong-form refusal holds the file and the ES module form it must take.
+function expectRefusal(ctx, error, file) {
+  ctx.expect(error).toBeInstanceOf(InitHookError);
+  ctx.expect(error.file).toBe(file);
+  ctx.expect(error.message).toContain(file);
+  ctx.expect(error.message).toContain('export default');
+}
+
+// The test/ folder each framework scaffolds into a new target.
+const SCAFFOLD_TEST_DIRS = [
+  'packages/backend/src/defaults/test',
+  'packages/desktop/src/defaults/test',
+  'packages/extension/src/defaults/test',
+  'packages/web/scaffold/test',
+];
+
+// Every brand target's test/ folder that carries an _init.js.
+function brandTestDirs() {
+  const dirs = [];
+  const brands = path.join(REPO, 'brands');
+  for (const brand of fs.readdirSync(brands)) {
+    const targets = path.join(brands, brand, 'targets');
+    if (!fs.existsSync(targets)) continue;
+    for (const target of fs.readdirSync(targets)) {
+      const dir = path.join(targets, target, 'test');
+      if (fs.existsSync(path.join(dir, '_init.js'))) dirs.push(path.relative(REPO, dir));
+    }
+  }
+  return dirs;
+}
 
 // The rejection reason of a run, or null when it resolved.
 function rejectionOf(promise) {
@@ -62,14 +96,43 @@ module.exports = defineCases({
       },
     },
     {
-      name: 'case-44 a non-function export, or a factory returning undefined, rejects with an InitHookError',
+      name: 'a module.exports _init.js rejects with an InitHookError naming the file and the ES module form',
       async run(ctx) {
-        for (const name of ['non-function', 'returns-undefined']) {
-          const error = await rejectionOf(runInitSetups([root(name)], PROJECT_ROOT));
+        const error = await rejectionOf(runInitSetups([root('commonjs')], PROJECT_ROOT));
 
-          ctx.expect(error, name).toBeInstanceOf(InitHookError);
-          ctx.expect(error.file, name).toBe(hookFile(name));
-        }
+        expectRefusal(ctx, error, hookFile('commonjs'));
+        ctx.expect(error.message).toContain('export default (...) => ({ ... })');
+        ctx.expect(error.message, 'the hint never names an async factory').not.toContain('async');
+      },
+    },
+    {
+      name: 'a default export that is not a function gets the same refusal',
+      async run(ctx) {
+        const error = await rejectionOf(runInitSetups([root('non-function')], PROJECT_ROOT));
+
+        expectRefusal(ctx, error, hookFile('non-function'));
+      },
+    },
+    {
+      name: 'case-44 a factory returning undefined rejects with an InitHookError',
+      async run(ctx) {
+        const error = await rejectionOf(runInitSetups([root('returns-undefined')], PROJECT_ROOT));
+
+        ctx.expect(error).toBeInstanceOf(InitHookError);
+        ctx.expect(error.file).toBe(hookFile('returns-undefined'));
+      },
+    },
+    {
+      name: 'an async factory rejects with an InitHookError saying it returned a promise, and setup never runs',
+      async run(ctx) {
+        const record = [];
+        const error = await rejectionOf(runInitSetups([root('async-factory')], PROJECT_ROOT, { factoryArgs: { record } }));
+
+        ctx.expect(error).toBeInstanceOf(InitHookError);
+        ctx.expect(error.file).toBe(hookFile('async-factory'));
+        ctx.expect(error.message).toContain(hookFile('async-factory'));
+        ctx.expect(error.message).toContain('returned a promise');
+        ctx.expect(record).toEqual([]);
       },
     },
     {
@@ -116,6 +179,42 @@ module.exports = defineCases({
           },
         });
         ctx.expect(record).toEqual(['context', 'first', 'second']);
+      },
+    },
+    {
+      name: 'an ES module _init.js setup runs once before the suites on a desktop and an extension run',
+      run(ctx) {
+        for (const framework of ['desktop', 'extension']) {
+          const out = tempPath(`init-setup-${framework}.txt`);
+          const { result, error, output } = runScenario('init-setup', framework, { env: { FIXTURE_OUT: out } });
+          const marker = takeFile(out);
+
+          ctx.expect(error, `${framework}: ${output}`).toBeNull();
+          ctx.expect(result.passed, `${framework}: both suites read the marker`).toBe(2);
+          ctx.expect(result.failed, framework).toBe(0);
+          ctx.expect(marker, `${framework}: setup ran once`).toBe('setup\n');
+        }
+      },
+    },
+    {
+      name: 'every scaffold and brand test/_init.js in this repo loads through the loader',
+      run(ctx) {
+        const brandDirs = brandTestDirs();
+        ctx.expect(brandDirs.length > 0, 'the brand targets carry _init.js files').toBe(true);
+
+        for (const rel of [...SCAFFOLD_TEST_DIRS, ...brandDirs]) {
+          const dir = path.join(REPO, rel);
+          let hooks = null;
+          let failure = null;
+          try {
+            hooks = loadInitHooks([{ dir, label: 'project' }], { projectRoot: path.dirname(dir), factoryArgs: { config: {} } });
+          } catch (e) {
+            failure = e;
+          }
+
+          ctx.expect(failure && failure.message, rel).toBeNull();
+          ctx.expect(hooks.map((hook) => hook.file), rel).toEqual([path.join(dir, '_init.js')]);
+        }
       },
     },
   ],

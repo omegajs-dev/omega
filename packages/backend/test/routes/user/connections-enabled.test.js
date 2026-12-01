@@ -14,9 +14,10 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
-const getRoute = require('../../../dist/omega/routes/user/connections/get.js');
-const postRoute = require('../../../dist/omega/routes/user/connections/post.js');
-const deleteRoute = require('../../../dist/omega/routes/user/connections/delete.js');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const getRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/get.js'));
+const postRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/post.js'));
+const deleteRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/delete.js'));
 const { encryptState } = require('../../../dist/omega/routes/user/connections/_state.js');
 const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
 const { recordingFirestore } = require('../../helpers/_recording-firestore.js');
@@ -54,7 +55,7 @@ const record = (step) => `(global['${CALL_STATE}'] = global['${CALL_STATE}'] || 
 // Every network step is an override that records itself, so "no step ran" is a
 // count and the lane needs no authorization server behind it.
 const PROVIDER_SOURCE = [
-  'module.exports = {',
+  'export default {',
   `  provider: '${PROVIDER_ID}',`,
   "  name: 'Enabled Fixture',",
   "  urls: { authorize: 'https://provider.test/a', token: 'https://provider.test/t' },",

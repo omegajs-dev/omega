@@ -3,7 +3,7 @@
  * See @omega.js/manager/docs/backend/test-framework.md → "test/_init.js".
  */
 
-module.exports = ({ config }) => ({
+export default ({ config }) => ({
   // Extra test accounts (one per lifecycle this project exercises):
   // { id, uid, email, properties }. email may use the {domain} placeholder.
   // The notes suites write notes, so they own their accounts rather than

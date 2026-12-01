@@ -17,6 +17,7 @@ const path = require('path');
 
 const FRAMEWORK_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 const { bundle } = require('@omega.js/devkit/bundle');
+const { packageName } = require('@omega.js/devkit/load-forms');
 const defineCases = require('@omega.js/devkit/test/define-cases');
 
 // Framework-declared deps sampled by the first test: two bare CJS packages plus a
@@ -30,10 +31,6 @@ function write(file, contents) {
 
 function writePackage(dir, name, version, extra) {
   write(path.join(dir, 'package.json'), JSON.stringify({ name, version, main: 'index.js', ...extra }));
-}
-
-function packageName(spec) {
-  return spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0];
 }
 
 // The installed COPY a specifier resolves to from `fromRoot` — the package directory,

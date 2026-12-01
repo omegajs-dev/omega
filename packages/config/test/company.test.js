@@ -57,7 +57,7 @@ function makeCompanyFixture(name, extra) {
       probe: { value: 'company-shared', fromCompanyShared: true },
     }`,
     'parent/company/.env': 'SENDGRID_API_KEY=company\n',
-    'parent/company/config/hooks/account/password.js': 'module.exports = ({ email }) => `company:${email}`;\n',
+    'parent/company/config/hooks/account/password.js': 'export default ({ email }) => `company:${email}`;\n',
     'child/targets/web/package.json': `{ "name": "playground-web" }`,
     'child/config/omega.json5': `{
       brand: { id: 'playground', name: 'OMEGA Playground', url: 'https://playground.omegajs.dev' },

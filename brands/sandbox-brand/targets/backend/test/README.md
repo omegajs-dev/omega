@@ -71,7 +71,7 @@ module.exports = defineCases({
 
 Every check is an `expect(...)` matcher: `toBe`, `toEqual`, `toBeTruthy`, `toBeSuccess()`, `toBeError(status)`, `toHaveProperty(path, value?)`, `toContain`, `toBeTypeOf`, `expect.fail(message)` and the rest of devkit's set. A helper outside a case body takes the same `expect` from `@omega.js/backend/test`.
 
-`test/_init.js` (shipped beside this file) is a factory, `({ projectRoot, config, omega, ctx }) => ({ accounts, setup })`: it declares extra test accounts and seeds fixtures after the pre-run flush. If it fails to load or throws, the run stops before any case and names the file.
+`test/_init.js` (shipped beside this file) is an ES module whose default export is a factory, `export default ({ projectRoot, config, omega, ctx }) => ({ accounts, setup })`: it declares extra test accounts and seeds fixtures after the pre-run flush. If it fails to load, is a `module.exports` file or throws, the run stops before any case and names the file.
 
 ## See also
 

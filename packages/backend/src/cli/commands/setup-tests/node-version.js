@@ -6,7 +6,7 @@ const chalk = require('chalk').default;
  *
  * The runtime pin (framework `omega.functionsRuntime`) is what Firebase runs
  * in the cloud; the laptop only has to meet the framework's dev floor
- * (`engines.node >=22`). Local OLDER than the runtime warns — the emulator
+ * (`engines.node >=22.22`). Local OLDER than the runtime warns: the emulator
  * can't faithfully run runtime-era code. Local NEWER is fine (deploys are
  * unaffected — Firebase provides the runtime) and gets a dim parity note.
  * A target pin drifted from the framework runtime is healed by fix().

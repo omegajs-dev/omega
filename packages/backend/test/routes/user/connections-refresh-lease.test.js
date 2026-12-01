@@ -33,7 +33,8 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const { FieldValue } = require('firebase-admin/firestore');
 
-const postRoute = require('../../../dist/omega/routes/user/connections/post.js');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const postRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/post.js'));
 const {
   acquireRefreshLease,
   clearRefreshLease,
@@ -84,7 +85,7 @@ const CALL_STATE = '__omegaLeaseRefresh783';
 /** A provider whose refresh takes `delayMs`, records its calls, and never leaves the process. */
 function providerSource({ delayMs = 0, fail = false } = {}) {
   return [
-    'module.exports = {',
+    'export default {',
     `  provider: '${PROVIDER_ID}',`,
     "  name: 'Lease Fixture',",
     "  urls: { authorize: 'https://provider.test/a', token: 'https://provider.test/t' },",

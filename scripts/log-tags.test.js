@@ -36,9 +36,13 @@ const PACKAGES_DIR = path.join(ROOT, 'packages');
 // — is caught too; `\W` before the method name keeps `blog(`/`catalog(` out.
 const LOG_CALL = /(?:^|[^\w$.])((?:[A-Za-z_$][\w$]*\.)*)(log|info|warn|error|debug)\(\s*(?:`\$\{\s*)?(?:chalk\.[a-z]+\(\s*)?(['"`])(?:%c)?\[([^\]\n]*)\]/g;
 
-// The tag that IS allowed, plus the one surviving mode marker.
-const IDENTITY_PREFIX = '@omega.js/';
+// The tag that IS allowed, `@omega.js/<package>:<module>` with any `:<sub>`
+// after it, plus the one surviving mode marker.
+const IDENTITY_TAG = /^@omega\.js\/[a-z0-9-]+(?::[a-z0-9-]+)+$/;
 const DRY_RUN_MARKER = 'DRY RUN';
+
+// An interpolation inside a tag stands for one segment, so `[@omega.js/mcp-router:${name}]` is the identity tag.
+const isIdentityTag = (tag) => IDENTITY_TAG.test(tag.replace(/\$\{[^}]*\}/g, 'x'));
 
 // A static tag: no interpolation, and identifier-ish content.
 const STATIC_TAG = /^[A-Za-z@][\w .:@/-]*$/;
@@ -59,7 +63,7 @@ function findHandWrittenTags(source) {
     const [, receiver, method, , tag] = match;
     if (tag.includes('${')) { continue; }
     if (!STATIC_TAG.test(tag)) { continue; }
-    if (tag.startsWith(IDENTITY_PREFIX)) { continue; }
+    if (isIdentityTag(tag)) { continue; }
     if (tag === DRY_RUN_MARKER) { continue; }
     found.push({ receiver, method, tag });
   }
@@ -77,7 +81,7 @@ function findHandWrittenWriteTags(source) {
   for (const match of source.matchAll(STREAM_WRITE)) {
     const prefix = match[2].split('${')[0].trim();
     if (!prefix || !STATIC_TAG.test(prefix)) { continue; }
-    if (prefix.startsWith(IDENTITY_PREFIX) || prefix === DRY_RUN_MARKER) { continue; }
+    if (isIdentityTag(match[2]) || prefix === DRY_RUN_MARKER) { continue; }
     found.push({ receiver: 'stream', method: 'write', tag: match[2] });
   }
   return found;
@@ -188,6 +192,24 @@ module.exports = defineCases({
         ].join('\n');
 
         ctx.expect(findHandWrittenTags(source)).toEqual([]);
+      },
+    },
+
+    {
+      name: 'fixture: an @omega.js tag without the colon form is caught; the colon form passes',
+      run: (ctx) => {
+        const source = [
+          "console.error('[@omega.js/backend MCP] Request failed:', error);",
+          "console.warn('[@omega.js/backend] config warnings');",
+          "console.error('[@omega.js/backend:mcp] Request failed:', error);",
+        ].join('\n');
+        const writes = [
+          "process.stderr.write('[@omega.js/backend MCP] Request failed\\n');",
+          "process.stderr.write('[@omega.js/backend:mcp] Request failed\\n');",
+        ].join('\n');
+
+        ctx.expect(findHandWrittenTags(source).map((f) => f.tag)).toEqual(['@omega.js/backend MCP', '@omega.js/backend']);
+        ctx.expect(findHandWrittenWriteTags(writes).map((f) => f.tag)).toEqual(['@omega.js/backend MCP']);
       },
     },
 

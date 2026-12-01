@@ -8,6 +8,7 @@
  * are `_state.js`, the steps are `_grant.js`.
  */
 
+const { isSitePath } = require('@omega.js/client/modules/site-path.js');
 const { loadProvider } = require('./_providers.js');
 
 /**
@@ -55,10 +56,6 @@ function returnUrlError(data) {
   if (!data.returnUrl) {
     return null;
   }
-
-  // The return-path rule's one home, required here rather than at load so a
-  // Node 22 before require(esm) only meets the client's ESM module on this call
-  const { isSitePath } = require('@omega.js/client/modules/site-path.js');
 
   if (isSitePath(data.returnUrl)) {
     return null;

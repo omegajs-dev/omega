@@ -3,7 +3,7 @@
  * See @omega.js/manager/docs/desktop/test-framework.md → "test/_init.js".
  */
 
-module.exports = ({ projectRoot }) => ({
+export default ({ projectRoot }) => ({
   // Seed any fixture a suite needs before it runs.
   async setup() {
   },

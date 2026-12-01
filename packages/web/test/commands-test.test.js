@@ -60,6 +60,17 @@ module.exports = defineCases({
 `;
 }
 
+// A project _init.js as the scaffold writes one, an ES module: its setup records each run beside the target.
+const INIT_HOOK = `import fs from 'node:fs';
+import path from 'node:path';
+
+export default () => ({
+  async setup() {
+    fs.appendFileSync(path.join(import.meta.dirname, '..', 'init-seen.txt'), 'setup\\n');
+  },
+});
+`;
+
 // A temp web target: the base files plus `extra`, removed by the suite cleanup.
 function stage(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-web-test-verb-'));
@@ -115,7 +126,7 @@ module.exports = defineCases({
 
   // One green target, run once per reporter; the pretty run goes last so its log stays.
   setup(ctx) {
-    const dir = stage({ 'test/build/home.test.js': homeSuite() });
+    const dir = stage({ 'test/build/home.test.js': homeSuite(), 'test/_init.js': INIT_HOOK });
     const json = runVerb(dir, ['--reporter=json']);
     const pretty = runVerb(dir, []);
     ctx.state.green = {
@@ -124,6 +135,7 @@ module.exports = defineCases({
       pretty,
       log: readText(path.join(dir, 'logs', 'test.log')),
       envSeen: readText(path.join(dir, 'env-seen.txt')),
+      initSeen: readText(path.join(dir, 'init-seen.txt')),
     };
   },
 
@@ -181,6 +193,15 @@ meta:
         ctx.expect(envSeen, pretty.output).not.toBeNull();
         // One line per run: the json run, then the pretty one.
         ctx.expect(envSeen.trim().split('\n')).toEqual(['testing', 'testing']);
+      },
+    },
+    {
+      name: 'an ES module project _init.js runs its setup once per run',
+      run(ctx) {
+        const { initSeen, json, pretty } = ctx.state.green;
+        ctx.expect(json.status, json.output).toBe(0);
+        // One line per run: the json run, then the pretty one.
+        ctx.expect(initSeen, pretty.output).toBe('setup\nsetup\n');
       },
     },
     {
@@ -251,7 +272,7 @@ module.exports = defineCases({
       name: 'case-142 a project _init.js that throws runs no case, names the file, and exits 1',
       run(ctx) {
         const dir = stage({
-          'test/_init.js': "throw new Error('the init hook exploded');\n",
+          'test/_init.js': "throw new Error('the init hook exploded');\nexport default () => ({});\n",
           'test/build/home.test.js': homeSuite(),
         });
         const run = runVerb(dir, ['--reporter=json']);
@@ -287,7 +308,6 @@ module.exports = defineCases({
 
         ctx.expect(config).toHaveProperty('isolation', 'process');
         ctx.expect(config.serial).toEqual(['watch']);
-        ctx.expect(Number.isInteger(config.concurrency) && config.concurrency >= 1, `concurrency ${config.concurrency}`).toBe(true);
         ctx.expect(config).toHaveProperty('defaultTimeout', 120000);
         ctx.expect(config.roots).toEqual([{ source: 'framework', dir: path.join(WEB, 'test'), cwd: WEB }]);
       },

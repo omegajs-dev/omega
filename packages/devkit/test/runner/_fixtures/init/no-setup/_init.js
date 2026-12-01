@@ -1,1 +1,1 @@
-module.exports = () => ({ accounts: [] });
+export default () => ({ accounts: [] });

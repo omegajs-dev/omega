@@ -22,8 +22,9 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
-const getRoute = require('../../../dist/omega/routes/user/connections/get.js');
-const postRoute = require('../../../dist/omega/routes/user/connections/post.js');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const getRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/get.js'));
+const postRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/post.js'));
 const { decryptState } = require('../../../dist/omega/routes/user/connections/_state.js');
 const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
 const { recordingFirestore } = require('../../helpers/_recording-firestore.js');
@@ -56,7 +57,7 @@ function restoreEnv() {
 // A provider that overrides every network step, so the whole lane runs with no
 // authorization server behind it.
 const PROVIDER_SOURCE = [
-  'module.exports = {',
+  'export default {',
   `  provider: '${PROVIDER_ID}',`,
   "  name: 'Return Fixture',",
   "  urls: { authorize: 'https://provider.test/a', token: 'https://provider.test/t' },",

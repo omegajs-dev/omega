@@ -52,11 +52,14 @@ The path rides the **encrypted state**, beside the provider, the uid and the CSR
 
 **1. The module**, at `src/connections/<provider>.js` in the backend target (staged into `dist/` with the rest of `src/`). The lane resolves the brand's directory FIRST and the package's second, so a file named `google.js` replaces the packaged Google outright. The provider name is strictly `[a-z0-9-]` (the confined loader refuses anything else, and the account page draws no live card for a config key outside it).
 
+- A brand's module is an ES module whose one default export is the object, read through the backend's one loader, `loadHandler`.
+- A `module.exports` file is refused by name: `<file> must be an ES module with one default export (export default { ... })`. The package's own providers stay CommonJS.
+
 The module is DATA plus, for anything the data cannot say, a step. Every step takes the SAME one context object and is called as a method on the module ([#793](https://github.com/Omega-JS-Stack/omega/issues/793)):
 
 ```js
 // src/connections/twitch.js
-module.exports = {
+export default {
   provider: 'twitch',                // the key, matching the file name
   name: 'Twitch',                    // human name (the card's, and the "already connected" refusal's)
   urls: {

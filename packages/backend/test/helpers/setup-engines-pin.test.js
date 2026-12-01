@@ -1,7 +1,7 @@
 /**
  * Test: cli/utils/ensure-target.js — the engines.node stamp
  * The engines.node stamp derives from the FRAMEWORK's pinned Cloud Functions
- * runtime (`omega.functionsRuntime` — engines.node is the dev floor `>=22`,
+ * runtime (`omega.functionsRuntime` — engines.node is the dev floor `>=22.22`,
  * not a version) — never the ambient process. The scaffold must produce the
  * same app under any shell Node (cp195 journey catch: an ambient-24 run
  * stamped 24 against the v22/* .nvmrc default and `omega dev` died on the

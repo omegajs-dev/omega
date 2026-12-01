@@ -12,6 +12,7 @@ const jetpack = require('fs-jetpack');
 // Aliased: this file exports its OWN loadProvider (the connection lookup below)
 const loadProviderModule = require('../../../libraries/load-provider.js');
 const providerPath = loadProviderModule.providerPath;
+const { loadHandler } = require('../../../libraries/load-handler.js');
 const env = require('../../../libraries/env.js');
 
 const PROVIDERS_DIR = path.join(__dirname, 'providers');
@@ -95,7 +96,8 @@ function assertProviderShape(provider, filePath) {
  * @param {string} providerName - The provider key ('google', 'twitch', …)
  * @param {object|null} omega - The Omega instance
  * @returns {object|null} The provider module, or null when no file exists
- * @throws {Error} When a file exists but exports a malformed shape
+ * @throws {Error} When a file exists but exports a malformed shape, or a brand's
+ *   file is not an ES module whose default export is an object
  */
 function resolveProvider(providerName, omega) {
   for (const dir of providerDirs(omega)) {
@@ -113,10 +115,32 @@ function resolveProvider(providerName, omega) {
       continue;
     }
 
-    return assertProviderShape(loadProviderModule(dir, providerName), file);
+    // The package's own providers stay CommonJS
+    const provider = dir === PROVIDERS_DIR
+      ? loadProviderModule(dir, providerName)
+      : loadBrandProvider(file);
+
+    return assertProviderShape(provider, file);
   }
 
   return null;
+}
+
+/**
+ * A brand's own provider: an ES module whose default export is the object, read
+ * by the one loader. Its refusal names the file, never the path it is deployed
+ * at, as assertProviderShape's messages do.
+ *
+ * @param {string} file - Absolute path of the brand's provider file
+ * @returns {object} The default export
+ * @throws {Error} The loader's refusal or load error, the path cut to the file name
+ */
+function loadBrandProvider(file) {
+  try {
+    return loadHandler(file, 'object');
+  } catch (e) {
+    throw new Error(e.message.replaceAll(file, path.basename(file)), { cause: e });
+  }
 }
 
 /**

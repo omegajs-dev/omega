@@ -1,20 +1,12 @@
 /**
- * Test: the roster's supplier of project personas — `loadSeedAccounts`
- * ([#712](https://github.com/Omega-JS-Stack/omega/issues/712),
- * [#733](https://github.com/Omega-JS-Stack/omega/issues/733)).
- *
- * A project declares its own personas in `test/_init.js`, and the functions
- * process — which never ran the seed — reads them off disk to answer
- * `test/roster`. Two ways that goes quiet: the loader pointed one directory off
- * reads nothing and says nothing (the #712 symptom, invisible to every live
- * route test, because an empty extra-accounts half still serves the framework's
- * own roster), and a BROKEN `_init.js` used to be remembered as "this project
- * has no personas" for the whole process lifetime.
- *
- * PURE: `loadSeedAccounts` is file reads against a seeded temp project — no
- * emulator, no ctx. It reads through devkit's `loadInitHooks`, the one loader
- * the run itself uses: a factory gets `{ projectRoot, config, omega }`, and a
- * broken file is an `InitHookError` naming it, which the palette serves as `{}`.
+ * Test: `loadSeedAccounts`, the roster's supplier of the personas a project
+ * declares in `test/_init.js`, read off disk by a functions process that never
+ * ran the seed. PURE: file reads against a temp project, through devkit's
+ * `loadInitHooks`, the loader the run itself uses: a factory gets
+ * `{ projectRoot, config, omega }`, and a broken file is an `InitHookError`
+ * naming it, which the palette serves as `{}`. The file is an ES module, and
+ * one that loaded stays loaded for the process, so a re-read is proven only
+ * for a file that never loaded (one that will not parse).
  *
  * Run: npx omega test backend:helpers/seed-accounts-load
  */
@@ -28,14 +20,14 @@ const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 // label, so it is a persona a HUMAN switches to.
 const PERSONA = { id: 'shop-owner', uid: '_test-shop-owner', email: '_test.shop-owner@{domain}', palette: 'Shop Owner', properties: {} };
 
-const DECLARES_PERSONA = `module.exports = () => (${JSON.stringify({ accounts: [PERSONA] })});\n`;
-const WILL_NOT_PARSE = 'module.exports = (\n';
-const THROWS_WHEN_CALLED = 'module.exports = () => { throw new Error(\'_init.js blew up\'); };\n';
+const DECLARES_PERSONA = `export default () => (${JSON.stringify({ accounts: [PERSONA] })});\n`;
+const WILL_NOT_PARSE = 'export default (\n';
+const THROWS_WHEN_CALLED = 'export default () => { throw new Error(\'_init.js blew up\'); };\n';
 // The arrow-body typo: a labelled block, so the factory returns undefined.
-const RETURNS_NOTHING = 'module.exports = (ctx) => { accounts: [] };\n';
+const RETURNS_NOTHING = 'export default (ctx) => { accounts: [] };\n';
 // A persona that carries back what its factory was handed.
-const ECHOES_ARGS = 'module.exports = ({ projectRoot, config }) => ({ accounts: [{ id: \'echo\', projectRoot, brandId: config.brand.id }] });\n';
-const THROWS_ON_LOAD = 'throw new Error(\'_init.js will not load\');\n';
+const ECHOES_ARGS = 'export default ({ projectRoot, config }) => ({ accounts: [{ id: \'echo\', projectRoot, brandId: config.brand.id }] });\n';
+const THROWS_ON_LOAD = 'throw new Error(\'_init.js will not load\');\nexport default () => ({});\n';
 
 // A temp project root: `test/_init.js` under it, and nothing else a project has.
 function seedProject(initSource) {
@@ -107,11 +99,8 @@ module.exports = defineCases({
       },
     },
 
-    // The other half of the retry: a file that REQUIRED cleanly and then broke
-    // (a hook factory that throws) sits in require.cache, so forgetting it in
-    // the seed cache alone would keep serving the same broken module forever.
     {
-      name: 'a-hook-that-threw-is-forgotten-by-require-too',
+      name: 'a-hook-whose-factory-throws-loads-no-personas',
       async run({ expect }) {
         const projectDir = seedProject(THROWS_WHEN_CALLED);
 
@@ -120,23 +109,14 @@ module.exports = defineCases({
             loadSeedAccounts({ projectDir }),
             'A test/_init.js whose hook throws loads no personas',
           ).toEqual({});
-
-          jetpack.write(path.join(projectDir, 'test', '_init.js'), DECLARES_PERSONA);
-
-          expect(
-            loadSeedAccounts({ projectDir })['shop-owner'],
-            'The retry reads the fixed FILE, not the broken module require kept',
-          ).toEqual(PERSONA);
         } finally {
           jetpack.remove(projectDir);
         }
       },
     },
 
-    // The third broken shape (#733 review): a factory that returns no object.
-    // Cached as "declares none" it would stick exactly like the parse failure.
     {
-      name: 'a-factory-that-returns-nothing-is-a-failed-load-not-an-answer',
+      name: 'a-factory-that-returns-nothing-loads-no-personas',
       async run({ expect }) {
         const projectDir = seedProject(RETURNS_NOTHING);
 
@@ -145,13 +125,6 @@ module.exports = defineCases({
             loadSeedAccounts({ projectDir }),
             'A hook factory that returns no object loads no personas',
           ).toEqual({});
-
-          jetpack.write(path.join(projectDir, 'test', '_init.js'), DECLARES_PERSONA);
-
-          expect(
-            loadSeedAccounts({ projectDir })['shop-owner'],
-            'The next call re-reads the fixed file instead of the remembered nothing',
-          ).toEqual(PERSONA);
         } finally {
           jetpack.remove(projectDir);
         }

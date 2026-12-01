@@ -154,7 +154,7 @@ async function runService(config, { root, auth, firestore, backend, options = {}
 
 /** Write a hook file under a root's config/hooks/ tree. */
 function writeHook(root, hookPath, source) {
-  const file = join(root, 'config', 'hooks', ...hookPath.split('/')) + '.js';
+  const file = `${join(root, 'config', 'hooks', ...hookPath.split('/'))}.js`;
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, source);
   return file;
@@ -392,7 +392,7 @@ module.exports = defineCases({
       run: async (ctx) => {
         const root = stageBrand();
         writeHook(root, 'account/password', `
-    module.exports = ({ email, domain, apex, brand }) =>
+    export default ({ email, domain, apex, brand }) =>
       \`Hk1!\${brand.id}:\${email.split('@')[0]}:\${apex}:\${domain === apex}\`;
   `);
 
@@ -413,7 +413,7 @@ module.exports = defineCases({
       name: 'account: the env pin beats the hook',
       run: async (ctx) => {
         const root = stageBrand();
-        writeHook(root, 'account/password', 'module.exports = () => "HookLoses1!";\n');
+        writeHook(root, 'account/password', 'export default () => "HookLoses1!";\n');
         const envVar = passwordEnvVar(EMAIL);
         process.env[envVar] = 'EnvWins1!';
         ctx.after(() => delete process.env[envVar]);
@@ -433,7 +433,7 @@ module.exports = defineCases({
         const parentRoot = stageBrand();
         mkdirSync(join(parentRoot, 'config'), { recursive: true });
         writeFileSync(join(parentRoot, 'config', 'omega.json5'), "{ brand: { id: 'fixture-co' }, company: { id: 'self' } }");
-        writeHook(join(parentRoot, 'company'), 'account/password', 'module.exports = ({ email, brand }) => `Co1!${brand.id}/${email}`;\n');
+        writeHook(join(parentRoot, 'company'), 'account/password', 'export default ({ email, brand }) => `Co1!${brand.id}/${email}`;\n');
 
         const root = stageBrand();
         mkdirSync(join(root, 'config'), { recursive: true });
@@ -461,7 +461,7 @@ module.exports = defineCases({
       name: 'account: a hook returning an invalid password fails the service naming the hook file',
       run: async (ctx) => {
         const root = stageBrand();
-        writeHook(root, 'account/password', 'module.exports = () => "x";\n');
+        writeHook(root, 'account/password', 'export default () => "x";\n');
 
         const { auth, firestore, backend } = convergedClients();
         const result = await runService(brandConfig(), { root, auth, firestore, backend, seed: null });
