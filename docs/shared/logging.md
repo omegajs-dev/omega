@@ -88,9 +88,9 @@ headers included, so it never rides a request carrying ANY credential header —
 
 ### Enforcement
 
-`scripts/log-tags.test.js` (runs in root `test:packages`) scans `packages/*/src` and
-`packages/web/core/js` for any log call whose message starts with a static bracket tag
-that is not `@omega.js/…` or the dry-run marker. It self-tests its own red path. New
+`scripts/log-tags.test.js` (runs in root `test:packages`) scans `packages/*/src` and `packages/web/core/js`
+for any log call whose message starts with a static bracket tag that is neither the full
+`@omega.js/<package>:<module>` form nor the dry-run marker, so an `@omega.js/` tag with no `:<module>` part fails too. It self-tests its own red path. New
 code uses the surface's shared logger — never a hand-written bracket prefix.
 
 ## The file tee

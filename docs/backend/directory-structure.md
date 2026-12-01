@@ -52,6 +52,7 @@ src/
         daily/{job}.js                  # Individual daily cron jobs (incl. trial-lapse-sweep.js, expire-paypal-cancellations.js)
         frequent.js                     # Frequent cron entry point
         frequent/{job}.js               # Individual frequent cron jobs (incl. retry-failed-webhooks.js)
+        helpers/                        # The jobs' helpers: every file in a schedule's folder runs as a job
       firestore/                        # Firestore triggers
         payments-webhooks/              # Webhook processing pipeline
           on-write.js                   # Orchestrator: fetch→transform→transition→write
@@ -148,9 +149,11 @@ src/
   payment-providers/
     {productId}.js                    # OPTIONAL: per-product handler that
                                       # POST /omega/admin/payment loads off
-                                      # omega.cwd (the STAGED copy). A CLASS:
-                                      # the route constructs it, sets .omega,
-                                      # and awaits .process(data)
+                                      # omega.cwd (the STAGED copy). An ES
+                                      # module whose default export is a CLASS
+                                      # (export default class); the route
+                                      # constructs it, sets .omega, and awaits
+                                      # .process(data). {productId} is [a-z0-9-]
   public/                             # OPTIONAL: hosting boilerplate overrides
 test/                                 # Project tests
 firebase.json  .firebaserc           # Firebase project config

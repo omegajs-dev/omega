@@ -68,6 +68,7 @@ const SCENARIOS = {
   'one-row': () => ({ framework: 'node', fixture: arg, drivers: {} }),
   'one-row-filter': () => ({ framework: 'node', fixture: 'lazy-load', drivers: {}, options: { filter: arg, reporter: 'pretty' } }),
   'several-rows': () => ({ framework: 'desktop', fixture: 'eager-load', drivers: {} }),
+  'init-setup': () => ({ framework: arg, fixture: 'init-pass', drivers: {} }),
 };
 
 async function main() {

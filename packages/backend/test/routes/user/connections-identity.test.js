@@ -25,7 +25,8 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
-const postRoute = require('../../../dist/omega/routes/user/connections/post.js');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const postRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/post.js'));
 const { encryptState } = require('../../../dist/omega/routes/user/connections/_state.js');
 const { assertProviderShape } = require('../../../dist/omega/routes/user/connections/_providers.js');
 const google = require('../../../dist/omega/routes/user/connections/providers/google.js');
@@ -44,7 +45,7 @@ const IDENTITY_ID = 'provider-account-793';
 /** The fixture provider: every network step is an override, `identity` included. */
 function providerSource({ identity = `{ id: '${IDENTITY_ID}', name: 'Fixture User' }` } = {}) {
   return [
-    'module.exports = {',
+    'export default {',
     `  provider: '${PROVIDER_ID}',`,
     "  name: 'Identity Fixture',",
     "  urls: { authorize: 'https://provider.test/a', token: 'https://provider.test/t' },",

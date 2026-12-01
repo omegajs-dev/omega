@@ -56,7 +56,8 @@ const seedAccountsCache = new Map();
  * The project personas the `_init.js` hooks declare, read OUTSIDE a seeding run
  * for the roster route. Cached per project dir so a request never re-runs the
  * hooks; only a SUCCESSFUL read is cached, so a broken `_init.js` serves `{}`
- * behind a red line and the next call re-reads the fixed file.
+ * behind a red line and the next call tries again. A file that does not parse
+ * is read again once fixed; Node holds any other failure until a restart.
  * @param {object} options
  * @param {string} options.projectDir - Firebase project directory (holds test/)
  * @param {object} [options.config] - Resolved brand config, passed to the hooks

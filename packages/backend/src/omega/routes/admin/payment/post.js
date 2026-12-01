@@ -2,9 +2,11 @@
  * POST /admin/payment - Payment provider webhook
  * Admin-only endpoint to process payment events
  */
-const jetpack = require('fs-jetpack');
+import jetpack from 'fs-jetpack';
+import { loadHandler } from '../../../libraries/load-handler.js';
+import { providerPath as providerFile } from '../../../libraries/load-provider.js';
 
-module.exports = async ({ ctx, omega, user, data, analytics }) => {
+export default async ({ ctx, omega, user, data, analytics }) => {
 
   // Require authentication
   if (!user.authenticated) {
@@ -22,7 +24,13 @@ module.exports = async ({ ctx, omega, user, data, analytics }) => {
     return ctx.respond('No productId', { code: 400 });
   }
 
-  const providerPath = `${omega.cwd}/payment-providers/${productId}.js`;
+  // The one provider name rule confines the file to payment-providers/
+  let providerPath;
+  try {
+    providerPath = providerFile(`${omega.cwd}/payment-providers`, productId);
+  } catch (e) {
+    return ctx.respond('Invalid productId', { code: 400 });
+  }
 
   ctx.log('Loading payment provider:', providerPath);
 
@@ -35,7 +43,8 @@ module.exports = async ({ ctx, omega, user, data, analytics }) => {
   // Load provider
   let provider;
   try {
-    provider = new (require(providerPath));
+    const Provider = loadHandler(providerPath);
+    provider = new Provider();
     provider.omega = omega;
   } catch (e) {
     ctx.error('Subprovider failed to load:', providerPath, e);

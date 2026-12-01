@@ -10,6 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { loadInitHooks } = require('@omega.js/devkit/test/init-hooks');
 
 const Main = require('../src/cli.js');
 const { scaffoldDefaults, FILE_MAP, NODE_VERSION } = require('../src/scaffold.js');
@@ -206,17 +207,18 @@ module.exports = defineCases({
         ctx.expect(fresh.endsWith('<!-- ========== Custom Values ========== -->\n'), 'and closes on the Custom one').toBeTruthy();
         ctx.expect(fresh, 'it names the build layer').toMatch(/\| `test\/build\/` \|/);
         ctx.expect(fresh, 'and the pages layer').toMatch(/\| `test\/pages\/` \|/);
-        ctx.expect(typeof require(init), 'the _init.js hook exports the (ctx) => ({ setup }) factory').toBe('function');
+        const hooks = loadInitHooks([{ dir: path.dirname(init), label: 'project' }], { projectRoot: root, factoryArgs: { config: {} } });
+        ctx.expect(hooks.map((hook) => hook.file), 'the scaffolded _init.js loads through the one test/_init.js loader').toEqual([init]);
 
         // The framework owns the README's Default section; the project owns Custom
         // and the whole _init.js, so a rerun heals the one and keeps the others.
         const custom = "## This project's suites\n\n- `build/home.test.js`: our home page.\n";
         fs.writeFileSync(readme, `<!-- ========== Default Values ========== -->\n# Project tests\n\nAn older framework text.\n\n<!-- ========== Custom Values ========== -->\n${custom}`);
-        fs.writeFileSync(init, 'module.exports = () => ({ async setup() { /* ours */ } });\n');
+        fs.writeFileSync(init, 'export default () => ({ async setup() { /* ours */ } });\n');
         scaffoldDefaults({ outputDir: root, logger: quiet });
 
         ctx.expect(fs.readFileSync(readme, 'utf8')).toBe(`${fresh}${custom}`);
-        ctx.expect(fs.readFileSync(init, 'utf8'), 'the project\'s _init.js is never overwritten').toBe('module.exports = () => ({ async setup() { /* ours */ } });\n');
+        ctx.expect(fs.readFileSync(init, 'utf8'), 'the project\'s _init.js is never overwritten').toBe('export default () => ({ async setup() { /* ours */ } });\n');
         fs.rmSync(root, { recursive: true, force: true });
       },
     },

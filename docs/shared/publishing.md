@@ -28,7 +28,7 @@ in backend/web/desktop/extension; `@omega.js/backend` and `@omega.js/mcp-router`
 manager: the EXACT family version (0.57.0 today), not carets, because the family is
 lockstep (below).
 
-**The Node floor follows where the code runs** ([#1126](https://github.com/Omega-JS-Stack/omega/issues/1126)): code that runs inside Cloud Functions (`@omega.js/backend`, `@omega.js/client` and the internals vendored into the backend: devkit, config, account, analytics, monitoring) declares the Functions runtime's floor, `engines.node` `>=22`, equal to the backend's `omega.functionsRuntime`; every other package (web, desktop, extension, manager, mcp-router, template-kit) declares the toolchain floor, `>=24`.
+**The Node floor follows where the code runs** ([#1126](https://github.com/Omega-JS-Stack/omega/issues/1126)): code that runs inside Cloud Functions (`@omega.js/backend`, `@omega.js/client` and the internals vendored into the backend: devkit, config, account, analytics, monitoring) declares the Functions-side floor, `engines.node` `>=22.22` (past 22.12, the release that loads an ES module through `require()`, and the floor workkit declares), whose major equals the backend's `omega.functionsRuntime`; the root manifest declares it as well; every other package (web, desktop, extension, manager, mcp-router, template-kit) declares the toolchain floor, `>=24`.
 
 ## Lockstep — the family ships ONE version ([#794](https://github.com/Omega-JS-Stack/omega/issues/794))
 
@@ -39,9 +39,12 @@ A release is bumped by hand, in its own `chore(release): <x.y.z>` commit. That c
 - sets the Claude plugin manifest, `agent-plugins/claude/.claude-plugin/plugin.json`, to that version;
 - sets the exact internal ranges (above) to the same number.
 
-The ship's GitHub release step (`gh release create v<version> --target <release sha>`)
-creates the `v<version>` tag on the remote, one per release commit; a local clone
-sees it after `git fetch --tags`. No other step of a release tags; the `pre-*-rename` tags are the backup lane named in `AGENTS.md`, made by hand once.
+CI makes the GitHub release: the push that brings a release commit to `main` (a direct
+push, or a pull request's merge) runs the `release` job of `.github/workflows/checks.yml`,
+which calls the workkit kit's reusable `release.yml`. That job creates the release
+`v<version>` at the release commit, and with it the `v<version>` tag on the remote, one
+per release commit; a local clone sees it after `git fetch --tags`. The ship's cut step
+only waits for that release. No other step of a release tags; the `pre-*-rename` tags are the backup lane named in `AGENTS.md`, made by hand once.
 
 Packages with no code change republish anyway. The plugin's version is what moves
 every machine's installed copy: Claude Code ignores a new commit under the same

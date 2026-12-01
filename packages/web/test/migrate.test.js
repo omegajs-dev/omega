@@ -115,7 +115,7 @@ function stageClientRuntimeConsumer() {
   fs.writeFileSync(path.join(root, 'test', 'boot', 'chat-shell.js'), "module.exports = { layer: 'boot', description: 'chat shell', inspect: async ({ page }) => page.title() };\n");
   fs.writeFileSync(path.join(root, 'test', 'smoke', 'nav.js'), "module.exports = { layer: 'page', description: 'nav', run: async (ctx) => ctx.expect(1).toBe(1) };\n");
   fs.writeFileSync(path.join(root, 'test', 'boot', 'ported.test.js'), "const { test } = require('node:test');\ntest('ported', () => {});\n");
-  fs.writeFileSync(path.join(root, 'test', '_init.js'), 'module.exports = () => ({ setup: async () => {} });\n');
+  fs.writeFileSync(path.join(root, 'test', '_init.js'), 'export default () => ({ setup: async () => {} });\n');
   fs.writeFileSync(path.join(root, 'test', '_helpers', 'harness.js'), 'module.exports = { helper: true };\n');
   return root;
 }

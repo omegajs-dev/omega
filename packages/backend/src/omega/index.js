@@ -182,7 +182,7 @@ class Omega extends EventEmitter {
 
       // Boot warns on schema findings; audit (the target checks) throws
       if (errors.length) {
-        console.warn(`[@omega.js/backend] config/omega.json5 schema warnings:\n${formatErrors(errors)}`);
+        console.warn(`[@omega.js/backend:index] config/omega.json5 schema warnings:\n${formatErrors(errors)}`);
       }
     } else {
       this.config = configDefaults;

@@ -12,7 +12,7 @@ class NvmrcVersionTest extends BaseTest {
     // Authored at the TARGET ROOT (src/dist pillar); the stage step carries a
     // copy into functions/ for firebase-tools' runtime detection. Compared
     // against the pinned Cloud Functions runtime (omega.functionsRuntime),
-    // NOT engines.node — engines is the dev floor (>=22), not a version.
+    // NOT engines.node: engines is the dev floor (>=22.22), not a version.
     const runtimeVer = this.context.packageJSON.omega.functionsRuntime;
     const nvmrcVer = jetpack.read(`${this.self.firebaseProjectPath}/.nvmrc`);
 

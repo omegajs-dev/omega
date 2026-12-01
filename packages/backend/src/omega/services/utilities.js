@@ -5,6 +5,7 @@ let sanitizeHtml;
 const { projectUserForLog } = require('../helpers/log-redaction.js');
 const { User } = require('../helpers/account.js');
 const Settings = require('./settings.js');
+const { slugify } = require('@omega.js/client/modules/slugify.js');
 
 /**
  * Utilities: the process service of shared helpers (`omega.utilities`), built
@@ -36,7 +37,7 @@ class Utilities {
       // Set counters
       let batch = -1;
       let collectionCount = 0;
-      let callbackResults = [];
+      const callbackResults = [];
 
       // Set defaults
       options = options || {};
@@ -192,7 +193,7 @@ class Utilities {
 
       // Set counters
       let batch = -1;
-      let callbackResults = [];
+      const callbackResults = [];
 
       // Set defaults
       options = options || {};
@@ -476,9 +477,6 @@ class Utilities {
    * @returns {string} URL-safe slug
    */
   slugify(input) {
-    // Required here, not at load, so a Node 22 before require(esm) meets it only on a call.
-    const { slugify } = require('@omega.js/client/modules/slugify.js');
-
     return slugify(input);
   }
 
