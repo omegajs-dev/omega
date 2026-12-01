@@ -26,7 +26,7 @@
  *
  * Real brand monorepos on disk; no script is ever spawned.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -65,143 +65,111 @@ function makeBrand({ projectType, scripts = {}, files = {} } = {}) {
 
 const backendEntry = (root) => discoverTargets(root).find((entry) => entry.target === 'backend');
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'backend-custom-mode',
-  tests: [
-    // ─── Discovery ───────────────────────────────────────────────────────────────
+describe('backend-custom-mode', () => {
+  // ─── Discovery ───────────────────────────────────────────────────────────────
+  test('discovery reads the project type off the brand config and marks the backend entry', () => {
+    const custom = backendEntry(makeBrand({ projectType: 'custom' }));
+    expect(custom.target, 'a custom-MODE backend is still a framework target').toBe('backend');
+    expect(custom.custom, "and never a custom TARGET (#603's flag)").toBe(undefined);
+    expect(custom.projectType).toBe('custom');
 
-    {
-      name: 'discovery reads the project type off the brand config and marks the backend entry',
-      run: (ctx) => {
-        const custom = backendEntry(makeBrand({ projectType: 'custom' }));
-        ctx.expect(custom.target, 'a custom-MODE backend is still a framework target').toBe('backend');
-        ctx.expect(custom.custom, "and never a custom TARGET (#603's flag)").toBe(undefined);
-        ctx.expect(custom.projectType).toBe('custom');
+    expect(backendEntry(makeBrand({ projectType: 'firebase' })).projectType).toBe('firebase');
+    expect(backendEntry(makeBrand()).projectType, 'unset is the Cloud Functions default').toBe('firebase');
 
-        ctx.expect(backendEntry(makeBrand({ projectType: 'firebase' })).projectType).toBe('firebase');
-        ctx.expect(backendEntry(makeBrand()).projectType, 'unset is the Cloud Functions default').toBe('firebase');
+    // The mode is a backend fact — nothing else carries it
+    const web = discoverTargets(makeBrand({ projectType: 'custom' })).find((entry) => entry.target === 'web');
+    expect(web.projectType).toBe(undefined);
+  });
 
-        // The mode is a backend fact — nothing else carries it
-        const web = discoverTargets(makeBrand({ projectType: 'custom' })).find((entry) => entry.target === 'web');
-        ctx.expect(web.projectType).toBe(undefined);
-      },
-    },
+  // ─── The verb lanes ──────────────────────────────────────────────────────────
+  test('a custom-mode backend deploys and tests through its OWN scripts, bare', () => {
+    const entry = backendEntry(makeBrand({ projectType: 'custom', scripts: { deploy: 'render deploys create', test: 'node --test' } }));
 
-    // ─── The verb lanes ──────────────────────────────────────────────────────────
+    for (const verb of ['deploy', 'test']) {
+      const run = resolveTargetRun(entry, verb, ['--snapshot=abc']);
+      expect(run.kind, 'a custom-MODE backend is still a framework target').toBe('framework');
+      expect(run.command).toBe('npm');
+      expect(run.args, 'the brand\'s own script hears no framework flags').toStrictEqual(['run', verb]);
+    }
+  });
 
-    {
-      name: 'a custom-mode backend deploys and tests through its OWN scripts, bare',
-      run: (ctx) => {
-        const entry = backendEntry(makeBrand({ projectType: 'custom', scripts: { deploy: 'render deploys create', test: 'node --test' } }));
+  test('a custom-mode backend with no such script steps aside loudly, naming the target and the verb', () => {
+    const entry = backendEntry(makeBrand({ projectType: 'custom', scripts: { test: 'node --test' } }));
 
-        for (const verb of ['deploy', 'test']) {
-          const run = resolveTargetRun(entry, verb, ['--snapshot=abc']);
-          ctx.expect(run.kind, 'a custom-MODE backend is still a framework target').toBe('framework');
-          ctx.expect(run.command).toBe('npm');
-          ctx.expect(run.args, 'the brand\'s own script hears no framework flags').toEqual(['run', verb]);
-        }
-      },
-    },
+    const run = resolveTargetRun(entry, 'deploy', []);
+    expect(run.kind).toBe('skip');
+    expect(run.detail).toMatch(/deploy/);
+    expect(run.detail).toMatch(/targets\/backend/);
+  });
 
-    {
-      name: 'a custom-mode backend with no such script steps aside loudly, naming the target and the verb',
-      run: (ctx) => {
-        const entry = backendEntry(makeBrand({ projectType: 'custom', scripts: { test: 'node --test' } }));
+  test('a custom-mode backend stops at the PLAN on a dry run — its script cannot honor the flag', () => {
+    const entry = backendEntry(makeBrand({ projectType: 'custom', scripts: { deploy: 'render deploys create' } }));
 
-        const run = resolveTargetRun(entry, 'deploy', []);
-        ctx.expect(run.kind).toBe('skip');
-        ctx.expect(run.detail).toMatch(/deploy/);
-        ctx.expect(run.detail).toMatch(/targets\/backend/);
-      },
-    },
+    const run = resolveTargetRun(entry, 'deploy', [], { dryRun: true });
+    expect(run.kind).toBe('plan');
+    expect(run.detail).toMatch(/npm run deploy/);
+  });
 
-    {
-      name: 'a custom-mode backend stops at the PLAN on a dry run — its script cannot honor the flag',
-      run: (ctx) => {
-        const entry = backendEntry(makeBrand({ projectType: 'custom', scripts: { deploy: 'render deploys create' } }));
+  test('a firebase-mode backend runs the same lane, and its own `omega deploy` takes the dry-run flag', () => {
+    const entry = backendEntry(makeBrand({ scripts: { deploy: 'omega deploy' } }));
 
-        const run = resolveTargetRun(entry, 'deploy', [], { dryRun: true });
-        ctx.expect(run.kind).toBe('plan');
-        ctx.expect(run.detail).toMatch(/npm run deploy/);
-      },
-    },
+    const run = resolveTargetRun(entry, 'deploy', ['--dry-run'], { dryRun: true });
+    expect(run.kind).toBe('framework');
+    expect(run.framework).toBe('@omega.js/backend');
+    expect(run.args, 'the framework verb plans itself').toStrictEqual(['run', 'deploy', '--', '--dry-run']);
+  });
 
-    {
-      name: 'a firebase-mode backend runs the same lane, and its own `omega deploy` takes the dry-run flag',
-      run: (ctx) => {
-        const entry = backendEntry(makeBrand({ scripts: { deploy: 'omega deploy' } }));
+  // ─── The dev leg ─────────────────────────────────────────────────────────────
+  test('the dev leg for a custom-mode backend is its own start script, the one leg every target runs', () => {
+    expect(devCommand.DEV_LEG).toStrictEqual(['npm', 'run', 'start']);
+    expect(devCommand.devLegFor, 'no per-kind leg table: the mode decides what `start` runs, never the manager').toBe(undefined);
+    expect(devCommand.DEV_LEGS).toBe(undefined);
+  });
 
-        const run = resolveTargetRun(entry, 'deploy', ['--dry-run'], { dryRun: true });
-        ctx.expect(run.kind).toBe('framework');
-        ctx.expect(run.framework).toBe('@omega.js/backend');
-        ctx.expect(run.args, 'the framework verb plans itself').toEqual(['run', 'deploy', '--', '--dry-run']);
-      },
-    },
+  // ─── The Firebase-only check ─────────────────────────────────────────────────
+  test('the testing service stops demanding a firebase.json a custom backend has no reason to carry', () => {
+    const lines = [];
+    const originalLog = console.log;
+    console.log = (...args) => lines.push(args.join(' '));
 
-    // ─── The dev leg ─────────────────────────────────────────────────────────────
+    const recorder = { passed: [], failed: [], notes: [] };
+    const record = {
+      pass: (name) => recorder.passed.push(name),
+      fail: (name, error) => recorder.failed.push({ name, error }),
+      warn: () => {},
+      note: (name, detail) => recorder.notes.push(`${name}: ${detail}`),
+    };
 
-    {
-      name: 'the dev leg for a custom-mode backend is its own start script, the one leg every target runs',
-      run: (ctx) => {
-        ctx.expect(devCommand.DEV_LEG).toEqual(['npm', 'run', 'start']);
-        ctx.expect(devCommand.devLegFor, 'no per-kind leg table: the mode decides what `start` runs, never the manager').toBe(undefined);
-        ctx.expect(devCommand.DEV_LEGS).toBe(undefined);
-      },
-    },
+    try {
+      const root = makeBrand({ projectType: 'custom', files: { 'targets/backend/dist/package.json': { name: 'staged' } } });
+      checkTargetFiles(record, backendEntry(root));
+    } finally {
+      console.log = originalLog;
+    }
 
-    // ─── The Firebase-only check ─────────────────────────────────────────────────
+    expect(recorder.failed, 'a custom backend has no firebase.json and that is correct').toStrictEqual([]);
+    expect(recorder.passed.includes('backend: staged dist/'), 'the build output is still checked — a custom backend still stages').toBeTruthy();
+    expect(recorder.notes.some((note) => note.includes('firebase.json') && note.includes('custom')), `the skipped check must say WHY it did not run: ${JSON.stringify(recorder.notes)}`).toBeTruthy();
+  });
 
-    {
-      name: 'the testing service stops demanding a firebase.json a custom backend has no reason to carry',
-      run: (ctx) => {
-        const lines = [];
-        const originalLog = console.log;
-        console.log = (...args) => lines.push(args.join(' '));
+  test('a firebase-mode backend still fails without its firebase.json', () => {
+    const recorder = { passed: [], failed: [], notes: [] };
+    const record = {
+      pass: (name) => recorder.passed.push(name),
+      fail: (name, error) => recorder.failed.push({ name, error }),
+      warn: () => {},
+      note: (name, detail) => recorder.notes.push(`${name}: ${detail}`),
+    };
+    const lines = [];
+    const originalLog = console.log;
+    console.log = (...args) => lines.push(args.join(' '));
 
-        const recorder = { passed: [], failed: [], notes: [] };
-        const record = {
-          pass: (name) => recorder.passed.push(name),
-          fail: (name, error) => recorder.failed.push({ name, error }),
-          warn: () => {},
-          note: (name, detail) => recorder.notes.push(`${name}: ${detail}`),
-        };
+    try {
+      checkTargetFiles(record, backendEntry(makeBrand()));
+    } finally {
+      console.log = originalLog;
+    }
 
-        try {
-          const root = makeBrand({ projectType: 'custom', files: { 'targets/backend/dist/package.json': { name: 'staged' } } });
-          checkTargetFiles(record, backendEntry(root));
-        } finally {
-          console.log = originalLog;
-        }
-
-        ctx.expect(recorder.failed, 'a custom backend has no firebase.json and that is correct').toEqual([]);
-        ctx.expect(recorder.passed.includes('backend: staged dist/'), 'the build output is still checked — a custom backend still stages').toBeTruthy();
-        ctx.expect(recorder.notes.some((note) => note.includes('firebase.json') && note.includes('custom')), `the skipped check must say WHY it did not run: ${JSON.stringify(recorder.notes)}`).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'a firebase-mode backend still fails without its firebase.json',
-      run: (ctx) => {
-        const recorder = { passed: [], failed: [], notes: [] };
-        const record = {
-          pass: (name) => recorder.passed.push(name),
-          fail: (name, error) => recorder.failed.push({ name, error }),
-          warn: () => {},
-          note: (name, detail) => recorder.notes.push(`${name}: ${detail}`),
-        };
-        const lines = [];
-        const originalLog = console.log;
-        console.log = (...args) => lines.push(args.join(' '));
-
-        try {
-          checkTargetFiles(record, backendEntry(makeBrand()));
-        } finally {
-          console.log = originalLog;
-        }
-
-        ctx.expect(recorder.failed.some((entry) => entry.name === 'backend: firebase.json')).toBeTruthy();
-      },
-    },
-  ],
+    expect(recorder.failed.some((entry) => entry.name === 'backend: firebase.json')).toBeTruthy();
+  });
 });

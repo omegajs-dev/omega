@@ -23,7 +23,7 @@
  * Offline by construction: temp dirs, and every key it touches is deleted from
  * process.env before the case returns.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, after, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -64,103 +64,94 @@ function targetFixture(t, contents) {
   return root;
 }
 
-/** Arm a watcher, apply `mutate` (idempotent), and resolve once the watcher has reloaded. */
-async function afterReload(t, root, mutate) {
+/**
+ * Arm a watcher, apply `mutate` (idempotent), and resolve once the watcher has
+ * reloaded. The watcher closes here, before the case's own cleanup removes its folder.
+ */
+async function afterReload(root, mutate) {
   let reloaded = false;
   let onReload = () => {};
   const watcher = watchEnvChain({ projectDir: root, debounceMs: DEBOUNCE_MS, log: () => { reloaded = true; onReload(); } });
-  t.after(() => watcher.close());
 
-  const deadline = Date.now() + RELOAD_CEILING_MS;
-  while (!reloaded && Date.now() < deadline) {
-    mutate();
-    await new Promise((resolve) => {
-      onReload = resolve;
-      setTimeout(resolve, RETRY_MS);
-    });
+  try {
+    const deadline = Date.now() + RELOAD_CEILING_MS;
+    while (!reloaded && Date.now() < deadline) {
+      mutate();
+      await new Promise((resolve) => {
+        onReload = resolve;
+        setTimeout(resolve, RETRY_MS);
+      });
+    }
+  } finally {
+    watcher.close();
   }
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'env-watch',
-  cleanup: () => { delete process.env[SHELL_KEY]; },
-  tests: [
-    {
-      name: 'a NEW key lands after the debounce',
-      run: async (ctx) => {
-        const key = `OMEGA_ENV_WATCH_NEW_${process.pid}`;
-        const seed = `OMEGA_ENV_WATCH_SEED_${process.pid}`;
-        ctx.after(() => { delete process.env[key]; delete process.env[seed]; });
+describe('env-watch', () => {
+  after(() => { delete process.env[SHELL_KEY]; });
 
-        const root = targetFixture(ctx, `${seed}="seed"\n`);
-        ctx.expect(process.env[key], 'the key must not exist before the reload, or the case proves nothing').toBe(undefined);
+  test('a NEW key lands after the debounce', async (t) => {
+    const key = `OMEGA_ENV_WATCH_NEW_${process.pid}`;
+    const seed = `OMEGA_ENV_WATCH_SEED_${process.pid}`;
+    t.after(() => { delete process.env[key]; delete process.env[seed]; });
 
-        await afterReload(ctx, root, () => {
-          fs.writeFileSync(path.join(root, '.env'), `${seed}="seed"\n${key}="landed"\n`);
-        });
+    const root = targetFixture(t, `${seed}="seed"\n`);
+    expect(process.env[key], 'the key must not exist before the reload, or the case proves nothing').toBe(undefined);
 
-        ctx.expect(process.env[key], 'a key process.env did not already carry is claimed by the reload').toBe('landed');
-      },
-    },
+    await afterReload(root, () => {
+      fs.writeFileSync(path.join(root, '.env'), `${seed}="seed"\n${key}="landed"\n`);
+    });
 
-    {
-      name: 'an EDITED value lands — the file layer owns the key, so the reload rewrites it',
-      run: async (ctx) => {
-        const key = `OMEGA_ENV_WATCH_EDITED_${process.pid}`;
-        ctx.after(() => { delete process.env[key]; });
+    expect(process.env[key], 'a key process.env did not already carry is claimed by the reload').toBe('landed');
+  });
 
-        const root = targetFixture(ctx, `${key}="original"\n`);
+  test('an EDITED value lands — the file layer owns the key, so the reload rewrites it', async (t) => {
+    const key = `OMEGA_ENV_WATCH_EDITED_${process.pid}`;
+    t.after(() => { delete process.env[key]; });
 
-        // The boot load: what every dev lane's CLI/gulp start already did, and what
-        // puts the key in process.env — as a FILE-owned key — in the first place.
-        loadEnv(root);
-        ctx.expect(process.env[key], 'the boot load must have claimed the key, or the case proves nothing').toBe('original');
+    const root = targetFixture(t, `${key}="original"\n`);
 
-        await afterReload(ctx, root, () => {
-          fs.writeFileSync(path.join(root, '.env'), `${key}="edited"\n`);
-        });
+    // The boot load: what every dev lane's CLI/gulp start already did, and what
+    // puts the key in process.env — as a FILE-owned key — in the first place.
+    loadEnv(root);
+    expect(process.env[key], 'the boot load must have claimed the key, or the case proves nothing').toBe('original');
 
-        ctx.expect(process.env[key], 'a file layer owns what it loaded, so the reload drops it and re-reads the edit').toBe('edited');
-      },
-    },
+    await afterReload(root, () => {
+      fs.writeFileSync(path.join(root, '.env'), `${key}="edited"\n`);
+    });
 
-    {
-      name: 'a SHELL-set key survives an edited file value untouched',
-      run: async (ctx) => {
-        const root = targetFixture(ctx, `${SHELL_KEY}="from-file"\n`);
+    expect(process.env[key], 'a file layer owns what it loaded, so the reload drops it and re-reads the edit').toBe('edited');
+  });
 
-        // The boot load: the file loses to the shell, the same no-override rule that
-        // has always made an exported value win.
-        loadEnv(root);
-        ctx.expect(process.env[SHELL_KEY], 'the shell must still win at boot, or the case proves nothing').toBe('shell');
+  test('a SHELL-set key survives an edited file value untouched', async (t) => {
+    const root = targetFixture(t, `${SHELL_KEY}="from-file"\n`);
 
-        await afterReload(ctx, root, () => {
-          fs.writeFileSync(path.join(root, '.env'), `${SHELL_KEY}="edited-in-file"\n`);
-        });
+    // The boot load: the file loses to the shell, the same no-override rule that
+    // has always made an exported value win.
+    loadEnv(root);
+    expect(process.env[SHELL_KEY], 'the shell must still win at boot, or the case proves nothing').toBe('shell');
 
-        ctx.expect(process.env[SHELL_KEY], 'the reload rewrites only file-owned keys — the shell owns this one forever').toBe('shell');
-      },
-    },
+    await afterReload(root, () => {
+      fs.writeFileSync(path.join(root, '.env'), `${SHELL_KEY}="edited-in-file"\n`);
+    });
 
-    {
-      name: 'a key DROPPED from the file is dropped from the process',
-      run: async (ctx) => {
-        const key = `OMEGA_ENV_WATCH_REMOVED_${process.pid}`;
-        const kept = `OMEGA_ENV_WATCH_KEPT_${process.pid}`;
-        ctx.after(() => { delete process.env[key]; delete process.env[kept]; });
+    expect(process.env[SHELL_KEY], 'the reload rewrites only file-owned keys — the shell owns this one forever').toBe('shell');
+  });
 
-        const root = targetFixture(ctx, `${key}="original"\n${kept}="kept"\n`);
+  test('a key DROPPED from the file is dropped from the process', async (t) => {
+    const key = `OMEGA_ENV_WATCH_REMOVED_${process.pid}`;
+    const kept = `OMEGA_ENV_WATCH_KEPT_${process.pid}`;
+    t.after(() => { delete process.env[key]; delete process.env[kept]; });
 
-        loadEnv(root);
-        ctx.expect(process.env[key], 'the boot load must have claimed the key, or the case proves nothing').toBe('original');
+    const root = targetFixture(t, `${key}="original"\n${kept}="kept"\n`);
 
-        await afterReload(ctx, root, () => {
-          fs.writeFileSync(path.join(root, '.env'), `${kept}="kept"\n`);
-        });
+    loadEnv(root);
+    expect(process.env[key], 'the boot load must have claimed the key, or the case proves nothing').toBe('original');
 
-        ctx.expect(process.env[key], 'a file-owned key the file no longer declares is gone — the reload re-reads the file, it does not merge onto the old set').toBe(undefined);
-      },
-    },
-  ],
+    await afterReload(root, () => {
+      fs.writeFileSync(path.join(root, '.env'), `${kept}="kept"\n`);
+    });
+
+    expect(process.env[key], 'a file-owned key the file no longer declares is gone — the reload re-reads the file, it does not merge onto the old set').toBe(undefined);
+  });
 });

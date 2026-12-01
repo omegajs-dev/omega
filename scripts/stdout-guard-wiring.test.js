@@ -1,16 +1,16 @@
 /**
- * Test-script wiring pin: every package's `test` script, and the root
- * `test:packages` lane's `scripts/` command, runs the one case runner
- * (`packages/devkit/src/test/cli.js`) and never spells `node --test` itself.
- *
- * `node --test` reads each child file's results as v8 frames on that child's
- * STDOUT, and console bytes on the same fd desync node 24's parser and kill a
- * random file. The runner carries the stdout guard itself, so a script is
- * protected exactly when it runs the runner. The four frameworks are own
- * entries, listed by name: their `test` script runs the package's own CLI file
- * (its `omega test`), never devkit's cli.js, and spells no `--test`.
+ * Test-script wiring pin: a package on the kit's runner, like the `test:packages`
+ * lane's `scripts/` command, runs `workkit test`; any other runs devkit's `cli.js`,
+ * and none spells `node --test`.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+
+// Console bytes on a suite's result pipe can end its file under node 24. A suite
+// on the kit's runner is guarded because it loads the door, `@omega.js/devkit/test`,
+// which applies the stdout guard.
+
+// The four frameworks are own entries: their `test` script runs the package's own
+// CLI file (its `omega test`), never devkit's cli.js, and spells no `--test`.
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
@@ -20,6 +20,12 @@ const CLI = path.join(PACKAGES_DIR, 'devkit', 'src', 'test', 'cli.js');
 
 // The packages whose `test` script is their own CLI file's `omega test`.
 const OWN_ENTRY = ['web', 'backend', 'desktop', 'extension'];
+
+// The packages already on the kit's runner, and the one script that starts it.
+const ON_THE_KIT = ['account', 'analytics', 'client', 'config', 'devkit', 'manager', 'mcp-router', 'monitoring', 'template-kit'];
+const KIT_RUN = 'workkit test';
+// A package that builds first runs its own prepare step ahead of the runner.
+const KIT_RUNS = [KIT_RUN, `npm run prepare && ${KIT_RUN}`];
 
 // The runner flag itself, not its `--test-timeout`/`--test-concurrency` kin.
 const RUNS_NODE_TEST = /(^|\s)--test(\s|$)/;
@@ -54,50 +60,35 @@ function runsCli(dir, command) {
   return command.split(/\s+/).some((token) => path.resolve(dir, token) === CLI);
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'stdout-guard-wiring',
-  tests: [
-    {
-      name: 'every package test script runs the devkit runner and spells no --test, apart from the listed own entries',
-      run: (ctx) => {
-        const offenders = [];
-        for (const name of packageNames().filter((entry) => !OWN_ENTRY.includes(entry))) {
-          const command = testScript(name);
-          if (!command) offenders.push(`packages/${name}: no test script`);
-          else if (!runsCli(path.join(PACKAGES_DIR, name), command) || RUNS_NODE_TEST.test(command)) offenders.push(`packages/${name}: ${command}`);
-        }
+describe('stdout-guard-wiring', () => {
+  test('every package test script runs the devkit runner and spells no --test, apart from the listed own entries and the packages on the kit\'s runner, whose script is workkit test', () => {
+    const offenders = [];
+    for (const name of packageNames().filter((entry) => !OWN_ENTRY.includes(entry))) {
+      const command = testScript(name);
+      if (!command) offenders.push(`packages/${name}: no test script`);
+      else if (ON_THE_KIT.includes(name) ? !KIT_RUNS.includes(command) : !runsCli(path.join(PACKAGES_DIR, name), command) || RUNS_NODE_TEST.test(command)) offenders.push(`packages/${name}: ${command}`);
+    }
 
-        ctx.expect(offenders, `these test scripts do not run packages/devkit/src/test/cli.js alone:\n  ${offenders.join('\n  ')}`).toEqual([]);
-      },
-    },
+    expect(offenders, `these test scripts run neither packages/devkit/src/test/cli.js alone nor, on the kit, ${KIT_RUN}:\n  ${offenders.join('\n  ')}`).toStrictEqual([]);
+  });
 
-    {
-      name: 'every own entry\'s test script runs its own CLI file, never the devkit cli, and spells no --test',
-      run: (ctx) => {
-        const names = packageNames();
-        const offenders = [];
-        for (const name of OWN_ENTRY) {
-          const command = names.includes(name) ? testScript(name) : undefined;
-          if (!command) offenders.push(`packages/${name}: no package, or no test script`);
-          else if (!runsOwnCli(name, command) || runsCli(path.join(PACKAGES_DIR, name), command) || RUNS_NODE_TEST.test(command)) offenders.push(`packages/${name}: ${command}`);
-        }
+  test('every own entry\'s test script runs its own CLI file, never the devkit cli, and spells no --test', () => {
+    const names = packageNames();
+    const offenders = [];
+    for (const name of OWN_ENTRY) {
+      const command = names.includes(name) ? testScript(name) : undefined;
+      if (!command) offenders.push(`packages/${name}: no package, or no test script`);
+      else if (!runsOwnCli(name, command) || runsCli(path.join(PACKAGES_DIR, name), command) || RUNS_NODE_TEST.test(command)) offenders.push(`packages/${name}: ${command}`);
+    }
 
-        ctx.expect(offenders, `these own entries do not run their own CLI file alone:\n  ${offenders.join('\n  ')}`).toEqual([]);
-      },
-    },
+    expect(offenders, `these own entries do not run their own CLI file alone:\n  ${offenders.join('\n  ')}`).toStrictEqual([]);
+  });
 
-    {
-      name: 'the root test:packages lane runs scripts/ through the devkit runner and spells no --test',
-      run: (ctx) => {
-        const lane = JSON.parse(jetpack.read(path.join(ROOT, 'package.json'))).scripts['test:packages'];
-        // `node scripts/lane.js <label> "<command>" ...`: the first quoted command is the scripts/ run
-        const command = (lane.match(/"([^"]*)"/) || [])[1] || '';
+  test('the root test:packages lane runs scripts/ through the kit\'s runner and spells no --test', () => {
+    const lane = JSON.parse(jetpack.read(path.join(ROOT, 'package.json'))).scripts['test:packages'];
+    // `node scripts/lane.js <label> "<command>" ...`: the first quoted command is the scripts/ run
+    const command = (lane.match(/"([^"]*)"/) || [])[1] || '';
 
-        ctx.expect(runsCli(ROOT, command), `test:packages does not open on packages/devkit/src/test/cli.js: ${command}`).toBe(true);
-        ctx.expect(command.split(/\s+/), `test:packages does not run --root=scripts: ${command}`).toContain('--root=scripts');
-        ctx.expect(RUNS_NODE_TEST.test(command), `test:packages spells --test: ${command}`).toBe(false);
-      },
-    },
-  ],
+    expect(command, `test:packages does not run scripts/ through the kit's runner: ${command}`).toBe(`${KIT_RUN} scripts`);
+  });
 });

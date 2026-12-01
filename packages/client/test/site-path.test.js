@@ -8,7 +8,7 @@
  * refused row below is a way of leaving the site with a value that starts out
  * looking like a path.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const { isSitePath } = require('../src/modules/site-path.js');
 
 // [value, verdict, what the row proves]
@@ -26,13 +26,10 @@ const TABLE = [
   [{ toString: () => '/dashboard' }, false, 'an object is no path, whatever it stringifies to'],
 ];
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'site-path',
-  tests: TABLE.map(([value, verdict, proves]) => ({
-    name: `${typeof value === 'string' ? JSON.stringify(value) : String(value)} -> ${verdict}: ${proves}`,
-    run: (ctx) => {
-      ctx.expect(isSitePath(value)).toBe(verdict);
-    },
-  })),
+describe('site-path', () => {
+  for (const [value, verdict, proves] of TABLE) {
+    test(`${typeof value === 'string' ? JSON.stringify(value) : String(value)} -> ${verdict}: ${proves}`, () => {
+      expect(isSitePath(value)).toBe(verdict);
+    });
+  }
 });

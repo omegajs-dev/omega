@@ -1,80 +1,64 @@
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
 const beforeEachHook = clearStorage;
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'dom',
-  setup: createOmega,
-  cleanup: disposeOmega,
-  tests: [
-    ...(() => {
-      const cases = [];
-      let beforeHookRun;
-      const beforeHook = (ctx) => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
-        await getOmega().initialize(TEST_CONFIG);
-      })()));
+describe('dom', () => {
+  before(() => createOmega());
+  after(() => disposeOmega());
 
-      cases.push({
-        name: 'DOM Module > should expose loadScript and ready',
-        run: async (ctx) => {
-          await beforeHook(ctx);
-          await beforeEachHook();
-          const dom = getOmega().dom;
-          ctx.expect(typeof dom.loadScript === 'function').toBeTruthy();
-          ctx.expect(typeof dom.ready === 'function').toBeTruthy();
+  {
+    let beforeHookRun;
+    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
+      await getOmega().initialize(TEST_CONFIG);
+    })()));
+
+    test('DOM Module > should expose loadScript and ready', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const dom = getOmega().dom;
+      expect(typeof dom.loadScript === 'function').toBeTruthy();
+      expect(typeof dom.ready === 'function').toBeTruthy();
+    });
+
+    test('DOM Module > ready should resolve immediately when DOM is complete', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      await getOmega().dom.ready();
+    });
+
+    test('DOM Module > loadScript should reject when no src provided', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      try {
+        await getOmega().dom.loadScript({});
+        expect.fail('Should have thrown');
+      } catch (e) {
+        expect(e.message.includes('source is required')).toBeTruthy();
+      }
+    });
+
+    test('DOM Module > replaceChildren clears and appends where the browser has no native replaceChildren', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const calls = [];
+      const el = {
+        children: ['stale'],
+        set innerHTML(value) {
+          calls.push(`innerHTML=${JSON.stringify(value)}`);
+          this.children = [];
         },
-      });
-
-      cases.push({
-        name: 'DOM Module > ready should resolve immediately when DOM is complete',
-        run: async (ctx) => {
-          await beforeHook(ctx);
-          await beforeEachHook();
-          await getOmega().dom.ready();
+        append(...nodes) {
+          calls.push('append');
+          this.children.push(...nodes);
         },
-      });
+      };
 
-      cases.push({
-        name: 'DOM Module > loadScript should reject when no src provided',
-        run: async (ctx) => {
-          await beforeHook(ctx);
-          await beforeEachHook();
-          try {
-            await getOmega().dom.loadScript({});
-            ctx.expect.fail('Should have thrown');
-          } catch (e) {
-            ctx.expect(e.message.includes('source is required')).toBeTruthy();
-          }
-        },
-      });
+      getOmega().dom.replaceChildren(el, 'a', 'b');
 
-      cases.push({
-        name: 'DOM Module > replaceChildren clears and appends where the browser has no native replaceChildren',
-        run: async (ctx) => {
-          await beforeHook(ctx);
-          await beforeEachHook();
-          const calls = [];
-          const el = {
-            children: ['stale'],
-            set innerHTML(value) {
-              calls.push(`innerHTML=${JSON.stringify(value)}`);
-              this.children = [];
-            },
-            append(...nodes) {
-              calls.push('append');
-              this.children.push(...nodes);
-            },
-          };
-
-          getOmega().dom.replaceChildren(el, 'a', 'b');
-
-          ctx.expect(calls).toEqual(['innerHTML=""', 'append']);
-          ctx.expect(el.children).toEqual(['a', 'b']);
-        },
-      });
-      return cases;
-    })(),
-  ],
+      expect(calls).toStrictEqual(['innerHTML=""', 'append']);
+      expect(el.children).toStrictEqual(['a', 'b']);
+    });
+  }
 });

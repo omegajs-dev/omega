@@ -8,7 +8,7 @@
  * devkit, so the prelude runs the real docs lane.
  */
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -42,78 +42,62 @@ function linkedBrand() {
   return { monorepo, manager, brand };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'prelude-docs-sync',
-  tests: [
-    {
-      name: 'docs-sync: it is on the boot list for every verb',
-      run: (ctx) => {
-        ctx.expect(PRELUDES.includes(docsSync)).toBeTruthy();
-        ctx.expect(docsSync.verbs).toBe('all');
-      },
-    },
+describe('prelude-docs-sync', () => {
+  test('docs-sync: it is on the boot list for every verb', () => {
+    expect(PRELUDES.includes(docsSync)).toBeTruthy();
+    expect(docsSync.verbs).toBe('all');
+  });
 
-    {
-      name: 'docs-sync: a linked manager is synced, and a re-run writes only what changed',
-      run: (ctx) => {
-        const { monorepo, manager, brand } = linkedBrand();
-        const lines = [];
-        const log = (line) => lines.push(line);
+  test('docs-sync: a linked manager is synced, and a re-run writes only what changed', () => {
+    const { monorepo, manager, brand } = linkedBrand();
+    const lines = [];
+    const log = (line) => lines.push(line);
 
-        ctx.expect(docsSync.run({ brandRoot: brand, log }).written.sort()).toEqual(['omega.md', 'shared/config.md']);
-        ctx.expect(fs.readFileSync(path.join(manager, 'docs', 'omega.md'), 'utf8')).toBe('# the map\n');
-        ctx.expect(lines.length, 'a sync that wrote something says so in one line').toBe(1);
+    expect(docsSync.run({ brandRoot: brand, log }).written.sort()).toStrictEqual(['omega.md', 'shared/config.md']);
+    expect(fs.readFileSync(path.join(manager, 'docs', 'omega.md'), 'utf8')).toBe('# the map\n');
+    expect(lines.length, 'a sync that wrote something says so in one line').toBe(1);
 
-        const untouched = path.join(manager, 'docs', 'shared', 'config.md');
-        const past = new Date('2020-01-01T00:00:00Z');
-        fs.utimesSync(untouched, past, past);
-        ctx.expect(docsSync.run({ brandRoot: brand, log })).toEqual({ synced: true, written: [], removed: [] });
-        ctx.expect(lines.length, 'a sync with nothing to do is silent').toBe(1);
+    const untouched = path.join(manager, 'docs', 'shared', 'config.md');
+    const past = new Date('2020-01-01T00:00:00Z');
+    fs.utimesSync(untouched, past, past);
+    expect(docsSync.run({ brandRoot: brand, log })).toStrictEqual({ synced: true, written: [], removed: [] });
+    expect(lines.length, 'a sync with nothing to do is silent').toBe(1);
 
-        fs.writeFileSync(path.join(monorepo, 'docs', 'omega.md'), '# the map v2\n');
-        ctx.expect(docsSync.run({ brandRoot: brand, log }).written).toEqual(['omega.md']);
-        ctx.expect(fs.statSync(untouched).mtime.getTime(), 'the unchanged file is untouched').toBe(past.getTime());
-      },
-    },
+    fs.writeFileSync(path.join(monorepo, 'docs', 'omega.md'), '# the map v2\n');
+    expect(docsSync.run({ brandRoot: brand, log }).written).toStrictEqual(['omega.md']);
+    expect(fs.statSync(untouched).mtime.getTime(), 'the unchanged file is untouched').toBe(past.getTime());
+  });
 
-    {
-      name: 'docs-sync: with no injected log, the sync line goes to stderr, never stdout',
-      run: (ctx) => {
-        const { brand } = linkedBrand();
-        const out = [];
-        const err = [];
-        const original = { log: console.log, error: console.error };
-        console.log = (line) => out.push(line);
-        console.error = (line) => err.push(line);
+  test('docs-sync: with no injected log, the sync line goes to stderr, never stdout', () => {
+    const { brand } = linkedBrand();
+    const out = [];
+    const err = [];
+    const original = { log: console.log, error: console.error };
+    console.log = (line) => out.push(line);
+    console.error = (line) => err.push(line);
 
-        try {
-          docsSync.run({ brandRoot: brand });
-        } finally {
-          console.log = original.log;
-          console.error = original.error;
-        }
+    try {
+      docsSync.run({ brandRoot: brand });
+    } finally {
+      console.log = original.log;
+      console.error = original.error;
+    }
 
-        ctx.expect(out, 'a verb\'s stdout carries none of the prelude').toEqual([]);
-        ctx.expect(err.length).toBe(1);
-        ctx.expect(err[0]).toMatch(/synced the linked manager's docs/);
-      },
-    },
+    expect(out, 'a verb\'s stdout carries none of the prelude').toStrictEqual([]);
+    expect(err.length).toBe(1);
+    expect(err[0]).toMatch(/synced the linked manager's docs/);
+  });
 
-    {
-      name: 'docs-sync: a published manager and a run outside a brand are left alone',
-      run: (ctx) => {
-        const brand = tmpdir();
-        const manager = path.join(brand, 'node_modules', '@omega.js', 'manager');
-        fs.mkdirSync(path.join(manager, 'docs'), { recursive: true });
-        fs.writeFileSync(path.join(manager, 'package.json'), JSON.stringify({ name: '@omega.js/manager' }));
-        fs.writeFileSync(path.join(manager, 'docs', 'omega.md'), '# shipped\n');
+  test('docs-sync: a published manager and a run outside a brand are left alone', () => {
+    const brand = tmpdir();
+    const manager = path.join(brand, 'node_modules', '@omega.js', 'manager');
+    fs.mkdirSync(path.join(manager, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(manager, 'package.json'), JSON.stringify({ name: '@omega.js/manager' }));
+    fs.writeFileSync(path.join(manager, 'docs', 'omega.md'), '# shipped\n');
 
-        ctx.expect(docsSync.run({ brandRoot: brand })).toEqual({ synced: false, reason: 'published' });
-        ctx.expect(fs.readFileSync(path.join(manager, 'docs', 'omega.md'), 'utf8')).toBe('# shipped\n');
-        ctx.expect(docsSync.run({ brandRoot: null })).toEqual({ synced: false, reason: 'no-brand' });
-        ctx.expect(docsSync.run({ brandRoot: tmpdir() })).toEqual({ synced: false, reason: 'no-manager' });
-      },
-    },
-  ],
+    expect(docsSync.run({ brandRoot: brand })).toStrictEqual({ synced: false, reason: 'published' });
+    expect(fs.readFileSync(path.join(manager, 'docs', 'omega.md'), 'utf8')).toBe('# shipped\n');
+    expect(docsSync.run({ brandRoot: null })).toStrictEqual({ synced: false, reason: 'no-brand' });
+    expect(docsSync.run({ brandRoot: tmpdir() })).toStrictEqual({ synced: false, reason: 'no-manager' });
+  });
 });

@@ -4,7 +4,7 @@
  * once when the size passes the length, and a worker's rejection is the call's,
  * after which no new item starts.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 
 const { mapLimited } = require('@omega.js/devkit/map-limited');
 
@@ -23,89 +23,70 @@ function trackedWorker(ms) {
   return { stats, worker };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'map-limited',
-  tests: [
-    {
-      name: '20 items at size 4: never more than 4 in flight, and the pool fills to 4',
-      run: async (ctx) => {
-        const items = Array.from({ length: 20 }, (_, i) => i);
-        const { stats, worker } = trackedWorker(5);
+describe('map-limited', () => {
+  test('20 items at size 4: never more than 4 in flight, and the pool fills to 4', async () => {
+    const items = Array.from({ length: 20 }, (_, i) => i);
+    const { stats, worker } = trackedWorker(5);
 
-        await mapLimited(items, 4, worker);
+    await mapLimited(items, 4, worker);
 
-        ctx.expect(stats.peak, 'the in-flight peak').toBe(4);
-        ctx.expect(stats.inFlight, 'nothing left in flight once the call resolves').toBe(0);
-      },
-    },
+    expect(stats.peak, 'the in-flight peak').toBe(4);
+    expect(stats.inFlight, 'nothing left in flight once the call resolves').toBe(0);
+  });
 
-    {
-      name: 'later items finish first: the results still sit in the items\' order',
-      run: async (ctx) => {
-        const items = [1, 2, 3, 4, 5];
-        const finished = [];
+  test('later items finish first: the results still sit in the items\' order', async () => {
+    const items = [1, 2, 3, 4, 5];
+    const finished = [];
 
-        const results = await mapLimited(items, 5, async (item) => {
-          await wait((6 - item) * 5);
-          finished.push(item);
-          return `r${item}`;
-        });
+    const results = await mapLimited(items, 5, async (item) => {
+      await wait((6 - item) * 5);
+      finished.push(item);
+      return `r${item}`;
+    });
 
-        ctx.expect(finished, 'the later items did finish first').toEqual([5, 4, 3, 2, 1]);
-        ctx.expect(results, 'results by item position, not completion').toEqual(['r1', 'r2', 'r3', 'r4', 'r5']);
-      },
-    },
+    expect(finished, 'the later items did finish first').toStrictEqual([5, 4, 3, 2, 1]);
+    expect(results, 'results by item position, not completion').toStrictEqual(['r1', 'r2', 'r3', 'r4', 'r5']);
+  });
 
-    {
-      name: 'a size past the length runs every item at once',
-      run: async (ctx) => {
-        const items = ['a', 'b', 'c', 'd', 'e', 'f'];
-        const { stats, worker } = trackedWorker(5);
+  test('a size past the length runs every item at once', async () => {
+    const items = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const { stats, worker } = trackedWorker(5);
 
-        const results = await mapLimited(items, 50, worker);
+    const results = await mapLimited(items, 50, worker);
 
-        ctx.expect(stats.peak, 'the in-flight peak is the whole list').toBe(6);
-        ctx.expect(results).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
-      },
-    },
+    expect(stats.peak, 'the in-flight peak is the whole list').toBe(6);
+    expect(results).toStrictEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+  });
 
-    {
-      name: 'a rejecting worker rejects the whole call with that error',
-      run: async (ctx) => {
-        const items = [1, 2, 3, 4, 5, 6];
+  test('a rejecting worker rejects the whole call with that error', async () => {
+    const items = [1, 2, 3, 4, 5, 6];
 
-        const pending = mapLimited(items, 2, async (item) => {
-          await wait(2);
-          if (item === 3) throw new Error('worker failed on 3');
-          return item;
-        });
+    const pending = mapLimited(items, 2, async (item) => {
+      await wait(2);
+      if (item === 3) throw new Error('worker failed on 3');
+      return item;
+    });
 
-        await ctx.expect(pending).rejects.toThrow('worker failed on 3');
-      },
-    },
+    await expect(pending).rejects.toThrow('worker failed on 3');
+  });
 
-    {
-      name: 'a-rejection-stops-later-items-from-starting',
-      run: async (ctx) => {
-        const items = Array.from({ length: 20 }, (_, i) => i);
-        const started = new Set();
+  test('a-rejection-stops-later-items-from-starting', async () => {
+    const items = Array.from({ length: 20 }, (_, i) => i);
+    const started = new Set();
 
-        const pending = mapLimited(items, 2, async (item) => {
-          started.add(item);
-          if (item === 1) {
-            await wait(5);
-            throw new Error('worker failed on 1');
-          }
-          await wait(20);
-          return item;
-        });
+    const pending = mapLimited(items, 2, async (item) => {
+      started.add(item);
+      if (item === 1) {
+        await wait(5);
+        throw new Error('worker failed on 1');
+      }
+      await wait(20);
+      return item;
+    });
 
-        await ctx.expect(pending).rejects.toThrow('worker failed on 1');
-        await wait(60);
+    await expect(pending).rejects.toThrow('worker failed on 1');
+    await wait(60);
 
-        ctx.expect([...started].sort((a, b) => a - b), 'only the two items in flight at the rejection ever started').toEqual([0, 1]);
-      },
-    },
-  ],
+    expect([...started].sort((a, b) => a - b), 'only the two items in flight at the rejection ever started').toStrictEqual([0, 1]);
+  });
 });

@@ -5,7 +5,7 @@
  * In a terminal, or with no `gh` at all, it stays an error. The `gh` is the
  * fake on PATH (test/lib/fake-gh.js); nothing here reaches GitHub.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -58,62 +58,46 @@ function walk() {
   }).then((result) => result, (error) => ({ status: 'error', error: error.message }));
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'repo-signed-out',
-  tests: [
-    {
-      name: '#1037 a headless walk with a signed-out gh skips the repo service, naming GH_TOKEN and gh auth login',
-      run: async (ctx) => {
-        withEnv(ctx, { OMEGA_NON_INTERACTIVE: '1', GH_TOKEN: undefined, GITHUB_TOKEN: undefined });
-        ctx.after(useGh(null));
+describe('repo-signed-out', () => {
+  test('#1037 a headless walk with a signed-out gh skips the repo service, naming GH_TOKEN and gh auth login', async (t) => {
+    withEnv(t, { OMEGA_NON_INTERACTIVE: '1', GH_TOKEN: undefined, GITHUB_TOKEN: undefined });
+    t.after(useGh(null));
 
-        const result = await walk();
+    const result = await walk();
 
-        ctx.expect(result.status, JSON.stringify(result)).toBe('skipped');
-        ctx.expect(result.missingEnv).toEqual(['GH_TOKEN']);
-        ctx.expect(result.reason).toMatch(/gh auth login/);
-      },
-    },
+    expect(result.status, JSON.stringify(result)).toBe('skipped');
+    expect(result.missingEnv).toStrictEqual(['GH_TOKEN']);
+    expect(result.reason).toMatch(/gh auth login/);
+  });
 
-    {
-      name: '#1037 in a terminal, a signed-out gh is still the repo service\'s error, with the sign-in line',
-      run: async (ctx) => {
-        withEnv(ctx, { OMEGA_NON_INTERACTIVE: undefined, GH_TOKEN: undefined, GITHUB_TOKEN: undefined });
-        ctx.after(useGh(null));
-        const tty = openTtyPrompt();
-        ctx.after(() => tty.close());
+  test('#1037 in a terminal, a signed-out gh is still the repo service\'s error, with the sign-in line', async (t) => {
+    withEnv(t, { OMEGA_NON_INTERACTIVE: undefined, GH_TOKEN: undefined, GITHUB_TOKEN: undefined });
+    t.after(useGh(null));
+    const tty = openTtyPrompt();
+    t.after(() => tty.close());
 
-        const result = await walk();
+    const result = await walk();
 
-        ctx.expect(result.status, JSON.stringify(result)).toBe('error');
-        ctx.expect(String(result.error).includes(SIGN_IN_LINE), result.error).toBeTruthy();
-      },
-    },
+    expect(result.status, JSON.stringify(result)).toBe('error');
+    expect(String(result.error).includes(SIGN_IN_LINE), result.error).toBeTruthy();
+  });
 
-    {
-      name: '#1037 a gh that is not installed is the repo service\'s error, with the install line, headless too',
-      run: async (ctx) => {
-        withEnv(ctx, { OMEGA_NON_INTERACTIVE: '1' });
-        ctx.after(withoutGh());
+  test('#1037 a gh that is not installed is the repo service\'s error, with the install line, headless too', async (t) => {
+    withEnv(t, { OMEGA_NON_INTERACTIVE: '1' });
+    t.after(withoutGh());
 
-        const result = await walk();
+    const result = await walk();
 
-        ctx.expect(result.status, JSON.stringify(result)).toBe('error');
-        ctx.expect(String(result.error).includes(INSTALL_LINE), result.error).toBeTruthy();
-      },
-    },
+    expect(result.status, JSON.stringify(result)).toBe('error');
+    expect(String(result.error).includes(INSTALL_LINE), result.error).toBeTruthy();
+  });
 
-    {
-      name: '#1037 the journey lane no longer allows a repo service error',
-      run: (ctx) => {
-        const text = jetpack.read(JOURNEY);
-        const allowed = /allowedServiceErrors:\s*\[([^\]]*)\]/.exec(text);
+  test('#1037 the journey lane no longer allows a repo service error', () => {
+    const text = jetpack.read(JOURNEY);
+    const allowed = /allowedServiceErrors:\s*\[([^\]]*)\]/.exec(text);
 
-        ctx.expect(allowed, 'the journey lane declares its allowed service errors').toBeTruthy();
-        const names = [...allowed[1].matchAll(/['"]([^'"]+)['"]/g)].map((match) => match[1]);
-        ctx.expect(!names.includes('repo'), `allowed: ${names.join(', ')}`).toBeTruthy();
-      },
-    },
-  ],
+    expect(allowed, 'the journey lane declares its allowed service errors').toBeTruthy();
+    const names = [...allowed[1].matchAll(/['"]([^'"]+)['"]/g)].map((match) => match[1]);
+    expect(!names.includes('repo'), `allowed: ${names.join(', ')}`).toBeTruthy();
+  });
 });

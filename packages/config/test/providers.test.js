@@ -5,41 +5,28 @@
  * unset, `false` = disabled, object = chosen) is the contract every
  * single-provider role gates on, which is why it is pinned here.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 
 const { chosenProvider } = require('../src/index.js');
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'providers',
-  tests: [
-    {
-      name: 'the present key is the chosen provider',
-      run: (ctx) => {
-        ctx.expect(chosenProvider({ namecheap: {} })).toBe('namecheap');
-        ctx.expect(chosenProvider({ ghostii: { orgs: [] } })).toBe('ghostii');
-        // An empty entry still opts in — presence is the pick, not the contents.
-        ctx.expect(chosenProvider({ chatgpt: {} })).toBe('chatgpt');
-      },
-    },
+describe('providers', () => {
+  test('the present key is the chosen provider', () => {
+    expect(chosenProvider({ namecheap: {} })).toBe('namecheap');
+    expect(chosenProvider({ ghostii: { orgs: [] } })).toBe('ghostii');
+    // An empty entry still opts in — presence is the pick, not the contents.
+    expect(chosenProvider({ chatgpt: {} })).toBe('chatgpt');
+  });
 
-    {
-      name: 'no block, an empty block, or a non-object is nothing chosen',
-      run: (ctx) => {
-        ctx.expect(chosenProvider(undefined)).toBe(null);
-        ctx.expect(chosenProvider(null)).toBe(null);
-        ctx.expect(chosenProvider({})).toBe(null);
-        ctx.expect(chosenProvider('cloudflare')).toBe(null);
-        ctx.expect(chosenProvider([{ cloudflare: {} }])).toBe(null);
-      },
-    },
+  test('no block, an empty block, or a non-object is nothing chosen', () => {
+    expect(chosenProvider(undefined)).toBe(null);
+    expect(chosenProvider(null)).toBe(null);
+    expect(chosenProvider({})).toBe(null);
+    expect(chosenProvider('cloudflare')).toBe(null);
+    expect(chosenProvider([{ cloudflare: {} }])).toBe(null);
+  });
 
-    {
-      name: 'false is the deliberate off switch, and the next live entry wins',
-      run: (ctx) => {
-        ctx.expect(chosenProvider({ squarespace: false })).toBe(null);
-        ctx.expect(chosenProvider({ squarespace: false, namecheap: {} })).toBe('namecheap');
-      },
-    },
-  ],
+  test('false is the deliberate off switch, and the next live entry wins', () => {
+    expect(chosenProvider({ squarespace: false })).toBe(null);
+    expect(chosenProvider({ squarespace: false, namecheap: {} })).toBe('namecheap');
+  });
 });

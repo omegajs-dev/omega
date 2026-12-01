@@ -3,7 +3,7 @@
  * company brand and `--admins` the account list, typed on the command line and
  * read back from the written brand config.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -39,25 +39,18 @@ async function omega(cwd, args) {
   }
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'onboard-flags',
-  tests: [
-    {
-      name: '#1031 case 11: --company and --admins with no terminal write that company and those account admins',
-      run: async (ctx) => {
-        companyBrand('acme-co');
-        const root = folder('acme');
+describe('onboard-flags', () => {
+  test('#1031 case 11: --company and --admins with no terminal write that company and those account admins', async () => {
+    companyBrand('acme-co');
+    const root = folder('acme');
 
-        await omega(root, [
-          'onboard', '--id=acme', '--name=Acme', '--url=https://acme.test', '--targets=web',
-          '--company=acme-co', '--admins=a@x.com,b@x.com', '--no-manage', '--no-dev',
-        ]);
+    await omega(root, [
+      'onboard', '--id=acme', '--name=Acme', '--url=https://acme.test', '--targets=web',
+      '--company=acme-co', '--admins=a@x.com,b@x.com', '--no-manage', '--no-dev',
+    ]);
 
-        const config = readConfig(root);
-        ctx.expect(config.company).toEqual({ id: 'acme-co' });
-        ctx.expect(config.account.admins.map((admin) => admin.email)).toEqual(['a@x.com', 'b@x.com']);
-      },
-    },
-  ],
+    const config = readConfig(root);
+    expect(config.company).toStrictEqual({ id: 'acme-co' });
+    expect(config.account.admins.map((admin) => admin.email)).toStrictEqual(['a@x.com', 'b@x.com']);
+  });
 });

@@ -8,7 +8,7 @@
  * always had (explicit env wins, company tree, brand tree, nothing set) plus
  * the two ways a file can be there and unusable.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
@@ -85,136 +85,105 @@ function stage(t, { company = false, config = {} } = {}) {
   return { root, targetDir, brandTree: certsSourceDir(root), companyTree };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'signing-env',
-  tests: [
-    {
-      name: 'signing-env: derives CSC_LINK from the BRAND tree when the password opens it',
-      run: (ctx) => {
-        const { targetDir, brandTree } = stage(ctx);
-        jetpack.write(path.join(brandTree, CERT_REL), P12);
+describe('signing-env', () => {
+  test('signing-env: derives CSC_LINK from the BRAND tree when the password opens it', (t) => {
+    const { targetDir, brandTree } = stage(t);
+    jetpack.write(path.join(brandTree, CERT_REL), P12);
 
-        const env = { CSC_KEY_PASSWORD: PASSWORD };
-        const { derived, problems } = deriveSigningEnv({ env, targetDir });
+    const env = { CSC_KEY_PASSWORD: PASSWORD };
+    const { derived, problems } = deriveSigningEnv({ env, targetDir });
 
-        ctx.expect(problems).toEqual([]);
-        ctx.expect(derived).toEqual([{ key: 'CSC_LINK', value: path.join(brandTree, CERT_REL) }]);
-        ctx.expect(env.CSC_LINK).toBe(path.join(brandTree, CERT_REL));
-        ctx.expect(path.isAbsolute(env.CSC_LINK), 'the derived path is absolute').toBeTruthy();
-      },
-    },
+    expect(problems).toStrictEqual([]);
+    expect(derived).toStrictEqual([{ key: 'CSC_LINK', value: path.join(brandTree, CERT_REL) }]);
+    expect(env.CSC_LINK).toBe(path.join(brandTree, CERT_REL));
+    expect(path.isAbsolute(env.CSC_LINK), 'the derived path is absolute').toBeTruthy();
+  });
 
-    {
-      name: 'signing-env: the COMPANY tree wins over the brand tree',
-      run: (ctx) => {
-        const { targetDir, brandTree, companyTree } = stage(ctx, { company: true });
-        jetpack.write(path.join(brandTree, CERT_REL), P12);
-        jetpack.write(path.join(companyTree, CERT_REL), P12);
+  test('signing-env: the COMPANY tree wins over the brand tree', (t) => {
+    const { targetDir, brandTree, companyTree } = stage(t, { company: true });
+    jetpack.write(path.join(brandTree, CERT_REL), P12);
+    jetpack.write(path.join(companyTree, CERT_REL), P12);
 
-        const env = { CSC_KEY_PASSWORD: PASSWORD };
-        deriveSigningEnv({ env, targetDir });
+    const env = { CSC_KEY_PASSWORD: PASSWORD };
+    deriveSigningEnv({ env, targetDir });
 
-        ctx.expect(env.CSC_LINK).toBe(path.join(companyTree, CERT_REL));
-      },
-    },
+    expect(env.CSC_LINK).toBe(path.join(companyTree, CERT_REL));
+  });
 
-    {
-      name: 'signing-env: an explicit CSC_LINK always wins and is never overwritten',
-      run: (ctx) => {
-        const { targetDir, brandTree } = stage(ctx);
-        jetpack.write(path.join(brandTree, CERT_REL), P12);
+  test('signing-env: an explicit CSC_LINK always wins and is never overwritten', (t) => {
+    const { targetDir, brandTree } = stage(t);
+    jetpack.write(path.join(brandTree, CERT_REL), P12);
 
-        const env = { CSC_LINK: 'config/certs/mine.p12', CSC_KEY_PASSWORD: PASSWORD };
-        const { derived } = deriveSigningEnv({ env, targetDir });
+    const env = { CSC_LINK: 'config/certs/mine.p12', CSC_KEY_PASSWORD: PASSWORD };
+    const { derived } = deriveSigningEnv({ env, targetDir });
 
-        ctx.expect(derived).toEqual([]);
-        ctx.expect(env.CSC_LINK).toBe('config/certs/mine.p12');
-      },
-    },
+    expect(derived).toStrictEqual([]);
+    expect(env.CSC_LINK).toBe('config/certs/mine.p12');
+  });
 
-    {
-      name: 'signing-env: a .p12 the password does not open is a PROBLEM, and the key stays unset',
-      run: (ctx) => {
-        const { targetDir, brandTree } = stage(ctx);
-        jetpack.write(path.join(brandTree, CERT_REL), P12);
+  test('signing-env: a .p12 the password does not open is a PROBLEM, and the key stays unset', (t) => {
+    const { targetDir, brandTree } = stage(t);
+    jetpack.write(path.join(brandTree, CERT_REL), P12);
 
-        const env = { CSC_KEY_PASSWORD: 'the-wrong-password' };
-        const { derived, problems } = deriveSigningEnv({ env, targetDir });
+    const env = { CSC_KEY_PASSWORD: 'the-wrong-password' };
+    const { derived, problems } = deriveSigningEnv({ env, targetDir });
 
-        ctx.expect(derived).toEqual([]);
-        ctx.expect(env.CSC_LINK, 'Keychain discovery stays the default').toBe(undefined);
-        ctx.expect(problems.length).toBe(1);
-        ctx.expect(problems[0].key).toBe('CSC_LINK');
-        ctx.expect(problems[0].reason).toMatch(/CSC_KEY_PASSWORD does not open/);
-      },
-    },
+    expect(derived).toStrictEqual([]);
+    expect(env.CSC_LINK, 'Keychain discovery stays the default').toBe(undefined);
+    expect(problems.length).toBe(1);
+    expect(problems[0].key).toBe('CSC_LINK');
+    expect(problems[0].reason).toMatch(/CSC_KEY_PASSWORD does not open/);
+  });
 
-    {
-      name: 'signing-env: a .p12 with no CSC_KEY_PASSWORD at all is a PROBLEM, not a silent skip',
-      run: (ctx) => {
-        const { targetDir, brandTree } = stage(ctx);
-        jetpack.write(path.join(brandTree, CERT_REL), P12);
+  test('signing-env: a .p12 with no CSC_KEY_PASSWORD at all is a PROBLEM, not a silent skip', (t) => {
+    const { targetDir, brandTree } = stage(t);
+    jetpack.write(path.join(brandTree, CERT_REL), P12);
 
-        const { derived, problems } = deriveSigningEnv({ env: {}, targetDir });
+    const { derived, problems } = deriveSigningEnv({ env: {}, targetDir });
 
-        ctx.expect(derived).toEqual([]);
-        ctx.expect(problems.length).toBe(1);
-        ctx.expect(problems[0].reason).toMatch(/CSC_KEY_PASSWORD is unset/);
-      },
-    },
+    expect(derived).toStrictEqual([]);
+    expect(problems.length).toBe(1);
+    expect(problems[0].reason).toMatch(/CSC_KEY_PASSWORD is unset/);
+  });
 
-    {
-      name: 'signing-env: no tree at all derives nothing and reports nothing',
-      run: (ctx) => {
-        const { targetDir } = stage(ctx);
+  test('signing-env: no tree at all derives nothing and reports nothing', (t) => {
+    const { targetDir } = stage(t);
 
-        ctx.expect(deriveSigningEnv({ env: { CSC_KEY_PASSWORD: PASSWORD }, targetDir })).toEqual({ derived: [], problems: [] });
-      },
-    },
+    expect(deriveSigningEnv({ env: { CSC_KEY_PASSWORD: PASSWORD }, targetDir })).toStrictEqual({ derived: [], problems: [] });
+  });
 
-    {
-      name: 'signing-env: APPLE_API_KEY is derived from AuthKey_<id>.p8, and an unset id skips the key',
-      run: (ctx) => {
-        const { targetDir, brandTree } = stage(ctx);
-        jetpack.write(path.join(brandTree, `AuthKey_${KEY_ID}.p8`), 'authkey-bytes');
+  test('signing-env: APPLE_API_KEY is derived from AuthKey_<id>.p8, and an unset id skips the key', (t) => {
+    const { targetDir, brandTree } = stage(t);
+    jetpack.write(path.join(brandTree, `AuthKey_${KEY_ID}.p8`), 'authkey-bytes');
 
-        const withoutId = {};
-        ctx.expect(deriveSigningEnv({ env: withoutId, targetDir }).derived).toEqual([]);
-        ctx.expect(withoutId.APPLE_API_KEY, 'no id means no filename to look for').toBe(undefined);
+    const withoutId = {};
+    expect(deriveSigningEnv({ env: withoutId, targetDir }).derived).toStrictEqual([]);
+    expect(withoutId.APPLE_API_KEY, 'no id means no filename to look for').toBe(undefined);
 
-        const env = { APPLE_API_KEY_ID: KEY_ID };
-        const { derived } = deriveSigningEnv({ env, targetDir });
+    const env = { APPLE_API_KEY_ID: KEY_ID };
+    const { derived } = deriveSigningEnv({ env, targetDir });
 
-        ctx.expect(derived).toEqual([{ key: 'APPLE_API_KEY', value: path.join(brandTree, `AuthKey_${KEY_ID}.p8`) }]);
-      },
-    },
+    expect(derived).toStrictEqual([{ key: 'APPLE_API_KEY', value: path.join(brandTree, `AuthKey_${KEY_ID}.p8`) }]);
+  });
 
-    {
-      name: 'signing-env: a target outside a brand derives nothing',
-      run: (ctx) => {
-        const outside = fs.mkdtempSync(path.join(tmpdir(), 'omega-loose-'));
-        ctx.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  test('signing-env: a target outside a brand derives nothing', (t) => {
+    const outside = fs.mkdtempSync(path.join(tmpdir(), 'omega-loose-'));
+    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
 
-        ctx.expect(deriveSigningEnv({ env: { CSC_KEY_PASSWORD: PASSWORD }, targetDir: outside })).toEqual({ derived: [], problems: [] });
-        ctx.expect(signingPathCandidates({ env: {}, targetDir: outside })).toEqual([]);
-      },
-    },
+    expect(deriveSigningEnv({ env: { CSC_KEY_PASSWORD: PASSWORD }, targetDir: outside })).toStrictEqual({ derived: [], problems: [] });
+    expect(signingPathCandidates({ env: {}, targetDir: outside })).toStrictEqual([]);
+  });
 
-    {
-      name: 'signing-env: the candidate paths name both tiers, company first',
-      run: (ctx) => {
-        const { targetDir, brandTree, companyTree } = stage(ctx, { company: true });
+  test('signing-env: the candidate paths name both tiers, company first', (t) => {
+    const { targetDir, brandTree, companyTree } = stage(t, { company: true });
 
-        const candidates = signingPathCandidates({ env: { APPLE_API_KEY_ID: KEY_ID }, targetDir });
+    const candidates = signingPathCandidates({ env: { APPLE_API_KEY_ID: KEY_ID }, targetDir });
 
-        ctx.expect(candidates.map((entry) => entry.key)).toEqual(['CSC_LINK', 'APPLE_API_KEY']);
-        ctx.expect(candidates[0].paths).toEqual([path.join(companyTree, CERT_REL), path.join(brandTree, CERT_REL)]);
-        ctx.expect(candidates[1].paths).toEqual([
-          path.join(companyTree, `AuthKey_${KEY_ID}.p8`),
-          path.join(brandTree, `AuthKey_${KEY_ID}.p8`),
-        ]);
-      },
-    },
-  ],
+    expect(candidates.map((entry) => entry.key)).toStrictEqual(['CSC_LINK', 'APPLE_API_KEY']);
+    expect(candidates[0].paths).toStrictEqual([path.join(companyTree, CERT_REL), path.join(brandTree, CERT_REL)]);
+    expect(candidates[1].paths).toStrictEqual([
+      path.join(companyTree, `AuthKey_${KEY_ID}.p8`),
+      path.join(brandTree, `AuthKey_${KEY_ID}.p8`),
+    ]);
+  });
 });

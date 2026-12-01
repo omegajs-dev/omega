@@ -10,7 +10,7 @@
  *
  * Run: node --test scripts/env-names.test.js
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -51,39 +51,26 @@ function namesRetired(file) {
   return RETIRED.test(fs.readFileSync(path.join(ROOT, file), 'utf8'));
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'env-names',
-  tests: [
-    {
-      name: 'the pattern catches each retired name and nothing that merely shares a prefix',
-      run: (ctx) => {
-        for (const name of ['OMEGA_TEST_MODE', 'OMEGA_TEST_RUNNER', 'OMEGA_CASE_RUNNER']) {
-          ctx.expect(`process.env.${name} = '1';`, name).toMatch(RETIRED);
-        }
-        ctx.expect("process.env.OMEGA_ENVIRONMENT = 'testing';").not.toMatch(RETIRED);
-        ctx.expect('OMEGA_TEST_MODES OMEGA_CASE_RUNNERS').not.toMatch(RETIRED);
-      },
-    },
+describe('env-names', () => {
+  test('the pattern catches each retired name and nothing that merely shares a prefix', () => {
+    for (const name of ['OMEGA_TEST_MODE', 'OMEGA_TEST_RUNNER', 'OMEGA_CASE_RUNNER']) {
+      expect(`process.env.${name} = '1';`, name).toMatch(RETIRED);
+    }
+    expect("process.env.OMEGA_ENVIRONMENT = 'testing';").not.toMatch(RETIRED);
+    expect('OMEGA_TEST_MODES OMEGA_CASE_RUNNERS').not.toMatch(RETIRED);
+  });
 
-    {
-      name: 'no file outside the allow-list names a retired test env name',
-      run: (ctx) => {
-        const offenders = scannedFiles()
-          .filter((file) => !STANDING.has(file) && !ALLOWED.has(file))
-          .filter(namesRetired);
+  test('no file outside the allow-list names a retired test env name', () => {
+    const offenders = scannedFiles()
+      .filter((file) => !STANDING.has(file) && !ALLOWED.has(file))
+      .filter(namesRetired);
 
-        ctx.expect(offenders, `these files name OMEGA_TEST_MODE, OMEGA_TEST_RUNNER or OMEGA_CASE_RUNNER; set and read OMEGA_ENVIRONMENT=testing / isTesting() instead:\n  ${offenders.join('\n  ')}`).toEqual([]);
-      },
-    },
+    expect(offenders, `these files name OMEGA_TEST_MODE, OMEGA_TEST_RUNNER or OMEGA_CASE_RUNNER; set and read OMEGA_ENVIRONMENT=testing / isTesting() instead:\n  ${offenders.join('\n  ')}`).toStrictEqual([]);
+  });
 
-    {
-      name: 'every allow-list entry still names one, so a converted file leaves the list',
-      run: (ctx) => {
-        const stale = [...ALLOWED].filter((file) => !fs.existsSync(path.join(ROOT, file)) || !namesRetired(file));
+  test('every allow-list entry still names one, so a converted file leaves the list', () => {
+    const stale = [...ALLOWED].filter((file) => !fs.existsSync(path.join(ROOT, file)) || !namesRetired(file));
 
-        ctx.expect(stale, `these allow-list entries name no retired env name any more; delete their lines:\n  ${stale.join('\n  ')}`).toEqual([]);
-      },
-    },
-  ],
+    expect(stale, `these allow-list entries name no retired env name any more; delete their lines:\n  ${stale.join('\n  ')}`).toStrictEqual([]);
+  });
 });

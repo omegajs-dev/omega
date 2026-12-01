@@ -14,7 +14,7 @@
  * shipped 30s default is untouched.
  */
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -64,10 +64,8 @@ const liveChildren = () => {
   }
 };
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'refresh-timeout',
-  setup: async () => {
+describe('refresh-timeout', () => {
+  before(async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-timeout-'));
     const overlayDir = path.join(root, 'servers');
 
@@ -97,53 +95,40 @@ module.exports = defineCases({
       },
       stderr: 'ignore',
     }));
-  },
-  cleanup: async () => {
+  });
+  after(async () => {
     await client.close();
-  },
-  tests: [
-    {
-      name: 'a refresh whose child stalls on the tools/list read fails on a timeout',
-      run: async (ctx) => {
-        refresh = await callTool('router__refresh_upstream', { name: 'fixture-stall-list' });
+  });
 
-        ctx.expect(refresh.isError).toBe(true);
-        // The SDK's own words for a request that hit its deadline. The child
-        // handshaked and stayed on the wire, so nothing here is a transport failure.
-        ctx.expect(refresh.text).toMatch(/Refresh failed for "fixture-stall-list": .*Request timed out/);
-      },
-    },
+  test('a refresh whose child stalls on the tools/list read fails on a timeout', async () => {
+    refresh = await callTool('router__refresh_upstream', { name: 'fixture-stall-list' });
 
-    {
-      name: 'the stalled read answers on the router budget, not the SDK default',
-      run: (ctx) => {
-        ctx.expect(refresh.elapsed >= BUDGET_MS, `waited ${refresh.elapsed}ms, expected at least the budget`).toBeTruthy();
-        // Generous, but far below the SDK's own 60s request timeout: what answered
-        // here was the budget the router passed, not the client's default.
-        ctx.expect(refresh.elapsed < 15000, `waited ${refresh.elapsed}ms, expected the budget to answer`).toBeTruthy();
-      },
-    },
+    expect(refresh.isError).toBe(true);
+    // The SDK's own words for a request that hit its deadline. The child
+    // handshaked and stayed on the wire, so nothing here is a transport failure.
+    expect(refresh.text).toMatch(/Refresh failed for "fixture-stall-list": .*Request timed out/);
+  });
 
-    {
-      name: 'the stalled refresh child does not outlive the call',
-      run: (ctx) => {
-        // The failure path closes the transport, which ends the child's stdin and
-        // waits for it to go. Nothing else would ever stop it: the fixture's server
-        // holds its own loop open, so a leaked child lives until the router exits.
-        ctx.expect(liveChildren(), 'the one-shot child was terminated').toEqual([]);
-      },
-    },
+  test('the stalled read answers on the router budget, not the SDK default', () => {
+    expect(refresh.elapsed >= BUDGET_MS, `waited ${refresh.elapsed}ms, expected at least the budget`).toBeTruthy();
+    // Generous, but far below the SDK's own 60s request timeout: what answered
+    // here was the budget the router passed, not the client's default.
+    expect(refresh.elapsed < 15000, `waited ${refresh.elapsed}ms, expected the budget to answer`).toBeTruthy();
+  });
 
-    {
-      name: 'the timed-out refresh is recorded in last_error',
-      run: async (ctx) => {
-        const rows = JSON.parse((await callTool('router__list_upstreams', {})).text);
-        const row = rows.find((entry) => entry.name === 'fixture-stall-list');
+  test('the stalled refresh child does not outlive the call', () => {
+    // The failure path closes the transport, which ends the child's stdin and
+    // waits for it to go. Nothing else would ever stop it: the fixture's server
+    // holds its own loop open, so a leaked child lives until the router exits.
+    expect(liveChildren(), 'the one-shot child was terminated').toStrictEqual([]);
+  });
 
-        ctx.expect(row.last_error).toMatch(/Request timed out/);
-        // The refresh runs its own one-shot client; the session's own slot stays cold.
-        ctx.expect(row.spawned).toBe(false);
-      },
-    },
-  ],
+  test('the timed-out refresh is recorded in last_error', async () => {
+    const rows = JSON.parse((await callTool('router__list_upstreams', {})).text);
+    const row = rows.find((entry) => entry.name === 'fixture-stall-list');
+
+    expect(row.last_error).toMatch(/Request timed out/);
+    // The refresh runs its own one-shot client; the session's own slot stays cold.
+    expect(row.spawned).toBe(false);
+  });
 });

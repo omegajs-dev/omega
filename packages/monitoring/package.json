@@ -19,10 +19,11 @@
     "@omega.js/config": "*"
   },
   "scripts": {
-    "test": "node ../devkit/src/test/cli.js"
+    "test": "workkit test"
   },
   "devDependencies": {
-    "@omega.js/devkit": "*"
+    "@omega.js/devkit": "*",
+    "workkit-core": "^0.111.4"
   },
   "engines": {
     "node": ">=22.22"

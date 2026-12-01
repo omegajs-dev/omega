@@ -7,7 +7,7 @@
  * provider's records are pinned as literal values, so the registry that
  * builds them cannot drift them.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 
 const { SHARED_SCHEMA, undeclaredPaths } = require('@omega.js/config');
 const { DOMAIN_PROVIDERS } = require('../src/services/domain/lib/providers.js');
@@ -40,90 +40,67 @@ const EXISTING_MX = [
   { id: 'd', type: 'MX', name: DOMAIN, content: 'aspmx.l.google.com' },
 ];
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'domain-providers',
-  tests: [
-    ...(() => {
-      const cases = [];
-      for (const [role, block] of [['registrar', 'domain.providers'], ['mailbox', 'domain.email.providers']]) {
-        cases.push({
-          name: `the ${role} registry is exactly the set the schema accepts at ${block}`,
-          run: (ctx) => {
-            ctx.expect(Object.keys(DOMAIN_PROVIDERS[role]).sort()).toEqual(schemaNames(block));
-            for (const name of Object.keys(DOMAIN_PROVIDERS[role])) {
-              ctx.expect(undeclaredPaths(withProvider(block, name)), `${block}.${name} loads`).toEqual([]);
-            }
-            ctx.expect(undeclaredPaths(withProvider(block, 'unlisted'))).toEqual([`${block}.unlisted`]);
-          },
-        });
+describe('domain-providers', () => {
+  for (const [role, block] of [['registrar', 'domain.providers'], ['mailbox', 'domain.email.providers']]) {
+    test(`the ${role} registry is exactly the set the schema accepts at ${block}`, () => {
+      expect(Object.keys(DOMAIN_PROVIDERS[role]).sort()).toStrictEqual(schemaNames(block));
+      for (const name of Object.keys(DOMAIN_PROVIDERS[role])) {
+        expect(undeclaredPaths(withProvider(block, name)), `${block}.${name} loads`).toStrictEqual([]);
       }
-      return cases;
-    })(),
+      expect(undeclaredPaths(withProvider(block, 'unlisted'))).toStrictEqual([`${block}.unlisted`]);
+    });
+  }
 
-    {
-      name: 'each mailbox provider builds its own MX and SPF include',
-      run: (ctx) => {
-        const mx = (provider) => buildRequiredRecords(DOMAIN, {}, false, provider)
-          .filter((r) => r.type === 'MX')
-          .map((r) => [r.content, r.priority, r.comment]);
-        const spf = (provider) => buildRequiredRecords(DOMAIN, {}, false, provider)
-          .find((r) => r.type === 'TXT' && r.content.includes('v=spf1'))?.content;
+  test('each mailbox provider builds its own MX and SPF include', () => {
+    const mx = (provider) => buildRequiredRecords(DOMAIN, {}, false, provider)
+      .filter((r) => r.type === 'MX')
+      .map((r) => [r.content, r.priority, r.comment]);
+    const spf = (provider) => buildRequiredRecords(DOMAIN, {}, false, provider)
+      .find((r) => r.type === 'TXT' && r.content.includes('v=spf1'))?.content;
 
-        ctx.expect(mx('squarespace')).toEqual([
-          ['mxa.mailgun.org', 10, 'Squarespace email forwarding'],
-          ['mxb.mailgun.org', 10, 'Squarespace email forwarding'],
-        ]);
-        ctx.expect(mx('privateemail')).toEqual([
-          ['mx1.privateemail.com', 10, 'Private email forwarding (Namecheap)'],
-          ['mx2.privateemail.com', 10, 'Private email forwarding (Namecheap)'],
-        ]);
-        ctx.expect(mx('cloudflare')).toEqual([
-          ['route1.mx.cloudflare.net', 36, 'Cloudflare Email Routing'],
-          ['route2.mx.cloudflare.net', 4, 'Cloudflare Email Routing'],
-          ['route3.mx.cloudflare.net', 24, 'Cloudflare Email Routing'],
-        ]);
-        ctx.expect(mx(null)).toEqual([]);
+    expect(mx('squarespace')).toStrictEqual([
+      ['mxa.mailgun.org', 10, 'Squarespace email forwarding'],
+      ['mxb.mailgun.org', 10, 'Squarespace email forwarding'],
+    ]);
+    expect(mx('privateemail')).toStrictEqual([
+      ['mx1.privateemail.com', 10, 'Private email forwarding (Namecheap)'],
+      ['mx2.privateemail.com', 10, 'Private email forwarding (Namecheap)'],
+    ]);
+    expect(mx('cloudflare')).toStrictEqual([
+      ['route1.mx.cloudflare.net', 36, 'Cloudflare Email Routing'],
+      ['route2.mx.cloudflare.net', 4, 'Cloudflare Email Routing'],
+      ['route3.mx.cloudflare.net', 24, 'Cloudflare Email Routing'],
+    ]);
+    expect(mx(null)).toStrictEqual([]);
 
-        ctx.expect(spf('squarespace')).toBe('"v=spf1 include:mailgun.org ~all"');
-        ctx.expect(spf('privateemail')).toBe('"v=spf1 include:spf.privateemail.com ~all"');
-        ctx.expect(spf('cloudflare')).toBe('"v=spf1 include:_spf.mx.cloudflare.net ~all"');
-        ctx.expect(spf(null)).toBe(undefined);
-      },
-    },
+    expect(spf('squarespace')).toBe('"v=spf1 include:mailgun.org ~all"');
+    expect(spf('privateemail')).toBe('"v=spf1 include:spf.privateemail.com ~all"');
+    expect(spf('cloudflare')).toBe('"v=spf1 include:_spf.mx.cloudflare.net ~all"');
+    expect(spf(null)).toBe(undefined);
+  });
 
-    {
-      name: 'with no mailbox provider picked, no MX record is obsolete',
-      run: (ctx) => {
-        ctx.expect(findObsoleteMxRecords(EXISTING_MX, DOMAIN, null)).toEqual([]);
-      },
-    },
+  test('with no mailbox provider picked, no MX record is obsolete', () => {
+    expect(findObsoleteMxRecords(EXISTING_MX, DOMAIN, null)).toStrictEqual([]);
+  });
 
-    {
-      name: "an MX record of another mailbox provider is obsolete, the chosen one's is kept",
-      run: (ctx) => {
-        const obsolete = (provider) => findObsoleteMxRecords(EXISTING_MX, DOMAIN, provider).map((r) => r.id);
+  test("an MX record of another mailbox provider is obsolete, the chosen one's is kept", () => {
+    const obsolete = (provider) => findObsoleteMxRecords(EXISTING_MX, DOMAIN, provider).map((r) => r.id);
 
-        ctx.expect(obsolete('squarespace')).toEqual(['b', 'c']);
-        ctx.expect(obsolete('privateemail')).toEqual(['a', 'c']);
-        ctx.expect(obsolete('cloudflare')).toEqual(['a', 'b']);
-      },
-    },
+    expect(obsolete('squarespace')).toStrictEqual(['b', 'c']);
+    expect(obsolete('privateemail')).toStrictEqual(['a', 'c']);
+    expect(obsolete('cloudflare')).toStrictEqual(['a', 'b']);
+  });
 
-    {
-      name: 'an existing MX record is labelled by the mailbox provider that serves it',
-      run: (ctx) => {
-        const label = (content, comment = 'kept') => determineComment({ type: 'MX', name: DOMAIN, content, comment }, DOMAIN);
+  test('an existing MX record is labelled by the mailbox provider that serves it', () => {
+    const label = (content, comment = 'kept') => determineComment({ type: 'MX', name: DOMAIN, content, comment }, DOMAIN);
 
-        ctx.expect(label('mxb.mailgun.org')).toBe('Squarespace email forwarding');
-        ctx.expect(label('mx2.privateemail.com')).toBe('Private email forwarding (Namecheap)');
-        ctx.expect(label('aspmx.l.google.com')).toBe('kept');
+    expect(label('mxb.mailgun.org')).toBe('Squarespace email forwarding');
+    expect(label('mx2.privateemail.com')).toBe('Private email forwarding (Namecheap)');
+    expect(label('aspmx.l.google.com')).toBe('kept');
 
-        // Email Routing's own records keep the comment they carry; only a bare one is labelled
-        ctx.expect(label('route2.mx.cloudflare.net')).toBe('kept');
-        ctx.expect(label('route2.mx.cloudflare.net', '')).toBe('Cloudflare Email Routing');
-        ctx.expect(label('route2.mx.cloudflare.net', null)).toBe('Cloudflare Email Routing');
-      },
-    },
-  ],
+    // Email Routing's own records keep the comment they carry; only a bare one is labelled
+    expect(label('route2.mx.cloudflare.net')).toBe('kept');
+    expect(label('route2.mx.cloudflare.net', '')).toBe('Cloudflare Email Routing');
+    expect(label('route2.mx.cloudflare.net', null)).toBe('Cloudflare Email Routing');
+  });
 });

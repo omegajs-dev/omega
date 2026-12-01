@@ -12,7 +12,7 @@
  * the shipped 30s default is untouched.
  */
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -64,10 +64,8 @@ const liveChildren = () => {
   }
 };
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'refresh-deadline',
-  setup: async () => {
+describe('refresh-deadline', () => {
+  before(async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-refresh-'));
     const overlayDir = path.join(root, 'servers');
     markerFile = path.join(root, 'starts.log');
@@ -99,34 +97,27 @@ module.exports = defineCases({
       },
       stderr: 'ignore',
     }));
-  },
-  cleanup: async () => {
+  });
+  after(async () => {
     await client.close();
-  },
-  tests: [
-    {
-      name: 'a refresh whose child never finishes the handshake fails at the deadline',
-      run: async (ctx) => {
-        const result = await callTool('router__refresh_upstream', { name: 'fixture-hang' });
+  });
 
-        ctx.expect(result.isError).toBe(true);
-        ctx.expect(result.text).toMatch(/Refresh failed for "fixture-hang": handshake did not finish within 1200ms/);
-        ctx.expect(result.elapsed >= DEADLINE_MS, `waited ${result.elapsed}ms, expected at least the deadline`).toBeTruthy();
-        // Generous, but far below the SDK's own 60s request timeout: what answered
-        // here was the router's deadline, not the client giving up.
-        ctx.expect(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the deadline to answer`).toBeTruthy();
-        ctx.expect(starts(), 'the refresh started its own child').toBe(1);
-      },
-    },
+  test('a refresh whose child never finishes the handshake fails at the deadline', async () => {
+    const result = await callTool('router__refresh_upstream', { name: 'fixture-hang' });
 
-    {
-      name: 'the stuck refresh child does not outlive the call',
-      run: (ctx) => {
-        // The failure path closes the transport, which ends the child's stdin and
-        // waits for it to go. Nothing else would ever stop it: the fixture holds
-        // its own loop open, so a leaked child lives until the router exits.
-        ctx.expect(liveChildren(), 'the one-shot child was terminated').toEqual([]);
-      },
-    },
-  ],
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/Refresh failed for "fixture-hang": handshake did not finish within 1200ms/);
+    expect(result.elapsed >= DEADLINE_MS, `waited ${result.elapsed}ms, expected at least the deadline`).toBeTruthy();
+    // Generous, but far below the SDK's own 60s request timeout: what answered
+    // here was the router's deadline, not the client giving up.
+    expect(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the deadline to answer`).toBeTruthy();
+    expect(starts(), 'the refresh started its own child').toBe(1);
+  });
+
+  test('the stuck refresh child does not outlive the call', () => {
+    // The failure path closes the transport, which ends the child's stdin and
+    // waits for it to go. Nothing else would ever stop it: the fixture holds
+    // its own loop open, so a leaked child lives until the router exits.
+    expect(liveChildren(), 'the one-shot child was terminated').toStrictEqual([]);
+  });
 });

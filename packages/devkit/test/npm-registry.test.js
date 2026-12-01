@@ -1,7 +1,7 @@
 // Unit tests for src/npm-registry.js — registry reads over real HTTP against a
 // local server (no live-registry dependency, no mocks).
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const http = require('http');
 const { getPackageManifest, getLatestVersion } = require('../src/npm-registry');
 
@@ -30,49 +30,30 @@ function withServer(fn) {
   });
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'npm-registry',
-  tests: [
-    {
-      name: 'getPackageManifest returns the full latest manifest',
-      run: (ctx) => withServer(async (registryUrl) => {
-        const manifest = await getPackageManifest('left-pad', { registryUrl });
-        ctx.expect(manifest.version).toBe('9.9.9');
-        ctx.expect(manifest.peerDependencies).toEqual({ chalk: '^5.0.0' });
-      }),
-    },
+describe('npm-registry', () => {
+  test('getPackageManifest returns the full latest manifest', () => withServer(async (registryUrl) => {
+    const manifest = await getPackageManifest('left-pad', { registryUrl });
+    expect(manifest.version).toBe('9.9.9');
+    expect(manifest.peerDependencies).toStrictEqual({ chalk: '^5.0.0' });
+  }));
 
-    {
-      name: 'scoped package names keep the leading @ and encode the slash',
-      run: (ctx) => withServer(async (registryUrl) => {
-        const manifest = await getPackageManifest('@omega.js/backend', { registryUrl });
-        ctx.expect(manifest.name).toBe('@omega.js/backend');
-      }),
-    },
+  test('scoped package names keep the leading @ and encode the slash', () => withServer(async (registryUrl) => {
+    const manifest = await getPackageManifest('@omega.js/backend', { registryUrl });
+    expect(manifest.name).toBe('@omega.js/backend');
+  }));
 
-    {
-      name: 'getLatestVersion returns the version string',
-      run: (ctx) => withServer(async (registryUrl) => {
-        ctx.expect(await getLatestVersion('left-pad', { registryUrl })).toBe('9.9.9');
-      }),
-    },
+  test('getLatestVersion returns the version string', () => withServer(async (registryUrl) => {
+    expect(await getLatestVersion('left-pad', { registryUrl })).toBe('9.9.9');
+  }));
 
-    {
-      name: 'unknown package (404) resolves null, never throws',
-      run: (ctx) => withServer(async (registryUrl) => {
-        ctx.expect(await getPackageManifest('no-such-package', { registryUrl })).toBe(null);
-        ctx.expect(await getLatestVersion('no-such-package', { registryUrl })).toBe(null);
-      }),
-    },
+  test('unknown package (404) resolves null, never throws', () => withServer(async (registryUrl) => {
+    expect(await getPackageManifest('no-such-package', { registryUrl })).toBe(null);
+    expect(await getLatestVersion('no-such-package', { registryUrl })).toBe(null);
+  }));
 
-    {
-      name: 'unreachable registry resolves null, never throws',
-      run: async (ctx) => {
-        // Port 1 is never listening — connection refused is the expected condition
-        const manifest = await getPackageManifest('left-pad', { registryUrl: 'http://127.0.0.1:1', timeout: 2000 });
-        ctx.expect(manifest).toBe(null);
-      },
-    },
-  ],
+  test('unreachable registry resolves null, never throws', async () => {
+    // Port 1 is never listening — connection refused is the expected condition
+    const manifest = await getPackageManifest('left-pad', { registryUrl: 'http://127.0.0.1:1', timeout: 2000 });
+    expect(manifest).toBe(null);
+  });
 });

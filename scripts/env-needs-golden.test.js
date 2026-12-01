@@ -9,7 +9,7 @@
  * company layer from resolving, so no answer depends on the machine.
  * Run: node --test scripts/env-needs-golden.test.js
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -328,14 +328,14 @@ function formatKeysAnswer(view, type) {
 
 /**
  * Record one brand tree: one entry per caller, each holding its answer per env.
- * @param {Function} expect - The calling case's `ctx.expect`.
+ * @param {Function} expect - The door's `expect`, handed in by the calling case.
  * @param {string} brandRoot - The scratch brand root.
  * @returns {object} The record.
  */
 function record(expect, brandRoot) {
   const brand = loadBrand(brandRoot);
   expect(brand.configError, `the config at ${brandRoot} must load`).toBe(null);
-  expect(brand.configErrors, `the config at ${brandRoot} loads clean`).toEqual([]);
+  expect(brand.configErrors, `the config at ${brandRoot} loads clean`).toStrictEqual([]);
 
   const targets = targetEntries(brand.config)
     .filter((entry) => TARGETS.includes(entry.type))
@@ -474,17 +474,15 @@ const CONFIGS = {
 const recorded = {};
 const golden = UPDATE ? null : JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'env-needs-golden',
-  setup: () => {
+describe('env-needs-golden', () => {
+  before(() => {
     // Set for this group's cases alone (the suites share a process): a scratch
     // registry, and one fixed environment so no overlay or ambient answer depends on the shell.
     savedProcessEnv = { ...process.env };
     process.env.OMEGA_HOME = path.join(SCRATCH, 'omega-home');
     process.env.OMEGA_ENVIRONMENT = 'production';
-  },
-  cleanup: () => {
+  });
+  after(() => {
     // A partial record is never written: a config that failed to record keeps the old fixture
     if (UPDATE && Object.keys(recorded).length === Object.keys(CONFIGS).length) {
       fs.writeFileSync(FIXTURE, `${JSON.stringify(sortKeys(recorded), null, 2)}\n`);
@@ -495,98 +493,73 @@ module.exports = defineCases({
     }
     Object.assign(process.env, savedProcessEnv);
     fs.rmSync(SCRATCH, { recursive: true, force: true });
-  },
-  tests: [
-    {
-      name: 'the fixture records exactly the configs this file builds',
-      skip: UPDATE,
-      run: (ctx) => {
-        ctx.expect(Object.keys(golden).sort()).toEqual(Object.keys(CONFIGS).sort());
-      },
-    },
+  });
 
-    {
-      name: 'the fixture holds key names only, never a value',
-      skip: UPDATE,
-      run: (ctx) => {
-        const strays = stringLeaves(golden).filter((leaf) => !SCHEMA_NAMES.has(leaf));
-        ctx.expect(strays).toEqual([]);
-      },
-    },
+  test('the fixture records exactly the configs this file builds', { skip: UPDATE || false }, () => {
+    expect(Object.keys(golden).sort()).toStrictEqual(Object.keys(CONFIGS).sort());
+  });
 
-    {
-      name: 'the comparison lets through a named change and stops any other',
-      run: (ctx) => {
-        const deploy = (keys) => ({ 'devkit.missingRequiredSecrets@backend': { empty: keys } });
-        const ga = 'GOOGLE_ANALYTICS_SECRET_BACKEND';
+  test('the fixture holds key names only, never a value', { skip: UPDATE || false }, () => {
+    const strays = stringLeaves(golden).filter((leaf) => !SCHEMA_NAMES.has(leaf));
+    expect(strays).toStrictEqual([]);
+  });
 
-        ctx.expect(unexplainedChanges('brand:playground-omega', deploy([]), deploy([ga])), 'the GA miss is now reported').toEqual([]);
-        ctx.expect(unexplainedChanges('brand:playground-omega', deploy([ga]), deploy([])), 'dropping it again is no named change').toEqual([
-          `brand:playground-omega: removed /devkit.missingRequiredSecrets@backend/empty ${ga}`,
-        ]);
-        ctx.expect(unexplainedChanges('synthetic:real-project', deploy(['OMEGA_ADMIN_KEY']), deploy([]))).toEqual([
-          'synthetic:real-project: removed /devkit.missingRequiredSecrets@backend/empty OMEGA_ADMIN_KEY',
-        ]);
+  test('the comparison lets through a named change and stops any other', () => {
+    const deploy = (keys) => ({ 'devkit.missingRequiredSecrets@backend': { empty: keys } });
+    const ga = 'GOOGLE_ANALYTICS_SECRET_BACKEND';
 
-        // Case 1's removal holds only for a brand with no backend target
-        const preflight = (keys) => ({ 'manager.runPreflight': { empty: { captcha: keys } } });
-        ctx.expect(unexplainedChanges('synthetic:no-backend', preflight(['RECAPTCHA_SECRET_KEY']), preflight([]))).toEqual([]);
-        ctx.expect(unexplainedChanges('synthetic:real-project', preflight(['SENDGRID_API_KEY']), preflight([]))).toEqual([
-          'synthetic:real-project: removed /manager.runPreflight/empty/captcha SENDGRID_API_KEY',
-        ]);
+    expect(unexplainedChanges('brand:playground-omega', deploy([]), deploy([ga])), 'the GA miss is now reported').toStrictEqual([]);
+    expect(unexplainedChanges('brand:playground-omega', deploy([ga]), deploy([])), 'dropping it again is no named change').toStrictEqual([
+      `brand:playground-omega: removed /devkit.missingRequiredSecrets@backend/empty ${ga}`,
+    ]);
+    expect(unexplainedChanges('synthetic:real-project', deploy(['OMEGA_ADMIN_KEY']), deploy([]))).toStrictEqual([
+      'synthetic:real-project: removed /devkit.missingRequiredSecrets@backend/empty OMEGA_ADMIN_KEY',
+    ]);
 
-        // A default desktop format's keys may be added on the named configs only, never dropped
-        const ship = (keys) => ({ 'devkit.missingShipKeys@desktop': { empty: keys } });
-        const owed = ['SNAPCRAFT_STORE_CREDENTIALS', 'WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH'];
-        ctx.expect(unexplainedChanges('brand:playground-omega', ship([]), ship(owed))).toEqual([]);
-        ctx.expect(unexplainedChanges('brand:playground-omega', ship(owed), ship([]))).toEqual(owed.map((key) => `brand:playground-omega: removed /devkit.missingShipKeys@desktop/empty ${key}`));
-        ctx.expect(unexplainedChanges('synthetic:desktop-azure', ship([]), ship(['WIN_EV_TOKEN_PATH'])), 'the cloud strategy owes no self-hosted key').toEqual([
-          'synthetic:desktop-azure: added /devkit.missingShipKeys@desktop/empty WIN_EV_TOKEN_PATH',
-        ]);
-      },
-    },
+    // Case 1's removal holds only for a brand with no backend target
+    const preflight = (keys) => ({ 'manager.runPreflight': { empty: { captcha: keys } } });
+    expect(unexplainedChanges('synthetic:no-backend', preflight(['RECAPTCHA_SECRET_KEY']), preflight([]))).toStrictEqual([]);
+    expect(unexplainedChanges('synthetic:real-project', preflight(['SENDGRID_API_KEY']), preflight([]))).toStrictEqual([
+      'synthetic:real-project: removed /manager.runPreflight/empty/captcha SENDGRID_API_KEY',
+    ]);
 
-    {
-      name: 'every named disagreement names schema keys',
-      run: (ctx) => {
-        for (const named of DISAGREEMENTS) {
-          ctx.expect(named.keys.filter((key) => !SCHEMA_NAMES.has(key)), named.why).toEqual([]);
-        }
-      },
-    },
+    // A default desktop format's keys may be added on the named configs only, never dropped
+    const ship = (keys) => ({ 'devkit.missingShipKeys@desktop': { empty: keys } });
+    const owed = ['SNAPCRAFT_STORE_CREDENTIALS', 'WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH'];
+    expect(unexplainedChanges('brand:playground-omega', ship([]), ship(owed))).toStrictEqual([]);
+    expect(unexplainedChanges('brand:playground-omega', ship(owed), ship([]))).toStrictEqual(owed.map((key) => `brand:playground-omega: removed /devkit.missingShipKeys@desktop/empty ${key}`));
+    expect(unexplainedChanges('synthetic:desktop-azure', ship([]), ship(['WIN_EV_TOKEN_PATH'])), 'the cloud strategy owes no self-hosted key').toStrictEqual([
+      'synthetic:desktop-azure: added /devkit.missingShipKeys@desktop/empty WIN_EV_TOKEN_PATH',
+    ]);
+  });
 
-    ...(() => {
-      const cases = [];
-      for (const [name, build] of Object.entries(CONFIGS)) {
-        cases.push({
-          name: `${name}: every caller answers as recorded, apart from the named disagreements`,
-          run: (ctx) => {
-            recorded[name] = record(ctx.expect, build());
+  test('every named disagreement names schema keys', () => {
+    for (const named of DISAGREEMENTS) {
+      expect(named.keys.filter((key) => !SCHEMA_NAMES.has(key)), named.why).toStrictEqual([]);
+    }
+  });
 
-            if (!UPDATE) {
-              const now = sortKeys(recorded[name]);
-              ctx.expect(Object.keys(now), 'the same callers answer').toEqual(Object.keys(golden[name]));
-              ctx.expect(unexplainedChanges(name, golden[name], now)).toEqual([]);
-            }
-          },
-        });
+  for (const [name, build] of Object.entries(CONFIGS)) {
+    test(`${name}: every caller answers as recorded, apart from the named disagreements`, () => {
+      recorded[name] = record(expect, build());
+
+      if (!UPDATE) {
+        const now = sortKeys(recorded[name]);
+        expect(Object.keys(now), 'the same callers answer').toStrictEqual(Object.keys(golden[name]));
+        expect(unexplainedChanges(name, golden[name], now)).toStrictEqual([]);
       }
-      return cases;
-    })(),
+    });
+  }
 
-    {
-      name: 'brand:playground-omega ships the default desktop formats, so its desktop rows hold their three keys',
-      run: (ctx) => {
-        const answers = recorded['brand:playground-omega'];
-        ctx.expect(answers, 'the playground brand was recorded above').toBeTruthy();
-        const owed = ['SNAPCRAFT_STORE_CREDENTIALS', 'WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH'];
+  test('brand:playground-omega ships the default desktop formats, so its desktop rows hold their three keys', () => {
+    const answers = recorded['brand:playground-omega'];
+    expect(answers, 'the playground brand was recorded above').toBeTruthy();
+    const owed = ['SNAPCRAFT_STORE_CREDENTIALS', 'WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH'];
 
-        for (const caller of ['desktop.assertShipKeys@desktop', 'devkit.missingShipKeys@desktop', 'devkit.missingRequiredSecrets@desktop', 'manager.publishing.keys']) {
-          ctx.expect(owed.filter((key) => !answers[caller].empty.includes(key)), caller).toEqual([]);
-        }
-        ctx.expect(answers['config.formatKeys@desktop']['linux.snap']).toEqual(['SNAPCRAFT_STORE_CREDENTIALS']);
-        ctx.expect(answers['config.formatKeys@desktop']['windows.nsis']).toEqual(['WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH']);
-      },
-    },
-  ],
+    for (const caller of ['desktop.assertShipKeys@desktop', 'devkit.missingShipKeys@desktop', 'devkit.missingRequiredSecrets@desktop', 'manager.publishing.keys']) {
+      expect(owed.filter((key) => !answers[caller].empty.includes(key)), caller).toStrictEqual([]);
+    }
+    expect(answers['config.formatKeys@desktop']['linux.snap']).toStrictEqual(['SNAPCRAFT_STORE_CREDENTIALS']);
+    expect(answers['config.formatKeys@desktop']['windows.nsis']).toStrictEqual(['WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH']);
+  });
 });

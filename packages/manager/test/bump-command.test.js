@@ -11,7 +11,7 @@
  *
  * Real files on disk, run through the real command: nothing is stubbed.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -93,77 +93,61 @@ async function runBump(cwd, ...tokens) {
   }
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'bump-command',
-  tests: [
-    {
-      name: 'a bare run prints the brand and its version, and writes nothing',
-      run: async (ctx) => {
-        const brand = stageBrand();
-        const before = fs.readFileSync(path.join(brand, 'package.json'), 'utf8');
+describe('bump-command', () => {
+  test('a bare run prints the brand and its version, and writes nothing', async () => {
+    const brand = stageBrand();
+    const before = fs.readFileSync(path.join(brand, 'package.json'), 'utf8');
 
-        const { text, code } = await runBump(brand);
+    const { text, code } = await runBump(brand);
 
-        ctx.expect(text.trim(), 'the brand id and the one version, nothing else').toBe('fixture-brand v0.1.0');
-        ctx.expect(code, 'a report exits clean').toBe(undefined);
-        ctx.expect(fs.readFileSync(path.join(brand, 'package.json'), 'utf8'), 'a bare run is a read').toBe(before);
-      },
-    },
+    expect(text.trim(), 'the brand id and the one version, nothing else').toBe('fixture-brand v0.1.0');
+    expect(code, 'a report exits clean').toBe(undefined);
+    expect(fs.readFileSync(path.join(brand, 'package.json'), 'utf8'), 'a bare run is a read').toBe(before);
+  });
 
-    {
-      name: '`patch` moves the root AND every target AND the lock, together',
-      run: async (ctx) => {
-        const brand = stageBrand();
+  test('`patch` moves the root AND every target AND the lock, together', async () => {
+    const brand = stageBrand();
 
-        const { text, code } = await runBump(brand, 'patch');
+    const { text, code } = await runBump(brand, 'patch');
 
-        ctx.expect(versions(brand), 'the root is the master and every target followed it').toEqual({
-          root: '0.1.1', web: '0.1.1', desktop: '0.1.1', lockWeb: '0.1.1', lockDesktop: '0.1.1',
-        });
-        ctx.expect(code).toBe(undefined);
+    expect(versions(brand), 'the root is the master and every target followed it').toStrictEqual({
+      root: '0.1.1', web: '0.1.1', desktop: '0.1.1', lockWeb: '0.1.1', lockDesktop: '0.1.1',
+    });
+    expect(code).toBe(undefined);
 
-        ctx.expect(text, 'the summary names both numbers').toMatch(/0\.1\.0 -> 0\.1\.1/);
-        ctx.expect(text, 'one line per file written').toMatch(/targets[\\/]desktop[\\/]package\.json 0\.1\.0 -> 0\.1\.1/);
-        ctx.expect(text, 'and says the commit is still the ship flow\'s').toMatch(/chore\(release\)/);
+    expect(text, 'the summary names both numbers').toMatch(/0\.1\.0 -> 0\.1\.1/);
+    expect(text, 'one line per file written').toMatch(/targets[\\/]desktop[\\/]package\.json 0\.1\.0 -> 0\.1\.1/);
+    expect(text, 'and says the commit is still the ship flow\'s').toMatch(/chore\(release\)/);
 
-        // It is a VERSION verb, not a release verb: nothing is committed or tagged.
-        ctx.expect(fs.existsSync(path.join(brand, '.git'))).toBe(false);
-      },
-    },
+    // It is a VERSION verb, not a release verb: nothing is committed or tagged.
+    expect(fs.existsSync(path.join(brand, '.git'))).toBe(false);
+  });
 
-    {
-      name: 'minor and major are the other two kinds, and an unknown token is refused naming all three',
-      run: async (ctx) => {
-        const brand = stageBrand();
+  test('minor and major are the other two kinds, and an unknown token is refused naming all three', async () => {
+    const brand = stageBrand();
 
-        await runBump(brand, 'minor');
-        ctx.expect(versions(brand).root).toBe('0.2.0');
+    await runBump(brand, 'minor');
+    expect(versions(brand).root).toBe('0.2.0');
 
-        await runBump(brand, 'major');
-        ctx.expect(versions(brand).desktop, 'every target followed the major too').toBe('1.0.0');
+    await runBump(brand, 'major');
+    expect(versions(brand).desktop, 'every target followed the major too').toBe('1.0.0');
 
-        const { text, code } = await runBump(brand, 'v2');
-        ctx.expect(text).toMatch(/Unknown bump "v2"/);
-        ctx.expect(text, 'the error names what the verb does take').toMatch(/patch, minor, major/);
-        ctx.expect(code).toBe(1);
-        ctx.expect(versions(brand).root, 'a refused token writes nothing').toBe('1.0.0');
-      },
-    },
+    const { text, code } = await runBump(brand, 'v2');
+    expect(text).toMatch(/Unknown bump "v2"/);
+    expect(text, 'the error names what the verb does take').toMatch(/patch, minor, major/);
+    expect(code).toBe(1);
+    expect(versions(brand).root, 'a refused token writes nothing').toBe('1.0.0');
+  });
 
-    {
-      name: 'outside a brand it refuses: there is no nearest manifest to bump instead',
-      run: async (ctx) => {
-        const loose = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-bump-loose-')));
-        fs.writeFileSync(path.join(loose, 'package.json'), '{"name":"standalone","version":"1.2.3"}\n');
+  test('outside a brand it refuses: there is no nearest manifest to bump instead', async () => {
+    const loose = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-bump-loose-')));
+    fs.writeFileSync(path.join(loose, 'package.json'), '{"name":"standalone","version":"1.2.3"}\n');
 
-        const { text, code } = await runBump(loose, 'patch');
+    const { text, code } = await runBump(loose, 'patch');
 
-        ctx.expect(text).toMatch(/Not inside a brand monorepo/);
-        ctx.expect(text, 'the error names where the verb belongs').toMatch(/omega bump` at the brand root/);
-        ctx.expect(code).toBe(1);
-        ctx.expect(read(path.join(loose, 'package.json')).version, 'the standalone manifest is untouched').toBe('1.2.3');
-      },
-    },
-  ],
+    expect(text).toMatch(/Not inside a brand monorepo/);
+    expect(text, 'the error names where the verb belongs').toMatch(/omega bump` at the brand root/);
+    expect(code).toBe(1);
+    expect(read(path.join(loose, 'package.json')).version, 'the standalone manifest is untouched').toBe('1.2.3');
+  });
 });
