@@ -322,12 +322,12 @@ module.exports = defineCases({
         const { stageProject, runRunnerChild } = require('./_runner-child.js');
         const dir = stageProject({
           '_init.js': [
-            "const fs = require('node:fs');",
-            "const path = require('node:path');",
-            'module.exports = ({ projectRoot, config }) => ({',
+            "import fs from 'node:fs';",
+            "import path from 'node:path';",
+            'export default ({ projectRoot, config }) => ({',
             '  accounts: [],',
             '  setup(ctx) {',
-            "    const file = path.join(__dirname, 'init-marker.json');",
+            "    const file = path.join(import.meta.dirname, 'init-marker.json');",
             "    const prior = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { count: 0 };",
             '    fs.writeFileSync(file, JSON.stringify({ keys: Object.keys(ctx).sort(), count: prior.count + 1 }));',
             '  },',
@@ -368,7 +368,7 @@ module.exports = defineCases({
       async run() {
         const { stageProject, runRunnerChild } = require('./_runner-child.js');
         const dir = stageProject({
-          '_init.js': "throw new Error('broken init');\n",
+          '_init.js': "throw new Error('broken init');\nexport default () => ({});\n",
           'unit/never.test.js': [
             "const fs = require('node:fs');",
             "const path = require('node:path');",

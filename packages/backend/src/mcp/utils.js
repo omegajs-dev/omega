@@ -70,12 +70,12 @@ function loadConsumerTools(cwd) {
 
   for (const tool of consumerTools) {
     if (!tool.name || !tool.description) {
-      console.error(`[@omega.js/backend MCP] Consumer tool missing name or description:`, tool);
+      console.error(`[@omega.js/backend:mcp] Consumer tool missing name or description:`, tool);
       return [];
     }
 
     if (!tool.path && !tool.handler) {
-      console.error(`[@omega.js/backend MCP] Consumer tool "${tool.name}" must have a path or handler`);
+      console.error(`[@omega.js/backend:mcp] Consumer tool "${tool.name}" must have a path or handler`);
       return [];
     }
 

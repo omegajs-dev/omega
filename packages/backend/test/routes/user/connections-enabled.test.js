@@ -55,7 +55,7 @@ const record = (step) => `(global['${CALL_STATE}'] = global['${CALL_STATE}'] || 
 // Every network step is an override that records itself, so "no step ran" is a
 // count and the lane needs no authorization server behind it.
 const PROVIDER_SOURCE = [
-  'module.exports = {',
+  'export default {',
   `  provider: '${PROVIDER_ID}',`,
   "  name: 'Enabled Fixture',",
   "  urls: { authorize: 'https://provider.test/a', token: 'https://provider.test/t' },",

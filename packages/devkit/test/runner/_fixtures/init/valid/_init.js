@@ -1,5 +1,5 @@
 // Records what the factory and setup received into the `record` factory argument.
-module.exports = (factoryArgs) => {
+export default (factoryArgs) => {
   factoryArgs.record.push({ step: 'factory', keys: Object.keys(factoryArgs).sort(), projectRoot: factoryArgs.projectRoot, flavor: factoryArgs.flavor });
   return {
     async setup(ctx) {

@@ -327,7 +327,7 @@ module.exports = defineCases({
       async run({ expect }) {
         const omega = brandDir({
           'unrevokable-793': [
-            'module.exports = {',
+            'export default {',
             "  provider: 'unrevokable-793',",
             "  name: 'Unrevokable',",
             "  urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' },",
@@ -387,7 +387,7 @@ module.exports = defineCases({
 
       async run({ expect }) {
         const omega = brandDir({
-          'public-fixture-785': "module.exports = { provider: 'public-fixture-785', name: 'Public Fixture', urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' }, async identity() { return { id: 'x' }; } };",
+          'public-fixture-785': "export default { provider: 'public-fixture-785', name: 'Public Fixture', urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' }, async identity() { return { id: 'x' }; } };",
         });
 
         // The credentials as the LANE resolves them for a provider whose
@@ -528,8 +528,8 @@ module.exports = defineCases({
         const shape = "urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' }, async identity() { return { id: 'x' }; }";
 
         const omega = brandDir({
-          google: `module.exports = { provider: 'google', name: 'Brand Google', ${shape} };`,
-          'house-provider': `module.exports = { provider: 'house-provider', name: 'House', ${shape} };`,
+          google: `export default { provider: 'google', name: 'Brand Google', ${shape} };`,
+          'house-provider': `export default { provider: 'house-provider', name: 'House', ${shape} };`,
         });
 
         const shadowed = loadProvider('google', omega);
@@ -547,6 +547,28 @@ module.exports = defineCases({
         const noBrand = loadProvider('discord', null);
 
         expect(noBrand.connectionProvider.provider, 'and a caller with no omega reads the package dir alone').toBe('discord');
+      },
+    },
+
+    {
+      name: 'a-module-exports-brand-provider-is-refused-naming-the-file-and-the-es-module-form',
+
+      async run({ expect }) {
+        const omega = brandDir({
+          'old-form-provider': "module.exports = { provider: 'old-form-provider', name: 'Old Form', urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' }, async identity() { return { id: 'x' }; } };",
+        });
+
+        let thrown = null;
+
+        try {
+          loadProvider('old-form-provider', omega);
+        } catch (e) {
+          thrown = e;
+        }
+
+        expect(thrown, 'the old form is refused, never loaded').toBeTruthy();
+        expect(thrown.message, 'the refusal names the file and the form it must take').toContain('old-form-provider.js must be an ES module with one default export (export default { ... })');
+        expect(thrown.message.includes(omega.cwd), `by its basename, never the deployed path: ${thrown.message}`).toBe(false);
       },
     },
 
@@ -574,10 +596,10 @@ module.exports = defineCases({
         const identity = "async identity() { return { id: 'x' }; }";
 
         const omega = brandDir({
-          'no-authorize': `module.exports = { provider: 'no-authorize', urls: { token: 'https://brand.test/t' }, ${identity} };`,
-          'no-token': `module.exports = { provider: 'no-token', urls: { authorize: 'https://brand.test/a' }, ${identity} };`,
-          'no-identity': "module.exports = { provider: 'no-identity', urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' } };",
-          'bad-pkce': `module.exports = { provider: 'bad-pkce', pkce: 'plain', urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' }, ${identity} };`,
+          'no-authorize': `export default { provider: 'no-authorize', urls: { token: 'https://brand.test/t' }, ${identity} };`,
+          'no-token': `export default { provider: 'no-token', urls: { authorize: 'https://brand.test/a' }, ${identity} };`,
+          'no-identity': "export default { provider: 'no-identity', urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' } };",
+          'bad-pkce': `export default { provider: 'bad-pkce', pkce: 'plain', urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' }, ${identity} };`,
         });
 
         const expected = [
@@ -616,7 +638,7 @@ module.exports = defineCases({
         const providerName = 'failing-exchange';
         const omega = brandDir({
           [providerName]: [
-            'module.exports = {',
+            'export default {',
             `  provider: '${providerName}',`,
             "  name: 'Failing Exchange',",
             "  urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' },",

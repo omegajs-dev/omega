@@ -135,5 +135,41 @@ module.exports = defineCases({
         ctx.expect(error && error.message).toBe(`${cjs} must be an ES module with one default export (export default [ ... ])`);
       },
     },
+
+    {
+      name: 'the object kind answers an ES module object and refuses a module.exports one by name',
+      run: async (ctx) => {
+        const root = project(ctx, {
+          'esm/provider.js': "export default { provider: 'fixture', urls: { token: 'https://provider.test/t' } };\n",
+          'cjs/provider.js': "module.exports = { provider: 'fixture' };\n",
+        });
+        const esm = path.join(root, 'esm', 'provider.js');
+        const cjs = path.join(root, 'cjs', 'provider.js');
+
+        ctx.expect(defaultExport(esm, require(esm), 'object')).toEqual({ provider: 'fixture', urls: { token: 'https://provider.test/t' } });
+
+        const error = await caught(() => defaultExport(cjs, require(cjs), 'object'));
+
+        ctx.expect(error && error.message).toContain(`${cjs} must be an ES module with one default export (`);
+      },
+    },
+
+    {
+      name: 'the factory kind answers an ES module function and refuses a module.exports one with the synchronous factory form',
+      run: async (ctx) => {
+        const root = project(ctx, {
+          'esm/_init.js': 'export default ({ projectRoot }) => ({ projectRoot });\n',
+          'cjs/_init.js': 'module.exports = ({ projectRoot }) => ({ projectRoot });\n',
+        });
+        const esm = path.join(root, 'esm', '_init.js');
+        const cjs = path.join(root, 'cjs', '_init.js');
+
+        ctx.expect(defaultExport(esm, require(esm), 'factory')({ projectRoot: '/p' })).toEqual({ projectRoot: '/p' });
+
+        const error = await caught(() => defaultExport(cjs, require(cjs), 'factory'));
+
+        ctx.expect(error && error.message).toBe(`${cjs} must be an ES module with one default export (export default (...) => ({ ... }))`);
+      },
+    },
   ],
 });

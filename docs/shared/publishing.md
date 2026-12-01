@@ -28,7 +28,7 @@ in backend/web/desktop/extension; `@omega.js/backend` and `@omega.js/mcp-router`
 manager: the EXACT family version (0.57.0 today), not carets, because the family is
 lockstep (below).
 
-**The Node floor follows where the code runs** ([#1126](https://github.com/Omega-JS-Stack/omega/issues/1126)): code that runs inside Cloud Functions (`@omega.js/backend`, `@omega.js/client` and the internals vendored into the backend: devkit, config, account, analytics, monitoring) declares the Functions runtime's floor, `engines.node` `>=22`, equal to the backend's `omega.functionsRuntime`; every other package (web, desktop, extension, manager, mcp-router, template-kit) declares the toolchain floor, `>=24`.
+**The Node floor follows where the code runs** ([#1126](https://github.com/Omega-JS-Stack/omega/issues/1126)): code that runs inside Cloud Functions (`@omega.js/backend`, `@omega.js/client` and the internals vendored into the backend: devkit, config, account, analytics, monitoring) declares the Functions-side floor, `engines.node` `>=22.22` (past 22.12, the release that loads an ES module through `require()`, and the floor workkit declares), whose major equals the backend's `omega.functionsRuntime`; the root manifest declares it as well; every other package (web, desktop, extension, manager, mcp-router, template-kit) declares the toolchain floor, `>=24`.
 
 ## Lockstep — the family ships ONE version ([#794](https://github.com/Omega-JS-Stack/omega/issues/794))
 

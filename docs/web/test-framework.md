@@ -216,14 +216,14 @@ module.exports = defineCases({
 
 ## `test/_init.js`: pre-test lifecycle hook
 
-The runner loads an optional `test/_init.js` and runs it **once, after the build and before the first case**, the smoke cases included (it is not itself a suite: without the `.test.js` suffix it is never discovered). It goes through devkit's one loader (`@omega.js/devkit/test/init-hooks`), the one backend, desktop and extension read, so the shape is one shape: the module **must export a function**, `module.exports = (ctx) => ({ ... })`, called with `{ projectRoot }`, returning an object whose `async setup({ projectRoot })` seeds any fixture a suite needs. There is no `cleanup` hook and no `accounts` field: tests clean up after themselves. A hook that fails to load, exports a non-function, whose factory throws or returns a non-object, or whose `setup` throws, fails the run: one failing entry names the file and carries the cause, no case runs, and `omega test` exits 1.
+The runner loads an optional `test/_init.js` and runs it **once, after the build and before the first case**, the smoke cases included (it is not itself a suite: without the `.test.js` suffix it is never discovered). It goes through devkit's one loader (`@omega.js/devkit/test/init-hooks`), the one backend, desktop and extension read, so the shape is one shape: the file **is an ES module whose one default export is a synchronous factory** (a factory that returns a promise stops the run), `export default (ctx) => ({ ... })`, called with `{ projectRoot }`, returning an object whose `async setup({ projectRoot })` seeds any fixture a suite needs. There is no `cleanup` hook and no `accounts` field: tests clean up after themselves. A hook that fails to load, is a `module.exports` file or a default export that is not a function (refused by name, `must be an ES module with one default export`), whose factory throws, returns a promise or returns a non-object, or whose `setup` throws, fails the run: one failing entry names the file and carries the cause, no case runs, and `omega test` exits 1.
 
 ```javascript
 // test/_init.js
-const fs = require('fs');
-const path = require('path');
+import fs from 'fs';
+import path from 'path';
 
-module.exports = ({ projectRoot }) => ({
+export default ({ projectRoot }) => ({
   async setup() {
     fs.mkdirSync(path.join(projectRoot, '.temp'), { recursive: true });
   },

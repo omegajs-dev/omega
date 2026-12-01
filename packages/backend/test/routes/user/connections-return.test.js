@@ -57,7 +57,7 @@ function restoreEnv() {
 // A provider that overrides every network step, so the whole lane runs with no
 // authorization server behind it.
 const PROVIDER_SOURCE = [
-  'module.exports = {',
+  'export default {',
   `  provider: '${PROVIDER_ID}',`,
   "  name: 'Return Fixture',",
   "  urls: { authorize: 'https://provider.test/a', token: 'https://provider.test/t' },",

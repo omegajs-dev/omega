@@ -45,7 +45,7 @@ const IDENTITY_ID = 'provider-account-793';
 /** The fixture provider: every network step is an override, `identity` included. */
 function providerSource({ identity = `{ id: '${IDENTITY_ID}', name: 'Fixture User' }` } = {}) {
   return [
-    'module.exports = {',
+    'export default {',
     `  provider: '${PROVIDER_ID}',`,
     "  name: 'Identity Fixture',",
     "  urls: { authorize: 'https://provider.test/a', token: 'https://provider.test/t' },",

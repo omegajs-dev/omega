@@ -1,8 +1,9 @@
 /**
  * engines-floor: the family's Node floor follows where the code runs. Code
- * inside Cloud Functions carries the Functions runtime's floor, the backend's
- * `omega.functionsRuntime` (1st gen tops out below the toolchain); every other
- * package carries the toolchain floor, 24.
+ * inside Cloud Functions, and the monorepo root, carry the Functions floor, a
+ * release of the Functions runtime's major (`omega.functionsRuntime`; 1st gen
+ * tops out below the toolchain). Every other package carries the toolchain
+ * floor, 24.
  *
  * The Functions side is the backend and every family package it carries, as a
  * runtime dependency or a vendored internal, and whatever those carry at runtime.
@@ -13,8 +14,10 @@ const defineCases = require('@omega.js/devkit/test/define-cases');
 const fs = require('fs');
 const path = require('path');
 
+const ROOT_MANIFEST = path.join(__dirname, '..', 'package.json');
 const PACKAGES_DIR = path.join(__dirname, '..', 'packages');
 const TOOLCHAIN_FLOOR = '>=24';
+const FUNCTIONS_FLOOR = '>=22.22';
 
 // Every workspace package's manifest, by its folder name.
 function manifests() {
@@ -44,15 +47,24 @@ module.exports = defineCases({
   description: 'engines-floor',
   tests: [
     {
-      name: 'Functions-side packages declare the Functions runtime floor; every other package declares >=24',
+      name: 'the Functions floor is a release of the Functions runtime major',
       run: (ctx) => {
-        const byFolder = manifests();
-        const runtime = byFolder.backend.omega.functionsRuntime;
+        const runtime = manifests().backend.omega.functionsRuntime;
         ctx.expect(runtime, 'the backend names its Functions runtime').toBeTruthy();
 
+        const floorMajor = FUNCTIONS_FLOOR.replace(/^>=/, '').split('.')[0];
+        ctx.expect(floorMajor, `${FUNCTIONS_FLOOR} against functionsRuntime ${runtime}`).toBe(String(parseInt(runtime, 10)));
+      },
+    },
+    {
+      name: `Functions-side packages and the root declare ${FUNCTIONS_FLOOR}; every other package declares ${TOOLCHAIN_FLOOR}`,
+      run: (ctx) => {
+        const byFolder = manifests();
         const side = functionsSide(byFolder);
-        const wrong = Object.values(byFolder)
-          .map((manifest) => ({ name: manifest.name, want: side.has(manifest.name) ? `>=${runtime}` : TOOLCHAIN_FLOOR, has: (manifest.engines || {}).node }))
+        const root = JSON.parse(fs.readFileSync(ROOT_MANIFEST, 'utf8'));
+
+        const wrong = [{ name: '<root>', want: FUNCTIONS_FLOOR, has: (root.engines || {}).node }]
+          .concat(Object.values(byFolder).map((manifest) => ({ name: manifest.name, want: side.has(manifest.name) ? FUNCTIONS_FLOOR : TOOLCHAIN_FLOOR, has: (manifest.engines || {}).node })))
           .filter(({ want, has }) => want !== has)
           .map(({ name, want, has }) => `${name}: engines.node is ${has}, wants ${want}`);
 

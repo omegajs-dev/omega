@@ -1,6 +1,7 @@
 /**
- * The two tools a handler-loading case reads: a scratch tree of real handler
- * files, and the outcome a promise settled with.
+ * The tools a handler-loading case reads: a scratch tree of real handler
+ * files, the outcome a promise settled with, and one real POST through the
+ * `omega_api` dispatch.
  * (Underscore-prefixed: the runner skips _ files in discovery.)
  */
 const fs = require('node:fs');
@@ -39,4 +40,38 @@ async function settle(promise) {
   }
 }
 
-module.exports = { scratch, settle };
+/**
+ * One JSON POST through the real `omega_api` dispatch on a local express app
+ * (the body parsed as Cloud Functions does), answered and closed.
+ * @param {object} omega - The instance whose dispatch serves it.
+ * @param {string} urlPath - The request path, `/omega/<route>`.
+ * @param {object} body - The JSON body.
+ * @param {object} [headers] - Extra request headers (the caller's credential).
+ * @returns {Promise<{ status: number, text: string }>} The answer.
+ */
+async function dispatchPost(omega, urlPath, body, headers = {}) {
+  const express = require('express');
+  const { dispatch } = require('../../dist/omega/router.js');
+  const app = express();
+
+  app.use(express.json());
+  app.use((req, res) => dispatch(omega, req, res));
+
+  const server = await new Promise((resolve) => {
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${urlPath}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+
+    return { status: response.status, text: await response.text() };
+  } finally {
+    server.close();
+  }
+}
+
+module.exports = { scratch, settle, dispatchPost };

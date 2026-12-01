@@ -3,7 +3,7 @@
  * Admin-only endpoint to process payment events
  */
 import jetpack from 'fs-jetpack';
-import { pathToFileURL } from 'url';
+import { loadHandler } from '../../../libraries/load-handler.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
 
@@ -36,7 +36,8 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   // Load provider
   let provider;
   try {
-    provider = new ((await import(pathToFileURL(providerPath).href)).default);
+    const Provider = loadHandler(providerPath);
+    provider = new Provider();
     provider.omega = omega;
   } catch (e) {
     ctx.error('Subprovider failed to load:', providerPath, e);

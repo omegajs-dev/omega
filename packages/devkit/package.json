@@ -20,6 +20,7 @@
     "./stop-signals": "./src/stop-signals.js",
     "./process-tree": "./src/process-tree.js",
     "./bare-requires": "./src/bare-requires.js",
+    "./load-forms": "./src/load-forms.js",
     "./run-consumer-hook": "./src/run-consumer-hook.js",
     "./translation-include": "./src/translation-include.js",
     "./env-watch": "./src/env-watch.js",
@@ -115,7 +116,7 @@
     "test": "node src/test/cli.js --isolation=process"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.22"
   },
   "author": "ITW Creative Works",
   "license": "Elastic-2.0",

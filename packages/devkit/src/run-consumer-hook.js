@@ -13,7 +13,9 @@ const path = require('node:path');
 // The kinds a default export may be: its check, and the form a refusal names
 const KINDS = {
   function: { is: (value) => typeof value === 'function', form: 'export default async (...) => {}' },
+  factory: { is: (value) => typeof value === 'function', form: 'export default (...) => ({ ... })' },
   array: { is: Array.isArray, form: 'export default [ ... ]' },
+  object: { is: (value) => value !== null && typeof value === 'object' && !Array.isArray(value), form: 'export default { ... }' },
 };
 
 /**
@@ -21,8 +23,8 @@ const KINDS = {
  * the file and the one form it must take.
  * @param {string} file - The file's absolute path, for the refusal.
  * @param {*} loaded - What `require(file)` answered.
- * @param {'function'|'array'} [kind='function'] - What the default export must be.
- * @returns {Function|Array} The default export.
+ * @param {'function'|'factory'|'array'|'object'} [kind='function'] - What the default export must be.
+ * @returns {Function|Array|object} The default export.
  */
 function defaultExport(file, loaded, kind = 'function') {
   // require() of an ES module answers its namespace object; a CommonJS file

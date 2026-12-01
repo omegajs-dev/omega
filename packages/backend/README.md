@@ -18,7 +18,7 @@ npm install @omega.js/backend
 ```
 
 **Requirements:**
-- Node.js 22
+- Node.js 22.22 or newer (Cloud Functions runs the Node 22 runtime)
 - Firebase project with Firestore and Authentication enabled
 - `service-account.json` - Firebase service account credentials
 - `config/omega.json5` - OMEGA configuration file (in your functions directory)
@@ -793,7 +793,7 @@ Bare runs and bare paths are PROJECT-scoped (C5); reach the framework corpus exp
 
 ### Writing Tests
 
-A case file exports its spec through `defineCases`, from the public test API (`@omega.js/backend/test`). Every case receives the real `omega` instance, a real `ctx`, `http`, `accounts`, `firestore` and the rest of the emulator layer's extras, and asserts with the `expect` it receives beside them (`toBe`, `toEqual`, `toBeTruthy`, `toBeSuccess()`, `toBeError(status)`, `toHaveProperty`, `toContain`, `toBeTypeOf`, `expect.fail` and the rest of devkit's matchers). The test command runs every suite in ONE process on devkit's shared runner and ends on one Results block; `--filter=<text>`, `--extended`, `--lane=<name>` and `--reporter=json` shape the run. An optional `test/_init.js` is a factory, `({ projectRoot, config, omega, ctx }) => ({ accounts, setup })`, that declares extra test accounts and seeds fixtures; if it fails to load or throws, the run stops and names the file.
+A case file exports its spec through `defineCases`, from the public test API (`@omega.js/backend/test`). Every case receives the real `omega` instance, a real `ctx`, `http`, `accounts`, `firestore` and the rest of the emulator layer's extras, and asserts with the `expect` it receives beside them (`toBe`, `toEqual`, `toBeTruthy`, `toBeSuccess()`, `toBeError(status)`, `toHaveProperty`, `toContain`, `toBeTypeOf`, `expect.fail` and the rest of devkit's matchers). The test command runs every suite in ONE process on devkit's shared runner and ends on one Results block; `--filter=<text>`, `--extended`, `--lane=<name>` and `--reporter=json` shape the run. An optional `test/_init.js` is an ES module whose default export is a factory, `export default ({ projectRoot, config, omega, ctx }) => ({ accounts, setup })`, that declares extra test accounts and seeds fixtures; if it fails to load, is a `module.exports` file or throws, the run stops and names the file.
 
 **Suite** - Sequential tests with shared state (stops on first failure):
 

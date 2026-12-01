@@ -1,1 +1,1 @@
-module.exports = { setup() {} };
+export default { setup() {} };

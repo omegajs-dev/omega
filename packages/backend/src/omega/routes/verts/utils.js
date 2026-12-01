@@ -358,7 +358,7 @@ async function getVertById(omega, id, options) {
  * markup, css, and script contract. This function only maps the stored vert
  * shape onto the renderer's options; no template lives here.
  *
- * Node >=22 (the declared engines floor and the pinned Functions runtime)
+ * Node >=22.22 (the declared engines floor; the Functions runtime is 22)
  * loads the client's ESM module through require() directly.
  */
 async function renderVertUnit(options) {
@@ -386,18 +386,10 @@ async function renderVertUnit(options) {
 }
 
 /**
- * Build a vert's click destination: its stored link tagged with the vert UTM
- * set. The tagging itself lives in the ONE helper both lanes share
- * (@omega.js/client's `modules/vert-document.js` — the client's promo lane
- * tags its own link with the same function), so existing params on an
- * advertiser's URL win here exactly as they do there.
- *
- * Node >=22 (the declared engines floor and the pinned Functions runtime)
- * loads the client's ESM module through require() directly.
- *
- * utm_source is the HOST brand's own id (the `brand` param the client sends
- * with the impression and the serve route stamps on this redirect URL), with
- * the parent host as the fallback when no id came along.
+ * Build a vert's click destination: its stored link tagged by the ONE UTM
+ * helper both lanes share (@omega.js/client's `modules/vert-document.js`), so
+ * an advertiser's own params win here as there. utm_source is the host brand's
+ * id (the `brand` param the serve route stamps), else the parent host.
  *
  * @param {object} vert - the stored vert ({ id, link })
  * @param {string} [parentHost] - the referring host (utm_source fallback)

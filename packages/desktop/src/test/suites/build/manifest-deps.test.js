@@ -16,6 +16,7 @@
 const path = require('path');
 const fs = require('fs');
 const { builtinModules } = require('module');
+const { packageName } = require('@omega.js/devkit/load-forms');
 const defineCases = require('@omega.js/devkit/test/define-cases');
 
 const PACKAGE_ROOT = path.join(__dirname, '..', '..', '..', '..');
@@ -52,7 +53,7 @@ function requiredPackages(dir) {
           continue;
         }
 
-        const name = specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0];
+        const name = packageName(specifier);
         if (builtinModules.includes(name)) {
           continue;
         }

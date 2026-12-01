@@ -26,6 +26,7 @@
 const path = require('path');
 const { isBuiltin } = require('node:module');
 const jetpack = require('fs-jetpack');
+const { packageName } = require('../../dist/vendor/devkit/load-forms.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 const PACKAGE_DIR = path.join(__dirname, '..', '..');
@@ -204,7 +205,7 @@ module.exports = defineCases({
               const specifier = match[2];
               if (specifier.startsWith('.') || specifier.startsWith('/')) continue;
 
-              const name = specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0];
+              const name = packageName(specifier);
               if (isBuiltin(name) || RUNTIME_DEPENDENCIES[name]) continue;
 
               failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} requires '${specifier}', which is not a builtin or a runtime dependency`);

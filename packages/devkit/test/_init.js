@@ -2,10 +2,10 @@
  * Devkit's test lifecycle hook: before the first case, sweep the dead-pid
  * `.temp/<suite>-<pid>` dirs earlier runs left (fixtures are per-pid); files stay.
  */
-const fs = require('node:fs');
-const path = require('node:path');
+import fs from 'node:fs';
+import path from 'node:path';
 
-const TEMP_DIR = path.join(__dirname, '..', '.temp');
+const TEMP_DIR = path.join(import.meta.dirname, '..', '.temp');
 
 /** Whether a pid names a live process. */
 function alive(pid) {
@@ -17,7 +17,7 @@ function alive(pid) {
   }
 }
 
-module.exports = () => ({
+export default () => ({
   setup() {
     if (!fs.existsSync(TEMP_DIR)) return;
     for (const entry of fs.readdirSync(TEMP_DIR, { withFileTypes: true })) {

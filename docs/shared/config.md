@@ -957,11 +957,11 @@ step loads `config/hooks/account/password.js`; a future onboarding hook would li
   tree's `company/config/hooks/<point>.js` (via `company: { id }`, #677): a company-wide
   hook covers every brand, a single brand can still override it. It is the ONE inheritance
   rule applied to one more relative path, and costs the hook loader no code of its own.
-- **Contract**: plain CJS, `module.exports = ({ … }) => …` (async fine). Each call site
-  documents its hook's signature/return. Absent hook → `loadHook` returns null and the
-  caller uses its default behavior; a hook that EXISTS but is broken (unloadable,
-  non-function export, bad return) throws — an owner who wrote a hook never gets silent
-  fallback.
+- **Contract**: an ES module whose one default export is the hook function, `export default ({ … }) => …` (async fine), read by devkit's `defaultExport`, the check every file-based handler takes. Each call site documents its hook's signature/return.
+  - Absent hook: `loadHook` returns null and the caller uses its default behavior.
+  - A hook that EXISTS but is broken throws, so an owner who wrote a hook never gets silent fallback.
+  - A file that fails to load throws `Hook <hookPath> failed to load (<file>): <message>`.
+  - A `module.exports` file, or a default export that is not a function, throws `<file> must be an ES module with one default export (export default async (...) => {})`; a bad return throws at the call site.
 - **First (and so far only) hook point**: `account/password` —
   `({ email, domain, apex, brand }) => password` (string ≥ 6 chars), letting a company
   formula generate per-brand passwords without ever living in a repo the framework ships.

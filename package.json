@@ -9,7 +9,7 @@
     "brands/*"
   ],
   "engines": {
-    "node": ">=22"
+    "node": ">=22.22"
   },
   "scripts": {
     "start": "node scripts/watch-all.js",

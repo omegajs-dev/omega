@@ -17,7 +17,77 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { stripComments } = require('../../dist/vendor/devkit/load-forms.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+
+// A call of the global fetch: never a method (`client.fetch(`) or a longer name (`prefetch(`)
+const FETCH_CALL = /(?<![\w$.])fetch\s*\(/;
+const LANE_URL = /(?<![\w$])config\.apiUrl\b/;
+// A server the suite listens on itself, on a port the OS picks
+const OWN_SERVER = /\.listen\(\s*(?:0\s*[,)]|\{[^}]*\bport\s*:\s*0\b)/;
+
+/**
+ * Source with each string literal's text blanked, offsets kept; a template's `${...}` stays code.
+ * @param {string} code - Source with its comments already stripped.
+ * @returns {string} The code alone.
+ */
+function blankStrings(code) {
+  const out = code.split('');
+  let i = 0;
+
+  const blank = (from, to) => {
+    for (let k = from; k < to; k += 1) {
+      if (out[k] !== '\n') out[k] = ' ';
+    }
+  };
+
+  while (i < code.length) {
+    const quote = code[i];
+
+    if (quote === "'" || quote === '"') {
+      let end = i + 1;
+      while (end < code.length && code[end] !== quote && code[end] !== '\n') end += code[end] === '\\' ? 2 : 1;
+      blank(i + 1, end);
+      i = end + 1;
+    } else if (quote === '`') {
+      let k = i + 1;
+      while (k < code.length && code[k] !== '`') {
+        if (code[k] === '\\') {
+          blank(k, k + 2);
+          k += 2;
+        } else if (code[k] === '$' && code[k + 1] === '{') {
+          let depth = 1;
+          k += 2;
+          while (k < code.length && depth > 0) {
+            if (code[k] === '{') depth += 1;
+            if (code[k] === '}') depth -= 1;
+            k += 1;
+          }
+        } else {
+          blank(k, k + 1);
+          k += 1;
+        }
+      }
+      i = k + 1;
+    } else {
+      i += 1;
+    }
+  }
+
+  return out.join('');
+}
+
+/**
+ * Whether a live-lane suite fetches a server it cannot follow: its code calls
+ * fetch, and neither reads `config.apiUrl` nor starts its own server on port 0.
+ * @param {string} source - The suite's source.
+ * @returns {boolean} True when the guard names the suite.
+ */
+function fetchesOffTheLane(source) {
+  const code = blankStrings(stripComments(source));
+
+  return FETCH_CALL.test(code) && !LANE_URL.test(code) && !OWN_SERVER.test(code);
+}
 
 // Suites that talk to the RUNNING emulator over raw fetch (the http client
 // already carries apiUrl for everything else)
@@ -67,15 +137,57 @@ module.exports = defineCases({
     },
 
     {
+      name: 'a-fetch-only-in-a-comment-a-string-or-another-name-is-not-a-fetch',
+      async run({ expect }) {
+        const sources = [
+          '// fetch(url) once hit the classic port\nconst n = 1;\n',
+          '/* fetch(url) */\nconst n = 1;\n',
+          "const why = 'never fetch(url) here';\n",
+          'const label = `fetch(${name})`;\n',
+          'await prefetch(url);\n',
+          'await client.fetch(url);\n',
+        ];
+
+        for (const source of sources) {
+          expect(fetchesOffTheLane(source), source).toBe(false);
+        }
+      },
+    },
+
+    {
+      name: 'a-fetch-that-reads-the-lane-url-passes',
+      async run({ expect }) {
+        expect(fetchesOffTheLane('async run({ config }) {\n  await fetch(`${config.apiUrl}/omega/mcp`);\n}\n')).toBe(false);
+      },
+    },
+
+    {
+      name: 'a-fetch-against-a-server-the-suite-started-on-port-0-passes',
+      async run({ expect }) {
+        const source = [
+          "const server = app.listen(0, '127.0.0.1');",
+          'const response = await fetch(`http://127.0.0.1:${server.address().port}/thing`);',
+          '',
+        ].join('\n');
+
+        expect(fetchesOffTheLane(source)).toBe(false);
+      },
+    },
+
+    {
+      name: 'a-fetch-that-does-neither-is-named',
+      async run({ expect }) {
+        expect(fetchesOffTheLane("await fetch('http://example.test/x');\n"), 'a fetch with no lane url and no own server').toBe(true);
+        expect(fetchesOffTheLane("// reads config.apiUrl\nawait fetch(url);\nconst s = 'app.listen(0)';\n"), 'the lane url or a listen in a comment or a string is not code').toBe(true);
+      },
+    },
+
+    {
       name: 'every-fetching-suite-resolves-its-url-from-the-lane-config',
       async run({ expect }) {
-        for (const { relative, source } of suiteFiles()) {
-          if (!source.includes('fetch(')) {
-            continue;
-          }
+        const named = suiteFiles().filter(({ source }) => fetchesOffTheLane(source)).map(({ relative }) => relative);
 
-          expect(source.includes('config.apiUrl'), `${relative} fetches without reading config.apiUrl — it cannot follow a bumped lane`).toBe(true);
-        }
+        expect(named, `these suites fetch without reading config.apiUrl or starting their own server, so they cannot follow a bumped lane:\n${named.join('\n')}`).toEqual([]);
       },
     },
 

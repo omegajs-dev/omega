@@ -36,10 +36,17 @@ input, not its implementation. The legacy repos stay read-only reference
 - Backend: every route, schema, event, cron job and auth hook file, and the consumer `mcp.js`. A CommonJS `mcp.js` (`module.exports = [ ... ]`) served its tools before and is refused by name now, `<file> must be an ES module with one default export (export default [ ... ])`; by hand, `module.exports = [` becomes `export default [`.
 - Desktop: every `hooks/**/*.js` file, and `src/integrations/{tray,menu,context-menu}/index.js`. An integration edit shows on the next launch.
 - Extension: every `hooks/**/*.js` file. Only the nested path runs (`hooks/build/pre.js`); a flat `hooks/build:pre.js` is never read.
-- Stays CommonJS: helper and provider modules beside a handler, the backend's `src/index.js`, and every test file. A test that requires a handler reads its default export.
+- Stays CommonJS: helper modules beside a handler, the backend's `src/index.js`, and every test file but `test/_init.js` (below). A test that requires a handler reads its default export.
 - By hand, in each such file: `module.exports =` becomes `export default`, a top-level `require` becomes `import` (a lazy one inside a function becomes `await import()`), and `__dirname` becomes `import.meta.dirname`.
 - By hand, in a backend target's own `test/unit/registration.test.js`: `const handler = require(file);` becomes `const handler = require(file).default;`, as the scaffold's copy reads.
 - A named helper hung on a handler function moves to a sibling module, imported from there. A relative `import` names its file with the `.js` extension.
+- Four more kinds of consumer file take the same form, each refused by name otherwise ([#1174](https://github.com/Omega-JS-Stack/omega/issues/1174)):
+  - a brand-root config hook (`config/hooks/<point>.js`, the company tree's too): `export default` the hook function;
+  - every target's `test/_init.js`: `export default` the factory, still synchronous;
+  - a backend's payment provider (`payment-providers/<productId>.js`): `export default class`, and its settings `defaults.js`: `export default` the function;
+  - a backend's own connection provider (`connections/<name>.js`): `export default { ... }`, refused otherwise with `<file> must be an ES module with one default export (export default { ... })`.
+- By hand, in each such file: the same step as above, `module.exports =` becomes `export default`.
+- The Node floor of the Functions-side packages (backend, client, devkit, config, account, analytics, monitoring) and of the monorepo root is `>=22.22`. By hand: run Node 22.22 or newer locally; the Cloud Functions pin (`"node": "22"`) does not change.
 - No `omega migrate` rule: the by-hand step above is the whole migration.
 
 ## 2026-11-11: the web build derives the brand image from the brandmark ([#1066](https://github.com/Omega-JS-Stack/omega/issues/1066))

@@ -98,11 +98,11 @@ function runNode(fixture, nodeArgs, { env = {} } = {}) {
  * Run one createRunner scenario of drive-runner.js in its own process and
  * read back `{ result, error, calls }`, plus the child's own output.
  */
-function runScenario(name, arg = '') {
+function runScenario(name, arg = '', { env = {} } = {}) {
   const out = tempPath(`${name}.json`);
   const result = spawnSync(process.execPath, [DRIVE_RUNNER, name, out, arg], {
     cwd: DEVKIT,
-    env: cleanEnv(),
+    env: cleanEnv(env),
     encoding: 'utf8',
     timeout: SPAWN_TIMEOUT,
   });

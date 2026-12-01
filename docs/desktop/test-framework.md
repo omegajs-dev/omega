@@ -139,20 +139,28 @@ Then in your code, gate test-only behavior on `omega.isTesting()` instead of inv
 
 The runner loads an optional `test/_init.js` from **both** test roots — the framework (`<@omega.js/desktop>/test/_init.js`) and the consumer project (`<cwd>/test/_init.js`) — and runs it **once, before any suite** (it is NOT itself run as a test; the `_`-prefix keeps it out of discovery). Mirrors the same hook in @omega.js/backend/UJM/BXM so all four frameworks share one shape.
 
-The module **must export a function** — `module.exports = (ctx) => ({ ... })` — called with `{ projectRoot }` and returning the hook object. It may declare:
+The file **is an ES module whose one default export is a synchronous factory** (a factory that returns a promise stops the run):
 
-- `async setup({ projectRoot })` — runs once before the suites, e.g. to scaffold a fixture file the boot layer needs.
+- Its form is `export default (ctx) => ({ ... })`.
+- The runner calls it with `{ projectRoot }`, and it returns the hook object.
+- The hook object may declare:
+  - `async setup({ projectRoot })`: runs once before the suites, e.g. to scaffold a fixture file the boot layer needs.
 
 There is **no `cleanup` hook** and **no `accounts` field** (unlike @omega.js/backend — these frameworks have no auth/user system): tests clean up after themselves, so there is nothing project-level to tear down.
 
-A hook that fails to load, exports a non-function, whose factory throws or returns a non-object, or whose `setup` throws, fails the run before any suite: the loader (`@omega.js/devkit/test/init-hooks`) throws an `InitHookError` naming the file and carrying the cause, the runner reports it as a failed entry with no case run, and `omega test` exits 1.
+A broken hook fails the run before any suite:
+
+- It fails to load, is of the wrong form, its factory throws, returns a promise or returns a non-object, or its `setup` throws.
+- The loader (`@omega.js/devkit/test/init-hooks`) throws an `InitHookError` naming the file and carrying the cause.
+- The runner reports it as a failed entry with no case run, and `omega test` exits 1.
+- The wrong form is a `module.exports` file, or a default export that is not a function, refused by name: `must be an ES module with one default export`.
 
 ```javascript
 // <cwd>/test/_init.js
-const fs = require('fs');
-const path = require('path');
+import fs from 'fs';
+import path from 'path';
 
-module.exports = ({ projectRoot }) => ({
+export default ({ projectRoot }) => ({
   async setup() {
     // Seed any fixture a suite needs before it runs.
     fs.mkdirSync(path.join(projectRoot, '.temp'), { recursive: true });

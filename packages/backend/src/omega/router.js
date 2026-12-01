@@ -84,7 +84,7 @@ function dispatch(omega, req, res) {
       try {
         await handleMcpRoute(req, res, { omega, routePath: mcpRoutePath });
       } catch (error) {
-        console.error('[@omega.js/backend MCP] Request failed:', error);
+        console.error('[@omega.js/backend:mcp] Request failed:', error);
 
         if (res.headersSent) {
           res.end();

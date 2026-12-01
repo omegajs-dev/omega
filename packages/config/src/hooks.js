@@ -1,35 +1,17 @@
 /**
- * Company/brand hooks — owner-supplied code the frameworks call at named
- * hook points, so company-specific logic (e.g. a password formula) lives in
- * the OWNER'S tree, never in framework source.
- *
- * Layout is NESTED, mirroring the call site that invokes the hook (decided
- * with Ian 2026-07-10): the account service's password step loads
- * `config/hooks/account/password.js`, a future onboarding hook would live
- * under `config/hooks/onboard/…` — one file per hook point, path = the
- * invoking structure, never a flat name-mangled file.
- *
- * Hooks live under `config/` — the established home for owner-authored
- * omega inputs (omega.json5, seo.json5, chatsy.md, …) — and are therefore
- * VERSIONED by default (Ian 2026-07-11: hooks are authored code, and a
- * gitignored hook lost on a fresh clone would silently change behavior —
- * e.g. account passwords falling back to the seed channel). Never `.omega/`,
- * which is machine-owned bookkeeping. Secrets still belong in .env — a hook
- * that needs one reads process.env; owners who truly want a hook out of git
- * add their own `config/hooks/` ignore line.
- *
- * Resolution walks the same hierarchy as the .env cascade: the brand root's
- * own `config/hooks/` first, then the company tree's (the parent brand's
- * `company/config/hooks/`, resolved through company.js), so a company-wide hook
- * covers every brand and a single brand can still override it. It is the ONE
- * inheritance rule (#677) applied to one more relative path, and costs no code
- * of its own. Hooks are plain CJS modules whose
- * `module.exports` IS the hook function; call-site docs define each hook's
- * signature and return contract.
+ * Company/brand hooks: owner-supplied code the frameworks call at named hook
+ * points, so company-specific logic (a password formula) lives in the OWNER'S
+ * tree. One versioned file per point, its path mirroring the call site:
+ * `config/hooks/account/password.js`. The brand root's file wins, else the
+ * company tree's, the one inheritance rule. A hook is an ES module whose one
+ * default export IS the hook function, read by devkit's `defaultExport`; each
+ * call site documents its hook's signature. The why: docs/shared/config.md.
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
+
+const { defaultExport } = require('@omega.js/devkit/run-consumer-hook');
 
 const { resolveCompany } = require('./company.js');
 
@@ -69,8 +51,8 @@ function resolveHook(startRoot, hookPath) {
 /**
  * Load a hook point's function. Absent hooks return null (callers fall
  * through to their default behavior); a hook file that exists but is broken
- * — unloadable, or not exporting a function — throws, because an owner who
- * wrote a hook must never get silent fallback.
+ * (unloadable, or not an ES module whose default export is a function) throws,
+ * because an owner who wrote a hook must never get silent fallback.
  *
  * @param {string} startRoot - Brand (or standalone-project) root
  * @param {string} hookPath - Call-site-mirroring hook point, e.g. 'account/password'
@@ -80,20 +62,14 @@ function loadHook(startRoot, hookPath) {
   const file = resolveHook(startRoot, hookPath);
   if (!file) return null;
 
-  let exported;
+  let loaded;
   try {
-    exported = require(file);
+    loaded = require(file);
   } catch (e) {
     throw new Error(`Hook ${hookPath} failed to load (${file}): ${e.message}`);
   }
 
-  // CJS module.exports = fn is the contract; tolerate an ESM default export
-  const fn = typeof exported === 'function' ? exported : exported?.default;
-  if (typeof fn !== 'function') {
-    throw new Error(`Hook ${hookPath} (${file}) must export a function (module.exports = ({ … }) => …)`);
-  }
-
-  return { fn, file };
+  return { fn: defaultExport(file, loaded), file };
 }
 
 module.exports = { resolveHook, loadHook };

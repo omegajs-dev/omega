@@ -37,7 +37,7 @@ const record = (step) => `(global['${CALL_STATE}'] = global['${CALL_STATE}'] || 
 // serves every identity a case needs
 const PROVIDER_SOURCE = [
   "const NAMES = { 'sub-alpha': 'Alpha Channel', 'sub-beta': 'Beta Channel' };",
-  'module.exports = {',
+  'export default {',
   `  provider: '${PROVIDER_ID}',`,
   "  name: 'Google',",
   "  urls: { authorize: 'https://provider.test/a', token: 'https://provider.test/t' },",

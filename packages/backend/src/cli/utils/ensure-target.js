@@ -53,11 +53,10 @@ const { scaffoldDefaults } = require('../../utils/scaffold-defaults.js');
 const { isCustomProject, frameworkOwnedScripts, FIREBASE_ONLY_SCAFFOLD, CUSTOM_OWNED_SCRIPTS } = require('./project-type');
 const { safeInstall } = require('./safe-install');
 
-// The framework's own manifest — its `omega.functionsRuntime` is the pinned
-// Cloud Functions runtime every consumer app inherits (SSOT with the .nvmrc
-// lockstep in setup-tests/nvmrc-version.js). Deliberately decoupled from
-// `engines.node`, which is the honest DEV floor (`>=22`): the cloud runtime
-// is Firebase's to provide, the laptop only has to meet the floor.
+// The framework's own manifest: its `omega.functionsRuntime` is the pinned
+// Cloud Functions runtime every consumer app inherits, decoupled from
+// `engines.node`, the DEV floor (`>=22.22`): Firebase provides the cloud
+// runtime, the laptop only has to meet the floor.
 const frameworkPackage = require('../../../package.json');
 
 const TEMPLATES_DIR = path.resolve(__dirname, '../../../templates');

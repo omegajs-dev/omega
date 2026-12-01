@@ -2,8 +2,8 @@ import _ from 'lodash';
 import jetpack from 'fs-jetpack';
 import powertools from 'node-powertools';
 import path from 'path';
-import { pathToFileURL } from 'url';
 import { validate } from '../../../../helpers/schema.js';
+import { loadHandler } from '../../../../libraries/load-handler.js';
 
 /**
  * POST /user/settings/validate - Validate user settings against defaults
@@ -51,7 +51,7 @@ export default async ({ ctx, omega, user, data }) => {
 
   // Load and process defaults
   try {
-    const defaults = _.get((await import(pathToFileURL(resolvedPath).href)).default(), data.defaultsPath);
+    const defaults = _.get(loadHandler(resolvedPath)(), data.defaultsPath);
     const combined = combineDefaults(defaults.all, defaults[userData.subscription?.product?.id] || {});
 
     ctx.log('Combined settings', combined);

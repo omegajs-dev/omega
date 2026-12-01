@@ -149,9 +149,11 @@ src/
   payment-providers/
     {productId}.js                    # OPTIONAL: per-product handler that
                                       # POST /omega/admin/payment loads off
-                                      # omega.cwd (the STAGED copy). A CLASS:
-                                      # the route constructs it, sets .omega,
-                                      # and awaits .process(data)
+                                      # omega.cwd (the STAGED copy). An ES
+                                      # module whose default export is a CLASS
+                                      # (export default class); the route
+                                      # constructs it, sets .omega, and awaits
+                                      # .process(data)
   public/                             # OPTIONAL: hosting boilerplate overrides
 test/                                 # Project tests
 firebase.json  .firebaserc           # Firebase project config

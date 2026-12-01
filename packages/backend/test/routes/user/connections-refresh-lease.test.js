@@ -85,7 +85,7 @@ const CALL_STATE = '__omegaLeaseRefresh783';
 /** A provider whose refresh takes `delayMs`, records its calls, and never leaves the process. */
 function providerSource({ delayMs = 0, fail = false } = {}) {
   return [
-    'module.exports = {',
+    'export default {',
     `  provider: '${PROVIDER_ID}',`,
     "  name: 'Lease Fixture',",
     "  urls: { authorize: 'https://provider.test/a', token: 'https://provider.test/t' },",

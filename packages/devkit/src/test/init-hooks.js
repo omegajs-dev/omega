@@ -1,13 +1,14 @@
 // test/_init.js: the pre-test lifecycle hook, one loader for every runner that
 // honors it (the devkit runner, and backend's persona seed for a hook's accounts).
 //
-// A test root may carry `_init.js` exporting a factory,
-// `module.exports = ({ projectRoot, ...factoryArgs }) => ({ setup(ctx), ...data })`.
+// A test root may carry `_init.js`, an ES module whose default export is a factory,
+// `export default ({ projectRoot, ...factoryArgs }) => ({ setup(ctx), ...data })`.
 // Its `setup` runs ONCE before any case. A hook that cannot load or set up
 // throws an InitHookError naming the file: a broken hook fails the run.
 
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const { defaultExport } = require('../run-consumer-hook.js');
 
 class InitHookError extends Error {
   /**
@@ -36,16 +37,18 @@ function loadInitHooks(roots, { projectRoot, factoryArgs = {} }) {
     const file = path.join(dir, '_init.js');
     if (!jetpack.exists(file)) continue;
 
-    let factory;
+    let loaded;
     try {
-      delete require.cache[require.resolve(file)];
-      factory = require(file);
+      loaded = require(file);
     } catch (e) {
       throw new InitHookError(file, 'failed to load', e);
     }
 
-    if (typeof factory !== 'function') {
-      throw new InitHookError(file, 'must export a factory: module.exports = ({ projectRoot }) => ({ setup(ctx) { } })');
+    let factory;
+    try {
+      factory = defaultExport(file, loaded, 'factory');
+    } catch (e) {
+      throw new InitHookError(file, 'was refused', e);
     }
 
     let hook;
@@ -53,6 +56,10 @@ function loadInitHooks(roots, { projectRoot, factoryArgs = {} }) {
       hook = factory({ projectRoot, ...factoryArgs });
     } catch (e) {
       throw new InitHookError(file, 'factory threw', e);
+    }
+
+    if (hook && typeof hook.then === 'function') {
+      throw new InitHookError(file, 'factory returned a promise: the factory is synchronous, do async work in setup(ctx)');
     }
 
     if (!hook || typeof hook !== 'object') {
