@@ -159,8 +159,8 @@ surface attaches it at its entry point.
 | the brand's cross-stack e2e (`@omega.js/devkit/test/e2e-harness`) | `<brandRoot>/test/e2e/.logs/` | `emulator.log`, `dev.log`, `page.log`; the cases' verdicts are in `logs/test.log` (one row up) |
 | **This monorepo** | | |
 | every root test lane (`npm test`, `npm run test:packages`, …) | `.temp/logs/<lane>.log` | a composite lane (`test`, `test:packages`, `test:corpus`): its own lines plus every child command's output, through `scripts/lane.js`. Every other lane: the runner's whole run over its suite, one line per case, through `--log` (`test:auth` → `.temp/logs/test-auth.log`) |
-| a library package's `npm test` (account, analytics, client, config, devkit, manager, mcp-router, monitoring, template-kit) | `packages/<pkg>/logs/test.log` | the devkit case runner's whole run, written by `src/test/cli.js` and truncated on each run: suite names, pass/fail, and what the suites print |
-| the root `scripts/` suites (the first command of `test:packages`) | `.temp/logs/scripts.log` | the case runner's run over `scripts/*.test.js` (`--log=.temp/logs/scripts.log`), truncated on each run |
+| a library package's `npm test` (account, analytics, client, config, devkit, manager, mcp-router, monitoring, template-kit) | the terminal; in the root `test:packages` lane, `.temp/logs/test-packages.log` | the kit's runner (`workkit test`) writes no log file: its suite blocks and totals line print, under the package's `━━━ <name> ━━━` header in the lane |
+| the root `scripts/` suites (the first command of `test:packages`) | `.temp/logs/test-packages.log` | the kit's runner's run over `scripts/` (`workkit test scripts`), teed with the rest of the lane by `scripts/lane.js`, truncated on each run |
 | `npm start` (the watcher) | `.temp/logs/watch-all.log` | is it alive, did it respawn, what did it rebuild |
 | every e2e lane's environment | `.temp/<lane>/` | `emulator.log`, `page.log`, `sw.log`, `screenshots/`, the journey's numbered stage logs |
 
