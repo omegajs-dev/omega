@@ -4,7 +4,7 @@
  * routing (npu vs npm). Registry lookups are FIXTURES — the suite never
  * touches the network.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -101,386 +101,310 @@ async function familyReport() {
   return report;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'update',
-  tests: [
-    // ─── Version math ────────────────────────────────────────────────────────────
+describe('update', () => {
+  // ─── Version math ────────────────────────────────────────────────────────────
+  test('classifyBump: patch / minor / major / equal', () => {
+    expect(update.classifyBump('1.2.3', '1.2.9')).toBe('patch');
+    expect(update.classifyBump('1.2.3', '1.5.0')).toBe('minor');
+    expect(update.classifyBump('1.2.3', '2.0.0')).toBe('major');
+    expect(update.classifyBump('0.1.0', '0.2.0')).toBe('minor');
+    expect(update.classifyBump('1.2.3', '1.2.3')).toBe(null);
+    expect(update.classifyBump('nonsense', '1.0.0')).toBe(null);
+  });
 
-    {
-      name: 'classifyBump: patch / minor / major / equal',
-      run: (ctx) => {
-        ctx.expect(update.classifyBump('1.2.3', '1.2.9')).toBe('patch');
-        ctx.expect(update.classifyBump('1.2.3', '1.5.0')).toBe('minor');
-        ctx.expect(update.classifyBump('1.2.3', '2.0.0')).toBe('major');
-        ctx.expect(update.classifyBump('0.1.0', '0.2.0')).toBe('minor');
-        ctx.expect(update.classifyBump('1.2.3', '1.2.3')).toBe(null);
-        ctx.expect(update.classifyBump('nonsense', '1.0.0')).toBe(null);
+  test('compareVersions: ordering incl. prerelease-before-release', () => {
+    expect(update.compareVersions('1.2.3', '1.10.0')).toBe(-1);
+    expect(update.compareVersions('2.0.0-beta.1', '2.0.0')).toBe(-1);
+    expect(update.compareVersions('2.0.0', '2.0.0')).toBe(0);
+  });
+
+  test('resolveWanted: caret / tilde / exact / star / x-range, prereleases excluded', () => {
+    const versions = REGISTRY['stable-pkg'].versions;
+    expect(update.resolveWanted('^1.2.0', versions)).toBe('1.4.2');
+    expect(update.resolveWanted('~1.2.0', versions)).toBe('1.2.3');
+    expect(update.resolveWanted('1.3.0', versions)).toBe('1.3.0');
+    expect(update.resolveWanted('*', versions), 'star never picks the 2.0.0-beta.1 prerelease').toBe('1.4.2');
+    expect(update.resolveWanted('1.2.x', versions)).toBe('1.2.3');
+    expect(update.resolveWanted('1', versions)).toBe('1.4.2');
+  });
+
+  test('resolveWanted: 0.x caret pins the minor', () => {
+    const versions = ['0.2.0', '0.2.9', '0.3.0'];
+    expect(update.resolveWanted('^0.2.0', versions)).toBe('0.2.9');
+  });
+
+  test('highestWithin: patch / minor / latest tiers', () => {
+    const versions = REGISTRY['breaking-pkg'].versions;
+    expect(update.highestWithin(versions, '1.0.0', 'patch')).toBe('1.0.0');
+    expect(update.highestWithin(versions, '1.0.0', 'minor')).toBe('1.9.4');
+    expect(update.highestWithin(versions, '1.0.0', 'latest')).toBe('3.0.0');
+  });
+
+  test('isRegistrySpec: file/link/git/url/shorthand specs are non-registry', () => {
+    for (const spec of ['file:../../omega/packages/web', 'link:../x', 'workspace:*', 'git+https://x.test/r.git', 'github:o/r', 'https://x.test/a.tgz', 'owner/repo']) {
+      expect(update.isRegistrySpec(spec), spec).toBe(false);
+    }
+    for (const spec of ['^1.2.3', '~0.0.1', '1.2.3', '*', 'latest']) {
+      expect(update.isRegistrySpec(spec), spec).toBe(true);
+    }
+  });
+
+  // ─── Report ──────────────────────────────────────────────────────────────────
+  test('buildUpdateReport: rows classify, quarantine flags, file: specs skipped', async () => {
+    const dir = stageTarget({
+      name: 'fixture-target',
+      dependencies: {
+        'stable-pkg': '^1.2.3',
+        'fresh-pkg': '^2.0.0',
+        '@omega.js/web': 'file:../../omega/packages/web',
       },
-    },
-
-    {
-      name: 'compareVersions: ordering incl. prerelease-before-release',
-      run: (ctx) => {
-        ctx.expect(update.compareVersions('1.2.3', '1.10.0')).toBe(-1);
-        ctx.expect(update.compareVersions('2.0.0-beta.1', '2.0.0')).toBe(-1);
-        ctx.expect(update.compareVersions('2.0.0', '2.0.0')).toBe(0);
+      devDependencies: {
+        'breaking-pkg': '^1.0.0',
+        'current-pkg': '^5.5.5',
       },
-    },
+    }, { 'stable-pkg': '1.2.3', 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0', 'current-pkg': '5.5.5' });
 
-    {
-      name: 'resolveWanted: caret / tilde / exact / star / x-range, prereleases excluded',
-      run: (ctx) => {
-        const versions = REGISTRY['stable-pkg'].versions;
-        ctx.expect(update.resolveWanted('^1.2.0', versions)).toBe('1.4.2');
-        ctx.expect(update.resolveWanted('~1.2.0', versions)).toBe('1.2.3');
-        ctx.expect(update.resolveWanted('1.3.0', versions)).toBe('1.3.0');
-        ctx.expect(update.resolveWanted('*', versions), 'star never picks the 2.0.0-beta.1 prerelease').toBe('1.4.2');
-        ctx.expect(update.resolveWanted('1.2.x', versions)).toBe('1.2.3');
-        ctx.expect(update.resolveWanted('1', versions)).toBe('1.4.2');
-      },
-    },
+    const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
 
-    {
-      name: 'resolveWanted: 0.x caret pins the minor',
-      run: (ctx) => {
-        const versions = ['0.2.0', '0.2.9', '0.3.0'];
-        ctx.expect(update.resolveWanted('^0.2.0', versions)).toBe('0.2.9');
-      },
-    },
+    expect(report.project).toBe('fixture-target');
+    expect(report.locals).toStrictEqual([{ name: '@omega.js/web', group: 'prod', spec: 'file:../../omega/packages/web' }]);
 
-    {
-      name: 'highestWithin: patch / minor / latest tiers',
-      run: (ctx) => {
-        const versions = REGISTRY['breaking-pkg'].versions;
-        ctx.expect(update.highestWithin(versions, '1.0.0', 'patch')).toBe('1.0.0');
-        ctx.expect(update.highestWithin(versions, '1.0.0', 'minor')).toBe('1.9.4');
-        ctx.expect(update.highestWithin(versions, '1.0.0', 'latest')).toBe('3.0.0');
-      },
-    },
+    const names = report.rows.map((row) => row.name);
+    expect(!names.includes('current-pkg'), 'fully-current dep does not clutter the report').toBeTruthy();
+    expect(!names.includes('@omega.js/web'), 'file: spec never reaches the registry').toBeTruthy();
 
-    {
-      name: 'isRegistrySpec: file/link/git/url/shorthand specs are non-registry',
-      run: (ctx) => {
-        for (const spec of ['file:../../omega/packages/web', 'link:../x', 'workspace:*', 'git+https://x.test/r.git', 'github:o/r', 'https://x.test/a.tgz', 'owner/repo']) {
-          ctx.expect(update.isRegistrySpec(spec), spec).toBe(false);
-        }
-        for (const spec of ['^1.2.3', '~0.0.1', '1.2.3', '*', 'latest']) {
-          ctx.expect(update.isRegistrySpec(spec), spec).toBe(true);
-        }
-      },
-    },
+    const stable = report.rows.find((row) => row.name === 'stable-pkg');
+    expect(stable.installed).toBe('1.2.3');
+    expect(stable.wanted).toBe('1.4.2');
+    expect(stable.latest).toBe('1.4.2');
+    expect(stable.bump).toBe('minor');
+    expect(stable.quarantined, '120-day-old release is not fresh').toBe(false);
+    expect(stable.group).toBe('prod');
 
-    // ─── Report ──────────────────────────────────────────────────────────────────
+    const fresh = report.rows.find((row) => row.name === 'fresh-pkg');
+    expect(fresh.ageDays).toBe(2);
+    expect(fresh.quarantined, '2-day-old latest is quarantined at min-age 7').toBe(true);
 
-    {
-      name: 'buildUpdateReport: rows classify, quarantine flags, file: specs skipped',
-      run: async (ctx) => {
-        const dir = stageTarget({
-          name: 'fixture-target',
-          dependencies: {
-            'stable-pkg': '^1.2.3',
-            'fresh-pkg': '^2.0.0',
-            '@omega.js/web': 'file:../../omega/packages/web',
-          },
-          devDependencies: {
-            'breaking-pkg': '^1.0.0',
-            'current-pkg': '^5.5.5',
-          },
-        }, { 'stable-pkg': '1.2.3', 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0', 'current-pkg': '5.5.5' });
+    const breaking = report.rows.find((row) => row.name === 'breaking-pkg');
+    expect(breaking.bump).toBe('major');
+    expect(breaking.minorTarget).toBe('1.9.4');
+    expect(breaking.group).toBe('dev');
 
-        const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
+    // prod rows sort before dev rows
+    expect(names.indexOf('fresh-pkg') < names.indexOf('breaking-pkg'), 'prod group first').toBeTruthy();
 
-        ctx.expect(report.project).toBe('fixture-target');
-        ctx.expect(report.locals).toEqual([{ name: '@omega.js/web', group: 'prod', spec: 'file:../../omega/packages/web' }]);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
-        const names = report.rows.map((row) => row.name);
-        ctx.expect(!names.includes('current-pkg'), 'fully-current dep does not clutter the report').toBeTruthy();
-        ctx.expect(!names.includes('@omega.js/web'), 'file: spec never reaches the registry').toBeTruthy();
+  test('buildUpdateReport: quarantine clears once installed matches latest, and at min-age 0', async () => {
+    const dir = stageTarget({ name: 'x', dependencies: { 'fresh-pkg': '^2.1.0' } }, { 'fresh-pkg': '2.1.0' });
+    const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
+    expect(report.rows.length, 'installed latest = nothing to report').toBe(0);
 
-        const stable = report.rows.find((row) => row.name === 'stable-pkg');
-        ctx.expect(stable.installed).toBe('1.2.3');
-        ctx.expect(stable.wanted).toBe('1.4.2');
-        ctx.expect(stable.latest).toBe('1.4.2');
-        ctx.expect(stable.bump).toBe('minor');
-        ctx.expect(stable.quarantined, '120-day-old release is not fresh').toBe(false);
-        ctx.expect(stable.group).toBe('prod');
+    const dir2 = stageTarget({ name: 'y', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
+    const report2 = await update.buildUpdateReport({ dir: dir2, lookup, now: NOW, minAge: 0 });
+    expect(report2.rows[0].quarantined, 'min-age 0 disables the quarantine').toBe(false);
 
-        const fresh = report.rows.find((row) => row.name === 'fresh-pkg');
-        ctx.expect(fresh.ageDays).toBe(2);
-        ctx.expect(fresh.quarantined, '2-day-old latest is quarantined at min-age 7').toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir2, { recursive: true, force: true });
+  });
 
-        const breaking = report.rows.find((row) => row.name === 'breaking-pkg');
-        ctx.expect(breaking.bump).toBe('major');
-        ctx.expect(breaking.minorTarget).toBe('1.9.4');
-        ctx.expect(breaking.group).toBe('dev');
+  test('buildUpdateReport: lookup failure surfaces as a row error, not a crash', async () => {
+    const dir = stageTarget({ name: 'z', dependencies: { 'missing-pkg': '^1.0.0' } });
+    const report = await update.buildUpdateReport({ dir, lookup, now: NOW });
+    expect(report.rows[0].error).toBe('404 for missing-pkg');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
-        // prod rows sort before dev rows
-        ctx.expect(names.indexOf('fresh-pkg') < names.indexOf('breaking-pkg'), 'prod group first').toBeTruthy();
+  test('selectUpdates: default = non-breaking + non-quarantined; majors and fresh releases held', async () => {
+    const rows = await fixtureRows();
+    const selection = update.selectUpdates(rows, { minAge: 7, now: NOW });
 
-        fs.rmSync(dir, { recursive: true, force: true });
-      },
-    },
+    expect(selection.updates, 'minor tier applies; breaking-pkg rides to its same-major top, never 3.0.0').toStrictEqual([
+      { name: 'stable-pkg', group: 'prod', from: '1.2.3', to: '1.4.2', bump: 'minor' },
+      { name: 'breaking-pkg', group: 'dev', from: '1.0.0', to: '1.9.4', bump: 'minor' },
+    ]);
 
-    {
-      name: 'buildUpdateReport: quarantine clears once installed matches latest, and at min-age 0',
-      run: async (ctx) => {
-        const dir = stageTarget({ name: 'x', dependencies: { 'fresh-pkg': '^2.1.0' } }, { 'fresh-pkg': '2.1.0' });
-        const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
-        ctx.expect(report.rows.length, 'installed latest = nothing to report').toBe(0);
+    expect(selection.quarantined.length).toBe(1);
+    expect(selection.quarantined[0].name).toBe('fresh-pkg');
+    expect(selection.quarantined[0].ageDays).toBe(2);
 
-        const dir2 = stageTarget({ name: 'y', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
-        const report2 = await update.buildUpdateReport({ dir: dir2, lookup, now: NOW, minAge: 0 });
-        ctx.expect(report2.rows[0].quarantined, 'min-age 0 disables the quarantine').toBe(false);
+    expect(selection.majorsHeld).toStrictEqual([{ name: 'breaking-pkg', from: '1.0.0', to: '3.0.0' }]);
+  });
 
-        fs.rmSync(dir, { recursive: true, force: true });
-        fs.rmSync(dir2, { recursive: true, force: true });
-      },
-    },
+  test('selectUpdates: --major unlocks latest; --min-age 0 releases the quarantine', async () => {
+    const rows = await fixtureRows();
+    const withMajor = update.selectUpdates(rows, { major: true, minAge: 7, now: NOW });
+    const breaking = withMajor.updates.find((entry) => entry.name === 'breaking-pkg');
+    expect(breaking).toStrictEqual({ name: 'breaking-pkg', group: 'dev', from: '1.0.0', to: '3.0.0', bump: 'major' });
+    expect(withMajor.majorsHeld.length).toBe(0);
 
-    {
-      name: 'buildUpdateReport: lookup failure surfaces as a row error, not a crash',
-      run: async (ctx) => {
-        const dir = stageTarget({ name: 'z', dependencies: { 'missing-pkg': '^1.0.0' } });
-        const report = await update.buildUpdateReport({ dir, lookup, now: NOW });
-        ctx.expect(report.rows[0].error).toBe('404 for missing-pkg');
-        fs.rmSync(dir, { recursive: true, force: true });
-      },
-    },
+    const forced = update.selectUpdates(rows, { minAge: 0, now: NOW });
+    expect(forced.updates.some((entry) => entry.name === 'fresh-pkg' && entry.to === '2.1.0'), 'quarantine lifted').toBeTruthy();
+    expect(forced.quarantined.length).toBe(0);
+  });
 
-    {
-      name: 'selectUpdates: default = non-breaking + non-quarantined; majors and fresh releases held',
-      run: async (ctx) => {
-        const rows = await fixtureRows();
-        const selection = update.selectUpdates(rows, { minAge: 7, now: NOW });
+  // ─── Install command routing ─────────────────────────────────────────────────
+  test('buildInstallCommands: npu when present, npm otherwise; dev group gets --save-dev', () => {
+    const updates = [
+      { name: 'a', group: 'prod', from: '1.0.0', to: '1.1.0' },
+      { name: 'b', group: 'dev', from: '2.0.0', to: '2.0.1' },
+    ];
+    expect(update.buildInstallCommands(updates, { hasNpu: true })).toStrictEqual([
+      { command: 'npu install a@1.1.0', group: 'prod' },
+      { command: 'npu install b@2.0.1 --save-dev', group: 'dev' },
+    ]);
+    expect(update.buildInstallCommands(updates, { hasNpu: false })[0].command).toStrictEqual('npm install a@1.1.0');
+  });
 
-        ctx.expect(selection.updates, 'minor tier applies; breaking-pkg rides to its same-major top, never 3.0.0').toEqual([
-          { name: 'stable-pkg', group: 'prod', from: '1.2.3', to: '1.4.2', bump: 'minor' },
-          { name: 'breaking-pkg', group: 'dev', from: '1.0.0', to: '1.9.4', bump: 'minor' },
-        ]);
+  test('buildInstallCommands: an @omega.js dep installs --save-exact — the family pin survives its own mover (#794)', () => {
+    const updates = [
+      { name: 'a', group: 'prod', from: '1.0.0', to: '1.1.0' },
+      { name: '@omega.js/web', group: 'prod', from: '0.4.0', to: '0.5.0' },
+      { name: '@omega.js/manager', group: 'dev', from: '0.4.0', to: '0.5.0' },
+    ];
 
-        ctx.expect(selection.quarantined.length).toBe(1);
-        ctx.expect(selection.quarantined[0].name).toBe('fresh-pkg');
-        ctx.expect(selection.quarantined[0].ageDays).toBe(2);
+    expect(update.buildInstallCommands(updates, { hasNpu: false })).toStrictEqual([
+      { command: 'npm install a@1.1.0', group: 'prod' },
+      { command: 'npm install @omega.js/web@0.5.0 --save-exact', group: 'prod' },
+      { command: 'npm install @omega.js/manager@0.5.0 --save-dev --save-exact', group: 'dev' },
+    ]);
+  });
 
-        ctx.expect(selection.majorsHeld).toEqual([{ name: 'breaking-pkg', from: '1.0.0', to: '3.0.0' }]);
-      },
-    },
+  test('runUpdate --dry-run: reports and installs nothing, no exec ever fires', async () => {
+    const dir = stageTarget({ name: 'ro', dependencies: { 'stable-pkg': '^1.2.3' } }, { 'stable-pkg': '1.2.3' });
+    const logger = collectLogger();
+    const calls = [];
 
-    {
-      name: 'selectUpdates: --major unlocks latest; --min-age 0 releases the quarantine',
-      run: async (ctx) => {
-        const rows = await fixtureRows();
-        const withMajor = update.selectUpdates(rows, { major: true, minAge: 7, now: NOW });
-        const breaking = withMajor.updates.find((entry) => entry.name === 'breaking-pkg');
-        ctx.expect(breaking).toEqual({ name: 'breaking-pkg', group: 'dev', from: '1.0.0', to: '3.0.0', bump: 'major' });
-        ctx.expect(withMajor.majorsHeld.length).toBe(0);
+    const result = await update.runUpdate({
+      dir, logger, lookup, now: NOW, dryRun: true,
+      execFn: (cmd) => calls.push(cmd),
+      hasNpu: true,
+    });
 
-        const forced = update.selectUpdates(rows, { minAge: 0, now: NOW });
-        ctx.expect(forced.updates.some((entry) => entry.name === 'fresh-pkg' && entry.to === '2.1.0'), 'quarantine lifted').toBeTruthy();
-        ctx.expect(forced.quarantined.length).toBe(0);
-      },
-    },
+    expect(calls.length, 'a dry run never installs').toBe(0);
+    expect(result.selection).toBe(null);
+    expect(logger.lines.some((line) => line.includes('stable-pkg')), 'table row printed').toBeTruthy();
+    expect(logger.lines.some((line) => line.includes('--dry-run') && line.includes('`omega update` installs')), 'dry-run hint names what a bare run does').toBeTruthy();
+    expect(!logger.lines.some((line) => line.includes('--apply')), 'no retired switch in the output').toBeTruthy();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
-    // ─── Install command routing ─────────────────────────────────────────────────
+  test('runUpdate bare: installs via npu, holds quarantined + majors, warns on missing npu', async () => {
+    const dir = stageTarget({
+      name: 'ap',
+      dependencies: { 'stable-pkg': '^1.2.3', 'fresh-pkg': '^2.0.0' },
+      devDependencies: { 'breaking-pkg': '^1.0.0' },
+    }, { 'stable-pkg': '1.2.3', 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0' });
 
-    {
-      name: 'buildInstallCommands: npu when present, npm otherwise; dev group gets --save-dev',
-      run: (ctx) => {
-        const updates = [
-          { name: 'a', group: 'prod', from: '1.0.0', to: '1.1.0' },
-          { name: 'b', group: 'dev', from: '2.0.0', to: '2.0.1' },
-        ];
-        ctx.expect(update.buildInstallCommands(updates, { hasNpu: true })).toEqual([
-          { command: 'npu install a@1.1.0', group: 'prod' },
-          { command: 'npu install b@2.0.1 --save-dev', group: 'dev' },
-        ]);
-        ctx.expect(update.buildInstallCommands(updates, { hasNpu: false })[0].command).toEqual('npm install a@1.1.0');
-      },
-    },
+    const logger = collectLogger();
+    const calls = [];
+    const result = await update.runUpdate({
+      dir, logger, lookup, now: NOW, hasNpu: true,
+      execFn: (cmd, opts) => calls.push({ cmd, cwd: opts.cwd }),
+    });
 
-    {
-      name: 'buildInstallCommands: an @omega.js dep installs --save-exact — the family pin survives its own mover (#794)',
-      run: (ctx) => {
-        const updates = [
-          { name: 'a', group: 'prod', from: '1.0.0', to: '1.1.0' },
-          { name: '@omega.js/web', group: 'prod', from: '0.4.0', to: '0.5.0' },
-          { name: '@omega.js/manager', group: 'dev', from: '0.4.0', to: '0.5.0' },
-        ];
+    expect(calls.map((call) => call.cmd)).toStrictEqual([
+      'npu install stable-pkg@1.4.2',
+      'npu install breaking-pkg@1.9.4 --save-dev',
+    ]);
+    expect(calls[0].cwd, 'installs run in the target dir').toBe(dir);
+    expect(logger.lines.some((line) => line.startsWith('WARN held fresh-pkg@2.1.0')), 'quarantine hold logged').toBeTruthy();
+    expect(logger.lines.some((line) => line.includes('--major to include')), 'major hold logged').toBeTruthy();
+    expect(result.selection.updates.length).toBe(2);
 
-        ctx.expect(update.buildInstallCommands(updates, { hasNpu: false })).toEqual([
-          { command: 'npm install a@1.1.0', group: 'prod' },
-          { command: 'npm install @omega.js/web@0.5.0 --save-exact', group: 'prod' },
-          { command: 'npm install @omega.js/manager@0.5.0 --save-dev --save-exact', group: 'dev' },
-        ]);
-      },
-    },
+    // npm fallback path warns loudly
+    const logger2 = collectLogger();
+    const calls2 = [];
+    await update.runUpdate({
+      dir, logger: logger2, lookup, now: NOW, hasNpu: false,
+      execFn: (cmd) => calls2.push(cmd),
+    });
+    expect(calls2.every((cmd) => cmd.startsWith('npm install')), 'plain npm fallback').toBeTruthy();
+    expect(logger2.lines.some((line) => line.includes('WITHOUT the Socket supply-chain firewall')), 'loud note').toBeTruthy();
 
-    {
-      name: 'runUpdate --dry-run: reports and installs nothing, no exec ever fires',
-      run: async (ctx) => {
-        const dir = stageTarget({ name: 'ro', dependencies: { 'stable-pkg': '^1.2.3' } }, { 'stable-pkg': '1.2.3' });
-        const logger = collectLogger();
-        const calls = [];
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
-        const result = await update.runUpdate({
-          dir, logger, lookup, now: NOW, dryRun: true,
-          execFn: (cmd) => calls.push(cmd),
-          hasNpu: true,
-        });
+  test('runUpdate --force-fresh: quarantined release installs', async () => {
+    const dir = stageTarget({ name: 'ff', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
+    const calls = [];
+    await update.runUpdate({
+      dir, logger: collectLogger(), lookup, now: NOW,
+      forceFresh: true, hasNpu: true,
+      execFn: (cmd) => calls.push(cmd),
+    });
+    expect(calls).toStrictEqual(['npu install fresh-pkg@2.1.0']);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
-        ctx.expect(calls.length, 'a dry run never installs').toBe(0);
-        ctx.expect(result.selection).toBe(null);
-        ctx.expect(logger.lines.some((line) => line.includes('stable-pkg')), 'table row printed').toBeTruthy();
-        ctx.expect(logger.lines.some((line) => line.includes('--dry-run') && line.includes('`omega update` installs')), 'dry-run hint names what a bare run does').toBeTruthy();
-        ctx.expect(!logger.lines.some((line) => line.includes('--apply')), 'no retired switch in the output').toBeTruthy();
-        fs.rmSync(dir, { recursive: true, force: true });
-      },
-    },
+  test('formatReport: QUARANTINED status + legends + local skips', async () => {
+    const dir = stageTarget({
+      name: 'fmt',
+      dependencies: { 'fresh-pkg': '^2.0.0', 'breaking-pkg': '^1.0.0', '@omega.js/web': 'file:../x' },
+    }, { 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0' });
+    const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
+    const lines = update.formatReport(report, { minAge: 7 });
 
-    {
-      name: 'runUpdate bare: installs via npu, holds quarantined + majors, warns on missing npu',
-      run: async (ctx) => {
-        const dir = stageTarget({
-          name: 'ap',
-          dependencies: { 'stable-pkg': '^1.2.3', 'fresh-pkg': '^2.0.0' },
-          devDependencies: { 'breaking-pkg': '^1.0.0' },
-        }, { 'stable-pkg': '1.2.3', 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0' });
+    expect(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED'))).toBeTruthy();
+    expect(lines.some((line) => line.includes('QUARANTINED = latest published < 7 days ago'))).toBeTruthy();
+    expect(lines.some((line) => line.includes('major = breaking'))).toBeTruthy();
+    expect(lines.some((line) => line.includes('skipped @omega.js/web (file:../x)'))).toBeTruthy();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
-        const logger = collectLogger();
-        const calls = [];
-        const result = await update.runUpdate({
-          dir, logger, lookup, now: NOW, hasNpu: true,
-          execFn: (cmd, opts) => calls.push({ cmd, cwd: opts.cwd }),
-        });
+  test('QUARANTINE_EXEMPT: the one allowlist holds the @omega.js family alone', () => {
+    expect(update.QUARANTINE_EXEMPT).toStrictEqual(['@omega.js/*']);
+  });
 
-        ctx.expect(calls.map((call) => call.cmd)).toEqual([
-          'npu install stable-pkg@1.4.2',
-          'npu install breaking-pkg@1.9.4 --save-dev',
-        ]);
-        ctx.expect(calls[0].cwd, 'installs run in the target dir').toBe(dir);
-        ctx.expect(logger.lines.some((line) => line.startsWith('WARN held fresh-pkg@2.1.0')), 'quarantine hold logged').toBeTruthy();
-        ctx.expect(logger.lines.some((line) => line.includes('--major to include')), 'major hold logged').toBeTruthy();
-        ctx.expect(result.selection.updates.length).toBe(2);
+  test('isQuarantineExempt: a name under the scope matches; a look-alike scope or bare name does not', () => {
+    expect(update.isQuarantineExempt('@omega.js/web')).toBe(true);
+    expect(update.isQuarantineExempt('@omega.js/manager')).toBe(true);
+    expect(update.isQuarantineExempt('@omega.jsx/web')).toBe(false);
+    expect(update.isQuarantineExempt('omega.js')).toBe(false);
+  });
 
-        // npm fallback path warns loudly
-        const logger2 = collectLogger();
-        const calls2 = [];
-        await update.runUpdate({
-          dir, logger: logger2, lookup, now: NOW, hasNpu: false,
-          execFn: (cmd) => calls2.push(cmd),
-        });
-        ctx.expect(calls2.every((cmd) => cmd.startsWith('npm install')), 'plain npm fallback').toBeTruthy();
-        ctx.expect(logger2.lines.some((line) => line.includes('WITHOUT the Socket supply-chain firewall')), 'loud note').toBeTruthy();
+  test('buildUpdateReport: a 1-day-old family release is never QUARANTINED', async () => {
+    const report = await familyReport();
 
-        fs.rmSync(dir, { recursive: true, force: true });
-      },
-    },
+    const family = report.rows.find((row) => row.name === '@omega.js/web');
+    expect(family.latest).toBe('0.55.0');
+    expect(family.ageDays).toBe(1);
+    expect(family.quarantined, 'the family is exempt from the age hold').toBe(false);
 
-    {
-      name: 'runUpdate --force-fresh: quarantined release installs',
-      run: async (ctx) => {
-        const dir = stageTarget({ name: 'ff', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
-        const calls = [];
-        await update.runUpdate({
-          dir, logger: collectLogger(), lookup, now: NOW,
-          forceFresh: true, hasNpu: true,
-          execFn: (cmd) => calls.push(cmd),
-        });
-        ctx.expect(calls).toEqual(['npu install fresh-pkg@2.1.0']);
-        fs.rmSync(dir, { recursive: true, force: true });
-      },
-    },
+    const lines = update.formatReport(report, { minAge: 7 });
+    const familyLines = lines.filter((line) => line.includes('@omega.js/web') && line.includes('0.55.0'));
+    expect(familyLines.length > 0, 'the family row prints').toBeTruthy();
+    expect(familyLines.every((line) => !line.includes('QUARANTINED')), 'and never as QUARANTINED').toBeTruthy();
+  });
 
-    {
-      name: 'formatReport: QUARANTINED status + legends + local skips',
-      run: async (ctx) => {
-        const dir = stageTarget({
-          name: 'fmt',
-          dependencies: { 'fresh-pkg': '^2.0.0', 'breaking-pkg': '^1.0.0', '@omega.js/web': 'file:../x' },
-        }, { 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0' });
-        const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
-        const lines = update.formatReport(report, { minAge: 7 });
+  test('selectUpdates: the 1-day-old family release installs at the default min-age', async () => {
+    const { rows } = await familyReport();
+    const selection = update.selectUpdates(rows, { now: NOW });
 
-        ctx.expect(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED'))).toBeTruthy();
-        ctx.expect(lines.some((line) => line.includes('QUARANTINED = latest published < 7 days ago'))).toBeTruthy();
-        ctx.expect(lines.some((line) => line.includes('major = breaking'))).toBeTruthy();
-        ctx.expect(lines.some((line) => line.includes('skipped @omega.js/web (file:../x)'))).toBeTruthy();
-        fs.rmSync(dir, { recursive: true, force: true });
-      },
-    },
+    expect(selection.updates.some((entry) => entry.name === '@omega.js/web' && entry.to === '0.55.0'), 'the family moves').toBeTruthy();
+    expect(!selection.quarantined.some((entry) => entry.name === '@omega.js/web'), 'and is not held').toBeTruthy();
+  });
 
-    {
-      name: 'QUARANTINE_EXEMPT: the one allowlist holds the @omega.js family alone',
-      run: (ctx) => {
-        ctx.expect(update.QUARANTINE_EXEMPT).toEqual(['@omega.js/*']);
-      },
-    },
+  test('a 1-day-old third-party release in the same run is still held', async () => {
+    const report = await familyReport();
 
-    {
-      name: 'isQuarantineExempt: a name under the scope matches; a look-alike scope or bare name does not',
-      run: (ctx) => {
-        ctx.expect(update.isQuarantineExempt('@omega.js/web')).toBe(true);
-        ctx.expect(update.isQuarantineExempt('@omega.js/manager')).toBe(true);
-        ctx.expect(update.isQuarantineExempt('@omega.jsx/web')).toBe(false);
-        ctx.expect(update.isQuarantineExempt('omega.js')).toBe(false);
-      },
-    },
+    const thirdParty = report.rows.find((row) => row.name === 'day-old-pkg');
+    expect(thirdParty.quarantined, 'the exemption never reaches a third-party package').toBe(true);
 
-    {
-      name: 'buildUpdateReport: a 1-day-old family release is never QUARANTINED',
-      run: async (ctx) => {
-        const report = await familyReport();
+    const selection = update.selectUpdates(report.rows, { now: NOW });
+    expect(selection.quarantined.some((entry) => entry.name === 'day-old-pkg'), 'listed as held').toBeTruthy();
+    expect(!selection.updates.some((entry) => entry.name === 'day-old-pkg'), 'and not installed').toBeTruthy();
+  });
 
-        const family = report.rows.find((row) => row.name === '@omega.js/web');
-        ctx.expect(family.latest).toBe('0.55.0');
-        ctx.expect(family.ageDays).toBe(1);
-        ctx.expect(family.quarantined, 'the family is exempt from the age hold').toBe(false);
+  test('formatReport: with a held row, the legend names the exempt family', async () => {
+    // No @omega.js row or local in this run, so any line naming the family is the legend
+    const dir = stageTarget({ name: 'legend', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
+    const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
+    const lines = update.formatReport(report, { minAge: 7 });
 
-        const lines = update.formatReport(report, { minAge: 7 });
-        const familyLines = lines.filter((line) => line.includes('@omega.js/web') && line.includes('0.55.0'));
-        ctx.expect(familyLines.length > 0, 'the family row prints').toBeTruthy();
-        ctx.expect(familyLines.every((line) => !line.includes('QUARANTINED')), 'and never as QUARANTINED').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'selectUpdates: the 1-day-old family release installs at the default min-age',
-      run: async (ctx) => {
-        const { rows } = await familyReport();
-        const selection = update.selectUpdates(rows, { now: NOW });
-
-        ctx.expect(selection.updates.some((entry) => entry.name === '@omega.js/web' && entry.to === '0.55.0'), 'the family moves').toBeTruthy();
-        ctx.expect(!selection.quarantined.some((entry) => entry.name === '@omega.js/web'), 'and is not held').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'a 1-day-old third-party release in the same run is still held',
-      run: async (ctx) => {
-        const report = await familyReport();
-
-        const thirdParty = report.rows.find((row) => row.name === 'day-old-pkg');
-        ctx.expect(thirdParty.quarantined, 'the exemption never reaches a third-party package').toBe(true);
-
-        const selection = update.selectUpdates(report.rows, { now: NOW });
-        ctx.expect(selection.quarantined.some((entry) => entry.name === 'day-old-pkg'), 'listed as held').toBeTruthy();
-        ctx.expect(!selection.updates.some((entry) => entry.name === 'day-old-pkg'), 'and not installed').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'formatReport: with a held row, the legend names the exempt family',
-      run: async (ctx) => {
-        // No @omega.js row or local in this run, so any line naming the family is the legend
-        const dir = stageTarget({ name: 'legend', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
-        const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
-        const lines = update.formatReport(report, { minAge: 7 });
-
-        ctx.expect(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')), 'a held row').toBeTruthy();
-        ctx.expect(lines.some((line) => line.includes('@omega.js')), `the legend names the family:\n${lines.join('\n')}`).toBeTruthy();
-        fs.rmSync(dir, { recursive: true, force: true });
-      },
-    },
-  ],
+    expect(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')), 'a held row').toBeTruthy();
+    expect(lines.some((line) => line.includes('@omega.js')), `the legend names the family:\n${lines.join('\n')}`).toBeTruthy();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });

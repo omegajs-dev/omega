@@ -6,7 +6,7 @@
 // mutation, dry run plans without writing, translation off / provider chatgpt
 // is untouched, and the install runs through a recording fake (never npm).
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -64,211 +64,164 @@ const readPkg = (targetPath) => JSON.parse(fs.readFileSync(path.join(targetPath,
 
 const CLAUDE = { languages: ['es'] }; // enabled + provider default to on/claude
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'workspace-translation-sdk',
-  tests: [
-    // ─── Drift ───────────────────────────────────────────────────────────────────
+describe('workspace-translation-sdk', () => {
+  // ─── Drift ───────────────────────────────────────────────────────────────────
+  test('translation-sdk: claude translation + no dep → package.json gains it and npm install runs', async () => {
+    const { root, targetPath, targets } = stageBrand({ translation: CLAUDE });
+    const run = fakeRun();
 
-    {
-      name: 'translation-sdk: claude translation + no dep → package.json gains it and npm install runs',
-      run: async (ctx) => {
-        const { root, targetPath, targets } = stageBrand({ translation: CLAUDE });
-        const run = fakeRun();
+    const result = await translationSdkOp({ brandRoot: root, targets, runCommand: run });
 
-        const result = await translationSdkOp({ brandRoot: root, targets, runCommand: run });
+    expect(result.output.translationSdk).toStrictEqual({ added: ['website'], installed: true });
 
-        ctx.expect(result.output.translationSdk).toEqual({ added: ['website'], installed: true });
+    const pkg = readPkg(targetPath);
+    expect(pkg.dependencies[SDK], 'the fallback range (no web installed in this fixture)').toBe(FALLBACK_RANGE);
+    expect(pkg.dependencies['@omega.js/web'], 'existing deps survive').toBe('^0.1.0');
 
-        const pkg = readPkg(targetPath);
-        ctx.expect(pkg.dependencies[SDK], 'the fallback range (no web installed in this fixture)').toBe(FALLBACK_RANGE);
-        ctx.expect(pkg.dependencies['@omega.js/web'], 'existing deps survive').toBe('^0.1.0');
+    expect(run.calls).toStrictEqual([['npm', 'install --no-audit --no-fund', root]]);
+  });
 
-        ctx.expect(run.calls).toEqual([['npm', 'install --no-audit --no-fund', root]]);
-      },
-    },
+  test('translation-sdk: the range comes from the INSTALLED web package\'s optional peer', async () => {
+    const { root, targetPath, targets } = stageBrand({ translation: CLAUDE });
+    const webRoot = path.join(root, 'node_modules', '@omega.js', 'web');
+    fs.mkdirSync(webRoot, { recursive: true });
+    fs.writeFileSync(path.join(webRoot, 'package.json'), JSON.stringify({
+      name: '@omega.js/web',
+      peerDependencies: { [SDK]: '>=9.9' },
+    }));
 
-    {
-      name: 'translation-sdk: the range comes from the INSTALLED web package\'s optional peer',
-      run: async (ctx) => {
-        const { root, targetPath, targets } = stageBrand({ translation: CLAUDE });
-        const webRoot = path.join(root, 'node_modules', '@omega.js', 'web');
-        fs.mkdirSync(webRoot, { recursive: true });
-        fs.writeFileSync(path.join(webRoot, 'package.json'), JSON.stringify({
-          name: '@omega.js/web',
-          peerDependencies: { [SDK]: '>=9.9' },
-        }));
+    await translationSdkOp({ brandRoot: root, targets, runCommand: fakeRun() });
 
-        await translationSdkOp({ brandRoot: root, targets, runCommand: fakeRun() });
+    expect(readPkg(targetPath).dependencies[SDK]).toBe('>=9.9');
+  });
 
-        ctx.expect(readPkg(targetPath).dependencies[SDK]).toBe('>=9.9');
-      },
-    },
+  test('translation-sdk: the fallback range still matches web\'s declared optional peer', () => {
+    const webPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'package.json'), 'utf8'));
 
-    {
-      name: 'translation-sdk: the fallback range still matches web\'s declared optional peer',
-      run: (ctx) => {
-        const webPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'package.json'), 'utf8'));
+    expect(webPkg.peerDependencies[SDK], 'packages/web bumped its optional peer: update FALLBACK_RANGE in ensure/translation-sdk.js').toBe(FALLBACK_RANGE);
+  });
 
-        ctx.expect(webPkg.peerDependencies[SDK], 'packages/web bumped its optional peer: update FALLBACK_RANGE in ensure/translation-sdk.js').toBe(FALLBACK_RANGE);
-      },
-    },
+  test('translation-sdk: explicit enabled + provider claude drifts the same way', async () => {
+    const { root, targetPath, targets } = stageBrand({
+      translation: { enabled: true, provider: 'claude', languages: ['fr'] },
+    });
 
-    {
-      name: 'translation-sdk: explicit enabled + provider claude drifts the same way',
-      run: async (ctx) => {
-        const { root, targetPath, targets } = stageBrand({
-          translation: { enabled: true, provider: 'claude', languages: ['fr'] },
-        });
+    const result = await translationSdkOp({ brandRoot: root, targets, runCommand: fakeRun() });
 
-        const result = await translationSdkOp({ brandRoot: root, targets, runCommand: fakeRun() });
+    expect(result.output.translationSdk.added).toStrictEqual(['website']);
+    expect(readPkg(targetPath).dependencies[SDK]).toBeTruthy();
+  });
 
-        ctx.expect(result.output.translationSdk.added).toEqual(['website']);
-        ctx.expect(readPkg(targetPath).dependencies[SDK]).toBeTruthy();
-      },
-    },
+  test('translation-sdk: a failed install warns and the dep stays declared', async () => {
+    const { root, targetPath, targets } = stageBrand({ translation: CLAUDE });
 
-    {
-      name: 'translation-sdk: a failed install warns and the dep stays declared',
-      run: async (ctx) => {
-        const { root, targetPath, targets } = stageBrand({ translation: CLAUDE });
+    const result = await translationSdkOp({
+      brandRoot: root,
+      targets,
+      runCommand: fakeRun({ success: false, error: 'exit code 1' }),
+    });
 
-        const result = await translationSdkOp({
-          brandRoot: root,
-          targets,
-          runCommand: fakeRun({ success: false, error: 'exit code 1' }),
-        });
+    expect(result.status).toBe('warned');
+    expect(result.output.translationSdk).toStrictEqual({ added: ['website'], installed: false, error: 'exit code 1' });
+    expect(readPkg(targetPath).dependencies[SDK]).toBeTruthy();
+  });
 
-        ctx.expect(result.status).toBe('warned');
-        ctx.expect(result.output.translationSdk).toEqual({ added: ['website'], installed: false, error: 'exit code 1' });
-        ctx.expect(readPkg(targetPath).dependencies[SDK]).toBeTruthy();
-      },
-    },
+  // ─── Converged ───────────────────────────────────────────────────────────────
+  test('translation-sdk: dep already declared → null return, byte-identical package.json, no install', async () => {
+    const { root, targetPath, targets } = stageBrand({
+      translation: CLAUDE,
+      pkg: { name: 'fixture-website', dependencies: { '@omega.js/web': '^0.1.0', [SDK]: '^0.2.138' } },
+    });
+    const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
+    const run = fakeRun();
 
-    // ─── Converged ───────────────────────────────────────────────────────────────
+    expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
+    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
+    expect(run.calls).toStrictEqual([]);
+  });
 
-    {
-      name: 'translation-sdk: dep already declared → null return, byte-identical package.json, no install',
-      run: async (ctx) => {
-        const { root, targetPath, targets } = stageBrand({
-          translation: CLAUDE,
-          pkg: { name: 'fixture-website', dependencies: { '@omega.js/web': '^0.1.0', [SDK]: '^0.2.138' } },
-        });
-        const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
-        const run = fakeRun();
+  test('translation-sdk: a devDependency declaration counts as converged', async () => {
+    const { root, targets } = stageBrand({
+      translation: CLAUDE,
+      pkg: { name: 'fixture-website', devDependencies: { [SDK]: '>=0.2' } },
+    });
+    const run = fakeRun();
 
-        ctx.expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-        ctx.expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
-        ctx.expect(run.calls).toEqual([]);
-      },
-    },
+    expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
+    expect(run.calls).toStrictEqual([]);
+  });
 
-    {
-      name: 'translation-sdk: a devDependency declaration counts as converged',
-      run: async (ctx) => {
-        const { root, targets } = stageBrand({
-          translation: CLAUDE,
-          pkg: { name: 'fixture-website', devDependencies: { [SDK]: '>=0.2' } },
-        });
-        const run = fakeRun();
+  test('translation-sdk: a second pass over a healed target changes nothing', async () => {
+    const { root, targetPath, targets } = stageBrand({ translation: CLAUDE });
 
-        ctx.expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-        ctx.expect(run.calls).toEqual([]);
-      },
-    },
+    await translationSdkOp({ brandRoot: root, targets, runCommand: fakeRun() });
+    const healed = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
 
-    {
-      name: 'translation-sdk: a second pass over a healed target changes nothing',
-      run: async (ctx) => {
-        const { root, targetPath, targets } = stageBrand({ translation: CLAUDE });
+    const run = fakeRun();
+    expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
+    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(healed);
+    expect(run.calls).toStrictEqual([]);
+  });
 
-        await translationSdkOp({ brandRoot: root, targets, runCommand: fakeRun() });
-        const healed = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
+  // ─── Dry run ─────────────────────────────────────────────────────────────────
+  test('translation-sdk: dry run plans the add + install and writes nothing', async () => {
+    const { root, targetPath, targets } = stageBrand({ translation: CLAUDE });
+    const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
+    const run = fakeRun();
 
-        const run = fakeRun();
-        ctx.expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-        ctx.expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(healed);
-        ctx.expect(run.calls).toEqual([]);
-      },
-    },
+    const result = await translationSdkOp({ brandRoot: root, targets, options: { dryRun: true }, runCommand: run });
 
-    // ─── Dry run ─────────────────────────────────────────────────────────────────
+    expect(result.output).toStrictEqual({ translationSdk: 'planned' });
+    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
+    expect(run.calls).toStrictEqual([]);
+  });
 
-    {
-      name: 'translation-sdk: dry run plans the add + install and writes nothing',
-      run: async (ctx) => {
-        const { root, targetPath, targets } = stageBrand({ translation: CLAUDE });
-        const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
-        const run = fakeRun();
+  // ─── Gates ───────────────────────────────────────────────────────────────────
+  test('translation-sdk: translation off (no languages, or enabled false) is untouched', async () => {
+    for (const translation of [undefined, { languages: [] }, { enabled: false, languages: ['es'] }]) {
+      const { root, targetPath, targets } = stageBrand({ translation });
+      const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
+      const run = fakeRun();
 
-        const result = await translationSdkOp({ brandRoot: root, targets, options: { dryRun: true }, runCommand: run });
+      expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
+      expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
+      expect(run.calls).toStrictEqual([]);
+    }
+  });
 
-        ctx.expect(result.output).toEqual({ translationSdk: 'planned' });
-        ctx.expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
-        ctx.expect(run.calls).toEqual([]);
-      },
-    },
+  test('translation-sdk: the chatgpt provider needs no SDK, so the target is untouched', async () => {
+    const { root, targetPath, targets } = stageBrand({
+      translation: { languages: ['es'], providers: { chatgpt: {} } },
+    });
+    const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
+    const run = fakeRun();
 
-    // ─── Gates ───────────────────────────────────────────────────────────────────
+    expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
+    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
+    expect(run.calls).toStrictEqual([]);
+  });
 
-    {
-      name: 'translation-sdk: translation off (no languages, or enabled false) is untouched',
-      run: async (ctx) => {
-        for (const translation of [undefined, { languages: [] }, { enabled: false, languages: ['es'] }]) {
-          const { root, targetPath, targets } = stageBrand({ translation });
-          const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
-          const run = fakeRun();
+  test('translation-sdk: an unreadable translation section warns instead of halting the walk', async () => {
+    const { root, targetPath, targets } = stageBrand({ translation: { languages: ['zz'] } });
+    const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
+    const run = fakeRun();
 
-          ctx.expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-          ctx.expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
-          ctx.expect(run.calls).toEqual([]);
-        }
-      },
-    },
+    const result = await translationSdkOp({ brandRoot: root, targets, runCommand: run });
 
-    {
-      name: 'translation-sdk: the chatgpt provider needs no SDK, so the target is untouched',
-      run: async (ctx) => {
-        const { root, targetPath, targets } = stageBrand({
-          translation: { languages: ['es'], providers: { chatgpt: {} } },
-        });
-        const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
-        const run = fakeRun();
+    expect(result.status, 'the workspace runner is stopOnError, so this must not throw').toBe('warned');
+    expect(result.output.findings.length).toBe(1);
+    expect(result.output.findings[0]).toMatch(/^website: Unknown translation language\(s\): zz/);
+    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), 'the target is left alone').toBe(before);
+    expect(run.calls).toStrictEqual([]);
+  });
 
-        ctx.expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-        ctx.expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
-        ctx.expect(run.calls).toEqual([]);
-      },
-    },
+  test('translation-sdk: non-web targets are untouched (their framework ships the SDK)', async () => {
+    const { root, targetPath, targets } = stageBrand({ translation: CLAUDE, target: 'extension' });
+    const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
+    const run = fakeRun();
 
-    {
-      name: 'translation-sdk: an unreadable translation section warns instead of halting the walk',
-      run: async (ctx) => {
-        const { root, targetPath, targets } = stageBrand({ translation: { languages: ['zz'] } });
-        const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
-        const run = fakeRun();
-
-        const result = await translationSdkOp({ brandRoot: root, targets, runCommand: run });
-
-        ctx.expect(result.status, 'the workspace runner is stopOnError, so this must not throw').toBe('warned');
-        ctx.expect(result.output.findings.length).toBe(1);
-        ctx.expect(result.output.findings[0]).toMatch(/^website: Unknown translation language\(s\): zz/);
-        ctx.expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), 'the target is left alone').toBe(before);
-        ctx.expect(run.calls).toEqual([]);
-      },
-    },
-
-    {
-      name: 'translation-sdk: non-web targets are untouched (their framework ships the SDK)',
-      run: async (ctx) => {
-        const { root, targetPath, targets } = stageBrand({ translation: CLAUDE, target: 'extension' });
-        const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
-        const run = fakeRun();
-
-        ctx.expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-        ctx.expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
-        ctx.expect(run.calls).toEqual([]);
-      },
-    },
-  ],
+    expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
+    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
+    expect(run.calls).toStrictEqual([]);
+  });
 });

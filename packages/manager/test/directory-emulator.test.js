@@ -16,7 +16,7 @@
  * the firebase CLI or a JVM, matching how every other emulator-dependent lane
  * in this repo handles a missing tool.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -149,75 +149,63 @@ if (unavailable) {
   console.log(`directory-emulator: SKIPPED — ${unavailable}`);
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'directory-emulator',
-  tests: [
-    // ─── The fixture's own proof (no emulator) ───────────────────────────────────
+describe('directory-emulator', () => {
+  // ─── The fixture's own proof (no emulator) ───────────────────────────────────
+  test('the fixture names its parent the way a brand does: company.id resolves through the registry (#677)', () => {
+    const company = resolveCompany(BRAND_ROOT, brandConfig(70));
 
-    {
-      name: 'the fixture names its parent the way a brand does: company.id resolves through the registry (#677)',
-      run: (ctx) => {
-        const company = resolveCompany(BRAND_ROOT, brandConfig(70));
+    expect(company.id).toBe(COMPANY_ID);
+    expect(company.root, 'the registered parent root is what the resolver answers').toBe(COMPANY_ROOT);
+    expect(company.name).toBe('Parent Brand');
+  });
 
-        ctx.expect(company.id).toBe(COMPANY_ID);
-        ctx.expect(company.root, 'the registered parent root is what the resolver answers').toBe(COMPANY_ROOT);
-        ctx.expect(company.name).toBe('Parent Brand');
-      },
-    },
+  test('directory: a config price change lands in the parent doc; an unchanged config writes nothing', laneOptions, async (t) => {
+    const emulator = await startEmulator({ projectId: PROJECT_ID, prefix: 'omega-directory-emulator' });
+    t.after(async () => {
+      await emulator.stop();
+      jetpack.remove(emulator.dir);
+    });
 
-    {
-      name: 'directory: a config price change lands in the parent doc; an unchanged config writes nothing',
-      ...laneOptions,
-      run: async (ctx) => {
-        const emulator = await startEmulator({ projectId: PROJECT_ID, prefix: 'omega-directory-emulator' });
-        ctx.after(async () => {
-          await emulator.stop();
-          jetpack.remove(emulator.dir);
-        });
+    const db = emulatorClient(emulator.port);
 
-        const db = emulatorClient(emulator.port);
+    // The hub's own field on the entry: it must survive every push (#246 —
+    // the framework owes the entry, the marketplace owns everything else).
+    await db.seed(DOC_PATH, { orderCount: 7 });
 
-        // The hub's own field on the entry: it must survive every push (#246 —
-        // the framework owes the entry, the marketplace owns everything else).
-        await db.seed(DOC_PATH, { orderCount: 7 });
+    // ── First walk: the entry is created ──────────────────────────────────────
+    const created = await runService(brandConfig(70), db);
+    expect(created.status).toBe('success');
+    expect(created.output.entry.updated, 'the seeded doc already existed, so this is an update').toBe(true);
 
-        // ── First walk: the entry is created ──────────────────────────────────────
-        const created = await runService(brandConfig(70), db);
-        ctx.expect(created.status).toBe('success');
-        ctx.expect(created.output.entry.updated, 'the seeded doc already existed, so this is an update').toBe(true);
+    let doc = await db.getDoc(DOC_PATH);
+    expect(doc.sponsorships.prices['guest-post']).toBe(70);
+    expect(doc.brand).toStrictEqual({ id: BRAND_ID, name: 'Emulator Brand', url: 'https://emulator-brand.test' });
+    expect(doc.github).toStrictEqual({ owner: 'emulator-org', name: `${BRAND_ID}-omega`, slug: `emulator-org/${BRAND_ID}-omega` });
+    expect(doc.orderCount, 'the hub-owned field survived the push').toBe(7);
 
-        let doc = await db.getDoc(DOC_PATH);
-        ctx.expect(doc.sponsorships.prices['guest-post']).toBe(70);
-        ctx.expect(doc.brand).toEqual({ id: BRAND_ID, name: 'Emulator Brand', url: 'https://emulator-brand.test' });
-        ctx.expect(doc.github).toEqual({ owner: 'emulator-org', name: `${BRAND_ID}-omega`, slug: `emulator-org/${BRAND_ID}-omega` });
-        ctx.expect(doc.orderCount, 'the hub-owned field survived the push').toBe(7);
+    // ── Second walk, unchanged config: zero writes, untouched document ────────
+    const settled = await db.updateTime(DOC_PATH);
+    const writesBefore = db.writes;
 
-        // ── Second walk, unchanged config: zero writes, untouched document ────────
-        const settled = await db.updateTime(DOC_PATH);
-        const writesBefore = db.writes;
+    const rerun = await runService(brandConfig(70), db);
+    expect(rerun.status).toBe('success');
+    expect(rerun.output.entry.synced).toBe(true);
+    expect(db.writes, 'an unchanged config performs no write').toBe(writesBefore);
+    expect(await db.updateTime(DOC_PATH), 'the parent document was not touched').toBe(settled);
 
-        const rerun = await runService(brandConfig(70), db);
-        ctx.expect(rerun.status).toBe('success');
-        ctx.expect(rerun.output.entry.synced).toBe(true);
-        ctx.expect(db.writes, 'an unchanged config performs no write').toBe(writesBefore);
-        ctx.expect(await db.updateTime(DOC_PATH), 'the parent document was not touched').toBe(settled);
+    // ── Third walk, a price change: it lands ──────────────────────────────────
+    const changed = await runService(brandConfig(95), db);
+    expect(changed.output.entry.updated).toBe(true);
+    expect(db.writes, 'exactly one write for one change').toBe(writesBefore + 1);
 
-        // ── Third walk, a price change: it lands ──────────────────────────────────
-        const changed = await runService(brandConfig(95), db);
-        ctx.expect(changed.output.entry.updated).toBe(true);
-        ctx.expect(db.writes, 'exactly one write for one change').toBe(writesBefore + 1);
+    doc = await db.getDoc(DOC_PATH);
+    expect(doc.sponsorships.prices['guest-post'], 'the new price is live in the parent doc').toBe(95);
+    expect(doc.sponsorships.prices['link-insertion'], 'the untouched placement kept its price').toBe(50);
+    expect(doc.orderCount, 'the hub-owned field survived again').toBe(7);
 
-        doc = await db.getDoc(DOC_PATH);
-        ctx.expect(doc.sponsorships.prices['guest-post'], 'the new price is live in the parent doc').toBe(95);
-        ctx.expect(doc.sponsorships.prices['link-insertion'], 'the untouched placement kept its price').toBe(50);
-        ctx.expect(doc.orderCount, 'the hub-owned field survived again').toBe(7);
-
-        // ── Fourth walk: converged again ─────────────────────────────────────────
-        const converged = await runService(brandConfig(95), db);
-        ctx.expect(converged.output.entry.synced).toBe(true);
-        ctx.expect(db.writes, 'the push is idempotent').toBe(writesBefore + 1);
-      },
-    },
-  ],
+    // ── Fourth walk: converged again ─────────────────────────────────────────
+    const converged = await runService(brandConfig(95), db);
+    expect(converged.output.entry.synced).toBe(true);
+    expect(db.writes, 'the push is idempotent').toBe(writesBefore + 1);
+  });
 });

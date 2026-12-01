@@ -10,7 +10,8 @@
  * convention — Node has no DOM and the package pulls in no jsdom); the SVG
  * that lands is produced by the REAL icon-core injectSvgAttributes pass.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+require('./setup.js');
 const path = require('path');
 const { createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -71,556 +72,480 @@ function transport(svgFor = () => RAW_SVG) {
 // The module resolves asynchronously; let the microtask queue drain.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'icon-renderer',
-  setup: createOmega,
-  cleanup: disposeOmega,
-  tests: [
-    ...(() => {
-      const cases = [];
-      let createIconRenderer;
+describe('icon-renderer', () => {
+  before(() => createOmega());
+  after(() => disposeOmega());
 
-      let beforeHookRun;
-      const beforeHook = (ctx) => (beforeHookRun ||= Promise.resolve().then(() => ((ctx) => {
-        // Guard against a targeted run testing stale output — dist is built by prepare.
-        ctx.expect(require('fs').existsSync(DIST_PATH), 'dist/modules/icon-renderer.js exists after prepare').toBeTruthy();
-        ({ createIconRenderer } = require(DIST_PATH));
-      })(ctx)));
+  {
+    let createIconRenderer;
 
-      cases.push(
-        {
-          name: 'icon-renderer > rendering > renders a scanned icon and marks it with data-omega-fa',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const { calls, resolve } = transport();
-            const icon = makeIcon('fa-solid fa-rocket');
+    let beforeHookRun;
+    const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (() => {
+      // Guard against a targeted run testing stale output — dist is built by prepare.
+      expect(require('fs').existsSync(DIST_PATH), 'dist/modules/icon-renderer.js exists after prepare').toBeTruthy();
+      ({ createIconRenderer } = require(DIST_PATH));
+    })()));
 
-            createIconRenderer({ resolve }).scan(makeRoot([icon]));
-            await settle();
+    test('icon-renderer > rendering > renders a scanned icon and marks it with data-omega-fa', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const { calls, resolve } = transport();
+      const icon = makeIcon('fa-solid fa-rocket');
 
-            ctx.expect(calls).toEqual(['solid/rocket']);
-            ctx.expect(icon.dataset.omegaFa).toBe('solid/rocket');
-            // The REAL icon-core attribute injection is what lands in the DOM.
-            ctx.expect(icon.innerHTML.includes('<svg')).toBeTruthy();
-            ctx.expect(icon.innerHTML.includes('aria-hidden="true"')).toBeTruthy();
-            ctx.expect(icon.innerHTML.includes('viewBox="0 0 512 512"'), 'existing attributes survive').toBeTruthy();
-          },
-        },
-        {
-          name: 'icon-renderer > rendering > #619: renders the country-flag namespace through the same lookup',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const { calls, resolve } = transport();
-            const flag = makeIcon('omega-flag omega-flag-us');
+      createIconRenderer({ resolve }).scan(makeRoot([icon]));
+      await settle();
 
-            createIconRenderer({ resolve }).scan(makeRoot([flag]));
-            await settle();
+      expect(calls).toStrictEqual(['solid/rocket']);
+      expect(icon.dataset.omegaFa).toBe('solid/rocket');
+      // The REAL icon-core attribute injection is what lands in the DOM.
+      expect(icon.innerHTML.includes('<svg')).toBeTruthy();
+      expect(icon.innerHTML.includes('aria-hidden="true"')).toBeTruthy();
+      expect(icon.innerHTML.includes('viewBox="0 0 512 512"'), 'existing attributes survive').toBeTruthy();
+    });
 
-            ctx.expect(calls).toEqual(['flags/us']);
-            ctx.expect(flag.dataset.omegaFa).toBe('flags/us');
-            ctx.expect(flag.innerHTML.includes('<svg')).toBeTruthy();
-          },
-        },
-        {
-          name: 'icon-renderer > rendering > renders the root itself when the root IS an icon',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const { calls, resolve } = transport();
-            const icon = makeIcon('fa-brands fa-apple');
+    test('icon-renderer > rendering > #619: renders the country-flag namespace through the same lookup', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const { calls, resolve } = transport();
+      const flag = makeIcon('omega-flag omega-flag-us');
 
-            createIconRenderer({ resolve }).scan(icon);
-            await settle();
+      createIconRenderer({ resolve }).scan(makeRoot([flag]));
+      await settle();
 
-            ctx.expect(calls).toEqual(['brands/apple']);
-            ctx.expect(icon.dataset.omegaFa).toBe('brands/apple');
-          },
-        },
-        {
-          name: 'icon-renderer > rendering > resolves the family/base style pair, not just the base',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const { calls, resolve } = transport();
-            const icons = [
-              makeIcon('fa-sharp fa-light fa-play'),
-              makeIcon('fa-regular fa-user'),
-              makeIcon('fa-rocket'),
-            ];
+      expect(calls).toStrictEqual(['flags/us']);
+      expect(flag.dataset.omegaFa).toBe('flags/us');
+      expect(flag.innerHTML.includes('<svg')).toBeTruthy();
+    });
 
-            createIconRenderer({ resolve }).scan(makeRoot(icons));
-            await settle();
+    test('icon-renderer > rendering > renders the root itself when the root IS an icon', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const { calls, resolve } = transport();
+      const icon = makeIcon('fa-brands fa-apple');
 
-            ctx.expect(calls.sort()).toEqual(['regular/user', 'sharp-light/play', 'solid/rocket']);
-          },
-        },
-        {
-          name: 'icon-renderer > rendering > caches by style/name — one transport call however many elements',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const { calls, resolve } = transport();
-            const icons = [
-              makeIcon('fa-solid fa-rocket'),
-              makeIcon('fa-solid fa-rocket'),
-              makeIcon('fa-regular fa-rocket'),
-            ];
-            const renderer = createIconRenderer({ resolve });
+      createIconRenderer({ resolve }).scan(icon);
+      await settle();
 
-            renderer.scan(makeRoot(icons));
-            await settle();
-            renderer.scan(makeRoot(icons));
-            await settle();
+      expect(calls).toStrictEqual(['brands/apple']);
+      expect(icon.dataset.omegaFa).toBe('brands/apple');
+    });
 
-            ctx.expect(calls.sort()).toEqual(['regular/rocket', 'solid/rocket']);
-            ctx.expect(icons[1].innerHTML.includes('<svg')).toBe(true);
-          },
-        },
-      );
+    test('icon-renderer > rendering > resolves the family/base style pair, not just the base', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const { calls, resolve } = transport();
+      const icons = [
+        makeIcon('fa-sharp fa-light fa-play'),
+        makeIcon('fa-regular fa-user'),
+        makeIcon('fa-rocket'),
+      ];
 
-      cases.push(
-        {
-          name: 'icon-renderer > missing icons never crash > an unknown icon leaves the element empty but MARKED',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const { resolve } = transport(() => null);
-            const icon = makeIcon('fa-solid fa-not-a-real-icon');
+      createIconRenderer({ resolve }).scan(makeRoot(icons));
+      await settle();
 
-            createIconRenderer({ resolve }).scan(makeRoot([icon]));
-            await settle();
+      expect(calls.sort()).toStrictEqual(['regular/user', 'sharp-light/play', 'solid/rocket']);
+    });
 
-            ctx.expect(icon.innerHTML).toBe('');
-            ctx.expect(icon.dataset.omegaFa).toBe('solid/not-a-real-icon');
-          },
-        },
-        {
-          name: 'icon-renderer > missing icons never crash > a transport that throws resolves to nothing, never a rejection',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const icon = makeIcon('fa-solid fa-rocket');
-            const resolve = async () => { throw new Error('ipc channel closed'); };
+    test('icon-renderer > rendering > caches by style/name — one transport call however many elements', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const { calls, resolve } = transport();
+      const icons = [
+        makeIcon('fa-solid fa-rocket'),
+        makeIcon('fa-solid fa-rocket'),
+        makeIcon('fa-regular fa-rocket'),
+      ];
+      const renderer = createIconRenderer({ resolve });
 
-            createIconRenderer({ resolve }).scan(makeRoot([icon]));
-            await settle();
+      renderer.scan(makeRoot(icons));
+      await settle();
+      renderer.scan(makeRoot(icons));
+      await settle();
 
-            ctx.expect(icon.innerHTML).toBe('');
-            ctx.expect(icon.dataset.omegaFa).toBe('solid/rocket');
-          },
-        },
-        {
-          name: 'icon-renderer > missing icons never crash > classes that parse to no valid icon are not rendered at all',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const { calls, resolve } = transport();
-            const icons = [
-              makeIcon('fa-solid'),
-              makeIcon('fa-2x fa-fw'),
-              makeIcon('fa-solid fa-Rocket'),
-            ];
+      expect(calls.sort()).toStrictEqual(['regular/rocket', 'solid/rocket']);
+      expect(icons[1].innerHTML.includes('<svg')).toBe(true);
+    });
 
-            createIconRenderer({ resolve }).scan(makeRoot(icons));
-            await settle();
+    test('icon-renderer > missing icons never crash > an unknown icon leaves the element empty but MARKED', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const { resolve } = transport(() => null);
+      const icon = makeIcon('fa-solid fa-not-a-real-icon');
 
-            ctx.expect(calls).toEqual([]);
-            ctx.expect(icons.map((icon) => icon.dataset.omegaFa)).toEqual([undefined, undefined, undefined]);
-          },
-        },
-      );
+      createIconRenderer({ resolve }).scan(makeRoot([icon]));
+      await settle();
 
-      cases.push(
-        {
-          name: 'icon-renderer > re-render semantics > a changed class renders the new icon',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const { calls, resolve } = transport();
-            const icon = makeIcon('fa-solid fa-rocket');
-            const renderer = createIconRenderer({ resolve });
+      expect(icon.innerHTML).toBe('');
+      expect(icon.dataset.omegaFa).toBe('solid/not-a-real-icon');
+    });
 
-            renderer.scan(makeRoot([icon]));
-            await settle();
+    test('icon-renderer > missing icons never crash > a transport that throws resolves to nothing, never a rejection', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const icon = makeIcon('fa-solid fa-rocket');
+      const resolve = async () => { throw new Error('ipc channel closed'); };
 
-            icon.className = 'fa-regular fa-star';
-            renderer.scan(makeRoot([icon]));
-            await settle();
+      createIconRenderer({ resolve }).scan(makeRoot([icon]));
+      await settle();
 
-            ctx.expect(calls).toEqual(['solid/rocket', 'regular/star']);
-            ctx.expect(icon.dataset.omegaFa).toBe('regular/star');
-          },
-        },
-        {
-          name: 'icon-renderer > re-render semantics > an unchanged element is left alone — no clear, no re-resolve',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const { calls, resolve } = transport();
-            const icon = makeIcon('fa-solid fa-rocket');
-            const renderer = createIconRenderer({ resolve });
+      expect(icon.innerHTML).toBe('');
+      expect(icon.dataset.omegaFa).toBe('solid/rocket');
+    });
 
-            renderer.scan(makeRoot([icon]));
-            await settle();
-            const rendered = icon.innerHTML;
+    test('icon-renderer > missing icons never crash > classes that parse to no valid icon are not rendered at all', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const { calls, resolve } = transport();
+      const icons = [
+        makeIcon('fa-solid'),
+        makeIcon('fa-2x fa-fw'),
+        makeIcon('fa-solid fa-Rocket'),
+      ];
 
-            renderer.scan(makeRoot([icon]));
-            ctx.expect(icon.innerHTML, 'never blanks between frames').toBe(rendered);
-            await settle();
+      createIconRenderer({ resolve }).scan(makeRoot(icons));
+      await settle();
 
-            ctx.expect(calls).toEqual(['solid/rocket']);
-          },
-        },
-        {
-          name: 'icon-renderer > re-render semantics > dropping the icon NAME clears a previously rendered icon',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const { resolve } = transport();
-            const icon = makeIcon('fa-solid fa-rocket');
-            const renderer = createIconRenderer({ resolve });
+      expect(calls).toStrictEqual([]);
+      expect(icons.map((icon) => icon.dataset.omegaFa)).toStrictEqual([undefined, undefined, undefined]);
+    });
 
-            renderer.scan(makeRoot([icon]));
-            await settle();
-            ctx.expect(icon.innerHTML.includes('<svg')).toBeTruthy();
+    test('icon-renderer > re-render semantics > a changed class renders the new icon', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const { calls, resolve } = transport();
+      const icon = makeIcon('fa-solid fa-rocket');
+      const renderer = createIconRenderer({ resolve });
 
-            // Modifiers only — still an fa- element, but no icon name left.
-            icon.className = 'fa-2x fa-fw';
-            renderer.scan(makeRoot([icon]));
-            await settle();
+      renderer.scan(makeRoot([icon]));
+      await settle();
 
-            ctx.expect(icon.innerHTML).toBe('');
-            ctx.expect(icon.dataset.omegaFa).toBe(undefined);
-          },
-        },
-        {
-          name: 'icon-renderer > re-render semantics > a class change mid-flight discards the stale SVG',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const gates = new Map();
-            const calls = [];
-            const resolve = (name, style) => {
-              calls.push(`${style}/${name}`);
-              return new Promise((done) => gates.set(`${style}/${name}`, done));
-            };
-            const icon = makeIcon('fa-solid fa-slow');
-            const renderer = createIconRenderer({ resolve });
+      icon.className = 'fa-regular fa-star';
+      renderer.scan(makeRoot([icon]));
+      await settle();
 
-            renderer.scan(makeRoot([icon]));
-            await settle();
+      expect(calls).toStrictEqual(['solid/rocket', 'regular/star']);
+      expect(icon.dataset.omegaFa).toBe('regular/star');
+    });
 
-            // The classes change before the first transport answers.
-            icon.className = 'fa-solid fa-fast';
-            renderer.scan(makeRoot([icon]));
-            await settle();
+    test('icon-renderer > re-render semantics > an unchanged element is left alone — no clear, no re-resolve', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const { calls, resolve } = transport();
+      const icon = makeIcon('fa-solid fa-rocket');
+      const renderer = createIconRenderer({ resolve });
 
-            gates.get('solid/slow')(RAW_SVG);
-            await settle();
-            ctx.expect(icon.innerHTML, 'the stale answer never lands').toBe('');
+      renderer.scan(makeRoot([icon]));
+      await settle();
+      const rendered = icon.innerHTML;
 
-            gates.get('solid/fast')(RAW_SVG);
-            await settle();
-            ctx.expect(icon.innerHTML.includes('<svg'), 'the current answer does').toBeTruthy();
-            ctx.expect(icon.dataset.omegaFa).toBe('solid/fast');
-          },
-        },
-        {
-          name: 'icon-renderer > re-render semantics > a detached element never receives its SVG',
-          run: async (ctx) => {
-            await beforeHook(ctx);
-            await beforeEachHook();
-            const gates = new Map();
-            const resolve = (name, style) => new Promise((done) => gates.set(`${style}/${name}`, done));
-            const icon = makeIcon('fa-solid fa-rocket');
+      renderer.scan(makeRoot([icon]));
+      expect(icon.innerHTML, 'never blanks between frames').toBe(rendered);
+      await settle();
 
-            createIconRenderer({ resolve }).scan(makeRoot([icon]));
-            await settle();
+      expect(calls).toStrictEqual(['solid/rocket']);
+    });
 
-            icon.isConnected = false;
-            gates.get('solid/rocket')(RAW_SVG);
-            await settle();
+    test('icon-renderer > re-render semantics > dropping the icon NAME clears a previously rendered icon', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const { resolve } = transport();
+      const icon = makeIcon('fa-solid fa-rocket');
+      const renderer = createIconRenderer({ resolve });
 
-            ctx.expect(icon.innerHTML).toBe('');
-          },
-        },
-      );
+      renderer.scan(makeRoot([icon]));
+      await settle();
+      expect(icon.innerHTML.includes('<svg')).toBeTruthy();
 
-      cases.push(
-        ...(() => {
-          const cases = [];
-          // MutationObserver is a platform API Node does not ship; this stand-in
-          // records what the module asks for and lets the test deliver mutations.
-          let observers;
+      // Modifiers only — still an fa- element, but no icon name left.
+      icon.className = 'fa-2x fa-fw';
+      renderer.scan(makeRoot([icon]));
+      await settle();
 
-          const beforeEachHook2 = () => {
-            observers = [];
-            global.MutationObserver = class {
-              constructor(callback) {
-                this.callback = callback;
-                this.options = null;
-                this.disconnected = false;
-                observers.push(this);
-              }
+      expect(icon.innerHTML).toBe('');
+      expect(icon.dataset.omegaFa).toBe(undefined);
+    });
 
-              observe(target, options) {
-                this.target = target;
-                this.options = options;
-              }
+    test('icon-renderer > re-render semantics > a class change mid-flight discards the stale SVG', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const gates = new Map();
+      const calls = [];
+      const resolve = (name, style) => {
+        calls.push(`${style}/${name}`);
+        return new Promise((done) => gates.set(`${style}/${name}`, done));
+      };
+      const icon = makeIcon('fa-solid fa-slow');
+      const renderer = createIconRenderer({ resolve });
 
-              disconnect() {
-                this.disconnected = true;
-              }
-            };
+      renderer.scan(makeRoot([icon]));
+      await settle();
+
+      // The classes change before the first transport answers.
+      icon.className = 'fa-solid fa-fast';
+      renderer.scan(makeRoot([icon]));
+      await settle();
+
+      gates.get('solid/slow')(RAW_SVG);
+      await settle();
+      expect(icon.innerHTML, 'the stale answer never lands').toBe('');
+
+      gates.get('solid/fast')(RAW_SVG);
+      await settle();
+      expect(icon.innerHTML.includes('<svg'), 'the current answer does').toBeTruthy();
+      expect(icon.dataset.omegaFa).toBe('solid/fast');
+    });
+
+    test('icon-renderer > re-render semantics > a detached element never receives its SVG', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const gates = new Map();
+      const resolve = (name, style) => new Promise((done) => gates.set(`${style}/${name}`, done));
+      const icon = makeIcon('fa-solid fa-rocket');
+
+      createIconRenderer({ resolve }).scan(makeRoot([icon]));
+      await settle();
+
+      icon.isConnected = false;
+      gates.get('solid/rocket')(RAW_SVG);
+      await settle();
+
+      expect(icon.innerHTML).toBe('');
+    });
+
+    {
+        // MutationObserver is a platform API Node does not ship; this stand-in
+        // records what the module asks for and lets the test deliver mutations.
+        let observers;
+
+        const beforeEachHook2 = () => {
+          observers = [];
+          global.MutationObserver = class {
+            constructor(callback) {
+              this.callback = callback;
+              this.options = null;
+              this.disconnected = false;
+              observers.push(this);
+            }
+
+            observe(target, options) {
+              this.target = target;
+              this.options = options;
+            }
+
+            disconnect() {
+              this.disconnected = true;
+            }
           };
+        };
 
-          const afterEachHook = () => {
-            delete global.MutationObserver;
+        const afterEachHook = () => {
+          delete global.MutationObserver;
+        };
+
+        function makeDoc(children, readyState = 'complete') {
+          const listeners = {};
+          return {
+            readyState,
+            documentElement: makeRoot(children),
+            addEventListener: (event, handler) => { listeners[event] = handler; },
+            fire: (event) => listeners[event] && listeners[event](),
           };
+        }
 
-          function makeDoc(children, readyState = 'complete') {
-            const listeners = {};
-            return {
-              readyState,
-              documentElement: makeRoot(children),
-              addEventListener: (event, handler) => { listeners[event] = handler; },
-              fire: (event) => listeners[event] && listeners[event](),
-            };
-          }
-
-          cases.push({
-            name: 'icon-renderer > start / stop > observes insertions AND class changes, then scans what is already there',
-            run: async (ctx) => {
-              await beforeHook(ctx);
-              await beforeEachHook();
-              beforeEachHook2();
-              ctx.after(afterEachHook);
-              const { calls, resolve } = transport();
-              const icon = makeIcon('fa-solid fa-rocket');
-              const doc = makeDoc([icon]);
-
-              createIconRenderer({ resolve }).start(doc);
-              await settle();
-
-              ctx.expect(observers.length).toBe(1);
-              ctx.expect(observers[0].target).toBe(doc.documentElement);
-              ctx.expect(observers[0].options).toEqual({
-                childList: true,
-                subtree: true,
-                attributes: true,
-                attributeFilter: ['class'],
-              });
-              ctx.expect(calls).toEqual(['solid/rocket']);
-            },
-          });
-
-          cases.push({
-            name: 'icon-renderer > start / stop > an inserted element is scanned; a class mutation re-renders its target',
-            run: async (ctx) => {
-              await beforeHook(ctx);
-              await beforeEachHook();
-              beforeEachHook2();
-              ctx.after(afterEachHook);
-              const { calls, resolve } = transport();
-              const doc = makeDoc([]);
-              createIconRenderer({ resolve }).start(doc);
-              await settle();
-
-              const inserted = makeIcon('fa-solid fa-plus');
-              inserted.nodeType = 1;
-              observers[0].callback([{ type: 'childList', addedNodes: [inserted] }]);
-              await settle();
-
-              const changed = makeIcon('fa-regular fa-star');
-              observers[0].callback([{ type: 'attributes', target: changed }]);
-              await settle();
-
-              ctx.expect(calls).toEqual(['solid/plus', 'regular/star']);
-              ctx.expect(inserted.dataset.omegaFa).toBe('solid/plus');
-              ctx.expect(changed.dataset.omegaFa).toBe('regular/star');
-            },
-          });
-
-          cases.push({
-            name: 'icon-renderer > start / stop > a class mutation that removes every fa- class still clears the icon',
-            run: async (ctx) => {
-              await beforeHook(ctx);
-              await beforeEachHook();
-              beforeEachHook2();
-              ctx.after(afterEachHook);
-              const { resolve } = transport();
-              const icon = makeIcon('fa-solid fa-rocket');
-              const doc = makeDoc([icon]);
-              createIconRenderer({ resolve }).start(doc);
-              await settle();
-              ctx.expect(icon.innerHTML.includes('<svg')).toBeTruthy();
-
-              // The element no longer matches i[class*="fa-"] — the data-omega-fa
-              // half of the observer selector is what keeps the clear reachable.
-              icon.className = 'plain';
-              observers[0].callback([{ type: 'attributes', target: icon }]);
-              await settle();
-
-              ctx.expect(icon.innerHTML).toBe('');
-              ctx.expect(icon.dataset.omegaFa).toBe(undefined);
-            },
-          });
-
-          cases.push({
-            name: 'icon-renderer > start / stop > a still-loading document defers until DOMContentLoaded',
-            run: async (ctx) => {
-              await beforeHook(ctx);
-              await beforeEachHook();
-              beforeEachHook2();
-              ctx.after(afterEachHook);
-              const { calls, resolve } = transport();
-              const icon = makeIcon('fa-solid fa-rocket');
-              const doc = makeDoc([icon], 'loading');
-
-              createIconRenderer({ resolve }).start(doc);
-              await settle();
-
-              ctx.expect(observers.length).toBe(0);
-              ctx.expect(calls).toEqual([]);
-
-              doc.fire('DOMContentLoaded');
-              await settle();
-
-              ctx.expect(observers.length).toBe(1);
-              ctx.expect(calls).toEqual(['solid/rocket']);
-            },
-          });
-
-          cases.push({
-            name: 'icon-renderer > start / stop > start is idempotent and a doc-less environment is a no-op',
-            run: async (ctx) => {
-              await beforeHook(ctx);
-              await beforeEachHook();
-              beforeEachHook2();
-              ctx.after(afterEachHook);
-              const { calls, resolve } = transport();
-              const doc = makeDoc([makeIcon('fa-solid fa-rocket')]);
-              const renderer = createIconRenderer({ resolve });
-
-              renderer.start(doc);
-              renderer.start(doc);
-              await settle();
-
-              ctx.expect(observers.length).toBe(1);
-              ctx.expect(calls).toEqual(['solid/rocket']);
-
-              createIconRenderer({ resolve }).start(null);
-              ctx.expect(observers.length).toBe(1);
-            },
-          });
-
-          cases.push({
-            name: 'icon-renderer > start / stop > stop disconnects the observer and drops the cache',
-            run: async (ctx) => {
-              await beforeHook(ctx);
-              await beforeEachHook();
-              beforeEachHook2();
-              ctx.after(afterEachHook);
-              const { calls, resolve } = transport();
-              const doc = makeDoc([makeIcon('fa-solid fa-rocket')]);
-              const renderer = createIconRenderer({ resolve });
-
-              renderer.start(doc);
-              await settle();
-              renderer.stop();
-
-              ctx.expect(observers[0].disconnected).toBe(true);
-
-              // A cleared cache means the next start really re-resolves...
-              renderer.start(makeDoc([makeIcon('fa-solid fa-rocket')]));
-              await settle();
-
-              ctx.expect(calls).toEqual(['solid/rocket', 'solid/rocket']);
-              ctx.expect(observers.length, '...and starts a fresh observer').toBe(2);
-            },
-          });
-
-          cases.push({
-            name: 'icon-renderer > start / stop > stop before start is harmless',
-            run: async (ctx) => {
-              await beforeHook(ctx);
-              await beforeEachHook();
-              beforeEachHook2();
-              ctx.after(afterEachHook);
-              const { resolve } = transport();
-
-              createIconRenderer({ resolve }).stop();
-
-              ctx.expect(observers.length).toBe(0);
-            },
-          });
-          return cases;
-        })(),
-      );
-      return cases;
-    })(),
-
-    ...(() => {
-      const cases = [];
-      let Icons;
-
-      let beforeHook2Run;
-      const beforeHook2 = (ctx) => (beforeHook2Run ||= Promise.resolve().then(() => (() => {
-        Icons = require(ICONS_DIST_PATH).default;
-      })()));
-
-      // A document still parsing: start() defers its observer to
-      // DOMContentLoaded, which this suite never fires, so the transport binding
-      // is all a start() does here.
-      const loadingDoc = () => ({ readyState: 'loading', addEventListener: () => {} });
-
-      cases.push({
-        name: 'Icons (omega.icons) > refuses a scan before start() binds a transport',
-        run: async (ctx) => {
-          await beforeHook2(ctx);
+        test('icon-renderer > start / stop > observes insertions AND class changes, then scans what is already there', async (t) => {
+          await beforeHook();
           await beforeEachHook();
-          ctx.expect(() => new Icons().scan(makeRoot([]))).toThrow(/before icons\.start\(\)/);
-        },
-      });
-
-      cases.push({
-        name: 'Icons (omega.icons) > renders through the transport start() bound, and keeps it on a second start()',
-        run: async (ctx) => {
-          await beforeHook2(ctx);
-          await beforeEachHook();
-          const icons = new Icons();
-          const first = transport();
-          const second = transport();
+          beforeEachHook2();
+          t.after(afterEachHook);
+          const { calls, resolve } = transport();
           const icon = makeIcon('fa-solid fa-rocket');
+          const doc = makeDoc([icon]);
 
-          icons.start({ resolve: first.resolve }, loadingDoc());
-          icons.start({ resolve: second.resolve }, loadingDoc());
-          icons.scan(makeRoot([icon]));
+          createIconRenderer({ resolve }).start(doc);
           await settle();
 
-          ctx.expect(first.calls, 'the first transport answers').toEqual(['solid/rocket']);
-          ctx.expect(second.calls, 'a second start() binds nothing new').toEqual([]);
-          ctx.expect(icon.innerHTML.includes('<svg'), 'the icon rendered').toBeTruthy();
-        },
-      });
+          expect(observers.length).toBe(1);
+          expect(observers[0].target).toBe(doc.documentElement);
+          expect(observers[0].options).toStrictEqual({
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class'],
+          });
+          expect(calls).toStrictEqual(['solid/rocket']);
+        });
 
-      cases.push({
-        name: 'Icons (omega.icons) > stop() drops the transport, so a later scan fails loudly until start() again',
-        run: async (ctx) => {
-          await beforeHook2(ctx);
+        test('icon-renderer > start / stop > an inserted element is scanned; a class mutation re-renders its target', async (t) => {
+          await beforeHook();
           await beforeEachHook();
-          const icons = new Icons();
+          beforeEachHook2();
+          t.after(afterEachHook);
+          const { calls, resolve } = transport();
+          const doc = makeDoc([]);
+          createIconRenderer({ resolve }).start(doc);
+          await settle();
 
-          icons.start({ resolve: transport().resolve }, loadingDoc());
-          icons.stop();
+          const inserted = makeIcon('fa-solid fa-plus');
+          inserted.nodeType = 1;
+          observers[0].callback([{ type: 'childList', addedNodes: [inserted] }]);
+          await settle();
 
-          ctx.expect(() => icons.scan(makeRoot([]))).toThrow(/before icons\.start\(\)/);
-        },
-      });
-      return cases;
-    })(),
-  ],
+          const changed = makeIcon('fa-regular fa-star');
+          observers[0].callback([{ type: 'attributes', target: changed }]);
+          await settle();
+
+          expect(calls).toStrictEqual(['solid/plus', 'regular/star']);
+          expect(inserted.dataset.omegaFa).toBe('solid/plus');
+          expect(changed.dataset.omegaFa).toBe('regular/star');
+        });
+
+        test('icon-renderer > start / stop > a class mutation that removes every fa- class still clears the icon', async (t) => {
+          await beforeHook();
+          await beforeEachHook();
+          beforeEachHook2();
+          t.after(afterEachHook);
+          const { resolve } = transport();
+          const icon = makeIcon('fa-solid fa-rocket');
+          const doc = makeDoc([icon]);
+          createIconRenderer({ resolve }).start(doc);
+          await settle();
+          expect(icon.innerHTML.includes('<svg')).toBeTruthy();
+
+          // The element no longer matches i[class*="fa-"] — the data-omega-fa
+          // half of the observer selector is what keeps the clear reachable.
+          icon.className = 'plain';
+          observers[0].callback([{ type: 'attributes', target: icon }]);
+          await settle();
+
+          expect(icon.innerHTML).toBe('');
+          expect(icon.dataset.omegaFa).toBe(undefined);
+        });
+
+        test('icon-renderer > start / stop > a still-loading document defers until DOMContentLoaded', async (t) => {
+          await beforeHook();
+          await beforeEachHook();
+          beforeEachHook2();
+          t.after(afterEachHook);
+          const { calls, resolve } = transport();
+          const icon = makeIcon('fa-solid fa-rocket');
+          const doc = makeDoc([icon], 'loading');
+
+          createIconRenderer({ resolve }).start(doc);
+          await settle();
+
+          expect(observers.length).toBe(0);
+          expect(calls).toStrictEqual([]);
+
+          doc.fire('DOMContentLoaded');
+          await settle();
+
+          expect(observers.length).toBe(1);
+          expect(calls).toStrictEqual(['solid/rocket']);
+        });
+
+        test('icon-renderer > start / stop > start is idempotent and a doc-less environment is a no-op', async (t) => {
+          await beforeHook();
+          await beforeEachHook();
+          beforeEachHook2();
+          t.after(afterEachHook);
+          const { calls, resolve } = transport();
+          const doc = makeDoc([makeIcon('fa-solid fa-rocket')]);
+          const renderer = createIconRenderer({ resolve });
+
+          renderer.start(doc);
+          renderer.start(doc);
+          await settle();
+
+          expect(observers.length).toBe(1);
+          expect(calls).toStrictEqual(['solid/rocket']);
+
+          createIconRenderer({ resolve }).start(null);
+          expect(observers.length).toBe(1);
+        });
+
+        test('icon-renderer > start / stop > stop disconnects the observer and drops the cache', async (t) => {
+          await beforeHook();
+          await beforeEachHook();
+          beforeEachHook2();
+          t.after(afterEachHook);
+          const { calls, resolve } = transport();
+          const doc = makeDoc([makeIcon('fa-solid fa-rocket')]);
+          const renderer = createIconRenderer({ resolve });
+
+          renderer.start(doc);
+          await settle();
+          renderer.stop();
+
+          expect(observers[0].disconnected).toBe(true);
+
+          // A cleared cache means the next start really re-resolves...
+          renderer.start(makeDoc([makeIcon('fa-solid fa-rocket')]));
+          await settle();
+
+          expect(calls).toStrictEqual(['solid/rocket', 'solid/rocket']);
+          expect(observers.length, '...and starts a fresh observer').toBe(2);
+        });
+
+        test('icon-renderer > start / stop > stop before start is harmless', async (t) => {
+          await beforeHook();
+          await beforeEachHook();
+          beforeEachHook2();
+          t.after(afterEachHook);
+          const { resolve } = transport();
+
+          createIconRenderer({ resolve }).stop();
+
+          expect(observers.length).toBe(0);
+        });
+    }
+  }
+
+  {
+    let Icons;
+
+    let beforeHook2Run;
+    const beforeHook2 = () => (beforeHook2Run ||= Promise.resolve().then(() => (() => {
+      Icons = require(ICONS_DIST_PATH).default;
+    })()));
+
+    // A document still parsing: start() defers its observer to
+    // DOMContentLoaded, which this suite never fires, so the transport binding
+    // is all a start() does here.
+    const loadingDoc = () => ({ readyState: 'loading', addEventListener: () => {} });
+
+    test('Icons (omega.icons) > refuses a scan before start() binds a transport', async () => {
+      await beforeHook2();
+      await beforeEachHook();
+      expect(() => new Icons().scan(makeRoot([]))).toThrow(/before icons\.start\(\)/);
+    });
+
+    test('Icons (omega.icons) > renders through the transport start() bound, and keeps it on a second start()', async () => {
+      await beforeHook2();
+      await beforeEachHook();
+      const icons = new Icons();
+      const first = transport();
+      const second = transport();
+      const icon = makeIcon('fa-solid fa-rocket');
+
+      icons.start({ resolve: first.resolve }, loadingDoc());
+      icons.start({ resolve: second.resolve }, loadingDoc());
+      icons.scan(makeRoot([icon]));
+      await settle();
+
+      expect(first.calls, 'the first transport answers').toStrictEqual(['solid/rocket']);
+      expect(second.calls, 'a second start() binds nothing new').toStrictEqual([]);
+      expect(icon.innerHTML.includes('<svg'), 'the icon rendered').toBeTruthy();
+    });
+
+    test('Icons (omega.icons) > stop() drops the transport, so a later scan fails loudly until start() again', async () => {
+      await beforeHook2();
+      await beforeEachHook();
+      const icons = new Icons();
+
+      icons.start({ resolve: transport().resolve }, loadingDoc());
+      icons.stop();
+
+      expect(() => icons.scan(makeRoot([]))).toThrow(/before icons\.start\(\)/);
+    });
+  }
 });

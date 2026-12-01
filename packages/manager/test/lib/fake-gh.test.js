@@ -3,7 +3,7 @@
  * /usr/bin, Homebrew's bin): taking gh off PATH keeps git reachable, and a git
  * the seam cannot spawn names the spawn error, never `undefined`.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -19,61 +19,54 @@ const { activate } = require('./fake-gh.js');
 const REAL_GIT = path.join(childProcess.execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), 'git');
 
 /** A temp dir for one case, removed after it. */
-function tempDir(ctx, prefix) {
+function tempDir(t, prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  ctx.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
 /** Narrow PATH to `entries` for one case, handing the original back after it. */
-function usePath(ctx, entries) {
+function usePath(t, entries) {
   const previous = process.env.PATH;
-  ctx.after(() => { process.env.PATH = previous; });
+  t.after(() => { process.env.PATH = previous; });
   process.env.PATH = entries.join(path.delimiter);
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'fake-gh',
-  tests: [
-    {
-      name: 'withoutGh: on a PATH whose only git sits beside gh, gh is not found and git --version still runs',
-      run: (ctx) => {
-        ctx.expect(REAL_GIT, 'this machine has a git on PATH').toBeTruthy();
-        const shared = tempDir(ctx, 'omega-fake-gh-shared-');
-        fs.writeFileSync(path.join(shared, 'gh'), '#!/bin/sh\necho "gh version 0.0.0 (shared)"\n', { mode: 0o755 });
-        fs.symlinkSync(REAL_GIT, path.join(shared, 'git'));
-        usePath(ctx, [shared]);
-        const { withoutGh } = activate();
+describe('fake-gh', () => {
+  test('withoutGh: on a PATH whose only git sits beside gh, gh is not found and git --version still runs', (t) => {
+    expect(REAL_GIT, 'this machine has a git on PATH').toBeTruthy();
+    const shared = tempDir(t, 'omega-fake-gh-shared-');
+    fs.writeFileSync(path.join(shared, 'gh'), '#!/bin/sh\necho "gh version 0.0.0 (shared)"\n', { mode: 0o755 });
+    fs.symlinkSync(REAL_GIT, path.join(shared, 'git'));
+    // Registered ahead of usePath's restore: Node runs after functions oldest first, so the original PATH comes back last.
+    let undoGh = () => {};
+    t.after(() => undoGh());
+    usePath(t, [shared]);
+    const { withoutGh } = activate();
 
-        ctx.after(withoutGh());
+    undoGh = withoutGh();
 
-        const gh = childProcess.spawnSync('gh', ['--version'], { encoding: 'utf8' });
-        ctx.expect(gh.error && gh.error.code, 'gh is off PATH').toBe('ENOENT');
-        const version = childProcess.spawnSync('git', ['--version'], { encoding: 'utf8' });
-        ctx.expect(version.error, 'git still spawns').toBeUndefined();
-        ctx.expect(version.status, version.stderr).toBe(0);
-        ctx.expect(version.stdout).toMatch(/^git version /);
-      },
-    },
+    const gh = childProcess.spawnSync('gh', ['--version'], { encoding: 'utf8' });
+    expect(gh.error && gh.error.code, 'gh is off PATH').toBe('ENOENT');
+    const version = childProcess.spawnSync('git', ['--version'], { encoding: 'utf8' });
+    expect(version.error, 'git still spawns').toBeUndefined();
+    expect(version.status, version.stderr).toBe(0);
+    expect(version.stdout).toMatch(/^git version /);
+  });
 
-    {
-      name: 'the seam\'s git: a spawn that cannot start names ENOENT, never undefined',
-      run: (ctx) => {
-        const dir = tempDir(ctx, 'omega-seam-git-');
-        usePath(ctx, [tempDir(ctx, 'omega-no-git-')]);
+  test('the seam\'s git: a spawn that cannot start names ENOENT, never undefined', (t) => {
+    const dir = tempDir(t, 'omega-seam-git-');
+    usePath(t, [tempDir(t, 'omega-no-git-')]);
 
-        let message = null;
-        try {
-          git(dir, 'init', '-q');
-        } catch (error) {
-          message = error.message;
-        }
+    let message = null;
+    try {
+      git(dir, 'init', '-q');
+    } catch (error) {
+      message = error.message;
+    }
 
-        ctx.expect(message, 'the seam throws').toMatch(/^git init -q failed: /);
-        ctx.expect(message).toMatch(/ENOENT/);
-        ctx.expect(message.includes('undefined'), message).toBe(false);
-      },
-    },
-  ],
+    expect(message, 'the seam throws').toMatch(/^git init -q failed: /);
+    expect(message).toMatch(/ENOENT/);
+    expect(message.includes('undefined'), message).toBe(false);
+  });
 });

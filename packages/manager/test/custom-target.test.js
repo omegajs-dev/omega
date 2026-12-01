@@ -17,7 +17,8 @@
  * target type, and the loud skip in a real run — are build-clean-command.test.js.
  * Nothing here spawns a real script.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -52,307 +53,242 @@ function makeBrand({ scripts = {}, targets = { web: { type: 'web' }, api: { type
   return root;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'custom-target',
-  tests: [
-    // ─── config: the target type ─────────────────────────────────────────────────
+describe('custom-target', () => {
+  // ─── config: the target type ─────────────────────────────────────────────────
+  test('config: targets.<name> with type custom is a valid target key', () => {
+    const { errors } = validateConfig({ ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } });
+    expect(errors).toStrictEqual([]);
+  });
 
-    {
-      name: 'config: targets.<name> with type custom is a valid target key',
-      run: (ctx) => {
-        const { errors } = validateConfig({ ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } });
-        ctx.expect(errors).toEqual([]);
-      },
-    },
+  test('config: a second custom target is a sibling KEY, never an array (#886)', () => {
+    const { errors } = validateConfig({
+      ...BASE,
+      targets: { api: { type: 'custom' }, worker: { type: 'custom' } },
+    });
+    expect(errors).toStrictEqual([]);
+  });
 
-    {
-      name: 'config: a second custom target is a sibling KEY, never an array (#886)',
-      run: (ctx) => {
-        const { errors } = validateConfig({
-          ...BASE,
-          targets: { api: { type: 'custom' }, worker: { type: 'custom' } },
-        });
-        ctx.expect(errors).toEqual([]);
-      },
-    },
+  test('config: a target key WITHOUT a type is an error naming the key', () => {
+    const { errors } = validateConfig({ ...BASE, targets: { api: {} } });
+    expect(errors.length).toBe(1);
+    expect(errors[0]).toMatch(/config\.targets\.api/);
+    expect(errors[0]).toMatch(/type/);
+  });
 
-    {
-      name: 'config: a target key WITHOUT a type is an error naming the key',
-      run: (ctx) => {
-        const { errors } = validateConfig({ ...BASE, targets: { api: {} } });
-        ctx.expect(errors.length).toBe(1);
-        ctx.expect(errors[0]).toMatch(/config\.targets\.api/);
-        ctx.expect(errors[0]).toMatch(/type/);
-      },
-    },
+  // ─── discovery ───────────────────────────────────────────────────────────────
+  test('custom-target: the declared names come off the config, and the name IS the dir', () => {
+    const config = { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' }, nightly: { type: 'custom' } } };
 
-    // ─── discovery ───────────────────────────────────────────────────────────────
+    expect(customTargetNames(config)).toStrictEqual(['api', 'nightly']);
+  });
 
-    {
-      name: 'custom-target: the declared names come off the config, and the name IS the dir',
-      run: (ctx) => {
-        const config = { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' }, nightly: { type: 'custom' } } };
+  test('custom-target: discoverTargets marks the dir custom instead of leaving it unmapped', () => {
+    const root = makeBrand();
+    try {
+      const found = discoverTargets(root);
+      const api = found.find((entry) => entry.name === 'api');
 
-        ctx.expect(customTargetNames(config)).toEqual(['api', 'nightly']);
-      },
-    },
+      expect(api.custom).toBe(true);
+      // `target` stays null so every existing framework-service filter
+      // (`entry.target`) skips it by construction
+      expect(api.target).toBe(null);
+      expect(found.find((entry) => entry.name === 'web').custom).toBe(undefined);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-    {
-      name: 'custom-target: discoverTargets marks the dir custom instead of leaving it unmapped',
-      run: (ctx) => {
-        const root = makeBrand();
-        try {
-          const found = discoverTargets(root);
-          const api = found.find((entry) => entry.name === 'api');
+  // ─── the verbs ───────────────────────────────────────────────────────────────
+  test('custom-target: a target with no package.json scripts declares no verbs', () => {
+    const root = makeBrand({ scripts: {} });
+    try {
+      const entry = discoverTargets(root).find((item) => item.name === 'api');
+      expect(targetScripts(entry.path)).toStrictEqual({});
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-          ctx.expect(api.custom).toBe(true);
-          // `target` stays null so every existing framework-service filter
-          // (`entry.target`) skips it by construction
-          ctx.expect(api.target).toBe(null);
-          ctx.expect(found.find((entry) => entry.name === 'web').custom).toBe(undefined);
-        } finally {
-          rmSync(root, { recursive: true, force: true });
-        }
-      },
-    },
+  // ─── service ops: skipped, except workspace ──────────────────────────────────
+  test('custom-target: the workspace structure check recognizes the dir, never warns it unmapped', async () => {
+    const root = makeBrand();
+    const lines = [];
+    const original = console.log;
+    console.log = (...args) => lines.push(args.join(' '));
 
-    // ─── the verbs ───────────────────────────────────────────────────────────────
+    try {
+      const targets = discoverTargets(root);
+      const result = await ensureStructure({
+        brandRoot: root,
+        brand: {
+          root,
+          config: { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } },
+          enabledTargets: ['web', 'api'],
+        },
+        targets,
+        options: {},
+      });
 
-    {
-      name: 'custom-target: a target with no package.json scripts declares no verbs',
-      run: (ctx) => {
-        const root = makeBrand({ scripts: {} });
-        try {
-          const entry = discoverTargets(root).find((item) => item.name === 'api');
-          ctx.expect(targetScripts(entry.path)).toEqual({});
-        } finally {
-          rmSync(root, { recursive: true, force: true });
-        }
-      },
-    },
+      expect(result.status).not.toBe('error');
+      expect(lines.join('\n')).not.toMatch(/maps to no target/);
+      // The declared custom target with no dir IS still a problem, same as a
+      // framework target's — proven below
+    } finally {
+      console.log = original;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-    // ─── service ops: skipped, except workspace ──────────────────────────────────
+  test('custom-target: a declared custom target with no dir is reported like any other', async () => {
+    const root = makeBrand({ dirs: ['web'] });
+    try {
+      const result = await ensureStructure({
+        brandRoot: root,
+        brand: {
+          root,
+          config: { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } },
+          enabledTargets: ['web', 'api'],
+        },
+        targets: discoverTargets(root),
+        options: {},
+      });
 
-    {
-      name: 'custom-target: the workspace structure check recognizes the dir, never warns it unmapped',
-      run: async (ctx) => {
-        const root = makeBrand();
-        const lines = [];
-        const original = console.log;
-        console.log = (...args) => lines.push(args.join(' '));
+      expect(result.status).toBe('error');
+      expect(result.error).toMatch(/targets\/api/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-        try {
-          const targets = discoverTargets(root);
-          const result = await ensureStructure({
-            brandRoot: root,
-            brand: {
-              root,
-              config: { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } },
-              enabledTargets: ['web', 'api'],
-            },
-            targets,
-            options: {},
-          });
+  // ─── the dev fan-out ─────────────────────────────────────────────────────────
+  test('custom-target: omega dev boots the custom target beside the framework legs', () => {
+    const { selected } = selectDevTargets({ available: [{ name: 'web', target: 'web' }, { name: 'backend', target: 'backend' }, { name: 'api', target: null }], custom: ['api'] });
+    expect(selected.sort()).toStrictEqual(['api', 'backend', 'web']);
+  });
 
-          ctx.expect(result.status).not.toBe('error');
-          ctx.expect(lines.join('\n')).not.toMatch(/maps to no target/);
-          // The declared custom target with no dir IS still a problem, same as a
-          // framework target's — proven below
-        } finally {
-          console.log = original;
-          rmSync(root, { recursive: true, force: true });
-        }
-      },
-    },
+  test('custom-target: --target= still narrows to one custom leg', () => {
+    const { selected } = selectDevTargets({ available: [{ name: 'web', target: 'web' }, { name: 'api', target: null }], custom: ['api'], target: 'api' });
+    expect(selected).toStrictEqual(['api']);
+  });
 
-    {
-      name: 'custom-target: a declared custom target with no dir is reported like any other',
-      run: async (ctx) => {
-        const root = makeBrand({ dirs: ['web'] });
-        try {
-          const result = await ensureStructure({
-            brandRoot: root,
-            brand: {
-              root,
-              config: { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } },
-              enabledTargets: ['web', 'api'],
-            },
-            targets: discoverTargets(root),
-            options: {},
-          });
+  test('custom-target: a custom target with no start script is not a dev leg — naming it stops the boot', () => {
+    assert.throws(() => selectDevTargets({ available: [{ name: 'web', target: 'web' }], custom: [], target: 'api' }), (error) => {
+        expect(error.refusal).toBe(true);
+        expect(error.message).toMatch(/Unknown --target token "api"/);
+        return true;
+      });
+  });
 
-          ctx.expect(result.status).toBe('error');
-          ctx.expect(result.error).toMatch(/targets\/api/);
-        } finally {
-          rmSync(root, { recursive: true, force: true });
-        }
-      },
-    },
+  // ─── the deploy / test fan-outs ──────────────────────────────────────────────
+  test('custom-target: the brand deploy fan-out includes custom targets, LAST', () => {
+    const { selected } = selectTargets({
+      targets: [
+        { name: 'api', target: null, custom: true },
+        { name: 'web', target: 'web' },
+        { name: 'backend', target: 'backend' },
+      ],
+    });
 
-    // ─── the dev fan-out ─────────────────────────────────────────────────────────
+    // Framework order is unchanged and custom targets deploy after them — the
+    // brand's own services depend on the API being live, never the reverse
+    expect(selected.map((entry) => entry.name)).toStrictEqual(['backend', 'web', 'api']);
+  });
 
-    {
-      name: 'custom-target: omega dev boots the custom target beside the framework legs',
-      run: (ctx) => {
-        const { selected } = selectDevTargets({ available: [{ name: 'web', target: 'web' }, { name: 'backend', target: 'backend' }, { name: 'api', target: null }], custom: ['api'] });
-        ctx.expect(selected.sort()).toEqual(['api', 'backend', 'web']);
-      },
-    },
+  test('custom-target: the fan-outs run a custom target\'s own script, bare', () => {
+    const root = makeBrand({ scripts: { deploy: 'render deploy', test: 'node --test' } });
+    try {
+      const entry = discoverTargets(root).find((item) => item.name === 'api');
 
-    {
-      name: 'custom-target: --target= still narrows to one custom leg',
-      run: (ctx) => {
-        const { selected } = selectDevTargets({ available: [{ name: 'web', target: 'web' }, { name: 'api', target: null }], custom: ['api'], target: 'api' });
-        ctx.expect(selected).toEqual(['api']);
-      },
-    },
+      const deploy = resolveTargetRun(entry, 'deploy', ['--snapshot=abc']);
+      expect(deploy.kind).toBe('custom');
+      expect(deploy.command).toBe('npm');
+      expect(deploy.args, 'a package script has no contract for the brand flags').toStrictEqual(['run', 'deploy']);
+      expect(deploy.label).toBe('npm run deploy');
 
-    {
-      name: 'custom-target: a custom target with no start script is not a dev leg — naming it stops the boot',
-      run: (ctx) => {
-        ctx.expect(() => selectDevTargets({ available: [{ name: 'web', target: 'web' }], custom: [], target: 'api' })).toThrow((error) => {
-            ctx.expect(error.refusal).toBe(true);
-            ctx.expect(error.message).toMatch(/Unknown --target token "api"/);
-            return true;
-          });
-      },
-    },
+      // An absent verb is the loud skip, never an error
+      const clean = resolveTargetRun(entry, 'clean', []);
+      expect(clean.kind).toBe('skip');
+      expect(clean.detail).toMatch(/no "clean" script/);
 
-    // ─── the deploy / test fan-outs ──────────────────────────────────────────────
+      // A DRY RUN must never execute a custom script: it has no contract for the flag
+      const dry = resolveTargetRun(entry, 'deploy', ['--dry-run'], { dryRun: true });
+      expect(dry.kind).toBe('plan');
+      expect(dry.detail).toMatch(/npm run deploy/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-    {
-      name: 'custom-target: the brand deploy fan-out includes custom targets, LAST',
-      run: (ctx) => {
-        const { selected } = selectTargets({
-          targets: [
-            { name: 'api', target: null, custom: true },
-            { name: 'web', target: 'web' },
-            { name: 'backend', target: 'backend' },
-          ],
-        });
+  // ─── the in-process scaffold the deploy fan-out calls (#901) ─────────────────
+  test('resolveTargetScaffold: a framework target resolves its own ensure-target function', () => {
+    const root = makeBrand();
+    try {
+      // The entry every framework exposes at ONE subpath, staged here as the
+      // installed package the target's dependency declaration points at.
+      jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
+      jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'ensure-target.js'), 'exports.ensureTarget = () => ({ written: [], merged: [], changed: [] });\n');
 
-        // Framework order is unchanged and custom targets deploy after them — the
-        // brand's own services depend on the API being live, never the reverse
-        ctx.expect(selected.map((entry) => entry.name)).toEqual(['backend', 'web', 'api']);
-      },
-    },
+      const entry = discoverTargets(root).find((item) => item.name === 'web');
+      const scaffold = resolveTargetScaffold(entry);
 
-    {
-      name: 'custom-target: the fan-outs run a custom target\'s own script, bare',
-      run: (ctx) => {
-        const root = makeBrand({ scripts: { deploy: 'render deploy', test: 'node --test' } });
-        try {
-          const entry = discoverTargets(root).find((item) => item.name === 'api');
+      expect(scaffold.kind).toBe('framework');
+      expect(scaffold.framework).toBe('@omega.js/web');
+      expect(typeof scaffold.ensureTarget).toBe('function');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-          const deploy = resolveTargetRun(entry, 'deploy', ['--snapshot=abc']);
-          ctx.expect(deploy.kind).toBe('custom');
-          ctx.expect(deploy.command).toBe('npm');
-          ctx.expect(deploy.args, 'a package script has no contract for the brand flags').toEqual(['run', 'deploy']);
-          ctx.expect(deploy.label).toBe('npm run deploy');
+  test('resolveTargetScaffold: a framework exposing no ensure-target entry is an ERROR naming it', () => {
+    const root = makeBrand();
+    try {
+      jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
 
-          // An absent verb is the loud skip, never an error
-          const clean = resolveTargetRun(entry, 'clean', []);
-          ctx.expect(clean.kind).toBe('skip');
-          ctx.expect(clean.detail).toMatch(/no "clean" script/);
+      const entry = discoverTargets(root).find((item) => item.name === 'web');
+      const scaffold = resolveTargetScaffold(entry);
 
-          // A DRY RUN must never execute a custom script: it has no contract for the flag
-          const dry = resolveTargetRun(entry, 'deploy', ['--dry-run'], { dryRun: true });
-          ctx.expect(dry.kind).toBe('plan');
-          ctx.expect(dry.detail).toMatch(/npm run deploy/);
-        } finally {
-          rmSync(root, { recursive: true, force: true });
-        }
-      },
-    },
+      expect(scaffold.kind).toBe('error');
+      expect(scaffold.detail).toMatch(/@omega\.js\/web exposes no ensure-target entry/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-    // ─── the in-process scaffold the deploy fan-out calls (#901) ─────────────────
+  test('resolveTargetScaffold: an ensure-target that THROWS at load is an ERROR naming the package', () => {
+    const root = makeBrand();
+    try {
+      jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
+      jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'ensure-target.js'), 'throw new Error("boom at load");\n');
 
-    {
-      name: 'resolveTargetScaffold: a framework target resolves its own ensure-target function',
-      run: (ctx) => {
-        const root = makeBrand();
-        try {
-          // The entry every framework exposes at ONE subpath, staged here as the
-          // installed package the target's dependency declaration points at.
-          jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
-          jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'ensure-target.js'), 'exports.ensureTarget = () => ({ written: [], merged: [], changed: [] });\n');
+      const entry = discoverTargets(root).find((item) => item.name === 'web');
+      const scaffold = resolveTargetScaffold(entry);
 
-          const entry = discoverTargets(root).find((item) => item.name === 'web');
-          const scaffold = resolveTargetScaffold(entry);
+      expect(scaffold.kind).toBe('error');
+      expect(scaffold.detail).toMatch(/@omega\.js\/web\/ensure-target failed to load: boom at load/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-          ctx.expect(scaffold.kind).toBe('framework');
-          ctx.expect(scaffold.framework).toBe('@omega.js/web');
-          ctx.expect(typeof scaffold.ensureTarget).toBe('function');
-        } finally {
-          rmSync(root, { recursive: true, force: true });
-        }
-      },
-    },
+  test('resolveTargetScaffold: a custom target has no framework scaffold, and that is a SKIP', () => {
+    const root = makeBrand({ scripts: { deploy: 'render deploy' } });
+    try {
+      const entry = discoverTargets(root).find((item) => item.name === 'api');
+      const scaffold = resolveTargetScaffold(entry);
 
-    {
-      name: 'resolveTargetScaffold: a framework exposing no ensure-target entry is an ERROR naming it',
-      run: (ctx) => {
-        const root = makeBrand();
-        try {
-          jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
+      expect(scaffold.kind).toBe('skip');
+      expect(scaffold.detail).toMatch(/no framework scaffold/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
-          const entry = discoverTargets(root).find((item) => item.name === 'web');
-          const scaffold = resolveTargetScaffold(entry);
+  test('custom-target: --target= addresses a custom target by name', () => {
+    const { selected } = selectTargets({
+      targets: [{ name: 'api', target: null, custom: true }, { name: 'web', target: 'web' }],
+      target: 'api',
+    });
 
-          ctx.expect(scaffold.kind).toBe('error');
-          ctx.expect(scaffold.detail).toMatch(/@omega\.js\/web exposes no ensure-target entry/);
-        } finally {
-          rmSync(root, { recursive: true, force: true });
-        }
-      },
-    },
-
-    {
-      name: 'resolveTargetScaffold: an ensure-target that THROWS at load is an ERROR naming the package',
-      run: (ctx) => {
-        const root = makeBrand();
-        try {
-          jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
-          jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'ensure-target.js'), 'throw new Error("boom at load");\n');
-
-          const entry = discoverTargets(root).find((item) => item.name === 'web');
-          const scaffold = resolveTargetScaffold(entry);
-
-          ctx.expect(scaffold.kind).toBe('error');
-          ctx.expect(scaffold.detail).toMatch(/@omega\.js\/web\/ensure-target failed to load: boom at load/);
-        } finally {
-          rmSync(root, { recursive: true, force: true });
-        }
-      },
-    },
-
-    {
-      name: 'resolveTargetScaffold: a custom target has no framework scaffold, and that is a SKIP',
-      run: (ctx) => {
-        const root = makeBrand({ scripts: { deploy: 'render deploy' } });
-        try {
-          const entry = discoverTargets(root).find((item) => item.name === 'api');
-          const scaffold = resolveTargetScaffold(entry);
-
-          ctx.expect(scaffold.kind).toBe('skip');
-          ctx.expect(scaffold.detail).toMatch(/no framework scaffold/);
-        } finally {
-          rmSync(root, { recursive: true, force: true });
-        }
-      },
-    },
-
-    {
-      name: 'custom-target: --target= addresses a custom target by name',
-      run: (ctx) => {
-        const { selected } = selectTargets({
-          targets: [{ name: 'api', target: null, custom: true }, { name: 'web', target: 'web' }],
-          target: 'api',
-        });
-
-        ctx.expect(selected.map((entry) => entry.name)).toEqual(['api']);
-      },
-    },
-  ],
+    expect(selected.map((entry) => entry.name)).toStrictEqual(['api']);
+  });
 });

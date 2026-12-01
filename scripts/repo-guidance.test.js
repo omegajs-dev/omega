@@ -10,7 +10,7 @@
  *
  * Run: node --test scripts/repo-guidance.test.js
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -44,40 +44,27 @@ function sourceFiles() {
     .filter((file) => file && !EXEMPT_PATH.test(file.split('/src/')[1]) && fs.existsSync(path.join(ROOT, file)));
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'repo-guidance',
-  tests: [
-    {
-      name: 'the hand-typed guidance pattern catches every spelling the copies used',
-      run: (ctx) => {
-        ctx.expect('GitHub repo not configured (set repo.owner and brand.id in config/omega.json5)').toMatch(HAND_TYPED);
-        ctx.expect('Set repo.owner (and brand.id) in config/omega.json5').toMatch(HAND_TYPED);
-        ctx.expect('Direct deploy needs repo.owner and brand.id in config/omega.json5').toMatch(HAND_TYPED);
-        ctx.expect('fix repo.owner in config/omega.json5 or move the repo', 'the drift line says something else').not.toMatch(HAND_TYPED);
-      },
-    },
+describe('repo-guidance', () => {
+  test('the hand-typed guidance pattern catches every spelling the copies used', () => {
+    expect('GitHub repo not configured (set repo.owner and brand.id in config/omega.json5)').toMatch(HAND_TYPED);
+    expect('Set repo.owner (and brand.id) in config/omega.json5').toMatch(HAND_TYPED);
+    expect('Direct deploy needs repo.owner and brand.id in config/omega.json5').toMatch(HAND_TYPED);
+    expect('fix repo.owner in config/omega.json5 or move the repo', 'the drift line says something else').not.toMatch(HAND_TYPED);
+  });
 
-    {
-      name: 'no file under packages/*/src but repo.js types the repo.owner and brand.id guidance',
-      run: (ctx) => {
-        const hits = sourceFiles().filter((file) => HAND_TYPED.test(fs.readFileSync(path.join(ROOT, file), 'utf8')));
+  test('no file under packages/*/src but repo.js types the repo.owner and brand.id guidance', () => {
+    const hits = sourceFiles().filter((file) => HAND_TYPED.test(fs.readFileSync(path.join(ROOT, file), 'utf8')));
 
-        // repo.js must be a hit itself, so a scan that finds nothing never passes.
-        ctx.expect(hits).toEqual([HOME]);
-      },
-    },
+    // repo.js must be a hit itself, so a scan that finds nothing never passes.
+    expect(hits).toStrictEqual([HOME]);
+  });
 
-    {
-      name: 'each of the nine refusals quotes repoMissing for its repo\'s role',
-      run: (ctx) => {
-        const missing = Object.entries(REFUSALS).flatMap(([file, role]) => {
-          const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
-          return new RegExp(`\\brepoMissing\\(\\s*['"\`]${role}['"\`]\\s*\\)`).test(source) ? [] : [`${file} (${role})`];
-        });
+  test('each of the nine refusals quotes repoMissing for its repo\'s role', () => {
+    const missing = Object.entries(REFUSALS).flatMap(([file, role]) => {
+      const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+      return new RegExp(`\\brepoMissing\\(\\s*['"\`]${role}['"\`]\\s*\\)`).test(source) ? [] : [`${file} (${role})`];
+    });
 
-        ctx.expect(missing).toEqual([]);
-      },
-    },
-  ],
+    expect(missing).toStrictEqual([]);
+  });
 });

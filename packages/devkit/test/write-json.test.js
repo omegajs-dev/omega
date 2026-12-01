@@ -4,7 +4,7 @@
  * one trailing newline), and the production trees reach disk through it alone.
  */
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -91,43 +91,33 @@ function stringifiedWrites(file) {
   return hits;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'write-json',
-  tests: [
-    {
-      name: 'writeJson writes two-space JSON ending in exactly one newline',
-      run: (ctx) => {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-write-json-'));
-        ctx.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-        const file = path.join(dir, 'package.json');
+describe('write-json', () => {
+  test('writeJson writes two-space JSON ending in exactly one newline', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-write-json-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'package.json');
 
-        writeJson(file, { name: 'consumer', files: ['src/'], engines: { node: '>=24' } });
+    writeJson(file, { name: 'consumer', files: ['src/'], engines: { node: '>=24' } });
 
-        ctx.expect(fs.readFileSync(file, 'utf8')).toBe([
-          '{',
-          '  "name": "consumer",',
-          '  "files": [',
-          '    "src/"',
-          '  ],',
-          '  "engines": {',
-          '    "node": ">=24"',
-          '  }',
-          '}',
-          '',
-        ].join('\n'));
-      },
-    },
+    expect(fs.readFileSync(file, 'utf8')).toBe([
+      '{',
+      '  "name": "consumer",',
+      '  "files": [',
+      '    "src/"',
+      '  ],',
+      '  "engines": {',
+      '    "node": ">=24"',
+      '  }',
+      '}',
+      '',
+    ].join('\n'));
+  });
 
-    {
-      name: 'no production file writes JSON.stringify to disk but write-json.js',
-      run: (ctx) => {
-        const offenders = productionFiles()
-          .filter((file) => file !== WRITER && !NOT_JSON_DOCUMENTS.has(path.relative(PACKAGES_DIR, file)))
-          .flatMap(stringifiedWrites);
+  test('no production file writes JSON.stringify to disk but write-json.js', () => {
+    const offenders = productionFiles()
+      .filter((file) => file !== WRITER && !NOT_JSON_DOCUMENTS.has(path.relative(PACKAGES_DIR, file)))
+      .flatMap(stringifiedWrites);
 
-        ctx.expect(offenders, `route these writes through @omega.js/devkit/write-json:\n${offenders.join('\n')}`).toEqual([]);
-      },
-    },
-  ],
+    expect(offenders, `route these writes through @omega.js/devkit/write-json:\n${offenders.join('\n')}`).toStrictEqual([]);
+  });
 });

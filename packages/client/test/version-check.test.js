@@ -1,4 +1,5 @@
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+require('./setup.js');
 const { getOmega, TEST_CONFIG, setPathPrefix, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
 const beforeEachHook = clearStorage;
@@ -23,58 +24,47 @@ function fetchStub() {
   return calls;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'version-check',
-  setup: createOmega,
-  cleanup: disposeOmega,
-  tests: [
-    // #364 — the refresh-new-version poll fetches the build manifest the web build
-    // emits, which is served from the site's mount. Root-relative, it 404s forever
-    // on a site served under a URL path (#355).
-    ...(() => {
-      const cases = [];
-      let restorePrefix;
+describe('version-check', () => {
+  before(() => createOmega());
+  after(() => disposeOmega());
 
-      const afterEachHook = () => {
-        delete global.fetch;
-        restorePrefix?.();
-        restorePrefix = null;
-      };
+  // #364 — the refresh-new-version poll fetches the build manifest the web build
+  // emits, which is served from the site's mount. Root-relative, it 404s forever
+  // on a site served under a URL path (#355).
+  {
+    let restorePrefix;
 
-      cases.push({
-        name: 'Version check under a URL-path mount > should poll the mounted manifest under a path prefix',
-        run: async (ctx) => {
-          await beforeEachHook();
-          ctx.after(afterEachHook);
-          restorePrefix = setPathPrefix('/workkit');
-          const calls = fetchStub();
+    const afterEachHook = () => {
+      delete global.fetch;
+      restorePrefix?.();
+      restorePrefix = null;
+    };
 
-          const omega = getOmega();
-          await omega.initialize({ ...TEST_CONFIG });
-          await omega._checkVersion();
+    test('Version check under a URL-path mount > should poll the mounted manifest under a path prefix', async (t) => {
+      await beforeEachHook();
+      t.after(afterEachHook);
+      restorePrefix = setPathPrefix('/workkit');
+      const calls = fetchStub();
 
-          ctx.expect(calls.length).toBe(1);
-          ctx.expect(calls[0]).toMatch(/^\/workkit\/build\.json\?cb=\d+$/);
-        },
-      });
+      const omega = getOmega();
+      await omega.initialize({ ...TEST_CONFIG });
+      await omega._checkVersion();
 
-      cases.push({
-        name: 'Version check under a URL-path mount > should leave the unprefixed poll byte-identical',
-        run: async (ctx) => {
-          await beforeEachHook();
-          ctx.after(afterEachHook);
-          const calls = fetchStub();
+      expect(calls.length).toBe(1);
+      expect(calls[0]).toMatch(/^\/workkit\/build\.json\?cb=\d+$/);
+    });
 
-          const omega = getOmega();
-          await omega.initialize({ ...TEST_CONFIG });
-          await omega._checkVersion();
+    test('Version check under a URL-path mount > should leave the unprefixed poll byte-identical', async (t) => {
+      await beforeEachHook();
+      t.after(afterEachHook);
+      const calls = fetchStub();
 
-          ctx.expect(calls.length).toBe(1);
-          ctx.expect(calls[0]).toMatch(/^\/build\.json\?cb=\d+$/);
-        },
-      });
-      return cases;
-    })(),
-  ],
+      const omega = getOmega();
+      await omega.initialize({ ...TEST_CONFIG });
+      await omega._checkVersion();
+
+      expect(calls.length).toBe(1);
+      expect(calls[0]).toMatch(/^\/build\.json\?cb=\d+$/);
+    });
+  }
 });

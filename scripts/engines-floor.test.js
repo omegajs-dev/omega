@@ -10,7 +10,7 @@
  *
  * Run: node --test scripts/engines-floor.test.js
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -42,34 +42,25 @@ function functionsSide(byFolder) {
   return side;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'engines-floor',
-  tests: [
-    {
-      name: 'the Functions floor is a release of the Functions runtime major',
-      run: (ctx) => {
-        const runtime = manifests().backend.omega.functionsRuntime;
-        ctx.expect(runtime, 'the backend names its Functions runtime').toBeTruthy();
+describe('engines-floor', () => {
+  test('the Functions floor is a release of the Functions runtime major', () => {
+    const runtime = manifests().backend.omega.functionsRuntime;
+    expect(runtime, 'the backend names its Functions runtime').toBeTruthy();
 
-        const floorMajor = FUNCTIONS_FLOOR.replace(/^>=/, '').split('.')[0];
-        ctx.expect(floorMajor, `${FUNCTIONS_FLOOR} against functionsRuntime ${runtime}`).toBe(String(parseInt(runtime, 10)));
-      },
-    },
-    {
-      name: `Functions-side packages and the root declare ${FUNCTIONS_FLOOR}; every other package declares ${TOOLCHAIN_FLOOR}`,
-      run: (ctx) => {
-        const byFolder = manifests();
-        const side = functionsSide(byFolder);
-        const root = JSON.parse(fs.readFileSync(ROOT_MANIFEST, 'utf8'));
+    const floorMajor = FUNCTIONS_FLOOR.replace(/^>=/, '').split('.')[0];
+    expect(floorMajor, `${FUNCTIONS_FLOOR} against functionsRuntime ${runtime}`).toBe(String(parseInt(runtime, 10)));
+  });
 
-        const wrong = [{ name: '<root>', want: FUNCTIONS_FLOOR, has: (root.engines || {}).node }]
-          .concat(Object.values(byFolder).map((manifest) => ({ name: manifest.name, want: side.has(manifest.name) ? FUNCTIONS_FLOOR : TOOLCHAIN_FLOOR, has: (manifest.engines || {}).node })))
-          .filter(({ want, has }) => want !== has)
-          .map(({ name, want, has }) => `${name}: engines.node is ${has}, wants ${want}`);
+  test(`Functions-side packages and the root declare ${FUNCTIONS_FLOOR}; every other package declares ${TOOLCHAIN_FLOOR}`, () => {
+    const byFolder = manifests();
+    const side = functionsSide(byFolder);
+    const root = JSON.parse(fs.readFileSync(ROOT_MANIFEST, 'utf8'));
 
-        ctx.expect(wrong, wrong.join('\n')).toEqual([]);
-      },
-    },
-  ],
+    const wrong = [{ name: '<root>', want: FUNCTIONS_FLOOR, has: (root.engines || {}).node }]
+      .concat(Object.values(byFolder).map((manifest) => ({ name: manifest.name, want: side.has(manifest.name) ? FUNCTIONS_FLOOR : TOOLCHAIN_FLOOR, has: (manifest.engines || {}).node })))
+      .filter(({ want, has }) => want !== has)
+      .map(({ name, want, has }) => `${name}: engines.node is ${has}, wants ${want}`);
+
+    expect(wrong, wrong.join('\n')).toStrictEqual([]);
+  });
 });

@@ -3,7 +3,7 @@
  * Each subject's body text is rebuilt as an async function of `ctx` and must
  * give the result written beside it; a function with no readable source throws.
  */
-const defineCases = require('../../src/test/define-cases.js');
+const { describe, test, expect: check } = require('@omega.js/devkit/test');
 const expect = require('../../src/test/expect.js');
 const { fnSource } = require('../../src/test/fn-source.js');
 
@@ -54,53 +54,40 @@ const SUBJECTS = [
   },
 ];
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'fn-source: a function body as rebuildable text',
-  tests: [
-    {
-      name: 'case-156 each function form gives body text that rebuilds to the same result',
-      run: async (ctx) => {
-        for (const { form, fn, expected } of SUBJECTS) {
-          ctx.expect(typeof fnSource(fn), form).toBe('string');
-          ctx.expect(await fn({ ...CTX }), form).toEqual(expected);
-          ctx.expect(await rebuild(fn)({ ...CTX }), form).toEqual(expected);
-        }
-      },
-    },
-    {
-      name: 'case-156 a bound or a native function throws naming the function',
-      run: (ctx) => {
-        function boundSubject(input) {
-          return input.a;
-        }
-        ctx.expect(() => fnSource(boundSubject.bind(null))).toThrow('boundSubject');
-        ctx.expect(() => fnSource(Math.max)).toThrow('max');
-      },
-    },
-    {
-      name: 'case-156 a function whose parameter is not ctx throws naming the parameter',
-      run: (ctx) => {
-        ctx.expect(() => fnSource(({ a }) => a)).toThrow('({ a })');
-        ctx.expect(() => fnSource(async (c) => c.a)).toThrow('(c)');
-        ctx.expect(() => fnSource((ctx, extra) => ctx.a + extra)).toThrow('(ctx, extra)');
-        ctx.expect(fnSource(() => 1)).toBe('return (\n1\n);');
-        ctx.expect(fnSource(async ctx => ctx.a)).toBe('return (\nctx.a\n);');
-      },
-    },
-    {
-      name: 'an expression-bodied arrow whose body starts after a comment rebuilds to a body that runs it',
-      run: async (ctx) => {
-        const afterLineComment = (ctx) => // the comment ends the line
-          ctx.expect(ctx.a).toBe(3);
-        const afterBlockComment = (ctx) => /* a comment
-          over two lines */ ctx.expect(ctx.a).toBe(3);
+describe('fn-source: a function body as rebuildable text', () => {
+  test('case-156 each function form gives body text that rebuilds to the same result', async () => {
+    for (const { form, fn, expected } of SUBJECTS) {
+      check(typeof fnSource(fn), form).toBe('string');
+      check(await fn({ ...CTX }), form).toStrictEqual(expected);
+      check(await rebuild(fn)({ ...CTX }), form).toStrictEqual(expected);
+    }
+  });
 
-        for (const fn of [afterLineComment, afterBlockComment]) {
-          ctx.expect(() => fn({ ...CTX, expect })).toThrow('3');
-          await ctx.expect(rebuild(fn)({ ...CTX, expect })).rejects.toThrow('3');
-        }
-      },
-    },
-  ],
+  test('case-156 a bound or a native function throws naming the function', () => {
+    function boundSubject(input) {
+      return input.a;
+    }
+    check(() => fnSource(boundSubject.bind(null))).toThrow('boundSubject');
+    check(() => fnSource(Math.max)).toThrow('max');
+  });
+
+  test('case-156 a function whose parameter is not ctx throws naming the parameter', () => {
+    check(() => fnSource(({ a }) => a)).toThrow('({ a })');
+    check(() => fnSource(async (c) => c.a)).toThrow('(c)');
+    check(() => fnSource((ctx, extra) => ctx.a + extra)).toThrow('(ctx, extra)');
+    check(fnSource(() => 1)).toBe('return (\n1\n);');
+    check(fnSource(async ctx => ctx.a)).toBe('return (\nctx.a\n);');
+  });
+
+  test('an expression-bodied arrow whose body starts after a comment rebuilds to a body that runs it', async () => {
+    const afterLineComment = (ctx) => // the comment ends the line
+      ctx.expect(ctx.a).toBe(3);
+    const afterBlockComment = (ctx) => /* a comment
+      over two lines */ ctx.expect(ctx.a).toBe(3);
+
+    for (const fn of [afterLineComment, afterBlockComment]) {
+      check(() => fn({ ...CTX, expect })).toThrow('3');
+      await check(rebuild(fn)({ ...CTX, expect })).rejects.toThrow('3');
+    }
+  });
 });

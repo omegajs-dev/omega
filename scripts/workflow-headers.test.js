@@ -9,7 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 
 const PACKAGES_DIR = path.join(__dirname, '..', 'packages');
 
@@ -58,27 +58,20 @@ function versionStep(text, framework) {
   return { name: step.name, run: String(step.run).split(`@omega.js/${framework}/`).join('@omega.js/<framework>/') };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'workflow-headers: the four CI templates share one header and one version step',
-  tests: [
-    {
-      name: 'the templates carry the backend header and its Log versions step, Omega: line included',
-      run: (ctx) => {
-        const templates = TEMPLATES.map(({ framework, file }) => {
-          const text = fs.readFileSync(path.join(PACKAGES_DIR, file), 'utf8');
-          return { file, header: header(text), step: versionStep(text, framework) };
-        });
-        const [canonical] = templates;
+describe('workflow-headers: the four CI templates share one header and one version step', () => {
+  test('the templates carry the backend header and its Log versions step, Omega: line included', () => {
+    const templates = TEMPLATES.map(({ framework, file }) => {
+      const text = fs.readFileSync(path.join(PACKAGES_DIR, file), 'utf8');
+      return { file, header: header(text), step: versionStep(text, framework) };
+    });
+    const [canonical] = templates;
 
-        ctx.expect(canonical.step.name).toBe('Log versions');
-        ctx.expect(canonical.step.run).toContain('echo "Omega: $(node ');
+    expect(canonical.step.name).toBe('Log versions');
+    expect(canonical.step.run).toContain('echo "Omega: $(node ');
 
-        for (const { file, header: lines, step } of templates) {
-          ctx.expect(lines, `${file}: the header`).toEqual(canonical.header);
-          ctx.expect(step, `${file}: the version step`).toEqual(canonical.step);
-        }
-      },
-    },
-  ],
+    for (const { file, header: lines, step } of templates) {
+      expect(lines, `${file}: the header`).toStrictEqual(canonical.header);
+      expect(step, `${file}: the version step`).toStrictEqual(canonical.step);
+    }
+  });
 });

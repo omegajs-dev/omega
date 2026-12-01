@@ -4,7 +4,7 @@
  * next command. Folders with nothing installed, so the manager answers as the
  * bin's own CLI.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -58,105 +58,86 @@ function pathWithoutMachineTools() {
   return bin;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'status-command',
-  tests: [
-    {
-      name: '#1031 case 8: --json prints one JSON object with the report\'s fields, and nothing else on stdout',
-      run: (ctx) => {
-        const out = status(stageTemplate(scratch('acme-omega')), ['--json']);
+describe('status-command', () => {
+  test('#1031 case 8: --json prints one JSON object with the report\'s fields, and nothing else on stdout', () => {
+    const out = status(stageTemplate(scratch('acme-omega')), ['--json']);
 
-        let report;
-        ctx.expect(() => { report = JSON.parse(out.stdout); }, `all of stdout is one JSON value:\n${out.stdout}\n${out.stderr}`).not.toThrow();
-        ctx.expect(typeof report).toBe('object');
-        ctx.expect(Object.keys(report).sort()).toEqual(FIELDS);
-        ctx.expect(report.state).toBe('template');
-        ctx.expect(report.next).toBe('npm start');
+    let report;
+    expect(() => { report = JSON.parse(out.stdout); }, `all of stdout is one JSON value:\n${out.stdout}\n${out.stderr}`).not.toThrow();
+    expect(typeof report).toBe('object');
+    expect(Object.keys(report).sort()).toStrictEqual(FIELDS);
+    expect(report.state).toBe('template');
+    expect(report.next).toBe('npm start');
 
-        const empty = status(scratch('empty'), ['--json']);
-        ctx.expect(JSON.parse(empty.stdout).state, `${empty.stdout}\n${empty.stderr}`).toBe('empty');
-      },
-    },
+    const empty = status(scratch('empty'), ['--json']);
+    expect(JSON.parse(empty.stdout).state, `${empty.stdout}\n${empty.stderr}`).toBe('empty');
+  });
 
-    {
-      name: '#1031 status: the plain report names the state and ends on the one next command',
-      run: (ctx) => {
-        const out = status(stageTemplate(scratch('acme-omega')));
+  test('#1031 status: the plain report names the state and ends on the one next command', () => {
+    const out = status(stageTemplate(scratch('acme-omega')));
 
-        ctx.expect(out.status, out.stderr).toBe(0);
-        ctx.expect(out.stdout).toMatch(/template/);
-        const last = out.stdout.trim().split('\n').pop();
-        ctx.expect(last, `the last line is the next command: ${out.stdout}`).toMatch(/npm start/);
-      },
-    },
+    expect(out.status, out.stderr).toBe(0);
+    expect(out.stdout).toMatch(/template/);
+    const last = out.stdout.trim().split('\n').pop();
+    expect(last, `the last line is the next command: ${out.stdout}`).toMatch(/npm start/);
+  });
 
-    {
-      name: '#1031 status: a finished brand with missing keys names npm run manage once for going live, prints the operator-only keys as optional, and ends on npm start',
-      run: async (ctx) => {
-        const root = await websiteBrand();
+  test('#1031 status: a finished brand with missing keys names npm run manage once for going live, prints the operator-only keys as optional, and ends on npm start', async () => {
+    const root = await websiteBrand();
 
-        const out = status(root);
-        ctx.expect(out.status, out.stderr).toBe(0);
-        const lines = out.stdout.trim().split('\n');
-        ctx.expect(lines.filter((line) => line.includes('npm run manage')).length, `one line names npm run manage:\n${out.stdout}`).toBe(1);
-        ctx.expect(lines[lines.length - 1], `the last line is the next command:\n${out.stdout}`).toMatch(/npm start/);
-        const optionalAt = out.stdout.indexOf('optional, for later');
-        ctx.expect(optionalAt, `an optional line is printed:\n${out.stdout}`).not.toBe(-1);
-        for (const key of OPERATOR_ONLY_KEYS) {
-          ctx.expect(out.stdout.indexOf(key) > optionalAt, `${key} is printed under the optional line:\n${out.stdout}`).toBeTruthy();
-        }
+    const out = status(root);
+    expect(out.status, out.stderr).toBe(0);
+    const lines = out.stdout.trim().split('\n');
+    expect(lines.filter((line) => line.includes('npm run manage')).length, `one line names npm run manage:\n${out.stdout}`).toBe(1);
+    expect(lines[lines.length - 1], `the last line is the next command:\n${out.stdout}`).toMatch(/npm start/);
+    const optionalAt = out.stdout.indexOf('optional, for later');
+    expect(optionalAt, `an optional line is printed:\n${out.stdout}`).not.toBe(-1);
+    for (const key of OPERATOR_ONLY_KEYS) {
+      expect(out.stdout.indexOf(key) > optionalAt, `${key} is printed under the optional line:\n${out.stdout}`).toBeTruthy();
+    }
 
-        const report = JSON.parse(status(root, ['--json']).stdout);
-        ctx.expect(report.state).toBe('brand');
-        ctx.expect(report.next).toBe('npm start');
-        const optional = report.missing.env.filter((entry) => entry.optional === true).map((entry) => entry.key);
-        ctx.expect(OPERATOR_ONLY_KEYS.filter((key) => !optional.includes(key))).toEqual([]);
-      },
-    },
+    const report = JSON.parse(status(root, ['--json']).stdout);
+    expect(report.state).toBe('brand');
+    expect(report.next).toBe('npm start');
+    const optional = report.missing.env.filter((entry) => entry.optional === true).map((entry) => entry.key);
+    expect(OPERATOR_ONLY_KEYS.filter((key) => !optional.includes(key))).toStrictEqual([]);
+  });
 
-    {
-      name: '#1031 status: a brand missing only optional keys prints no going-live header, only the optional line',
-      run: async (ctx) => {
-        const root = await websiteBrand();
-        const owed = JSON.parse(status(root, ['--json']).stdout).missing.env.filter((entry) => !entry.optional);
-        ctx.expect(owed.length, 'the fixture starts owing a going-live key').not.toBe(0);
-        fs.writeFileSync(path.join(root, '.env'), owed.map(({ key }) => `${key}="placeholder"\n`).join(''));
+  test('#1031 status: a brand missing only optional keys prints no going-live header, only the optional line', async () => {
+    const root = await websiteBrand();
+    const owed = JSON.parse(status(root, ['--json']).stdout).missing.env.filter((entry) => !entry.optional);
+    expect(owed.length, 'the fixture starts owing a going-live key').not.toBe(0);
+    fs.writeFileSync(path.join(root, '.env'), owed.map(({ key }) => `${key}="placeholder"\n`).join(''));
 
-        const report = JSON.parse(status(root, ['--json']).stdout);
-        ctx.expect(report.missing.env.filter((entry) => !entry.optional), 'only optional keys are left missing').toEqual([]);
+    const report = JSON.parse(status(root, ['--json']).stdout);
+    expect(report.missing.env.filter((entry) => !entry.optional), 'only optional keys are left missing').toStrictEqual([]);
 
-        const out = status(root);
-        ctx.expect(out.status, out.stderr).toBe(0);
-        ctx.expect(out.stdout, `no going-live header:\n${out.stdout}`).not.toMatch(/Env keys for going live/);
-        const optionalLine = out.stdout.split('\n').find((line) => line.includes('optional, for later'));
-        ctx.expect(optionalLine, `an optional line is printed:\n${out.stdout}`).toBeTruthy();
-        ctx.expect(optionalLine).toMatch(/SLAPFORM_SERVICE_ACCOUNT/);
-      },
-    },
+    const out = status(root);
+    expect(out.status, out.stderr).toBe(0);
+    expect(out.stdout, `no going-live header:\n${out.stdout}`).not.toMatch(/Env keys for going live/);
+    const optionalLine = out.stdout.split('\n').find((line) => line.includes('optional, for later'));
+    expect(optionalLine, `an optional line is printed:\n${out.stdout}`).toBeTruthy();
+    expect(optionalLine).toMatch(/SLAPFORM_SERVICE_ACCOUNT/);
+  });
 
-    {
-      name: '#1032 case 9: on a brand whose backend misses the Firebase CLI, status lists it under Machine tools',
-      run: async (ctx) => {
-        const root = folder('acme');
-        const flags = { id: 'acme', name: 'Acme', url: 'https://acme.test', manage: false, dev: false, targets: 'web,backend' };
-        // The onboarding itself finds every tool present, so it never probes this machine's own
-        await quietly(() => runOnboard(root, { ...flags, execFn: toolProbe() }));
-        install(root);
-        const firebase = MACHINE_TOOLS.backend.find((tool) => tool.name === 'firebase');
-        const env = { PATH: pathWithoutMachineTools() };
+  test('#1032 case 9: on a brand whose backend misses the Firebase CLI, status lists it under Machine tools', async () => {
+    const root = folder('acme');
+    const flags = { id: 'acme', name: 'Acme', url: 'https://acme.test', manage: false, dev: false, targets: 'web,backend' };
+    // The onboarding itself finds every tool present, so it never probes this machine's own
+    await quietly(() => runOnboard(root, { ...flags, execFn: toolProbe() }));
+    install(root);
+    const firebase = MACHINE_TOOLS.backend.find((tool) => tool.name === 'firebase');
+    const env = { PATH: pathWithoutMachineTools() };
 
-        const out = status(root, [], env);
-        ctx.expect(out.status, out.stderr).toBe(0);
-        const lines = out.stdout.split('\n');
-        const header = lines.findIndex((line) => line.includes('Machine tools'));
-        ctx.expect(header, `a Machine tools gap is printed:\n${out.stdout}`).not.toBe(-1);
-        ctx.expect(lines.slice(header).some((line) => line.includes(firebase.name)), `firebase is listed under it:\n${out.stdout}`).toBeTruthy();
+    const out = status(root, [], env);
+    expect(out.status, out.stderr).toBe(0);
+    const lines = out.stdout.split('\n');
+    const header = lines.findIndex((line) => line.includes('Machine tools'));
+    expect(header, `a Machine tools gap is printed:\n${out.stdout}`).not.toBe(-1);
+    expect(lines.slice(header).some((line) => line.includes(firebase.name)), `firebase is listed under it:\n${out.stdout}`).toBeTruthy();
 
-        const report = JSON.parse(status(root, ['--json'], env).stdout);
-        const names = report.missing.tools.map((tool) => (typeof tool === 'string' ? tool : tool.name));
-        ctx.expect(names.includes(firebase.name), JSON.stringify(report.missing.tools)).toBeTruthy();
-      },
-    },
-  ],
+    const report = JSON.parse(status(root, ['--json'], env).stdout);
+    const names = report.missing.tools.map((tool) => (typeof tool === 'string' ? tool : tool.name));
+    expect(names.includes(firebase.name), JSON.stringify(report.missing.tools)).toBeTruthy();
+  });
 });

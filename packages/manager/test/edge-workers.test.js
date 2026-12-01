@@ -5,7 +5,7 @@
  * rejects before any request, and `secrets` ride the upload as `secret_text`
  * bindings read from the brand environment beside the `plain_text` ones.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 const { recordBrand } = require('@omega.js/config');
@@ -75,113 +75,91 @@ function stageCompany(brandRoot, companyWorkers) {
 
 const upload = (api, name) => api.call('PUT', `/accounts/acct-1/workers/scripts/${name}`);
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'edge-workers',
-  tests: [
-    {
-      name: 'workers: brand-workers-folder-wins-over-the-framework-file',
-      run: async (ctx) => {
-        const api = workerApi('api-proxy');
-        const config = configWith({ name: 'api-proxy', script: 'omega-api-proxy.js', env: {} });
+describe('edge-workers', () => {
+  test('workers: brand-workers-folder-wins-over-the-framework-file', async () => {
+    const api = workerApi('api-proxy');
+    const config = configWith({ name: 'api-proxy', script: 'omega-api-proxy.js', env: {} });
 
-        await ensureWorkers(contextWith(config, api, { 'omega-api-proxy.js': BRAND_PROXY }));
+    await ensureWorkers(contextWith(config, api, { 'omega-api-proxy.js': BRAND_PROXY }));
 
-        const call = upload(api, 'api-proxy');
-        ctx.expect(call, 'the step uploaded the script').toBeTruthy();
-        ctx.expect(await call.form.get('index.js').text()).toBe(BRAND_PROXY);
-      },
-    },
+    const call = upload(api, 'api-proxy');
+    expect(call, 'the step uploaded the script').toBeTruthy();
+    expect(await call.form.get('index.js').text()).toBe(BRAND_PROXY);
+  });
 
-    {
-      name: 'workers: the-company-tree-supplies-a-script-the-brand-lacks',
-      run: async (ctx) => {
-        const api = workerApi('shared');
-        const config = configWith({ name: 'shared', script: 'shared.js', env: {} });
-        const context = contextWith(config, api);
-        stageCompany(context.brandRoot, { 'shared.js': COMPANY_SHARED });
+  test('workers: the-company-tree-supplies-a-script-the-brand-lacks', async () => {
+    const api = workerApi('shared');
+    const config = configWith({ name: 'shared', script: 'shared.js', env: {} });
+    const context = contextWith(config, api);
+    stageCompany(context.brandRoot, { 'shared.js': COMPANY_SHARED });
 
-        await ensureWorkers(context);
+    await ensureWorkers(context);
 
-        const call = upload(api, 'shared');
-        ctx.expect(call, 'the step uploaded the script').toBeTruthy();
-        ctx.expect(await call.form.get('index.js').text()).toBe(COMPANY_SHARED);
-      },
-    },
+    const call = upload(api, 'shared');
+    expect(call, 'the step uploaded the script').toBeTruthy();
+    expect(await call.form.get('index.js').text()).toBe(COMPANY_SHARED);
+  });
 
-    {
-      name: 'workers: the-framework-file-serves-when-the-brand-and-company-lack-it',
-      run: async (ctx) => {
-        const api = workerApi('api-proxy');
-        const config = configWith({ name: 'api-proxy', script: 'omega-api-proxy.js', env: {} });
-        const context = contextWith(config, api);
-        stageCompany(context.brandRoot, {});
-        // The framework file is the fixture, so its bytes are the expectation
-        const frameworkProxy = jetpack.read(join(__dirname, '..', 'src', 'services', 'edge', 'workers', 'omega-api-proxy.js'));
+  test('workers: the-framework-file-serves-when-the-brand-and-company-lack-it', async () => {
+    const api = workerApi('api-proxy');
+    const config = configWith({ name: 'api-proxy', script: 'omega-api-proxy.js', env: {} });
+    const context = contextWith(config, api);
+    stageCompany(context.brandRoot, {});
+    // The framework file is the fixture, so its bytes are the expectation
+    const frameworkProxy = jetpack.read(join(__dirname, '..', 'src', 'services', 'edge', 'workers', 'omega-api-proxy.js'));
 
-        await ensureWorkers(context);
+    await ensureWorkers(context);
 
-        const call = upload(api, 'api-proxy');
-        ctx.expect(call, 'the step uploaded the script').toBeTruthy();
-        ctx.expect(await call.form.get('index.js').text()).toBe(frameworkProxy);
-      },
-    },
+    const call = upload(api, 'api-proxy');
+    expect(call, 'the step uploaded the script').toBeTruthy();
+    expect(await call.form.get('index.js').text()).toBe(frameworkProxy);
+  });
 
-    {
-      name: 'workers: a-script-in-no-tier-rejects-before-any-request',
-      run: async (ctx) => {
-        const api = workerApi('ghost');
-        const config = configWith({ name: 'ghost', script: 'missing.js' });
-        const context = contextWith(config, api);
-        const brandRoot = context.brandRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  test('workers: a-script-in-no-tier-rejects-before-any-request', async () => {
+    const api = workerApi('ghost');
+    const config = configWith({ name: 'ghost', script: 'missing.js' });
+    const context = contextWith(config, api);
+    const brandRoot = context.brandRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-        await ctx.expect(ensureWorkers(context)).rejects.toThrow(new RegExp(
-          `Worker script not found: missing\\.js \\(looked in ${brandRoot}/workers/missing\\.js, the company tree, and .*src/services/edge/workers/missing\\.js\\)`,
-        ));
-        ctx.expect(api.calls, 'no request was sent').toEqual([]);
-      },
-    },
+    await expect(ensureWorkers(context)).rejects.toThrow(new RegExp(
+      `Worker script not found: missing\\.js \\(looked in ${brandRoot}/workers/missing\\.js, the company tree, and .*src/services/edge/workers/missing\\.js\\)`,
+    ));
+    expect(api.calls, 'no request was sent').toStrictEqual([]);
+  });
 
-    {
-      name: 'workers: secrets-ride-as-secret_text-bindings-beside-env-plain_text',
-      run: async (ctx) => {
-        process.env[SECRET_KEY] = 'pem-base64';
-        try {
-          const api = workerApi('token-service');
-          const config = configWith({
-            name: 'token-service', script: 'token-service.js', env: { MODE: 'live' }, secrets: [SECRET_KEY],
-          });
+  test('workers: secrets-ride-as-secret_text-bindings-beside-env-plain_text', async () => {
+    process.env[SECRET_KEY] = 'pem-base64';
+    try {
+      const api = workerApi('token-service');
+      const config = configWith({
+        name: 'token-service', script: 'token-service.js', env: { MODE: 'live' }, secrets: [SECRET_KEY],
+      });
 
-          await ensureWorkers(contextWith(config, api, { 'token-service.js': TOKEN_SERVICE }));
+      await ensureWorkers(contextWith(config, api, { 'token-service.js': TOKEN_SERVICE }));
 
-          const call = upload(api, 'token-service');
-          ctx.expect(call, 'the step uploaded the script').toBeTruthy();
-          const metadata = JSON.parse(call.form.get('metadata'));
-          ctx.expect(metadata.main_module).toBe('index.js');
-          ctx.expect(metadata.bindings).toEqual([
-            { type: 'plain_text', name: 'FUNCTIONS_REGION', text: 'us-central1' },
-            { type: 'plain_text', name: 'MODE', text: 'live' },
-            { type: 'secret_text', name: SECRET_KEY, text: 'pem-base64' },
-          ]);
-          ctx.expect(await call.form.get('index.js').text()).toBe(TOKEN_SERVICE);
-        } finally {
-          delete process.env[SECRET_KEY];
-        }
-      },
-    },
+      const call = upload(api, 'token-service');
+      expect(call, 'the step uploaded the script').toBeTruthy();
+      const metadata = JSON.parse(call.form.get('metadata'));
+      expect(metadata.main_module).toBe('index.js');
+      expect(metadata.bindings).toStrictEqual([
+        { type: 'plain_text', name: 'FUNCTIONS_REGION', text: 'us-central1' },
+        { type: 'plain_text', name: 'MODE', text: 'live' },
+        { type: 'secret_text', name: SECRET_KEY, text: 'pem-base64' },
+      ]);
+      expect(await call.form.get('index.js').text()).toBe(TOKEN_SERVICE);
+    } finally {
+      delete process.env[SECRET_KEY];
+    }
+  });
 
-    {
-      name: 'workers: a-listed-secret-with-no-value-rejects-naming-the-key',
-      run: async (ctx) => {
-        delete process.env[SECRET_KEY];
-        const api = workerApi('token-service');
-        const config = configWith({ name: 'token-service', script: 'token-service.js', secrets: [SECRET_KEY] });
+  test('workers: a-listed-secret-with-no-value-rejects-naming-the-key', async () => {
+    delete process.env[SECRET_KEY];
+    const api = workerApi('token-service');
+    const config = configWith({ name: 'token-service', script: 'token-service.js', secrets: [SECRET_KEY] });
 
-        await ctx.expect(ensureWorkers(contextWith(config, api, { 'token-service.js': TOKEN_SERVICE }))).rejects.toThrow(
-          /Worker token-service: secret WORKKIT_APP_PRIVATE_KEY is not set in the brand \.env/,
-        );
-        ctx.expect(api.calls, 'no request was sent').toEqual([]);
-      },
-    },
-  ],
+    await expect(ensureWorkers(contextWith(config, api, { 'token-service.js': TOKEN_SERVICE }))).rejects.toThrow(
+      /Worker token-service: secret WORKKIT_APP_PRIVATE_KEY is not set in the brand \.env/,
+    );
+    expect(api.calls, 'no request was sent').toStrictEqual([]);
+  });
 });

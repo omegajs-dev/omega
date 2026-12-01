@@ -8,7 +8,7 @@
 // hold is the manage-lane framing this op owns — which targets count as live,
 // the dir surviving the key, and the dry run.
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -64,83 +64,64 @@ function context(root, discovered, enabledTargets, options = {}) {
 
 const composed = (root) => (jetpack.list(path.join(root, '.github', 'workflows')) || []).sort();
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'workspace-workflows',
-  tests: [
-    {
-      name: 'workflows op is registered in the workspace OPERATIONS',
-      run: (ctx) => {
-        ctx.expect(OPERATIONS.workspace.some((op) => op.name === 'workflows' && op.ensure === true)).toBeTruthy();
-      },
-    },
+describe('workspace-workflows', () => {
+  test('workflows op is registered in the workspace OPERATIONS', () => {
+    expect(OPERATIONS.workspace.some((op) => op.name === 'workflows' && op.ensure === true)).toBeTruthy();
+  });
 
-    {
-      name: 'workflows: a target dropped from the config loses its composed files, the dir survives',
-      run: async (ctx) => {
-        const root = stageBrand(['web', 'extension']);
-        ctx.expect(composed(root)).toEqual(['extension-build.yml', 'web-build.yml']);
+  test('workflows: a target dropped from the config loses its composed files, the dir survives', async () => {
+    const root = stageBrand(['web', 'extension']);
+    expect(composed(root)).toStrictEqual(['extension-build.yml', 'web-build.yml']);
 
-        // `targets.extension` is gone from omega.json5; targets/extension/ is still
-        // on disk (whole-dir removal is deliberately not ours) so discovery finds it
-        const discovered = [
-          { name: 'web', target: 'web' },
-          { name: 'extension', target: 'extension' },
-        ];
+    // `targets.extension` is gone from omega.json5; targets/extension/ is still
+    // on disk (whole-dir removal is deliberately not ours) so discovery finds it
+    const discovered = [
+      { name: 'web', target: 'web' },
+      { name: 'extension', target: 'extension' },
+    ];
 
-        const result = await workflowsOp(context(root, discovered, ['web']));
+    const result = await workflowsOp(context(root, discovered, ['web']));
 
-        ctx.expect(result.output.workflows.removed).toBe(1);
-        ctx.expect(composed(root)).toEqual(['web-build.yml']);
-        ctx.expect(fs.existsSync(path.join(root, 'targets', 'extension'))).toBe(true);
-      },
-    },
+    expect(result.output.workflows.removed).toBe(1);
+    expect(composed(root)).toStrictEqual(['web-build.yml']);
+    expect(fs.existsSync(path.join(root, 'targets', 'extension'))).toBe(true);
+  });
 
-    {
-      name: 'workflows: every enabled target keeps its files, and the rerun removes nothing',
-      run: async (ctx) => {
-        const root = stageBrand(['web', 'extension']);
-        const discovered = [
-          { name: 'web', target: 'web' },
-          { name: 'extension', target: 'extension' },
-        ];
+  test('workflows: every enabled target keeps its files, and the rerun removes nothing', async () => {
+    const root = stageBrand(['web', 'extension']);
+    const discovered = [
+      { name: 'web', target: 'web' },
+      { name: 'extension', target: 'extension' },
+    ];
 
-        ctx.expect(await workflowsOp(context(root, discovered, ['web', 'extension']))).toBe(null);
-        ctx.expect(composed(root)).toEqual(['extension-build.yml', 'web-build.yml']);
+    expect(await workflowsOp(context(root, discovered, ['web', 'extension']))).toBe(null);
+    expect(composed(root)).toStrictEqual(['extension-build.yml', 'web-build.yml']);
 
-        // Set → unset → rerun: one removal, then a converged no-op
-        const dropped = await workflowsOp(context(root, discovered, ['web']));
-        ctx.expect(dropped.output.workflows.removed).toBe(1);
-        ctx.expect(await workflowsOp(context(root, discovered, ['web']))).toBe(null);
-        ctx.expect(composed(root)).toEqual(['web-build.yml']);
-      },
-    },
+    // Set → unset → rerun: one removal, then a converged no-op
+    const dropped = await workflowsOp(context(root, discovered, ['web']));
+    expect(dropped.output.workflows.removed).toBe(1);
+    expect(await workflowsOp(context(root, discovered, ['web']))).toBe(null);
+    expect(composed(root)).toStrictEqual(['web-build.yml']);
+  });
 
-    {
-      name: 'workflows: a declared custom target is live — it has no framework to compose with',
-      run: async (ctx) => {
-        const root = stageBrand(['web']);
-        const discovered = [
-          { name: 'web', target: 'web' },
-          { name: 'render-api', target: null, custom: true },
-        ];
+  test('workflows: a declared custom target is live — it has no framework to compose with', async () => {
+    const root = stageBrand(['web']);
+    const discovered = [
+      { name: 'web', target: 'web' },
+      { name: 'render-api', target: null, custom: true },
+    ];
 
-        ctx.expect(await workflowsOp(context(root, discovered, ['web', 'render-api']))).toBe(null);
-        ctx.expect(composed(root)).toEqual(['web-build.yml']);
-      },
-    },
+    expect(await workflowsOp(context(root, discovered, ['web', 'render-api']))).toBe(null);
+    expect(composed(root)).toStrictEqual(['web-build.yml']);
+  });
 
-    {
-      name: 'workflows: a dry run names the files and deletes nothing',
-      run: async (ctx) => {
-        const root = stageBrand(['extension']);
-        const discovered = [{ name: 'extension', target: 'extension' }];
+  test('workflows: a dry run names the files and deletes nothing', async () => {
+    const root = stageBrand(['extension']);
+    const discovered = [{ name: 'extension', target: 'extension' }];
 
-        const result = await workflowsOp(context(root, discovered, [], { dryRun: true }));
+    const result = await workflowsOp(context(root, discovered, [], { dryRun: true }));
 
-        ctx.expect(result.output.workflows.planned).toBe(1);
-        ctx.expect(composed(root)).toEqual(['extension-build.yml']);
-      },
-    },
-  ],
+    expect(result.output.workflows.planned).toBe(1);
+    expect(composed(root)).toStrictEqual(['extension-build.yml']);
+  });
 });

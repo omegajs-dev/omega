@@ -7,7 +7,7 @@
  * terminal).
  */
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect, until } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -59,11 +59,10 @@ function publishedCopy() {
 /**
  * Start the copied router, handshake it, send one signal, and answer how it left.
  *
- * @param {object} ctx - The calling case's ctx
  * @param {string} signal - The signal the host sends
  * @returns {Promise<{ code: number|null, signal: string|null, stderr: string }>}
  */
-async function signalRouter(ctx, signal) {
+async function signalRouter(signal) {
   const router = spawn(process.execPath, [world.main], {
     env: { ...process.env, MCP_ROUTER_SERVERS_DIR: world.overlayDir },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -85,35 +84,29 @@ async function signalRouter(ctx, signal) {
   })}\n`);
 
   // Ready is the answer to initialize; a router that died loading answers nothing.
-  await ctx.waitFor(() => stdout.includes('"id":1') || exit);
-  ctx.expect(exit, `the published router did not start: ${stderr}`).toBe(null);
+  expect(await until(() => stdout.includes('"id":1') || exit, 5000)).toBeTruthy();
+  expect(exit, `the published router did not start: ${stderr}`).toBe(null);
 
   router.kill(signal);
-  return ctx.waitFor(() => exit);
+  expect(await until(() => exit, 5000)).toBeTruthy();
+  return exit;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'stop-signals',
-  skip: process.platform === 'win32' ? 'POSIX signals: Windows delivers none of them to a child' : false,
-  setup: () => {
+describe('stop-signals', { skip: process.platform === 'win32' ? 'POSIX signals: Windows delivers none of them to a child' : false }, () => {
+  before(() => {
     world = publishedCopy();
-  },
-  cleanup: () => {
+  });
+  after(() => {
     for (const child of started) {
       if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     }
     if (world) fs.rmSync(world.scratch, { recursive: true, force: true });
-  },
-  tests: [
-    {
-      name: 'SIGINT, SIGTERM and SIGHUP each run the shipped router\'s own shutdown and exit 0',
-      run: async (ctx) => {
-        for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-          const left = await signalRouter(ctx, signal);
-          ctx.expect({ code: left.code, signal: left.signal }, `${signal} killed it outright, the trees left behind: ${left.stderr}`).toEqual({ code: 0, signal: null });
-        }
-      },
-    },
-  ],
+  });
+
+  test('SIGINT, SIGTERM and SIGHUP each run the shipped router\'s own shutdown and exit 0', async () => {
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+      const left = await signalRouter(signal);
+      expect({ code: left.code, signal: left.signal }, `${signal} killed it outright, the trees left behind: ${left.stderr}`).toStrictEqual({ code: 0, signal: null });
+    }
+  });
 });

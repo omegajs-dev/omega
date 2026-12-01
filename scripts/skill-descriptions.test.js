@@ -13,7 +13,7 @@
  *
  * Run: node --test scripts/skill-descriptions.test.js
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -64,100 +64,67 @@ function skillNames() {
     .map((item) => item.name);
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'skill-descriptions',
-  tests: [
-    // --- parser self-tests ---
+describe('skill-descriptions', () => {
+  // --- parser self-tests ---
+  test('parser: a plain inline description is read', () => {
+    const source = '---\nname: web\ndescription: Use when working on a website app.\nuser-invocable: true\n---\n\nBody.\n';
+    expect(readDescription(source)).toBe('Use when working on a website app.');
+  });
 
-    {
-      name: 'parser: a plain inline description is read',
-      run: (ctx) => {
-        const source = '---\nname: web\ndescription: Use when working on a website app.\nuser-invocable: true\n---\n\nBody.\n';
-        ctx.expect(readDescription(source)).toBe('Use when working on a website app.');
-      },
-    },
+  test('parser: a folded block scalar is joined into one line', () => {
+    const source = '---\nname: web\ndescription: >-\n  Use when working on a\n  website app.\nuser-invocable: true\n---\n';
+    expect(readDescription(source)).toBe('Use when working on a website app.');
+  });
 
-    {
-      name: 'parser: a folded block scalar is joined into one line',
-      run: (ctx) => {
-        const source = '---\nname: web\ndescription: >-\n  Use when working on a\n  website app.\nuser-invocable: true\n---\n';
-        ctx.expect(readDescription(source)).toBe('Use when working on a website app.');
-      },
-    },
+  test('parser: a literal block scalar is joined into one line', () => {
+    const source = '---\nname: web\ndescription: |\n  Use when working on a\n  website app.\n---\n';
+    expect(readDescription(source)).toBe('Use when working on a website app.');
+  });
 
-    {
-      name: 'parser: a literal block scalar is joined into one line',
-      run: (ctx) => {
-        const source = '---\nname: web\ndescription: |\n  Use when working on a\n  website app.\n---\n';
-        ctx.expect(readDescription(source)).toBe('Use when working on a website app.');
-      },
-    },
+  test('parser: an indented continuation of an inline value is joined', () => {
+    const source = '---\nname: web\ndescription: Use when working\n  on a website app.\n---\n';
+    expect(readDescription(source)).toBe('Use when working on a website app.');
+  });
 
-    {
-      name: 'parser: an indented continuation of an inline value is joined',
-      run: (ctx) => {
-        const source = '---\nname: web\ndescription: Use when working\n  on a website app.\n---\n';
-        ctx.expect(readDescription(source)).toBe('Use when working on a website app.');
-      },
-    },
+  test('parser: the body is never read as frontmatter', () => {
+    const source = '---\nname: web\ndescription: Short.\n---\n\ndescription: not this one\n';
+    expect(readDescription(source)).toBe('Short.');
+  });
 
-    {
-      name: 'parser: the body is never read as frontmatter',
-      run: (ctx) => {
-        const source = '---\nname: web\ndescription: Short.\n---\n\ndescription: not this one\n';
-        ctx.expect(readDescription(source)).toBe('Short.');
-      },
-    },
+  test('parser: a file with no frontmatter has no description', () => {
+    expect(readDescription('# Just a heading\n')).toBe(null);
+  });
 
-    {
-      name: 'parser: a file with no frontmatter has no description',
-      run: (ctx) => {
-        ctx.expect(readDescription('# Just a heading\n')).toBe(null);
-      },
-    },
+  // --- the live scan ---
+  test('skills: every SKILL.md carries a description', () => {
+    const missing = skillNames().filter((skill) => {
+      const source = fs.readFileSync(path.join(SKILLS_DIR, skill, 'SKILL.md'), 'utf8');
+      return !readDescription(source);
+    });
 
-    // --- the live scan ---
+    expect(missing, `SKILL.md files with no frontmatter description: ${missing.join(', ')}`).toStrictEqual([]);
+  });
 
-    {
-      name: 'skills: every SKILL.md carries a description',
-      run: (ctx) => {
-        const missing = skillNames().filter((skill) => {
-          const source = fs.readFileSync(path.join(SKILLS_DIR, skill, 'SKILL.md'), 'utf8');
-          return !readDescription(source);
-        });
+  test('skills: omega:init ships, and its description is one sentence', () => {
+    const file = path.join(SKILLS_DIR, 'init', 'SKILL.md');
+    expect(fs.existsSync(file), 'agent-plugins/claude/skills/init/SKILL.md exists').toBeTruthy();
 
-        ctx.expect(missing, `SKILL.md files with no frontmatter description: ${missing.join(', ')}`).toEqual([]);
-      },
-    },
+    const description = readDescription(fs.readFileSync(file, 'utf8')) || '';
+    expect(description, `one sentence ends the description: ${description}`).toMatch(/[.!?]$/);
+    expect(description, `no second sentence starts inside it: ${description}`).not.toMatch(/[.!?]\s/);
+  });
 
-    {
-      name: 'skills: omega:init ships, and its description is one sentence',
-      run: (ctx) => {
-        const file = path.join(SKILLS_DIR, 'init', 'SKILL.md');
-        ctx.expect(fs.existsSync(file), 'agent-plugins/claude/skills/init/SKILL.md exists').toBeTruthy();
+  test(`skills: no description exceeds ${MAX_DESCRIPTION} characters`, () => {
+    const over = [];
 
-        const description = readDescription(fs.readFileSync(file, 'utf8')) || '';
-        ctx.expect(description, `one sentence ends the description: ${description}`).toMatch(/[.!?]$/);
-        ctx.expect(description, `no second sentence starts inside it: ${description}`).not.toMatch(/[.!?]\s/);
-      },
-    },
+    for (const skill of skillNames()) {
+      const source = fs.readFileSync(path.join(SKILLS_DIR, skill, 'SKILL.md'), 'utf8');
+      const description = readDescription(source);
+      if (description && description.length > MAX_DESCRIPTION) {
+        over.push(`${skill}: ${description.length} chars`);
+      }
+    }
 
-    {
-      name: `skills: no description exceeds ${MAX_DESCRIPTION} characters`,
-      run: (ctx) => {
-        const over = [];
-
-        for (const skill of skillNames()) {
-          const source = fs.readFileSync(path.join(SKILLS_DIR, skill, 'SKILL.md'), 'utf8');
-          const description = readDescription(source);
-          if (description && description.length > MAX_DESCRIPTION) {
-            over.push(`${skill}: ${description.length} chars`);
-          }
-        }
-
-        ctx.expect(over, `descriptions over the ${MAX_DESCRIPTION}-char cap:\n  ${over.join('\n  ')}`).toEqual([]);
-      },
-    },
-  ],
+    expect(over, `descriptions over the ${MAX_DESCRIPTION}-char cap:\n  ${over.join('\n  ')}`).toStrictEqual([]);
+  });
 });

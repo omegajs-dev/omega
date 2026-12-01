@@ -3,7 +3,7 @@
  * `cli.js` on a fixture under both isolation modes, so the one-process run and the
  * per-file child agree.
  */
-const defineCases = require('../../src/test/define-cases.js');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const { runCli, tempPath, removeAll, takeFile } = require('./_fixtures/helpers.js');
 
 const MODES = ['none', 'process'];
@@ -18,128 +18,107 @@ function runRecorded(fixture, isolation) {
   return { run, lines: (takeFile(out) || '').split('\n').filter(Boolean) };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'ctx.after and suite setup',
-  tests: [
-    {
-      name: 'case-97 ctx.after functions run in reverse once the case ends, and after a failure the case error stands',
-      run(ctx) {
-        for (const isolation of MODES) {
-          const { run, lines } = runRecorded('after-hooks', isolation);
+describe('ctx.after and suite setup', () => {
+  test('case-97 ctx.after functions run in reverse once the case ends, and after a failure the case error stands', () => {
+    for (const isolation of MODES) {
+      const { run, lines } = runRecorded('after-hooks', isolation);
 
-          ctx.expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-          ctx.expect(lines.filter((l) => l.startsWith('pass:')), isolation).toEqual(['pass:body', 'pass:b', 'pass:a']);
-          ctx.expect(lines.filter((l) => l.startsWith('fail:')), isolation).toEqual(['fail:b', 'fail:a']);
-          const failed = byName(run.json, 'after runs on a failure');
-          ctx.expect(failed, isolation).toHaveProperty('status', 'fail');
-          ctx.expect(failed.error.message, isolation).toContain('own failure');
-        }
-      },
-    },
-    {
-      name: 'case-98 a passing case whose after throws reports fail with that error',
-      run(ctx) {
-        for (const isolation of MODES) {
-          const { run } = runRecorded('after-hooks', isolation);
+      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
+      expect(lines.filter((l) => l.startsWith('pass:')), isolation).toStrictEqual(['pass:body', 'pass:b', 'pass:a']);
+      expect(lines.filter((l) => l.startsWith('fail:')), isolation).toStrictEqual(['fail:b', 'fail:a']);
+      const failed = byName(run.json, 'after runs on a failure');
+      expect(failed, isolation).toHaveProperty('status', 'fail');
+      expect(failed.error.message, isolation).toContain('own failure');
+    }
+  });
 
-          ctx.expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-          ctx.expect(byName(run.json, 'after runs in reverse on a pass'), isolation).toHaveProperty('status', 'pass');
-          const thrown = byName(run.json, 'after throws on a pass');
-          ctx.expect(thrown, isolation).toHaveProperty('status', 'fail');
-          ctx.expect(thrown.error.message, isolation).toContain('after boom');
-        }
-      },
-    },
-    {
-      name: 'case-99 suite setup runs once before the first case and its state reaches it',
-      run(ctx) {
-        for (const isolation of MODES) {
-          const { run, lines } = runRecorded('suite-setup', isolation);
+  test('case-98 a passing case whose after throws reports fail with that error', () => {
+    for (const isolation of MODES) {
+      const { run } = runRecorded('after-hooks', isolation);
 
-          ctx.expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-          ctx.expect(lines, isolation).toEqual(['setup', 'first:true', 'second', 'third']);
-          ctx.expect(run.json.passed, isolation).toBe(3);
-          ctx.expect(run.status, isolation).toBe(0);
-        }
-      },
-    },
-    {
-      name: 'case-100 a setup that throws fails every case with its error, runs no body, and still runs cleanup',
-      run(ctx) {
-        for (const isolation of MODES) {
-          const { run, lines } = runRecorded('setup-fail', isolation);
+      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
+      expect(byName(run.json, 'after runs in reverse on a pass'), isolation).toHaveProperty('status', 'pass');
+      const thrown = byName(run.json, 'after throws on a pass');
+      expect(thrown, isolation).toHaveProperty('status', 'fail');
+      expect(thrown.error.message, isolation).toContain('after boom');
+    }
+  });
 
-          ctx.expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-          ctx.expect(run.json.tests.length, isolation).toBe(3);
-          for (const test of run.json.tests) {
-            ctx.expect(test.status, `${isolation} ${test.name}`).toBe('fail');
-            ctx.expect(test.error.message, `${isolation} ${test.name}`).toContain('setup boom');
-          }
-          ctx.expect(lines, `${isolation}: no case body ran, cleanup did`).toEqual(['cleanup']);
-          ctx.expect(run.status, isolation).toBe(1);
-        }
-      },
-    },
-    {
-      name: 'case-9 an after that never settles fails its case at the case timeout, the older after still runs, and so does the next case',
-      run(ctx) {
-        for (const isolation of MODES) {
-          const { run, lines } = runRecorded('after-hang', isolation);
+  test('case-99 suite setup runs once before the first case and its state reaches it', () => {
+    for (const isolation of MODES) {
+      const { run, lines } = runRecorded('suite-setup', isolation);
 
-          ctx.expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-          const hung = byName(run.json, 'an after that never settles');
-          ctx.expect(hung, isolation).toHaveProperty('status', 'fail');
-          ctx.expect(hung.error.message, isolation).toContain('after hook timed out after 300ms');
-          ctx.expect(byName(run.json, 'the next case'), isolation).toHaveProperty('status', 'pass');
-          ctx.expect(lines, isolation).toEqual(['body', 'older after', 'next case']);
-        }
-      },
-    },
-    {
-      name: 'case-10 a setup that never settles fails every case of its suite at the suite timeout, runs no body, and the next suite runs',
-      run(ctx) {
-        for (const isolation of MODES) {
-          const { run, lines } = runRecorded('setup-hang', isolation);
+      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
+      expect(lines, isolation).toStrictEqual(['setup', 'first:true', 'second', 'third']);
+      expect(run.json.passed, isolation).toBe(3);
+      expect(run.status, isolation).toBe(0);
+    }
+  });
 
-          ctx.expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-          for (const name of ['one', 'two']) {
-            const test = byName(run.json, name);
-            ctx.expect(test, `${isolation} ${name}`).toHaveProperty('status', 'fail');
-            ctx.expect(test.error.message, `${isolation} ${name}`).toContain('setup timed out after 300ms');
-          }
-          ctx.expect(byName(run.json, 'the next suite runs'), isolation).toHaveProperty('status', 'pass');
-          ctx.expect([...lines].sort(), `${isolation}: no body ran, cleanup did`).toEqual(['cleanup', 'next suite']);
-          ctx.expect(run.status, isolation).toBe(1);
-        }
-      },
-    },
-    {
-      name: 'case-11 a cleanup that never settles records one failure at the suite timeout and the run ends with its report',
-      run(ctx) {
-        for (const isolation of MODES) {
-          const { run } = runRecorded('cleanup-hang', isolation);
+  test('case-100 a setup that throws fails every case with its error, runs no body, and still runs cleanup', () => {
+    for (const isolation of MODES) {
+      const { run, lines } = runRecorded('setup-fail', isolation);
 
-          ctx.expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-          ctx.expect(run.json.failed, `${isolation}: ${JSON.stringify(run.json.tests)}`).toBe(1);
-          const failure = run.json.tests.find((t) => t.status === 'fail');
-          ctx.expect(failure.error.message, isolation).toContain('cleanup timed out after 300ms');
-          ctx.expect(run.status, isolation).toBe(1);
-        }
-      },
-    },
-    {
-      name: 'case-12 a setup, cleanup and after that settle inside their limit leave the report as it was',
-      run(ctx) {
-        for (const isolation of MODES) {
-          const { run, lines } = runRecorded('hooks-settle', isolation);
+      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
+      expect(run.json.tests.length, isolation).toBe(3);
+      for (const test of run.json.tests) {
+        expect(test.status, `${isolation} ${test.name}`).toBe('fail');
+        expect(test.error.message, `${isolation} ${test.name}`).toContain('setup boom');
+      }
+      expect(lines, `${isolation}: no case body ran, cleanup did`).toStrictEqual(['cleanup']);
+      expect(run.status, isolation).toBe(1);
+    }
+  });
 
-          ctx.expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-          ctx.expect(run.json.tests.map((t) => `${t.name}:${t.status}`), isolation).toEqual(['first:pass', 'second:pass']);
-          ctx.expect(lines, isolation).toEqual(['setup', 'first', 'after', 'second', 'cleanup']);
-          ctx.expect(run.status, isolation).toBe(0);
-        }
-      },
-    },
-  ],
+  test('case-9 an after that never settles fails its case at the case timeout, the older after still runs, and so does the next case', () => {
+    for (const isolation of MODES) {
+      const { run, lines } = runRecorded('after-hang', isolation);
+
+      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
+      const hung = byName(run.json, 'an after that never settles');
+      expect(hung, isolation).toHaveProperty('status', 'fail');
+      expect(hung.error.message, isolation).toContain('after hook timed out after 300ms');
+      expect(byName(run.json, 'the next case'), isolation).toHaveProperty('status', 'pass');
+      expect(lines, isolation).toStrictEqual(['body', 'older after', 'next case']);
+    }
+  });
+
+  test('case-10 a setup that never settles fails every case of its suite at the suite timeout, runs no body, and the next suite runs', () => {
+    for (const isolation of MODES) {
+      const { run, lines } = runRecorded('setup-hang', isolation);
+
+      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
+      for (const name of ['one', 'two']) {
+        const test = byName(run.json, name);
+        expect(test, `${isolation} ${name}`).toHaveProperty('status', 'fail');
+        expect(test.error.message, `${isolation} ${name}`).toContain('setup timed out after 300ms');
+      }
+      expect(byName(run.json, 'the next suite runs'), isolation).toHaveProperty('status', 'pass');
+      expect([...lines].sort(), `${isolation}: no body ran, cleanup did`).toStrictEqual(['cleanup', 'next suite']);
+      expect(run.status, isolation).toBe(1);
+    }
+  });
+
+  test('case-11 a cleanup that never settles records one failure at the suite timeout and the run ends with its report', () => {
+    for (const isolation of MODES) {
+      const { run } = runRecorded('cleanup-hang', isolation);
+
+      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
+      expect(run.json.failed, `${isolation}: ${JSON.stringify(run.json.tests)}`).toBe(1);
+      const failure = run.json.tests.find((t) => t.status === 'fail');
+      expect(failure.error.message, isolation).toContain('cleanup timed out after 300ms');
+      expect(run.status, isolation).toBe(1);
+    }
+  });
+
+  test('case-12 a setup, cleanup and after that settle inside their limit leave the report as it was', () => {
+    for (const isolation of MODES) {
+      const { run, lines } = runRecorded('hooks-settle', isolation);
+
+      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
+      expect(run.json.tests.map((t) => `${t.name}:${t.status}`), isolation).toStrictEqual(['first:pass', 'second:pass']);
+      expect(lines, isolation).toStrictEqual(['setup', 'first', 'after', 'second', 'cleanup']);
+      expect(run.status, isolation).toBe(0);
+    }
+  });
 });

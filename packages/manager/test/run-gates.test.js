@@ -2,7 +2,7 @@
 // canPrompt (TTY + not-dry-run compound), dryRunPlan (canonical ⊘ line +
 // pass-through), needsInteractiveSkip (#32 warned step-aside shape).
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const { PassThrough } = require('node:stream');
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
 const { canPrompt, dryRunPlan, needsInteractiveSkip } = require('../src/lib/run-gates.js');
@@ -33,81 +33,65 @@ function captureLog(fn) {
   }
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'run-gates',
-  tests: [
-    {
-      name: 'canPrompt: true on a TTY without dryRun, false with dryRun, false off-TTY',
-      run: (ctx) => {
-        withStreams(true, () => {
-          ctx.expect(canPrompt({})).toBe(true);
-          ctx.expect(canPrompt(undefined)).toBe(true);
-          ctx.expect(canPrompt({ dryRun: true })).toBe(false);
-        });
-        withStreams(false, () => {
-          ctx.expect(canPrompt({})).toBe(false);
-          ctx.expect(canPrompt({ dryRun: true })).toBe(false);
-        });
+describe('run-gates', () => {
+  test('canPrompt: true on a TTY without dryRun, false with dryRun, false off-TTY', () => {
+    withStreams(true, () => {
+      expect(canPrompt({})).toBe(true);
+      expect(canPrompt(undefined)).toBe(true);
+      expect(canPrompt({ dryRun: true })).toBe(false);
+    });
+    withStreams(false, () => {
+      expect(canPrompt({})).toBe(false);
+      expect(canPrompt({ dryRun: true })).toBe(false);
+    });
+  });
+
+  test('canPrompt: OMEGA_NON_INTERACTIVE=1 forces false on a TTY — the one headless switch (#228)', () => {
+    withStreams(true, () => {
+      expect(canPrompt({}), 'TTY baseline').toBe(true);
+      process.env.OMEGA_NON_INTERACTIVE = '1';
+      try {
+        expect(canPrompt({})).toBe(false);
+      } finally {
+        delete process.env.OMEGA_NON_INTERACTIVE;
+      }
+      expect(canPrompt({}), 'restored after env cleared').toBe(true);
+    });
+  });
+
+  test('dryRunPlan: prints the canonical line and passes the result through', () => {
+    const planned = { output: { list: { planned: 'create' } } };
+    const { result, text } = captureLog(() => dryRunPlan('create list "News"', planned));
+    expect(result).toBe(planned);
+    expect(text).toMatch(/⊘ Dry run — would create list "News"/);
+
+    const bare = captureLog(() => dryRunPlan('enable email routing'));
+    expect(bare.result).toBe(undefined);
+    expect(bare.text).toMatch(/⊘ Dry run — would enable email routing/);
+  });
+
+  test('needsInteractiveSkip: warned return with the #32 marker under the operation key', () => {
+    const withNote = needsInteractiveSkip('billing', 'pick a billing account', 'nothing configured');
+    expect(withNote).toStrictEqual({
+      status: 'warned',
+      reason: 'needs an interactive run',
+      output: {
+        billing: {
+          note: 'nothing configured',
+          needsInteractive: 'pick a billing account',
+        },
       },
-    },
+    });
 
-    {
-      name: 'canPrompt: OMEGA_NON_INTERACTIVE=1 forces false on a TTY — the one headless switch (#228)',
-      run: (ctx) => {
-        withStreams(true, () => {
-          ctx.expect(canPrompt({}), 'TTY baseline').toBe(true);
-          process.env.OMEGA_NON_INTERACTIVE = '1';
-          try {
-            ctx.expect(canPrompt({})).toBe(false);
-          } finally {
-            delete process.env.OMEGA_NON_INTERACTIVE;
-          }
-          ctx.expect(canPrompt({}), 'restored after env cleared').toBe(true);
-        });
+    const withoutNote = needsInteractiveSkip('cloudMessaging', 'paste the VAPID keys');
+    expect(withoutNote).toStrictEqual({
+      status: 'warned',
+      reason: 'needs an interactive run',
+      output: {
+        cloudMessaging: {
+          needsInteractive: 'paste the VAPID keys',
+        },
       },
-    },
-
-    {
-      name: 'dryRunPlan: prints the canonical line and passes the result through',
-      run: (ctx) => {
-        const planned = { output: { list: { planned: 'create' } } };
-        const { result, text } = captureLog(() => dryRunPlan('create list "News"', planned));
-        ctx.expect(result).toBe(planned);
-        ctx.expect(text).toMatch(/⊘ Dry run — would create list "News"/);
-
-        const bare = captureLog(() => dryRunPlan('enable email routing'));
-        ctx.expect(bare.result).toBe(undefined);
-        ctx.expect(bare.text).toMatch(/⊘ Dry run — would enable email routing/);
-      },
-    },
-
-    {
-      name: 'needsInteractiveSkip: warned return with the #32 marker under the operation key',
-      run: (ctx) => {
-        const withNote = needsInteractiveSkip('billing', 'pick a billing account', 'nothing configured');
-        ctx.expect(withNote).toEqual({
-          status: 'warned',
-          reason: 'needs an interactive run',
-          output: {
-            billing: {
-              note: 'nothing configured',
-              needsInteractive: 'pick a billing account',
-            },
-          },
-        });
-
-        const withoutNote = needsInteractiveSkip('cloudMessaging', 'paste the VAPID keys');
-        ctx.expect(withoutNote).toEqual({
-          status: 'warned',
-          reason: 'needs an interactive run',
-          output: {
-            cloudMessaging: {
-              needsInteractive: 'paste the VAPID keys',
-            },
-          },
-        });
-      },
-    },
-  ],
+    });
+  });
 });

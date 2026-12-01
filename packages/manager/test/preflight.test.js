@@ -4,7 +4,7 @@
 // against the token store's granted-scopes record. Plus the run/skip/strict
 // verdicts, the walkthrough content, and the runManage wiring.
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -182,376 +182,295 @@ fs.writeFileSync(path.join(__dirname, 'dist', 'index.html'), '<!doctype html><ti
   return root;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'preflight',
-  setup: () => {
+describe('preflight', () => {
+  before(() => {
     restoreClaude = createMachine({
       marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
       installed: { 'omega@omega': MANAGER_VERSION },
       published: MANAGER_VERSION,
     }).activate();
-  },
-  cleanup: () => restoreClaude(),
-  tests: [
-    {
-      name: 'preflight: edge turned off, no finding',
-      run: (ctx) => {
-        const { findings, gates } = preflight(['edge'], { edge: { providers: { cloudflare: { enabled: false } } } });
-        ctx.expect(findings.length).toBe(0);
-        ctx.expect(gates.edge).toBe(undefined);
-      },
-    },
+  });
+  after(() => restoreClaude());
 
-    // The advertising gate is the client id alone. The `enabled` key it
-    // used to read beside it is deleted, so a config still carrying it must not
-    // silence the preflight ask for the account the service still manages.
-    {
-      name: 'preflight: the advertising ask is client presence, not a second switch (#527)',
-      run: (ctx) => {
-        const withClient = preflight(['advertising'], { ...REAL_PROJECT, advertising: { providers: { adsense: { client: 'ca-pub-1', enabled: false } } } });
-        ctx.expect(withClient.gates.advertising, 'a configured client id asks for its credentials').toBeTruthy();
-        ctx.expect([...withClient.gates.advertising.missingEnv].sort()).toEqual(['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']);
+  test('preflight: edge turned off, no finding', () => {
+    const { findings, gates } = preflight(['edge'], { edge: { providers: { cloudflare: { enabled: false } } } });
+    expect(findings.length).toBe(0);
+    expect(gates.edge).toBe(undefined);
+  });
 
-        const noClient = preflight(['advertising'], { ...REAL_PROJECT, advertising: { providers: { adsense: {} } } });
-        ctx.expect(noClient.gates.advertising, 'no client id, nothing to ask for').toBe(undefined);
-      },
-    },
+  // The advertising gate is the client id alone. The `enabled` key it
+  // used to read beside it is deleted, so a config still carrying it must not
+  // silence the preflight ask for the account the service still manages.
+  test('preflight: the advertising ask is client presence, not a second switch (#527)', () => {
+    const withClient = preflight(['advertising'], { ...REAL_PROJECT, advertising: { providers: { adsense: { client: 'ca-pub-1', enabled: false } } } });
+    expect(withClient.gates.advertising, 'a configured client id asks for its credentials').toBeTruthy();
+    expect([...withClient.gates.advertising.missingEnv].sort()).toStrictEqual(['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']);
 
-    {
-      name: 'preflight: missing env, a finding naming the exact vars',
-      run: (ctx) => {
-        const { gates } = preflight(['edge'], {});
-        ctx.expect(gates.edge.missingEnv).toEqual(['CLOUDFLARE_TOKEN']);
-        ctx.expect(gates.edge.needsInteractive, 'a missing secret is no consent gap').toBe(undefined);
-      },
-    },
+    const noClient = preflight(['advertising'], { ...REAL_PROJECT, advertising: { providers: { adsense: {} } } });
+    expect(noClient.gates.advertising, 'no client id, nothing to ask for').toBe(undefined);
+  });
 
-    {
-      name: 'preflight: env present, no finding',
-      run: (ctx) => {
-        process.env.CLOUDFLARE_TOKEN = SECRET_VALUE;
-        try {
-          const { findings, gates } = preflight(['edge'], {});
-          ctx.expect(findings.length).toBe(0);
-          ctx.expect(gates).toEqual({});
-        } finally {
-          delete process.env.CLOUDFLARE_TOKEN;
-        }
-      },
-    },
+  test('preflight: missing env, a finding naming the exact vars', () => {
+    const { gates } = preflight(['edge'], {});
+    expect(gates.edge.missingEnv).toStrictEqual(['CLOUDFLARE_TOKEN']);
+    expect(gates.edge.needsInteractive, 'a missing secret is no consent gap').toBe(undefined);
+  });
 
-    {
-      name: 'preflight: namecheap creds only for namecheap brands',
-      run: (ctx) => {
-        const squarespace = preflight(['domain'], { domain: { providers: { squarespace: {} } } });
-        ctx.expect(squarespace.gates.domain.missingEnv).toEqual(['CLOUDFLARE_TOKEN']);
+  test('preflight: env present, no finding', () => {
+    process.env.CLOUDFLARE_TOKEN = SECRET_VALUE;
+    try {
+      const { findings, gates } = preflight(['edge'], {});
+      expect(findings.length).toBe(0);
+      expect(gates).toStrictEqual({});
+    } finally {
+      delete process.env.CLOUDFLARE_TOKEN;
+    }
+  });
 
-        const namecheap = preflight(['domain'], { domain: { providers: { namecheap: {} } } });
-        ctx.expect([...namecheap.gates.domain.missingEnv].sort()).toEqual(['CLOUDFLARE_TOKEN', 'NAMECHEAP_API_KEY', 'NAMECHEAP_USERNAME']);
+  test('preflight: namecheap creds only for namecheap brands', () => {
+    const squarespace = preflight(['domain'], { domain: { providers: { squarespace: {} } } });
+    expect(squarespace.gates.domain.missingEnv).toStrictEqual(['CLOUDFLARE_TOKEN']);
 
-        // No provider chosen: the service skips itself and preflight stays quiet
-        ctx.expect(preflight(['domain'], {}).gates.domain).toBe(undefined);
-      },
-    },
+    const namecheap = preflight(['domain'], { domain: { providers: { namecheap: {} } } });
+    expect([...namecheap.gates.domain.missingEnv].sort()).toStrictEqual(['CLOUDFLARE_TOKEN', 'NAMECHEAP_API_KEY', 'NAMECHEAP_USERNAME']);
 
-    {
-      name: 'preflight: scopes, no token store is a consent gap with no missing env',
-      run: (ctx) => {
-        process.env.GOOGLE_CLIENT_ID = 'id';
-        process.env.GOOGLE_CLIENT_SECRET = SECRET_VALUE;
-        try {
-          const { gates } = preflight(['search'], REAL_PROJECT);
-          ctx.expect(gates.search.needsInteractive).toMatch(/Google consent/);
-          ctx.expect(gates.search.missingEnv).toEqual([]);
-        } finally {
-          delete process.env.GOOGLE_CLIENT_ID;
-          delete process.env.GOOGLE_CLIENT_SECRET;
-        }
-      },
-    },
+    // No provider chosen: the service skips itself and preflight stays quiet
+    expect(preflight(['domain'], {}).gates.domain).toBe(undefined);
+  });
 
-    {
-      name: 'preflight: scopes, a store missing a required scope names it, a sufficient one is clean',
-      run: (ctx) => {
-        process.env.GOOGLE_CLIENT_ID = 'id';
-        process.env.GOOGLE_CLIENT_SECRET = SECRET_VALUE;
-        try {
-          const partial = stageTokenStore({ access_token: 'tok', scopes: ['https://www.googleapis.com/auth/webmasters'], account_email: 'ops@example.test' });
-          const narrow = preflight(['search'], REAL_PROJECT, { brandRoot: partial });
-          ctx.expect(narrow.gates.search.needsInteractive).toMatch(/siteverification/);
+  test('preflight: scopes, no token store is a consent gap with no missing env', () => {
+    process.env.GOOGLE_CLIENT_ID = 'id';
+    process.env.GOOGLE_CLIENT_SECRET = SECRET_VALUE;
+    try {
+      const { gates } = preflight(['search'], REAL_PROJECT);
+      expect(gates.search.needsInteractive).toMatch(/Google consent/);
+      expect(gates.search.missingEnv).toStrictEqual([]);
+    } finally {
+      delete process.env.GOOGLE_CLIENT_ID;
+      delete process.env.GOOGLE_CLIENT_SECRET;
+    }
+  });
 
-          const full = stageTokenStore({
-            access_token: 'tok',
-            scopes: ['https://www.googleapis.com/auth/webmasters', 'https://www.googleapis.com/auth/siteverification'],
-            account_email: 'ops@example.test',
-          });
-          ctx.expect(preflight(['search'], REAL_PROJECT, { brandRoot: full }).gates).toEqual({});
-        } finally {
-          delete process.env.GOOGLE_CLIENT_ID;
-          delete process.env.GOOGLE_CLIENT_SECRET;
-        }
-      },
-    },
+  test('preflight: scopes, a store missing a required scope names it, a sufficient one is clean', () => {
+    process.env.GOOGLE_CLIENT_ID = 'id';
+    process.env.GOOGLE_CLIENT_SECRET = SECRET_VALUE;
+    try {
+      const partial = stageTokenStore({ access_token: 'tok', scopes: ['https://www.googleapis.com/auth/webmasters'], account_email: 'ops@example.test' });
+      const narrow = preflight(['search'], REAL_PROJECT, { brandRoot: partial });
+      expect(narrow.gates.search.needsInteractive).toMatch(/siteverification/);
 
-    {
-      name: 'preflight: readTokenStore, a real store round-trips and a pre-tracking store grants nothing',
-      run: (ctx) => {
-        const root = stageTokenStore({ access_token: 'tok', scopes: ['a', 'b'], account_email: 'me@example.test' });
-        const store = readTokenStore(root);
-        ctx.expect(store.exists).toBe(true);
-        ctx.expect(store.scopes).toEqual(['a', 'b']);
-        ctx.expect(store.accountEmail).toBe('me@example.test');
+      const full = stageTokenStore({
+        access_token: 'tok',
+        scopes: ['https://www.googleapis.com/auth/webmasters', 'https://www.googleapis.com/auth/siteverification'],
+        account_email: 'ops@example.test',
+      });
+      expect(preflight(['search'], REAL_PROJECT, { brandRoot: full }).gates).toStrictEqual({});
+    } finally {
+      delete process.env.GOOGLE_CLIENT_ID;
+      delete process.env.GOOGLE_CLIENT_SECRET;
+    }
+  });
 
-        const legacyRoot = stageTokenStore({ access_token: 'tok' }); // no scopes array
-        ctx.expect(readTokenStore(legacyRoot).scopes).toEqual([]);
+  test('preflight: readTokenStore, a real store round-trips and a pre-tracking store grants nothing', () => {
+    const root = stageTokenStore({ access_token: 'tok', scopes: ['a', 'b'], account_email: 'me@example.test' });
+    const store = readTokenStore(root);
+    expect(store.exists).toBe(true);
+    expect(store.scopes).toStrictEqual(['a', 'b']);
+    expect(store.accountEmail).toBe('me@example.test');
 
-        ctx.expect(readTokenStore(stageTokenStore(null)).exists).toBe(false);
-      },
-    },
+    const legacyRoot = stageTokenStore({ access_token: 'tok' }); // no scopes array
+    expect(readTokenStore(legacyRoot).scopes).toStrictEqual([]);
 
-    // ─── runPreflight: verdicts ─────────────────────────────────────────────────
+    expect(readTokenStore(stageTokenStore(null)).exists).toBe(false);
+  });
 
-    {
-      name: 'preflight verdicts: non-interactive missing env, skip with missingEnv',
-      run: (ctx) => {
-        const { gates, log } = preflight(['edge'], {});
+  // ─── runPreflight: verdicts ─────────────────────────────────────────────────
+  test('preflight verdicts: non-interactive missing env, skip with missingEnv', () => {
+    const { gates, log } = preflight(['edge'], {});
 
-        ctx.expect(log).toMatch(/Preflight/);
-        ctx.expect(gates.edge.action).toBe('skip');
-        ctx.expect(gates.edge.reason).toMatch(/CLOUDFLARE_TOKEN/);
-        ctx.expect(gates.edge.reason).toMatch(/^preflight: /);
-        ctx.expect(gates.edge.missingEnv).toEqual(['CLOUDFLARE_TOKEN']);
-      },
-    },
+    expect(log).toMatch(/Preflight/);
+    expect(gates.edge.action).toBe('skip');
+    expect(gates.edge.reason).toMatch(/CLOUDFLARE_TOKEN/);
+    expect(gates.edge.reason).toMatch(/^preflight: /);
+    expect(gates.edge.missingEnv).toStrictEqual(['CLOUDFLARE_TOKEN']);
+  });
 
-    {
-      name: 'preflight verdicts: interactive and a pasted key, run (the paste flow fixes it mid-run)',
-      run: (ctx) => {
-        ctx.expect(preflight(['edge'], {}, { isTTY: true }).gates.edge.action).toBe('run');
-      },
-    },
+  test('preflight verdicts: interactive and a pasted key, run (the paste flow fixes it mid-run)', () => {
+    expect(preflight(['edge'], {}, { isTTY: true }).gates.edge.action).toBe('run');
+  });
 
-    {
-      name: 'preflight verdicts: interactive but a key nobody pastes, still skip (no flow collects it)',
-      run: (ctx) => {
-        // The Google OAuth client is set up by hand in the Cloud console, never pasted mid-run
-        ctx.expect(preflight(['search'], REAL_PROJECT, { isTTY: true }).gates.search.action).toBe('skip');
-      },
-    },
+  test('preflight verdicts: interactive but a key nobody pastes, still skip (no flow collects it)', () => {
+    // The Google OAuth client is set up by hand in the Cloud console, never pasted mid-run
+    expect(preflight(['search'], REAL_PROJECT, { isTTY: true }).gates.search.action).toBe('skip');
+  });
 
-    {
-      name: 'preflight verdicts: --strict is an error, even interactive',
-      run: (ctx) => {
-        ctx.expect(preflight(['edge'], {}, { isTTY: true, options: { strict: true } }).gates.edge.action).toBe('error');
-      },
-    },
+  test('preflight verdicts: --strict is an error, even interactive', () => {
+    expect(preflight(['edge'], {}, { isTTY: true, options: { strict: true } }).gates.edge.action).toBe('error');
+  });
 
-    {
-      name: 'preflight verdicts: a consent/scope gap carries the ⚑ pending marker; a missing-secret gap does not (#228)',
-      run: (ctx) => {
-        process.env.GOOGLE_CLIENT_ID = 'id';
-        process.env.GOOGLE_CLIENT_SECRET = SECRET_VALUE;
-        try {
-          const { gates } = preflight(['search', 'edge'], REAL_PROJECT);
+  test('preflight verdicts: a consent/scope gap carries the ⚑ pending marker; a missing-secret gap does not (#228)', () => {
+    process.env.GOOGLE_CLIENT_ID = 'id';
+    process.env.GOOGLE_CLIENT_SECRET = SECRET_VALUE;
+    try {
+      const { gates } = preflight(['search', 'edge'], REAL_PROJECT);
 
-          ctx.expect(gates.search.needsInteractive, 'the summary ⚑ section reads this field; without it the skip is a nameless count').toMatch(/Google consent/);
-          ctx.expect(gates.edge.needsInteractive, 'a missing secret already rides the 🔑 section; double-listing is noise').toBe(undefined);
+      expect(gates.search.needsInteractive, 'the summary ⚑ section reads this field; without it the skip is a nameless count').toMatch(/Google consent/);
+      expect(gates.edge.needsInteractive, 'a missing secret already rides the 🔑 section; double-listing is noise').toBe(undefined);
 
-          // A store that exists but lacks the scope is the same pending human step
-          const narrowStore = stageTokenStore({ access_token: 'a', refresh_token: 'r', scopes: ['https://www.googleapis.com/auth/firebase'] });
-          const narrow = preflight(['search'], REAL_PROJECT, { brandRoot: narrowStore });
-          ctx.expect(narrow.gates.search.needsInteractive, 'and it names the scopes to re-consent').toMatch(/webmasters/);
-        } finally {
-          delete process.env.GOOGLE_CLIENT_ID;
-          delete process.env.GOOGLE_CLIENT_SECRET;
-        }
-      },
-    },
+      // A store that exists but lacks the scope is the same pending human step
+      const narrowStore = stageTokenStore({ access_token: 'a', refresh_token: 'r', scopes: ['https://www.googleapis.com/auth/firebase'] });
+      const narrow = preflight(['search'], REAL_PROJECT, { brandRoot: narrowStore });
+      expect(narrow.gates.search.needsInteractive, 'and it names the scopes to re-consent').toMatch(/webmasters/);
+    } finally {
+      delete process.env.GOOGLE_CLIENT_ID;
+      delete process.env.GOOGLE_CLIENT_SECRET;
+    }
+  });
 
-    {
-      name: 'preflight verdicts: nothing missing, no gates and nothing printed',
-      run: (ctx) => {
-        process.env.CLOUDFLARE_TOKEN = SECRET_VALUE;
-        try {
-          const { findings, gates, log } = preflight(['edge'], {});
-          ctx.expect(findings.length).toBe(0);
-          ctx.expect(gates).toEqual({});
-          ctx.expect(log).toBe('');
-        } finally {
-          delete process.env.CLOUDFLARE_TOKEN;
-        }
-      },
-    },
+  test('preflight verdicts: nothing missing, no gates and nothing printed', () => {
+    process.env.CLOUDFLARE_TOKEN = SECRET_VALUE;
+    try {
+      const { findings, gates, log } = preflight(['edge'], {});
+      expect(findings.length).toBe(0);
+      expect(gates).toStrictEqual({});
+      expect(log).toBe('');
+    } finally {
+      delete process.env.CLOUDFLARE_TOKEN;
+    }
+  });
 
-    // ─── Walkthrough content (cp236 tone) ───────────────────────────────────────
+  // ─── Walkthrough content (cp236 tone) ───────────────────────────────────────
+  test('preflight walkthrough: what/which/why/fix/rerun', () => {
+    const { log } = preflight(['edge'], {});
 
-    {
-      name: 'preflight walkthrough: what/which/why/fix/rerun',
-      run: (ctx) => {
-        const { log } = preflight(['edge'], {});
+    expect(log).toMatch(/Preflight/);                                            // the consolidated header
+    expect(log).toMatch(/edge/);                                                 // which service
+    expect(log).toMatch(/reconciles the zone, DNS records/);                     // why it matters
+    expect(log).toMatch(/CLOUDFLARE_TOKEN=<value>/);                             // the exact .env line
+    expect(log).toMatch(/https:\/\/dash\.cloudflare\.com\/profile\/api-tokens/); // where the value comes from
+    expect(log).toMatch(/Create a token with Zone edit/);                        // the hint
+    expect(log).toMatch(/npm run manage -- --service=edge/);                     // the rerun verb
+  });
 
-        ctx.expect(log).toMatch(/Preflight/);                                            // the consolidated header
-        ctx.expect(log).toMatch(/edge/);                                                 // which service
-        ctx.expect(log).toMatch(/reconciles the zone, DNS records/);                     // why it matters
-        ctx.expect(log).toMatch(/CLOUDFLARE_TOKEN=<value>/);                             // the exact .env line
-        ctx.expect(log).toMatch(/https:\/\/dash\.cloudflare\.com\/profile\/api-tokens/); // where the value comes from
-        ctx.expect(log).toMatch(/Create a token with Zone edit/);                        // the hint
-        ctx.expect(log).toMatch(/npm run manage -- --service=edge/);                     // the rerun verb
-      },
-    },
+  test('preflight walkthrough: a present var is not nagged, and env VALUES never appear', () => {
+    process.env.CLOUDFLARE_TOKEN = SECRET_VALUE;
+    try {
+      const { log } = preflight(['domain'], { domain: { providers: { namecheap: {} } } });
 
-    {
-      name: 'preflight walkthrough: a present var is not nagged, and env VALUES never appear',
-      run: (ctx) => {
-        process.env.CLOUDFLARE_TOKEN = SECRET_VALUE;
-        try {
-          const { log } = preflight(['domain'], { domain: { providers: { namecheap: {} } } });
+      expect(log).toMatch(/NAMECHEAP_API_KEY=<value>/);
+      expect(!log.includes('CLOUDFLARE_TOKEN=<value>'), 'present vars are not nagged').toBeTruthy();
+      expect(!log.includes(SECRET_VALUE), 'values NEVER print').toBeTruthy();
+    } finally {
+      delete process.env.CLOUDFLARE_TOKEN;
+    }
+  });
 
-          ctx.expect(log).toMatch(/NAMECHEAP_API_KEY=<value>/);
-          ctx.expect(!log.includes('CLOUDFLARE_TOKEN=<value>'), 'present vars are not nagged').toBeTruthy();
-          ctx.expect(!log.includes(SECRET_VALUE), 'values NEVER print').toBeTruthy();
-        } finally {
-          delete process.env.CLOUDFLARE_TOKEN;
-        }
-      },
-    },
+  test('preflight walkthrough: a company brand is sent to the COMPANY .env (#910)', () => {
+    const { root, companyEnv } = stageCompanyBrand();
+    const company = resolveCompany(root);
+    expect(company.id, 'the fixture resolves a company').toBe('parent-brand');
 
-    {
-      name: 'preflight walkthrough: a company brand is sent to the COMPANY .env (#910)',
-      run: (ctx) => {
-        const { root, companyEnv } = stageCompanyBrand();
-        const company = resolveCompany(root);
-        ctx.expect(company.id, 'the fixture resolves a company').toBe('parent-brand');
+    const { gates, log } = preflight(['edge'], {}, { brandRoot: root, company });
 
-        const { gates, log } = preflight(['edge'], {}, { brandRoot: root, company });
+    // One shape for every service the walkthrough prints: the key belongs in
+    // the company file each sub-brand inherits, and the brand file is the
+    // override, not the home.
+    expect(log).toMatch(/CLOUDFLARE_TOKEN=<value>/);
+    expect(log.includes(companyEnv), `the fix line names the company .env: ${log}`).toBeTruthy();
+    expect(log).toMatch(/brand \.env overrides it/);
+    expect(gates.edge.reason.includes(companyEnv), `the skip reason says it too: ${gates.edge.reason}`).toBeTruthy();
+  });
 
-        // One shape for every service the walkthrough prints: the key belongs in
-        // the company file each sub-brand inherits, and the brand file is the
-        // override, not the home.
-        ctx.expect(log).toMatch(/CLOUDFLARE_TOKEN=<value>/);
-        ctx.expect(log.includes(companyEnv), `the fix line names the company .env: ${log}`).toBeTruthy();
-        ctx.expect(log).toMatch(/brand \.env overrides it/);
-        ctx.expect(gates.edge.reason.includes(companyEnv), `the skip reason says it too: ${gates.edge.reason}`).toBeTruthy();
-      },
-    },
+  test('preflight walkthrough: the company .env is named even before it exists (#910)', () => {
+    // The file a first-time company brand has yet to create is still the file
+    // the key belongs in, so the line names the path rather than falling back.
+    const { root, companyEnv } = stageCompanyBrand({ envFile: false });
 
-    {
-      name: 'preflight walkthrough: the company .env is named even before it exists (#910)',
-      run: (ctx) => {
-        // The file a first-time company brand has yet to create is still the file
-        // the key belongs in, so the line names the path rather than falling back.
-        const { root, companyEnv } = stageCompanyBrand({ envFile: false });
+    const { log } = preflight(['edge'], {}, { brandRoot: root, company: resolveCompany(root) });
 
-        const { log } = preflight(['edge'], {}, { brandRoot: root, company: resolveCompany(root) });
+    expect(log.includes(companyEnv), `the fix line names the file to create: ${log}`).toBeTruthy();
+  });
 
-        ctx.expect(log.includes(companyEnv), `the fix line names the file to create: ${log}`).toBeTruthy();
-      },
-    },
+  test('preflight walkthrough: a standalone brand keeps the brand .env line (#910)', () => {
+    const root = stageTokenStore(null);
 
-    {
-      name: 'preflight walkthrough: a standalone brand keeps the brand .env line (#910)',
-      run: (ctx) => {
-        const root = stageTokenStore(null);
+    const { log } = preflight(['edge'], {}, { brandRoot: root, company: resolveCompany(root) });
 
-        const { log } = preflight(['edge'], {}, { brandRoot: root, company: resolveCompany(root) });
+    expect(log).toMatch(/to the brand \.env/);
+    expect(!log.includes('company'), `no company, no company line: ${log}`).toBeTruthy();
+  });
 
-        ctx.expect(log).toMatch(/to the brand \.env/);
-        ctx.expect(!log.includes('company'), `no company, no company line: ${log}`).toBeTruthy();
-      },
-    },
+  test('preflight walkthrough: scope gap names the acting identity + both remedies (cp236 model)', () => {
+    process.env.GOOGLE_CLIENT_ID = 'id';
+    process.env.GOOGLE_CLIENT_SECRET = SECRET_VALUE;
+    try {
+      const root = stageTokenStore({ access_token: 'tok', scopes: ['https://www.googleapis.com/auth/webmasters'], account_email: 'ops@example.test' });
 
-    {
-      name: 'preflight walkthrough: scope gap names the acting identity + both remedies (cp236 model)',
-      run: (ctx) => {
-        process.env.GOOGLE_CLIENT_ID = 'id';
-        process.env.GOOGLE_CLIENT_SECRET = SECRET_VALUE;
-        try {
-          const root = stageTokenStore({ access_token: 'tok', scopes: ['https://www.googleapis.com/auth/webmasters'], account_email: 'ops@example.test' });
+      const { log } = preflight(['search'], REAL_PROJECT, { brandRoot: root });
 
-          const { log } = preflight(['search'], REAL_PROJECT, { brandRoot: root });
+      expect(log).toMatch(/search/);
+      expect(log).toMatch(/scope:siteverification/);           // what's missing, short form
+      expect(log).toMatch(/ops@example\.test/);                // acting identity (cp236)
+      expect(log).toMatch(/google-tokens\.json/);              // the token store path
+      expect(log).toMatch(/re-consent/);                       // remedy 1
+      expect(log).toMatch(/delete the token store/);           // remedy 2 (cp236 alternative)
+      expect(!log.includes(SECRET_VALUE)).toBeTruthy();
+    } finally {
+      delete process.env.GOOGLE_CLIENT_ID;
+      delete process.env.GOOGLE_CLIENT_SECRET;
+    }
+  });
 
-          ctx.expect(log).toMatch(/search/);
-          ctx.expect(log).toMatch(/scope:siteverification/);           // what's missing, short form
-          ctx.expect(log).toMatch(/ops@example\.test/);                // acting identity (cp236)
-          ctx.expect(log).toMatch(/google-tokens\.json/);              // the token store path
-          ctx.expect(log).toMatch(/re-consent/);                       // remedy 1
-          ctx.expect(log).toMatch(/delete the token store/);           // remedy 2 (cp236 alternative)
-          ctx.expect(!log.includes(SECRET_VALUE)).toBeTruthy();
-        } finally {
-          delete process.env.GOOGLE_CLIENT_ID;
-          delete process.env.GOOGLE_CLIENT_SECRET;
-        }
-      },
-    },
+  // ─── Registry sanity ────────────────────────────────────────────────────────
+  test('preflight registry: every REQUIRES key is a real service, and its scopes are Google scopes', () => {
+    for (const [serviceName, declaration] of Object.entries(REQUIRES)) {
+      expect(SERVICE_ORDER.includes(serviceName), `${serviceName} is not in SERVICE_ORDER`).toBeTruthy();
+      for (const scope of declaration.scopes || []) {
+        expect(scope, `${serviceName} scope ${scope}`).toMatch(/^https:\/\/www\.googleapis\.com\/auth\//);
+      }
+    }
+  });
 
-    // ─── Registry sanity ────────────────────────────────────────────────────────
+  test('runManage: preflight-failing service skips with the walkthrough reason and missingEnv', async () => {
+    const root = stageBrand();
+    const report = await withStreams(false, () => runManage(root, { service: 'edge' }));
 
-    {
-      name: 'preflight registry: every REQUIRES key is a real service, and its scopes are Google scopes',
-      run: (ctx) => {
-        for (const [serviceName, declaration] of Object.entries(REQUIRES)) {
-          ctx.expect(SERVICE_ORDER.includes(serviceName), `${serviceName} is not in SERVICE_ORDER`).toBeTruthy();
-          for (const scope of declaration.scopes || []) {
-            ctx.expect(scope, `${serviceName} scope ${scope}`).toMatch(/^https:\/\/www\.googleapis\.com\/auth\//);
-          }
-        }
-      },
-    },
+    expect(report.hasErrors).toBe(false);
+    expect(report.results.edge.status).toBe('skipped');
+    expect(report.results.edge.reason).toMatch(/^preflight: /);
+    expect(report.results.edge.reason).toMatch(/CLOUDFLARE_TOKEN/);
+    expect(report.results.edge.missingEnv).toStrictEqual(['CLOUDFLARE_TOKEN']);
+  });
 
-    {
-      name: 'runManage: preflight-failing service skips with the walkthrough reason and missingEnv',
-      run: async (ctx) => {
-        const root = stageBrand();
-        const report = await withStreams(false, () => runManage(root, { service: 'edge' }));
+  test('runManage: --strict turns the preflight failure into a hard error', async () => {
+    const root = stageBrand();
+    const report = await withStreams(false, () => runManage(root, { service: 'edge', strict: true }));
 
-        ctx.expect(report.hasErrors).toBe(false);
-        ctx.expect(report.results.edge.status).toBe('skipped');
-        ctx.expect(report.results.edge.reason).toMatch(/^preflight: /);
-        ctx.expect(report.results.edge.reason).toMatch(/CLOUDFLARE_TOKEN/);
-        ctx.expect(report.results.edge.missingEnv).toEqual(['CLOUDFLARE_TOKEN']);
-      },
-    },
+    expect(report.hasErrors).toBe(true);
+    expect(report.results.edge.status).toBe('error');
+    expect(report.results.edge.error).toMatch(/^preflight: /);
+    expect(report.results.edge.error).toMatch(/CLOUDFLARE_TOKEN/);
+  });
 
-    {
-      name: 'runManage: --strict turns the preflight failure into a hard error',
-      run: async (ctx) => {
-        const root = stageBrand();
-        const report = await withStreams(false, () => runManage(root, { service: 'edge', strict: true }));
+  test('runManage: a consent-gated preflight skip is NAMED in the ⚑ pending list, with its rerun hint (#228)', async () => {
+    const root = stageBrand({ projectId: 'preflight-live' });
 
-        ctx.expect(report.hasErrors).toBe(true);
-        ctx.expect(report.results.edge.status).toBe('error');
-        ctx.expect(report.results.edge.error).toMatch(/^preflight: /);
-        ctx.expect(report.results.edge.error).toMatch(/CLOUDFLARE_TOKEN/);
-      },
-    },
+    const log = await captureLogAsync(() => withStreams(false, () => runManage(root, { service: 'search' })));
 
-    {
-      name: 'runManage: a consent-gated preflight skip is NAMED in the ⚑ pending list, with its rerun hint (#228)',
-      run: async (ctx) => {
-        const root = stageBrand({ projectId: 'preflight-live' });
+    expect(log, 'a consent gap belongs in the pending aggregate, not only in the walkthrough scroll-back').toMatch(/⚑ Skipped — needs an interactive run/);
+    expect(log, 'the ⚑ line names the service').toMatch(/search\/preflight/);
+    expect(log).toMatch(/npm run manage -- --service=search/);
+  });
 
-        const log = await captureLogAsync(() => withStreams(false, () => runManage(root, { service: 'search' })));
+  test('runManage: the cycle continues past preflight skips (absorb, never crash)', async () => {
+    const root = stageBrand();
+    const report = await withStreams(false, () => runManage(root, {}));
 
-        ctx.expect(log, 'a consent gap belongs in the pending aggregate, not only in the walkthrough scroll-back').toMatch(/⚑ Skipped — needs an interactive run/);
-        ctx.expect(log, 'the ⚑ line names the service').toMatch(/search\/preflight/);
-        ctx.expect(log).toMatch(/npm run manage -- --service=search/);
-      },
-    },
-
-    {
-      name: 'runManage: the cycle continues past preflight skips (absorb, never crash)',
-      run: async (ctx) => {
-        const root = stageBrand();
-        const report = await withStreams(false, () => runManage(root, {}));
-
-        // edge (and friends) skipped by preflight…
-        ctx.expect(report.results.edge.status).toBe('skipped');
-        ctx.expect(report.results.edge.reason).toMatch(/^preflight: /);
-        // …while later services still ran — the loop never stopped
-        ctx.expect(report.results.testing, 'testing service should still have run').toBeTruthy();
-        ctx.expect(report.results.workspace, 'workspace service should still have run').toBeTruthy();
-      },
-    },
-  ],
+    // edge (and friends) skipped by preflight…
+    expect(report.results.edge.status).toBe('skipped');
+    expect(report.results.edge.reason).toMatch(/^preflight: /);
+    // …while later services still ran — the loop never stopped
+    expect(report.results.testing, 'testing service should still have run').toBeTruthy();
+    expect(report.results.workspace, 'workspace service should still have run').toBeTruthy();
+  });
 });

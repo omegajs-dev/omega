@@ -6,7 +6,7 @@
  *
  * Run: node --test test/stdout-guard.test.js
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -30,75 +30,59 @@ function run(expect, env) {
   return result;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'stdout-guard',
-  tests: [
-    {
-      name: 'stdout-guard: in a runner child, stdout carries the frame bytes alone',
-      run: (ctx) => {
-        const { stdout, stderr } = run(ctx.expect, { NODE_TEST_CONTEXT: 'child-v8' });
+describe('stdout-guard', () => {
+  test('stdout-guard: in a runner child, stdout carries the frame bytes alone', () => {
+    const { stdout, stderr } = run(expect, { NODE_TEST_CONTEXT: 'child-v8' });
 
-        ctx.expect([...stdout]).toEqual([0xff, 0x0f, 0x00, 0x01]);
-        ctx.expect(stderr.toString()).toMatch(/─── \[1\/2\] website ───/);
-        ctx.expect(stderr.toString()).toMatch(/→ a direct write/);
-      },
-    },
+    expect([...stdout]).toStrictEqual([0xff, 0x0f, 0x00, 0x01]);
+    expect(stderr.toString()).toMatch(/─── \[1\/2\] website ───/);
+    expect(stderr.toString()).toMatch(/→ a direct write/);
+  });
 
-    {
-      name: 'stdout-guard: a spawned child inherits stderr in place of the frame pipe',
-      run: (ctx) => {
-        // `stdio: 'inherit'` would hand the grandchild our fd 1 — output this process
-        // cannot patch, landing straight in the frames.
-        const spawner = `
+  test('stdout-guard: a spawned child inherits stderr in place of the frame pipe', () => {
+    // `stdio: 'inherit'` would hand the grandchild our fd 1 — output this process
+    // cannot patch, landing straight in the frames.
+    const spawner = `
     const { spawnSync } = require('node:child_process');
     spawnSync(process.execPath, ['-e', "process.stdout.write('grandchild ─ line\\\\n')"], { stdio: 'inherit' });
     process.stdout.write(Buffer.from([0xff, 0x0f]));
   `;
-        const result = spawnSync(process.execPath, ['--require', GUARD, '-e', spawner], {
-          env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
-        });
+    const result = spawnSync(process.execPath, ['--require', GUARD, '-e', spawner], {
+      env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
+    });
 
-        ctx.expect(result.status, result.stderr.toString()).toBe(0);
-        ctx.expect([...result.stdout]).toEqual([0xff, 0x0f]);
-        ctx.expect(result.stderr.toString()).toMatch(/grandchild ─ line/);
-      },
-    },
+    expect(result.status, result.stderr.toString()).toBe(0);
+    expect([...result.stdout]).toStrictEqual([0xff, 0x0f]);
+    expect(result.stderr.toString()).toMatch(/grandchild ─ line/);
+  });
 
-    {
-      name: 'stdout-guard: outside a runner child it leaves stdout alone',
-      run: (ctx) => {
-        const env = { ...process.env };
-        delete env.NODE_TEST_CONTEXT;
-        const result = spawnSync(process.execPath, ['--require', GUARD, '-e', SCRIPT], { env });
+  test('stdout-guard: outside a runner child it leaves stdout alone', () => {
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const result = spawnSync(process.execPath, ['--require', GUARD, '-e', SCRIPT], { env });
 
-        ctx.expect(result.status, result.stderr.toString()).toBe(0);
-        ctx.expect(result.stdout.toString()).toMatch(/─── \[1\/2\] website ───/);
-        ctx.expect(result.stderr.toString()).toBe('');
-      },
-    },
+    expect(result.status, result.stderr.toString()).toBe(0);
+    expect(result.stdout.toString()).toMatch(/─── \[1\/2\] website ───/);
+    expect(result.stderr.toString()).toBe('');
+  });
 
-    {
-      name: 'stdout-guard: loading it twice re-applies nothing',
-      run: (ctx) => {
-        // Every wired package preloads the same file, but a suite can reach the guard
-        // a second way (its own require, a vendored copy) — the second application
-        // would wrap the ALREADY guarded stdout.write, stacking a layer per load.
-        const reload = `
+  test('stdout-guard: loading it twice re-applies nothing', () => {
+    // Every wired package preloads the same file, but a suite can reach the guard
+    // a second way (its own require, a vendored copy) — the second application
+    // would wrap the ALREADY guarded stdout.write, stacking a layer per load.
+    const reload = `
     const first = process.stdout.write;
     delete require.cache[require.resolve(${JSON.stringify(GUARD)})];
     require(${JSON.stringify(GUARD)});
     process.stderr.write(String(process.stdout.write === first) + '\\n');
     process.stdout.write(Buffer.from([0xff, 0x0f]));
   `;
-        const result = spawnSync(process.execPath, ['--require', GUARD, '-e', reload], {
-          env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
-        });
+    const result = spawnSync(process.execPath, ['--require', GUARD, '-e', reload], {
+      env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
+    });
 
-        ctx.expect(result.status, result.stderr.toString()).toBe(0);
-        ctx.expect(result.stderr.toString()).toMatch(/^true$/m);
-        ctx.expect([...result.stdout]).toEqual([0xff, 0x0f]);
-      },
-    },
-  ],
+    expect(result.status, result.stderr.toString()).toBe(0);
+    expect(result.stderr.toString()).toMatch(/^true$/m);
+    expect([...result.stdout]).toStrictEqual([0xff, 0x0f]);
+  });
 });

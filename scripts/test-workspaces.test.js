@@ -3,7 +3,7 @@
  * packages run a real `npm test`, a node program that marks its start and end
  * in one file and prints its own lines, then reads the marks and the output.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -42,9 +42,9 @@ process.exitCode = Number(flag('code') || 0);
  * A workspace in a fresh temp folder, removed when the case ends: `packages`
  * maps each package name to the flags its test passes to mark.js.
  */
-function workspace(ctx, packages) {
+function workspace(t, packages) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-pool-'));
-  ctx.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'pool-fixture', private: true, workspaces: ['packages/*'] }));
   fs.writeFileSync(path.join(root, 'mark.js'), MARK);
   fs.writeFileSync(path.join(root, 'marks.txt'), '');
@@ -78,73 +78,58 @@ function summaryRows(text) {
   return [...text.matchAll(/^\s*([✓✗]) (packages\/[\w-]+)/gm)].map(([, mark, name]) => `${mark} ${name}`);
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'test-workspaces',
-  tests: [
-    {
-      name: 'three packages are in flight together and the summary lists them in discovery order',
-      run: async (ctx) => {
-        const root = workspace(ctx, { alpha: ['--peers=3', '--last'], bravo: ['--peers=3'], charlie: ['--peers=3'] });
-        const { code, results, text, marks } = await pool(root, { serial: [], size: 3 });
+describe('test-workspaces', () => {
+  test('three packages are in flight together and the summary lists them in discovery order', async (t) => {
+    const root = workspace(t, { alpha: ['--peers=3', '--last'], bravo: ['--peers=3'], charlie: ['--peers=3'] });
+    const { code, results, text, marks } = await pool(root, { serial: [], size: 3 });
 
-        ctx.expect(code, text).toBe(0);
-        const lastStart = Math.max(...['alpha', 'bravo', 'charlie'].map((name) => marks.indexOf(`start ${name}`)));
-        const firstEnd = marks.findIndex((mark) => mark.startsWith('end '));
-        ctx.expect(lastStart, `every package started before any ended: ${marks.join(', ')}`).toBeLessThan(firstEnd);
-        ctx.expect(marks[marks.length - 1], 'alpha ended last').toBe('end alpha');
-        ctx.expect(results.map((r) => r.name)).toEqual(['packages/alpha', 'packages/bravo', 'packages/charlie']);
-        ctx.expect(summaryRows(text), text).toEqual(['✓ packages/alpha', '✓ packages/bravo', '✓ packages/charlie']);
-      },
-    },
-    {
-      name: 'a package in the serial list starts after every pool package ended',
-      run: async (ctx) => {
-        const root = workspace(ctx, { first: [], 'pool-a': ['--peers=2'], 'pool-b': ['--peers=2'] });
-        const { code, results, text, marks } = await pool(root, { serial: ['packages/first'], size: 3 });
+    expect(code, text).toBe(0);
+    const lastStart = Math.max(...['alpha', 'bravo', 'charlie'].map((name) => marks.indexOf(`start ${name}`)));
+    const firstEnd = marks.findIndex((mark) => mark.startsWith('end '));
+    expect(lastStart, `every package started before any ended: ${marks.join(', ')}`).toBeLessThan(firstEnd);
+    expect(marks[marks.length - 1], 'alpha ended last').toBe('end alpha');
+    expect(results.map((r) => r.name)).toStrictEqual(['packages/alpha', 'packages/bravo', 'packages/charlie']);
+    expect(summaryRows(text), text).toStrictEqual(['✓ packages/alpha', '✓ packages/bravo', '✓ packages/charlie']);
+  });
 
-        ctx.expect(code, text).toBe(0);
-        const start = marks.indexOf('start first');
-        ctx.expect(start, marks.join(', ')).toBeGreaterThan(marks.indexOf('end pool-a'));
-        ctx.expect(start, marks.join(', ')).toBeGreaterThan(marks.indexOf('end pool-b'));
-        ctx.expect(results.map((r) => r.name)).toEqual(['packages/pool-a', 'packages/pool-b', 'packages/first']);
-      },
-    },
-    {
-      name: 'a package that exits 1 is marked in the summary and fails the run, and the others still run',
-      run: async (ctx) => {
-        const root = workspace(ctx, { alpha: [], bravo: ['--code=1'], charlie: [] });
-        const { code, results, text, marks } = await pool(root, { serial: [], size: 3 });
+  test('a package in the serial list starts after every pool package ended', async (t) => {
+    const root = workspace(t, { first: [], 'pool-a': ['--peers=2'], 'pool-b': ['--peers=2'] });
+    const { code, results, text, marks } = await pool(root, { serial: ['packages/first'], size: 3 });
 
-        ctx.expect(code, text).toBe(1);
-        ctx.expect(results.map((r) => [r.name, r.code])).toEqual([['packages/alpha', 0], ['packages/bravo', 1], ['packages/charlie', 0]]);
-        ctx.expect(summaryRows(text), text).toEqual(['✓ packages/alpha', '✗ packages/bravo', '✓ packages/charlie']);
-        ctx.expect(marks.filter((mark) => mark.startsWith('end ')).sort()).toEqual(['end alpha', 'end bravo', 'end charlie']);
-      },
-    },
-    {
-      name: 'a package\'s output arrives whole though it printed while another package printed',
-      run: async (ctx) => {
-        const root = workspace(ctx, { alpha: ['--peers=2'], bravo: ['--peers=2'] });
-        const { code, text } = await pool(root, { serial: [], size: 2 });
+    expect(code, text).toBe(0);
+    const start = marks.indexOf('start first');
+    expect(start, marks.join(', ')).toBeGreaterThan(marks.indexOf('end pool-a'));
+    expect(start, marks.join(', ')).toBeGreaterThan(marks.indexOf('end pool-b'));
+    expect(results.map((r) => r.name)).toStrictEqual(['packages/pool-a', 'packages/pool-b', 'packages/first']);
+  });
 
-        ctx.expect(code, text).toBe(0);
-        const lines = [...text.matchAll(/^(alpha|bravo) line \d$/gm)].map(([line]) => line);
-        const whole = (first, second) => [1, 2, 3, 4].map((n) => `${first} line ${n}`).concat([1, 2, 3, 4].map((n) => `${second} line ${n}`));
-        const grouped = [whole('alpha', 'bravo'), whole('bravo', 'alpha')].map((order) => JSON.stringify(order));
-        ctx.expect(grouped, text).toContain(JSON.stringify(lines));
-      },
-    },
-    {
-      name: 'a serial name that matches no package fails the run naming it, before any package runs',
-      run: async (ctx) => {
-        const root = workspace(ctx, { alpha: [], bravo: [] });
-        const { run } = require(SCRIPT);
-        const out = new Writable({ write: (chunk, encoding, done) => done() });
+  test('a package that exits 1 is marked in the summary and fails the run, and the others still run', async (t) => {
+    const root = workspace(t, { alpha: [], bravo: ['--code=1'], charlie: [] });
+    const { code, results, text, marks } = await pool(root, { serial: [], size: 3 });
 
-        await ctx.expect(run({ root, out, serial: ['packages/alpha', 'packages/missing'], size: 2 })).rejects.toThrow('packages/missing');
-        ctx.expect(fs.readFileSync(path.join(root, 'marks.txt'), 'utf8')).toBe('');
-      },
-    },
-  ],
+    expect(code, text).toBe(1);
+    expect(results.map((r) => [r.name, r.code])).toStrictEqual([['packages/alpha', 0], ['packages/bravo', 1], ['packages/charlie', 0]]);
+    expect(summaryRows(text), text).toStrictEqual(['✓ packages/alpha', '✗ packages/bravo', '✓ packages/charlie']);
+    expect(marks.filter((mark) => mark.startsWith('end ')).sort()).toStrictEqual(['end alpha', 'end bravo', 'end charlie']);
+  });
+
+  test('a package\'s output arrives whole though it printed while another package printed', async (t) => {
+    const root = workspace(t, { alpha: ['--peers=2'], bravo: ['--peers=2'] });
+    const { code, text } = await pool(root, { serial: [], size: 2 });
+
+    expect(code, text).toBe(0);
+    const lines = [...text.matchAll(/^(alpha|bravo) line \d$/gm)].map(([line]) => line);
+    const whole = (first, second) => [1, 2, 3, 4].map((n) => `${first} line ${n}`).concat([1, 2, 3, 4].map((n) => `${second} line ${n}`));
+    const grouped = [whole('alpha', 'bravo'), whole('bravo', 'alpha')].map((order) => JSON.stringify(order));
+    expect(grouped, text).toContain(JSON.stringify(lines));
+  });
+
+  test('a serial name that matches no package fails the run naming it, before any package runs', async (t) => {
+    const root = workspace(t, { alpha: [], bravo: [] });
+    const { run } = require(SCRIPT);
+    const out = new Writable({ write: (chunk, encoding, done) => done() });
+
+    await expect(run({ root, out, serial: ['packages/alpha', 'packages/missing'], size: 2 })).rejects.toThrow('packages/missing');
+    expect(fs.readFileSync(path.join(root, 'marks.txt'), 'utf8')).toBe('');
+  });
 });

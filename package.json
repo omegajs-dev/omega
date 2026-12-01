@@ -14,7 +14,7 @@
   "scripts": {
     "start": "node scripts/watch-all.js",
     "test": "node scripts/root-lanes.js",
-    "test:packages": "node scripts/lane.js test:packages \"node packages/devkit/src/test/cli.js --root=scripts --log=.temp/logs/scripts.log\" \"node scripts/test-workspaces.js\"",
+    "test:packages": "node scripts/lane.js test:packages \"workkit test scripts\" \"node scripts/test-workspaces.js\"",
     "test:corpus": "node scripts/lane.js test:corpus \"node scripts/corpus-shapes.js\" \"npm run test:backend -w sandbox-brand\"",
     "test:e2e": "node packages/devkit/src/test/cli.js --root=brands/sandbox-brand/test/e2e --log=.temp/logs/test-e2e.log",
     "test:e2e-extension": "node packages/devkit/src/test/cli.js --root=test/e2e --log=.temp/logs/test-e2e-extension.log extension-auth",
@@ -28,6 +28,7 @@
   },
   "devDependencies": {
     "@omega.js/devkit": "*",
-    "acorn": "^8.18.0"
+    "acorn": "^8.18.0",
+    "workkit-core": "^0.111.4"
   }
 }

@@ -4,7 +4,7 @@
  * every router utterance must land on stderr with the tagged one-line shape.
  */
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 
 const { log, createLog } = require('../src/lib/log.js');
 
@@ -17,7 +17,7 @@ const tagged = (line) => (TAG.test(line) ? line.replace(TAG, '') : null);
 /**
  * Capture what log() writes to each stream during fn().
  *
- * @param {object} t - The case's ctx, for restore
+ * @param {object} t - The case's `t`, for restore
  * @param {function} fn - The code under test
  * @returns {{ stderr: string, stdout: string }}
  */
@@ -39,65 +39,46 @@ function capture(t, fn) {
   return written;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'log',
-  tests: [
-    {
-      name: 'a line opens with the family tag and ends with one newline',
-      run: (ctx) => {
-        const written = capture(ctx, () => log('info', 'upstream ready'));
+describe('log', () => {
+  test('a line opens with the family tag and ends with one newline', (t) => {
+    const written = capture(t, () => log('info', 'upstream ready'));
 
-        ctx.expect(written.stderr.endsWith('\n') && written.stderr.split('\n').length).toBe(2);
-        ctx.expect(tagged(written.stderr), `not the family tag: ${written.stderr}`).toMatch(/upstream ready\n$/);
-      },
-    },
+    expect(written.stderr.endsWith('\n') && written.stderr.split('\n').length).toBe(2);
+    expect(tagged(written.stderr), `not the family tag: ${written.stderr}`).toMatch(/upstream ready\n$/);
+  });
 
-    {
-      name: 'nothing ever reaches stdout — that is the MCP wire',
-      run: (ctx) => {
-        const written = capture(ctx, () => {
-          log('info', 'hello');
-          log('warn', 'careful');
-          log('error', 'broken');
-          log('fatal', 'dead');
-        });
+  test('nothing ever reaches stdout — that is the MCP wire', (t) => {
+    const written = capture(t, () => {
+      log('info', 'hello');
+      log('warn', 'careful');
+      log('error', 'broken');
+      log('fatal', 'dead');
+    });
 
-        ctx.expect(written.stdout).toBe('');
-        const lines = written.stderr.split('\n');
-        ctx.expect(lines.pop(), 'every line ends in a newline').toBe('');
-        ctx.expect(lines.map((line) => tagged(line) !== null), `untagged: ${lines.join(' | ')}`).toEqual([true, true, true, true]);
-        ctx.expect(lines.map((line) => tagged(line).split(' ').pop())).toEqual(['hello', 'careful', 'broken', 'dead']);
-      },
-    },
+    expect(written.stdout).toBe('');
+    const lines = written.stderr.split('\n');
+    expect(lines.pop(), 'every line ends in a newline').toBe('');
+    expect(lines.map((line) => tagged(line) !== null), `untagged: ${lines.join(' | ')}`).toStrictEqual([true, true, true, true]);
+    expect(lines.map((line) => tagged(line).split(' ').pop())).toStrictEqual(['hello', 'careful', 'broken', 'dead']);
+  });
 
-    {
-      name: 'multiple message parts join with a single space',
-      run: (ctx) => {
-        const written = capture(ctx, () => log('warn', 'upstream', 'browser', 'exited', 1));
+  test('multiple message parts join with a single space', (t) => {
+    const written = capture(t, () => log('warn', 'upstream', 'browser', 'exited', 1));
 
-        ctx.expect(tagged(written.stderr), `not the family tag: ${written.stderr}`).toMatch(/(^| )upstream browser exited 1\n$/);
-      },
-    },
+    expect(tagged(written.stderr), `not the family tag: ${written.stderr}`).toMatch(/(^| )upstream browser exited 1\n$/);
+  });
 
-    {
-      name: 'a message-less call still writes one tagged line',
-      run: (ctx) => {
-        const written = capture(ctx, () => log('error'));
+  test('a message-less call still writes one tagged line', (t) => {
+    const written = capture(t, () => log('error'));
 
-        ctx.expect(written.stderr.split('\n').length, 'one line').toBe(2);
-        ctx.expect(tagged(written.stderr), `not the family tag: ${written.stderr}`).not.toBe(null);
-      },
-    },
+    expect(written.stderr.split('\n').length, 'one line').toBe(2);
+    expect(tagged(written.stderr), `not the family tag: ${written.stderr}`).not.toBe(null);
+  });
 
-    {
-      name: "the extension server's sink names its own module: [@omega.js/mcp-router:omega-extension] <level>: ...",
-      run: (ctx) => {
-        const written = capture(ctx, () => createLog('omega-extension')('warn', 'socket', 'closed'));
+  test("the extension server's sink names its own module: [@omega.js/mcp-router:omega-extension] <level>: ...", (t) => {
+    const written = capture(t, () => createLog('omega-extension')('warn', 'socket', 'closed'));
 
-        ctx.expect(written.stdout).toBe('');
-        ctx.expect(written.stderr).toBe('[@omega.js/mcp-router:omega-extension] warn: socket closed\n');
-      },
-    },
-  ],
+    expect(written.stdout).toBe('');
+    expect(written.stderr).toBe('[@omega.js/mcp-router:omega-extension] warn: socket closed\n');
+  });
 });

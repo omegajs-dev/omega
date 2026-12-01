@@ -8,7 +8,8 @@
 // from getEnvironment(), so they can never disagree with it, and exactly one is
 // true in every lane.
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert');
 
 const {
   ENV_ENVIRONMENTS,
@@ -36,149 +37,118 @@ function withVar(value, fn) {
   }
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'environment',
-  tests: [
-    {
-      name: 'the vocabulary is the three names, and the variable is named once',
-      run: (ctx) => {
-        ctx.expect(ENV_ENVIRONMENTS).toEqual(['development', 'testing', 'production']);
-        ctx.expect(ENVIRONMENT_VAR).toBe('OMEGA_ENVIRONMENT');
-      },
-    },
+describe('environment', () => {
+  test('the vocabulary is the three names, and the variable is named once', () => {
+    expect(ENV_ENVIRONMENTS).toStrictEqual(['development', 'testing', 'production']);
+    expect(ENVIRONMENT_VAR).toBe('OMEGA_ENVIRONMENT');
+  });
 
-    {
-      name: 'getEnvironment(): each of the three names, and exactly one is*() true in each',
-      run: (ctx) => {
-        for (const name of ENV_ENVIRONMENTS) {
-          withVar(name, () => {
-            ctx.expect(getEnvironment()).toBe(name);
-            ctx.expect(isDevelopment(), `isDevelopment for ${name}`).toBe(name === 'development');
-            ctx.expect(isTesting(), `isTesting for ${name}`).toBe(name === 'testing');
-            ctx.expect(isProduction(), `isProduction for ${name}`).toBe(name === 'production');
+  test('getEnvironment(): each of the three names, and exactly one is*() true in each', () => {
+    for (const name of ENV_ENVIRONMENTS) {
+      withVar(name, () => {
+        expect(getEnvironment()).toBe(name);
+        expect(isDevelopment(), `isDevelopment for ${name}`).toBe(name === 'development');
+        expect(isTesting(), `isTesting for ${name}`).toBe(name === 'testing');
+        expect(isProduction(), `isProduction for ${name}`).toBe(name === 'production');
 
-            const trueCount = [isDevelopment(), isTesting(), isProduction()].filter(Boolean).length;
-            ctx.expect(trueCount, `exactly one is*() true for ${name}`).toBe(1);
-          });
-        }
-      },
-    },
+        const trueCount = [isDevelopment(), isTesting(), isProduction()].filter(Boolean).length;
+        expect(trueCount, `exactly one is*() true for ${name}`).toBe(1);
+      });
+    }
+  });
 
-    {
-      name: 'isProduction() is a real positive check, never !isDevelopment()',
-      run: (ctx) => {
-        withVar('testing', () => {
-          ctx.expect(isDevelopment()).toBe(false);
-          ctx.expect(isProduction()).toBe(false);
-          ctx.expect(isTesting()).toBe(true);
-        });
-      },
-    },
+  test('isProduction() is a real positive check, never !isDevelopment()', () => {
+    withVar('testing', () => {
+      expect(isDevelopment()).toBe(false);
+      expect(isProduction()).toBe(false);
+      expect(isTesting()).toBe(true);
+    });
+  });
 
-    {
-      name: 'a missing input is a loud error naming OMEGA_ENVIRONMENT',
-      run: (ctx) => {
-        withVar(undefined, () => {
-          ctx.expect(() => getEnvironment()).toThrow(/OMEGA_ENVIRONMENT/);
-          ctx.expect(() => isDevelopment()).toThrow(/OMEGA_ENVIRONMENT/);
-          ctx.expect(() => isProduction()).toThrow(/OMEGA_ENVIRONMENT/);
-          ctx.expect(() => isTesting()).toThrow(/OMEGA_ENVIRONMENT/);
-        });
-      },
-    },
+  test('a missing input is a loud error naming OMEGA_ENVIRONMENT', () => {
+    withVar(undefined, () => {
+      expect(() => getEnvironment()).toThrow(/OMEGA_ENVIRONMENT/);
+      expect(() => isDevelopment()).toThrow(/OMEGA_ENVIRONMENT/);
+      expect(() => isProduction()).toThrow(/OMEGA_ENVIRONMENT/);
+      expect(() => isTesting()).toThrow(/OMEGA_ENVIRONMENT/);
+    });
+  });
 
-    {
-      name: 'an unknown name is a loud error naming OMEGA_ENVIRONMENT and the value',
-      run: (ctx) => {
-        withVar('staging', () => {
-          ctx.expect(() => getEnvironment()).toThrow((error) => {
-            ctx.expect(error.message).toMatch(/OMEGA_ENVIRONMENT/);
-            ctx.expect(error.message).toMatch(/staging/);
-            return true;
-          });
-        });
-        withVar('', () => ctx.expect(() => getEnvironment()).toThrow(/OMEGA_ENVIRONMENT/));
-      },
-    },
+  test('an unknown name is a loud error naming OMEGA_ENVIRONMENT and the value', () => {
+    withVar('staging', () => {
+      assert.throws(() => getEnvironment(), (error) => {
+        expect(error.message).toMatch(/OMEGA_ENVIRONMENT/);
+        expect(error.message).toMatch(/staging/);
+        return true;
+      });
+    });
+    withVar('', () => expect(() => getEnvironment()).toThrow(/OMEGA_ENVIRONMENT/));
+  });
 
-    {
-      name: 'a browser context reads the baked config.environment, and the variable wins when both exist',
-      run: (ctx) => {
-        const baked = { config: { environment: 'production' } };
+  test('a browser context reads the baked config.environment, and the variable wins when both exist', () => {
+    const baked = { config: { environment: 'production' } };
 
-        withVar(undefined, () => {
-          ctx.expect(getEnvironment.call(baked)).toBe('production');
-          ctx.expect(isProduction.call(baked)).toBe(true);
-        });
+    withVar(undefined, () => {
+      expect(getEnvironment.call(baked)).toBe('production');
+      expect(isProduction.call(baked)).toBe(true);
+    });
 
-        // Node's own input is the answer wherever it exists: a lane that named one
-        // is never overruled by an artifact's record of what it was BUILT as.
-        withVar('testing', () => {
-          ctx.expect(getEnvironment.call(baked)).toBe('testing');
-        });
+    // Node's own input is the answer wherever it exists: a lane that named one
+    // is never overruled by an artifact's record of what it was BUILT as.
+    withVar('testing', () => {
+      expect(getEnvironment.call(baked)).toBe('testing');
+    });
 
-        // A context carrying an unknown word is the same loud error.
-        withVar(undefined, () => {
-          ctx.expect(() => getEnvironment.call({ config: { environment: 'staging' } })).toThrow(/OMEGA_ENVIRONMENT/);
-          ctx.expect(() => getEnvironment.call({ config: {} })).toThrow(/OMEGA_ENVIRONMENT/);
-          ctx.expect(() => getEnvironment.call({})).toThrow(/OMEGA_ENVIRONMENT/);
-        });
-      },
-    },
+    // A context carrying an unknown word is the same loud error.
+    withVar(undefined, () => {
+      expect(() => getEnvironment.call({ config: { environment: 'staging' } })).toThrow(/OMEGA_ENVIRONMENT/);
+      expect(() => getEnvironment.call({ config: {} })).toThrow(/OMEGA_ENVIRONMENT/);
+      expect(() => getEnvironment.call({})).toThrow(/OMEGA_ENVIRONMENT/);
+    });
+  });
 
-    {
-      name: 'setEnvironment(): the one writer, it validates, sets the variable and returns it',
-      run: (ctx) => {
-        withVar(undefined, () => {
-          ctx.expect(setEnvironment('development')).toBe('development');
-          ctx.expect(process.env[ENVIRONMENT_VAR]).toBe('development');
-          ctx.expect(getEnvironment()).toBe('development');
+  test('setEnvironment(): the one writer, it validates, sets the variable and returns it', () => {
+    withVar(undefined, () => {
+      expect(setEnvironment('development')).toBe('development');
+      expect(process.env[ENVIRONMENT_VAR]).toBe('development');
+      expect(getEnvironment()).toBe('development');
 
-          ctx.expect(setEnvironment('production')).toBe('production');
-          ctx.expect(getEnvironment()).toBe('production');
+      expect(setEnvironment('production')).toBe('production');
+      expect(getEnvironment()).toBe('production');
 
-          // A fourth word never reaches the variable.
-          ctx.expect(() => setEnvironment('staging')).toThrow(/OMEGA_ENVIRONMENT/);
-          ctx.expect(() => setEnvironment(undefined)).toThrow(/OMEGA_ENVIRONMENT/);
-          ctx.expect(process.env[ENVIRONMENT_VAR], 'the refused value never landed').toBe('production');
-        });
-      },
-    },
+      // A fourth word never reaches the variable.
+      expect(() => setEnvironment('staging')).toThrow(/OMEGA_ENVIRONMENT/);
+      expect(() => setEnvironment(undefined)).toThrow(/OMEGA_ENVIRONMENT/);
+      expect(process.env[ENVIRONMENT_VAR], 'the refused value never landed').toBe('production');
+    });
+  });
 
-    // The rule the desktop and extension BUILD lanes name at load, which each of
-    // them carried as its own copy of the same expression.
-    {
-      name: 'buildLaneEnvironment(): build mode wins, else the inherited word, else development',
-      run: (ctx) => {
-        withVar(undefined, () => {
-          // 1. The build-mode flag is the lane saying it produces a PRODUCTION
-          // artifact, and it beats anything inherited: a production build spawned
-          // from a test run still bakes production.
-          ctx.expect(buildLaneEnvironment(true)).toBe('production');
-        });
+  // The rule the desktop and extension BUILD lanes name at load, which each of
+  // them carried as its own copy of the same expression.
+  test('buildLaneEnvironment(): build mode wins, else the inherited word, else development', () => {
+    withVar(undefined, () => {
+      // 1. The build-mode flag is the lane saying it produces a PRODUCTION
+      // artifact, and it beats anything inherited: a production build spawned
+      // from a test run still bakes production.
+      expect(buildLaneEnvironment(true)).toBe('production');
+    });
 
-        withVar('testing', () => {
-          ctx.expect(buildLaneEnvironment(true), 'the flag wins over an inherited word').toBe('production');
+    withVar('testing', () => {
+      expect(buildLaneEnvironment(true), 'the flag wins over an inherited word').toBe('production');
 
-          // 2. Otherwise a lane that already named one keeps it (the test runners
-          // spawn their children with `testing`).
-          ctx.expect(buildLaneEnvironment(false)).toBe('testing');
-        });
+      // 2. Otherwise a lane that already named one keeps it (the test runners
+      // spawn their children with `testing`).
+      expect(buildLaneEnvironment(false)).toBe('testing');
+    });
 
-        // 3. And a bare dev boot is development, never a guessed production.
-        withVar(undefined, () => {
-          ctx.expect(buildLaneEnvironment(false)).toBe('development');
-        });
-      },
-    },
+    // 3. And a bare dev boot is development, never a guessed production.
+    withVar(undefined, () => {
+      expect(buildLaneEnvironment(false)).toBe('development');
+    });
+  });
 
-    {
-      name: 'no mixin: every framework calls the functions directly, so nothing attaches them to a class',
-      run: (ctx) => {
-        ctx.expect(require('../src/environment.js').attachTo).toBe(undefined);
-        ctx.expect(require('../src/index.js').attachEnvironment).toBe(undefined);
-      },
-    },
-  ],
+  test('no mixin: every framework calls the functions directly, so nothing attaches them to a class', () => {
+    expect(require('../src/environment.js').attachTo).toBe(undefined);
+    expect(require('../src/index.js').attachEnvironment).toBe(undefined);
+  });
 });

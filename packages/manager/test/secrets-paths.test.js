@@ -14,7 +14,8 @@
  * built (the key is deliberately unreadable, which is what proves it was the
  * file the service opened).
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert');
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -46,50 +47,37 @@ function runMigrations(brandRoot) {
   });
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'secrets-paths',
-  tests: [
-    {
-      name: 'secrets paths: the migrations service names the devkit key path when none is minted',
-      run: async (ctx) => {
-        const result = await runMigrations(stageBrand());
+describe('secrets-paths', () => {
+  test('secrets paths: the migrations service names the devkit key path when none is minted', async () => {
+    const result = await runMigrations(stageBrand());
 
-        ctx.expect(result.status).toBe('skipped');
-        ctx.expect(result.reason.includes(SERVICE_ACCOUNT_REL), `the skip reason names ${SERVICE_ACCOUNT_REL}: ${result.reason}`).toBeTruthy();
-      },
-    },
+    expect(result.status).toBe('skipped');
+    expect(result.reason.includes(SERVICE_ACCOUNT_REL), `the skip reason names ${SERVICE_ACCOUNT_REL}: ${result.reason}`).toBeTruthy();
+  });
 
-    {
-      name: 'secrets paths: the migrations service reads the key from the devkit path',
-      run: async (ctx) => {
-        const brandRoot = stageBrand();
-        // Unreadable on purpose: the service gets past the exists() check and dies
-        // naming the file it opened, which is the whole assertion.
-        jetpack.write(join(brandRoot, SERVICE_ACCOUNT_REL), 'not json');
+  test('secrets paths: the migrations service reads the key from the devkit path', async () => {
+    const brandRoot = stageBrand();
+    // Unreadable on purpose: the service gets past the exists() check and dies
+    // naming the file it opened, which is the whole assertion.
+    jetpack.write(join(brandRoot, SERVICE_ACCOUNT_REL), 'not json');
 
-        await ctx.expect(runMigrations(brandRoot)).rejects.toThrow((error) => {
-          ctx.expect(error.message.includes(join(brandRoot, SERVICE_ACCOUNT_REL)), error.message).toBeTruthy();
-          return true;
-        });
-      },
-    },
+    await assert.rejects(runMigrations(brandRoot), (error) => {
+      expect(error.message.includes(join(brandRoot, SERVICE_ACCOUNT_REL)), error.message).toBeTruthy();
+      return true;
+    });
+  });
 
-    {
-      name: 'secrets paths: the legacy OAuth conversion writes the devkit oauth path',
-      run: (ctx) => {
-        const brandRoot = stageBrand();
-        jetpack.write(join(brandRoot, '.omega', 'secrets', 'oauth.json'), {
-          googleClientId: 'client-id',
-          googleClientSecret: 'client-secret',
-        });
+  test('secrets paths: the legacy OAuth conversion writes the devkit oauth path', () => {
+    const brandRoot = stageBrand();
+    jetpack.write(join(brandRoot, '.omega', 'secrets', 'oauth.json'), {
+      googleClientId: 'client-id',
+      googleClientSecret: 'client-secret',
+    });
 
-        ctx.expect(convertLegacyOAuthSecret(brandRoot)).toEqual({ converted: true });
-        ctx.expect(jetpack.read(join(brandRoot, GOOGLE_OAUTH_REL), 'json')).toEqual({
-          clientId: 'client-id',
-          clientSecret: 'client-secret',
-        });
-      },
-    },
-  ],
+    expect(convertLegacyOAuthSecret(brandRoot)).toStrictEqual({ converted: true });
+    expect(jetpack.read(join(brandRoot, GOOGLE_OAUTH_REL), 'json')).toStrictEqual({
+      clientId: 'client-id',
+      clientSecret: 'client-secret',
+    });
+  });
 });

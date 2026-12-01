@@ -5,7 +5,7 @@
 // the reverse in its private .claude/settings.local.json, taken back out when
 // it goes live. Only the omega keys are ever touched. Real files, no mocks.
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -127,367 +127,275 @@ const sortedCalls = (calls) => calls.map((argv) => argv.join(' ')).sort();
 
 const ON_GITHUB = { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } };
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'claude-settings',
-  tests: [
-    // ─── The names ───────────────────────────────────────────────────────────────
+describe('claude-settings', () => {
+  // ─── The names ───────────────────────────────────────────────────────────────
+  test('claude-settings: the names of the two copies and the two files', () => {
+    expect(claudeSettings.MARKETPLACE_NAME).toBe('omega');
+    expect(claudeSettings.LOCAL_MARKETPLACE_NAME).toBe('omega-local');
+    expect(claudeSettings.PLUGIN_ID).toBe('omega@omega');
+    expect(claudeSettings.LOCAL_PLUGIN_ID).toBe('omega@omega-local');
+    expect(claudeSettings.PLUGIN_REPO).toBe('Omega-JS-Stack/omega');
+    expect(claudeSettings.SETTINGS_FILE).toBe('.claude/settings.json');
+    expect(claudeSettings.LOCAL_SETTINGS_FILE).toBe('.claude/settings.local.json');
+    expect(claudeSettings.LOCAL_MANIFEST).toBe('.claude-plugin/marketplace.local.json');
+    expect(Array.isArray(claudeSettings.SPARSE_PATHS)).toBeTruthy();
 
-    {
-      name: 'claude-settings: the names of the two copies and the two files',
-      run: (ctx) => {
-        ctx.expect(claudeSettings.MARKETPLACE_NAME).toBe('omega');
-        ctx.expect(claudeSettings.LOCAL_MARKETPLACE_NAME).toBe('omega-local');
-        ctx.expect(claudeSettings.PLUGIN_ID).toBe('omega@omega');
-        ctx.expect(claudeSettings.LOCAL_PLUGIN_ID).toBe('omega@omega-local');
-        ctx.expect(claudeSettings.PLUGIN_REPO).toBe('Omega-JS-Stack/omega');
-        ctx.expect(claudeSettings.SETTINGS_FILE).toBe('.claude/settings.json');
-        ctx.expect(claudeSettings.LOCAL_SETTINGS_FILE).toBe('.claude/settings.local.json');
-        ctx.expect(claudeSettings.LOCAL_MANIFEST).toBe('.claude-plugin/marketplace.local.json');
-        ctx.expect(Array.isArray(claudeSettings.SPARSE_PATHS)).toBeTruthy();
+    for (const gone of ['MANAGER_PATH', 'MANAGER_DIR', 'VENDORED_MARKETPLACE', 'hasVendoredPlugin']) {
+      expect(claudeSettings[gone], `${gone} is the node_modules plugin source, which is gone`).toBe(undefined);
+    }
+  });
 
-        for (const gone of ['MANAGER_PATH', 'MANAGER_DIR', 'VENDORED_MARKETPLACE', 'hasVendoredPlugin']) {
-          ctx.expect(claudeSettings[gone], `${gone} is the node_modules plugin source, which is gone`).toBe(undefined);
-        }
+  // ─── The committed file ──────────────────────────────────────────────────────
+  test('case 1: a brand with no settings file gets the published copy from GitHub', () => {
+    const dir = liveBrand();
+
+    expect(ensureClaudeSettings(dir)).toStrictEqual({ committed: 'created', local: 'absent' });
+    assertPublishedOn(expect, read(dir, COMMITTED));
+    expect(fs.existsSync(path.join(dir, PRIVATE)), 'a live brand gets no private file').toBe(false);
+  });
+
+  test('case 1: a brand with no install at all still gets the committed file', () => {
+    const dir = tmpdir();
+
+    expect(ensureClaudeSettings(dir).committed).toBe('created');
+    assertPublishedOn(expect, read(dir, COMMITTED));
+  });
+
+  test('case 2: the old node_modules folder source is healed to GitHub, every other key kept', () => {
+    const dir = liveBrand();
+    write(dir, COMMITTED, {
+      permissions: { allow: ['Bash(npm test)'] },
+      extraKnownMarketplaces: {
+        omega: { source: { source: 'directory', path: './node_modules/@omega.js/manager' } },
+        other: { source: { source: 'github', repo: 'someone/plugins' } },
       },
-    },
+      enabledPlugins: { 'omega@omega': true, 'other@other': true },
+    });
 
-    // ─── The committed file ──────────────────────────────────────────────────────
+    expect(ensureClaudeSettings(dir).committed).toBe('healed');
 
-    {
-      name: 'case 1: a brand with no settings file gets the published copy from GitHub',
-      run: (ctx) => {
-        const dir = liveBrand();
+    const settings = read(dir, COMMITTED);
+    assertPublishedOn(expect, settings);
+    expect(settings.permissions).toStrictEqual({ allow: ['Bash(npm test)'] });
+    expect(settings.extraKnownMarketplaces.other).toStrictEqual({ source: { source: 'github', repo: 'someone/plugins' } });
+    expect(settings.enabledPlugins['other@other']).toBe(true);
+  });
 
-        ctx.expect(ensureClaudeSettings(dir)).toEqual({ committed: 'created', local: 'absent' });
-        assertPublishedOn(ctx.expect, read(dir, COMMITTED));
-        ctx.expect(fs.existsSync(path.join(dir, PRIVATE)), 'a live brand gets no private file').toBe(false);
-      },
-    },
+  test('case 2: a published copy left disabled by hand is turned back on', () => {
+    const dir = liveBrand();
+    write(dir, COMMITTED, { model: 'x', enabledPlugins: { 'omega@omega': false } });
 
-    {
-      name: 'case 1: a brand with no install at all still gets the committed file',
-      run: (ctx) => {
-        const dir = tmpdir();
+    expect(ensureClaudeSettings(dir).committed).toBe('healed');
+    assertPublishedOn(expect, read(dir, COMMITTED));
+    expect(read(dir, COMMITTED).model).toBe('x');
+  });
 
-        ctx.expect(ensureClaudeSettings(dir).committed).toBe('created');
-        assertPublishedOn(ctx.expect, read(dir, COMMITTED));
-      },
-    },
+  // ─── The private file of a linked brand ──────────────────────────────────────
+  test('case 3: a linked brand gets the local copy in its private file, the committed file unchanged in shape', () => {
+    const dir = linkedBrand();
 
-    {
-      name: 'case 2: the old node_modules folder source is healed to GitHub, every other key kept',
-      run: (ctx) => {
-        const dir = liveBrand();
-        write(dir, COMMITTED, {
-          permissions: { allow: ['Bash(npm test)'] },
-          extraKnownMarketplaces: {
-            omega: { source: { source: 'directory', path: './node_modules/@omega.js/manager' } },
-            other: { source: { source: 'github', repo: 'someone/plugins' } },
-          },
-          enabledPlugins: { 'omega@omega': true, 'other@other': true },
-        });
+    expect(ensureClaudeSettings(dir)).toStrictEqual({ committed: 'created', local: 'written' });
+    assertPublishedOn(expect, read(dir, COMMITTED));
+    assertLocalOn(expect, dir, read(dir, PRIVATE));
+  });
 
-        ctx.expect(ensureClaudeSettings(dir).committed).toBe('healed');
+  test('case 3: the private file keeps every key that is not the omega keys', () => {
+    const dir = linkedBrand();
+    write(dir, PRIVATE, {
+      permissions: { allow: ['Bash(ls)'] },
+      extraKnownMarketplaces: { mine: { source: { source: 'directory', path: '/somewhere' } } },
+      enabledPlugins: { 'mine@mine': true },
+    });
 
-        const settings = read(dir, COMMITTED);
-        assertPublishedOn(ctx.expect, settings);
-        ctx.expect(settings.permissions).toEqual({ allow: ['Bash(npm test)'] });
-        ctx.expect(settings.extraKnownMarketplaces.other).toEqual({ source: { source: 'github', repo: 'someone/plugins' } });
-        ctx.expect(settings.enabledPlugins['other@other']).toBe(true);
-      },
-    },
+    expect(ensureClaudeSettings(dir).local).toBe('written');
 
-    {
-      name: 'case 2: a published copy left disabled by hand is turned back on',
-      run: (ctx) => {
-        const dir = liveBrand();
-        write(dir, COMMITTED, { model: 'x', enabledPlugins: { 'omega@omega': false } });
+    const settings = read(dir, PRIVATE);
+    assertLocalOn(expect, dir, settings);
+    expect(settings.permissions).toStrictEqual({ allow: ['Bash(ls)'] });
+    expect(settings.extraKnownMarketplaces.mine).toStrictEqual({ source: { source: 'directory', path: '/somewhere' } });
+    expect(settings.enabledPlugins['mine@mine']).toBe(true);
+  });
 
-        ctx.expect(ensureClaudeSettings(dir).committed).toBe('healed');
-        assertPublishedOn(ctx.expect, read(dir, COMMITTED));
-        ctx.expect(read(dir, COMMITTED).model).toBe('x');
-      },
-    },
+  test('case 4: a linked brand that goes live loses the omega keys, and its other keys stay', () => {
+    const dir = linkedBrand();
+    write(dir, PRIVATE, { permissions: { allow: ['Bash(ls)'] }, enabledPlugins: { 'mine@mine': true } });
+    ensureClaudeSettings(dir);
+    goLive(dir);
 
-    // ─── The private file of a linked brand ──────────────────────────────────────
+    expect(ensureClaudeSettings(dir)).toStrictEqual({ committed: 'present', local: 'removed' });
 
-    {
-      name: 'case 3: a linked brand gets the local copy in its private file, the committed file unchanged in shape',
-      run: (ctx) => {
-        const dir = linkedBrand();
+    const settings = read(dir, PRIVATE);
+    expect(settings.permissions).toStrictEqual({ allow: ['Bash(ls)'] });
+    expect(settings.enabledPlugins['mine@mine']).toBe(true);
+    expect((settings.extraKnownMarketplaces || {})['omega-local']).toBe(undefined);
+    expect('omega@omega-local' in settings.enabledPlugins).toBe(false);
+    expect('omega@omega' in settings.enabledPlugins, 'the committed file decides for a live brand').toBe(false);
+  });
 
-        ctx.expect(ensureClaudeSettings(dir)).toEqual({ committed: 'created', local: 'written' });
-        assertPublishedOn(ctx.expect, read(dir, COMMITTED));
-        assertLocalOn(ctx.expect, dir, read(dir, PRIVATE));
-      },
-    },
+  test('case 4: a private file that held only the omega keys is removed when the brand goes live', () => {
+    const dir = linkedBrand();
+    ensureClaudeSettings(dir);
+    expect(fs.existsSync(path.join(dir, PRIVATE)), 'fixture sanity: the linked run wrote the file').toBeTruthy();
+    goLive(dir);
 
-    {
-      name: 'case 3: the private file keeps every key that is not the omega keys',
-      run: (ctx) => {
-        const dir = linkedBrand();
-        write(dir, PRIVATE, {
-          permissions: { allow: ['Bash(ls)'] },
-          extraKnownMarketplaces: { mine: { source: { source: 'directory', path: '/somewhere' } } },
-          enabledPlugins: { 'mine@mine': true },
-        });
+    expect(ensureClaudeSettings(dir).local).toBe('removed');
+    expect(fs.existsSync(path.join(dir, PRIVATE))).toBe(false);
+    assertPublishedOn(expect, read(dir, COMMITTED));
+  });
 
-        ctx.expect(ensureClaudeSettings(dir).local).toBe('written');
+  test('case 4: a live brand whose private file has no omega keys leaves it untouched', () => {
+    const dir = liveBrand();
+    write(dir, PRIVATE, '{ "permissions": { "allow": [] } }\n');
 
-        const settings = read(dir, PRIVATE);
-        assertLocalOn(ctx.expect, dir, settings);
-        ctx.expect(settings.permissions).toEqual({ allow: ['Bash(ls)'] });
-        ctx.expect(settings.extraKnownMarketplaces.mine).toEqual({ source: { source: 'directory', path: '/somewhere' } });
-        ctx.expect(settings.enabledPlugins['mine@mine']).toBe(true);
-      },
-    },
+    expect(ensureClaudeSettings(dir).local).toBe('absent');
+    expect(fs.readFileSync(path.join(dir, PRIVATE), 'utf8')).toBe('{ "permissions": { "allow": [] } }\n');
+  });
 
-    {
-      name: 'case 4: a linked brand that goes live loses the omega keys, and its other keys stay',
-      run: (ctx) => {
-        const dir = linkedBrand();
-        write(dir, PRIVATE, { permissions: { allow: ['Bash(ls)'] }, enabledPlugins: { 'mine@mine': true } });
-        ensureClaudeSettings(dir);
-        goLive(dir);
+  // ─── Unreadable files ────────────────────────────────────────────────────────
+  test('case 5: a committed file that is not JSON is reported invalid and never written', () => {
+    const dir = liveBrand();
+    write(dir, COMMITTED, '{ not json');
 
-        ctx.expect(ensureClaudeSettings(dir)).toEqual({ committed: 'present', local: 'removed' });
+    expect(ensureClaudeSettings(dir).committed).toBe('invalid');
+    expect(fs.readFileSync(path.join(dir, COMMITTED), 'utf8')).toBe('{ not json');
+  });
 
-        const settings = read(dir, PRIVATE);
-        ctx.expect(settings.permissions).toEqual({ allow: ['Bash(ls)'] });
-        ctx.expect(settings.enabledPlugins['mine@mine']).toBe(true);
-        ctx.expect((settings.extraKnownMarketplaces || {})['omega-local']).toBe(undefined);
-        ctx.expect('omega@omega-local' in settings.enabledPlugins).toBe(false);
-        ctx.expect('omega@omega' in settings.enabledPlugins, 'the committed file decides for a live brand').toBe(false);
-      },
-    },
+  test('case 5: a private file that is not JSON is reported invalid and never written', () => {
+    const dir = linkedBrand();
+    write(dir, PRIVATE, 'nope');
 
-    {
-      name: 'case 4: a private file that held only the omega keys is removed when the brand goes live',
-      run: (ctx) => {
-        const dir = linkedBrand();
-        ensureClaudeSettings(dir);
-        ctx.expect(fs.existsSync(path.join(dir, PRIVATE)), 'fixture sanity: the linked run wrote the file').toBeTruthy();
-        goLive(dir);
+    expect(ensureClaudeSettings(dir).local).toBe('invalid');
+    expect(fs.readFileSync(path.join(dir, PRIVATE), 'utf8')).toBe('nope');
 
-        ctx.expect(ensureClaudeSettings(dir).local).toBe('removed');
-        ctx.expect(fs.existsSync(path.join(dir, PRIVATE))).toBe(false);
-        assertPublishedOn(ctx.expect, read(dir, COMMITTED));
-      },
-    },
+    goLive(dir);
+    expect(ensureClaudeSettings(dir).local, 'a live run never deletes a file it cannot read').toBe('invalid');
+    expect(fs.readFileSync(path.join(dir, PRIVATE), 'utf8')).toBe('nope');
+  });
 
-    {
-      name: 'case 4: a live brand whose private file has no omega keys leaves it untouched',
-      run: (ctx) => {
-        const dir = liveBrand();
-        write(dir, PRIVATE, '{ "permissions": { "allow": [] } }\n');
+  // ─── Idempotence and the dry run ─────────────────────────────────────────────
+  test('case 6: a second run with nothing changed writes no file', () => {
+    const past = new Date('2020-01-01T00:00:00Z');
 
-        ctx.expect(ensureClaudeSettings(dir).local).toBe('absent');
-        ctx.expect(fs.readFileSync(path.join(dir, PRIVATE), 'utf8')).toBe('{ "permissions": { "allow": [] } }\n');
-      },
-    },
+    for (const [dir, local] of [[liveBrand(), 'absent'], [linkedBrand(), 'present']]) {
+      ensureClaudeSettings(dir);
+      const written = [COMMITTED, PRIVATE].filter((file) => fs.existsSync(path.join(dir, file)));
+      for (const file of written) fs.utimesSync(path.join(dir, file), past, past);
 
-    // ─── Unreadable files ────────────────────────────────────────────────────────
+      expect(ensureClaudeSettings(dir)).toStrictEqual({ committed: 'present', local });
+      for (const file of written) {
+        expect(fs.statSync(path.join(dir, file)).mtime.getTime(), `${file} was rewritten`).toBe(past.getTime());
+      }
+    }
+  });
 
-    {
-      name: 'case 5: a committed file that is not JSON is reported invalid and never written',
-      run: (ctx) => {
-        const dir = liveBrand();
-        write(dir, COMMITTED, '{ not json');
+  test('ensureClaudeSettings: a dry run returns the verdicts and writes nothing', () => {
+    const dir = linkedBrand();
 
-        ctx.expect(ensureClaudeSettings(dir).committed).toBe('invalid');
-        ctx.expect(fs.readFileSync(path.join(dir, COMMITTED), 'utf8')).toBe('{ not json');
-      },
-    },
+    expect(ensureClaudeSettings(dir, { dryRun: true })).toStrictEqual({ committed: 'created', local: 'written' });
+    expect(fs.existsSync(path.join(dir, '.claude'))).toBe(false);
+  });
 
-    {
-      name: 'case 5: a private file that is not JSON is reported invalid and never written',
-      run: (ctx) => {
-        const dir = linkedBrand();
-        write(dir, PRIVATE, 'nope');
+  // ─── The workspace ensure op ─────────────────────────────────────────────────
+  test('claude-settings op is registered in the workspace OPERATIONS', () => {
+    const { OPERATIONS } = require('../src/config.js');
+    expect(OPERATIONS.workspace.some((op) => op.name === 'claude-settings' && op.ensure === true)).toBeTruthy();
+  });
 
-        ctx.expect(ensureClaudeSettings(dir).local).toBe('invalid');
-        ctx.expect(fs.readFileSync(path.join(dir, PRIVATE), 'utf8')).toBe('nope');
+  test('claude-settings: the op writes both files for a linked brand, then is a no-op', async () => {
+    const dir = linkedBrand();
+    const context = { brandRoot: dir, brand: { id: 'fixture', config: {} } };
 
-        goLive(dir);
-        ctx.expect(ensureClaudeSettings(dir).local, 'a live run never deletes a file it cannot read').toBe('invalid');
-        ctx.expect(fs.readFileSync(path.join(dir, PRIVATE), 'utf8')).toBe('nope');
-      },
-    },
+    expect(await claudeSettingsOp(context)).not.toBe(null);
+    assertPublishedOn(expect, read(dir, COMMITTED));
+    assertLocalOn(expect, dir, read(dir, PRIVATE));
 
-    // ─── Idempotence and the dry run ─────────────────────────────────────────────
+    expect(await claudeSettingsOp(context), 'a second run has nothing to say').toBe(null);
+  });
 
-    {
-      name: 'case 6: a second run with nothing changed writes no file',
-      run: (ctx) => {
-        const past = new Date('2020-01-01T00:00:00Z');
+  test('claude-settings: the op warns on an unreadable file', async () => {
+    const dir = liveBrand();
+    write(dir, COMMITTED, 'nope');
 
-        for (const [dir, local] of [[liveBrand(), 'absent'], [linkedBrand(), 'present']]) {
-          ensureClaudeSettings(dir);
-          const written = [COMMITTED, PRIVATE].filter((file) => fs.existsSync(path.join(dir, file)));
-          for (const file of written) fs.utimesSync(path.join(dir, file), past, past);
+    const result = await claudeSettingsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} } });
+    expect(result.status).toBe('warned');
+    expect(fs.readFileSync(path.join(dir, COMMITTED), 'utf8')).toBe('nope');
+  });
 
-          ctx.expect(ensureClaudeSettings(dir)).toEqual({ committed: 'present', local });
-          for (const file of written) {
-            ctx.expect(fs.statSync(path.join(dir, file)).mtime.getTime(), `${file} was rewritten`).toBe(past.getTime());
-          }
-        }
-      },
-    },
+  test('#971: the op under --dry-run plans the writes and writes nothing', async () => {
+    const dir = linkedBrand();
+    const result = await claudeSettingsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} }, options: { dryRun: true } });
 
-    {
-      name: 'ensureClaudeSettings: a dry run returns the verdicts and writes nothing',
-      run: (ctx) => {
-        const dir = linkedBrand();
+    expect(JSON.stringify(result.output)).toMatch(/planned/);
+    expect(fs.existsSync(path.join(dir, '.claude'))).toBe(false);
+  });
 
-        ctx.expect(ensureClaudeSettings(dir, { dryRun: true })).toEqual({ committed: 'created', local: 'written' });
-        ctx.expect(fs.existsSync(path.join(dir, '.claude'))).toBe(false);
-      },
-    },
+  test('case 10: manage runs the two update commands when the installed plugin is older than the brand\'s OMEGA', async (t) => {
+    const { machine } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' });
 
-    // ─── The workspace ensure op ─────────────────────────────────────────────────
+    const mutations = machine.mutations();
+    expect(mutations.length, JSON.stringify(mutations)).toBe(2);
+    expect(mutations.some((argv) => argv.join(' ').includes('marketplace update omega'))).toBeTruthy();
+    expect(mutations.some((argv) => !argv.includes('marketplace') && argv.includes('update') && argv.includes('omega@omega'))).toBeTruthy();
+  });
 
-    {
-      name: 'claude-settings op is registered in the workspace OPERATIONS',
-      run: (ctx) => {
-        const { OPERATIONS } = require('../src/config.js');
-        ctx.expect(OPERATIONS.workspace.some((op) => op.name === 'claude-settings' && op.ensure === true)).toBeTruthy();
-      },
-    },
+  test('case 10: manage runs no command when the installed plugin is equal or newer', async (t) => {
+    const { machine } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '999.0.0' } });
+    expect(machine.mutations()).toStrictEqual([]);
+  });
 
-    {
-      name: 'claude-settings: the op writes both files for a linked brand, then is a no-op',
-      run: async (ctx) => {
-        const dir = linkedBrand();
-        const context = { brandRoot: dir, brand: { id: 'fixture', config: {} } };
+  test('manage says in one line when the plugin is not installed, and never installs it unasked', async (t) => {
+    const { machine, lines } = await opOnMachine(t, {});
 
-        ctx.expect(await claudeSettingsOp(context)).not.toBe(null);
-        assertPublishedOn(ctx.expect, read(dir, COMMITTED));
-        assertLocalOn(ctx.expect, dir, read(dir, PRIVATE));
+    expect(lines.includes('Claude plugin not installed on this machine. Run: claude plugin marketplace add Omega-JS-Stack/omega && claude plugin install omega@omega'), lines).toBeTruthy();
+    expect(machine.mutations()).toStrictEqual([]);
+  });
 
-        ctx.expect(await claudeSettingsOp(context), 'a second run has nothing to say').toBe(null);
-      },
-    },
+  test('the op runs claude through the runner the manage context injects, never the one on PATH', async () => {
+    const injected = createMachine({ marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' });
+    const onPath = PATH_MACHINE.calls().length;
 
-    {
-      name: 'claude-settings: the op warns on an unreadable file',
-      run: async (ctx) => {
-        const dir = liveBrand();
-        write(dir, COMMITTED, 'nope');
+    await claudeSettingsOp({ brandRoot: liveBrand(), brand: { id: 'fixture', config: {} }, execFn: injected.exec });
 
-        const result = await claudeSettingsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} } });
-        ctx.expect(result.status).toBe('warned');
-        ctx.expect(fs.readFileSync(path.join(dir, COMMITTED), 'utf8')).toBe('nope');
-      },
-    },
+    expect(injected.mutations().length, `the injected runner ran the update: ${JSON.stringify(injected.calls())}`).toBe(2);
+    expect(PATH_MACHINE.calls().length, 'nothing reached the claude on PATH').toBe(onPath);
+  });
 
-    {
-      name: '#971: the op under --dry-run plans the writes and writes nothing',
-      run: async (ctx) => {
-        const dir = linkedBrand();
-        const result = await claudeSettingsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} }, options: { dryRun: true } });
+  // ─── The machine check is the full walk's, and one walk reads it once ───────
+  test('#1042 the boot lane writes the settings files and never runs claude', async (t) => {
+    const { machine, dir } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' }, { lane: 'boot' });
 
-        ctx.expect(JSON.stringify(result.output)).toMatch(/planned/);
-        ctx.expect(fs.existsSync(path.join(dir, '.claude'))).toBe(false);
-      },
-    },
+    assertPublishedOn(expect, read(dir, COMMITTED));
+    expect(machine.calls(), 'npm start spawns no claude at all').toStrictEqual([]);
+  });
 
-    {
-      name: 'case 10: manage runs the two update commands when the installed plugin is older than the brand\'s OMEGA',
-      run: async (ctx) => {
-        const { machine } = await opOnMachine(ctx, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' });
+  test('#1042 a full walk on a current plugin reads the machine once: three calls, no mutation', async (t) => {
+    const { machine } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '999.0.0' } });
 
-        const mutations = machine.mutations();
-        ctx.expect(mutations.length, JSON.stringify(mutations)).toBe(2);
-        ctx.expect(mutations.some((argv) => argv.join(' ').includes('marketplace update omega'))).toBeTruthy();
-        ctx.expect(mutations.some((argv) => !argv.includes('marketplace') && argv.includes('update') && argv.includes('omega@omega'))).toBeTruthy();
-      },
-    },
+    expect(sortedCalls(machine.calls())).toStrictEqual([...MACHINE_READS].sort());
+    expect(machine.mutations()).toStrictEqual([]);
+  });
 
-    {
-      name: 'case 10: manage runs no command when the installed plugin is equal or newer',
-      run: async (ctx) => {
-        const { machine } = await opOnMachine(ctx, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '999.0.0' } });
-        ctx.expect(machine.mutations()).toEqual([]);
-      },
-    },
+  test('#1042 a full walk on a plugin behind the family version reads once, then runs the two updates', async (t) => {
+    const { machine } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' });
 
-    {
-      name: 'manage says in one line when the plugin is not installed, and never installs it unasked',
-      run: async (ctx) => {
-        const { machine, lines } = await opOnMachine(ctx, {});
+    const calls = machine.calls();
+    expect(calls.length, JSON.stringify(calls)).toBe(5);
+    expect(sortedCalls(calls.slice(0, 3)), 'the three reads come first, once').toStrictEqual([...MACHINE_READS].sort());
+    const updates = calls.slice(3).map((argv) => argv.join(' '));
+    expect(updates.some((line) => line.includes('marketplace update omega')), updates.join(' | ')).toBeTruthy();
+    expect(updates.some((line) => !line.includes('marketplace') && line.includes('update') && line.includes('omega@omega')), updates.join(' | ')).toBeTruthy();
+  });
 
-        ctx.expect(lines.includes('Claude plugin not installed on this machine. Run: claude plugin marketplace add Omega-JS-Stack/omega && claude plugin install omega@omega'), lines).toBeTruthy();
-        ctx.expect(machine.mutations()).toEqual([]);
-      },
-    },
+  test('#1042 a full walk with no plugin installed prints the install hint off one read of the machine', async (t) => {
+    const { machine, lines } = await opOnMachine(t, {});
 
-    {
-      name: 'the op runs claude through the runner the manage context injects, never the one on PATH',
-      run: async (ctx) => {
-        const injected = createMachine({ marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' });
-        const onPath = PATH_MACHINE.calls().length;
+    expect(lines.includes('Claude plugin not installed on this machine. Run: claude plugin marketplace add Omega-JS-Stack/omega && claude plugin install omega@omega'), lines).toBeTruthy();
+    expect(sortedCalls(machine.calls())).toStrictEqual([...MACHINE_READS].sort());
+  });
 
-        await claudeSettingsOp({ brandRoot: liveBrand(), brand: { id: 'fixture', config: {} }, execFn: injected.exec });
+  test('#1042 a dry run never runs claude', async (t) => {
+    const { machine } = await opOnMachine(t, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' }, { dryRun: true });
 
-        ctx.expect(injected.mutations().length, `the injected runner ran the update: ${JSON.stringify(injected.calls())}`).toBe(2);
-        ctx.expect(PATH_MACHINE.calls().length, 'nothing reached the claude on PATH').toBe(onPath);
-      },
-    },
-
-    // ─── The machine check is the full walk's, and one walk reads it once ───────
-
-    {
-      name: '#1042 the boot lane writes the settings files and never runs claude',
-      run: async (ctx) => {
-        const { machine, dir } = await opOnMachine(ctx, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' }, { lane: 'boot' });
-
-        assertPublishedOn(ctx.expect, read(dir, COMMITTED));
-        ctx.expect(machine.calls(), 'npm start spawns no claude at all').toEqual([]);
-      },
-    },
-
-    {
-      name: '#1042 a full walk on a current plugin reads the machine once: three calls, no mutation',
-      run: async (ctx) => {
-        const { machine } = await opOnMachine(ctx, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '999.0.0' } });
-
-        ctx.expect(sortedCalls(machine.calls())).toEqual([...MACHINE_READS].sort());
-        ctx.expect(machine.mutations()).toEqual([]);
-      },
-    },
-
-    {
-      name: '#1042 a full walk on a plugin behind the family version reads once, then runs the two updates',
-      run: async (ctx) => {
-        const { machine } = await opOnMachine(ctx, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' });
-
-        const calls = machine.calls();
-        ctx.expect(calls.length, JSON.stringify(calls)).toBe(5);
-        ctx.expect(sortedCalls(calls.slice(0, 3)), 'the three reads come first, once').toEqual([...MACHINE_READS].sort());
-        const updates = calls.slice(3).map((argv) => argv.join(' '));
-        ctx.expect(updates.some((line) => line.includes('marketplace update omega')), updates.join(' | ')).toBeTruthy();
-        ctx.expect(updates.some((line) => !line.includes('marketplace') && line.includes('update') && line.includes('omega@omega')), updates.join(' | ')).toBeTruthy();
-      },
-    },
-
-    {
-      name: '#1042 a full walk with no plugin installed prints the install hint off one read of the machine',
-      run: async (ctx) => {
-        const { machine, lines } = await opOnMachine(ctx, {});
-
-        ctx.expect(lines.includes('Claude plugin not installed on this machine. Run: claude plugin marketplace add Omega-JS-Stack/omega && claude plugin install omega@omega'), lines).toBeTruthy();
-        ctx.expect(sortedCalls(machine.calls())).toEqual([...MACHINE_READS].sort());
-      },
-    },
-
-    {
-      name: '#1042 a dry run never runs claude',
-      run: async (ctx) => {
-        const { machine } = await opOnMachine(ctx, { marketplaces: ON_GITHUB, installed: { 'omega@omega': '0.0.1' }, published: '999.0.0' }, { dryRun: true });
-
-        ctx.expect(machine.calls()).toEqual([]);
-      },
-    },
-  ],
+    expect(machine.calls()).toStrictEqual([]);
+  });
 });

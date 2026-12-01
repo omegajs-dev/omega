@@ -11,7 +11,7 @@
  * the shipped 30s default is untouched.
  */
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -47,10 +47,8 @@ const callTool = async (name, args) => {
 
 const starts = () => fs.readFileSync(markerFile, 'utf8').trim().split('\n').filter(Boolean).length;
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'spawn-deadline',
-  setup: async () => {
+describe('spawn-deadline', () => {
+  before(async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-deadline-'));
     const overlayDir = path.join(root, 'servers');
     markerFile = path.join(root, 'starts.log');
@@ -82,43 +80,36 @@ module.exports = defineCases({
       },
       stderr: 'ignore',
     }));
-  },
-  cleanup: async () => {
+  });
+  after(async () => {
     await client.close();
-  },
-  tests: [
-    {
-      name: 'a child that never finishes the handshake fails at the deadline',
-      run: async (ctx) => {
-        const result = await callTool('fixture-hang__ping', {});
+  });
 
-        ctx.expect(result.isError).toBe(true);
-        ctx.expect(result.text).toMatch(/Upstream "fixture-hang" failed: handshake did not finish within 1200ms/);
-        ctx.expect(result.elapsed >= DEADLINE_MS, `waited ${result.elapsed}ms, expected at least the deadline`).toBeTruthy();
-        // Generous, but far below the SDK's own 60s request timeout: what answered
-        // here was the router's deadline, not the client giving up.
-        ctx.expect(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the deadline to answer`).toBeTruthy();
-        ctx.expect(starts(), 'one child was started').toBe(1);
-      },
-    },
+  test('a child that never finishes the handshake fails at the deadline', async () => {
+    const result = await callTool('fixture-hang__ping', {});
 
-    {
-      name: 'the failure is recorded and the next call spawns a fresh child',
-      run: async (ctx) => {
-        const rows = JSON.parse((await callTool('router__list_upstreams', {})).text);
-        const row = rows.find((entry) => entry.name === 'fixture-hang');
-        ctx.expect(row.last_error).toMatch(/handshake did not finish within 1200ms/);
-        ctx.expect(row.spawned, 'no client is pinned to the dead child').toBe(false);
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/Upstream "fixture-hang" failed: handshake did not finish within 1200ms/);
+    expect(result.elapsed >= DEADLINE_MS, `waited ${result.elapsed}ms, expected at least the deadline`).toBeTruthy();
+    // Generous, but far below the SDK's own 60s request timeout: what answered
+    // here was the router's deadline, not the client giving up.
+    expect(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the deadline to answer`).toBeTruthy();
+    expect(starts(), 'one child was started').toBe(1);
+  });
 
-        const result = await callTool('fixture-hang__ping', {});
+  test('the failure is recorded and the next call spawns a fresh child', async () => {
+    const rows = JSON.parse((await callTool('router__list_upstreams', {})).text);
+    const row = rows.find((entry) => entry.name === 'fixture-hang');
+    expect(row.last_error).toMatch(/handshake did not finish within 1200ms/);
+    expect(row.spawned, 'no client is pinned to the dead child').toBe(false);
 
-        // The wedge was a pending promise every later call awaited: this call would
-        // never have reached a child at all, let alone a new one.
-        ctx.expect(starts(), 'the second call started its own child').toBe(2);
-        ctx.expect(result.isError).toBe(true);
-        ctx.expect(result.text).toMatch(/handshake did not finish within 1200ms/);
-        ctx.expect(result.elapsed >= DEADLINE_MS && result.elapsed < 15000, `waited ${result.elapsed}ms`).toBeTruthy();
-      },
-    },
-  ],
+    const result = await callTool('fixture-hang__ping', {});
+
+    // The wedge was a pending promise every later call awaited: this call would
+    // never have reached a child at all, let alone a new one.
+    expect(starts(), 'the second call started its own child').toBe(2);
+    expect(result.isError).toBe(true);
+    expect(result.text).toMatch(/handshake did not finish within 1200ms/);
+    expect(result.elapsed >= DEADLINE_MS && result.elapsed < 15000, `waited ${result.elapsed}ms`).toBeTruthy();
+  });
 });

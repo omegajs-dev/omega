@@ -13,7 +13,7 @@
  * outlives a leader-only signal. The proof is the symptom itself: a node
  * process that boots one, tears it down with the helper, and EXITS.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, after, expect } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: sleep } = require('node:timers/promises');
@@ -170,10 +170,8 @@ function spawnFakeEmulator({ projectId, rules }) {
   return child.pid;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'emulator-teardown',
-  cleanup: async (ctx) => {
+describe('emulator-teardown', () => {
+  after(async () => {
     await (() => jetpack.remove(scripts.cwd()))();
     await (() => {
       for (const pid of spawned) {
@@ -186,110 +184,97 @@ module.exports = defineCases({
         jetpack.remove(dir);
       }
     })();
-  },
-  tests: [
-    {
-      name: 'teardown: node exits after a stop, with the pipe-holding grandchild gone',
-      run: async (ctx) => {
-        const driver = spawn(process.execPath, [DRIVER_PATH, HELPER, STUB_PATH], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+  });
 
-        let log = '';
-        driver.stderr.on('data', (chunk) => { log += String(chunk); });
+  test('teardown: node exits after a stop, with the pipe-holding grandchild gone', async () => {
+    const driver = spawn(process.execPath, [DRIVER_PATH, HELPER, STUB_PATH], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
 
-        const exited = once(driver, 'exit').then(([code]) => code);
-        // ref: false — a won race must not hold THIS process open for the rest of
-        // the window either. The live driver keeps the loop alive while it matters.
-        const hung = sleep(20000, 'HUNG', { ref: false });
-        const outcome = await Promise.race([exited, hung]);
+    let log = '';
+    driver.stderr.on('data', (chunk) => { log += String(chunk); });
 
-        if (outcome === 'HUNG') {
-          // Never leave a group behind for the next lane to trip over — the driver's
-          // own, and the stub group it left holding the pipes.
-          for (const pid of [driver.pid, Number(log.match(/group (\d+)/)?.[1])]) {
-            try {
-              process.kill(-pid, 'SIGKILL');
-            } catch { /* already gone */ }
-          }
-        }
+    const exited = once(driver, 'exit').then(([code]) => code);
+    // ref: false — a won race must not hold THIS process open for the rest of
+    // the window either. The live driver keeps the loop alive while it matters.
+    const hung = sleep(20000, 'HUNG', { ref: false });
+    const outcome = await Promise.race([exited, hung]);
 
-        ctx.expect(outcome, `node never exited after the teardown — a pipe is still held:\n${log}`).not.toBe('HUNG');
-        ctx.expect(outcome, `the driver died instead of exiting cleanly:\n${log}`).toBe(0);
-        ctx.expect(log, 'the teardown resolved').toMatch(/stopped/);
+    if (outcome === 'HUNG') {
+      // Never leave a group behind for the next lane to trip over — the driver's
+      // own, and the stub group it left holding the pipes.
+      for (const pid of [driver.pid, Number(log.match(/group (\d+)/)?.[1])]) {
+        try {
+          process.kill(-pid, 'SIGKILL');
+        } catch { /* already gone */ }
+      }
+    }
 
-        const group = Number(log.match(/group (\d+)/)[1]);
-        ctx.expect(await groupGone(group), 'the child that inherited the pipes was signalled too, not just the leader').toBe(true);
-      },
-    },
+    expect(outcome, `node never exited after the teardown — a pipe is still held:\n${log}`).not.toBe('HUNG');
+    expect(outcome, `the driver died instead of exiting cleanly:\n${log}`).toBe(0);
+    expect(log, 'the teardown resolved').toMatch(/stopped/);
 
-    {
-      name: 'teardown: a group that ignores SIGTERM is SIGKILLed inside the backstop window',
-      run: async (ctx) => {
-        const child = spawn(process.execPath, [STUB_PATH, 'hold-sigterm'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const group = Number(log.match(/group (\d+)/)[1]);
+    expect(await groupGone(group), 'the child that inherited the pipes was signalled too, not just the leader').toBe(true);
+  });
 
-        child.stderr.on('data', () => {});
-        await once(child.stdout, 'data');
+  test('teardown: a group that ignores SIGTERM is SIGKILLed inside the backstop window', async () => {
+    const child = spawn(process.execPath, [STUB_PATH, 'hold-sigterm'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 
-        const started = Date.now();
-        await stopProcessGroup(child, { hardKillAfterMs: 300 });
-        const elapsed = Date.now() - started;
+    child.stderr.on('data', () => {});
+    await once(child.stdout, 'data');
 
-        ctx.expect(elapsed < 5000, `the teardown returned in ${elapsed}ms, not inside its backstop window`).toBeTruthy();
-        ctx.expect(child.stdout.destroyed, 'the readable pipe was released').toBe(true);
-        ctx.expect(child.stderr.destroyed, 'the error pipe was released').toBe(true);
-        ctx.expect(await groupGone(child.pid), 'SIGKILL reached the whole group').toBe(true);
-      },
-    },
+    const started = Date.now();
+    await stopProcessGroup(child, { hardKillAfterMs: 300 });
+    const elapsed = Date.now() - started;
 
-    {
-      name: 'collection: the detached emulator a dead CLI left behind is collected',
-      run: async (ctx) => {
-        const projectId = 'demo-omega-collect-test';
-        const { dir, rules } = laneDir('omega-collect-lane');
+    expect(elapsed < 5000, `the teardown returned in ${elapsed}ms, not inside its backstop window`).toBeTruthy();
+    expect(child.stdout.destroyed, 'the readable pipe was released').toBe(true);
+    expect(child.stderr.destroyed, 'the error pipe was released').toBe(true);
+    expect(await groupGone(child.pid), 'SIGKILL reached the whole group').toBe(true);
+  });
 
-        // The CLI stub leaks its emulator and exits, exactly as firebase-tools does
-        // when it dies before its own graceful shutdown finishes.
-        const cli = spawn(
-          process.execPath,
-          [STRAY_STUB_PATH, SLEEPER_PATH, projectId, rules],
-          { stdio: ['ignore', 'pipe', 'pipe'], detached: true },
-        );
-        spawned.add(cli.pid);
+  test('collection: the detached emulator a dead CLI left behind is collected', async () => {
+    const projectId = 'demo-omega-collect-test';
+    const { dir, rules } = laneDir('omega-collect-lane');
 
-        const [chunk] = await once(cli.stdout, 'data');
-        const strayPid = Number(String(chunk).match(/stray (\d+)/)[1]);
-        spawned.add(strayPid);
+    // The CLI stub leaks its emulator and exits, exactly as firebase-tools does
+    // when it dies before its own graceful shutdown finishes.
+    const cli = spawn(
+      process.execPath,
+      [STRAY_STUB_PATH, SLEEPER_PATH, projectId, rules],
+      { stdio: ['ignore', 'pipe', 'pipe'], detached: true },
+    );
+    spawned.add(cli.pid);
 
-        await once(cli, 'exit');
-        ctx.expect(alive(strayPid), 'the stub leaked its emulator, which is the shape under test').toBe(true);
+    const [chunk] = await once(cli.stdout, 'data');
+    const strayPid = Number(String(chunk).match(/stray (\d+)/)[1]);
+    spawned.add(strayPid);
 
-        const report = await stopProcessGroup(cli, { collect: { projectId, dir } });
+    await once(cli, 'exit');
+    expect(alive(strayPid), 'the stub leaked its emulator, which is the shape under test').toBe(true);
 
-        ctx.expect(report.collected, 'the stop path reported the stray it collected').toEqual([strayPid]);
-        ctx.expect(await processGone(strayPid), 'the leaked emulator is dead after the stop path ran').toBe(true);
-      },
-    },
+    const report = await stopProcessGroup(cli, { collect: { projectId, dir } });
 
-    {
-      name: 'collection: a process this lane cannot prove is its own is spared, not killed',
-      run: async (ctx) => {
-        const projectId = 'demo-omega-collect-test';
-        const { dir, rules } = laneDir('omega-collect-lane');
+    expect(report.collected, 'the stop path reported the stray it collected').toStrictEqual([strayPid]);
+    expect(await processGone(strayPid), 'the leaked emulator is dead after the stop path ran').toBe(true);
+  });
 
-        // Another lane's emulator, in the same temp root: same shape, other project.
-        const otherProject = spawnFakeEmulator({ projectId: 'demo-omega-decoy-test', rules });
-        // This project's emulator, from some OTHER run — the strays already on this
-        // machine wear exactly this shape, and they are not this lane's to kill.
-        const otherLane = spawnFakeEmulator({ projectId, rules: laneDir('omega-collect-decoy').rules });
-        const mine = spawnFakeEmulator({ projectId, rules });
+  test('collection: a process this lane cannot prove is its own is spared, not killed', async () => {
+    const projectId = 'demo-omega-collect-test';
+    const { dir, rules } = laneDir('omega-collect-lane');
 
-        const report = await collectStrayEmulators({ projectId, dir });
+    // Another lane's emulator, in the same temp root: same shape, other project.
+    const otherProject = spawnFakeEmulator({ projectId: 'demo-omega-decoy-test', rules });
+    // This project's emulator, from some OTHER run — the strays already on this
+    // machine wear exactly this shape, and they are not this lane's to kill.
+    const otherLane = spawnFakeEmulator({ projectId, rules: laneDir('omega-collect-decoy').rules });
+    const mine = spawnFakeEmulator({ projectId, rules });
 
-        ctx.expect(report.collected, 'only the emulator this lane could prove was its own was collected').toEqual([mine]);
-        ctx.expect(report.spared, 'the same project from another run was reported, not killed').toEqual([otherLane]);
-        ctx.expect(await processGone(mine), 'this lane collected its own').toBe(true);
-        ctx.expect(alive(otherProject), 'a different project id survived the collection pass').toBe(true);
-        ctx.expect(alive(otherLane), 'a different lane dir survived the collection pass').toBe(true);
-      },
-    },
-  ],
+    const report = await collectStrayEmulators({ projectId, dir });
+
+    expect(report.collected, 'only the emulator this lane could prove was its own was collected').toStrictEqual([mine]);
+    expect(report.spared, 'the same project from another run was reported, not killed').toStrictEqual([otherLane]);
+    expect(await processGone(mine), 'this lane collected its own').toBe(true);
+    expect(alive(otherProject), 'a different project id survived the collection pass').toBe(true);
+    expect(alive(otherLane), 'a different lane dir survived the collection pass').toBe(true);
+  });
 });

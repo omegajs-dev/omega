@@ -14,7 +14,7 @@
  * the whole tree ever named.
  */
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -74,10 +74,8 @@ const waitFor = async (condition, timeout) => {
   return answer;
 };
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'kill-tree',
-  setup: async () => {
+describe('kill-tree', () => {
+  before(async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-tree-'));
     const overlayDir = path.join(root, 'servers');
     markerFile = path.join(root, 'pids.json');
@@ -113,78 +111,68 @@ module.exports = defineCases({
       env: { ...process.env, MCP_ROUTER_SERVERS_DIR: overlayDir },
       stderr: 'ignore',
     }));
-  },
-  cleanup: async () => {
+  });
+  after(async () => {
     await client.close();
-  },
-  tests: [
-    {
-      name: 'killTree takes the descendants with the root',
-      run: async (ctx) => {
-        // The shell reports its own children's pids, so the check never leans on the
-        // same `pgrep` walk the helper under test uses.
-        const root = spawn('sh', ['-c', 'sleep 30 & echo $!; sleep 30 & echo $!; wait'], {
-          stdio: ['ignore', 'pipe', 'ignore'],
-        });
-        const exited = new Promise((resolve) => root.once('exit', resolve));
+  });
 
-        let out = '';
-        root.stdout.on('data', (chunk) => { out += chunk; });
-        const children = await waitFor(() => {
-          const pids = out.trim().split('\n').filter(Boolean).map(Number);
-          return pids.length === 2 ? pids : null;
-        }, 5000);
+  test('killTree takes the descendants with the root', async () => {
+    // The shell reports its own children's pids, so the check never leans on the
+    // same `pgrep` walk the helper under test uses.
+    const root = spawn('sh', ['-c', 'sleep 30 & echo $!; sleep 30 & echo $!; wait'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const exited = new Promise((resolve) => root.once('exit', resolve));
 
-        ctx.expect(children, `the shell never reported two children (got "${out}")`).toBeTruthy();
-        ctx.expect(children.every(alive), 'both children are running').toBeTruthy();
+    let out = '';
+    root.stdout.on('data', (chunk) => { out += chunk; });
+    const children = await waitFor(() => {
+      const pids = out.trim().split('\n').filter(Boolean).map(Number);
+      return pids.length === 2 ? pids : null;
+    }, 5000);
 
-        killTree(root.pid, 'SIGKILL');
-        await exited;
+    expect(children, `the shell never reported two children (got "${out}")`).toBeTruthy();
+    expect(children.every(alive), 'both children are running').toBeTruthy();
 
-        ctx.expect(await waitFor(() => children.every((pid) => !alive(pid)), 5000), `${children} outlived the tree kill`).toBeTruthy();
-        ctx.expect(alive(root.pid), 'the root is gone too').toBe(false);
-      },
-    },
+    killTree(root.pid, 'SIGKILL');
+    await exited;
 
-    {
-      name: 'an upstream grandchild does not outlive router__disable_upstream',
-      run: async (ctx) => {
-        const result = await callTool('fixture-tree__ping', {});
-        ctx.expect(result.isError, result.text).toBe(false);
+    expect(await waitFor(() => children.every((pid) => !alive(pid)), 5000), `${children} outlived the tree kill`).toBeTruthy();
+    expect(alive(root.pid), 'the root is gone too').toBe(false);
+  });
 
-        const pids = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
-        ctx.expect(alive(pids.server), 'the upstream child is running').toBeTruthy();
-        ctx.expect(alive(pids.grandchild), 'the grandchild it started is running').toBeTruthy();
+  test('an upstream grandchild does not outlive router__disable_upstream', async () => {
+    const result = await callTool('fixture-tree__ping', {});
+    expect(result.isError, result.text).toBe(false);
 
-        const disabled = await callTool('router__disable_upstream', { name: 'fixture-tree' });
-        ctx.expect(disabled.isError, disabled.text).toBe(false);
+    const pids = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
+    expect(alive(pids.server), 'the upstream child is running').toBeTruthy();
+    expect(alive(pids.grandchild), 'the grandchild it started is running').toBeTruthy();
 
-        // The root goes on close(); the grandchild it orphaned is what the grace
-        // fallback exists for, so the window covers that grace plus a margin.
-        ctx.expect(await waitFor(() => !alive(pids.server), 5000), `the upstream child ${pids.server} is still alive`).toBeTruthy();
-        ctx.expect(await waitFor(() => !alive(pids.grandchild), 5000), `the grandchild ${pids.grandchild} is still alive`).toBeTruthy();
-      },
-    },
+    const disabled = await callTool('router__disable_upstream', { name: 'fixture-tree' });
+    expect(disabled.isError, disabled.text).toBe(false);
 
-    {
-      name: 'a whole tree goes with a disabled upstream, not just its top level',
-      run: async (ctx) => {
-        const result = await callTool('fixture-deep__ping', {});
-        ctx.expect(result.isError, result.text).toBe(false);
+    // The root goes on close(); the grandchild it orphaned is what the grace
+    // fallback exists for, so the window covers that grace plus a margin.
+    expect(await waitFor(() => !alive(pids.server), 5000), `the upstream child ${pids.server} is still alive`).toBeTruthy();
+    expect(await waitFor(() => !alive(pids.grandchild), 5000), `the grandchild ${pids.grandchild} is still alive`).toBeTruthy();
+  });
 
-        // The middle level writes the marker once it has started the leaf.
-        const deep = await waitFor(() => (fs.existsSync(deepMarker) ? JSON.parse(fs.readFileSync(deepMarker, 'utf8')) : null), 5000);
-        ctx.expect(deep, 'the fixture never reported its tree').toBeTruthy();
-        ctx.expect(alive(deep.mid) && alive(deep.leaf), 'both levels under the child are running').toBeTruthy();
+  test('a whole tree goes with a disabled upstream, not just its top level', async () => {
+    const result = await callTool('fixture-deep__ping', {});
+    expect(result.isError, result.text).toBe(false);
 
-        const disabled = await callTool('router__disable_upstream', { name: 'fixture-deep' });
-        ctx.expect(disabled.isError, disabled.text).toBe(false);
+    // The middle level writes the marker once it has started the leaf.
+    const deep = await waitFor(() => (fs.existsSync(deepMarker) ? JSON.parse(fs.readFileSync(deepMarker, 'utf8')) : null), 5000);
+    expect(deep, 'the fixture never reported its tree').toBeTruthy();
+    expect(alive(deep.mid) && alive(deep.leaf), 'both levels under the child are running').toBeTruthy();
 
-        // The middle dies with the root, so at grace time the leaf is an orphan two
-        // levels from anything the router can walk to: only a capture of the whole
-        // tree, taken before the close, still names it.
-        ctx.expect(await waitFor(() => !alive(deep.leaf), 5000), `the leaf ${deep.leaf} is still alive`).toBeTruthy();
-      },
-    },
-  ],
+    const disabled = await callTool('router__disable_upstream', { name: 'fixture-deep' });
+    expect(disabled.isError, disabled.text).toBe(false);
+
+    // The middle dies with the root, so at grace time the leaf is an orphan two
+    // levels from anything the router can walk to: only a capture of the whole
+    // tree, taken before the close, still names it.
+    expect(await waitFor(() => !alive(deep.leaf), 5000), `the leaf ${deep.leaf} is still alive`).toBeTruthy();
+  });
 });

@@ -21,7 +21,7 @@
  * the firebase CLI or a JVM, matching how every other emulator-dependent lane
  * in this repo handles a missing tool.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const jetpack = require('fs-jetpack');
 
 const { OPERATIONS } = require('../src/config.js');
@@ -162,81 +162,73 @@ const unavailable = missingTool();
 // nothing.
 const laneOptions = unavailable ? { skip: unavailable } : {};
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'migrations-emulator',
-  tests: [
-    {
-      name: 'payment-provider: the audit writes nothing, --execute lands every collection, a rerun is a no-op',
-      ...laneOptions,
-      run: async (ctx) => {
-        const emulator = await startEmulator({ projectId: PROJECT_ID, prefix: 'omega-migrations-emulator' });
-        const root = jetpack.tmpDir({ prefix: 'omega-migrations-brand' }).cwd();
-        ctx.after(async () => {
-          await emulator.stop();
-          jetpack.remove(emulator.dir);
-          jetpack.remove(root);
-        });
+describe('migrations-emulator', () => {
+  test('payment-provider: the audit writes nothing, --execute lands every collection, a rerun is a no-op', laneOptions, async (t) => {
+    const emulator = await startEmulator({ projectId: PROJECT_ID, prefix: 'omega-migrations-emulator' });
+    const root = jetpack.tmpDir({ prefix: 'omega-migrations-brand' }).cwd();
+    t.after(async () => {
+      await emulator.stop();
+      jetpack.remove(emulator.dir);
+      jetpack.remove(root);
+    });
 
-        const db = emulatorClient(emulator.port);
+    const db = emulatorClient(emulator.port);
 
-        for (const [path, data] of Object.entries({ ...LEGACY, ...CONVERGED })) {
-          await db.seed(path, data);
-        }
+    for (const [path, data] of Object.entries({ ...LEGACY, ...CONVERGED })) {
+      await db.seed(path, data);
+    }
 
-        // ── Pass 1: the AUDIT. Counts the work, touches nothing ───────────────────
-        const settled = {};
-        for (const path of Object.keys(LEGACY)) {
-          settled[path] = await db.updateTime(path);
-        }
+    // ── Pass 1: the AUDIT. Counts the work, touches nothing ───────────────────
+    const settled = {};
+    for (const path of Object.keys(LEGACY)) {
+      settled[path] = await db.updateTime(path);
+    }
 
-        const audit = await runMigrations(root, db, { migration: 'payment-provider' });
+    const audit = await runMigrations(root, db, { migration: 'payment-provider' });
 
-        ctx.expect(audit.status).toBe('success');
-        ctx.expect(db.writes, 'the audit performed no write').toBe(0);
-        for (const [path, at] of Object.entries(settled)) {
-          ctx.expect(await db.updateTime(path), `${path} was not touched`).toBe(at);
-          ctx.expect(await db.read(path), `${path} still holds the pre-cutover shape`).toEqual(LEGACY[path]);
-        }
-        ctx.expect(audit.output['payment-provider:users'].docsFixed, 'one of the two users needs the rename').toBe(1);
-        ctx.expect(audit.output['payment-provider:users'].totalDocs).toBe(2);
-        ctx.expect(audit.output['payment-provider:payments-disputes'].docsFixed).toBe(1);
+    expect(audit.status).toBe('success');
+    expect(db.writes, 'the audit performed no write').toBe(0);
+    for (const [path, at] of Object.entries(settled)) {
+      expect(await db.updateTime(path), `${path} was not touched`).toBe(at);
+      expect(await db.read(path), `${path} still holds the pre-cutover shape`).toStrictEqual(LEGACY[path]);
+    }
+    expect(audit.output['payment-provider:users'].docsFixed, 'one of the two users needs the rename').toBe(1);
+    expect(audit.output['payment-provider:users'].totalDocs).toBe(2);
+    expect(audit.output['payment-provider:payments-disputes'].docsFixed).toBe(1);
 
-        // ── Pass 2: --execute. The rename lands on the server ─────────────────────
-        const executed = await runMigrations(root, db, { migration: 'payment-provider', execute: true });
+    // ── Pass 2: --execute. The rename lands on the server ─────────────────────
+    const executed = await runMigrations(root, db, { migration: 'payment-provider', execute: true });
 
-        ctx.expect(executed.status).toBe('success');
-        ctx.expect(db.writes, 'exactly one write per legacy document, and none for the converged pair').toBe(5);
+    expect(executed.status).toBe('success');
+    expect(db.writes, 'exactly one write per legacy document, and none for the converged pair').toBe(5);
 
-        const user = await db.read('users/uid-legacy');
-        ctx.expect(user.subscription.payment.provider).toBe('stripe');
-        ctx.expect('processor' in user.subscription.payment, 'the retired key is gone from the server document').toBe(false);
-        ctx.expect(user.subscription.payment.resourceId, 'the sibling field survived the masked patch').toBe('sub_1');
-        ctx.expect(user.subscription.status).toBe('active');
+    const user = await db.read('users/uid-legacy');
+    expect(user.subscription.payment.provider).toBe('stripe');
+    expect('processor' in user.subscription.payment, 'the retired key is gone from the server document').toBe(false);
+    expect(user.subscription.payment.resourceId, 'the sibling field survived the masked patch').toBe('sub_1');
+    expect(user.subscription.status).toBe('active');
 
-        ctx.expect(await db.read('payments-orders/order-legacy')).toEqual({ id: 'order-legacy', owner: 'uid-legacy', provider: 'paypal' });
-        ctx.expect(await db.read('payments-intents/intent-legacy')).toEqual({ id: 'intent-legacy', owner: 'uid-legacy', provider: 'chargebee' });
-        ctx.expect(await db.read('payments-webhooks/evt-legacy')).toEqual({ id: 'evt-legacy', provider: 'stripe', eventType: 'invoice.paid' });
+    expect(await db.read('payments-orders/order-legacy')).toStrictEqual({ id: 'order-legacy', owner: 'uid-legacy', provider: 'paypal' });
+    expect(await db.read('payments-intents/intent-legacy')).toStrictEqual({ id: 'intent-legacy', owner: 'uid-legacy', provider: 'chargebee' });
+    expect(await db.read('payments-webhooks/evt-legacy')).toStrictEqual({ id: 'evt-legacy', provider: 'stripe', eventType: 'invoice.paid' });
 
-        const dispute = await db.read('payments-disputes/alert-legacy');
-        ctx.expect(dispute.alert.provider, 'the PAYMENT provider moved onto the new word').toBe('stripe');
-        ctx.expect('processor' in dispute.alert).toBe(false);
-        ctx.expect(dispute.provider, 'the ALERT source is a different field and is untouched').toBe('chargeblast');
-        ctx.expect(dispute.alert.subprovider, "Chargeblast's own sibling field survived").toBe('Ethoca');
+    const dispute = await db.read('payments-disputes/alert-legacy');
+    expect(dispute.alert.provider, 'the PAYMENT provider moved onto the new word').toBe('stripe');
+    expect('processor' in dispute.alert).toBe(false);
+    expect(dispute.provider, 'the ALERT source is a different field and is untouched').toBe('chargeblast');
+    expect(dispute.alert.subprovider, "Chargeblast's own sibling field survived").toBe('Ethoca');
 
-        // The converged pair was never written, so it is byte-identical
-        ctx.expect(await db.read('users/uid-current')).toEqual(CONVERGED['users/uid-current']);
-        ctx.expect(await db.read('payments-orders/order-current')).toEqual(CONVERGED['payments-orders/order-current']);
+    // The converged pair was never written, so it is byte-identical
+    expect(await db.read('users/uid-current')).toStrictEqual(CONVERGED['users/uid-current']);
+    expect(await db.read('payments-orders/order-current')).toStrictEqual(CONVERGED['payments-orders/order-current']);
 
-        // ── Pass 3: idempotent. A converged brand writes nothing ──────────────────
-        const writesBefore = db.writes;
-        const rerun = await runMigrations(root, db, { migration: 'payment-provider', execute: true });
+    // ── Pass 3: idempotent. A converged brand writes nothing ──────────────────
+    const writesBefore = db.writes;
+    const rerun = await runMigrations(root, db, { migration: 'payment-provider', execute: true });
 
-        ctx.expect(rerun.status).toBe('success');
-        ctx.expect(db.writes, 'a second --execute is a strict no-op').toBe(writesBefore);
-        ctx.expect(rerun.output['payment-provider:users'].docsFixed).toBe(0);
-        ctx.expect(rerun.output['payment-provider:payments-orders'].docsFixed).toBe(0);
-      },
-    },
-  ],
+    expect(rerun.status).toBe('success');
+    expect(db.writes, 'a second --execute is a strict no-op').toBe(writesBefore);
+    expect(rerun.output['payment-provider:users'].docsFixed).toBe(0);
+    expect(rerun.output['payment-provider:payments-orders'].docsFixed).toBe(0);
+  });
 });

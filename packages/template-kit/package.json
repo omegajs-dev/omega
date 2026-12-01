@@ -14,7 +14,7 @@
     "./variable-resolver": "./src/variable-resolver.js"
   },
   "scripts": {
-    "test": "node ../devkit/src/test/cli.js"
+    "test": "workkit test"
   },
   "engines": {
     "node": ">=24"
@@ -24,7 +24,8 @@
   },
   "devDependencies": {
     "@omega.js/devkit": "*",
-    "liquidjs": "^10.24.0"
+    "liquidjs": "^10.24.0",
+    "workkit-core": "^0.111.4"
   },
   "author": "ITW Creative Works",
   "license": "Elastic-2.0"

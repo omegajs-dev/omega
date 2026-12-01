@@ -14,7 +14,7 @@
  * dist/ here (that is what a published install carries), so a monorepo checkout
  * needs its `npm run prepare` before this case is meaningful.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -45,33 +45,26 @@ function stageFreshClone() {
   return clone;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'omega-bin-fresh-clone',
-  tests: [
-    {
-      name: 'bin: `omega onboard` in a fresh clone reaches the MANAGER, even when the backend won the bin link (#908)',
-      run: (ctx) => {
-        const clone = stageFreshClone();
+describe('omega-bin-fresh-clone', () => {
+  test('bin: `omega onboard` in a fresh clone reaches the MANAGER, even when the backend won the bin link (#908)', () => {
+    const clone = stageFreshClone();
 
-        // --help keeps the run print-only: the wizard itself prompts and writes.
-        const out = spawnSync(process.execPath, [path.join(clone, 'node_modules', '.bin', 'omega'), 'onboard', '--help'], {
-          cwd: clone,
-          encoding: 'utf8',
-          // The local-dist freshness heal can rebuild and re-exec; a monorepo-dev
-          // convenience, not part of this contract.
-          env: Object.assign({}, process.env, { OMEGA_SKIP_FRESHNESS: '1' }),
-        });
+    // --help keeps the run print-only: the wizard itself prompts and writes.
+    const out = spawnSync(process.execPath, [path.join(clone, 'node_modules', '.bin', 'omega'), 'onboard', '--help'], {
+      cwd: clone,
+      encoding: 'utf8',
+      // The local-dist freshness heal can rebuild and re-exec; a monorepo-dev
+      // convenience, not part of this contract.
+      env: Object.assign({}, process.env, { OMEGA_SKIP_FRESHNESS: '1' }),
+    });
 
-        ctx.expect(out.status, `the clone's omega bin exited ${out.status}\n${out.stderr}`).toBe(0);
-        ctx.expect(out.stderr, 'the backend CLI must never see a manager verb').not.toMatch(/Unknown command/);
-        ctx.expect(out.stdout).not.toMatch(/Unknown command/);
-        ctx.expect(out.stdout, 'the manager\'s own help answered').toMatch(/brand orchestration/);
-        ctx.expect(out.stdout, 'the verb the template README tells a stranger to run').toMatch(/omega onboard/);
-        ctx.expect(out.stderr).toMatch(/no target context found from [\s\S]*running @omega\.js\/manager/);
+    expect(out.status, `the clone's omega bin exited ${out.status}\n${out.stderr}`).toBe(0);
+    expect(out.stderr, 'the backend CLI must never see a manager verb').not.toMatch(/Unknown command/);
+    expect(out.stdout).not.toMatch(/Unknown command/);
+    expect(out.stdout, 'the manager\'s own help answered').toMatch(/brand orchestration/);
+    expect(out.stdout, 'the verb the template README tells a stranger to run').toMatch(/omega onboard/);
+    expect(out.stderr).toMatch(/no target context found from [\s\S]*running @omega\.js\/manager/);
 
-        fs.rmSync(clone, { recursive: true, force: true });
-      },
-    },
-  ],
+    fs.rmSync(clone, { recursive: true, force: true });
+  });
 });

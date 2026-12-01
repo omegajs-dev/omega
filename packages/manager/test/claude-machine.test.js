@@ -5,7 +5,7 @@
 // call into `claude` goes through the injected execFn: here a fake machine in a
 // throwaway config folder (test/lib/fake-claude.js), never the real ~/.claude.
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -16,10 +16,16 @@ const MONOREPO = path.join(__dirname, '..', '..', '..');
 const LOCAL_MANIFEST_PATH = path.join(MONOREPO, '.claude-plugin', 'marketplace.local.json');
 const PUBLISHED = { source: 'github', repo: 'Omega-JS-Stack/omega' };
 
+// Node runs a test's after functions oldest first, so only a test's first machine
+// restores: it puts back the env the test began with, which a later one's would undo.
+const pointed = new WeakSet();
+
 /** A fake machine, pointed at for the length of one test. */
 function machine(t, seed) {
   const fake = createMachine(seed);
-  t.after(fake.activate());
+  const restore = fake.activate();
+  if (!pointed.has(t)) t.after(restore);
+  pointed.add(t);
   return fake;
 }
 
@@ -44,250 +50,197 @@ const userScoped = (argv) => {
 function assertLocalDefault(expect, fake) {
   const { records, settings } = fake.state();
   const local = { source: 'file', path: LOCAL_MANIFEST_PATH };
-  expect((records['omega-local'] || {}).source, `omega-local has a source record: ${JSON.stringify(fake.state())}`).toEqual(local);
-  expect(((settings.extraKnownMarketplaces || {})['omega-local'] || {}).source, 'the user settings declare it').toEqual(local);
+  expect((records['omega-local'] || {}).source, `omega-local has a source record: ${JSON.stringify(fake.state())}`).toStrictEqual(local);
+  expect(((settings.extraKnownMarketplaces || {})['omega-local'] || {}).source, 'the user settings declare it').toStrictEqual(local);
   expect(settings.enabledPlugins['omega@omega-local']).toBe(true);
   expect(settings.enabledPlugins['omega@omega']).toBe(false);
   expect(ran(fake.mutations(), ['marketplace', 'add', LOCAL_MANIFEST_PATH]), 'registered through the CLI add').toBeTruthy();
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'claude-machine',
-  tests: [
-    // ─── machinePluginState ──────────────────────────────────────────────────────
+describe('claude-machine', () => {
+  // ─── machinePluginState ──────────────────────────────────────────────────────
+  test('machinePluginState: reads the installed version and whether the local copy is the default', async (t) => {
+    const consumer = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '0.9.0' } });
+    const state = await machinePluginState({ execFn: consumer.exec });
+    expect(state.claude).toBe(true);
+    expect(state.version).toBe('0.9.0');
+    expect(state.localDefault).toBe(false);
 
-    {
-      name: 'machinePluginState: reads the installed version and whether the local copy is the default',
-      run: async (ctx) => {
-        const consumer = machine(ctx, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '0.9.0' } });
-        const state = await machinePluginState({ execFn: consumer.exec });
-        ctx.expect(state.claude).toBe(true);
-        ctx.expect(state.version).toBe('0.9.0');
-        ctx.expect(state.localDefault).toBe(false);
+    const developer = machine(t, {
+      marketplaces: { omega: PUBLISHED, 'omega-local': { source: 'file', path: LOCAL_MANIFEST_PATH } },
+      installed: { 'omega@omega': '0.9.0', 'omega@omega-local': '0.9.0' },
+      enabled: { 'omega@omega': false },
+    });
+    expect((await machinePluginState({ execFn: developer.exec })).localDefault).toBe(true);
+  });
 
-        const developer = machine(ctx, {
-          marketplaces: { omega: PUBLISHED, 'omega-local': { source: 'file', path: LOCAL_MANIFEST_PATH } },
-          installed: { 'omega@omega': '0.9.0', 'omega@omega-local': '0.9.0' },
-          enabled: { 'omega@omega': false },
-        });
-        ctx.expect((await machinePluginState({ execFn: developer.exec })).localDefault).toBe(true);
-      },
-    },
+  test('machinePluginState: a machine with claude and no plugin reports no version', async (t) => {
+    const bare = machine(t, {});
+    const state = await machinePluginState({ execFn: bare.exec });
+    expect(state.claude).toBe(true);
+    expect(state.version === null || state.version === undefined, `no install reads as no version, got ${state.version}`).toBeTruthy();
+    expect(bare.mutations(), 'reading the state changes nothing').toStrictEqual([]);
+  });
 
-    {
-      name: 'machinePluginState: a machine with claude and no plugin reports no version',
-      run: async (ctx) => {
-        const bare = machine(ctx, {});
-        const state = await machinePluginState({ execFn: bare.exec });
-        ctx.expect(state.claude).toBe(true);
-        ctx.expect(state.version === null || state.version === undefined, `no install reads as no version, got ${state.version}`).toBeTruthy();
-        ctx.expect(bare.mutations(), 'reading the state changes nothing').toEqual([]);
-      },
-    },
+  test('#1044 machinePluginState runs every call through execFn, the program named first', async (t) => {
+    const fake = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '0.9.0' } });
+    const files = [];
+    const execFn = (file, args, options) => {
+      files.push(file);
+      return fake.exec(file, args, options);
+    };
 
-    {
-      name: '#1044 machinePluginState runs every call through execFn, the program named first',
-      run: async (ctx) => {
-        const fake = machine(ctx, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '0.9.0' } });
-        const files = [];
-        const execFn = (file, args, options) => {
-          files.push(file);
-          return fake.exec(file, args, options);
-        };
+    await machinePluginState({ execFn });
 
-        await machinePluginState({ execFn });
+    expect(files.length > 0, 'the machine was read through the injected runner').toBeTruthy();
+    expect(files.every((file) => file === 'claude'), JSON.stringify(files)).toBeTruthy();
+  });
 
-        ctx.expect(files.length > 0, 'the machine was read through the injected runner').toBeTruthy();
-        ctx.expect(files.every((file) => file === 'claude'), JSON.stringify(files)).toBeTruthy();
-      },
-    },
+  test('#1042 ensureMachinePlugin acts on the machine it is handed, without reading it again', async (t) => {
+    const behind = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.3.9' }, published: '1.4.0' });
+    const state = await machinePluginState({ execFn: behind.exec });
+    const read = behind.calls().length;
 
-    {
-      name: '#1042 ensureMachinePlugin acts on the machine it is handed, without reading it again',
-      run: async (ctx) => {
-        const behind = machine(ctx, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.3.9' }, published: '1.4.0' });
-        const state = await machinePluginState({ execFn: behind.exec });
-        const read = behind.calls().length;
+    await ensureMachinePlugin({ execFn: behind.exec, familyVersion: '1.4.0', machine: state });
 
-        await ensureMachinePlugin({ execFn: behind.exec, familyVersion: '1.4.0', machine: state });
+    const after = behind.calls().slice(read);
+    expect(after.length, `only the two update commands: ${JSON.stringify(after)}`).toBe(2);
+    expect(ran(after, ['marketplace', 'update', 'omega']), 'the marketplace is refreshed').toBeTruthy();
+    expect(after.some((argv) => !argv.includes('marketplace') && ran([argv], ['update', 'omega@omega'])), 'the plugin is updated').toBeTruthy();
+  });
 
-        const after = behind.calls().slice(read);
-        ctx.expect(after.length, `only the two update commands: ${JSON.stringify(after)}`).toBe(2);
-        ctx.expect(ran(after, ['marketplace', 'update', 'omega']), 'the marketplace is refreshed').toBeTruthy();
-        ctx.expect(after.some((argv) => !argv.includes('marketplace') && ran([argv], ['update', 'omega@omega'])), 'the plugin is updated').toBeTruthy();
-      },
-    },
+  // ─── Case 8: no claude ───────────────────────────────────────────────────────
+  test('case 8: with claude not on the machine, the helper does nothing and reports no error', async (t) => {
+    const none = machine(t, { missing: true });
 
-    // ─── Case 8: no claude ───────────────────────────────────────────────────────
+    expect((await machinePluginState({ execFn: none.exec })).claude).toBe(false);
+    await ensureMachinePlugin({ execFn: none.exec, familyVersion: '1.0.0' });
+    await ensureLocalDefault({ execFn: none.exec, monorepoRoot: MONOREPO });
 
-    {
-      name: 'case 8: with claude not on the machine, the helper does nothing and reports no error',
-      run: async (ctx) => {
-        const none = machine(ctx, { missing: true });
+    expect(fs.readdirSync(none.configDir).filter((name) => name !== 'fake-claude.json'), 'nothing was written for a machine with no Claude Code').toStrictEqual([]);
+  });
 
-        ctx.expect((await machinePluginState({ execFn: none.exec })).claude).toBe(false);
-        await ensureMachinePlugin({ execFn: none.exec, familyVersion: '1.0.0' });
-        await ensureLocalDefault({ execFn: none.exec, monorepoRoot: MONOREPO });
+  // ─── Case 9: register and install ────────────────────────────────────────────
+  test('case 9: an omega record that points at a folder is moved to GitHub', async (t) => {
+    const old = machine(t, {
+      marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
+      installed: { 'omega@omega': '1.0.0' },
+      published: '1.0.0',
+    });
 
-        ctx.expect(fs.readdirSync(none.configDir).filter((name) => name !== 'fake-claude.json'), 'nothing was written for a machine with no Claude Code').toEqual([]);
-      },
-    },
+    await ensureMachinePlugin({ execFn: old.exec, familyVersion: '1.0.0' });
 
-    // ─── Case 9: register and install ────────────────────────────────────────────
+    const record = old.state().records.omega.source;
+    expect(record.source).toBe('github');
+    expect(record.repo).toBe('Omega-JS-Stack/omega');
+    expect(ran(old.mutations(), ['marketplace', 'add', 'Omega-JS-Stack/omega']), 'one add re-points the name').toBeTruthy();
+  });
 
-    {
-      name: 'case 9: an omega record that points at a folder is moved to GitHub',
-      run: async (ctx) => {
-        const old = machine(ctx, {
-          marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
-          installed: { 'omega@omega': '1.0.0' },
-          published: '1.0.0',
-        });
+  test('case 9: a machine with no plugin gets omega registered from GitHub and omega@omega installed for the user', async (t) => {
+    const fresh = machine(t, { published: '1.0.0' });
 
-        await ensureMachinePlugin({ execFn: old.exec, familyVersion: '1.0.0' });
+    await ensureMachinePlugin({ execFn: fresh.exec, familyVersion: '1.0.0' });
 
-        const record = old.state().records.omega.source;
-        ctx.expect(record.source).toBe('github');
-        ctx.expect(record.repo).toBe('Omega-JS-Stack/omega');
-        ctx.expect(ran(old.mutations(), ['marketplace', 'add', 'Omega-JS-Stack/omega']), 'one add re-points the name').toBeTruthy();
-      },
-    },
+    const { records, installed, settings } = fresh.state();
+    expect([records.omega.source.source, records.omega.source.repo]).toStrictEqual(['github', 'Omega-JS-Stack/omega']);
+    expect(installed['omega@omega'][0].scope).toBe('user');
+    expect(settings.enabledPlugins['omega@omega']).toBe(true);
+    const install = fresh.mutations().find((argv) => ran([argv], ['install', 'omega@omega']));
+    expect(install && userScoped(install), `installed for the user: ${JSON.stringify(fresh.mutations())}`).toBeTruthy();
+  });
 
-    {
-      name: 'case 9: a machine with no plugin gets omega registered from GitHub and omega@omega installed for the user',
-      run: async (ctx) => {
-        const fresh = machine(ctx, { published: '1.0.0' });
+  test('case 9: a registered GitHub record with no install is installed, not re-added', async (t) => {
+    const half = machine(t, { marketplaces: { omega: PUBLISHED }, published: '1.0.0' });
 
-        await ensureMachinePlugin({ execFn: fresh.exec, familyVersion: '1.0.0' });
+    await ensureMachinePlugin({ execFn: half.exec, familyVersion: '1.0.0' });
 
-        const { records, installed, settings } = fresh.state();
-        ctx.expect([records.omega.source.source, records.omega.source.repo]).toEqual(['github', 'Omega-JS-Stack/omega']);
-        ctx.expect(installed['omega@omega'][0].scope).toBe('user');
-        ctx.expect(settings.enabledPlugins['omega@omega']).toBe(true);
-        const install = fresh.mutations().find((argv) => ran([argv], ['install', 'omega@omega']));
-        ctx.expect(install && userScoped(install), `installed for the user: ${JSON.stringify(fresh.mutations())}`).toBeTruthy();
-      },
-    },
+    expect(half.state().installed['omega@omega'][0].scope).toBe('user');
+    expect(ran(half.mutations(), ['marketplace', 'add']), 'a GitHub record is already right').toBe(false);
+  });
 
-    {
-      name: 'case 9: a registered GitHub record with no install is installed, not re-added',
-      run: async (ctx) => {
-        const half = machine(ctx, { marketplaces: { omega: PUBLISHED }, published: '1.0.0' });
+  // ─── Case 10: updates follow releases ────────────────────────────────────────
+  test('case 10: an installed plugin older than the brand\'s OMEGA gets the two update commands', async (t) => {
+    const behind = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.3.9' }, published: '1.4.0' });
 
-        await ensureMachinePlugin({ execFn: half.exec, familyVersion: '1.0.0' });
+    await ensureMachinePlugin({ execFn: behind.exec, familyVersion: '1.4.0' });
 
-        ctx.expect(half.state().installed['omega@omega'][0].scope).toBe('user');
-        ctx.expect(ran(half.mutations(), ['marketplace', 'add']), 'a GitHub record is already right').toBe(false);
-      },
-    },
+    const mutations = behind.mutations();
+    expect(mutations.length, JSON.stringify(mutations)).toBe(2);
+    expect(ran(mutations, ['marketplace', 'update', 'omega']), 'the marketplace is refreshed').toBeTruthy();
+    expect(mutations.some((argv) => !argv.includes('marketplace') && ran([argv], ['update', 'omega@omega'])), 'the plugin is updated').toBeTruthy();
+    expect(behind.state().installed['omega@omega'][0].version).toBe('1.4.0');
+  });
 
-    // ─── Case 10: updates follow releases ────────────────────────────────────────
+  test('case 10: an installed plugin equal to or newer than the brand\'s OMEGA runs no command', async (t) => {
+    // 1.10.0 is newer than 1.9.0: versions compare by number, never as text
+    for (const [installed, family] of [['1.4.0', '1.4.0'], ['1.5.0', '1.4.0'], ['1.10.0', '1.9.0']]) {
+      const current = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': installed }, published: installed });
 
-    {
-      name: 'case 10: an installed plugin older than the brand\'s OMEGA gets the two update commands',
-      run: async (ctx) => {
-        const behind = machine(ctx, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.3.9' }, published: '1.4.0' });
+      await ensureMachinePlugin({ execFn: current.exec, familyVersion: family });
 
-        await ensureMachinePlugin({ execFn: behind.exec, familyVersion: '1.4.0' });
+      expect(current.mutations(), `installed ${installed}, family ${family}`).toStrictEqual([]);
+    }
+  });
 
-        const mutations = behind.mutations();
-        ctx.expect(mutations.length, JSON.stringify(mutations)).toBe(2);
-        ctx.expect(ran(mutations, ['marketplace', 'update', 'omega']), 'the marketplace is refreshed').toBeTruthy();
-        ctx.expect(mutations.some((argv) => !argv.includes('marketplace') && ran([argv], ['update', 'omega@omega'])), 'the plugin is updated').toBeTruthy();
-        ctx.expect(behind.state().installed['omega@omega'][0].version).toBe('1.4.0');
-      },
-    },
+  test('case 11: a consumer machine becomes a developer machine: local on, published off, for the user', async (t) => {
+    const consumer = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.0.0' } });
 
-    {
-      name: 'case 10: an installed plugin equal to or newer than the brand\'s OMEGA runs no command',
-      run: async (ctx) => {
-        // 1.10.0 is newer than 1.9.0: versions compare by number, never as text
-        for (const [installed, family] of [['1.4.0', '1.4.0'], ['1.5.0', '1.4.0'], ['1.10.0', '1.9.0']]) {
-          const current = machine(ctx, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': installed }, published: installed });
+    await ensureLocalDefault({ execFn: consumer.exec, monorepoRoot: MONOREPO });
 
-          await ensureMachinePlugin({ execFn: current.exec, familyVersion: family });
+    assertLocalDefault(expect, consumer);
+    expect(consumer.mutations().every(userScoped), 'every change is for the user, never a project').toBeTruthy();
+  });
 
-          ctx.expect(current.mutations(), `installed ${installed}, family ${family}`).toEqual([]);
-        }
-      },
-    },
+  test('case 11: a machine with no plugin at all gets the same default', async (t) => {
+    const bare = machine(t, {});
 
-    {
-      name: 'case 11: a consumer machine becomes a developer machine: local on, published off, for the user',
-      run: async (ctx) => {
-        const consumer = machine(ctx, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.0.0' } });
+    await ensureLocalDefault({ execFn: bare.exec, monorepoRoot: MONOREPO });
 
-        await ensureLocalDefault({ execFn: consumer.exec, monorepoRoot: MONOREPO });
+    assertLocalDefault(expect, bare);
+  });
 
-        assertLocalDefault(ctx.expect, consumer);
-        ctx.expect(consumer.mutations().every(userScoped), 'every change is for the user, never a project').toBeTruthy();
-      },
-    },
+  test('case 11: a second run on a developer machine adds nothing and changes nothing', async (t) => {
+    const developer = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.0.0' } });
+    await ensureLocalDefault({ execFn: developer.exec, monorepoRoot: MONOREPO });
+    const before = JSON.stringify(developer.state());
+    const settled = developer.mutations().length;
 
-    {
-      name: 'case 11: a machine with no plugin at all gets the same default',
-      run: async (ctx) => {
-        const bare = machine(ctx, {});
+    await ensureLocalDefault({ execFn: developer.exec, monorepoRoot: MONOREPO });
 
-        await ensureLocalDefault({ execFn: bare.exec, monorepoRoot: MONOREPO });
+    expect(JSON.stringify(developer.state())).toBe(before);
+    expect(developer.mutations().slice(settled), 'no add and no other command on a machine already switched').toStrictEqual([]);
+    assertLocalDefault(expect, developer);
+  });
 
-        assertLocalDefault(ctx.expect, bare);
-      },
-    },
+  test('case 11: the switch heals an omega record that points at a folder: removed, then added from GitHub', async (t) => {
+    const old = machine(t, {
+      marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
+      installed: { 'omega@omega': '1.0.0' },
+    });
 
-    {
-      name: 'case 11: a second run on a developer machine adds nothing and changes nothing',
-      run: async (ctx) => {
-        const developer = machine(ctx, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '1.0.0' } });
-        await ensureLocalDefault({ execFn: developer.exec, monorepoRoot: MONOREPO });
-        const before = JSON.stringify(developer.state());
-        const settled = developer.mutations().length;
+    await ensureLocalDefault({ execFn: old.exec, monorepoRoot: MONOREPO });
 
-        await ensureLocalDefault({ execFn: developer.exec, monorepoRoot: MONOREPO });
+    // The fake refuses a GitHub add over a folder declaration, as the real CLI does, so this passing proves the remove
+    const { records, settings } = old.state();
+    expect([records.omega.source.source, records.omega.source.repo]).toStrictEqual(['github', 'Omega-JS-Stack/omega']);
+    expect(settings.extraKnownMarketplaces.omega.source.source).toBe('github');
+    expect(ran(old.mutations(), ['marketplace', 'remove', 'omega']), 'the folder record is removed first').toBeTruthy();
+    assertLocalDefault(expect, old);
+  });
 
-        ctx.expect(JSON.stringify(developer.state())).toBe(before);
-        ctx.expect(developer.mutations().slice(settled), 'no add and no other command on a machine already switched').toEqual([]);
-        assertLocalDefault(ctx.expect, developer);
-      },
-    },
+  test('case 11: a claude failure in the switch is a warning, never a throw', async (t) => {
+    const broken = machine(t, { failing: [['marketplace', 'add']] });
+    const lines = [];
+    const saved = { log: console.log, warn: console.warn, error: console.error };
+    for (const key of Object.keys(saved)) console[key] = (...parts) => lines.push(parts.join(' '));
+    let result;
+    try {
+      result = await ensureLocalDefault({ execFn: broken.exec, monorepoRoot: MONOREPO });
+    } finally {
+      Object.assign(console, saved);
+    }
 
-    {
-      name: 'case 11: the switch heals an omega record that points at a folder: removed, then added from GitHub',
-      run: async (ctx) => {
-        const old = machine(ctx, {
-          marketplaces: { omega: { source: 'directory', path: '/Users/someone/omega' } },
-          installed: { 'omega@omega': '1.0.0' },
-        });
-
-        await ensureLocalDefault({ execFn: old.exec, monorepoRoot: MONOREPO });
-
-        // The fake refuses a GitHub add over a folder declaration, as the real CLI does, so this passing proves the remove
-        const { records, settings } = old.state();
-        ctx.expect([records.omega.source.source, records.omega.source.repo]).toEqual(['github', 'Omega-JS-Stack/omega']);
-        ctx.expect(settings.extraKnownMarketplaces.omega.source.source).toBe('github');
-        ctx.expect(ran(old.mutations(), ['marketplace', 'remove', 'omega']), 'the folder record is removed first').toBeTruthy();
-        assertLocalDefault(ctx.expect, old);
-      },
-    },
-
-    {
-      name: 'case 11: a claude failure in the switch is a warning, never a throw',
-      run: async (ctx) => {
-        const broken = machine(ctx, { failing: [['marketplace', 'add']] });
-        const lines = [];
-        const saved = { log: console.log, warn: console.warn, error: console.error };
-        for (const key of Object.keys(saved)) console[key] = (...parts) => lines.push(parts.join(' '));
-        let result;
-        try {
-          result = await ensureLocalDefault({ execFn: broken.exec, monorepoRoot: MONOREPO });
-        } finally {
-          Object.assign(console, saved);
-        }
-
-        ctx.expect(ran(broken.calls(), ['marketplace', 'add']), 'the add was tried').toBeTruthy();
-        ctx.expect(`${lines.join('\n')}\n${JSON.stringify(result)}`, 'the failure is reported, not swallowed').toMatch(/fails "marketplace add"|warn/i);
-      },
-    },
-  ],
+    expect(ran(broken.calls(), ['marketplace', 'add']), 'the add was tried').toBeTruthy();
+    expect(`${lines.join('\n')}\n${JSON.stringify(result)}`, 'the failure is reported, not swallowed').toMatch(/fails "marketplace add"|warn/i);
+  });
 });

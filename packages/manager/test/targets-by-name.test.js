@@ -10,7 +10,7 @@
  * Real brand fixtures, recording fetch/exec fakes on the same seams as
  * testing.test.js.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -91,148 +91,118 @@ const NAMED_BACKEND_CONFIG = `{
   },
 }`;
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'targets-by-name',
-  tests: [
-    // ─── Target discovery + structure op ─────────────────────────────────────────
+describe('targets-by-name', () => {
+  // ─── Target discovery + structure op ─────────────────────────────────────────
+  test('discoverTargets types every declared name from the brand file, two web targets included', () => {
+    const root = stageBrand();
+    const brand = loadBrand(root);
 
-    {
-      name: 'discoverTargets types every declared name from the brand file, two web targets included',
-      run: (ctx) => {
-        const root = stageBrand();
-        const brand = loadBrand(root);
+    const byName = Object.fromEntries(brand.targets.map((entry) => [entry.name, entry.target]));
+    expect(byName.web).toBe('web');
+    expect(byName.admin, 'the second web target needs no naming convention').toBe('web');
+    expect(brand.enabledTargets).toStrictEqual(['web', 'admin']);
+  });
 
-        const byName = Object.fromEntries(brand.targets.map((entry) => [entry.name, entry.target]));
-        ctx.expect(byName.web).toBe('web');
-        ctx.expect(byName.admin, 'the second web target needs no naming convention').toBe('web');
-        ctx.expect(brand.enabledTargets).toEqual(['web', 'admin']);
+  test('structure: every declared name has its own dir, and both names pass', async () => {
+    const root = stageBrand();
+
+    const result = await runStructure(root);
+    expect(result.status).not.toBe('error');
+  });
+
+  test('structure: a declared name with no dir is the create-this-dir error', async () => {
+    const root = stageBrand({ dirs: ['web'] });
+
+    const result = await runStructure(root);
+    expect(result.status).toBe('error');
+    expect(result.error).toMatch(/declared target "admin" has no dir, create targets\/admin\//);
+
+    // Creating the dir heals it
+    jetpack.write(join(root, 'targets', 'admin', 'package.json'), { name: 'fixture-admin', private: true });
+    const healed = await runStructure(root);
+    expect(healed.status).not.toBe('error');
+  });
+
+  // ─── Testing service: per-name live URLs + deploy records ────────────────────
+  test('testing: each target is checked on ITS url; a live record-less target adopts under its own name', async () => {
+    const root = stageBrand();
+    // web already deployed; admin has no record yet
+    jetpack.write(join(root, '.omega', 'state.json'), { deploy: { web: { at: '2026-07-17T00:00:00.000Z' } } });
+
+    const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: { status: 200 } });
+    const result = await runTesting(root, { fetch });
+
+    expect(result.status).toBe('success');
+    expect(fetch.calls.includes(WEB_URL), 'the type-named target is the brand url').toBeTruthy();
+    expect(fetch.calls.includes(ADMIN_URL), 'admin derives its own subdomain').toBeTruthy();
+
+    const records = jetpack.read(join(root, '.omega', 'state.json'), 'json').deploy;
+    expect(records.admin.adopted, 'the live hit adopted under the target name').toBe(true);
+    expect(records.web.adopted, 'the existing record was not rewritten').toBe(undefined);
+  });
+
+  test('testing: a down record-less target nudges (not deployed yet) while a recorded live one passes', async () => {
+    const root = stageBrand();
+    jetpack.write(join(root, '.omega', 'state.json'), { deploy: { web: { at: '2026-07-17T00:00:00.000Z' } } });
+
+    const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: new Error('getaddrinfo ENOTFOUND') });
+    const result = await runTesting(root, { fetch });
+
+    expect(result.status, 'a never-deployed admin warns, never errors').toBe('warned');
+    const warned = result.output.results.warned.map((w) => w.name);
+    expect(warned.includes('admin: homepage')).toBeTruthy();
+    expect(result.output.results.passed.includes('web: homepage')).toBeTruthy();
+  });
+
+  test('testing: a down target WITH a deploy record is an honest per-target error', async () => {
+    const root = stageBrand();
+    jetpack.write(join(root, '.omega', 'state.json'), {
+      deploy: {
+        web: { at: '2026-07-17T00:00:00.000Z' },
+        admin: { at: '2026-07-17T00:00:00.000Z' },
       },
-    },
+    });
 
-    {
-      name: 'structure: every declared name has its own dir, and both names pass',
-      run: async (ctx) => {
-        const root = stageBrand();
+    const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: new Error('ECONNREFUSED') });
+    const result = await runTesting(root, { fetch });
 
-        const result = await runStructure(root);
-        ctx.expect(result.status).not.toBe('error');
-      },
-    },
+    expect(result.status).toBe('error');
+    const failed = result.output.results.failed.map((f) => f.name);
+    expect(failed, 'only the down target fails').toStrictEqual(['admin: homepage']);
+    expect(result.output.results.passed.includes('web: homepage')).toBeTruthy();
+  });
 
-    {
-      name: 'structure: a declared name with no dir is the create-this-dir error',
-      run: async (ctx) => {
-        const root = stageBrand({ dirs: ['web'] });
+  test('testing: a live backend named api adopts its deploy record under "api", not "backend"', async () => {
+    const root = stageBrand({ config: NAMED_BACKEND_CONFIG, dirs: ['web'] });
+    jetpack.write(join(root, 'targets', 'api', 'package.json'), { name: 'fixture-api', private: true });
+    jetpack.write(join(root, 'targets', 'api', 'firebase.json'), { functions: {} });
+    jetpack.write(join(root, 'targets', 'api', 'dist', 'package.json'), { name: 'fixture-api-dist' });
+    jetpack.write(join(root, '.omega', 'state.json'), { deploy: { web: { at: '2026-07-17T00:00:00.000Z' } } });
 
-        const result = await runStructure(root);
-        ctx.expect(result.status).toBe('error');
-        ctx.expect(result.error).toMatch(/declared target "admin" has no dir, create targets\/admin\//);
+    const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [API_HEALTH_URL]: { status: 200 } });
+    const result = await runTesting(root, { fetch });
 
-        // Creating the dir heals it
-        jetpack.write(join(root, 'targets', 'admin', 'package.json'), { name: 'fixture-admin', private: true });
-        const healed = await runStructure(root);
-        ctx.expect(healed.status).not.toBe('error');
-      },
-    },
+    expect(result.status).toBe('success');
+    const records = jetpack.read(join(root, '.omega', 'state.json'), 'json').deploy;
+    expect(records.api.adopted, 'the live hit adopted under the target name').toBe(true);
+    expect(records.backend, 'nothing is keyed by the type word').toBe(undefined);
+  });
 
-    // ─── Testing service: per-name live URLs + deploy records ────────────────────
-
-    {
-      name: 'testing: each target is checked on ITS url; a live record-less target adopts under its own name',
-      run: async (ctx) => {
-        const root = stageBrand();
-        // web already deployed; admin has no record yet
-        jetpack.write(join(root, '.omega', 'state.json'), { deploy: { web: { at: '2026-07-17T00:00:00.000Z' } } });
-
-        const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: { status: 200 } });
-        const result = await runTesting(root, { fetch });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(fetch.calls.includes(WEB_URL), 'the type-named target is the brand url').toBeTruthy();
-        ctx.expect(fetch.calls.includes(ADMIN_URL), 'admin derives its own subdomain').toBeTruthy();
-
-        const records = jetpack.read(join(root, '.omega', 'state.json'), 'json').deploy;
-        ctx.expect(records.admin.adopted, 'the live hit adopted under the target name').toBe(true);
-        ctx.expect(records.web.adopted, 'the existing record was not rewritten').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'testing: a down record-less target nudges (not deployed yet) while a recorded live one passes',
-      run: async (ctx) => {
-        const root = stageBrand();
-        jetpack.write(join(root, '.omega', 'state.json'), { deploy: { web: { at: '2026-07-17T00:00:00.000Z' } } });
-
-        const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: new Error('getaddrinfo ENOTFOUND') });
-        const result = await runTesting(root, { fetch });
-
-        ctx.expect(result.status, 'a never-deployed admin warns, never errors').toBe('warned');
-        const warned = result.output.results.warned.map((w) => w.name);
-        ctx.expect(warned.includes('admin: homepage')).toBeTruthy();
-        ctx.expect(result.output.results.passed.includes('web: homepage')).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'testing: a down target WITH a deploy record is an honest per-target error',
-      run: async (ctx) => {
-        const root = stageBrand();
-        jetpack.write(join(root, '.omega', 'state.json'), {
-          deploy: {
-            web: { at: '2026-07-17T00:00:00.000Z' },
-            admin: { at: '2026-07-17T00:00:00.000Z' },
-          },
-        });
-
-        const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: new Error('ECONNREFUSED') });
-        const result = await runTesting(root, { fetch });
-
-        ctx.expect(result.status).toBe('error');
-        const failed = result.output.results.failed.map((f) => f.name);
-        ctx.expect(failed, 'only the down target fails').toEqual(['admin: homepage']);
-        ctx.expect(result.output.results.passed.includes('web: homepage')).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'testing: a live backend named api adopts its deploy record under "api", not "backend"',
-      run: async (ctx) => {
-        const root = stageBrand({ config: NAMED_BACKEND_CONFIG, dirs: ['web'] });
-        jetpack.write(join(root, 'targets', 'api', 'package.json'), { name: 'fixture-api', private: true });
-        jetpack.write(join(root, 'targets', 'api', 'firebase.json'), { functions: {} });
-        jetpack.write(join(root, 'targets', 'api', 'dist', 'package.json'), { name: 'fixture-api-dist' });
-        jetpack.write(join(root, '.omega', 'state.json'), { deploy: { web: { at: '2026-07-17T00:00:00.000Z' } } });
-
-        const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [API_HEALTH_URL]: { status: 200 } });
-        const result = await runTesting(root, { fetch });
-
-        ctx.expect(result.status).toBe('success');
-        const records = jetpack.read(join(root, '.omega', 'state.json'), 'json').deploy;
-        ctx.expect(records.api.adopted, 'the live hit adopted under the target name').toBe(true);
-        ctx.expect(records.backend, 'nothing is keyed by the type word').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'discoverTargets reads projectType from the backend-TYPED entry, whatever its name',
-      run: (ctx) => {
-        const root = stageBrand({
-          config: `{
+  test('discoverTargets reads projectType from the backend-TYPED entry, whatever its name', () => {
+    const root = stageBrand({
+      config: `{
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: '${WEB_URL}' },
   targets: {
     web: { type: 'web' },
     api: { type: 'backend', projectType: 'custom' },
   },
 }`,
-          dirs: ['web', 'api'],
-        });
+      dirs: ['web', 'api'],
+    });
 
-        const brand = loadBrand(root);
-        const api = brand.targets.find((entry) => entry.name === 'api');
-        ctx.expect(api.target).toBe('backend');
-        ctx.expect(api.projectType, 'the mode comes from the entry, not from a key named backend').toBe('custom');
-      },
-    },
-  ],
+    const brand = loadBrand(root);
+    const api = brand.targets.find((entry) => entry.name === 'api');
+    expect(api.target).toBe('backend');
+    expect(api.projectType, 'the mode comes from the entry, not from a key named backend').toBe('custom');
+  });
 });

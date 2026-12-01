@@ -4,7 +4,7 @@
 
 require('@omega.js/devkit/test/temp-home');
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -67,37 +67,30 @@ function treeHash(root) {
   return entries;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'workspace-dry-run',
-  tests: [
-    {
-      name: '#971: a dry-run workspace walk plans every write and leaves the brand tree byte-identical',
-      run: async (ctx) => {
-        // A machine whose plugin is behind: a real walk would update it, a dry run changes nothing
-        const machine = createMachine({
-          marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
-          installed: { 'omega@omega': '0.0.1' },
-        });
-        ctx.after(machine.activate());
-        const root = stageBrand();
-        const before = treeHash(root);
+describe('workspace-dry-run', () => {
+  test('#971: a dry-run workspace walk plans every write and leaves the brand tree byte-identical', async (t) => {
+    // A machine whose plugin is behind: a real walk would update it, a dry run changes nothing
+    const machine = createMachine({
+      marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
+      installed: { 'omega@omega': '0.0.1' },
+    });
+    t.after(machine.activate());
+    const root = stageBrand();
+    const before = treeHash(root);
 
-        const result = await runService('workspace', loadBrand(root), { dryRun: true });
+    const result = await runService('workspace', loadBrand(root), { dryRun: true });
 
-        ctx.expect(treeHash(root)).toEqual(before);
-        ctx.expect(machine.mutations(), 'the machine is never changed by a dry run').toEqual([]);
-        ctx.expect(result.status, `the walk reached every op: ${result.error}`).not.toBe('error');
+    expect(treeHash(root)).toStrictEqual(before);
+    expect(machine.mutations(), 'the machine is never changed by a dry run').toStrictEqual([]);
+    expect(result.status, `the walk reached every op: ${result.error}`).not.toBe('error');
 
-        // Each op had real work, so an identical tree means it was skipped
-        const { output } = result;
-        ctx.expect(output.defaults.planned.length > 0).toBeTruthy();
-        ctx.expect(output.gitignore.brand).toBe('planned');
-        ctx.expect([output.link, output.agents]).toEqual(['planned', 'planned']);
-        ctx.expect(JSON.stringify(output.claudeSettings)).toMatch(/planned/);
-        ctx.expect(output.scripts).toBe('planned');
-        ctx.expect(output.envOrder.brand).toBe('planned');
-      },
-    },
-  ],
+    // Each op had real work, so an identical tree means it was skipped
+    const { output } = result;
+    expect(output.defaults.planned.length > 0).toBeTruthy();
+    expect(output.gitignore.brand).toBe('planned');
+    expect([output.link, output.agents]).toStrictEqual(['planned', 'planned']);
+    expect(JSON.stringify(output.claudeSettings)).toMatch(/planned/);
+    expect(output.scripts).toBe('planned');
+    expect(output.envOrder.brand).toBe('planned');
+  });
 });

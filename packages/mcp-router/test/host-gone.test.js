@@ -17,7 +17,7 @@
  * rather than start a second one that exits over the top of it.
  */
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, after, expect } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -166,7 +166,7 @@ const waitFor = async (condition, timeout) => {
 /**
  * Handshake a router and spawn all three fixture upstreams through it.
  *
- * @param {Function} expect - The calling case's `ctx.expect`
+ * @param {Function} expect - The door's `expect`
  * @param {object} session - What startRouter answered
  * @param {object} markers - The marker files buildOverlay named
  * @returns {Promise<object>} The pids the fixtures reported, all running
@@ -204,7 +204,7 @@ const spawnFixtures = async (expect, { request, notify }, markers) => {
 /**
  * Assert nothing an upstream started outlived the router.
  *
- * @param {Function} expect - The calling case's `ctx.expect`
+ * @param {Function} expect - The door's `expect`
  * @param {object} pids - What spawnFixtures answered
  * @returns {Promise<void>} Resolves once every pid is gone
  */
@@ -216,10 +216,8 @@ const assertTreesGone = async (expect, { child, tree, deep }) => {
   expect(await waitFor(() => !alive(deep.leaf), 2000), `the leaf ${deep.leaf} outlived the router`).toBeTruthy();
 };
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'host-gone',
-  cleanup: () => {
+describe('host-gone', () => {
+  after(() => {
     for (const pid of started) {
       try {
         process.kill(pid, 'SIGKILL');
@@ -227,53 +225,46 @@ module.exports = defineCases({
         // already gone — fine
       }
     }
-  },
-  tests: [
-    {
-      name: 'ending the router stdin shuts it down and takes every tree with it',
-      run: async (ctx) => {
-        const markers = buildOverlay('host-gone');
-        const session = startRouter(markers.overlayDir);
-        const pids = await spawnFixtures(ctx.expect, session, markers);
+  });
 
-        const exited = new Promise((resolve) => session.router.once('exit', (code) => resolve(code)));
-        session.router.stdin.end();
+  test('ending the router stdin shuts it down and takes every tree with it', async () => {
+    const markers = buildOverlay('host-gone');
+    const session = startRouter(markers.overlayDir);
+    const pids = await spawnFixtures(expect, session, markers);
 
-        // Long enough for the 2s grace the shutdown waits out, far short of a router
-        // that never leaves at all.
-        const code = await Promise.race([
-          exited,
-          new Promise((resolve) => setTimeout(() => resolve('still running'), 8000)),
-        ]);
-        ctx.expect(code, 'the router exits when the host goes away').toBe(0);
-        await assertTreesGone(ctx.expect, pids);
-      },
-    },
+    const exited = new Promise((resolve) => session.router.once('exit', (code) => resolve(code)));
+    session.router.stdin.end();
 
-    {
-      name: 'a SIGTERM landing mid-shutdown joins it instead of exiting over it',
-      run: async (ctx) => {
-        const markers = buildOverlay('host-sigterm');
-        const session = startRouter(markers.overlayDir);
-        const pids = await spawnFixtures(ctx.expect, session, markers);
+    // Long enough for the 2s grace the shutdown waits out, far short of a router
+    // that never leaves at all.
+    const code = await Promise.race([
+      exited,
+      new Promise((resolve) => setTimeout(() => resolve('still running'), 8000)),
+    ]);
+    expect(code, 'the router exits when the host goes away').toBe(0);
+    await assertTreesGone(expect, pids);
+  });
 
-        const exited = new Promise((resolve) => session.router.once('exit', (code, signal) => resolve({ code, signal })));
-        session.router.stdin.end();
+  test('a SIGTERM landing mid-shutdown joins it instead of exiting over it', async () => {
+    const markers = buildOverlay('host-sigterm');
+    const session = startRouter(markers.overlayDir);
+    const pids = await spawnFixtures(expect, session, markers);
 
-        // The host's own teardown, to the letter: EOF, then a signal while the
-        // shutdown is still waiting out its grace. A second shutdown run would find
-        // every slot already emptied, await nothing, and exit(0) on top of the timers
-        // that had yet to kill the trees.
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        if (session.router.exitCode === null) session.router.kill('SIGTERM');
+    const exited = new Promise((resolve) => session.router.once('exit', (code, signal) => resolve({ code, signal })));
+    session.router.stdin.end();
 
-        const result = await Promise.race([
-          exited,
-          new Promise((resolve) => setTimeout(() => resolve({ code: 'still running' }), 8000)),
-        ]);
-        ctx.expect(result.code, `the router left on its own terms (signal ${result.signal})`).toBe(0);
-        await assertTreesGone(ctx.expect, pids);
-      },
-    },
-  ],
+    // The host's own teardown, to the letter: EOF, then a signal while the
+    // shutdown is still waiting out its grace. A second shutdown run would find
+    // every slot already emptied, await nothing, and exit(0) on top of the timers
+    // that had yet to kill the trees.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (session.router.exitCode === null) session.router.kill('SIGTERM');
+
+    const result = await Promise.race([
+      exited,
+      new Promise((resolve) => setTimeout(() => resolve({ code: 'still running' }), 8000)),
+    ]);
+    expect(result.code, `the router left on its own terms (signal ${result.signal})`).toBe(0);
+    await assertTreesGone(expect, pids);
+  });
 });

@@ -6,7 +6,7 @@
 // written or read. A linked brand's full chain is proved with devkit's
 // docs-sync prelude, which keeps a linked manager's docs current.
 
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -72,86 +72,64 @@ function publishedFixture() {
   return { brand, manager };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'agents-md',
-  tests: [
-    // ─── The manager's AGENTS.md: one tracked import of the map ─────────────────
+describe('agents-md', () => {
+  // ─── The manager's AGENTS.md: one tracked import of the map ─────────────────
+  test('agents-md: the manager ships a one-line AGENTS.md importing the map inside its docs', () => {
+    expect(read(PKG_ROOT, 'AGENTS.md')).toBe(`${MAP_IMPORT}\n`);
+    const pkg = JSON.parse(read(PKG_ROOT, 'package.json'));
+    expect(pkg.files.includes('AGENTS.md'), 'the files list ships it').toBeTruthy();
+    expect(fs.existsSync(path.join(MONOREPO, MAP_FILE)), 'the map it imports exists in the monorepo docs').toBeTruthy();
+    expect(read(MONOREPO, 'AGENTS.md').split('\n')[0], 'the root AGENTS.md opens with the same map').toBe(MAP_IMPORT);
+  });
 
-    {
-      name: 'agents-md: the manager ships a one-line AGENTS.md importing the map inside its docs',
-      run: (ctx) => {
-        ctx.expect(read(PKG_ROOT, 'AGENTS.md')).toBe(`${MAP_IMPORT}\n`);
-        const pkg = JSON.parse(read(PKG_ROOT, 'package.json'));
-        ctx.expect(pkg.files.includes('AGENTS.md'), 'the files list ships it').toBeTruthy();
-        ctx.expect(fs.existsSync(path.join(MONOREPO, MAP_FILE)), 'the map it imports exists in the monorepo docs').toBeTruthy();
-        ctx.expect(read(MONOREPO, 'AGENTS.md').split('\n')[0], 'the root AGENTS.md opens with the same map').toBe(MAP_IMPORT);
-      },
-    },
+  // ─── The whole chain on a linked brand ──────────────────────────────────────
+  test('agents-md: a linked brand resolves the two-import chain (three files) to the live map', async () => {
+    const { brand, monorepo } = linkFixture();
+    fs.symlinkSync(path.join(monorepo, 'AGENTS.md'), path.join(brand, 'node_modules', '@omega.js', 'AGENTS.md'));
 
-    // ─── The whole chain on a linked brand ──────────────────────────────────────
+    expect(docsSync.run({ brandRoot: brand, log: () => {} }).synced).toBe(true);
+    const result = await agentsOp({ brandRoot: brand, brand: { id: 'fixture', config: {} } });
+    expect(result.output).toStrictEqual({ link: 'removed', agents: 'created' });
 
-    {
-      name: 'agents-md: a linked brand resolves the two-import chain (three files) to the live map',
-      run: async (ctx) => {
-        const { brand, monorepo } = linkFixture();
-        fs.symlinkSync(path.join(monorepo, 'AGENTS.md'), path.join(brand, 'node_modules', '@omega.js', 'AGENTS.md'));
+    const chain = followChain(path.join(brand, 'AGENTS.md'));
+    expect(chain.length, 'brand AGENTS.md, then the manager\'s, then the map').toBe(3);
+    expect(fs.readFileSync(chain[2], 'utf8')).toBe('# the map\n');
+    expect(await agentsOp({ brandRoot: brand, brand: { id: 'fixture', config: {} } }), 'a second run is a no-op').toBe(null);
+  });
 
-        ctx.expect(docsSync.run({ brandRoot: brand, log: () => {} }).synced).toBe(true);
-        const result = await agentsOp({ brandRoot: brand, brand: { id: 'fixture', config: {} } });
-        ctx.expect(result.output).toEqual({ link: 'removed', agents: 'created' });
+  // ─── The workspace ensure op ─────────────────────────────────────────────────
+  test('agents-md: op creates AGENTS.md and no CLAUDE.md on a fresh brand, then is a no-op', async () => {
+    const dir = tmpdir();
+    const context = { brandRoot: dir, brand: { id: 'fixture', config: { brand: { name: 'Fixture' } } } };
 
-        const chain = followChain(path.join(brand, 'AGENTS.md'));
-        ctx.expect(chain.length, 'brand AGENTS.md, then the manager\'s, then the map').toBe(3);
-        ctx.expect(fs.readFileSync(chain[2], 'utf8')).toBe('# the map\n');
-        ctx.expect(await agentsOp({ brandRoot: brand, brand: { id: 'fixture', config: {} } }), 'a second run is a no-op').toBe(null);
-      },
-    },
+    const first = await agentsOp(context);
+    expect(first.output).toStrictEqual({ link: 'absent', agents: 'created' });
+    expect(read(dir, 'AGENTS.md'), 'the builder\'s file, no generated heading').toBe(BRAND_AGENTS_MD);
+    expect(fs.existsSync(path.join(dir, 'CLAUDE.md')), 'a manage run writes no CLAUDE.md').toBe(false);
 
-    // ─── The workspace ensure op ─────────────────────────────────────────────────
+    expect(await agentsOp(context)).toBe(null);
+  });
 
-    {
-      name: 'agents-md: op creates AGENTS.md and no CLAUDE.md on a fresh brand, then is a no-op',
-      run: async (ctx) => {
-        const dir = tmpdir();
-        const context = { brandRoot: dir, brand: { id: 'fixture', config: { brand: { name: 'Fixture' } } } };
+  test('agents-md: op leaves an existing CLAUDE.md alone, content or pointer, with no warning', async () => {
+    for (const content of ['# content\n', '@AGENTS.md\n']) {
+      const dir = tmpdir();
+      fs.writeFileSync(path.join(dir, 'AGENTS.md'), BRAND_AGENTS_MD);
+      fs.writeFileSync(path.join(dir, 'CLAUDE.md'), content);
 
-        const first = await agentsOp(context);
-        ctx.expect(first.output).toEqual({ link: 'absent', agents: 'created' });
-        ctx.expect(read(dir, 'AGENTS.md'), 'the builder\'s file, no generated heading').toBe(BRAND_AGENTS_MD);
-        ctx.expect(fs.existsSync(path.join(dir, 'CLAUDE.md')), 'a manage run writes no CLAUDE.md').toBe(false);
+      expect(await agentsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} } })).toBe(null);
+      expect(read(dir, 'CLAUDE.md')).toBe(content);
+    }
+  });
 
-        ctx.expect(await agentsOp(context)).toBe(null);
-      },
-    },
+  test('agents-md: op under --dry-run plans the link removal and AGENTS.md, and writes nothing', async () => {
+    const { brand, monorepo } = linkFixture();
+    const link = path.join(brand, 'node_modules', '@omega.js', 'AGENTS.md');
+    fs.symlinkSync(path.join(monorepo, 'AGENTS.md'), link);
 
-    {
-      name: 'agents-md: op leaves an existing CLAUDE.md alone, content or pointer, with no warning',
-      run: async (ctx) => {
-        for (const content of ['# content\n', '@AGENTS.md\n']) {
-          const dir = tmpdir();
-          fs.writeFileSync(path.join(dir, 'AGENTS.md'), BRAND_AGENTS_MD);
-          fs.writeFileSync(path.join(dir, 'CLAUDE.md'), content);
+    const planned = await agentsOp({ brandRoot: brand, brand: { id: 'fixture', config: {} }, options: { dryRun: true } });
 
-          ctx.expect(await agentsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} } })).toBe(null);
-          ctx.expect(read(dir, 'CLAUDE.md')).toBe(content);
-        }
-      },
-    },
-
-    {
-      name: 'agents-md: op under --dry-run plans the link removal and AGENTS.md, and writes nothing',
-      run: async (ctx) => {
-        const { brand, monorepo } = linkFixture();
-        const link = path.join(brand, 'node_modules', '@omega.js', 'AGENTS.md');
-        fs.symlinkSync(path.join(monorepo, 'AGENTS.md'), link);
-
-        const planned = await agentsOp({ brandRoot: brand, brand: { id: 'fixture', config: {} }, options: { dryRun: true } });
-
-        ctx.expect(planned.output).toEqual({ link: 'planned', agents: 'planned' });
-        ctx.expect(fs.readdirSync(brand)).toEqual(['node_modules']);
-        ctx.expect(fs.lstatSync(link).isSymbolicLink(), 'the retired link is still there').toBeTruthy();
-      },
-    },
-  ],
+    expect(planned.output).toStrictEqual({ link: 'planned', agents: 'planned' });
+    expect(fs.readdirSync(brand)).toStrictEqual(['node_modules']);
+    expect(fs.lstatSync(link).isSymbolicLink(), 'the retired link is still there').toBeTruthy();
+  });
 });

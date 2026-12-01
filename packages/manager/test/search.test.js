@@ -6,7 +6,7 @@
  * replacement, the no-API ga-link warn, missing-only sitemap submission
  * (omega-manager resubmitted every run), and the dry-run guarantee.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, expect } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/search/index.js');
@@ -106,401 +106,334 @@ function runService(config, { gsc, cloudflare = null, options = {}, brandRoot } 
   });
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'search',
-  tests: [
-    // ─── Setup / skip semantics ──────────────────────────────────────────────────
+describe('search', () => {
+  // ─── Setup / skip semantics ──────────────────────────────────────────────────
+  test('search: skips without Google credentials', async () => {
+    const result = await runService(brandConfig());
+    expect(result.status).toBe('skipped');
+    expect(result.reason).toMatch(/GOOGLE_CLIENT_ID/);
+  });
 
-    {
-      name: 'search: skips without Google credentials',
-      run: async (ctx) => {
-        const result = await runService(brandConfig());
-        ctx.expect(result.status).toBe('skipped');
-        ctx.expect(result.reason).toMatch(/GOOGLE_CLIENT_ID/);
+  test('search: search.providers.searchConsole.enabled = false skips the service', async () => {
+    const config = brandConfig();
+    config.search.providers.searchConsole.enabled = false;
+
+    const result = await runService(config, { gsc: fakeGsc() });
+    expect(result.status).toBe('skipped');
+    expect(result.reason).toMatch(/search\.providers\.searchConsole\.enabled/);
+  });
+
+  test('search: skips without brand.url', async () => {
+    const result = await runService(brandConfig({ url: '' }), { gsc: fakeGsc() });
+    expect(result.status).toBe('skipped');
+    expect(result.reason).toMatch(/brand\.url/);
+  });
+
+  test('search: a default Pages brand.url is no domain, so setup skips with the one reason before any property call', async () => {
+    const gsc = fakeGsc();
+    const result = await runService(brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }), { gsc });
+
+    expect(result.status).toBe('skipped');
+    expect(result.reason).toBe('brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
+    expect(gsc.calls).toStrictEqual([]);
+  });
+
+  // ─── Converged no-op ─────────────────────────────────────────────────────────
+  test('search: a fully converged brand is a zero-mutation no-op across all 3 operations', async () => {
+    const gsc = fakeGsc({
+      listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
+      listSitemaps: [{ path: SITEMAP_URL }],
+    });
+
+    const result = await runService(brandConfig({ gaLinked: true }), { gsc });
+
+    expect(result.status).toBe('success');
+    expect(gsc.mutations().length).toBe(0);
+    expect(result.state.propertyUrl).toBe(PROPERTY_URL);
+    expect(result.state.permissionLevel).toBe('siteOwner');
+    expect(result.output.sitemaps.existing).toBe(1);
+  });
+
+  // ─── Property creation / verification ────────────────────────────────────────
+  test('search: missing property is verified via TXT and added in one pass', async () => {
+    const gsc = fakeGsc({
+      listSites: [],
+      getVerificationToken: { token: TOKEN, method: 'DNS_TXT' },
+      verifySite: { site: { identifier: DOMAIN } },
+      addSite: { added: true },
+      listSitemaps: [{ path: SITEMAP_URL }],
+    });
+    const cf = fakeCf();
+
+    const result = await runService(brandConfig({ gaLinked: true }), {
+      gsc,
+      cloudflare: cf,
+    });
+
+    expect(result.status).toBe('success');
+
+    // TXT record posted at the apex with the quoted token
+    const posts = cf.mutations().filter((c) => c.httpMethod === 'POST');
+    expect(posts.length).toBe(1);
+    expect(posts[0].body.type).toBe('TXT');
+    expect(posts[0].body.name).toBe('@');
+    expect(posts[0].body.content).toBe(`"${TOKEN}"`);
+
+    expect(gsc.callsTo('verifySite')[0].args).toStrictEqual([DOMAIN, 'DNS_TXT', 'INET_DOMAIN']);
+    expect(gsc.callsTo('addSite')[0].args).toStrictEqual([PROPERTY_URL]);
+    expect(result.state.propertyUrl).toBe(PROPERTY_URL);
+    expect(result.state.verificationMethod).toBe('DNS_TXT');
+  });
+
+  test('search: stale verification records are replaced, not accumulated', async () => {
+    const gsc = fakeGsc({
+      listSites: [],
+      getVerificationToken: { token: TOKEN },
+      verifySite: {},
+      addSite: {},
+      listSitemaps: [{ path: SITEMAP_URL }],
+    });
+    const cf = fakeCf({
+      txtRecords: [
+        { id: 'rec-old', type: 'TXT', name: DOMAIN, content: '"google-site-verification=oldStaleToken"' },
+        { id: 'rec-spf', type: 'TXT', name: DOMAIN, content: 'v=spf1 include:_spf.google.com -all' },
+      ],
+    });
+
+    await runService(brandConfig({ gaLinked: true }), {
+      gsc,
+      cloudflare: cf,
+    });
+
+    const deletes = cf.mutations().filter((c) => c.httpMethod === 'DELETE');
+    expect(deletes.length).toBe(1); // the stale google token — the SPF record is untouched
+    expect(deletes[0].endpoint).toMatch(/rec-old/);
+    expect(cf.mutations().filter((c) => c.httpMethod === 'POST').length).toBe(1);
+  });
+
+  test('search: verification still propagating warns and defers the add', async () => {
+    const gsc = fakeGsc({
+      listSites: [],
+      getVerificationToken: { token: TOKEN },
+      verifySite: () => {
+        throw new Error('HTTP 400: The necessary verification token could not be found on your site.');
       },
-    },
+    });
+    const cf = fakeCf();
 
-    {
-      name: 'search: search.providers.searchConsole.enabled = false skips the service',
-      run: async (ctx) => {
-        const config = brandConfig();
-        config.search.providers.searchConsole.enabled = false;
+    const result = await runService(brandConfig(), { gsc, cloudflare: cf });
 
-        const result = await runService(config, { gsc: fakeGsc() });
-        ctx.expect(result.status).toBe('skipped');
-        ctx.expect(result.reason).toMatch(/search\.providers\.searchConsole\.enabled/);
+    expect(result.status).toBe('warned');
+    expect(gsc.callsTo('addSite').length).toBe(0);
+    // TXT was written — the rerun only needs to verify + add
+    expect(cf.mutations().filter((c) => c.httpMethod === 'POST').length).toBe(1);
+    // Downstream operations wait for the property (no listSitemaps either)
+    expect(gsc.callsTo('listSitemaps').length).toBe(0);
+  });
+
+  test('search: an already-verified domain still gets the property added', async () => {
+    const gsc = fakeGsc({
+      listSites: [],
+      getVerificationToken: { token: TOKEN },
+      verifySite: () => {
+        throw new Error('HTTP 400: Site has already been verified by this user.');
       },
-    },
+      addSite: {},
+      listSitemaps: [{ path: SITEMAP_URL }],
+    });
 
-    {
-      name: 'search: skips without brand.url',
-      run: async (ctx) => {
-        const result = await runService(brandConfig({ url: '' }), { gsc: fakeGsc() });
-        ctx.expect(result.status).toBe('skipped');
-        ctx.expect(result.reason).toMatch(/brand\.url/);
-      },
-    },
+    const result = await runService(brandConfig({ gaLinked: true }), {
+      gsc,
+      cloudflare: fakeCf({ txtRecords: [{ id: 'r1', type: 'TXT', name: DOMAIN, content: `"${TOKEN}"` }] }),
+    });
 
-    {
-      name: 'search: a default Pages brand.url is no domain, so setup skips with the one reason before any property call',
-      run: async (ctx) => {
-        const gsc = fakeGsc();
-        const result = await runService(brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }), { gsc });
+    expect(result.status).toBe('success');
+    expect(gsc.callsTo('addSite').length).toBe(1);
+  });
 
-        ctx.expect(result.status).toBe('skipped');
-        ctx.expect(result.reason).toBe('brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
-        ctx.expect(gsc.calls).toEqual([]);
-      },
-    },
+  test('search: no Cloudflare token → manual TXT record + warned', async () => {
+    const gsc = fakeGsc({
+      listSites: [],
+      getVerificationToken: { token: TOKEN },
+    });
 
-    // ─── Converged no-op ─────────────────────────────────────────────────────────
+    const result = await runService(brandConfig(), { gsc, cloudflare: null });
 
-    {
-      name: 'search: a fully converged brand is a zero-mutation no-op across all 3 operations',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
-          listSitemaps: [{ path: SITEMAP_URL }],
-        });
+    expect(result.status).toBe('warned');
+    expect(result.output.property.manualRecord).toStrictEqual({ name: DOMAIN, type: 'TXT', content: TOKEN });
+    expect(gsc.callsTo('addSite').length).toBe(0);
+  });
 
-        const result = await runService(brandConfig({ gaLinked: true }), { gsc });
+  test('search: subdomain brands verify at the subdomain label in the apex zone', async () => {
+    const gsc = fakeGsc({
+      listSites: [],
+      getVerificationToken: { token: TOKEN },
+      verifySite: {},
+      addSite: {},
+      listSitemaps: [{ path: `https://app.${DOMAIN}/sitemap.xml` }],
+    });
+    const cf = fakeCf({ zone: { id: 'zone-1', name: DOMAIN } });
 
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(gsc.mutations().length).toBe(0);
-        ctx.expect(result.state.propertyUrl).toBe(PROPERTY_URL);
-        ctx.expect(result.state.permissionLevel).toBe('siteOwner');
-        ctx.expect(result.output.sitemaps.existing).toBe(1);
-      },
-    },
+    const result = await runService(brandConfig({ url: `https://app.${DOMAIN}`, gaLinked: true }), {
+      gsc,
+      cloudflare: cf,
+    });
 
-    // ─── Property creation / verification ────────────────────────────────────────
+    expect(cf.calls[0].name).toBe(DOMAIN); // zone lookup at the APEX
+    const post = cf.mutations().find((c) => c.httpMethod === 'POST');
+    expect(post.body.name).toBe('app');
+    expect(result.state.propertyUrl).toBe(`sc-domain:app.${DOMAIN}`);
+  });
 
-    {
-      name: 'search: missing property is verified via TXT and added in one pass',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [],
-          getVerificationToken: { token: TOKEN, method: 'DNS_TXT' },
-          verifySite: { site: { identifier: DOMAIN } },
-          addSite: { added: true },
-          listSitemaps: [{ path: SITEMAP_URL }],
-        });
-        const cf = fakeCf();
+  // ─── GA association ──────────────────────────────────────────────────────────
+  test('search: unconfirmed GA association warns with the associations URL (no API exists)', async () => {
+    const gsc = fakeGsc({
+      listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
+      listSitemaps: [{ path: SITEMAP_URL }],
+    });
 
-        const result = await runService(brandConfig({ gaLinked: true }), {
-          gsc,
-          cloudflare: cf,
-        });
+    const result = await runService(brandConfig(), { gsc });
 
-        ctx.expect(result.status).toBe('success');
+    expect(result.status).toBe('warned');
+    expect(result.output.gaLink.associationsUrl).toMatch(/resource_id=sc-domain%3A/);
+    expect(gsc.mutations().length).toBe(0);
+  });
 
-        // TXT record posted at the apex with the quoted token
-        const posts = cf.mutations().filter((c) => c.httpMethod === 'POST');
-        ctx.expect(posts.length).toBe(1);
-        ctx.expect(posts[0].body.type).toBe('TXT');
-        ctx.expect(posts[0].body.name).toBe('@');
-        ctx.expect(posts[0].body.content).toBe(`"${TOKEN}"`);
+  test('search: interactive GA-association is Enter-gated, confirm stamps gaLinked, service passes', async () => {
+    const gsc = fakeGsc({
+      listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
+      listSitemaps: [{ path: SITEMAP_URL }],
+    });
 
-        ctx.expect(gsc.callsTo('verifySite')[0].args).toEqual([DOMAIN, 'DNS_TXT', 'INET_DOMAIN']);
-        ctx.expect(gsc.callsTo('addSite')[0].args).toEqual([PROPERTY_URL]);
-        ctx.expect(result.state.propertyUrl).toBe(PROPERTY_URL);
-        ctx.expect(result.state.verificationMethod).toBe('DNS_TXT');
-      },
-    },
+    // pressEnterToOpen launches via prompt's openInBrowser — stub it
+    const promptModule = require('@omega.js/devkit/prompt');
+    const opened = [];
+    const realOpen = promptModule.openInBrowser;
+    promptModule.openInBrowser = (url) => { opened.push(url); return true; };
+    const tty = openTtyPrompt();
+    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
 
-    {
-      name: 'search: stale verification records are replaced, not accumulated',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [],
-          getVerificationToken: { token: TOKEN },
-          verifySite: {},
-          addSite: {},
-          listSitemaps: [{ path: SITEMAP_URL }],
-        });
-        const cf = fakeCf({
-          txtRecords: [
-            { id: 'rec-old', type: 'TXT', name: DOMAIN, content: '"google-site-verification=oldStaleToken"' },
-            { id: 'rec-spf', type: 'TXT', name: DOMAIN, content: 'v=spf1 include:_spf.google.com -all' },
-          ],
-        });
+    try {
+      const run = runService(brandConfig(), { gsc, brandRoot });
+      await tty.answer('Press Enter to open the Search Console associations page', '\r');
+      await tty.answer(`Search Console associated with GA property ${GA_PROPERTY}?`, 'y\r');
+      const result = await run;
 
-        await runService(brandConfig({ gaLinked: true }), {
-          gsc,
-          cloudflare: cf,
-        });
+      expect(result.status).toBe('success');
+      // The confirm's ONE home is omega.json5 (#434) — nothing can re-check it
+      expect(readConfigSource(brandRoot)).toMatch(/gaLinked: true/);
+      expect(opened[0]).toMatch(/search\.google\.com\/search-console\/settings\/associations/);
+      expect(gsc.mutations().length).toBe(0);
+    } finally {
+      promptModule.openInBrowser = realOpen;
+      tty.close();
+    }
+  });
 
-        const deletes = cf.mutations().filter((c) => c.httpMethod === 'DELETE');
-        ctx.expect(deletes.length).toBe(1); // the stale google token — the SPF record is untouched
-        ctx.expect(deletes[0].endpoint).toMatch(/rec-old/);
-        ctx.expect(cf.mutations().filter((c) => c.httpMethod === 'POST').length).toBe(1);
-      },
-    },
+  test('search: no GA property configured → nothing to associate, no warn', async () => {
+    const gsc = fakeGsc({
+      listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
+      listSitemaps: [{ path: SITEMAP_URL }],
+    });
 
-    {
-      name: 'search: verification still propagating warns and defers the add',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [],
-          getVerificationToken: { token: TOKEN },
-          verifySite: () => {
-            throw new Error('HTTP 400: The necessary verification token could not be found on your site.');
-          },
-        });
-        const cf = fakeCf();
+    const result = await runService(brandConfig({ gaProperty: null }), { gsc });
 
-        const result = await runService(brandConfig(), { gsc, cloudflare: cf });
+    expect(result.status).toBe('success');
+    expect(result.output?.gaLink).toBe(undefined);
+  });
 
-        ctx.expect(result.status).toBe('warned');
-        ctx.expect(gsc.callsTo('addSite').length).toBe(0);
-        // TXT was written — the rerun only needs to verify + add
-        ctx.expect(cf.mutations().filter((c) => c.httpMethod === 'POST').length).toBe(1);
-        // Downstream operations wait for the property (no listSitemaps either)
-        ctx.expect(gsc.callsTo('listSitemaps').length).toBe(0);
-      },
-    },
+  // ─── Sitemaps ────────────────────────────────────────────────────────────────
+  test('search: missing sitemaps are submitted; existing ones are left alone', async () => {
+    const gsc = fakeGsc({
+      listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
+      listSitemaps: [],
+      submitSitemap: { submitted: true },
+    });
 
-    {
-      name: 'search: an already-verified domain still gets the property added',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [],
-          getVerificationToken: { token: TOKEN },
-          verifySite: () => {
-            throw new Error('HTTP 400: Site has already been verified by this user.');
-          },
-          addSite: {},
-          listSitemaps: [{ path: SITEMAP_URL }],
-        });
+    const result = await runService(brandConfig({ gaLinked: true }), { gsc });
 
-        const result = await runService(brandConfig({ gaLinked: true }), {
-          gsc,
-          cloudflare: fakeCf({ txtRecords: [{ id: 'r1', type: 'TXT', name: DOMAIN, content: `"${TOKEN}"` }] }),
-        });
+    const submits = gsc.callsTo('submitSitemap');
+    expect(submits.length).toBe(1);
+    expect(submits[0].args).toStrictEqual([PROPERTY_URL, SITEMAP_URL]);
+    expect(result.output.sitemaps.submitted).toBe(1);
+  });
 
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(gsc.callsTo('addSite').length).toBe(1);
-      },
-    },
+  test('search: submitSitemap = false skips submission without reading', async () => {
+    const config = brandConfig({ gaLinked: true });
+    config.search.providers.searchConsole.submitSitemap = false;
 
-    {
-      name: 'search: no Cloudflare token → manual TXT record + warned',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [],
-          getVerificationToken: { token: TOKEN },
-        });
+    const gsc = fakeGsc({
+      listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
+    });
 
-        const result = await runService(brandConfig(), { gsc, cloudflare: null });
+    const result = await runService(config, {
+      gsc,
+    });
 
-        ctx.expect(result.status).toBe('warned');
-        ctx.expect(result.output.property.manualRecord).toEqual({ name: DOMAIN, type: 'TXT', content: TOKEN });
-        ctx.expect(gsc.callsTo('addSite').length).toBe(0);
-      },
-    },
+    expect(result.status).toBe('success');
+    expect(gsc.callsTo('listSitemaps').length).toBe(0);
+  });
 
-    {
-      name: 'search: subdomain brands verify at the subdomain label in the apex zone',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [],
-          getVerificationToken: { token: TOKEN },
-          verifySite: {},
-          addSite: {},
-          listSitemaps: [{ path: `https://app.${DOMAIN}/sitemap.xml` }],
-        });
-        const cf = fakeCf({ zone: { id: 'zone-1', name: DOMAIN } });
+  test('search: brands without a web target have no sitemap to submit', async () => {
+    const gsc = fakeGsc({
+      listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
+    });
 
-        const result = await runService(brandConfig({ url: `https://app.${DOMAIN}`, gaLinked: true }), {
-          gsc,
-          cloudflare: cf,
-        });
+    const result = await runService(brandConfig({ targets: { backend: { type: 'backend' } }, gaLinked: true }), {
+      gsc,
+    });
 
-        ctx.expect(cf.calls[0].name).toBe(DOMAIN); // zone lookup at the APEX
-        const post = cf.mutations().find((c) => c.httpMethod === 'POST');
-        ctx.expect(post.body.name).toBe('app');
-        ctx.expect(result.state.propertyUrl).toBe(`sc-domain:app.${DOMAIN}`);
-      },
-    },
+    expect(result.status).toBe('success');
+    expect(gsc.callsTo('listSitemaps').length).toBe(0);
+    expect(gsc.callsTo('submitSitemap').length).toBe(0);
+  });
 
-    // ─── GA association ──────────────────────────────────────────────────────────
+  // ─── Dry-run ─────────────────────────────────────────────────────────────────
+  test('search: dry-run on a fully drifted brand performs zero mutations', async () => {
+    const gsc = fakeGsc({ listSites: [] });
+    const cf = fakeCf();
 
-    {
-      name: 'search: unconfirmed GA association warns with the associations URL (no API exists)',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
-          listSitemaps: [{ path: SITEMAP_URL }],
-        });
+    const result = await runService(brandConfig(), {
+      gsc,
+      cloudflare: cf,
+      options: { dryRun: true },
+    });
 
-        const result = await runService(brandConfig(), { gsc });
+    expect(gsc.mutations().length).toBe(0); // not even a verification token is minted
+    expect(cf.calls.length).toBe(0);
+    expect(result.output.property.planned).toBe('verify-and-add');
+  });
 
-        ctx.expect(result.status).toBe('warned');
-        ctx.expect(result.output.gaLink.associationsUrl).toMatch(/resource_id=sc-domain%3A/);
-        ctx.expect(gsc.mutations().length).toBe(0);
-      },
-    },
-
-    {
-      name: 'search: interactive GA-association is Enter-gated, confirm stamps gaLinked, service passes',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
-          listSitemaps: [{ path: SITEMAP_URL }],
-        });
-
-        // pressEnterToOpen launches via prompt's openInBrowser — stub it
-        const promptModule = require('@omega.js/devkit/prompt');
-        const opened = [];
-        const realOpen = promptModule.openInBrowser;
-        promptModule.openInBrowser = (url) => { opened.push(url); return true; };
-        const tty = openTtyPrompt();
-        const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
-
-        try {
-          const run = runService(brandConfig(), { gsc, brandRoot });
-          await tty.answer('Press Enter to open the Search Console associations page', '\r');
-          await tty.answer(`Search Console associated with GA property ${GA_PROPERTY}?`, 'y\r');
-          const result = await run;
-
-          ctx.expect(result.status).toBe('success');
-          // The confirm's ONE home is omega.json5 (#434) — nothing can re-check it
-          ctx.expect(readConfigSource(brandRoot)).toMatch(/gaLinked: true/);
-          ctx.expect(opened[0]).toMatch(/search\.google\.com\/search-console\/settings\/associations/);
-          ctx.expect(gsc.mutations().length).toBe(0);
-        } finally {
-          promptModule.openInBrowser = realOpen;
-          tty.close();
+  test('search: interactive run polls verification until DNS propagates, then adds the property', async () => {
+    let verifies = 0;
+    const gsc = fakeGsc({
+      listSites: [],
+      getVerificationToken: { token: TOKEN },
+      verifySite: () => {
+        verifies++;
+        if (verifies === 1) {
+          throw new Error('HTTP 400: The necessary verification token could not be found on your site.');
         }
+        return { site: { identifier: DOMAIN } };
       },
-    },
+      addSite: { added: true },
+      listSitemaps: [{ path: SITEMAP_URL }],
+    });
+    const cf = fakeCf();
+    const tty = openTtyPrompt();
 
-    {
-      name: 'search: no GA property configured → nothing to associate, no warn',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
-          listSitemaps: [{ path: SITEMAP_URL }],
+    try {
+      const result = await runService(brandConfig({ gaLinked: true }), {
+        gsc,
+        cloudflare: cf,
         });
 
-        const result = await runService(brandConfig({ gaProperty: null }), { gsc });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(result.output?.gaLink).toBe(undefined);
-      },
-    },
-
-    // ─── Sitemaps ────────────────────────────────────────────────────────────────
-
-    {
-      name: 'search: missing sitemaps are submitted; existing ones are left alone',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
-          listSitemaps: [],
-          submitSitemap: { submitted: true },
-        });
-
-        const result = await runService(brandConfig({ gaLinked: true }), { gsc });
-
-        const submits = gsc.callsTo('submitSitemap');
-        ctx.expect(submits.length).toBe(1);
-        ctx.expect(submits[0].args).toEqual([PROPERTY_URL, SITEMAP_URL]);
-        ctx.expect(result.output.sitemaps.submitted).toBe(1);
-      },
-    },
-
-    {
-      name: 'search: submitSitemap = false skips submission without reading',
-      run: async (ctx) => {
-        const config = brandConfig({ gaLinked: true });
-        config.search.providers.searchConsole.submitSitemap = false;
-
-        const gsc = fakeGsc({
-          listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
-        });
-
-        const result = await runService(config, {
-          gsc,
-        });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(gsc.callsTo('listSitemaps').length).toBe(0);
-      },
-    },
-
-    {
-      name: 'search: brands without a web target have no sitemap to submit',
-      run: async (ctx) => {
-        const gsc = fakeGsc({
-          listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
-        });
-
-        const result = await runService(brandConfig({ targets: { backend: { type: 'backend' } }, gaLinked: true }), {
-          gsc,
-        });
-
-        ctx.expect(result.status).toBe('success');
-        ctx.expect(gsc.callsTo('listSitemaps').length).toBe(0);
-        ctx.expect(gsc.callsTo('submitSitemap').length).toBe(0);
-      },
-    },
-
-    // ─── Dry-run ─────────────────────────────────────────────────────────────────
-
-    {
-      name: 'search: dry-run on a fully drifted brand performs zero mutations',
-      run: async (ctx) => {
-        const gsc = fakeGsc({ listSites: [] });
-        const cf = fakeCf();
-
-        const result = await runService(brandConfig(), {
-          gsc,
-          cloudflare: cf,
-          options: { dryRun: true },
-        });
-
-        ctx.expect(gsc.mutations().length).toBe(0); // not even a verification token is minted
-        ctx.expect(cf.calls.length).toBe(0);
-        ctx.expect(result.output.property.planned).toBe('verify-and-add');
-      },
-    },
-
-    {
-      name: 'search: interactive run polls verification until DNS propagates, then adds the property',
-      run: async (ctx) => {
-        let verifies = 0;
-        const gsc = fakeGsc({
-          listSites: [],
-          getVerificationToken: { token: TOKEN },
-          verifySite: () => {
-            verifies++;
-            if (verifies === 1) {
-              throw new Error('HTTP 400: The necessary verification token could not be found on your site.');
-            }
-            return { site: { identifier: DOMAIN } };
-          },
-          addSite: { added: true },
-          listSitemaps: [{ path: SITEMAP_URL }],
-        });
-        const cf = fakeCf();
-        const tty = openTtyPrompt();
-
-        try {
-          const result = await runService(brandConfig({ gaLinked: true }), {
-            gsc,
-            cloudflare: cf,
-            });
-
-          ctx.expect(result.status).toBe('success');
-          ctx.expect(verifies).toBe(2); // initial attempt + the poll's first re-check
-          ctx.expect(gsc.callsTo('addSite')[0].args).toEqual([PROPERTY_URL]);
-          ctx.expect(result.state.propertyUrl).toBe(PROPERTY_URL);
-        } finally {
-          tty.close();
-        }
-      },
-    },
-  ],
+      expect(result.status).toBe('success');
+      expect(verifies).toBe(2); // initial attempt + the poll's first re-check
+      expect(gsc.callsTo('addSite')[0].args).toStrictEqual([PROPERTY_URL]);
+      expect(result.state.propertyUrl).toBe(PROPERTY_URL);
+    } finally {
+      tty.close();
+    }
+  });
 });

@@ -4,7 +4,7 @@
  * workspace → update → testing loop, idempotent rerun, and hard failure on
  * an unloadable brand config (secret-shaped keys).
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -141,608 +141,519 @@ async function captureLogAsync(fn) {
   return lines.join('\n');
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'manage',
-  setup: () => {
+describe('manage', () => {
+  before(() => {
     restoreClaude = createMachine({
       marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
       installed: { 'omega@omega': MANAGER_VERSION },
       published: MANAGER_VERSION,
     }).activate();
-  },
-  cleanup: () => restoreClaude(),
-  tests: [
-    // ─── Brand root resolution ───────────────────────────────────────────────────
+  });
+  after(() => restoreClaude());
 
-    {
-      name: 'resolveBrandRoot: from the root, from inside a target, from a nested dir',
-      run: (ctx) => {
-        const root = stageBrand();
-        const nested = path.join(root, 'targets', 'web', 'src', 'deep');
-        fs.mkdirSync(nested, { recursive: true });
+  // ─── Brand root resolution ───────────────────────────────────────────────────
+  test('resolveBrandRoot: from the root, from inside a target, from a nested dir', () => {
+    const root = stageBrand();
+    const nested = path.join(root, 'targets', 'web', 'src', 'deep');
+    fs.mkdirSync(nested, { recursive: true });
 
-        ctx.expect(resolveBrandRoot(root)).toBe(root);
-        ctx.expect(resolveBrandRoot(path.join(root, 'targets', 'web'))).toBe(root);
-        ctx.expect(resolveBrandRoot(nested)).toBe(root);
-      },
-    },
+    expect(resolveBrandRoot(root)).toBe(root);
+    expect(resolveBrandRoot(path.join(root, 'targets', 'web'))).toBe(root);
+    expect(resolveBrandRoot(nested)).toBe(root);
+  });
 
-    {
-      name: 'resolveBrandRoot: a target\'s own config dir never masquerades as the brand root',
-      run: (ctx) => {
-        const root = stageBrand();
-        // Give the target its own config/omega.json5 — resolution from inside it must
-        // still climb to the BRAND root
-        const targetConfig = path.join(root, 'targets', 'web', 'config');
-        fs.mkdirSync(targetConfig, { recursive: true });
-        fs.writeFileSync(path.join(targetConfig, 'omega.json5'), `{ targets: { web: { type: 'web' } } }`);
+  test('resolveBrandRoot: a target\'s own config dir never masquerades as the brand root', () => {
+    const root = stageBrand();
+    // Give the target its own config/omega.json5 — resolution from inside it must
+    // still climb to the BRAND root
+    const targetConfig = path.join(root, 'targets', 'web', 'config');
+    fs.mkdirSync(targetConfig, { recursive: true });
+    fs.writeFileSync(path.join(targetConfig, 'omega.json5'), `{ targets: { web: { type: 'web' } } }`);
 
-        ctx.expect(resolveBrandRoot(path.join(root, 'targets', 'web'))).toBe(root);
-      },
-    },
+    expect(resolveBrandRoot(path.join(root, 'targets', 'web'))).toBe(root);
+  });
 
-    {
-      name: 'resolveBrandRoot: a brand nested in a parent workspace\'s targets/ dir still resolves (sandbox-brand case)',
-      run: (ctx) => {
-        // {outer}/targets/my-brand/{config,targets/web}: no config above my-brand,
-        // so my-brand is the brand root even though it sits under a targets/ dir
-        const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-outer-'));
-        const brandRoot = path.join(outer, 'targets', 'my-brand');
-        fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
-        fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), BRAND_CONFIG);
-        const web = path.join(brandRoot, 'targets', 'web');
-        fs.mkdirSync(web, { recursive: true });
+  test('resolveBrandRoot: a brand nested in a parent workspace\'s targets/ dir still resolves (sandbox-brand case)', () => {
+    // {outer}/targets/my-brand/{config,targets/web}: no config above my-brand,
+    // so my-brand is the brand root even though it sits under a targets/ dir
+    const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-outer-'));
+    const brandRoot = path.join(outer, 'targets', 'my-brand');
+    fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
+    fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), BRAND_CONFIG);
+    const web = path.join(brandRoot, 'targets', 'web');
+    fs.mkdirSync(web, { recursive: true });
 
-        ctx.expect(resolveBrandRoot(brandRoot)).toBe(brandRoot);
-        ctx.expect(resolveBrandRoot(web)).toBe(brandRoot);
-      },
-    },
+    expect(resolveBrandRoot(brandRoot)).toBe(brandRoot);
+    expect(resolveBrandRoot(web)).toBe(brandRoot);
+  });
 
-    {
-      name: 'resolveBrandRoot: null outside any brand',
-      run: (ctx) => {
-        const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-empty-'));
-        ctx.expect(resolveBrandRoot(empty)).toBe(null);
-      },
-    },
+  test('resolveBrandRoot: null outside any brand', () => {
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-empty-'));
+    expect(resolveBrandRoot(empty)).toBe(null);
+  });
 
-    // ─── Target dir → target mapping ─────────────────────────────────────────────
-
-    {
-      name: 'discoverTargets: the brand\'s own declaration types the dir, whatever the dir is named (#886)',
-      run: (ctx) => {
-        const root = stageBrand({
-          config: `{
+  // ─── Target dir → target mapping ─────────────────────────────────────────────
+  test('discoverTargets: the brand\'s own declaration types the dir, whatever the dir is named (#886)', () => {
+    const root = stageBrand({
+      config: `{
       brand: { id: 'fixture-brand', name: 'Fixture', url: 'https://fixture-brand.test' },
       targets: { web: { type: 'web' }, docs: { type: 'web' } },
     }`,
-        });
-        fs.mkdirSync(path.join(root, 'targets', 'docs'), { recursive: true });
+    });
+    fs.mkdirSync(path.join(root, 'targets', 'docs'), { recursive: true });
 
-        const byName = Object.fromEntries(discoverTargets(root).map((entry) => [entry.name, entry.target]));
-        ctx.expect(byName.web).toBe('web');
-        ctx.expect(byName.docs, 'a second web-typed target needs no naming convention').toBe('web');
-      },
-    },
+    const byName = Object.fromEntries(discoverTargets(root).map((entry) => [entry.name, entry.target]));
+    expect(byName.web).toBe('web');
+    expect(byName.docs, 'a second web-typed target needs no naming convention').toBe('web');
+  });
 
-    {
-      name: 'loadBrand: a dir the brand never declares maps via its own config, and nothing else is unmapped',
-      run: (ctx) => {
-        const root = stageBrand();
+  test('loadBrand: a dir the brand never declares maps via its own config, and nothing else is unmapped', () => {
+    const root = stageBrand();
 
-        // targets/api declares targets.backend in its target-root config/omega.json5
-        // (ONE authored location for every target since the src/dist pillar —
-        // functions/config is staged output now) and the brand file never names it
-        const apiConfig = path.join(root, 'targets', 'api', 'config');
-        fs.mkdirSync(apiConfig, { recursive: true });
-        fs.writeFileSync(path.join(apiConfig, 'omega.json5'), `{ targets: { backend: { type: 'backend' } } }`);
+    // targets/api declares targets.backend in its target-root config/omega.json5
+    // (ONE authored location for every target since the src/dist pillar —
+    // functions/config is staged output now) and the brand file never names it
+    const apiConfig = path.join(root, 'targets', 'api', 'config');
+    fs.mkdirSync(apiConfig, { recursive: true });
+    fs.writeFileSync(path.join(apiConfig, 'omega.json5'), `{ targets: { backend: { type: 'backend' } } }`);
 
-        const brand = loadBrand(root);
-        ctx.expect(brand.id).toBe('fixture-brand');
-        ctx.expect(brand.enabledTargets).toEqual(['web']);
+    const brand = loadBrand(root);
+    expect(brand.id).toBe('fixture-brand');
+    expect(brand.enabledTargets).toStrictEqual(['web']);
 
-        const byName = Object.fromEntries(brand.targets.map((entry) => [entry.name, entry.target]));
-        ctx.expect(byName.web).toBe('web');
-        ctx.expect(byName.api).toBe('backend');
-      },
-    },
+    const byName = Object.fromEntries(brand.targets.map((entry) => [entry.name, entry.target]));
+    expect(byName.web).toBe('web');
+    expect(byName.api).toBe('backend');
+  });
 
-    {
-      name: 'loadBrand: config load failure lands in configError, never throws',
-      run: (ctx) => {
-        const root = stageBrand({
-          config: `{ brand: { id: 'x', name: 'X' }, connections: { clientSecret: 'oops' }, targets: { web: { type: 'web' } } }`,
-        });
+  test('loadBrand: config load failure lands in configError, never throws', () => {
+    const root = stageBrand({
+      config: `{ brand: { id: 'x', name: 'X' }, connections: { clientSecret: 'oops' }, targets: { web: { type: 'web' } } }`,
+    });
 
-        const brand = loadBrand(root);
-        ctx.expect(brand.configError).toMatch(/Secret-shaped keys/);
-        ctx.expect(brand.enabledTargets).toEqual([]);
-      },
-    },
+    const brand = loadBrand(root);
+    expect(brand.configError).toMatch(/Secret-shaped keys/);
+    expect(brand.enabledTargets).toStrictEqual([]);
+  });
 
-    {
-      name: 'loadBrand: templates { domain } from brand.url',
-      run: (ctx) => {
-        const root = stageBrand({
-          config: `{
+  test('loadBrand: templates { domain } from brand.url', () => {
+    const root = stageBrand({
+      config: `{
       brand: { id: 'fixture-brand', name: 'Fixture', url: 'https://fixture-brand.test', contact: { email: 'support@{ domain }' } },
       targets: { web: { type: 'web' } },
     }`,
-        });
+    });
 
-        const brand = loadBrand(root);
-        ctx.expect(brand.config.brand.contact.email).toBe('support@fixture-brand.test');
+    const brand = loadBrand(root);
+    expect(brand.config.brand.contact.email).toBe('support@fixture-brand.test');
+  });
+
+  test('discoverTargets: a brand still on apps/ fails LOUD with the migration pointer, never a zero-target walk', () => {
+    const root = stageLegacyBrand();
+
+    expect(() => discoverTargets(root)).toThrow(/still carries apps\/ instead of targets\/ \(#443\)/);
+    expect(() => loadBrand(root)).toThrow(/--migration=targets-rename --execute/);
+  });
+
+  test('runManage: --migration=targets-rename runs the rename ALONE — the one brand discovery refuses to walk', async () => {
+    const root = stageLegacyBrand();
+
+    const audit = await runManage(root, { migration: 'targets-rename' });
+    expect(audit.hasErrors).toBe(false);
+    expect(audit.results.migrations.output.targetsRename.audit).toBe(true);
+    expect(fs.existsSync(path.join(root, 'apps', 'web')), 'the default run moved nothing').toBeTruthy();
+
+    const report = await runManage(root, { migration: 'targets-rename', execute: true });
+    expect(report.hasErrors).toBe(false);
+    expect(!fs.existsSync(path.join(root, 'apps')), 'apps/ is gone').toBeTruthy();
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).workspaces).toStrictEqual(['targets/*']);
+
+    // …and the brand the migration fixed now loads like any other
+    expect(loadBrand(root).targets.map((entry) => entry.name)).toStrictEqual(['web']);
+  });
+
+  // #586 — the manage walk judges every key on the RESOLVED cascade (it mints a
+  // missing one into the brand .env), so a value that lives only in an
+  // environment overlay has to be visible to it. Without the overlay in the
+  // chain, `.env.production` would read as absent and the mint lane would write
+  // a second value over the top of it.
+  //
+  // The overlay it reads is PINNED to production: manage reconciles real
+  // infrastructure with production credentials, so the shell's incidental
+  // environment never decides which key the walk judges.
+  test('runManage: the env chain reads the brand .env.production overlay, whatever the shell says', async () => {
+    const root = stageBrand();
+    const saved = { ENVIRONMENT: process.env.ENVIRONMENT, OMEGA_ENVIRONMENT: process.env.OMEGA_ENVIRONMENT };
+
+    fs.writeFileSync(path.join(root, '.env'), 'FIXTURE_OVERLAY_KEY="from-the-base"\n');
+    fs.writeFileSync(path.join(root, '.env.development'), 'FIXTURE_OVERLAY_KEY="from-the-development-overlay"\n');
+    fs.writeFileSync(path.join(root, '.env.production'), 'FIXTURE_OVERLAY_KEY="from-the-production-overlay"\n');
+
+    try {
+      delete process.env.FIXTURE_OVERLAY_KEY;
+      delete process.env.OMEGA_ENVIRONMENT;
+      process.env.ENVIRONMENT = 'development';
+
+      await runManage(root, { ...FAKE_FETCH_200 });
+
+      expect(process.env.FIXTURE_OVERLAY_KEY, 'the manage lane pins production — a development shell never swaps the overlay').toBe('from-the-production-overlay');
+    } finally {
+      delete process.env.FIXTURE_OVERLAY_KEY;
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('runManage: full loop — workspace, update (build), testing all pass; run output + gitignore written', async () => {
+    const root = stageBrand();
+
+    const report = await runManage(root, { ...FAKE_FETCH_200 });
+
+    expect(report.hasErrors).toBe(false);
+    expect(report.results.workspace.status).toBe('success');
+    // No repo block configured (its presence is the switch, #883) → clean skip
+    expect(report.results.repo.status).toBe('skipped');
+    expect(report.results.repo.reason).toMatch(/repo\.owner/);
+    // No CLOUDFLARE_TOKEN in the environment → clean skip
+    expect(report.results.edge.status).toBe('skipped');
+    expect(report.results.edge.reason).toMatch(/CLOUDFLARE_TOKEN/);
+    // No domain.providers registrar configured → clean skip
+    expect(report.results.domain.status).toBe('skipped');
+    expect(report.results.domain.reason).toMatch(/domain\.providers/);
+    // No project id means "not yet chosen", so cloud still asks for its Google
+    // client keys; none in the environment → clean skip naming them
+    expect(report.results.cloud.status).toBe('skipped');
+    expect(report.results.cloud.reason).toMatch(/GOOGLE_CLIENT_ID/);
+    // No reCAPTCHA secret in the environment → clean skip (the site key is
+    // config now, #893, so the env skip names the secret half alone)
+    expect(report.results.captcha.status).toBe('skipped');
+    expect(report.results.captcha.reason).toMatch(/RECAPTCHA_SECRET_KEY/);
+    // No analytics providers configured → clean skip
+    expect(report.results.analytics.status).toBe('skipped');
+    expect(report.results.analytics.reason).toMatch(/no analytics providers/);
+    // No Google credentials in the environment → clean skip
+    expect(report.results.search.status).toBe('skipped');
+    expect(report.results.search.reason).toMatch(/GOOGLE_CLIENT_ID/);
+    // No advertising provider authored → clean skip (wave-5 F10: through the
+    // REAL pipeline — proves the DEFAULTS merge doesn't resurrect the entry)
+    expect(report.results.advertising.status).toBe('skipped');
+    expect(report.results.advertising.reason).toMatch(/no advertising\.providers\.adsense/);
+    // No monitor CHOSEN → clean skip. The role-level switch is a schema default
+    // (#478) so `monitoring.enabled` is always present; the pick still is not —
+    // a default under `providers.sentry` would opt every brand in.
+    expect(report.results.monitoring.status).toBe('skipped');
+    expect(report.results.monitoring.reason).toMatch(/no monitoring\.providers entry/);
+    // No SendGrid API key in the environment → clean skip
+    expect(report.results.campaigns.status).toBe('skipped');
+    expect(report.results.campaigns.reason).toMatch(/SENDGRID_API_KEY/);
+    // No Beehiiv API key in the environment → clean skip
+    expect(report.results.newsletter.status).toBe('skipped');
+    expect(report.results.newsletter.reason).toMatch(/BEEHIIV_API_KEY/);
+    // Fixture has no priced products → clean skip before any provider check
+    expect(report.results.payment.status).toBe('skipped');
+    expect(report.results.payment.reason).toMatch(/no paid products/);
+    // No forms.providers.slapform.formId configured → clean skip
+    expect(report.results.forms.status).toBe('skipped');
+    expect(report.results.forms.reason).toMatch(/forms\.providers\.slapform\.formId/);
+    // No inbound.chat.providers.chatsy.agentId configured → clean skip
+    expect(report.results.chat.status).toBe('skipped');
+    expect(report.results.chat.reason).toMatch(/inbound\.chat\.providers\.chatsy\.agentId/);
+    // Web-only fixture → the email agent has no backend to answer for
+    expect(report.results.email.status).toBe('skipped');
+    expect(report.results.email.reason).toMatch(/no backend target/);
+    // No company-server service account → clean skip
+    expect(report.results.server.status).toBe('skipped');
+    expect(report.results.server.reason).toMatch(/SERVER_SERVICE_ACCOUNT/);
+    // Fixture has no logo sources → clean skip with guidance
+    expect(report.results.assets.status).toBe('skipped');
+    expect(report.results.assets.reason).toMatch(/brandmark\.svg/);
+    // Web-only fixture → no desktop/mobile target to sign for
+    expect(report.results.certificates.status).toBe('skipped');
+    expect(report.results.certificates.reason).toMatch(/no desktop or mobile target/);
+    // No OpenAI key in the environment and no TTY to paste it → clean skip
+    // naming it alone: the Anthropic key is asked only with a backend target
+    expect(report.results.ai.status).toBe('skipped');
+    expect(report.results.ai.reason).toMatch(/OPENAI_API_KEY/);
+    expect(report.results.ai.reason).not.toMatch(/ANTHROPIC_API_KEY/);
+    // No parasite SEO content configured → clean skip with sidecar guidance
+    expect(report.results.seo.status).toBe('skipped');
+    expect(report.results.seo.reason).toMatch(/no SEO content configured/);
+    expect(report.results.update.status).toBe('success');
+    // Web-only fixture → no backend whose Firebase Auth accounts to manage
+    expect(report.results.account.status).toBe('skipped');
+    expect(report.results.account.reason).toMatch(/no backend target/);
+    // Data migrations never run without the explicit --migration flag
+    expect(report.results.migrations.status).toBe('skipped');
+    expect(report.results.migrations.reason).toMatch(/--migration flag not set/);
+    expect(report.results.testing.status).toBe('success');
+
+    // The build actually produced the site
+    expect(fs.existsSync(path.join(root, 'targets', 'web', 'dist', 'index.html'))).toBeTruthy();
+
+    // Install was resolution-gated and skipped (fixture has no deps) — no stray
+    // node_modules materialized
+    const rootSteps = report.results.update.output.results.root.steps;
+    expect(rootSteps[0].phase).toBe('install');
+    expect(rootSteps[0].skipped).toBe(true);
+    expect(!fs.existsSync(path.join(root, 'node_modules'))).toBeTruthy();
+
+    // Transient run output landed in .omega/runs/
+    const runsDir = path.join(root, '.omega', 'runs');
+    expect(fs.readdirSync(runsDir).length).toBe(1);
+    const run = JSON.parse(fs.readFileSync(path.join(runsDir, fs.readdirSync(runsDir)[0]), 'utf8'));
+    expect(run.brandId).toBe('fixture-brand');
+    expect(run.services.map((s) => s.service)).toStrictEqual(['workspace', 'repo', 'edge', 'domain', 'cloud', 'captcha', 'analytics', 'search', 'advertising', 'monitoring', 'campaigns', 'newsletter', 'payment', 'forms', 'chat', 'email', 'server', 'directory', 'assets', 'certificates', 'publishing', 'ai', 'disperse', 'seo', 'update', 'account', 'migrations', 'bookmark', 'testing']);
+
+    // .omega/ got gitignored
+    const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+    expect(gitignore.includes('.omega/')).toBeTruthy();
+  });
+
+  test('runManage: rerun is idempotent — same statuses, single gitignore entry', async () => {
+    const root = stageBrand();
+
+    await runManage(root, { ...FAKE_FETCH_200 });
+    const second = await runManage(root, { ...FAKE_FETCH_200 });
+
+    expect(second.hasErrors).toBe(false);
+    expect(second.results.workspace.status).toBe('success');
+    expect(second.results.testing.status).toBe('success');
+
+    const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+    const entries = gitignore.split('\n').filter((line) => line.trim() === '.omega/');
+    expect(entries.length).toBe(1);
+  });
+
+  test('runManage: a service that ran carries its wall time, in the report and the run record', async () => {
+    const root = stageBrand();
+
+    const report = await runManage(root, { service: 'workspace' });
+
+    expect(typeof report.results.workspace.durationMs).toBe('number');
+    expect(report.results.workspace.durationMs >= 0).toBeTruthy();
+
+    const runsDir = path.join(root, '.omega', 'runs');
+    const run = JSON.parse(fs.readFileSync(path.join(runsDir, fs.readdirSync(runsDir)[0]), 'utf8'));
+    expect(typeof run.services[0].durationMs).toBe('number');
+  });
+
+  test('runManage: a service run() that hits a consent gate warns — the walk continues, the report stays clean (#228)', async () => {
+    const root = stageBrand();
+
+    // A dead Google grant surfaces as the coded throw from inside the service,
+    // past preflight (which only knows what the token store RECORDS).
+    const servicePath = require.resolve('../src/services/repo/index.js');
+    const original = require.cache[servicePath];
+    require.cache[servicePath] = {
+      id: servicePath,
+      filename: servicePath,
+      path: path.dirname(servicePath),
+      loaded: true,
+      exports: {
+        run: async () => {
+          const error = new Error('Google consent required (scopes: webmasters) — run the service once interactively to grant it');
+          error.code = CONSENT_REQUIRED;
+          throw error;
+        },
       },
-    },
+    };
 
-    {
-      name: 'discoverTargets: a brand still on apps/ fails LOUD with the migration pointer, never a zero-target walk',
-      run: (ctx) => {
-        const root = stageLegacyBrand();
+    let report;
+    try {
+      report = await runManage(root, { ...FAKE_FETCH_200 });
+    } finally {
+      if (original) {
+        require.cache[servicePath] = original;
+      } else {
+        delete require.cache[servicePath];
+      }
+    }
 
-        ctx.expect(() => discoverTargets(root)).toThrow(/still carries apps\/ instead of targets\/ \(#443\)/);
-        ctx.expect(() => loadBrand(root)).toThrow(/--migration=targets-rename --execute/);
-      },
-    },
+    expect(report.results.repo.status, 'a pending human gate is not a failure').toBe('warned');
+    expect(report.results.repo.output.auth.needsInteractive).toMatch(/Google consent required/);
+    expect(report.results.testing.status, 'the walk ran on to the last service').toBe('success');
+    expect(report.hasErrors, 'so the dev boot reading this report still starts the stack').toBe(false);
+  });
 
-    {
-      name: 'runManage: --migration=targets-rename runs the rename ALONE — the one brand discovery refuses to walk',
-      run: async (ctx) => {
-        const root = stageLegacyBrand();
+  test('config: the boot lane is the local slice — file work only, and every entry is a real service', () => {
+    expect([...BOOT_SERVICES], 'network/rebuild services stay out — a dev boot waits on this list').toStrictEqual(['workspace', 'assets', 'disperse']);
+    for (const service of BOOT_SERVICES) {
+      expect(SERVICE_ORDER.includes(service), `${service} is not in SERVICE_ORDER — a rename orphaned the lane list`).toBeTruthy();
+    }
+  });
 
-        const audit = await runManage(root, { migration: 'targets-rename' });
-        ctx.expect(audit.hasErrors).toBe(false);
-        ctx.expect(audit.results.migrations.output.targetsRename.audit).toBe(true);
-        ctx.expect(fs.existsSync(path.join(root, 'apps', 'web')), 'the default run moved nothing').toBeTruthy();
+  test('runManage: lane boot walks exactly the boot services, in SERVICE_ORDER order (#228)', async () => {
+    const root = stageBrand();
 
-        const report = await runManage(root, { migration: 'targets-rename', execute: true });
-        ctx.expect(report.hasErrors).toBe(false);
-        ctx.expect(!fs.existsSync(path.join(root, 'apps')), 'apps/ is gone').toBeTruthy();
-        ctx.expect(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).workspaces).toEqual(['targets/*']);
+    const report = await runManage(root, { lane: 'boot' });
 
-        // …and the brand the migration fixed now loads like any other
-        ctx.expect(loadBrand(root).targets.map((entry) => entry.name)).toEqual(['web']);
-      },
-    },
+    expect(Object.keys(report.results), 'the slow lane (cloud, campaigns, update, account…) never runs at boot').toStrictEqual(['workspace', 'assets', 'disperse']);
+    expect(report.hasErrors).toBe(false);
+  });
 
-    // #586 — the manage walk judges every key on the RESOLVED cascade (it mints a
-    // missing one into the brand .env), so a value that lives only in an
-    // environment overlay has to be visible to it. Without the overlay in the
-    // chain, `.env.production` would read as absent and the mint lane would write
-    // a second value over the top of it.
-    //
-    // The overlay it reads is PINNED to production: manage reconciles real
-    // infrastructure with production credentials, so the shell's incidental
-    // environment never decides which key the walk judges.
-    {
-      name: 'runManage: the env chain reads the brand .env.production overlay, whatever the shell says',
-      run: async (ctx) => {
-        const root = stageBrand();
-        const saved = { ENVIRONMENT: process.env.ENVIRONMENT, OMEGA_ENVIRONMENT: process.env.OMEGA_ENVIRONMENT };
+  test('runManage: an unknown lane throws instead of silently walking everything', async () => {
+    const root = stageBrand();
 
-        fs.writeFileSync(path.join(root, '.env'), 'FIXTURE_OVERLAY_KEY="from-the-base"\n');
-        fs.writeFileSync(path.join(root, '.env.development'), 'FIXTURE_OVERLAY_KEY="from-the-development-overlay"\n');
-        fs.writeFileSync(path.join(root, '.env.production'), 'FIXTURE_OVERLAY_KEY="from-the-production-overlay"\n');
+    await expect((() => runManage(root, { lane: 'quick' }))()).rejects.toThrow(/Unknown lane/);
+  });
 
-        try {
-          delete process.env.FIXTURE_OVERLAY_KEY;
-          delete process.env.OMEGA_ENVIRONMENT;
-          process.env.ENVIRONMENT = 'development';
+  test('runManage: --service still wins over a lane (the more specific ask)', async () => {
+    const root = stageBrand();
 
-          await runManage(root, { ...FAKE_FETCH_200 });
+    const report = await runManage(root, { service: 'workspace', lane: 'boot' });
 
-          ctx.expect(process.env.FIXTURE_OVERLAY_KEY, 'the manage lane pins production — a development shell never swaps the overlay').toBe('from-the-production-overlay');
-        } finally {
-          delete process.env.FIXTURE_OVERLAY_KEY;
-          for (const [key, value] of Object.entries(saved)) {
-            if (value === undefined) delete process.env[key];
-            else process.env[key] = value;
-          }
-          fs.rmSync(root, { recursive: true, force: true });
-        }
-      },
-    },
+    expect(Object.keys(report.results)).toStrictEqual(['workspace']);
+  });
 
-    {
-      name: 'runManage: full loop — workspace, update (build), testing all pass; run output + gitignore written',
-      run: async (ctx) => {
-        const root = stageBrand();
+  test('runManage: on a boot lane, preflight still names what MANAGE owes — without walking or failing it (#228)', async () => {
+    const root = stageBrand();
 
-        const report = await runManage(root, { ...FAKE_FETCH_200 });
+    let report;
+    const log = await captureLogAsync(async () => {
+      report = await runManage(root, { lane: 'boot' });
+    });
 
-        ctx.expect(report.hasErrors).toBe(false);
-        ctx.expect(report.results.workspace.status).toBe('success');
-        // No repo block configured (its presence is the switch, #883) → clean skip
-        ctx.expect(report.results.repo.status).toBe('skipped');
-        ctx.expect(report.results.repo.reason).toMatch(/repo\.owner/);
-        // No CLOUDFLARE_TOKEN in the environment → clean skip
-        ctx.expect(report.results.edge.status).toBe('skipped');
-        ctx.expect(report.results.edge.reason).toMatch(/CLOUDFLARE_TOKEN/);
-        // No domain.providers registrar configured → clean skip
-        ctx.expect(report.results.domain.status).toBe('skipped');
-        ctx.expect(report.results.domain.reason).toMatch(/domain\.providers/);
-        // No project id means "not yet chosen", so cloud still asks for its Google
-        // client keys; none in the environment → clean skip naming them
-        ctx.expect(report.results.cloud.status).toBe('skipped');
-        ctx.expect(report.results.cloud.reason).toMatch(/GOOGLE_CLIENT_ID/);
-        // No reCAPTCHA secret in the environment → clean skip (the site key is
-        // config now, #893, so the env skip names the secret half alone)
-        ctx.expect(report.results.captcha.status).toBe('skipped');
-        ctx.expect(report.results.captcha.reason).toMatch(/RECAPTCHA_SECRET_KEY/);
-        // No analytics providers configured → clean skip
-        ctx.expect(report.results.analytics.status).toBe('skipped');
-        ctx.expect(report.results.analytics.reason).toMatch(/no analytics providers/);
-        // No Google credentials in the environment → clean skip
-        ctx.expect(report.results.search.status).toBe('skipped');
-        ctx.expect(report.results.search.reason).toMatch(/GOOGLE_CLIENT_ID/);
-        // No advertising provider authored → clean skip (wave-5 F10: through the
-        // REAL pipeline — proves the DEFAULTS merge doesn't resurrect the entry)
-        ctx.expect(report.results.advertising.status).toBe('skipped');
-        ctx.expect(report.results.advertising.reason).toMatch(/no advertising\.providers\.adsense/);
-        // No monitor CHOSEN → clean skip. The role-level switch is a schema default
-        // (#478) so `monitoring.enabled` is always present; the pick still is not —
-        // a default under `providers.sentry` would opt every brand in.
-        ctx.expect(report.results.monitoring.status).toBe('skipped');
-        ctx.expect(report.results.monitoring.reason).toMatch(/no monitoring\.providers entry/);
-        // No SendGrid API key in the environment → clean skip
-        ctx.expect(report.results.campaigns.status).toBe('skipped');
-        ctx.expect(report.results.campaigns.reason).toMatch(/SENDGRID_API_KEY/);
-        // No Beehiiv API key in the environment → clean skip
-        ctx.expect(report.results.newsletter.status).toBe('skipped');
-        ctx.expect(report.results.newsletter.reason).toMatch(/BEEHIIV_API_KEY/);
-        // Fixture has no priced products → clean skip before any provider check
-        ctx.expect(report.results.payment.status).toBe('skipped');
-        ctx.expect(report.results.payment.reason).toMatch(/no paid products/);
-        // No forms.providers.slapform.formId configured → clean skip
-        ctx.expect(report.results.forms.status).toBe('skipped');
-        ctx.expect(report.results.forms.reason).toMatch(/forms\.providers\.slapform\.formId/);
-        // No inbound.chat.providers.chatsy.agentId configured → clean skip
-        ctx.expect(report.results.chat.status).toBe('skipped');
-        ctx.expect(report.results.chat.reason).toMatch(/inbound\.chat\.providers\.chatsy\.agentId/);
-        // Web-only fixture → the email agent has no backend to answer for
-        ctx.expect(report.results.email.status).toBe('skipped');
-        ctx.expect(report.results.email.reason).toMatch(/no backend target/);
-        // No company-server service account → clean skip
-        ctx.expect(report.results.server.status).toBe('skipped');
-        ctx.expect(report.results.server.reason).toMatch(/SERVER_SERVICE_ACCOUNT/);
-        // Fixture has no logo sources → clean skip with guidance
-        ctx.expect(report.results.assets.status).toBe('skipped');
-        ctx.expect(report.results.assets.reason).toMatch(/brandmark\.svg/);
-        // Web-only fixture → no desktop/mobile target to sign for
-        ctx.expect(report.results.certificates.status).toBe('skipped');
-        ctx.expect(report.results.certificates.reason).toMatch(/no desktop or mobile target/);
-        // No OpenAI key in the environment and no TTY to paste it → clean skip
-        // naming it alone: the Anthropic key is asked only with a backend target
-        ctx.expect(report.results.ai.status).toBe('skipped');
-        ctx.expect(report.results.ai.reason).toMatch(/OPENAI_API_KEY/);
-        ctx.expect(report.results.ai.reason).not.toMatch(/ANTHROPIC_API_KEY/);
-        // No parasite SEO content configured → clean skip with sidecar guidance
-        ctx.expect(report.results.seo.status).toBe('skipped');
-        ctx.expect(report.results.seo.reason).toMatch(/no SEO content configured/);
-        ctx.expect(report.results.update.status).toBe('success');
-        // Web-only fixture → no backend whose Firebase Auth accounts to manage
-        ctx.expect(report.results.account.status).toBe('skipped');
-        ctx.expect(report.results.account.reason).toMatch(/no backend target/);
-        // Data migrations never run without the explicit --migration flag
-        ctx.expect(report.results.migrations.status).toBe('skipped');
-        ctx.expect(report.results.migrations.reason).toMatch(/--migration flag not set/);
-        ctx.expect(report.results.testing.status).toBe('success');
+    // The full setup's gaps are still reported…
+    expect(log).toMatch(/⚑ Preflight/);
+    expect(log).toMatch(/edge — missing CLOUDFLARE_TOKEN/);
+    // …but a manage-lane finding never becomes a result of THIS run
+    expect(report.results.edge, 'an unwalked service records nothing').toBe(undefined);
+    expect(report.hasErrors, 'and never fails the boot').toBe(false);
+  });
 
-        // The build actually produced the site
-        ctx.expect(fs.existsSync(path.join(root, 'targets', 'web', 'dist', 'index.html'))).toBeTruthy();
+  test('runManage: unloadable brand config fails the workspace service and stops the run', async () => {
+    const root = stageBrand({
+      config: `{ brand: { id: 'x', name: 'X' }, connections: { clientSecret: 'oops' }, targets: { web: { type: 'web' } } }`,
+    });
 
-        // Install was resolution-gated and skipped (fixture has no deps) — no stray
-        // node_modules materialized
-        const rootSteps = report.results.update.output.results.root.steps;
-        ctx.expect(rootSteps[0].phase).toBe('install');
-        ctx.expect(rootSteps[0].skipped).toBe(true);
-        ctx.expect(!fs.existsSync(path.join(root, 'node_modules'))).toBeTruthy();
+    const report = await runManage(root, {});
 
-        // Transient run output landed in .omega/runs/
-        const runsDir = path.join(root, '.omega', 'runs');
-        ctx.expect(fs.readdirSync(runsDir).length).toBe(1);
-        const run = JSON.parse(fs.readFileSync(path.join(runsDir, fs.readdirSync(runsDir)[0]), 'utf8'));
-        ctx.expect(run.brandId).toBe('fixture-brand');
-        ctx.expect(run.services.map((s) => s.service)).toEqual(['workspace', 'repo', 'edge', 'domain', 'cloud', 'captcha', 'analytics', 'search', 'advertising', 'monitoring', 'campaigns', 'newsletter', 'payment', 'forms', 'chat', 'email', 'server', 'directory', 'assets', 'certificates', 'publishing', 'ai', 'disperse', 'seo', 'update', 'account', 'migrations', 'bookmark', 'testing']);
+    expect(report.hasErrors).toBe(true);
+    expect(report.results.workspace.status).toBe('error');
+    expect(report.results.workspace.error).toMatch(/Secret-shaped keys/);
+    // stopOnError: update/testing never ran
+    expect(report.results.update).toBe(undefined);
+    expect(report.results.testing).toBe(undefined);
+  });
 
-        // .omega/ got gitignored
-        const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
-        ctx.expect(gitignore.includes('.omega/')).toBeTruthy();
-      },
-    },
+  test('runManage: a target with no type walks to the workspace report instead of throwing', async () => {
+    const root = stageBrand({
+      config: `{ brand: { id: 'fixture-brand', name: 'Fixture' }, targets: { web: {} } }`,
+    });
 
-    {
-      name: 'runManage: rerun is idempotent — same statuses, single gitignore entry',
-      run: async (ctx) => {
-        const root = stageBrand();
+    const report = await runManage(root, { execFn: toolProbe() });
 
-        await runManage(root, { ...FAKE_FETCH_200 });
-        const second = await runManage(root, { ...FAKE_FETCH_200 });
+    expect(report.results.workspace.status).toBe('error');
+    expect(report.results.workspace.error).toMatch(/targets\.web must declare a type/);
+  });
 
-        ctx.expect(second.hasErrors).toBe(false);
-        ctx.expect(second.results.workspace.status).toBe('success');
-        ctx.expect(second.results.testing.status).toBe('success');
-
-        const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
-        const entries = gitignore.split('\n').filter((line) => line.trim() === '.omega/');
-        ctx.expect(entries.length).toBe(1);
-      },
-    },
-
-    {
-      name: 'runManage: a service that ran carries its wall time, in the report and the run record',
-      run: async (ctx) => {
-        const root = stageBrand();
-
-        const report = await runManage(root, { service: 'workspace' });
-
-        ctx.expect(typeof report.results.workspace.durationMs).toBe('number');
-        ctx.expect(report.results.workspace.durationMs >= 0).toBeTruthy();
-
-        const runsDir = path.join(root, '.omega', 'runs');
-        const run = JSON.parse(fs.readFileSync(path.join(runsDir, fs.readdirSync(runsDir)[0]), 'utf8'));
-        ctx.expect(typeof run.services[0].durationMs).toBe('number');
-      },
-    },
-
-    {
-      name: 'runManage: a service run() that hits a consent gate warns — the walk continues, the report stays clean (#228)',
-      run: async (ctx) => {
-        const root = stageBrand();
-
-        // A dead Google grant surfaces as the coded throw from inside the service,
-        // past preflight (which only knows what the token store RECORDS).
-        const servicePath = require.resolve('../src/services/repo/index.js');
-        const original = require.cache[servicePath];
-        require.cache[servicePath] = {
-          id: servicePath,
-          filename: servicePath,
-          path: path.dirname(servicePath),
-          loaded: true,
-          exports: {
-            run: async () => {
-              const error = new Error('Google consent required (scopes: webmasters) — run the service once interactively to grant it');
-              error.code = CONSENT_REQUIRED;
-              throw error;
-            },
-          },
-        };
-
-        let report;
-        try {
-          report = await runManage(root, { ...FAKE_FETCH_200 });
-        } finally {
-          if (original) {
-            require.cache[servicePath] = original;
-          } else {
-            delete require.cache[servicePath];
-          }
-        }
-
-        ctx.expect(report.results.repo.status, 'a pending human gate is not a failure').toBe('warned');
-        ctx.expect(report.results.repo.output.auth.needsInteractive).toMatch(/Google consent required/);
-        ctx.expect(report.results.testing.status, 'the walk ran on to the last service').toBe('success');
-        ctx.expect(report.hasErrors, 'so the dev boot reading this report still starts the stack').toBe(false);
-      },
-    },
-
-    {
-      name: 'config: the boot lane is the local slice — file work only, and every entry is a real service',
-      run: (ctx) => {
-        ctx.expect([...BOOT_SERVICES], 'network/rebuild services stay out — a dev boot waits on this list').toEqual(['workspace', 'assets', 'disperse']);
-        for (const service of BOOT_SERVICES) {
-          ctx.expect(SERVICE_ORDER.includes(service), `${service} is not in SERVICE_ORDER — a rename orphaned the lane list`).toBeTruthy();
-        }
-      },
-    },
-
-    {
-      name: 'runManage: lane boot walks exactly the boot services, in SERVICE_ORDER order (#228)',
-      run: async (ctx) => {
-        const root = stageBrand();
-
-        const report = await runManage(root, { lane: 'boot' });
-
-        ctx.expect(Object.keys(report.results), 'the slow lane (cloud, campaigns, update, account…) never runs at boot').toEqual(['workspace', 'assets', 'disperse']);
-        ctx.expect(report.hasErrors).toBe(false);
-      },
-    },
-
-    {
-      name: 'runManage: an unknown lane throws instead of silently walking everything',
-      run: async (ctx) => {
-        const root = stageBrand();
-
-        await ctx.expect((() => runManage(root, { lane: 'quick' }))()).rejects.toThrow(/Unknown lane/);
-      },
-    },
-
-    {
-      name: 'runManage: --service still wins over a lane (the more specific ask)',
-      run: async (ctx) => {
-        const root = stageBrand();
-
-        const report = await runManage(root, { service: 'workspace', lane: 'boot' });
-
-        ctx.expect(Object.keys(report.results)).toEqual(['workspace']);
-      },
-    },
-
-    {
-      name: 'runManage: on a boot lane, preflight still names what MANAGE owes — without walking or failing it (#228)',
-      run: async (ctx) => {
-        const root = stageBrand();
-
-        let report;
-        const log = await captureLogAsync(async () => {
-          report = await runManage(root, { lane: 'boot' });
-        });
-
-        // The full setup's gaps are still reported…
-        ctx.expect(log).toMatch(/⚑ Preflight/);
-        ctx.expect(log).toMatch(/edge — missing CLOUDFLARE_TOKEN/);
-        // …but a manage-lane finding never becomes a result of THIS run
-        ctx.expect(report.results.edge, 'an unwalked service records nothing').toBe(undefined);
-        ctx.expect(report.hasErrors, 'and never fails the boot').toBe(false);
-      },
-    },
-
-    {
-      name: 'runManage: unloadable brand config fails the workspace service and stops the run',
-      run: async (ctx) => {
-        const root = stageBrand({
-          config: `{ brand: { id: 'x', name: 'X' }, connections: { clientSecret: 'oops' }, targets: { web: { type: 'web' } } }`,
-        });
-
-        const report = await runManage(root, {});
-
-        ctx.expect(report.hasErrors).toBe(true);
-        ctx.expect(report.results.workspace.status).toBe('error');
-        ctx.expect(report.results.workspace.error).toMatch(/Secret-shaped keys/);
-        // stopOnError: update/testing never ran
-        ctx.expect(report.results.update).toBe(undefined);
-        ctx.expect(report.results.testing).toBe(undefined);
-      },
-    },
-
-    {
-      name: 'runManage: a target with no type walks to the workspace report instead of throwing',
-      run: async (ctx) => {
-        const root = stageBrand({
-          config: `{ brand: { id: 'fixture-brand', name: 'Fixture' }, targets: { web: {} } }`,
-        });
-
-        const report = await runManage(root, { execFn: toolProbe() });
-
-        ctx.expect(report.results.workspace.status).toBe('error');
-        ctx.expect(report.results.workspace.error).toMatch(/targets\.web must declare a type/);
-      },
-    },
-
-    {
-      name: 'runManage: enabled target with no dir is a structure error naming the dir to create',
-      run: async (ctx) => {
-        const root = stageBrand({
-          config: `{
+  test('runManage: enabled target with no dir is a structure error naming the dir to create', async () => {
+    const root = stageBrand({
+      config: `{
       brand: { id: 'fixture-brand', name: 'Fixture', url: 'https://fixture-brand.test' },
       targets: { web: { type: 'web' }, backend: { type: 'backend' } },
     }`,
-        });
+    });
 
-        const report = await runManage(root, { execFn: toolProbe() }); // every machine tool probe passes
+    const report = await runManage(root, { execFn: toolProbe() }); // every machine tool probe passes
 
-        ctx.expect(report.hasErrors).toBe(true);
-        ctx.expect(report.results.workspace.error).toMatch(/create targets\/backend\//);
-      },
-    },
+    expect(report.hasErrors).toBe(true);
+    expect(report.results.workspace.error).toMatch(/create targets\/backend\//);
+  });
 
-    {
-      name: '#1032 case 8: a backend missing the Firebase CLI gets the line once, and the walk goes on',
-      run: async (ctx) => {
-        const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
-        // The probe seam (options.execFn): only the Firebase CLI's probe fails
-        const execFn = toolProbe('firebase');
-        const line = machineToolLine(missingMachineTools([{ name: 'backend', type: 'backend' }], { platform: process.platform, execFn })[0]);
-        const root = stageBrand({
-          config: `{
+  test('#1032 case 8: a backend missing the Firebase CLI gets the line once, and the walk goes on', async () => {
+    const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
+    // The probe seam (options.execFn): only the Firebase CLI's probe fails
+    const execFn = toolProbe('firebase');
+    const line = machineToolLine(missingMachineTools([{ name: 'backend', type: 'backend' }], { platform: process.platform, execFn })[0]);
+    const root = stageBrand({
+      config: `{
       brand: { id: 'fixture-brand', name: 'Fixture', url: 'https://fixture-brand.test' },
       targets: { web: { type: 'web' }, backend: { type: 'backend' } },
     }`,
-        });
-        fs.mkdirSync(path.join(root, 'targets', 'backend'));
-        fs.writeFileSync(path.join(root, 'targets', 'backend', 'package.json'), JSON.stringify({ name: 'fixture-backend', private: true }));
+    });
+    fs.mkdirSync(path.join(root, 'targets', 'backend'));
+    fs.writeFileSync(path.join(root, 'targets', 'backend', 'package.json'), JSON.stringify({ name: 'fixture-backend', private: true }));
 
-        let report;
-        const lines = [];
-        const methods = ['log', 'warn', 'error'];
-        const originals = methods.map((method) => console[method]);
-        methods.forEach((method) => { console[method] = (...args) => lines.push(args.join(' ')); });
-        try {
-          report = await runManage(root, { ...FAKE_FETCH_200, execFn });
-        } finally {
-          methods.forEach((method, i) => { console[method] = originals[i]; });
-        }
-        const output = lines.join('\n');
+    let report;
+    const lines = [];
+    const methods = ['log', 'warn', 'error'];
+    const originals = methods.map((method) => console[method]);
+    methods.forEach((method) => { console[method] = (...args) => lines.push(args.join(' ')); });
+    try {
+      report = await runManage(root, { ...FAKE_FETCH_200, execFn });
+    } finally {
+      methods.forEach((method, i) => { console[method] = originals[i]; });
+    }
+    const output = lines.join('\n');
 
-        ctx.expect(output.split(line).length - 1, `the line prints once: ${output}`).toBe(1);
-        ctx.expect(Object.keys(report.results).pop(), 'the walk ran on to the last service').toBe(SERVICE_ORDER.at(-1));
-      },
-    },
+    expect(output.split(line).length - 1, `the line prints once: ${output}`).toBe(1);
+    expect(Object.keys(report.results).pop(), 'the walk ran on to the last service').toBe(SERVICE_ORDER.at(-1));
+  });
 
-    // #677: membership is a fact of the brand, so the header states it on EVERY
-    // run: the id and where the company is, or that there is none.
-    {
-      name: 'runManage: the header always states the company: none, here, or not on this machine',
-      run: async (ctx) => {
-        const lines = [];
-        const log = console.log;
-        console.log = (...args) => lines.push(args.join(' '));
-        const companyLine = () => lines.filter((line) => line.includes('Company:')).pop();
+  // #677: membership is a fact of the brand, so the header states it on EVERY
+  // run: the id and where the company is, or that there is none.
+  test('runManage: the header always states the company: none, here, or not on this machine', async () => {
+    const lines = [];
+    const log = console.log;
+    console.log = (...args) => lines.push(args.join(' '));
+    const companyLine = () => lines.filter((line) => line.includes('Company:')).pop();
 
-        try {
-          const standalone = stageBrand();
-          await runManage(standalone, { service: 'workspace' });
-          ctx.expect(companyLine()).toMatch(/Company:\s+none$/);
+    try {
+      const standalone = stageBrand();
+      await runManage(standalone, { service: 'workspace' });
+      expect(companyLine()).toMatch(/Company:\s+none$/);
 
-          const orphan = stageBrand({
-            config: `{ brand: { id: 'fixture-brand' }, company: { id: 'nowhere-co' }, targets: { web: { type: 'web' } } }`,
-          });
-          await runManage(orphan, { service: 'workspace' });
-          ctx.expect(companyLine()).toMatch(/Company:\s+nowhere-co \(not on this machine\)$/);
+      const orphan = stageBrand({
+        config: `{ brand: { id: 'fixture-brand' }, company: { id: 'nowhere-co' }, targets: { web: { type: 'web' } } }`,
+      });
+      await runManage(orphan, { service: 'workspace' });
+      expect(companyLine()).toMatch(/Company:\s+nowhere-co \(not on this machine\)$/);
 
-          const parent = stageBrand();
-          recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixture-co.test' });
-          const child = stageBrand({
-            config: `{ brand: { id: 'fixture-brand' }, company: { id: 'fixture-co' }, targets: { web: { type: 'web' } } }`,
-          });
-          await runManage(child, { service: 'workspace' });
-          ctx.expect(companyLine()).toMatch(new RegExp(`Company:\\s+fixture-co \\(${parent.replace(/\//g, '\\/')}\\)$`));
-        } finally {
-          console.log = log;
-        }
-      },
-    },
+      const parent = stageBrand();
+      recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixture-co.test' });
+      const child = stageBrand({
+        config: `{ brand: { id: 'fixture-brand' }, company: { id: 'fixture-co' }, targets: { web: { type: 'web' } } }`,
+      });
+      await runManage(child, { service: 'workspace' });
+      expect(companyLine()).toMatch(new RegExp(`Company:\\s+fixture-co \\(${parent.replace(/\//g, '\\/')}\\)$`));
+    } finally {
+      console.log = log;
+    }
+  });
 
-    {
-      name: 'runManage: disabled brand is skipped whole',
-      run: async (ctx) => {
-        const root = stageBrand({
-          config: `{ enabled: false, brand: { id: 'fixture-brand', name: 'Fixture' }, targets: { web: { type: 'web' } } }`,
-        });
+  test('runManage: disabled brand is skipped whole', async () => {
+    const root = stageBrand({
+      config: `{ enabled: false, brand: { id: 'fixture-brand', name: 'Fixture' }, targets: { web: { type: 'web' } } }`,
+    });
 
-        const report = await runManage(root, {});
-        ctx.expect(report.skipped).toBe(true);
-        ctx.expect(report.hasErrors).toBe(false);
-      },
-    },
+    const report = await runManage(root, {});
+    expect(report.skipped).toBe(true);
+    expect(report.hasErrors).toBe(false);
+  });
 
-    {
-      name: 'runManage: --service runs exactly one service; unknown service throws',
-      run: async (ctx) => {
-        const root = stageBrand();
+  test('runManage: --service runs exactly one service; unknown service throws', async () => {
+    const root = stageBrand();
 
-        const report = await runManage(root, { service: 'workspace' });
-        ctx.expect(Object.keys(report.results)).toEqual(['workspace']);
+    const report = await runManage(root, { service: 'workspace' });
+    expect(Object.keys(report.results)).toStrictEqual(['workspace']);
 
-        await ctx.expect((() => runManage(root, { service: 'nope' }))()).rejects.toThrow(/Unknown service/);
-      },
-    },
+    await expect((() => runManage(root, { service: 'nope' }))()).rejects.toThrow(/Unknown service/);
+  });
 
-    {
-      name: 'runManage: dry-run reports what update would do without building',
-      run: async (ctx) => {
-        const root = stageBrand();
+  test('runManage: dry-run reports what update would do without building', async () => {
+    const root = stageBrand();
 
-        const report = await runManage(root, { dryRun: true });
+    const report = await runManage(root, { dryRun: true });
 
-        ctx.expect(report.results.update.status).toBe('success');
-        const webSteps = report.results.update.output.results.web.steps;
-        ctx.expect(webSteps[0].skipped).toBe(true);
-        ctx.expect(!fs.existsSync(path.join(root, 'targets', 'web', 'dist'))).toBeTruthy();
-        // testing then honestly reports the missing build output
-        ctx.expect(report.results.testing.status).toBe('error');
-      },
-    },
-  ],
+    expect(report.results.update.status).toBe('success');
+    const webSteps = report.results.update.output.results.web.steps;
+    expect(webSteps[0].skipped).toBe(true);
+    expect(!fs.existsSync(path.join(root, 'targets', 'web', 'dist'))).toBeTruthy();
+    // testing then honestly reports the missing build output
+    expect(report.results.testing.status).toBe('error');
+  });
 });
