@@ -2,10 +2,12 @@
 // We don't actually run electron-builder or signtool — those are external tools.
 // We verify the modules load cleanly, export the right shape, and dispatch correctly.
 
+require('@omega.js/devkit/test/temp-home');
 const path    = require('path');
 const fs      = require('fs');
 const os      = require('os');
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('@omega.js/config');
 
 // Helper: stage a consumer dir with config/omega.json5 containing the given
@@ -164,16 +166,34 @@ module.exports = defineCases({
       },
     },
     {
-      name: 'sign-windows: --smoke on non-Windows throws',
+      name: 'sign-windows: --smoke off Windows refuses as Windows-only before it reads any signing setting',
       run: async (ctx) => {
-        if (process.platform === 'win32') return; // skip on actual Windows
-        const signWindows = require(path.join(__dirname, '..', '..', '..', 'commands', 'sign-windows.js'));
-        let threw;
+        if (process.platform === 'win32') return ctx.skip('the refusal is off Windows only');
+        const { execFile } = require('child_process');
+        const signWindowsPath = path.join(__dirname, '..', '..', '..', 'commands', 'sign-windows.js');
+        const signing = { WIN_EV_TOKEN_PATH: 'C:\\token\\eTPKCS11.dll', WIN_CSC_KEY_PASSWORD: 'not-a-real-password', SIGNTOOL_PATH: 'C:\\sdk\\signtool.exe' };
+        const worlds = { all: signing, some: { WIN_EV_TOKEN_PATH: signing.WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD: signing.WIN_CSC_KEY_PASSWORD }, none: {} };
+        // The runner home is fixed when the command is first required, so each
+        // world runs it in a fresh node whose environment is that world alone.
+        const script = `require(${JSON.stringify(signWindowsPath)})({ smoke: true }).then(() => null, (error) => error.message)
+          .then((threw) => process.stdout.write('\\nSMOKE_RESULT' + JSON.stringify({ threw })));`;
+        const home = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-runner-home-'));
+
         try {
-          await signWindows({ smoke: true });
-        } catch (e) { threw = e; }
-        ctx.expect(threw).toBeDefined();
-        ctx.expect(threw.message).toMatch(/Windows-only|WIN_EV_TOKEN_PATH|WIN_CSC_KEY_PASSWORD/);
+          for (const [world, values] of Object.entries(worlds)) {
+            const env = { ...process.env, ...values, OMEGA_RUNNER_HOME: home };
+            for (const key of Object.keys(signing)) if (!(key in values)) delete env[key];
+            const stdout = await new Promise((resolve, reject) => {
+              execFile(process.execPath, ['-e', script], { env }, (error, out) => (error ? reject(error) : resolve(out)));
+            });
+            const { threw } = JSON.parse(stdout.split('\nSMOKE_RESULT').pop());
+            ctx.expect(threw, `${world} set`).toContain('Windows-only');
+            ctx.expect(threw, `${world} set`).not.toMatch(/WIN_EV_TOKEN_PATH|WIN_CSC_KEY_PASSWORD|SIGNTOOL_PATH/);
+            ctx.expect(fs.existsSync(path.join(home, ENV_FILE)), `${world} set: a runner settings file`).toBe(false);
+          }
+        } finally {
+          fs.rmSync(home, { recursive: true, force: true });
+        }
       },
     },
     {

@@ -4,6 +4,7 @@
 // build.getConfig() / getManifest() resolve their files against process.cwd() at CALL
 // time, so each body runs while the project is still the cwd.
 
+require('@omega.js/devkit/test/temp-home');
 const path    = require('path');
 const fs      = require('fs');
 const defineCases = require('@omega.js/devkit/test/define-cases');

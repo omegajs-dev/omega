@@ -12,17 +12,16 @@
  * The dir lives as long as the process: one file under `--isolation=process`, while
  * under `none` the first require sets it and every file of the run shares it.
  */
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { takeScratchHome } = require('./scratch-home');
 
-process.env.OMEGA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-test-home-'));
+const giveBack = takeScratchHome();
 const OMEGA_HOME = process.env.OMEGA_HOME;
 
 // Claude Code's config folder is machine state too: a verb that checks the
 // omega plugin must never read or change the developer's real one.
 process.env.CLAUDE_CONFIG_DIR = path.join(OMEGA_HOME, 'claude');
 
-process.on('exit', () => fs.rmSync(OMEGA_HOME, { recursive: true, force: true }));
+process.on('exit', giveBack);
 
 module.exports = { OMEGA_HOME };

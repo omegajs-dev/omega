@@ -39,10 +39,20 @@ const USER_DOC = {
   personal: { name: { first: 'Contact', last: 'Person' } },
 };
 
-// The log seam: every level the library writes to, recorded verbatim.
+// An address the validation pipeline refuses offline: a `_test.` local part.
+const REFUSED_EMAIL = '_test.refused-contact@omegajs-test.dev';
+// One it refuses on its domain: the failed check holds the domain itself.
+const CORPORATE_EMAIL = 'contact.person@instagram.com';
+const REVOKED = { consent: { marketing: { status: 'revoked' } } };
+
+// The log seam: every level the library writes to, recorded verbatim, and every
+// line in the order it was written.
 function createRecorder(admin) {
-  const calls = { log: [], debug: [], warn: [], error: [] };
-  const record = (level) => (...args) => calls[level].push(args);
+  const calls = { log: [], debug: [], warn: [], error: [], order: [] };
+  const record = (level) => (...args) => {
+    calls[level].push(args);
+    calls.order.push({ level: level, line: render(args) });
+  };
 
   return {
     calls: calls,
@@ -59,15 +69,17 @@ function createRecorder(admin) {
 
 /**
  * The one Firestore read add() makes: its consent gate looks the address up, and
- * an empty result is the "pure newsletter contact" path this test drives.
+ * an empty result (no `userDoc`) is the "pure newsletter contact" path.
  */
-function noUserAdmin() {
+function userAdmin(userDoc = null) {
   return {
     firestore: () => ({
       collection: () => ({
         where: () => ({
           limit: () => ({
-            get: async () => ({ empty: true, docs: [] }),
+            get: async () => (userDoc
+              ? { empty: false, docs: [{ id: 'uid-710', data: () => userDoc }] }
+              : { empty: true, docs: [] }),
           }),
         }),
       }),
@@ -116,7 +128,7 @@ async function runRemove() {
 }
 
 async function runAdd() {
-  const { calls, ctx } = createRecorder(noUserAdmin());
+  const { calls, ctx } = createRecorder(userAdmin());
 
   await withProviders([
     [sendgridProvider, 'addContact', async () => SENDGRID_RESULT],
@@ -140,6 +152,89 @@ async function runSync() {
   ], () => new Marketing(ctx).sync(USER_DOC));
 
   return calls;
+}
+
+/**
+ * Drive one skip path with every provider write recorded, so a skip that still
+ * reaches a provider shows in `reached`.
+ *
+ * @param {object|null} admin - The Firestore stand-in add()'s gate reads, or null.
+ * @param {Function} call - (marketing) => the add() or sync() call to make.
+ */
+async function runSkip(admin, call) {
+  const { calls, ctx } = createRecorder(admin);
+  const reached = [];
+  const write = (name, result) => async () => { reached.push(name); return result; };
+
+  await withProviders([
+    [sendgridProvider, 'buildFields', async () => ({})],
+    [sendgridProvider, 'addContact', write('sendgrid', SENDGRID_RESULT)],
+    [beehiivProvider, 'buildFields', () => []],
+    [beehiivProvider, 'addContact', write('beehiiv', BEEHIIV_RESULT)],
+  ], () => call(new Marketing(ctx)));
+
+  return { calls, reached };
+}
+
+// Each skip of add() and sync(): consent revoked, and an address validation refuses.
+const SKIPS = [
+  {
+    name: 'add-consent-revoked',
+    email: EMAIL,
+    run: () => runSkip(userAdmin({ ...USER_DOC, ...REVOKED }), (marketing) => marketing.add({ email: EMAIL })),
+  },
+  {
+    name: 'add-validation-failed',
+    email: REFUSED_EMAIL,
+    check: 'localPart: Matches junk pattern',
+    run: () => runSkip(userAdmin(), (marketing) => marketing.add({ email: REFUSED_EMAIL })),
+  },
+  {
+    name: 'add-validation-failed-on-the-domain',
+    email: CORPORATE_EMAIL,
+    check: 'corporate: Corporate/social-media domain',
+    run: () => runSkip(userAdmin(), (marketing) => marketing.add({ email: CORPORATE_EMAIL })),
+  },
+  {
+    name: 'sync-consent-revoked',
+    email: EMAIL,
+    run: () => runSkip(null, (marketing) => marketing.sync({ ...USER_DOC, ...REVOKED })),
+  },
+  {
+    name: 'sync-validation-failed',
+    email: REFUSED_EMAIL,
+    check: 'localPart: Matches junk pattern',
+    run: () => runSkip(null, (marketing) => marketing.sync({ ...USER_DOC, auth: { uid: 'uid-710', email: REFUSED_EMAIL } })),
+  },
+];
+
+// A skip warns with no part of the address (a validation skip naming the failed
+// check and its reason), and the debug line right after the warn carries it.
+function skipCase({ name, email, check, run }) {
+  return {
+    name: `${name}-warns-with-no-address-and-debugs-it`,
+    async run({ expect }) {
+      const { calls, reached } = await run();
+      const written = calls.order.map((entry) => `${entry.level}: ${entry.line}`).join(' | ');
+      const warnAt = calls.order.findIndex((entry) => entry.level === 'warn');
+      const beside = calls.order[warnAt + 1];
+
+      expect(reached, 'a skipped contact never reaches a provider').toEqual([]);
+      expect(warnAt, `the skip logs a warn line: ${written}`).not.toBe(-1);
+
+      for (const args of calls.warn) {
+        for (const part of [email, ...email.split('@')]) {
+          expect(render(args).includes(part), `"${part}" written to a warn line: ${render(args)}`).toBe(false);
+        }
+      }
+
+      if (check) {
+        expect(render(calls.warn[0]), 'the warn line names the failed check and its reason').toContain(check);
+      }
+
+      expect(Boolean(beside) && beside.level === 'debug' && beside.line.includes(email), `the line after the warn is a debug line with the address: ${written}`).toBe(true);
+    },
+  };
 }
 
 function restoreEnv(name, value) {
@@ -221,5 +316,6 @@ module.exports = defineCases({
     ...privacyCases('remove', runRemove),
     ...privacyCases('add', runAdd),
     ...privacyCases('sync', runSync),
+    ...SKIPS.map(skipCase),
   ],
 });

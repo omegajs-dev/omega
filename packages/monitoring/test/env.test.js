@@ -5,6 +5,7 @@
 const { describe, test, expect } = require('@omega.js/devkit/test');
 
 const { readGates } = require('../src/env.js');
+const { resolveConfig } = require('../src/core.js');
 
 // OMEGA_ENVIRONMENT is in the set because the production gate reads the ONE
 // environment now (#817), not a build-mode flag of its own.
@@ -86,5 +87,11 @@ describe('env', () => {
     expect(withEnv({ OMEGA_SENTRY_FORCE: 'true', OMEGA_ENVIRONMENT: 'development' }, () => readGates()).allowInDev).toBe(true);
     expect(withEnv({ OMEGA_ENVIRONMENT: 'development' }, () => readGates({ allowInDev: true })).allowInDev).toBe(true);
     expect(withEnv({ OMEGA_SENTRY_FORCE: 'yes', OMEGA_ENVIRONMENT: 'development' }, () => readGates()).allowInDev, 'only the literal true opens it').toBe(false);
+  });
+
+  test('a Node host turned down as not a production run is told how to force it', () => {
+    const gates = withEnv({ OMEGA_ENVIRONMENT: 'development' }, () => readGates());
+    const { reason } = resolveConfig({ providers: { sentry: { dsn: 'https://key@o1.ingest.sentry.io/1' } } }, gates);
+    expect(reason).toBe('not a production run (set OMEGA_SENTRY_FORCE=true to override)');
   });
 });

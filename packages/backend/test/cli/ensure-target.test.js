@@ -23,6 +23,7 @@ const { captureOutput } = require('../helpers/_capture-output.js');
 const BuildCommand = require('../../dist/cli/commands/build.js');
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { writeJson } = require('../../dist/vendor/devkit/write-json.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 /** A virgin backend target: a manifest and nothing else. Its peers are declared, so a verb run here installs nothing. */
@@ -90,7 +91,7 @@ function seedRequiringTarget(dependencies) {
   return dir;
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'ensureTarget(): the verbs scaffold the target — once, then quietly',
   type: 'group',
   timeout: 30000,
@@ -612,4 +613,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

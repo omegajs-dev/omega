@@ -43,7 +43,7 @@ const KIND_MAP = { text: 'string', number: 'integer', date: 'datetime' };
 function brandConfig({ url = `https://${DOMAIN}`, company = { id: null, url, images: {} }, webhooks = true, publicationId = null, newsletter = {} } = {}) {
   return {
     brand: { id: 'fixture-brand', name: BRAND_NAME, url, description: 'A fixture brand' },
-    company: { ...company, webhooks },
+    company: { cloud: { config: {} }, ...company, webhooks },
     marketing: {
       newsletter: {
         ...structuredClone(DEFAULTS.marketing.newsletter),
@@ -103,7 +103,7 @@ const WRITEBACK_CONFIG = `// Fixture Brand — hand-edited writeback target
 }
 `;
 
-function runService(config, { beehiiv, options = {}, serviceData = {}, webhookKey = true, brandRoot, companyConfig } = {}) {
+function runService(config, { beehiiv, options = {}, serviceData = {}, webhookKey = true, brandRoot } = {}) {
   if (webhookKey) {
     process.env.OMEGA_WEBHOOK_KEY = WEBHOOK_KEY;
   } else {
@@ -120,7 +120,6 @@ function runService(config, { beehiiv, options = {}, serviceData = {}, webhookKe
     options,
     serviceData,
     beehiivApi: beehiiv,
-    companyConfig,
   });
 }
 
@@ -470,8 +469,8 @@ describe('newsletter', () => {
     });
 
     const result = await runService(
-      brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {} } }),
-      { beehiiv: api, companyConfig: { cloud: { config: { projectId: 'parent-app' } } } },
+      brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {}, cloud: { config: { projectId: 'parent-app' } } } }),
+      { beehiiv: api },
     );
 
     expect(result.status).toBe('success');
@@ -482,7 +481,7 @@ describe('newsletter', () => {
   test('newsletter: a company on a default Pages host with no project id is no forwarder to point the webhook at', async () => {
     const api = fakeBeehiiv(convergedResponses());
 
-    const result = await runService(brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {} } }), { beehiiv: api });
+    const result = await runService(brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {}, cloud: { config: {} } } }), { beehiiv: api });
 
     expect(result.status).toBe('success');
     expect(api.callsTo('listWebhooks').length, 'never api.parent-org.github.io, a host nobody serves').toBe(0);

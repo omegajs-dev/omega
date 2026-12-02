@@ -19,6 +19,7 @@ const path = require('node:path');
 const events = require('../../dist/omega/events.js');
 const { bootOmega } = require('./_boot-omega.js');
 const { settle } = require('./_handler-cases.js');
+const { withScratchHome } = require('./_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 // Write a handler file and return its absolute path.
@@ -82,7 +83,7 @@ async function withSentryRecorder(omega, fn) {
   }
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'events.run() handler dispatch + hooks',
   type: 'group',
 
@@ -414,4 +415,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

@@ -31,7 +31,7 @@ module.exports = defineCases({
         await ctx.page.click('#auto-save-selection');
         await ctx.page.waitForFunction(() => document.getElementById('auto-save-status').textContent.startsWith('Saved.'), SETTLE);
 
-        const stored = await ctx.page.evaluate(() => chrome.storage.sync.get('notes.autoSaveSelection'));
+        const stored = await ctx.callPage(() => chrome.storage.sync.get('notes.autoSaveSelection'));
         ctx.expect(stored['notes.autoSaveSelection']).toBe(true);
       },
     },

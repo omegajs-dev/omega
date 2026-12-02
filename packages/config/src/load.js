@@ -66,7 +66,7 @@ const path = require('node:path');
 const JSON5 = require('json5');
 
 const { deepMerge, isPlainObject } = require('./merge.js');
-const { resolveCompany, recordBrand, RESOLVED_COMPANY_KEYS } = require('./company.js');
+const { resolveCompany, companySection, recordBrand, RESOLVED_COMPANY_KEYS } = require('./company.js');
 const { findSecretKeys } = require('./secrets.js');
 const { validateConfig } = require('./validate.js');
 const { TARGETS } = require('./schema.js');
@@ -340,8 +340,8 @@ function stripTargets(config) {
 
 /**
  * The company keys nobody types, refused where a human writes them: the BRAND
- * file and the COMPANY file (#677). The local layer is deliberately exempt,
- * because a target's `config/omega.json5` may be a staged compose output, which
+ * file, the COMPANY file, and a brand root's own file read as the local layer.
+ * Any other local layer is exempt: it may be a staged compose output, which
  * carries the RESOLVED facts on purpose (the deployed runtime has no registry
  * and no company tree to re-resolve them from).
  * @param {string|null} file - The layer's path, for the message.
@@ -354,6 +354,20 @@ function assertNoTypedCompany(file, data) {
   if (typed.length) {
     throw new Error(`${typed.map((key) => `company.${key}`).join(', ')} in ${file} is resolved from the company, delete it (#677): the brand types company: { id: '<parent brand.id>' } (or 'self') and the loader fills the rest`);
   }
+}
+
+/**
+ * Whether the local layer is a brand ROOT's own file: no brand above it, and its
+ * folder holds the `targets/` tree findBrandRoot walks. A staged compose output
+ * lives inside a target and its upload ships that folder alone, so it has none.
+ * Unlike resolveBrandRoot, it asks for that tree: a lone uploaded config is no root.
+ * @param {string|null} localPath - The local layer's omega.json5 path.
+ * @param {string|null} brandPath - The brand layer's path, null with no brand above.
+ * @returns {boolean}
+ */
+function isBrandRootFile(localPath, brandPath) {
+  if (brandPath || !localPath) return false;
+  return fs.existsSync(path.join(path.dirname(path.dirname(localPath)), 'targets'));
 }
 
 /**
@@ -411,6 +425,11 @@ function resolveLayerFiles({ companyPath, company, brandPath, brand, localPath, 
   assertNoTypedCompany(companyOverlayPath, companyOverlay);
   assertNoTypedCompany(brandOverlayPath, brandOverlay);
 
+  if (isBrandRootFile(localPath, brandPath)) {
+    assertNoTypedCompany(localPath, local);
+    assertNoTypedCompany(localOverlayPath, localOverlay);
+  }
+
   return { companyOverlay, brandOverlay, localOverlay, brandSeo: brandSeo.layer, localSeo: localSeo.layer };
 }
 
@@ -458,16 +477,14 @@ function getEnabledTargets(config) {
 /**
  * The RESOLVED `company` section: the same keys the consumer typed (`{ id }`,
  * and `{ webhooks }` when the brand opts out), filled with the company's public
- * facts (#677). A brand with no company resolves to its OWN name and url under
- * a null id, so no reader anywhere needs a fallback.
+ * facts. A brand with no company resolves to its OWN name, url and
+ * `cloud.config` under a null id, so no reader anywhere needs a fallback.
  * @param {string} hostRoot - The brand root the company is named from.
- * @param {object} config - The merged config (its `company` and `brand` blocks).
- * @returns {{ id: string|null, name: string|null, url: string|null, images: object, webhooks: boolean }}
+ * @param {object} config - The merged config (its `company`, `brand` and `cloud` blocks).
+ * @returns {{ id: string|null, name: string|null, url: string|null, images: object, credit: boolean, cloud: { config: object }, webhooks: boolean }}
  */
 function companyFacts(hostRoot, config) {
-  const { id, name, url, images, webhooks } = resolveCompany(hostRoot, config);
-
-  return { id, name, url, images, webhooks };
+  return companySection(resolveCompany(hostRoot, config));
 }
 
 /**
@@ -798,4 +815,4 @@ function composeTargetConfig(projectDir, target, options) {
   return { config, files: { local: localPath, brand: brandPath, company: companyPath } };
 }
 
-module.exports = { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS, TARGET_SUBDIRS };
+module.exports = { loadConfig, composeTargetConfig, assertNoTypedCompany, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS, TARGET_SUBDIRS };

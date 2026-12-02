@@ -22,6 +22,7 @@ const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { bootOmega } = require('./_boot-omega.js');
 const { captureOutput } = require('./_capture-output.js');
 const { scratch, settle, serveOnce } = require('./_handler-cases.js');
+const { withScratchHome } = require('./_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 const TRANSITIONS_DIR = path.dirname(require.resolve('../../dist/omega/events/firestore/payments-webhooks/transitions/index.js'));
@@ -88,7 +89,7 @@ const ECHO_ROUTE = `export default async ({ ctx, omega, user, data, usage, analy
 });
 `;
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'The handler loaders: an ES module runs, a module.exports handler is refused',
   type: 'group',
 
@@ -355,4 +356,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

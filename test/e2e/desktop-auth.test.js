@@ -13,6 +13,7 @@ const defineCases = require('@omega.js/devkit/test/define-cases');
 const path = require('path');
 const fs = require('fs');
 const { normalizeSpec } = require('@omega.js/devkit/test/run-case');
+const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 
 const { startPlaygroundEmulator, stopPlaygroundEmulator, playgroundProjectId } = require('./_emulator');
 const { mintPersonaToken } = require('../../scripts/roster-persona');
@@ -358,6 +359,11 @@ module.exports = defineCases({
           OMEGA_E2E_SECOND_INSTANCE_LOG: path.join(LOG_DIR, 'second-instance.log'),
         });
         delete process.env.OMEGA_HTTPS_PORT;
+
+        // The staged brand's build and boot record in a scratch home; the playground
+        // emulator keeps the real one, which finds its parent.
+        // Registered first, so it runs after the app is stopped.
+        ctx.after(takeScratchHome());
 
         const events = [];
         // Stopped once the case settles, a timeout included, so the app never outlives it.

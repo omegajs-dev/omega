@@ -48,6 +48,7 @@ const { ensureTargetOffline } = require('../helpers/_ensure-target-offline.js');
 const { stageFunctions } = require('../../dist/cli/utils/stage-functions.js');
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 const OMEGA_PATH = require.resolve('../../dist/omega/index.js');
@@ -164,7 +165,7 @@ function bootOmega(dir, options = {}) {
 const PROCESS_SERVICES = ['utilities', 'email', 'ai'];
 const REQUEST_SERVICES = ['user', 'usage', 'analytics', 'email', 'ai'];
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: "Backend custom-server mode (#584): the config switch, the boot, and the Firebase-only verbs' refusal",
   type: 'group',
 
@@ -550,4 +551,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

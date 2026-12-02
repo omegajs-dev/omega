@@ -17,7 +17,7 @@ module.exports = defineCases({
     // Any extension page can reach the worker: ask from the popup, the way it asks
     await ctx.page.goto(ctx.extension.popupUrl, { waitUntil: 'domcontentloaded' });
 
-    const answer = await ctx.page.evaluate(() => chrome.runtime.sendMessage({
+    const answer = await ctx.callPage(() => chrome.runtime.sendMessage({
       sender: 'popup',
       destination: 'background',
       command: 'notes:count',

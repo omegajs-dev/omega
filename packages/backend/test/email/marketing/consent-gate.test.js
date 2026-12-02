@@ -54,6 +54,7 @@ function buildAssistant(admin) {
     log: (...args) => calls.logs.push(args),
     warn: (...args) => calls.warns.push(args),
     error: (...args) => calls.errors.push(args),
+    debug: () => {},
   };
 
   return { ctx, calls };

@@ -7,14 +7,14 @@
  * devkit test convention.
  */
 const { describe, test, expect } = require('@omega.js/devkit/test');
+const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
 require('@omega.js/devkit/test/temp-home');
 
-const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, getEnabledTargets, resolveBrandRoot, recordBrand, overlayPath } = require('../src/index.js');
+const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, getEnabledTargets, findBrandRoot, resolveBrandRoot, recordBrand, overlayPath } = require('../src/index.js');
 
 const TEMP_ROOT = path.join(__dirname, '..', '.temp');
 
@@ -737,6 +737,49 @@ describe('load', () => {
     expect(resolveBrandRoot(path.join(outer, 'repo', 'src', 'lib'))).toBe(path.join(outer, 'repo'));
   });
 
+  // ─── findBrandRoot (CLASSIFIES one target dir: its brand, or nothing) ───
+  test('findBrandRoot: a brand target, its functions/ and its dist/ answer the brand root', (t) => {
+    const root = makeFixture('classify-brand', {
+      'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' } }`,
+      'targets/web/config/omega.json5': `{ targets: { web: { type: 'web' } } }`,
+      'targets/api/config/omega.json5': `{ targets: { backend: { type: 'backend' } } }`,
+      'targets/api/functions/config/omega.json5': `{ targets: { backend: { type: 'backend' } } }`,
+      'targets/api/dist/config/omega.json5': `{ targets: { backend: { type: 'backend' } } }`,
+    });
+    cleanup(t, root);
+
+    expect(findBrandRoot(path.join(root, 'targets', 'web'))).toBe(root);
+    expect(findBrandRoot(path.join(root, 'targets', 'api', 'functions'))).toBe(root);
+    expect(findBrandRoot(path.join(root, 'targets', 'api', 'dist'))).toBe(root);
+  });
+
+  test('findBrandRoot: null from the brand root, a folder deep inside a target, and a lone project', (t) => {
+    const root = makeFixture('classify-not-target', {
+      'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' } }`,
+      'targets/web/config/omega.json5': `{ targets: { web: { type: 'web' } } }`,
+      'targets/web/src/lib/deep.js': `// depth fixture`,
+    });
+    cleanup(t, root);
+    const solo = makeFixture('classify-lone', {
+      'config/omega.json5': `{ brand: { id: 'solo', name: 'Solo' }, targets: { web: { type: 'web' } } }`,
+    });
+    cleanup(t, solo);
+
+    expect(findBrandRoot(root)).toBe(null);
+    expect(findBrandRoot(path.join(root, 'targets', 'web', 'src', 'lib'))).toBe(null);
+    expect(findBrandRoot(solo)).toBe(null);
+  });
+
+  test('findBrandRoot: null under a targets/ folder whose parent carries no config/omega.json5', (t) => {
+    const workspace = makeFixture('classify-bare-targets', {
+      'package.json': `{ "name": "workspace", "private": true }`,
+      'targets/sandbox-brand/config/omega.json5': `{ brand: { id: 'sandbox', name: 'Sandbox' } }`,
+    });
+    cleanup(t, workspace);
+
+    expect(findBrandRoot(path.join(workspace, 'targets', 'sandbox-brand'))).toBe(null);
+  });
+
   test('composeTargetConfig: freezes the full interleave into shared, targets go presence-only', (t) => {
     const brandRoot = makeFixture('compose-tree', COMPOSE_TREE);
     cleanup(t, brandRoot);
@@ -967,13 +1010,69 @@ describe('load', () => {
 
     fs.writeFileSync(
       path.join(brandRoot, 'config', 'omega.json5'),
-      `{ brand: { id: 'acme', name: 'Acme' }, targets: { backend: { type: 'backend' } } }`,
+      `{ brand: { id: 'acme', name: 'Acme' }, cloud: { config: { projectId: 'acme-prod' } }, targets: { backend: { type: 'backend' } } }`,
     );
     // The company's own values are gone; what remains under `monitoring` is the
     // schema-default layer every config carries (#478), never an inherited fact.
     expect(loadConfig(brandRoot).config.monitoring.providers?.sentry?.org).toBe(undefined);
     expect(loadConfig(brandRoot).files.company).toBe(null);
-    expect(loadConfig(brandRoot).config.company).toStrictEqual({ id: null, name: 'Acme', url: null, images: {}, webhooks: true });
+    expect(loadConfig(brandRoot).config.company).toStrictEqual({ id: null, name: 'Acme', url: null, images: {}, cloud: { config: { projectId: 'acme-prod' } }, credit: false, webhooks: true });
+  });
+
+  test('company layer: a brand root whose own file types a resolved key is refused from the root, as from a target', (t) => {
+    for (const [key, typed] of [['name', `name: 'Typed Inc'`], ['cloud', `cloud: { config: { projectId: 'typed-prod' } }`]]) {
+      const { workspace, brandRoot } = makeCompanyFixture(t, `company-root-typed-${key}`, {
+        'brands/acme/config/omega.json5': `{
+        brand: { id: 'acme', name: 'Acme' },
+        company: { id: 'acme-co', ${typed} },
+        targets: { backend: { type: 'backend' }, web: { type: 'web' } },
+      }`,
+      });
+      cleanup(t, workspace);
+      const refused = new RegExp(`company\\.${key}\\b.*is resolved from the company, delete it`);
+
+      expect(() => loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend'), `${key}: from the target`).toThrow(refused);
+      expect(() => loadConfig(brandRoot, 'web'), `${key}: from the root, a target named`).toThrow(refused);
+      expect(() => loadConfig(brandRoot), `${key}: from the root, no target`).toThrow(refused);
+    }
+  });
+
+  test('company layer: a target\'s staged compose output carries the resolved company, and loads', (t) => {
+    const { workspace, brandRoot } = makeCompanyFixture(t, 'company-staged');
+    cleanup(t, workspace);
+
+    const targetRoot = path.join(brandRoot, 'targets', 'backend');
+    const functionsDir = path.join(targetRoot, 'functions');
+    const { config: composed } = composeTargetConfig(targetRoot, 'backend');
+    fs.mkdirSync(path.join(functionsDir, 'config'), { recursive: true });
+    fs.writeFileSync(path.join(functionsDir, 'config', 'omega.json5'), JSON.stringify(composed, null, 2));
+
+    const { company } = loadConfig(functionsDir, 'backend').config;
+    expect({ name: company.name, url: company.url, credit: company.credit }).toStrictEqual({ name: 'Acme Inc', url: 'https://acme-co.test', credit: true });
+  });
+
+  test('company layer: a sub-brand reads its parent\'s PRODUCTION view, whatever the ambient environment', (t) => {
+    const { workspace, brandRoot } = makeCompanyFixture(t, 'company-parent-overlay', {
+      'parent/config/omega.json5': `{
+      brand: { id: 'acme-co', name: 'Acme Inc', url: 'https://acme-co.test' },
+      company: { id: 'self' },
+      cloud: { config: { projectId: 'acme-co-prod' } },
+    }`,
+      'parent/config/omega.development.json5': `{
+      brand: { url: 'https://dev.acme-co.test' },
+      cloud: { config: { projectId: 'acme-co-dev' } },
+    }`,
+    });
+    cleanup(t, workspace);
+
+    const setEnvironment = useEnvironment(t);
+    for (const environment of ['development', 'testing', 'production']) {
+      setEnvironment(environment);
+      const { company } = loadConfig(brandRoot).config;
+
+      expect(company.url, environment).toBe('https://acme-co.test');
+      expect(company.cloud.config, environment).toStrictEqual({ projectId: 'acme-co-prod' });
+    }
   });
 
   test('company layer: secrets in the company file hard-fail before any merge', (t) => {
@@ -1326,13 +1425,7 @@ describe('load', () => {
 
   test('the playground and newsflash brands load clean at their roots, the sidecar read', (t) => {
     // A temp home of its own: the playground's company resolves from no real registry line.
-    const previous = process.env.OMEGA_HOME;
-    process.env.OMEGA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-home-'));
-    t.after(() => {
-      fs.rmSync(process.env.OMEGA_HOME, { recursive: true, force: true });
-      if (previous === undefined) delete process.env.OMEGA_HOME;
-      else process.env.OMEGA_HOME = previous;
-    });
+    t.after(takeScratchHome());
 
     const brands = path.join(__dirname, '..', '..', '..', 'brands');
 

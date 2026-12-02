@@ -217,7 +217,7 @@ module.exports = defineCases({
         // path, is the fixture's own.
         let resolved;
         try {
-          resolved = loadConfig(sandbox, 'backend').config;
+          resolved = loadConfig(sandbox, 'backend', { record: false }).config;
         } finally {
           jetpack.remove(root);
         }

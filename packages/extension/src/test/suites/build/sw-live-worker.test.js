@@ -6,6 +6,7 @@
 const path = require('path');
 const defineCases = require('@omega.js/devkit/test/define-cases');
 const { normalizeSpec } = require('@omega.js/devkit/test/run-case');
+const { callPage } = require('@omega.js/devkit/test/page-call');
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 const VERB = path.join(__dirname, '..', '..', '..', 'commands', 'test.js');
@@ -141,7 +142,7 @@ module.exports = defineCases({
         // failed run leaves it pending until the browser closes, so it settles to a value.
         const page = await browser.newPage();
         await page.goto(`chrome-extension://${extId}/popup.html`);
-        const ping = page.evaluate(() => chrome.runtime.sendMessage({ type: 'extension:test:ping' }))
+        const ping = callPage(page, () => chrome.runtime.sendMessage({ type: 'extension:test:ping' }))
           .catch((e) => ({ error: e.message }));
 
         const suite = suiteAs(require(SW_CONTEXT_SUITE), 'sw-context-restarted.test.js');

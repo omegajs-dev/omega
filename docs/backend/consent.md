@@ -278,7 +278,7 @@ Every other brand:
 **Three helpers** on the instance for working with this:
 
 - `omega.getParentUrl()`: returns the parent's website URL, `config.company.url`, else this brand's own `config.brand.url`.
-- `omega.getParentApiUrl()`: returns the parent's API URL, its `apiAddress`: `https://api.{host}` on an owned host, the project's `omega_api` functions url on a default Pages host. Only a brand that IS its parent knows that project id, so a sub-brand's Pages-hosted parent answers `''`. **Always live**: it does NOT redirect to localhost in dev mode, because you can't run two Firebase emulators simultaneously. The parent's API is always the production URL regardless of which environment THIS brand is in.
+- `omega.getParentApiUrl()`: returns the parent's API URL, its `apiAddress`: `https://api.{host}` on an owned host, the parent project's `omega_api` functions url on a default Pages host, from the resolved `company.cloud.config.projectId` (the parent's own, read from its config by the loader; the brand's own when it IS its parent). A Pages-hosted parent whose config holds no project id answers `''`. **Always live**: it does NOT redirect to localhost in dev mode, because you can't run two Firebase emulators simultaneously. The parent's API is always the production URL regardless of which environment THIS brand is in.
 - `omega.isParent()`: boolean, true when the config names no company or `company: { id: 'self' }`.
 
 Only the @omega.js/backend where `omega.isParent()` returns true exposes `/marketing/webhook/forward`. Everywhere else, the route is invisible (404).

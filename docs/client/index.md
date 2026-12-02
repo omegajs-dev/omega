@@ -100,8 +100,8 @@ runtime's contract, so no framework composes a bridge of its own:
   under `client.consent`
 - `cloud.config` is the Firebase home it boots from (`_resolveFirebaseConfig()`; the
   nested `firebase.app.config` answers too)
-- `monitoring.providers.sentry` is the one error-reporting switch: a DSN there turns
-  reporting ON and outranks a `client.sentry` blob
+- `monitoring.providers.sentry` is the one error-reporting switch: a DSN there turns reporting on
+  for a production page (any other page loads no SDK) and outranks a `client.sentry` blob
 
 Defaults fill everything a brand left unsaid (the whole `defaults` object in
 `src/index.js`), so an absent section is a default and never a crash. With ONE

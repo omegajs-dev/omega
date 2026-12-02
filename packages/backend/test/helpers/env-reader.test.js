@@ -27,6 +27,7 @@ const { baseMissingKeys } = require('../../dist/vendor/config/index.js');
 const { getEnvironment } = require('../../dist/vendor/config/environment.js');
 
 const env = require('../../dist/omega/libraries/env.js');
+const { withScratchHome } = require('./_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 const OMEGA_PATH = require.resolve('../../dist/omega/index.js');
@@ -174,7 +175,7 @@ const HALF_KEYED_CAPTCHA = {
   targets: { backend: { type: 'backend' } },
 };
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'The one env reader (#581): declared keys only, and a boot that refuses without the required ones',
   type: 'group',
 
@@ -363,4 +364,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

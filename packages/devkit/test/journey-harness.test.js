@@ -96,6 +96,18 @@ describe('journey-harness', () => {
     }
   });
 
+  test('childEnv points OMEGA_HOME at the omega-home folder under the run temp root, scrubbed or not', () => {
+    const { run, logDir } = runInTempLogDir();
+    run.tempRoot = logDir;
+
+    try {
+      expect(run.childEnv({}, { scrub: true }).OMEGA_HOME).toBe(path.join(logDir, 'omega-home'));
+      expect(run.childEnv().OMEGA_HOME).toBe(path.join(logDir, 'omega-home'));
+    } finally {
+      fs.rmSync(logDir, { recursive: true, force: true });
+    }
+  });
+
   test('latestRunFile picks the newest .omega/runs entry; null without one', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'journey-unit-'));
     expect(latestRunFile(root)).toBe(null);

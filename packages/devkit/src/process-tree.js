@@ -1,8 +1,8 @@
 /**
  * The one reader of the process table, the one walk from a pid to everything
  * under it, and the ask (SIGTERM), grace and force (SIGKILL) the test runner
- * ends a set of pids with. The table is read once, while the tree is still
- * linked: a process whose parent dies is handed to PID 1, and the walk loses it.
+ * and the backend emulator end pids with. The table is read once, while the
+ * tree is still linked: an orphan is handed to PID 1, and the walk loses it.
  *
  * A failed read answers with no rows, never a partial table: what cannot be
  * seen is never signalled. Windows has no `ps`, so there the table is empty.
@@ -106,36 +106,67 @@ function isAlive(pid) {
   }
 }
 
+function alivePids(pids) {
+  return pids.filter(isAlive);
+}
+
 // One refusal never stops the rest of the list. Only ESRCH means the process is
-// gone; one that refuses the signal (EPERM) is still alive, and isAlive keeps it.
-function signal(pids, name) {
-  for (const pid of pids) {
-    try { process.kill(pid, name); } catch (error) { /* ESRCH: gone; EPERM: alive, the wait sees it */ }
+// gone; one that refuses the signal (EPERM) is still alive, and the wait sees it.
+function signalOne(kill, pid, name) {
+  try {
+    kill(pid, name);
+    return true;
+  } catch (error) {
+    return false;
   }
 }
 
-async function waitGone(pids, ms) {
+async function waitGone(pids, ms, alive) {
+  if (pids.length === 0) return [];
   const deadline = Date.now() + ms;
-  let alive = pids.filter(isAlive);
-  while (alive.length > 0 && Date.now() < deadline) {
+  let remaining = alive(pids);
+  while (remaining.length > 0 && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
-    alive = alive.filter(isAlive);
+    remaining = alive(remaining);
   }
-  return alive;
+  return remaining;
 }
 
 /**
  * End a set of processes: SIGTERM to each, `grace` ms for them to leave, then
- * SIGKILL to whatever is still alive, and the same wait again.
+ * SIGKILL to each survivor `mayForce` allows, and the same wait again.
  * @param {number[]} pids - The processes to end.
- * @param {{grace?: number}} [options] - Milliseconds a process gets after the ask.
- * @returns {Promise<number[]>} The pids still alive after the force (one stuck in the kernel), else empty.
+ * @param {object} [options]
+ * @param {number} [options.grace] - Milliseconds a process gets after each signal.
+ * @param {Function} [options.mayForce] - `(pid) => boolean`, asked per survivor right before its SIGKILL; false spares it.
+ * @param {Function} [options.alive] - `(pids) => pids` still alive; the default is `process.kill(pid, 0)` (`EPERM` is alive).
+ * @param {Function} [options.kill] - `(pid, signal)`, the signal sender; the default is `process.kill`.
+ * @returns {Promise<{forced: number[], spared: number[], left: number[]}>} The pids the SIGKILL reached,
+ *   the survivors `mayForce` refused, and those it allowed still alive after the second grace (one stuck in the kernel).
  */
-async function endProcesses(pids, { grace = STOP_GRACE_MS } = {}) {
-  signal(pids, 'SIGTERM');
-  const survivors = await waitGone(pids, grace);
-  signal(survivors, 'SIGKILL');
-  return waitGone(survivors, grace);
+async function endProcesses(pids, {
+  grace = STOP_GRACE_MS,
+  mayForce = () => true,
+  alive = alivePids,
+  kill = process.kill,
+} = {}) {
+  for (const pid of pids) signalOne(kill, pid, 'SIGTERM');
+  const survivors = await waitGone(pids, grace, alive);
+
+  const forced = [];
+  const spared = [];
+  const doomed = [];
+  for (const pid of survivors) {
+    if (!mayForce(pid)) {
+      spared.push(pid);
+      continue;
+    }
+    doomed.push(pid);
+    if (signalOne(kill, pid, 'SIGKILL')) forced.push(pid);
+  }
+
+  const left = await waitGone(doomed, grace, alive);
+  return { forced, spared, left };
 }
 
 module.exports = {

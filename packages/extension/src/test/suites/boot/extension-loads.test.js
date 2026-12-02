@@ -50,7 +50,7 @@ module.exports = defineCases({
       run: async (ctx) => {
         // Open any page that has chrome.runtime access — popup works.
         await ctx.page.goto(ctx.extension.popupUrl, { waitUntil: 'domcontentloaded' });
-        const reply = await ctx.page.evaluate(() => chrome.runtime.sendMessage({ type: 'fixture:hello' }));
+        const reply = await ctx.callPage(() => chrome.runtime.sendMessage({ type: 'fixture:hello' }));
         ctx.expect(reply.ok).toBe(true);
         ctx.expect(reply.version).toBe('0.1.0');
       },

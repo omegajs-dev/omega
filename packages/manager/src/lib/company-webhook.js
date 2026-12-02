@@ -10,20 +10,16 @@
  * and a provider service only spells its own provider and its own payload.
  */
 const chalk = require('chalk').default;
-const { apiAddress, defaultAddressReason } = require('@omega.js/config');
+const { apiAddress, brandHost } = require('@omega.js/config');
 
 /**
- * The parent's Firebase project id: the brand's own when the brand IS its
- * parent (no company, or `self`), else the company layer's.
- * @param {object} context - The service context (`brandConfig`, `companyConfig`).
+ * The parent's Firebase project id, from the RESOLVED `company.cloud.config`:
+ * the parent's own, or the brand's own when the brand IS its parent.
+ * @param {object} company - The resolved `company` section.
  * @returns {string|undefined}
  */
-function parentProjectId(context) {
-  const { brandConfig, companyConfig } = context;
-  const id = brandConfig.company?.id;
-  const own = !id || id === 'self' ? brandConfig.cloud?.config?.projectId : undefined;
-
-  return companyConfig?.cloud?.config?.projectId || own;
+function parentProjectId(company) {
+  return company.cloud?.config?.projectId;
 }
 
 /**
@@ -31,11 +27,11 @@ function parentProjectId(context) {
  * lines itself, so both services say the same thing the same way.
  *
  * @param {object} context - The service context: its `brandConfig` (the
- *   RESOLVED `company` may be absent) and `companyConfig` (the company layer).
+ *   RESOLVED `company` may be absent).
  * @param {string} what - What is being configured, for the lines ('webhook',
  *   'Event Webhook').
  * @returns {{ skip: string }|{ parentApi: string }} `skip` names the reason
- *   ('opted-out', 'no-url', or the default-address reason); otherwise the
+ *   ('opted-out', 'no-url', or the no-project-id reason); otherwise the
  *   parent's `apiAddress`.
  */
 function resolveParentHost(context, what) {
@@ -61,9 +57,9 @@ function resolveParentHost(context, what) {
   // The company's own API: its url IS this brand's when it names no company,
   // which is what the old `parent: 'self'` spelled by hand. A Pages-hosted
   // parent with no project id has no API address to point at.
-  const parentApi = apiAddress(resolved.url, parentProjectId(context));
+  const parentApi = apiAddress(resolved.url, parentProjectId(resolved));
   if (!parentApi) {
-    const reason = defaultAddressReason(resolved.url);
+    const reason = `The company (${resolved.id || 'none'}) sits on a default host (${brandHost(resolved.url)}) and its config carries no cloud.config.projectId: nothing to point the ${what} at`;
     console.log(chalk.dim(`      ⊘ ${reason}`));
     return { skip: reason };
   }

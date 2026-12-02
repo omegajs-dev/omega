@@ -743,7 +743,7 @@ class Verts {
         logger.warn('inhouse source is "company" but no company url resolved (the brand names none, or its company is not reachable)');
         return null;
       }
-      // A company on a default Pages host has no address this brand can derive
+      // A company on a default Pages host whose config carries no project id has no address
       try {
         return this.omega.getApiUrl(null, companyUrl);
       } catch (e) {

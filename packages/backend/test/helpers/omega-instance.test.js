@@ -28,7 +28,10 @@ const expect = require('../../dist/vendor/devkit/test/expect.js');
 const omega = require('../../dist/omega/index.js');
 const pipeline = require('../../dist/omega/pipeline.js');
 const { User } = require('../../dist/omega/helpers/account.js');
-const { bootOmega } = require('./_boot-omega.js');
+const { bootOmega, FIXTURE_DIR } = require('./_boot-omega.js');
+const { readRegistry } = require('../../dist/vendor/config/index.js');
+const { takeScratchHome } = require('../../dist/vendor/devkit/test/scratch-home.js');
+const { withScratchHome } = require('./_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -70,7 +73,7 @@ function bootFull(dir) {
   }
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'the Omega instance: the export, initialize(), the members, the generators, the pipeline',
   type: 'group',
 
@@ -140,6 +143,45 @@ module.exports = defineCases({
         } finally {
           if (full && full.firebase.app) await full.firebase.app.delete();
           jetpack.remove(dir);
+        }
+      },
+    },
+
+    {
+      name: 'a-boot-records-the-project-in-the-brand-list-and-never-the-framework-templates',
+      async run() {
+        const giveBack = takeScratchHome();
+
+        try {
+          bootOmega();
+          const registry = readRegistry();
+
+          expect(Object.keys(registry), 'the project\'s line, and no `my-app` line for the framework\'s templates').toEqual(['@omega.js/backend']);
+          expect(registry['@omega.js/backend'].root, 'the project\'s line points at the project').toBe(FIXTURE_DIR);
+        } finally {
+          giveBack();
+        }
+      },
+    },
+
+    {
+      name: 'a-boot-in-the-function-scan-records-no-brand',
+      async run() {
+        const giveBack = takeScratchHome();
+        const saved = process.env.FUNCTIONS_CONTROL_API;
+        process.env.FUNCTIONS_CONTROL_API = 'true';
+
+        try {
+          bootOmega();
+
+          expect(Object.keys(readRegistry()), 'the scan lists functions and records no brand line').toEqual([]);
+        } finally {
+          if (saved === undefined) {
+            delete process.env.FUNCTIONS_CONTROL_API;
+          } else {
+            process.env.FUNCTIONS_CONTROL_API = saved;
+          }
+          giveBack();
         }
       },
     },
@@ -243,13 +285,57 @@ module.exports = defineCases({
     },
 
     {
+      name: 'getParentApiUrl-of-a-Pages-company-is-the-parent-project-functions-address',
+      async run() {
+        const instance = bootOmega();
+        instance.project.projectId = 'own-project';
+        instance.config.company = { ...instance.config.company, id: 'ian-co', url: 'https://ian.github.io/ian-co-web', cloud: { config: { projectId: 'ian-co-prod' } } };
+
+        expect(instance.getParentApiUrl()).toBe('https://us-central1-ian-co-prod.cloudfunctions.net/omega_api');
+      },
+    },
+
+    {
+      name: 'getParentApiUrl-of-a-Pages-company-keeps-the-default-region-whatever-this-backend-runs-in',
+      async run() {
+        const instance = bootWith({ resourceZone: 'europe-west1' });
+        instance.config.company = { ...instance.config.company, id: 'ian-co', url: 'https://ian.github.io/ian-co-web', cloud: { config: { projectId: 'ian-co-prod' } } };
+
+        expect(instance.project.resourceZone, 'this sub-brand\'s own backend runs in another region').toBe('europe-west1');
+        expect(instance.getParentApiUrl(), 'the parent\'s region is unknown here, so the default one stands').toBe('https://us-central1-ian-co-prod.cloudfunctions.net/omega_api');
+      },
+    },
+
+    {
+      name: 'getParentApiUrl-of-a-Pages-brand-that-is-its-own-parent-runs-in-its-own-region',
+      async run() {
+        const instance = bootWith({ resourceZone: 'europe-west1' });
+        instance.config.company = { ...instance.config.company, id: 'self', url: 'https://ian.github.io/ian-co-web', cloud: { config: { projectId: 'ian-co-prod' } } };
+
+        expect(instance.isParent(), 'this brand is its own parent').toBe(true);
+        expect(instance.getParentApiUrl(), 'its own region is known, so it stands').toBe('https://europe-west1-ian-co-prod.cloudfunctions.net/omega_api');
+      },
+    },
+
+    {
+      name: 'getParentApiUrl-of-a-company-on-an-owned-host-is-its-api-subdomain',
+      async run() {
+        const instance = bootOmega();
+        instance.config.company = { ...instance.config.company, id: 'ian-co', url: 'https://ian-co.test', cloud: { config: { projectId: 'ian-co-prod' } } };
+
+        expect(instance.getParentApiUrl()).toBe('https://api.ian-co.test');
+      },
+    },
+
+    {
       name: 'getParentApiUrl-of-a-Pages-company-with-no-project-id-is-empty',
       async run() {
         const instance = bootOmega();
-        instance.config.company = { ...instance.config.company, id: 'ian-co', url: 'https://ian.github.io/ian-co-web' };
+        instance.project.projectId = 'own-project';
+        instance.config.company = { ...instance.config.company, id: 'ian-co', url: 'https://ian.github.io/ian-co-web', cloud: { config: {} } };
 
-        expect(instance.getParentApiUrl(), 'never api.ian.github.io, a host nobody serves').toBe('');
+        expect(instance.getParentApiUrl(), 'never api.ian.github.io, a host nobody serves, and never this brand\'s own project').toBe('');
       },
     },
   ],
-});
+}));

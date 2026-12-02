@@ -2,6 +2,7 @@
 // Stages a temp consumer dir with a config/omega.json5, sets process.cwd()
 // at it, and asserts the resolution + derivation rules.
 
+require('@omega.js/devkit/test/temp-home');
 const path    = require('path');
 const fs      = require('fs');
 const os      = require('os');

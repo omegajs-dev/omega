@@ -9,6 +9,7 @@
 // verb's exit code. The follower's own behavior is pinned in devkit's
 // `test/deploy-follow.test.js`.
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');

@@ -87,6 +87,13 @@ const AUTH_FLOW_HOSTS = new Set([
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// A Sentry ingest host (`o1.ingest.sentry.io`, `o1.ingest.us.sentry.io`). A page
+// of this lane is no production page, so the monitoring gate keeps it from asking one.
+const SENTRY_INGEST_HOST = /(^|\.)ingest\.([a-z]+\.)?sentry\.io$/;
+// The label of each page that asked one anyway, blocked or not: never the url,
+// which carries the DSN's key
+const sentryRequests = [];
+
 // -- Browser helpers --------------------------------------------------------
 
 /**
@@ -113,6 +120,9 @@ async function newPage(browser, label, consoleLog) {
       host = new URL(request.url()).hostname;
     } catch (e) {
       return request.continue();
+    }
+    if (SENTRY_INGEST_HOST.test(host)) {
+      sentryRequests.push(label);
     }
     if (!host || LOCAL_HOSTS.has(host) || AUTH_FLOW_HOSTS.has(host)) {
       return request.continue();
@@ -1209,6 +1219,11 @@ module.exports = defineCases({
       await trialPage.close();
       state.activePage = null;
       console.log(`    trialing → ${account.plan} · ${account.status}`);
+    }),
+
+    flowCase('the whole run: no page asked a Sentry ingest host', async (ctx) => {
+      const pages = [...new Set(sentryRequests)].join(', ');
+      ctx.expect(sentryRequests.length, `a page outside production must never start Sentry (${sentryRequests.length} requests, from: ${pages})`).toBe(0);
     }),
   ],
 });

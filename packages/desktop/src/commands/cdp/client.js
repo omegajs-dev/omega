@@ -11,6 +11,7 @@
 // See docs/desktop/cdp-debugging.md for the full toolkit reference.
 
 const { whileLive } = require('@omega.js/devkit/cdp-live');
+const { evaluateHeld } = require('@omega.js/devkit/test/page-call');
 
 // The main window's view path — @omega.js/desktop's templating convention, so it holds for
 // every consumer. Subcommands that need "the app's main renderer" (status,
@@ -51,7 +52,8 @@ async function requireTarget(matcher) {
 
 // Open a CDP WebSocket to a target. `send(method, params)` resolves with the
 // reply; `on(method, fn)` / `off(method, fn)` subscribe to its events (the
-// messages with no id); `close()` drops the socket and rejects what is pending.
+// messages with no id); `close()` drops the socket and rejects what is pending,
+// and a send after it.
 async function connect(target) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
@@ -60,6 +62,7 @@ async function connect(target) {
   });
 
   let nextId = 1;
+  let closed = false;
   const pending = new Map();
   const listeners = new Map();
   ws.onmessage = (evt) => {
@@ -79,6 +82,10 @@ async function connect(target) {
   };
 
   const send = (method, params = {}) => new Promise((resolve, reject) => {
+    if (closed) {
+      reject(new Error(`CDP connection closed: ${method}`));
+      return;
+    }
     const id = nextId++;
     const timer = setTimeout(() => {
       pending.delete(id);
@@ -100,6 +107,7 @@ async function connect(target) {
   };
 
   const close = () => {
+    closed = true;
     for (const entry of pending.values()) {
       clearTimeout(entry.timer);
       entry.reject(new Error(`CDP connection closed: ${entry.method}`));
@@ -111,24 +119,30 @@ async function connect(target) {
   return { send, on, off, close };
 }
 
-// Evaluate a JS expression in the matched target; returns the JSON value.
-// Throws (with the exception text) when the expression throws, and at once when
-// the target crashes mid-evaluate: a crashed target sends only
-// `Inspector.targetCrashed`, never the reply.
+// Evaluate a JS expression in the matched target; returns the JSON value, a promise
+// held by its debugger handle until its value arrives. Throws (with the exception
+// text) when the expression throws, and at once when the target crashes: a crashed
+// target sends only `Inspector.targetCrashed`, never the reply or the release's.
 async function evaluate(matcher, expression) {
   const target = await requireTarget(matcher);
   const session = await connect(target);
+  const send = async (method, params) => {
+    const msg = await session.send(method, params);
+    if (msg.error) {
+      throw new Error(`${method} failed in ${target.url}: ${msg.error.message}`);
+    }
+    return msg.result;
+  };
   try {
-    const result = await whileLive(session, session.send('Runtime.evaluate', {
+    const reply = await whileLive(session, evaluateHeld(send, {
       expression,
       returnByValue: true,
-      awaitPromise: true,
       userGesture: true,
     }), () => new Error(`Target crashed while evaluating in ${target.url}`));
-    if (result.result?.exceptionDetails) {
-      throw new Error(`Expression threw in ${target.url}: ${JSON.stringify(result.result.exceptionDetails.exception?.description || result.result.exceptionDetails)}`);
+    if (reply.exceptionDetails) {
+      throw new Error(`Expression threw in ${target.url}: ${JSON.stringify(reply.exceptionDetails.exception?.description || reply.exceptionDetails)}`);
     }
-    return result.result?.result?.value;
+    return reply.result.value;
   } finally {
     session.close();
   }

@@ -10,6 +10,8 @@
  * composition the migration relies on: cloud/payment/analytics at
  * their omega.json5 homes render into the chrome's composed spots.
  */
+require('@omega.js/devkit/test/temp-home');
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -18,17 +20,15 @@ const JSON5 = require('json5');
 const sass = require('sass');
 const { Liquid } = require('liquidjs');
 const { registerLiquid } = require('@omega.js/template-kit');
-const { loadConfig } = require('@omega.js/config');
+// The lane NAMES the environment: the engine reads that ONE input instead of a
+// loose `options.environment`, and a fixture build with no verb above it is a
+// development build.
+const { loadConfig, setEnvironment } = require('@omega.js/config');
 const { applyRules, applyJsRules, applyJsonRules, runCodemod } = require('../src/migrate/codemod.js');
 const { convertConfig, serializeOmega } = require('../src/migrate/config-convert.js');
 const { lintText } = require('../src/migrate/lint.js');
 const { runMigration } = require('../src/migrate/index.js');
 const { LEGACY_JEKYLL, LEGACY_UJM, stageLegacyConsumer } = require('./lib/migrate-fixtures.js');
-// The lane NAMES the environment
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
-// that ONE input instead of a loose `options.environment`, and a fixture build
-// with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('@omega.js/config/environment');
 const { configureOmega } = require('../src/index.js');
 
 const PKG = path.resolve(__dirname, '..');

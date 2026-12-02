@@ -5,6 +5,7 @@
 // kept in English), the saved store description read back by its source, the
 // cache-only task on a runner, and the publish workflow's secrets block.
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');

@@ -33,6 +33,11 @@ const signEvents = require('../lib/sign-helpers/sign-events.js');
 module.exports = async function (options) {
   options = options || {};
 
+  // Off Windows a smoke run refuses first: no box setting read or asked for, no box log.
+  if (options.smoke && process.platform !== 'win32') {
+    throw new Error('--smoke is Windows-only (signtool is required).');
+  }
+
   // The box's own record of what it signed, beside the install — the same file
   // `omega runner` writes, since a sign is one of the things the box did. Its
   // OWN tee, so an outer verb's log file survives this one's detach.
@@ -515,10 +520,6 @@ function copySampleExe(destPath, env) {
 // Validates that EV token, SafeNet drivers, signtool, and the password cache are all functional
 // without needing an actual @omega.js/desktop build. Cleans up after itself.
 async function smokeTest() {
-  if (process.platform !== 'win32') {
-    throw new Error('--smoke is Windows-only (signtool is required).');
-  }
-
   const { tokenRef, useThumbprint } = resolveSigntoolEnv();
 
   const tmp    = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-smoke-'));

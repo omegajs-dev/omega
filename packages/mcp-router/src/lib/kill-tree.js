@@ -1,74 +1,39 @@
 /**
- * Killing a child and everything it started.
- *
- * The pid the router holds is often only the ROOT of a tree: `npx` starts npm,
- * which starts the real server, which starts a browser. Signalling that one
- * pid ends the wrapper and REPARENTS the rest to init, out of reach of anything
- * the router knows — which is how a stopped upstream leaves a browser burning
- * cores for the rest of the day. So the tree is walked and signalled deepest
- * first, while the links between the processes still exist to be read.
+ * Capturing a child and everything it started, so the router can force the
+ * whole tree after its grace. The pid the router holds is often only the ROOT
+ * of a tree (`npx` starts npm, which starts the real server, which starts a
+ * browser), and signalling that one pid REPARENTS the rest to init, out of
+ * reach of anything the router knows. So the tree is read whole, with each
+ * process's command line, while it is still a tree, and a captured pid is
+ * forced later only while its live row still shows the same command: a number
+ * the OS has handed to another program is never signalled.
  */
 
-const { execFileSync } = require('node:child_process');
+const { readProcessTable, descendantsOf } = require('@omega.js/devkit/process-tree');
 
 /**
- * The direct children of one process.
+ * One process and every descendant, with their command lines, deepest first
+ * and the root last. One level is never enough: the MIDDLE of a tree exits with
+ * the root above it, and the browser it started is out of every later walk.
  *
- * @param {number} pid - Parent pid
- * @returns {number[]} Child pids, empty when there are none to find
+ * @param {number} pid - Root pid
+ * @returns {Array<{pid: number, command: string}>} The tree, empty when the table could not be read
  */
-const childPids = (pid) => {
-  try {
-    return execFileSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' })
-      .split('\n')
-      .map((line) => Number(line.trim()))
-      .filter((child) => Number.isInteger(child) && child > 0);
-  } catch {
-    // pgrep exits 1 when nothing matches, which execFileSync raises; a platform
-    // with no pgrep at all answers the same way. Either is "no children we can
-    // see", and the pid itself is still signalled by the caller.
-    return [];
-  }
+const captureTree = (pid) => {
+  const rows = readProcessTable();
+  const commands = new Map(rows.map((row) => [row.pid, row.command]));
+  return [...descendantsOf(rows, pid).reverse(), pid]
+    .filter((member) => commands.has(member))
+    .map((member) => ({ pid: member, command: commands.get(member) }));
 };
 
 /**
- * Every descendant of one process, deepest first.
+ * Is a captured process still the same process in a live table?
  *
- * One level is never enough for a capture: the MIDDLE of a tree exits with the
- * root above it, and the browser it started is reparented and invisible to any
- * walk by the time a grace period runs. The tree has to be read whole while it
- * is still a tree.
- *
- * @param {number} pid - Root pid, itself not included
- * @returns {number[]} Descendant pids, deepest first, empty when there are none
+ * @param {{pid: number, command: string}} captured - One row from captureTree
+ * @param {Array<{pid: number, command: string}>} rows - A live readProcessTable snapshot
+ * @returns {boolean} True only when that pid is listed with the same command line
  */
-const descendantPids = (pid) => {
-  const found = [];
-  for (const child of childPids(pid)) found.push(...descendantPids(child), child);
-  return found;
-};
+const sameProcess = (captured, rows) => rows.some((row) => row.pid === captured.pid && row.command === captured.command);
 
-/**
- * Signal a process and every descendant, deepest first.
- *
- * Deepest first is what makes it a tree kill rather than a race: a parent
- * signalled first would take its links with it and leave the rest unreachable.
- *
- * @param {number} pid - Root pid of the tree
- * @param {string|number} signal - Signal to send (e.g. 'SIGKILL')
- * @returns {void}
- * @throws {Error} Whatever process.kill rejected with, except ESRCH
- */
-const killTree = (pid, signal) => {
-  for (const child of childPids(pid)) killTree(child, signal);
-
-  try {
-    process.kill(pid, signal);
-  } catch (err) {
-    // ESRCH is the process having exited on its own between the walk and the
-    // signal — the outcome we wanted. Anything else (EPERM) is a real problem.
-    if (err.code !== 'ESRCH') throw err;
-  }
-};
-
-module.exports = { descendantPids, killTree };
+module.exports = { captureTree, sameProcess };

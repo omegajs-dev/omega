@@ -30,6 +30,7 @@ const powertools = require('node-powertools');
 
 const { verifyDeployRoles } = require('../../dist/cli/utils/deploy-roles.js');
 const { deployPrecheck, STEPS } = require('../../dist/cli/utils/deploy-precheck.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 const PROJECT = 'fixture-project';
@@ -118,7 +119,7 @@ function recordingLogger() {
   };
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'deploy roles (#878): the precheck names the actAs grant a runner deploy needs',
   type: 'group',
   timeout: 60000,
@@ -251,4 +252,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

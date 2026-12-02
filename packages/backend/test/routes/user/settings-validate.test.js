@@ -12,6 +12,7 @@ const path = require('node:path');
 const { dispatch } = require('../../../dist/omega/router.js');
 const { bootOmega } = require('../../helpers/_boot-omega.js');
 const { scratch, serveOnce } = require('../../helpers/_handler-cases.js');
+const { withScratchHome } = require('../../helpers/_scratch-home.js');
 const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
 
 // One settings declaration under `app`: a field the user sets and one left to its default
@@ -25,7 +26,7 @@ const validate = (omega, account) => serveOnce((req, res) => dispatch(omega, req
   body: { uid: account.uid, defaultsPath: 'app', existingSettings: {}, newSettings: { theme: 'light' } },
 });
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'User settings validate route: the consumer defaults.js is an ES module',
   type: 'group',
 
@@ -56,4 +57,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

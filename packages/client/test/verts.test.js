@@ -8,7 +8,7 @@ const beforeEachHook = clearStorage;
 // brand types `company: { id }` and the loader fills the rest)
 const ADS_CONFIG = {
   ...TEST_CONFIG,
-  company: { id: 'parentco', name: 'ParentCo', url: 'https://parentco.example.com', images: {} },
+  company: { id: 'parentco', name: 'ParentCo', url: 'https://parentco.example.com', images: {}, cloud: { config: { projectId: 'parentco-prod' } } },
   advertising: {
     providers: {
       inhouse: { source: 'https://verts.example.com/' },
@@ -105,6 +105,18 @@ describe('verts', () => {
       await beforeHook();
       await beforeEachHook();
       expect(getOmega().verts.resolveSource('company')).toBe('https://api.parentco.example.com');
+    });
+
+    test('Verts Module > source resolution > \'company\' on a default Pages host resolves the company project\'s functions address', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      const saved = getOmega().config.company;
+      getOmega().config.company = { ...saved, url: 'https://parentco.github.io/parentco-web' };
+      try {
+        expect(getOmega().verts.resolveSource('company')).toBe('https://us-central1-parentco-prod.cloudfunctions.net/omega_api');
+      } finally {
+        getOmega().config.company = saved;
+      }
     });
 
     test('Verts Module > source resolution > \'company\' with no resolved company url resolves null', async () => {

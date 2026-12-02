@@ -688,7 +688,7 @@ try {
 - User context from auth state (uid, email)
 - Session duration tracking
 - Filters out Lighthouse and automated browsers (Selenium, Puppeteer)
-- Blocks sending in development mode
+- Loads no SDK and sends nothing on a page outside a production run (development or testing)
 - Starts once the page is idle, never on the boot path: errors before then wait in the early-error buffer (`window.__OMEGA_EARLY_ERRORS`) and are captured once when the SDK loads, and so is a `captureException()` call made before it
 
 ### DOM Utilities

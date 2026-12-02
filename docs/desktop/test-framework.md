@@ -49,6 +49,8 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # the boot lane's budget (def
 
 The verb is ONE run of devkit's runner, in the verb's own process ([devkit/index.md](../devkit/index.md#the-case-runner)): one Results block, one tee to `logs/test.log`, and the exit code `1` on a failed case, the no-match code on a path that matched nothing, else `0`. In @omega.js/desktop itself, `npm test` runs the framework's own suite: the self-test context flips the no-target default.
 
+- A self-test that boots the bundled fixture runs on a scratch machine home: the verb's `fixtureScratchHome` (`@omega.js/devkit/test/scratch-home`) requires `temp-home` before any config load so every child inherits it, and the machine's brand list stays as it was; a consumer named in `OMEGA_TEST_BOOT_PROJECT` keeps the real home.
+
 ### Filtering tests
 
 Pass a path (relative to `test/`) as a positional **target** to select which test FILES run:
@@ -99,6 +101,7 @@ A target that names a path and matches NO file is a hard error: the run prints `
 The rows run in this order, every row by default, one row under `--layer=<name>`:
 
 - **build**: runs in the runner's own process, plain Node. Fast.
+  - One framework suite is the exception: `suites/build/about-view.test.js` stages a consumer and builds and boots its app once per case, through the boot driver. Each case needs its own brand config, and the boot row runs every suite in the one project it built.
 - **main**: its own Electron, launched on the harness app, runs inside the main process. Required for anything touching `app`/`ipcMain`/`BrowserWindow`.
 - **renderer**: a second Electron of its own, launched on the same harness app, runs inside a hidden `BrowserWindow` on the harness page. Bodies travel as text (devkit's `fnSource`) and are rebuilt in the page as `async (ctx) => { body }`, so a body sees only `ctx` and the page's globals (`window`, `document`, `window.desktop.*`): no closures over module scope, and a function whose parameters are anything but `()` or `(ctx)` fails its case naming the file.
 - **boot**: rebuilds the project and spawns Electron against the real bundle. The build goes to a staged app root of its own (`<project>/.omega/test-app/`, via `OMEGA_BUILD_OUTPUT`), never the project's `dist/`, so a boot-test run and a live `npm start` watcher never write the same tree. A boot suite with `view: '<name>'` runs in that built view's window. See [test-boot-layer.md](test-boot-layer.md).

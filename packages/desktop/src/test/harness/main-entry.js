@@ -65,7 +65,7 @@ async function bootOmega() {
   const fs = require('fs');
   const JSON5 = require('json5');
   const { loadConfig } = require('@omega.js/config');
-  const defaultConfig = loadConfig(path.join(__dirname, '..', '..', 'defaults'), 'desktop').config;
+  const defaultConfig = loadConfig(path.join(__dirname, '..', '..', 'defaults'), 'desktop', { record: false }).config;
 
   await omega.initialize(defaultConfig, { skipWindowCreation: true });
 
