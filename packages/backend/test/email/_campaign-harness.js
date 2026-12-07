@@ -17,6 +17,7 @@ const FRESH_DIRS = [
 ];
 const FETCH_PATH = require.resolve('wonderful-fetch');
 const omega = require('../../dist/omega/index.js');
+const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
 
 const BRAND = {
   id: 'acme',
@@ -209,24 +210,11 @@ function fakeProviderApi({ sendgridSegments = {}, beehiivSegments = {}, verified
 
 const freshEntry = (key) => FRESH_DIRS.some((dir) => key.startsWith(dir));
 
-function setEnv(values) {
-  const saved = {};
-
-  for (const [name, value] of Object.entries(values)) {
-    saved[name] = process.env[name];
-    process.env[name] = value;
-  }
-
-  return () => {
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = value;
-      }
-    }
-  };
-}
+const PROVIDER_KEYS = {
+  SENDGRID_API_KEY: 'sg-test-key',
+  BEEHIIV_API_KEY: 'bh-test-key',
+  UNSUBSCRIBE_HMAC_KEY: 'test-hmac-key',
+};
 
 /**
  * Run `fn(load, api)` with the fake API behind `wonderful-fetch` and both
@@ -234,37 +222,33 @@ function setEnv(values) {
  * fresh, so it and everything it pulls from the email library see the fake.
  * `config` is the brand config the providers read off the Omega instance.
  */
-async function withProviderApi(api, fn, config = brandConfig()) {
-  const savedFetch = require.cache[FETCH_PATH];
-  const savedFresh = Object.keys(require.cache).filter(freshEntry).map((key) => [key, require.cache[key]]);
-  const savedConfig = omega.config;
-  const restoreEnv = setEnv({
-    SENDGRID_API_KEY: 'sg-test-key',
-    BEEHIIV_API_KEY: 'bh-test-key',
-    UNSUBSCRIBE_HMAC_KEY: 'test-hmac-key',
-  });
+function withProviderApi(api, fn, config = brandConfig()) {
+  return withEnv(PROVIDER_KEYS, async () => {
+    const savedFetch = require.cache[FETCH_PATH];
+    const savedFresh = Object.keys(require.cache).filter(freshEntry).map((key) => [key, require.cache[key]]);
+    const savedConfig = omega.config;
 
-  savedFresh.forEach(([key]) => { delete require.cache[key]; });
-  require.cache[FETCH_PATH] = { id: FETCH_PATH, filename: FETCH_PATH, loaded: true, exports: api.fetch };
-  omega.config = config;
+    savedFresh.forEach(([key]) => { delete require.cache[key]; });
+    require.cache[FETCH_PATH] = { id: FETCH_PATH, filename: FETCH_PATH, loaded: true, exports: api.fetch };
+    omega.config = config;
 
-  const load = (relative) => require(path.join(DIST, 'omega', relative));
+    const load = (relative) => require(path.join(DIST, 'omega', relative));
 
-  try {
-    return await fn(load, api);
-  } finally {
-    Object.keys(require.cache).filter(freshEntry).forEach((key) => { delete require.cache[key]; });
-    savedFresh.forEach(([key, entry]) => { require.cache[key] = entry; });
+    try {
+      return await fn(load, api);
+    } finally {
+      Object.keys(require.cache).filter(freshEntry).forEach((key) => { delete require.cache[key]; });
+      savedFresh.forEach(([key, entry]) => { require.cache[key] = entry; });
 
-    if (savedFetch) {
-      require.cache[FETCH_PATH] = savedFetch;
-    } else {
-      delete require.cache[FETCH_PATH];
+      if (savedFetch) {
+        require.cache[FETCH_PATH] = savedFetch;
+      } else {
+        delete require.cache[FETCH_PATH];
+      }
+
+      omega.config = savedConfig;
     }
-
-    omega.config = savedConfig;
-    restoreEnv();
-  }
+  });
 }
 
 /**

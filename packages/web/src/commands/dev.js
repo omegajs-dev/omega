@@ -1018,7 +1018,7 @@ module.exports.devWebsiteOrigin = devWebsiteOrigin;
 async function linkBrandToMonorepo() {
   const local = require('@omega.js/devkit/local');
   const monorepoRoot = local.resolveMonorepoRoot();
-  const brandRoot = local.findBrandRoot(process.cwd());
+  const brandRoot = local.findInstallRoot(process.cwd());
   logger.log(`Local mode: linking @omega.js packages from ${monorepoRoot}`);
 
   for (const targetDir of local.discoverTargets(brandRoot)) {

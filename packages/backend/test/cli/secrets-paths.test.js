@@ -21,6 +21,7 @@ const ServiceAccountTest = require('../../dist/cli/commands/setup-tests/service-
 const ProjectIdConsistencyTest = require('../../dist/cli/commands/setup-tests/project-id-consistency.js');
 const { SERVICE_ACCOUNT_REL } = require('../../dist/vendor/devkit/service-account.js');
 const { writeJson } = require('../../dist/vendor/devkit/write-json.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 /** A brand root with a backend target under it, and (unless `withKey` is false) the minted key in its ONE home. */
@@ -40,9 +41,10 @@ function seedBrand({ withKey = true } = {}) {
   return { root, targetDir };
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'Backend secrets paths',
   type: 'group',
+
   tests: [
     {
       name: 'the-service-account-check-reads-the-devkit-path',
@@ -92,4 +94,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

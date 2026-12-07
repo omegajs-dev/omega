@@ -9,7 +9,7 @@
  */
 const path = require('path');
 const defineCases = require('@omega.js/devkit/test/define-cases');
-const { E2eHarness } = require('@omega.js/devkit/test/e2e-harness');
+const { E2eHarness, callPage } = require('@omega.js/devkit/test/e2e-harness');
 
 const BRAND_ROOT = path.join(__dirname, '..', '..');
 // The page whose module carries the `window.__omega` hooks these cases drive
@@ -36,7 +36,7 @@ async function waitForAuthState(page, check, label, timeout = WEBHOOK_TIMEOUT) {
   const deadline = Date.now() + timeout;
   let last = null;
   while (Date.now() < deadline) {
-    last = await page.evaluate(() => window.__omega.authState().then((s) => ({
+    last = await callPage(page, () => window.__omega.authState().then((s) => ({
       status: s.user.subscription.status,
       productId: s.user.subscription.product.id,
       provider: s.user.subscription.payment.provider,
@@ -98,7 +98,7 @@ module.exports = defineCases({
       async run(ctx) {
         // Node compiles a chart SCENE, but only a real browser lays a host out,
         // measures its guides and paints it. Here it does.
-        const result = await ctx.state.page.evaluate(() => window.__omega.drawCharts());
+        const result = await callPage(ctx.state.page, () => window.__omega.drawCharts());
         if (!result.loaded) {
           throw new Error('@tanstack/charts never loaded: the lazy chunk did not arrive');
         }
@@ -115,21 +115,23 @@ module.exports = defineCases({
         const { page } = ctx.state;
         // The manual-dev DX, proven in a real browser: the emulator seeded
         // personas during boot, so email + TEST_ACCOUNT_PASSWORD just works.
-        const personaUid = await page.evaluate(
+        const personaUid = await callPage(
+          page,
           (email, password) => window.__omega.signIn(email, password),
           PERSONA_EMAIL, PERSONA_PASSWORD,
         );
         if (personaUid !== PERSONA_UID) {
           throw new Error(`persona uid mismatch: ${personaUid} !== ${PERSONA_UID}`);
         }
-        await page.evaluate(() => window.__omega.signOut());
+        await callPage(page, () => window.__omega.signOut());
         console.log(`      ${PERSONA_EMAIL}`);
       },
     },
     {
       name: 'signup creates the auth user',
       async run(ctx) {
-        ctx.state.uid = await ctx.state.page.evaluate(
+        ctx.state.uid = await callPage(
+          ctx.state.page,
           (email, password) => window.__omega.signUp(email, password),
           EMAIL, PASSWORD,
         );
@@ -146,7 +148,7 @@ module.exports = defineCases({
         const deadline = Date.now() + DOC_CREATE_TIMEOUT;
         let last = null;
         while (Date.now() < deadline) {
-          last = await page.evaluate(() => window.__omega.authState().then((state) => ({
+          last = await callPage(page, () => window.__omega.authState().then((state) => ({
             uid: state.user.auth.uid,
             clientId: state.user.api.clientId,
           })));
@@ -166,7 +168,7 @@ module.exports = defineCases({
       name: 'sign out',
       async run(ctx) {
         const { page } = ctx.state;
-        await page.evaluate(() => window.__omega.signOut());
+        await callPage(page, () => window.__omega.signOut());
         const authenticated = await page.evaluate(() => window.__omega.currentUser().authenticated);
         if (authenticated) {
           throw new Error('currentUser still set after signOut');
@@ -176,7 +178,8 @@ module.exports = defineCases({
     {
       name: 'sign in via @omega.js/client',
       async run(ctx) {
-        const signedInUid = await ctx.state.page.evaluate(
+        const signedInUid = await callPage(
+          ctx.state.page,
           (email, password) => window.__omega.signIn(email, password),
           EMAIL, PASSWORD,
         );
@@ -191,7 +194,7 @@ module.exports = defineCases({
         const { page, uid } = ctx.state;
         await page.reload({ waitUntil: 'load' });
         await page.waitForFunction('window.__omega && window.__omega.isReady', { timeout: 30000 });
-        const state = await page.evaluate(() => window.__omega.authState().then((s) => ({
+        const state = await callPage(page, () => window.__omega.authState().then((s) => ({
           uid: s.user.uid,
           clientId: s.user.api.clientId,
         })));
@@ -206,7 +209,7 @@ module.exports = defineCases({
     {
       name: 'subscription resolves for a fresh user',
       async run(ctx) {
-        const resolved = await ctx.state.page.evaluate(() => window.__omega.authState().then((s) => ({
+        const resolved = await callPage(ctx.state.page, () => window.__omega.authState().then((s) => ({
           email: s.user.auth.email,
           plan: s.user.plan,
           active: s.user.active,
@@ -225,7 +228,7 @@ module.exports = defineCases({
       name: 'subscribe via test-provider intent activates premium',
       async run(ctx) {
         const { page } = ctx.state;
-        const intent = await page.evaluate(() => window.__omega.api('POST', 'payments/intent', {
+        const intent = await callPage(page, () => window.__omega.api('POST', 'payments/intent', {
           provider: 'test',
           productId: 'premium',
           frequency: 'monthly',
@@ -245,7 +248,7 @@ module.exports = defineCases({
       name: 'cancel (confirmed) → webhook flips cancellation.pending',
       async run(ctx) {
         const { page } = ctx.state;
-        const cancel = await page.evaluate(() => window.__omega.api('POST', 'payments/cancel', {
+        const cancel = await callPage(page, () => window.__omega.api('POST', 'payments/cancel', {
           confirmed: true,
           skipGuards: true, // sub is seconds old; the 24h guard is for humans
           reason: 'e2e-cancel',
@@ -267,7 +270,7 @@ module.exports = defineCases({
       name: 'refund (confirmed) → webhook cancels the subscription',
       async run(ctx) {
         const { page } = ctx.state;
-        const refund = await page.evaluate(() => window.__omega.api('POST', 'payments/refund', {
+        const refund = await callPage(page, () => window.__omega.api('POST', 'payments/refund', {
           confirmed: true,
           reason: 'e2e-refund',
           feedback: 'cross-stack lifecycle test',
@@ -292,7 +295,7 @@ module.exports = defineCases({
     {
       name: 'data-request created (pending)',
       async run(ctx) {
-        const created = await ctx.state.page.evaluate(() => window.__omega.api('POST', 'user/data-request', {
+        const created = await callPage(ctx.state.page, () => window.__omega.api('POST', 'user/data-request', {
           confirmed: true,
           reason: 'e2e-data-request',
         }));
@@ -306,7 +309,7 @@ module.exports = defineCases({
     {
       name: 'data-request status reports the pending request',
       async run(ctx) {
-        const status = await ctx.state.page.evaluate(() => window.__omega.api('GET', 'user/data-request'));
+        const status = await callPage(ctx.state.page, () => window.__omega.api('GET', 'user/data-request'));
         if (!status.ok || !status.json || !status.json.request) {
           throw new Error(`data-request status failed (${status.status}): ${status.text}`);
         }
@@ -319,11 +322,11 @@ module.exports = defineCases({
       name: 'data-request cancel removes the pending request',
       async run(ctx) {
         const { page, dataRequestId } = ctx.state;
-        const cancelled = await page.evaluate(() => window.__omega.api('DELETE', 'user/data-request'));
+        const cancelled = await callPage(page, () => window.__omega.api('DELETE', 'user/data-request'));
         if (!cancelled.ok || !cancelled.json || !cancelled.json.request || cancelled.json.request.id !== dataRequestId) {
           throw new Error(`data-request cancel failed (${cancelled.status}): ${cancelled.text}`);
         }
-        const after = await page.evaluate(() => window.__omega.api('GET', 'user/data-request'));
+        const after = await callPage(page, () => window.__omega.api('GET', 'user/data-request'));
         if (!after.ok || !after.json || after.json.request !== null) {
           throw new Error(`request should be gone after cancel: ${after.text}`);
         }
@@ -333,12 +336,13 @@ module.exports = defineCases({
       name: 'delete account (allowed post-refund) → signin fails',
       async run(ctx) {
         const { page } = ctx.state;
-        const deleted = await page.evaluate(() => window.__omega.api('DELETE', 'user'));
+        const deleted = await callPage(page, () => window.__omega.api('DELETE', 'user'));
         if (!deleted.ok || !deleted.json || deleted.json.success !== true) {
           throw new Error(`delete failed (${deleted.status}): ${deleted.text}`);
         }
-        await page.evaluate(() => window.__omega.signOut());
-        const signinError = await page.evaluate(
+        await callPage(page, () => window.__omega.signOut());
+        const signinError = await callPage(
+          page,
           (email, password) => window.__omega.signIn(email, password)
             .then(() => null)
             .catch((error) => error.message || 'rejected'),

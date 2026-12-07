@@ -14,6 +14,7 @@
 // a dependency, the REAL bundle task builds it, and the emitted bundle is
 // executed under Node exactly as Electron executes `dist/main.bundle.js`.
 
+require('@omega.js/devkit/test/temp-home');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

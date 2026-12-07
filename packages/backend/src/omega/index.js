@@ -69,6 +69,12 @@ function isUnderEmulator() {
   return process.env.FUNCTIONS_EMULATOR === 'true';
 }
 
+// firebase-tools' function scan: it builds this process's environment itself, with
+// no OMEGA_HOME, and the verb that started it has already recorded the brand.
+function isFunctionScan() {
+  return process.env.FUNCTIONS_CONTROL_API === 'true';
+}
+
 // Development OR testing (no explicit env) resolves the local URLs: test runs hit
 // the local emulator. The parent URLs never do: the parent is a real remote server.
 function isLocal(omega, env) {
@@ -171,13 +177,13 @@ class Omega extends EventEmitter {
 
     // The consumer's config/omega.json5 over the framework defaults; none means
     // defaults only, and an advisory env guard below (the framework fixture, #581)
-    const configDefaults = loadConfig(TEMPLATES_DIR, 'backend').config;
+    const configDefaults = loadConfig(TEMPLATES_DIR, 'backend', { record: false }).config;
     delete configDefaults.targets;
 
     const hasConsumerConfig = hasOmegaConfig(this.cwd);
 
     if (hasConsumerConfig) {
-      const { config, errors } = loadConfig(this.cwd, 'backend', { defaults: configDefaults });
+      const { config, errors } = loadConfig(this.cwd, 'backend', { defaults: configDefaults, record: !isFunctionScan() });
       this.config = config;
 
       // Boot warns on schema findings; audit (the target checks) throws
@@ -479,10 +485,12 @@ class Omega extends EventEmitter {
   }
 
   // The parent's API URL (its `apiAddress`), ALWAYS the live one, in every
-  // environment of this brand. Only a brand that IS its parent knows the
-  // parent's project id here, so a sub-brand's Pages-hosted parent answers ''.
+  // environment. A brand that is its own parent runs in its own known region; a
+  // sub-brand's company carries the parent's project id but never its region,
+  // so the default region stands, as on the client and the manager.
   getParentApiUrl() {
-    return apiAddress(this.getParentUrl(), this.isParent() ? this.project.projectId : undefined, this.project.resourceZone);
+    const region = this.isParent() ? this.project.resourceZone : undefined;
+    return apiAddress(this.getParentUrl(), this.config.company?.cloud?.config?.projectId, region);
   }
 
   // Whether this backend IS the webhook root: the brand names no company, or

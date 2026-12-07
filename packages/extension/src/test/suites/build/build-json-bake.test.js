@@ -17,6 +17,7 @@
 // REQUIRE time, so each test stages a temp project, chdirs into it, and requires
 // the task fresh (utils/package-project.js).
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs   = require('fs');
 const os   = require('os');

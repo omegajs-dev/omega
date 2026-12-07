@@ -40,7 +40,7 @@ A release is bumped by hand, in its own `chore(release): <x.y.z>` commit. That c
 - sets the exact internal ranges (above) to the same number.
 
 CI makes the GitHub release: the push that brings a release commit to `main` (a direct
-push, or a pull request's merge) runs the `release` job of `.github/workflows/checks.yml`,
+push, or a pull request's merge) runs the `release` job of `.github/workflows/workkit-checks.yml`,
 which calls the workkit kit's reusable `release.yml`. That job creates the release
 `v<version>` at the release commit, and with it the `v<version>` tag on the remote, one
 per release commit; a local clone sees it after `git fetch --tags`. The ship's cut step

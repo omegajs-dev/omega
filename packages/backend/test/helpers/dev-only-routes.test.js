@@ -19,6 +19,7 @@ const fs = require('fs');
 const path = require('path');
 const pipeline = require('../../dist/omega/pipeline.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
 
 const { isDevOnlyRouteBlocked, isRouteOutsideRoutesDir, DEV_ONLY_ROUTE_FOLDER } = pipeline;
 
@@ -41,24 +42,14 @@ function listDevOnlyRoutes() {
   return names;
 }
 
-// `OMEGA_ENVIRONMENT` is getEnvironment()'s only input
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): clear the lot
-// for a clean slate per case, and restore afterward (mirrors helpers/environment).
-function withEnv(overrides, fn) {
-  const KEYS = ['OMEGA_ENVIRONMENT', 'ENVIRONMENT', 'FUNCTIONS_EMULATOR', 'TERM_PROGRAM'];
-  const saved = {};
-  for (const k of KEYS) saved[k] = process.env[k];
-  try {
-    for (const k of KEYS) delete process.env[k];
-    for (const k of Object.keys(overrides)) process.env[k] = overrides[k];
-    return fn();
-  } finally {
-    for (const k of KEYS) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
-  }
-}
+// `OMEGA_ENVIRONMENT` is getEnvironment()'s only input: each case clears the
+// lot for a clean slate (mirrors helpers/environment).
+const CLEARED = {
+  OMEGA_ENVIRONMENT: undefined,
+  ENVIRONMENT: undefined,
+  FUNCTIONS_EMULATOR: undefined,
+  TERM_PROGRAM: undefined,
+};
 
 module.exports = defineCases({
   description: 'Development-only route folder gate',
@@ -79,7 +70,7 @@ module.exports = defineCases({
     {
       name: 'every route in the dev-only folder is refused in production',
       async run({ omega, expect }) {
-        withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
           const environment = omega.getEnvironment();
           expect(environment, 'the real omega resolves production').toBe('production');
 
@@ -93,7 +84,7 @@ module.exports = defineCases({
     {
       name: 'a route added to the folder later is refused without touching the guard',
       async run({ omega, expect }) {
-        withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
           // Not a file that exists — the point is that the gate keys off the
           // FOLDER, so a handler nobody has written yet is already covered.
           expect(isDevOnlyRouteBlocked(`${DEV_ONLY_ROUTE_FOLDER}/some-future-debug-route`, omega.getEnvironment()), 'a not-yet-written test route is gated by default').toBe(true);
@@ -110,7 +101,7 @@ module.exports = defineCases({
         ];
 
         for (const scenario of scenarios) {
-          withEnv(scenario.env, () => {
+          withEnv({ ...CLEARED, ...scenario.env }, () => {
             const environment = omega.getEnvironment();
             expect(environment, `the real omega resolves ${scenario.expect}`).toBe(scenario.expect);
 
@@ -132,7 +123,7 @@ module.exports = defineCases({
         // so the exception list — and the mechanism behind it — is gone.
         expect(pipeline.DEV_ONLY_ROUTE_EXCEPTIONS, 'the exception mechanism is gone, not just emptied').toBe(undefined);
 
-        withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
           expect(isDevOnlyRouteBlocked('test/health', omega.getEnvironment()), 'the old probe path is refused in production like every other test route').toBe(true);
         });
       },
@@ -141,7 +132,7 @@ module.exports = defineCases({
     {
       name: 'routes outside the folder are never gated',
       async run({ omega, expect }) {
-        withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
           const environment = omega.getEnvironment();
 
           for (const route of ['', 'user/sign-up', 'payments/intent', 'general/uuid', 'testing/thing', 'contest']) {
@@ -154,7 +145,7 @@ module.exports = defineCases({
     {
       name: 'the URL shapes the function path hands in are normalized before the check',
       async run({ omega, expect }) {
-        withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
           const environment = omega.getEnvironment();
 
           // The router takes routePath straight off the request URL, so a

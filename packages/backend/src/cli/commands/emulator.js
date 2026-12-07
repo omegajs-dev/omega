@@ -5,7 +5,6 @@ const { spawnShell } = require('../utils/spawn-shell');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
-const powertools = require('node-powertools');
 const WatchCommand = require('./watch');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
 const { resolvePorts, writePortsFile, clearPortsFile, portsToEnv, isPortFree, CLASSIC_PORTS } = require('@omega.js/config');
@@ -18,7 +17,7 @@ const emulatorOrphans = require('./emulator-orphans');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
 // STOP_GRACE_MS is the orphan sweep's grace too, so both grant SIGTERM the same wait.
-const { readProcessTable, descendantsOf, STOP_GRACE_MS } = require('@omega.js/devkit/process-tree');
+const { readProcessTable, descendantsOf, endProcesses, STOP_GRACE_MS } = require('@omega.js/devkit/process-tree');
 
 // Used by both `npx omega emulator` and `npx omega test` auto-start path.
 // Note: `emulators:start` enables the UI by default (controlled by firebase.json's
@@ -1466,19 +1465,12 @@ class EmulatorCommand extends BaseCommand {
       targets.push(pid);
     }
 
-    for (const pid of targets) {
-      try { process.kill(pid, 'SIGTERM'); } catch (e) { /* exited between the read and the signal */ }
-    }
-
-    // Give them the grace window, then take whatever is still standing.
-    const survivors = await this.waitForProcessesToExit(targets, STOP_GRACE_MS);
-
-    for (const pid of survivors) {
-      try { process.kill(pid, 'SIGKILL'); } catch (e) { /* gone in the meantime */ }
-    }
+    // The grace window, then whatever is still standing is forced, and the
+    // second grace runs before the port wait below asks about its ports.
+    const { forced } = await endProcesses(targets, { alive: (pids) => pids.filter((pid) => !!readProcessCommand(pid)) });
 
     if (targets.length > 0) {
-      this.log(chalk.gray(`  Stopped ${targets.length} recorded emulator process${targets.length > 1 ? 'es' : ''}${survivors.length > 0 ? ` (${survivors.length} needed SIGKILL)` : ''}.`));
+      this.log(chalk.gray(`  Stopped ${targets.length} recorded emulator process${targets.length > 1 ? 'es' : ''}${forced.length > 0 ? ` (${forced.length} needed SIGKILL)` : ''}.`));
     }
 
     // Anything of ours the record could not name is the sweep's to take, and
@@ -1492,26 +1484,6 @@ class EmulatorCommand extends BaseCommand {
     if (held.length > 0) {
       this.logWarning(`Emulator ports still in use after shutdown: ${held.join(', ')} (everything this run could prove it owns is stopped; whatever holds them did not prove to be ours)`);
     }
-  }
-
-  /**
-   * Poll a pid set until every one is gone or the window closes.
-   * @param {number[]} pids - The pids to watch.
-   * @param {number} timeoutMs - How long to wait in total.
-   * @param {object} [seams]
-   * @param {Function} [seams.readCommand] - The `ps` read (injectable).
-   * @returns {Promise<number[]>} The pids still alive when the window closed.
-   */
-  async waitForProcessesToExit(pids, timeoutMs, { readCommand = readProcessCommand } = {}) {
-    const deadline = Date.now() + timeoutMs;
-    let alive = pids;
-
-    while (alive.length > 0 && Date.now() < deadline) {
-      await powertools.wait(emulatorOrphans.DEFAULT_POLL_INTERVAL_MS);
-      alive = alive.filter((pid) => !!readCommand(pid));
-    }
-
-    return alive;
   }
 
   /**
@@ -1681,49 +1653,33 @@ class EmulatorCommand extends BaseCommand {
       targets.push(pid);
     }
 
-    for (const pid of targets) {
-      try { kill(pid, 'SIGTERM'); } catch (e) { /* exited between the read and the signal */ }
-    }
+    // The exit watch reads through the same `ps` seam the identity proof does,
+    // and the escalation re-proves identity on the row as it reads NOW.
+    const ended = await endProcesses(targets, {
+      kill: kill,
+      alive: (pids) => pids.filter((pid) => !!readProcess(pid)?.command),
+      mayForce: (pid) => {
+        const live = readProcess(pid);
+        return !!live && isReapableRecordedProcess({ pid: pid, ppid: live.ppid, command: live.command }, ownership);
+      },
+    });
+    const killed = ended.forced;
 
-    // The exit watch reads through the same `ps` seam the identity proof does.
-    const readCommand = (pid) => {
-      const live = readProcess(pid);
-      return live ? live.command : '';
-    };
-
-    const survivors = await this.waitForProcessesToExit(targets, STOP_GRACE_MS, { readCommand: readCommand });
-    const killed = [];
-
-    for (const pid of survivors) {
-      const live = readProcess(pid);
-
-      if (!live || !isReapableRecordedProcess({ pid: pid, ppid: live.ppid, command: live.command }, ownership)) {
-        spared++;
-        continue;
-      }
-
-      try {
-        kill(pid, 'SIGKILL');
-        killed.push(pid);
-      } catch (e) { /* gone in the meantime */ }
-    }
+    spared += ended.spared.length;
 
     // Only what actually went down: a target that outlived the grace window and
     // came back as somebody else's number is spared, so counting the kill
     // ORDERS would report it reaped and left alone in the same breath.
-    const downed = targets.length - survivors.length + killed.length;
+    const downed = targets.length - ended.spared.length;
 
     if (downed > 0) {
       this.log(chalk.gray(`  Reaped ${downed} recorded process${downed > 1 ? 'es' : ''} left by a previous run${killed.length > 0 ? ` (${killed.length} needed SIGKILL)` : ''}.`));
 
-      // A signal is not an exit: kill() returns while the kernel is still
-      // unwinding the process, so a probe in the same tick asks about a
-      // shutdown that has not happened yet, and a jar mid-unwind can answer
-      // FREE on a port it is about to keep holding, which is exactly the
-      // "probed free, then failed to bind" the retry above exists to catch.
-      // The numbers go first, THEN the ports are asked
-      // ([#778](https://github.com/Omega-JS-Stack/omega/issues/778)).
-      const lingering = await this.waitForProcessesToExit(killed, STOP_GRACE_MS, { readCommand: readCommand });
+      // A signal is not an exit: a jar mid-unwind can answer FREE on a port it
+      // is about to keep holding, the "probed free, then failed to bind" the
+      // retry above catches. So the numbers go first (endProcesses' second
+      // grace), THEN the ports are asked.
+      const lingering = ended.left;
 
       if (lingering.length > 0) {
         this.logWarning(`Pid${lingering.length > 1 ? 's' : ''} ${lingering.join(', ')} outlived SIGKILL; the port check below is the last word on ${lingering.length > 1 ? 'them' : 'it'}`);

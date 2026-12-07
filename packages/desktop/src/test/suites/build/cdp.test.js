@@ -19,6 +19,12 @@ class CrashingSocket {
     setImmediate(() => this.fire('open', {}));
   }
 
+  reply({ id, method }) {
+    return method === 'Runtime.evaluate'
+      ? { method: 'Inspector.targetCrashed', params: {} }
+      : { id, result: {} };
+  }
+
   addEventListener(type, listener) {
     (this.listeners[type] = this.listeners[type] || []).push(listener);
   }
@@ -33,10 +39,7 @@ class CrashingSocket {
   }
 
   send(data) {
-    const { id, method } = JSON.parse(data);
-    const reply = method === 'Runtime.evaluate'
-      ? { method: 'Inspector.targetCrashed', params: {} }
-      : { id, result: {} };
+    const reply = this.reply(JSON.parse(data));
     setImmediate(() => this.fire('message', { data: JSON.stringify(reply) }));
   }
 
@@ -44,6 +47,46 @@ class CrashingSocket {
     setImmediate(() => this.fire('close', {}));
   }
 }
+
+// A page socket that records every command it receives, in order: an evaluate
+// answers a promise's handle, and `answers` names the reply to each other method.
+function heldPromiseSocket(received, answers) {
+  return class extends CrashingSocket {
+    reply(message) {
+      received.push({ method: message.method, params: message.params });
+      if (message.method === 'Runtime.evaluate') {
+        return { id: message.id, result: { result: { type: 'object', subtype: 'promise', objectId: 'promise-1' } } };
+      }
+      return { id: message.id, ...(answers[message.method] || { result: {} }) };
+    }
+  };
+}
+
+// The DevTools endpoint's one page target, on a port the system picks, with
+// `Socket` standing in for the page's WebSocket while `fn` runs.
+async function withPageEndpoint(Socket, fn) {
+  const server = http.createServer((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify([{ type: 'page', url: 'file:///x/dist/views/main/index.html', webSocketDebuggerUrl: 'ws://127.0.0.1/devtools/page/1' }]));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const saved = { port: process.env.OMEGA_CDP_PORT, WebSocket: globalThis.WebSocket };
+  process.env.OMEGA_CDP_PORT = String(server.address().port);
+  globalThis.WebSocket = Socket;
+  try {
+    return await fn();
+  } finally {
+    globalThis.WebSocket = saved.WebSocket;
+    if (saved.port === undefined) delete process.env.OMEGA_CDP_PORT;
+    else process.env.OMEGA_CDP_PORT = saved.port;
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+const EXPRESSION = 'const n = 40;\nnew Promise((resolve) => setTimeout(() => resolve(n + 2), 5))';
+const ANSWER = { result: { result: { type: 'number', value: 42 } } };
+const FAILED = { error: { code: -32000, message: 'Promise was collected' } };
 
 const PAGES = [
   { type: 'page', url: 'file:///x/dist/views/main/index.html' },
@@ -128,18 +171,9 @@ module.exports = defineCases({
         const clientPath = require.resolve(path.join(COMMANDS_DIR, 'cdp', 'client.js'));
         const client = require(clientPath);
 
-        // The DevTools endpoint's target list, on a port the system picks
-        const server = http.createServer((request, response) => {
-          response.setHeader('content-type', 'application/json');
-          response.end(JSON.stringify([{ type: 'page', url: 'file:///x/dist/views/main/index.html', webSocketDebuggerUrl: 'ws://127.0.0.1/devtools/page/1' }]));
-        });
-        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-
         // Every timer the client itself sets, until it fires or is cleared
-        const saved = { port: process.env.OMEGA_CDP_PORT, WebSocket: globalThis.WebSocket, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+        const saved = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
         const pending = new Set();
-        process.env.OMEGA_CDP_PORT = String(server.address().port);
-        globalThis.WebSocket = CrashingSocket;
         globalThis.setTimeout = (fn, ms, ...args) => {
           const handle = saved.setTimeout(() => { pending.delete(handle); fn(...args); }, ms);
           if (new Error().stack.includes(clientPath)) pending.add(handle);
@@ -152,19 +186,59 @@ module.exports = defineCases({
 
         let failure = null;
         try {
-          await client.evaluate(client.MAIN_VIEW, '1 + 1').catch((error) => { failure = error; });
+          await withPageEndpoint(CrashingSocket, () => client.evaluate(client.MAIN_VIEW, '1 + 1').catch((error) => { failure = error; }));
         } finally {
-          globalThis.WebSocket = saved.WebSocket;
           globalThis.setTimeout = saved.setTimeout;
           globalThis.clearTimeout = saved.clearTimeout;
-          if (saved.port === undefined) delete process.env.OMEGA_CDP_PORT;
-          else process.env.OMEGA_CDP_PORT = saved.port;
-          server.closeAllConnections();
-          server.close();
         }
 
         ctx.expect(failure && failure.message).toMatch(/crash/i);
         ctx.expect(pending.size).toBe(0);
+      },
+    },
+    {
+      name: 'evaluate of a promise sends the text as given, awaits the promise by its handle, then releases it',
+      run: async (ctx) => {
+        const client = require(path.join(COMMANDS_DIR, 'cdp', 'client.js'));
+        const received = [];
+
+        const answer = await withPageEndpoint(heldPromiseSocket(received, { 'Runtime.awaitPromise': ANSWER }), () => client.evaluate(client.MAIN_VIEW, EXPRESSION));
+
+        ctx.expect(answer).toBe(42);
+        const held = received.filter((message) => message.method.startsWith('Runtime.'));
+        ctx.expect(held.map((message) => message.method)).toEqual(['Runtime.evaluate', 'Runtime.awaitPromise', 'Runtime.releaseObject']);
+        ctx.expect(held[0].params.expression).toBe(EXPRESSION);
+        ctx.expect(held[0].params.awaitPromise).toBeFalsy();
+        ctx.expect(held[1].params.promiseObjectId).toBe('promise-1');
+        ctx.expect(held[2].params.objectId).toBe('promise-1');
+      },
+    },
+    {
+      name: 'evaluate releases the promise handle after a failed await, and rejects',
+      run: async (ctx) => {
+        const client = require(path.join(COMMANDS_DIR, 'cdp', 'client.js'));
+        const received = [];
+
+        let failure = null;
+        await withPageEndpoint(heldPromiseSocket(received, { 'Runtime.awaitPromise': FAILED }), () => client.evaluate(client.MAIN_VIEW, EXPRESSION).catch((error) => { failure = error; }));
+
+        ctx.expect(failure).toBeInstanceOf(Error);
+        const held = received.filter((message) => message.method.startsWith('Runtime.'));
+        ctx.expect(held.map((message) => message.method)).toEqual(['Runtime.evaluate', 'Runtime.awaitPromise', 'Runtime.releaseObject']);
+        ctx.expect(held[2].params.objectId).toBe('promise-1');
+      },
+    },
+    {
+      name: 'evaluate keeps the awaited answer when releasing the handle fails',
+      run: async (ctx) => {
+        const client = require(path.join(COMMANDS_DIR, 'cdp', 'client.js'));
+        const received = [];
+        const answers = { 'Runtime.awaitPromise': ANSWER, 'Runtime.releaseObject': FAILED };
+
+        const answer = await withPageEndpoint(heldPromiseSocket(received, answers), () => client.evaluate(client.MAIN_VIEW, EXPRESSION));
+
+        ctx.expect(answer).toBe(42);
+        ctx.expect(received.map((message) => message.method)).toContain('Runtime.releaseObject');
       },
     },
   ],

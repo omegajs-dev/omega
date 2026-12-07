@@ -25,34 +25,38 @@
  * always wins.
  */
 
-const { isProduction, isTesting } = require('@omega.js/config/environment');
+const { readEnvironmentGates } = require('./gates.js');
+
+// What a non-production run is told: the force switch is a process's alone
+const FORCE_HINT = 'set OMEGA_SENTRY_FORCE=true to override';
 
 /**
- * Read the environment gates for core.resolveConfig().
+ * Read the environment gates for core.resolveConfig(): the one environment's
+ * gates (gates.js, shared with a page), with this process's switches over them.
  * @param {object} [host] - the host's own signals, and the context the one
  *   environment is read off (an Omega instance carrying the baked `config`)
  * @param {boolean} [host.isProduction] - overrides the one environment's answer
  * @param {boolean} [host.allowInDev] - the host's own dev opt-in (e.g. @omega.js/backend's `reportErrorsInDev`)
- * @returns {{ killed: boolean, killedReason: string|null, isProduction: boolean, allowInDev: boolean }}
+ * @returns {{ killed: boolean, killedReason: string|null, isProduction: boolean, allowInDev: boolean, forceHint: string }}
  */
 function readGates(host) {
   host = host || {};
   const env = process.env;
+  const gates = readEnvironmentGates(host, 'OMEGA_ENVIRONMENT');
 
-  let killedReason = null;
-  if (env.OMEGA_SENTRY_ENABLED === 'false') {
-    killedReason = 'OMEGA_SENTRY_ENABLED=false';
-  } else if (isTesting.call(host)) {
-    killedReason = 'test run (OMEGA_ENVIRONMENT=testing)';
-  }
+  // The kill variable sits above a test run, so its reason is the one logged
+  const killedReason = env.OMEGA_SENTRY_ENABLED === 'false'
+    ? 'OMEGA_SENTRY_ENABLED=false'
+    : gates.killedReason;
 
   return {
     killed:       !!killedReason,
     killedReason,
     isProduction: typeof host.isProduction === 'boolean'
       ? host.isProduction
-      : isProduction.call(host),
+      : gates.isProduction,
     allowInDev:   !!host.allowInDev || env.OMEGA_SENTRY_FORCE === 'true',
+    forceHint:    FORCE_HINT,
   };
 }
 

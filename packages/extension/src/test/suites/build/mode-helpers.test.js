@@ -16,21 +16,7 @@ const os   = require('os');
 
 const helpers = require(path.join(__dirname, '..', '..', '..', 'utils', 'mode-helpers.js'));
 const defineCases = require('@omega.js/devkit/test/define-cases');
-
-function withEnv(overrides, fn) {
-  const originals = {};
-  for (const [k, v] of Object.entries(overrides)) {
-    originals[k] = process.env[k];
-    if (v === null) delete process.env[k];
-    else            process.env[k] = v;
-  }
-  try { return fn(); } finally {
-    for (const [k, v] of Object.entries(originals)) {
-      if (v === undefined) delete process.env[k];
-      else                 process.env[k] = v;
-    }
-  }
-}
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 module.exports = defineCases({
   type: 'suite',
@@ -77,7 +63,7 @@ module.exports = defineCases({
       run: (ctx) => {
         // No process.env in a packed extension: the build bakes the word it was
         // built as into every bundle, and that is what the context reads.
-        withEnv({ OMEGA_ENVIRONMENT: null }, () => {
+        withEnv({ OMEGA_ENVIRONMENT: undefined }, () => {
           for (const name of ['development', 'testing', 'production']) {
             const context = { config: { environment: name } };
             ctx.expect(helpers.getEnvironment.call(context)).toBe(name);
@@ -89,7 +75,7 @@ module.exports = defineCases({
     {
       name: 'no input at all is a loud error naming OMEGA_ENVIRONMENT, never a default',
       run: (ctx) => {
-        withEnv({ OMEGA_ENVIRONMENT: null }, () => {
+        withEnv({ OMEGA_ENVIRONMENT: undefined }, () => {
           ctx.expect(() => helpers.getEnvironment()).toThrow(/OMEGA_ENVIRONMENT/);
           ctx.expect(() => helpers.isDevelopment()).toThrow(/OMEGA_ENVIRONMENT/);
         });

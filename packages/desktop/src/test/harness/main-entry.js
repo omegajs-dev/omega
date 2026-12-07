@@ -65,9 +65,13 @@ async function bootOmega() {
   const fs = require('fs');
   const JSON5 = require('json5');
   const { loadConfig } = require('@omega.js/config');
-  const defaultConfig = loadConfig(path.join(__dirname, '..', '..', 'defaults'), 'desktop').config;
+  const defaultConfig = loadConfig(path.join(__dirname, '..', '..', 'defaults'), 'desktop', { record: false }).config;
 
   await omega.initialize(defaultConfig, { skipWindowCreation: true });
+
+  // window-manager quits on `window-all-closed` (win/linux): a suite closing its last
+  // window must not end the run. The harness ends the run itself, with app.exit.
+  app.removeAllListeners('window-all-closed');
 
   // Consumer-scheme containment. Main-layer suites exercise consumer code that
   // loads `<brand.id>://` URLs (tab managers, internal pages), but the consumer's

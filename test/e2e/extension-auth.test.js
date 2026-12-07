@@ -31,6 +31,7 @@ const EXTENSION_DIR = path.join(LOG_DIR, 'extension');
 const { readBakedBuildJson } = require(path.join(ROOT, 'packages', 'extension', 'src', 'gulp', 'tasks', 'utils', 'build-json.js'));
 const { attachLiveWorker } = require(path.join(ROOT, 'packages', 'extension', 'src', 'test', 'runners', 'service-worker.js'));
 const { whileLive } = require('@omega.js/devkit/cdp-live');
+const { callPage } = require('@omega.js/devkit/test/e2e-harness');
 
 // This lane's own seeded persona, never shared with another suite
 const PERSONA_LOCALPART = '_test.extension-auth-e2e';
@@ -89,7 +90,7 @@ function buildExtension() {
 
 // The messenger shape syncWithBackground() sends, for a context that holds no user yet.
 function askSyncAuth(page) {
-  return page.evaluate(() => new Promise((resolve) => {
+  return callPage(page, () => new Promise((resolve) => {
     chrome.runtime.sendMessage({ destination: 'background', command: 'omega:syncAuth', payload: { uid: null } }, (response) => {
       resolve(chrome.runtime.lastError ? { error: chrome.runtime.lastError.message } : (response || {}));
     });
@@ -97,22 +98,18 @@ function askSyncAuth(page) {
 }
 
 // One messenger-shaped message from `sender` (an extension-origin page) to
-// background, through the page's own CDP session raced by devkit's whileLive:
+// background, through callPage raced by devkit's whileLive on the page's own CDP session:
 // a page that crashes mid-command reports only Inspector.targetCrashed, and
 // the evaluate would otherwise never settle.
 async function askBackground(sender, command, payload) {
   const session = await sender.createCDPSession();
-  const message = JSON.stringify({ destination: 'background', command, payload });
+  const message = { destination: 'background', command, payload };
   try {
-    const { result, exceptionDetails } = await whileLive(session, session.send('Runtime.evaluate', {
-      expression: `chrome.runtime.sendMessage(${message})`,
-      awaitPromise: true,
-      returnByValue: true,
-    }), () => new Error('the page crashed mid-command'));
-    if (exceptionDetails) {
-      throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
-    }
-    return result.value;
+    return await whileLive(
+      session,
+      callPage(sender, (sent) => chrome.runtime.sendMessage(sent), message),
+      () => new Error('the page crashed mid-command'),
+    );
   } catch (error) {
     throw new Error(`askBackground ${command}: ${error.message}`);
   } finally {
@@ -317,7 +314,7 @@ module.exports = defineCases({
         const { state, expect } = ctx;
         // Everything below runs INSIDE the extension's popup context: the real
         // message the real auth-helpers send, and the uid comparison itself.
-        const result = await state.popup.evaluate(async (expectedUid) => {
+        const result = await callPage(state.popup, async (expectedUid) => {
           const ask = () => new Promise((resolve) => {
             chrome.runtime.sendMessage({ destination: 'background', command: 'omega:syncAuth', payload: { uid: null } }, (response) => {
               resolve(chrome.runtime.lastError ? { error: chrome.runtime.lastError.message } : (response || {}));

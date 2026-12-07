@@ -10,6 +10,10 @@
  * packages are stubs whose `migrate` entry IS the framework's real library.
  */
 const { describe, test, expect } = require('@omega.js/devkit/test');
+
+// The machine registry is per-machine state: this file's fixtures record into a temp home.
+require('@omega.js/devkit/test/temp-home');
+
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');

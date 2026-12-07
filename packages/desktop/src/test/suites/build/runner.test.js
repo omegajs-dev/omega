@@ -22,17 +22,16 @@ const { ENV_FILE } = require('@omega.js/devkit/env-file');
 
 // <packages/desktop>/.temp/runner-home-<pid> — fresh per run, never a real home.
 const SCRATCH_HOME = path.join(__dirname, '..', '..', '..', '..', '.temp', `runner-home-${process.pid}`);
-fs.rmSync(SCRATCH_HOME, { recursive: true, force: true });
-fs.mkdirSync(SCRATCH_HOME, { recursive: true });
 process.env.OMEGA_RUNNER_HOME = SCRATCH_HOME;
 // The Startup folder is the second machine-wide surface, and no home scopes it:
 // `uninstall` sweeps every `omega-runner-*.cmd` in it. Same redirect, same
 // reason, and the guard refuses every mutating verb on the box without it.
 const SCRATCH_STARTUP_DIR = path.join(__dirname, '..', '..', '..', '..', '.temp', `runner-startup-${process.pid}`);
-fs.rmSync(SCRATCH_STARTUP_DIR, { recursive: true, force: true });
-fs.mkdirSync(SCRATCH_STARTUP_DIR, { recursive: true });
 process.env.OMEGA_RUNNER_STARTUP_DIR = SCRATCH_STARTUP_DIR;
 process.env.OMEGA_ENVIRONMENT = 'testing';
+const SCRATCH_DIRS = [SCRATCH_HOME, SCRATCH_STARTUP_DIR];
+SCRATCH_DIRS.forEach((dir) => { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); });
+process.on('exit', () => SCRATCH_DIRS.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
 
 module.exports = defineCases({
   type: 'suite',

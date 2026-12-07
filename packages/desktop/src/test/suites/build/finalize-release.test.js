@@ -11,6 +11,7 @@
 // The ids here are hard-coded on purpose: an expectation computed from the
 // fixture would pass against any ordering rule at all.
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs   = require('fs');
 const os   = require('os');

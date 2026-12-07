@@ -26,7 +26,8 @@ function targetOfType(brandRoot, type) {
   let name = type;
 
   try {
-    const entry = targetsOfType(loadConfig(brandRoot).config, type)[0];
+    // A read in the lane's own process, which keeps the real machine home: no registry line
+    const entry = targetsOfType(loadConfig(brandRoot, undefined, { record: false }).config, type)[0];
     if (entry) name = entry.name;
   } catch {
     // An unreadable config still leaves the default-named dir to find

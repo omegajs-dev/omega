@@ -153,6 +153,21 @@ function expandYear(str) {
   return str.replace(/\{YEAR\}/g, String(new Date().getFullYear()));
 }
 
+// The name of the parent company a brand credits: the resolved company.name
+// when the loader's company.credit says there is one. Null otherwise.
+function parentCompany(config) {
+  return config.company?.credit ? config.company.name : null;
+}
+
+// The copyright when config sets none: from the BRAND, never a hardcoded
+// company, crediting the parent in the footer's wording.
+function defaultCopyright(config) {
+  const brand = config.brand.name;
+  if (!brand) return '© {YEAR}';
+  const parent = parentCompany(config);
+  return parent ? `© {YEAR} ${brand} by ${parent}` : `© {YEAR}, ${brand}`;
+}
+
 // @omega.js/desktop's canonical electron-builder config. Driven by the consumer's omega.json5
 // where it makes sense (appId, productName, copyright, category, languages, platform archs,
 // installer flags); everything else (target list, file globs, signing) is @omega.js/desktop's opinionated
@@ -169,11 +184,10 @@ function baseConfig(config, extras = {}) {
   config.brand = config.brand || {};
 
   // build.getConfig() derives appId from the brand url/id; the literal here
-  // only backstops bare test configs. Copyright derives from the BRAND, never
-  // a hardcoded company (friction #18).
+  // only backstops bare test configs.
   const appId       = config.app.appId       || 'app.omega.consumer';
   const productName = config.app.productName || 'App';
-  const copyright   = expandYear(config.app.copyright || (config.brand.name ? `© {YEAR}, ${config.brand.name}` : '© {YEAR}'));
+  const copyright   = expandYear(config.app.copyright || defaultCopyright(config));
 
   // Generic category → per-platform values via lookup table. Default 'productivity' is
   // a safe baseline that fits ~80% of business + utility apps.

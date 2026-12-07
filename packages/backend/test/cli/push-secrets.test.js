@@ -32,6 +32,7 @@ const jetpack = require('fs-jetpack');
 const { collectTargetSecrets, publishTargetSecrets } = require('../../dist/vendor/devkit/target-secrets.js');
 const { serviceAccountSecret } = require('../../dist/vendor/devkit/target-seams.js');
 const { deployPrecheck, STEPS } = require('../../dist/cli/utils/deploy-precheck.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 const quiet = { log() {}, warn() {}, error() {} };
@@ -80,7 +81,7 @@ function publish(targetDir, gh) {
   });
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'backend secrets (#872): the composed env plus the service-account FILE',
   type: 'group',
   timeout: 30000,
@@ -229,4 +230,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

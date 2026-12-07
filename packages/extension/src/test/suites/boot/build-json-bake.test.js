@@ -59,7 +59,7 @@ module.exports = defineCases({
       run: async (ctx) => {
         await ctx.page.goto(ctx.extension.popupUrl, { waitUntil: 'domcontentloaded' });
 
-        const reachable = await ctx.page.evaluate(async (id) => {
+        const reachable = await ctx.callPage(async (id) => {
           const probe = async (file) => {
             try {
               const response = await fetch(`chrome-extension://${id}/${file}`);

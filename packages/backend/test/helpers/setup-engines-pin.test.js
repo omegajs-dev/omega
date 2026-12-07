@@ -13,6 +13,7 @@ const fs = require('fs');
 
 const { ensureTargetOffline } = require('./_ensure-target-offline.js');
 const frameworkPackage = require('../../package.json');
+const { withScratchHome } = require('./_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 // ensureTarget() against a bare manifest in a temp dir runs the REAL stamp
@@ -27,7 +28,7 @@ async function runScaffoldPackageJson(manifest) {
   return written;
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'ensureTarget engines.node pin (framework SSOT, never ambient)',
   type: 'group',
 
@@ -63,4 +64,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

@@ -23,7 +23,7 @@ function brandConfig() {
   }`);
 
   try {
-    return loadConfig(root, 'backend').config;
+    return loadConfig(root, 'backend', { record: false }).config;
   } finally {
     jetpack.remove(root);
   }

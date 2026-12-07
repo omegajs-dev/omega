@@ -19,6 +19,7 @@
 //                   the GCP account facts and the brand's provisioning sections
 //                   must not be in it.
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');

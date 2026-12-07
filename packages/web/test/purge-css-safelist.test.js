@@ -6,6 +6,8 @@
  * data-omega-scrolled, which neobrutalism's navbar shadow now rides).
  * Anything genuinely unused still purges.
  */
+require('@omega.js/devkit/test/temp-home');
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');

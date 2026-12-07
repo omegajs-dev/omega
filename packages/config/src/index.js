@@ -33,7 +33,7 @@ const { loadEnv, reloadEnv, envEnvironment, resolveEnvChain, envLayerFiles, load
 const { ENV_SCHEMA, ENV_GROUPS, DELIVERY_MODES, envFileGroups, envSchemaEntry, envKeysForTarget, generatedEnvKeys, envKeysByGroup } = require('./env-schema.js');
 const { WORKFLOW_OWNED_KEYS, deliveredKeys, workflowSecretKeys, envFileKeys, artifactEnvValues, bakeKeys, publishSecretKeys, renderSecretsBlock, renderEnvFileKeys } = require('./env-delivery.js');
 const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys } = require('./env-needs.js');
-const { resolveCompany, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
+const { resolveCompany, companySection, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
 const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST, hasLogoSources } = require('./mint-bridge.js');
 const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues, getAtPath } = require('./edit.js');
 const { schemaDefaults, missingDefaults, defaultComments, planMerge, setAtPath } = require('./defaults.js');
@@ -155,6 +155,9 @@ module.exports = {
   // owner hooks and the desktop signing tree all inherit through its `file()`,
   // so a new kind of inherited file needs no code anywhere
   resolveCompany,
+  // The resolved `company` section picked from a resolveCompany() answer: the
+  // one shape the loader and the deploy snapshot's generated layer both write
+  companySection,
   // The machine registry `~/.omega/brands.json` every loadConfig refreshes its
   // own line in, which is what makes a sibling's `company: { id }` resolvable
   recordBrand,

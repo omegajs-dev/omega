@@ -22,6 +22,7 @@
  */
 
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
 
 const OMEGA_PATH = require.resolve('../../dist/omega/index.js');
 const TEST_MODE_PATH = require.resolve('../../dist/test/utils/test-mode-file.js');
@@ -52,37 +53,6 @@ function withConsoleRecorder(fn) {
   }
 }
 
-// Run the thunk with the environment resolving to testing — the branch that
-// carries the banner — and with the emulator signal in a known state.
-// getEnvironment() and the suppression read these vars live on every call.
-function withTestEnvironment({ emulator }, fn) {
-  const saved = {
-    OMEGA_ENVIRONMENT: process.env.OMEGA_ENVIRONMENT,
-    FUNCTIONS_EMULATOR: process.env.FUNCTIONS_EMULATOR,
-  };
-
-  // The ONE environment input (#817): a test lane names testing.
-  process.env.OMEGA_ENVIRONMENT = 'testing';
-
-  if (emulator) {
-    process.env.FUNCTIONS_EMULATOR = 'true';
-  } else {
-    delete process.env.FUNCTIONS_EMULATOR;
-  }
-
-  try {
-    return fn();
-  } finally {
-    Object.entries(saved).forEach(([key, value]) => {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    });
-  }
-}
-
 const BANNER = 'Running in TEST environment';
 const RESOLVED = 'test-mode resolved TEST_EXTENDED_MODE=';
 
@@ -91,7 +61,9 @@ function initTwice({ omega, expect, emulator }) {
   const { Omega } = freshOmegaModule();
 
   return withConsoleRecorder(() => {
-    withTestEnvironment({ emulator: emulator }, () => {
+    // The environment resolving to testing (the branch that carries the banner),
+    // with the emulator signal in a known state: both are read live on every call.
+    withEnv({ OMEGA_ENVIRONMENT: 'testing', FUNCTIONS_EMULATOR: emulator ? 'true' : undefined }, () => {
       const first = new Omega();
       first.initialize({ cwd: omega.cwd, runnerHost: true });
 

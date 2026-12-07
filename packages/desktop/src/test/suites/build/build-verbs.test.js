@@ -17,6 +17,7 @@ const build   = require(path.join(commandsDir, 'build.js'));
 const pkg     = require(path.join(commandsDir, 'package.js'));
 const publish = require(path.join(commandsDir, 'publish.js'));
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 // Record the steps a plan runs, in order, without executing anything real.
 // The step implementations (clean/setup/validate-certs/gulp) are the seam the
@@ -33,22 +34,10 @@ function recorder(log) {
   };
 }
 
-async function withEnv(run) {
-  // OMEGA_ENVIRONMENT rides the list because it is the ONE environment input
-  // ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)) and
-  // src/build.js WRITES it at load from the lane, so clearing a lane flag
-  // without clearing it leaves the previous lane's word in the process.
-  const keys = ['OMEGA_ENVIRONMENT', 'OMEGA_BUILD_MODE', 'OMEGA_IS_PUBLISH'];
-  const previous = keys.map((key) => [key, process.env[key]]);
-  keys.forEach((key) => delete process.env[key]);
-  try {
-    return await run();
-  } finally {
-    previous.forEach(([key, value]) => {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    });
-  }
-}
+// OMEGA_ENVIRONMENT rides the list because it is the ONE environment input and
+// src/build.js WRITES it at load from the lane, so clearing a lane flag
+// without clearing it leaves the previous lane's word in the process.
+const CLEARED = { OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: undefined, OMEGA_IS_PUBLISH: undefined };
 
 module.exports = defineCases({
   type: 'suite',
@@ -151,7 +140,7 @@ module.exports = defineCases({
       name: 'runPipeline sets the env flags and runs the steps in order',
       run: async (ctx) => {
         const log = [];
-        await withEnv(async () => {
+        await withEnv(CLEARED, async () => {
           await pipeline.runPipeline(publish.plan({ local: true }), {}, recorder(log));
           ctx.expect(process.env.OMEGA_BUILD_MODE).toBe('true');
           ctx.expect(process.env.OMEGA_IS_PUBLISH).toBe('true');

@@ -14,6 +14,7 @@ const { createRunner } = require('@omega.js/devkit/test/runner');
 const { guardStdout } = require('@omega.js/devkit/test/guard-stdout');
 const { exitFlushed, guardEarlyExit } = require('@omega.js/devkit/test/exit');
 const { noMatchExitCode, frameworkIds } = require('@omega.js/devkit/test/scope');
+const { fixtureScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const { setEnvironment } = require('@omega.js/config/environment');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { electronDriver } = require('../test/runners/electron.js');
@@ -74,6 +75,7 @@ module.exports = async function (options) {
   if (selfTest) {
     // The self-test has no consumer app of its own: its boot suites boot the bundled fixture.
     if (!process.env.OMEGA_TEST_BOOT_PROJECT) process.env.OMEGA_TEST_BOOT_PROJECT = FIXTURE_APP;
+    fixtureScratchHome(process.env.OMEGA_TEST_BOOT_PROJECT, FIXTURE_APP);
   } else {
     // Under json, stdout carries the runner's one document; the target step prints to stderr.
     const restoreStdout = runOptions.reporter === 'json' ? guardStdout({ strict: true }) : () => {};

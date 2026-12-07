@@ -261,9 +261,11 @@ async function stageNewsletterPrune(omega, ctx) {
       if (result.status === 'fulfilled' && result.value?.deleted) {
         emails.push(email);
       } else if (result.status === 'fulfilled' && result.value?.skipped) {
-        ctx.log(`Marketing prune: Beehiiv subscriber already gone, skipping: ${email}`);
+        ctx.log('Marketing prune: Beehiiv subscriber already gone, skipping');
+        ctx.debug('Marketing prune: Already gone from Beehiiv:', email);
       } else {
-        ctx.error(`Marketing prune: Beehiiv delete failed for ${email}:`, result.reason?.message || result.value?.error);
+        ctx.error('Marketing prune: Beehiiv delete failed:', result.reason?.message || result.value?.error);
+        ctx.debug('Marketing prune: Beehiiv delete failed for:', email);
       }
     });
   }
@@ -276,9 +278,10 @@ async function stageNewsletterPrune(omega, ctx) {
 /**
  * Split prune candidates into targets and paying customers to keep. Beehiiv
  * cannot see app subscriptions, so each email's user doc decides, by the User's
- * `active` (the subscription_paid segment's own conditions). No user doc, or a
- * failed lookup, keeps it a target: stage 2 likewise goes on when its paid
- * export is empty, though it stops when that export fails.
+ * `active` (the subscription_paid segment's own conditions). No user doc keeps
+ * it a target, as stage 2 goes on when its paid export is empty. A FAILED lookup
+ * keeps the subscriber for this run, as stage 2 stops when that export fails;
+ * the run logs how many it kept in one error line, their addresses at debug.
  * @param {object} admin - firebase-admin instance
  * @param {object} ctx - Assistant (for logging)
  * @param {Array<object>} candidates - Subscriptions inactive by Beehiiv's stats
@@ -286,15 +289,23 @@ async function stageNewsletterPrune(omega, ctx) {
  */
 async function excludePayingSubscribers(admin, ctx, candidates) {
   const targets = [];
+  const unread = [];
   let skippedPaid = 0;
 
   for (let i = 0; i < candidates.length; i += NEWSLETTER_DELETE_CHUNK) {
     const batch = candidates.slice(i, i + NEWSLETTER_DELETE_CHUNK);
-    const userDocs = await Promise.all(
-      batch.map(subscription => Marketing.findUserByEmail(admin, ctx, subscription.email))
+    const lookups = await Promise.allSettled(
+      batch.map(subscription => Marketing.readUserByEmail(admin, subscription.email))
     );
 
-    userDocs.forEach((userDoc, index) => {
+    lookups.forEach((lookup, index) => {
+      if (lookup.status === 'rejected') {
+        unread.push({ email: batch[index].email, error: lookup.reason });
+        return;
+      }
+
+      const userDoc = lookup.value;
+
       // A user document the account model refuses (a legacy top-level `plan`)
       // cannot be judged paid or not, so its subscriber is kept and the rest
       // of the run goes on, the way abandoned-carts treats a bad document
@@ -303,7 +314,8 @@ async function excludePayingSubscribers(admin, ctx, candidates) {
       try {
         paid = !!userDoc && new User(userDoc).active;
       } catch (e) {
-        ctx.error(`Marketing prune: Skipping ${batch[index].email}, its user document did not load:`, e.message);
+        ctx.error('Marketing prune: Skipping a Beehiiv subscriber, its user document did not load:', e.message);
+        ctx.debug('Marketing prune: Skipped for an unloadable user document:', batch[index].email);
         return;
       }
 
@@ -317,6 +329,11 @@ async function excludePayingSubscribers(admin, ctx, candidates) {
 
   if (skippedPaid > 0) {
     ctx.log(`Marketing prune: Excluded ${skippedPaid} paying customers`);
+  }
+
+  if (unread.length > 0) {
+    ctx.error(`Marketing prune: Kept ${unread.length} Beehiiv subscribers this run, their paid lookup failed:`, unread[0].error?.message);
+    ctx.debug('Marketing prune: Kept for a failed paid lookup:', unread.map(entry => entry.email));
   }
 
   return { targets, skippedPaid };

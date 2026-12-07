@@ -33,6 +33,7 @@ const DEPLOY = require.resolve('../../dist/cli/commands/deploy.js');
 const DeployCommand = require(DEPLOY);
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 const { withoutCI } = require('../../dist/vendor/devkit/test/without-ci.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 
 // The vendored devkit the command loads: the SAME instances, by the path the
 // prepare rewrite gave its requires.
@@ -175,7 +176,7 @@ async function runFollowedDeploy(dir, follower, argv = {}) {
   return { sent, followed, prechecked, error, lines };
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'deploy lane (#872): the default is a CI dispatch, --direct is the firebase deploy',
   type: 'group',
   timeout: 60000,
@@ -454,4 +455,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

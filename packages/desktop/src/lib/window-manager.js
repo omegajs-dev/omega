@@ -30,6 +30,7 @@
 
 const path = require('path');
 const LoggerLite = require('./logger-lite.js');
+const externalLinks = require('./_external-links.js');
 
 const logger = new LoggerLite('window-manager');
 
@@ -221,6 +222,9 @@ const windowManager = {
 
     // Attach the context-menu listener so right-click works in this window.
     omega.contextMenu.attach(win.webContents);
+
+    // An outside link opens in the system browser, never in this window.
+    externalLinks.attach(win.webContents, path.join(appRoot, 'dist'));
 
     // ALL event listeners must attach BEFORE `await loadFile()` below — otherwise the
     // window can be in the registry but missing close/resize/etc. listeners during the

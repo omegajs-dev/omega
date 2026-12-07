@@ -4,6 +4,7 @@
 // fresh inside it (utils/package-project.js), and runs its cases through devkit's runSuite with a
 // plain-object `ctx.extension` (no Chromium).
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs   = require('fs');
 

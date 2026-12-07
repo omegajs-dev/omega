@@ -1,43 +1,14 @@
 /**
- * The company layer's ONE resolver
- * ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)).
- *
- * A brand joins its company with ONE typed key, outside `brand` (Ian
- * 2026-09-12: "brand key is for things about this brand, and the
- * parent/company/organization key is OUTSIDE of that"):
- *
- *   company: { id: 'itw-creative-works' }   // a sub-brand: the parent's brand.id
- *   company: { id: 'self' }                 // the company brand itself
- *
- * The resolver fills that SAME object at load (`{ id, name, url, images,
- * webhooks }`), so one name carries one shape at every level and no reader
- * needs a fallback: a brand with no `company` key resolves to `{ id: null,
- * name: brand.name, url: brand.url, images: {}, webhooks: true }`.
- *
- * `webhooks` is the one key beside `id` a brand TYPES (#677): `false` says the
- * provider ACCOUNT is somebody else's and the manage walk never repoints its
- * one account-level webhook. It is the brand's own statement, so it is read
- * from the brand config at every branch, never from the company.
- *
- * The COMPANY TREE is a `company/` folder INSIDE the parent brand's repo,
- * shaped like a brand (`company/config/omega.json5`, `company/.env`,
- * `company/.omega/certificates/apple/`). Inheritance is ONE rule: a
- * brand-level file the child lacks resolves from the parent's `company/` at the
- * same relative path, through `file(relPath)`. Everything that cascades (the
- * config chain in load.js, the .env chain in env.js, owner hooks in hooks.js,
- * the desktop signing tree) asks that one function, so a NEW kind of inherited
- * file costs zero code.
- *
- * WHERE the parent lives on this machine is a cache, never configuration: the
- * machine registry `~/.omega/brands.json` (`OMEGA_HOME` overrides the home),
- * keyed by `brand.id`, which every loadConfig() refreshes for its own brand.
- * Nobody maintains it, and a parent that has never been loaded here is simply
- * inheritance-off with one loud line.
- *
- * OFF-LAPTOP the tree never travels: the machine that dispatches a deploy
- * resolves the company and writes `config/company-resolved.json5` beside the
- * brand config (@omega.js/devkit's deploy snapshot), and a runner reads that
- * generated layer instead of a registry it has no lines in.
+ * The company layer's ONE resolver: a brand's typed `company: { id, webhooks }`
+ * in (`id` the parent's brand.id, or 'self'), the same object filled out as
+ * `{ id, name, url, images, credit, cloud: { config }, webhooks }`, one shape
+ * at every level. A brand with no company resolves to its own name, url and
+ * `cloud.config` under a null id, and `credit` says whether a parent is named.
+ * Inheritance is ONE rule: a file the child lacks resolves from the parent's
+ * `company/` tree at the same path, through `file(relPath)`. The machine registry
+ * `~/.omega/brands.json` says where the parent sits; off this laptop the
+ * deploy's generated `config/company-resolved.json5` stands in for it.
+ * The contract: docs/manager/company.md.
  */
 
 const fs = require('node:fs');
@@ -46,6 +17,8 @@ const path = require('node:path');
 const JSON5 = require('json5');
 const Logger = require('@omega.js/devkit/logger');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { isPlainObject } = require('./merge.js');
+const { setAtPath } = require('./defaults.js');
 
 const logger = new Logger('company');
 
@@ -66,12 +39,22 @@ const REGISTRY_FILE = 'brands.json';
 // it visible").
 const SELF = 'self';
 
+// What the resolved `company` carries from the parent's whole load, each at its
+// own path. Only the Firebase block today: the whole `company` section ships to
+// every browser, so a later need adds its section here rather than the lot.
+const PARENT_SECTIONS = ['cloud.config'];
+
 // The `company` keys the LOADER fills: never typed, always resolved.
-const RESOLVED_COMPANY_KEYS = ['name', 'url', 'images'];
+const RESOLVED_COMPANY_KEYS = ['name', 'url', 'images', 'credit', ...new Set(PARENT_SECTIONS.map((dotted) => dotted.split('.')[0]))];
 
 // One warning per company id per process: a missing parent is a state a whole
 // build runs in, never a per-call event.
 const warned = new Set();
+
+// The brand roots whose parent is loading in this process: a brand reached
+// again through its own company chain ends the walk there, so two brands
+// naming each other each load once and neither throws.
+const loading = new Set();
 
 // One warning per process for a registry file that is there but will not parse.
 let warnedUnreadable = false;
@@ -222,13 +205,77 @@ function isDir(dir) {
 }
 
 /**
+ * Whether a key's warning is still unprinted in this process, marking it
+ * printed: a parent's state is one a whole build runs in, never a per-call event.
+ * @param {string} key - What the line is about.
+ * @returns {boolean}
+ */
+function firstWarning(key) {
+  if (warned.has(key)) return false;
+  warned.add(key);
+  return true;
+}
+
+/**
  * The one line a missing parent prints, once per company id per process.
  * @param {string} id
  */
 function warnMissing(id) {
-  if (warned.has(id)) return;
-  warned.add(id);
-  console.warn(`Company ${id} is not on this machine: inheritance off. Clone it and run any omega verb inside it once.`);
+  if (firstWarning(id)) {
+    console.warn(`Company ${id} is not on this machine: inheritance off. Clone it and run any omega verb inside it once.`);
+  }
+}
+
+/**
+ * The PARENT_SECTIONS of a config-shaped source, each at its own path and
+ * always an object, so a reader never needs a fallback.
+ * @param {object|null} source - A whole config, or a resolved `company` section.
+ * @returns {object} e.g. `{ cloud: { config: {...} } }`.
+ */
+function carried(source) {
+  // lazy require: validate.js reads RESOLVED_COMPANY_KEYS from this module
+  const { getPath } = require('./validate.js');
+  const sections = {};
+
+  PARENT_SECTIONS.forEach((dotted) => {
+    const value = getPath(source, dotted);
+    setAtPath(sections, dotted, isPlainObject(value) ? structuredClone(value) : {});
+  });
+
+  return sections;
+}
+
+/**
+ * The parent brand's whole config, read by the SAME loader as the brand's own:
+ * every layer and the schema defaults, no target, the production view, and no
+ * line written in the machine registry. Its schema errors are the parent's, not
+ * the child's; a load that throws, or a cycle back to a brand already loading,
+ * answers null, and the brands-file line stands in.
+ * @param {string} parentRoot - The parent's brand root on this machine.
+ * @param {string|null} root - The child's brand root.
+ * @param {string} id - The company id, for the warning.
+ * @returns {object|null} The parent's resolved config, or null.
+ */
+function loadParent(parentRoot, root, id) {
+  if (loading.has(parentRoot)) return null;
+
+  // lazy require: load.js depends on this module (resolveCompany)
+  const { loadConfig, assertNoTypedCompany } = require('./load.js');
+  loading.add(root);
+
+  try {
+    // A registry line's root is a brand root by construction, so its own file
+    // is judged even before it holds a targets/ tree.
+    assertNoTypedCompany(path.join(parentRoot, 'config', 'omega.json5'), readBrandConfig(parentRoot));
+    return loadConfig(parentRoot, undefined, { environment: 'production', record: false }).config;
+  } catch (error) {
+    if (firstWarning(`load:${id}`)) {
+      logger.warn(`Company ${id} at ${parentRoot} does not load (${error.message}): its brands-file name and url stand in.`);
+    }
+    return null;
+  } finally {
+    loading.delete(root);
+  }
 }
 
 /**
@@ -253,12 +300,13 @@ function wordmarkOf(brand) {
 
 /**
  * The resolver's answer, built around ONE inheritance rule.
- * @param {object} facts - The company's id/name/url/images/root, the brand's
- *   own `webhooks` statement, plus the generated layer's config when there is
- *   no tree to read one from.
+ * @param {object} facts - The company's id/name/url/images/root, the `source`
+ *   its PARENT_SECTIONS are carried from, the brand's own `webhooks` statement
+ *   and `brandId`, plus the generated layer's config when there is no tree to
+ *   read one from.
  * @returns {object} The resolveCompany() shape.
  */
-function answer({ id = null, name = null, url = null, images = {}, root = null, config = null, configFile = null, webhooks = true }) {
+function answer({ id = null, name = null, url = null, images = {}, source = null, root = null, config = null, configFile = null, webhooks = true, brandId = null }) {
   const dir = companyDir(root);
 
   // The WHOLE inheritance rule: a brand-level file the child lacks resolves
@@ -275,6 +323,10 @@ function answer({ id = null, name = null, url = null, images = {}, root = null, 
     name: name || null,
     url: url || null,
     images: images || {},
+    // The ONE answer every "by <parent>" line reads: the brand names a company
+    // other than itself, and that company's name resolved.
+    credit: Boolean(id && id !== SELF && id !== brandId && name),
+    ...carried(source),
     // Typed boolean, default true: only an explicit `false` opts out.
     webhooks: webhooks !== false,
     root: root || null,
@@ -294,9 +346,11 @@ function answer({ id = null, name = null, url = null, images = {}, root = null, 
  * @param {string} brandRoot - The brand (or standalone-project) root.
  * @param {object} [brandConfig] - The brand's authored config, when the caller
  *   already has it (loadConfig does); read from the brand root otherwise.
- * @returns {{ id: string|null, name: string|null, url: string|null, images: object, webhooks: boolean, root: string|null, dir: string|null, file: Function, config: object|null, configFile: string|null }}
+ * @returns {{ id: string|null, name: string|null, url: string|null, images: object, credit: boolean, cloud: { config: object }, webhooks: boolean, root: string|null, dir: string|null, file: Function, config: object|null, configFile: string|null }}
  *   `root` is the parent brand's root ON THIS MACHINE (null = inheritance off),
- *   `file(relPath)` that path inside the parent's `company/` when it exists.
+ *   `file(relPath)` that path inside the parent's `company/` when it exists,
+ *   `cloud` (each of PARENT_SECTIONS) the parent's own, or the brand's own when
+ *   it is its own parent or has none.
  */
 function resolveCompany(brandRoot, brandConfig) {
   const root = brandRoot ? path.resolve(brandRoot) : null;
@@ -307,30 +361,34 @@ function resolveCompany(brandRoot, brandConfig) {
   // The brand's OWN statement, on every branch: whose provider account the
   // manage walk may repoint (#677). Never the company's to answer.
   const webhooks = !(config.company && config.company.webhooks === false);
-  const reply = (facts) => answer({ ...facts, webhooks });
+  const reply = (facts) => answer({ ...facts, webhooks, brandId: brand.id });
 
   // No company: the brand IS the whole entity, so the company facts are its own
   // and every reader works without a fallback.
   if (!id) {
-    return reply({ id: null, name: brand.name, url: brand.url });
+    return reply({ id: null, name: brand.name, url: brand.url, source: config });
   }
 
   // The company brand itself: its own company/ tree, its own public facts.
   if (id === SELF) {
-    return reply({ id: SELF, name: brand.name, url: brand.url, images: wordmarkOf(brand), root });
+    return reply({ id: SELF, name: brand.name, url: brand.url, images: wordmarkOf(brand), source: config, root });
   }
 
   const line = readRegistry()[id];
   const parentRoot = liveRoot(line);
 
+  // The parent's facts come from its whole load; a load that cannot answer
+  // leaves the brands-file line's name and url, and the tree still inherits.
   if (parentRoot) {
-    const parentBrand = (readBrandConfig(parentRoot) || {}).brand || {};
+    const parent = loadParent(parentRoot, root, id) || {};
+    const parentBrand = parent.brand || {};
 
     return reply({
       id,
       name: parentBrand.name || line.name,
       url: parentBrand.url || line.url,
       images: wordmarkOf(parentBrand),
+      source: parent,
       root: parentRoot,
     });
   }
@@ -345,6 +403,7 @@ function resolveCompany(brandRoot, brandConfig) {
       name: company.name,
       url: company.url,
       images: company.images || {},
+      source: company,
       config: generated.config || {},
       configFile: path.join(root, COMPANY_RESOLVED_FILE),
     });
@@ -357,7 +416,7 @@ function resolveCompany(brandRoot, brandConfig) {
   // these keys: the loader refuses them in a brand file.
   const frozen = config.company || {};
   if (frozen.name || frozen.url || frozen.images) {
-    return reply({ id, name: frozen.name, url: frozen.url, images: frozen.images || {} });
+    return reply({ id, name: frozen.name, url: frozen.url, images: frozen.images || {}, source: frozen });
   }
 
   // Known in the registry but the folder is gone: the cached public facts still
@@ -370,8 +429,23 @@ function resolveCompany(brandRoot, brandConfig) {
   return reply({ id });
 }
 
+/**
+ * The RESOLVED `company` section a config carries, picked from a
+ * resolveCompany() answer: the typed `id` and `webhooks` around every
+ * RESOLVED_COMPANY_KEYS entry, so a new PARENT_SECTIONS entry reaches every
+ * writer of the section with no edit there.
+ * @param {object} company - A resolveCompany() answer.
+ * @returns {{ id: string|null, name: string|null, url: string|null, images: object, credit: boolean, cloud: { config: object }, webhooks: boolean }}
+ */
+function companySection(company) {
+  const resolved = Object.fromEntries(RESOLVED_COMPANY_KEYS.map((key) => [key, company[key]]));
+
+  return { id: company.id, ...resolved, webhooks: company.webhooks };
+}
+
 module.exports = {
   resolveCompany,
+  companySection,
   recordBrand,
   readRegistry,
   registryFile,
