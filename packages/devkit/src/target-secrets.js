@@ -78,7 +78,7 @@ const { publishSecretKeys } = require('@omega.js/config/env-delivery');
 const { publishActionsSecrets } = require('./actions-secrets.js');
 const { isCI } = require('./ci.js');
 const { assertOriginMatches } = require('./git-remote.js');
-const { findBrandRoot } = require('./local.js');
+const { findInstallRoot } = require('./local.js');
 const { targetSeams } = require('./target-seams.js');
 
 /**
@@ -301,7 +301,7 @@ function publishTargetSecrets(options) {
   // ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)). A checkout
   // with no GitHub origin (nobody pushed it yet, or it is hosted elsewhere) has
   // no repo to arm, so it skips.
-  const origin = assertOriginMatches({ dir: findBrandRoot(targetDir), config });
+  const origin = assertOriginMatches({ dir: findInstallRoot(targetDir), config });
   if (origin.reason === 'no-origin' || origin.reason === 'foreign-remote') {
     logger.warn(`Skipping secret publication: no GitHub remote here (${origin.reason})`);
     return { skipped: 'no-remote' };

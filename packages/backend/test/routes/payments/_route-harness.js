@@ -63,50 +63,16 @@ function buildUser(doc) {
 }
 
 /**
- * Run the thunk with `vars` applied to process.env (null deletes), restoring
- * every key afterwards. The route/provider code reads the environment live on
- * every call, so swapping it is the real switch.
- *
- * @param {object} vars - { NAME: 'value' | null }
- * @param {Function} fn - The thunk
- */
-async function withEnvironment(vars, fn) {
-  const original = {};
-
-  Object.entries(vars).forEach(([key, value]) => {
-    original[key] = process.env[key];
-
-    if (value === null) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  });
-
-  try {
-    return await fn();
-  } finally {
-    Object.entries(original).forEach(([key, value]) => {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    });
-  }
-}
-
-/**
- * The environment overrides that make getEnvironment() resolve to production.
- * The one input overwrites the test lane's `testing`, and the ambient signals
- * come off.
+ * The environment overrides that make getEnvironment() resolve to production,
+ * for `withEnv`. The one input overwrites the test lane's `testing`, and the
+ * ambient signals come off.
  */
 const PRODUCTION_ENVIRONMENT = {
-  // The ONE environment input (#817): a deployed production run names it, and
-  // the ambient signals come off so nothing is ambiguous.
+  // A deployed production run names the ONE environment input, and the
+  // ambient signals come off so nothing is ambiguous.
   OMEGA_ENVIRONMENT: 'production',
-  TERM_PROGRAM: null,
-  FUNCTIONS_EMULATOR: null,
+  TERM_PROGRAM: undefined,
+  FUNCTIONS_EMULATOR: undefined,
   ENVIRONMENT: 'production',
 };
 
@@ -146,7 +112,6 @@ async function callHandler({ omega, handler, functionName, user, data, req }) {
 module.exports = {
   recordingResponse,
   buildUser,
-  withEnvironment,
   callHandler,
   PRODUCTION_ENVIRONMENT,
 };

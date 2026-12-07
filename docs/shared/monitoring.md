@@ -62,7 +62,7 @@ Full schema: [config.md](config.md).
 | `./core` | everything | Pure policy: config resolution, release tag, user scrub, the bundle filter. No `process`, no SDK, no DOM — it is safe inside a page bundle. |
 | `./env` | Node/Electron hosts | The `process.env` half of core's gate seam: the four switches below. |
 | `./node` | `@omega.js/backend` | Boots `@sentry/node` and hands the module back (or `null`). |
-| `./browser` | `@omega.js/client`, `@omega.js/web`'s head | Builds the `@sentry/browser` init options (integrations plus the ONE `beforeSend` that decides what leaves a page), and owns the early-error buffer ([When Sentry starts](#when-sentry-starts)). |
+| `./browser` | `@omega.js/client`, `@omega.js/web`'s head | The page half of core's gate seam (`readGates`, [The switches](#the-switches)), the `@sentry/browser` init options (integrations plus the ONE `beforeSend` that decides what leaves a page), and the early-error buffer ([When Sentry starts](#when-sentry-starts)). |
 | `./main` `./renderer` `./preload` | `@omega.js/desktop` | The `@sentry/electron` per-context wrappers. |
 | `.` | `@omega.js/desktop` | The Electron context delegator: `process.type === 'renderer'` picks the renderer module, anything else the main one. |
 
@@ -78,8 +78,12 @@ In the order they win:
 |---|---|
 | `OMEGA_SENTRY_ENABLED=false` | Kill switch. Nothing reports, ever. |
 | `OMEGA_ENVIRONMENT=testing` | A test run never pollutes a live project: the gate asks the one environment's `isTesting()`, off the same host as the production default below. A run named `testing` includes the backend emulator runtime that the backend `omega test` lane and `omega dev` both boot (the emulator command sets `OMEGA_ENVIRONMENT: 'testing'` on its child), so functions under the emulator never report, and `OMEGA_SENTRY_FORCE` cannot override it: the kill sits above FORCE. |
-| `OMEGA_SENTRY_FORCE=true` | Report from a non-production run (local proving). |
+| `OMEGA_SENTRY_FORCE=true` | Report from a non-production run (local proving). A process variable, so a Node or Electron host's alone: a page has no force switch. |
 | the ONE environment | The default production signal, for a host that passes no runtime one. |
+
+- A page has no process, so it reads none of the env vars above. @omega.js/client asks the same `resolveConfig` before it schedules the SDK, with `./browser`'s `readGates(omega)` as the gates, read off the page's baked `config.environment`.
+- A production page is a production run, a testing page is killed with its reason, and a development page is turned down as not a production run ([When Sentry starts](#when-sentry-starts)).
+- Web, the desktop renderer and the extension all start Sentry through the client, so all three follow.
 
 The production signal is the host's to supply, and the DEFAULT is the one environment every OMEGA
 target answers from ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)):
@@ -130,7 +134,7 @@ by hand. Nothing tags a build stamp by design.
 
 ## When Sentry starts
 
-In a browser the SDK never sits on the boot path. With Sentry on, @omega.js/client's `initialize()`
+In a browser the SDK never sits on the boot path. With a DSN and a gate that allows the run, @omega.js/client's `initialize()`
 installs the early-error buffer and returns without awaiting the SDK; `@sentry/browser` loads once
 the page is idle (after the window's `load`, or 10 seconds when `load` never fires, at the next
 `requestIdleCallback`, a timer where the browser has none). With Sentry off there is no buffer and
@@ -152,6 +156,8 @@ no SDK import.
 - **A failed SDK load** (the import rejects, say) is logged, and the client stops the buffer's
   listeners and empties it for good, so nothing grows on a page that will never report;
   `captureException()` calls after that are logged and dropped.
+- **A page the gate turns down** ([The switches](#the-switches)) never imports the SDK: the client logs the gate's reason once through its `sentry` logger and lets go of the buffer the same way, the web head's inline copy included.
+- On such a page a capture is logged and sends nothing.
 
 ## The browser filter
 

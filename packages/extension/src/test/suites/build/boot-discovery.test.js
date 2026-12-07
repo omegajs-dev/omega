@@ -7,6 +7,7 @@ const path = require('path');
 const fs   = require('fs');
 const os   = require('os');
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 const { normalizeSpec } = require('@omega.js/devkit/test/run-case');
 
 const BOOT_RUNNER = path.join(__dirname, '..', '..', 'runners', 'boot.js');
@@ -44,23 +45,9 @@ function stageConsumer(manifests) {
   return tmp;
 }
 
-// The self-test run points OMEGA_TEST_BOOT_PROJECT at the in-tree fixture —
-// neutralize both boot env vars so each case sees only what it staged.
-function withBootEnv(vars, fn) {
-  const keys = ['OMEGA_TEST_BOOT_PROJECT', 'OMEGA_TEST_BOOT_DIR'];
-  const previous = {};
-  keys.forEach((key) => { previous[key] = process.env[key]; delete process.env[key]; });
-  Object.entries(vars).forEach(([key, value]) => { process.env[key] = value; });
-
-  return Promise.resolve()
-    .then(fn)
-    .finally(() => {
-      keys.forEach((key) => {
-        if (previous[key] === undefined) delete process.env[key];
-        else process.env[key] = previous[key];
-      });
-    });
-}
+// The self-test run points OMEGA_TEST_BOOT_PROJECT at the in-tree fixture:
+// each case clears both boot env vars so it sees only what it staged.
+const CLEARED = { OMEGA_TEST_BOOT_PROJECT: undefined, OMEGA_TEST_BOOT_DIR: undefined };
 
 // The verb's boot driver, started on `projectRoot` with the probe suite; resolves to the events it reported.
 async function driveBoot(driver, projectRoot) {
@@ -94,7 +81,7 @@ module.exports = defineCases({
         const driver = bootDriver(tmp);
 
         try {
-          await withBootEnv({ OMEGA_TEST_BOOT_PROJECT: tmp }, async () => {
+          await withEnv({ ...CLEARED, OMEGA_TEST_BOOT_PROJECT: tmp }, async () => {
             const discovery = resolveBootDir(tmp);
             ctx.expect(discovery.dir).toBe(null);
             // The JSON5 copy is REPORTED, so the skip can say why it was passed over
@@ -120,7 +107,7 @@ module.exports = defineCases({
         const fixtureShape = stageConsumer({ dist: STRICT_MANIFEST });
 
         try {
-          await withBootEnv({}, async () => {
+          await withEnv(CLEARED, async () => {
             ctx.expect(resolveBootDir(both).dir).toBe(path.join(both, 'packaged', 'chrome', 'raw'));
             ctx.expect(resolveBootDir(fixtureShape).dir).toBe(path.join(fixtureShape, 'dist'));
           });
@@ -138,7 +125,7 @@ module.exports = defineCases({
         const driver = bootDriver(tmp);
 
         try {
-          await withBootEnv({ OMEGA_TEST_BOOT_PROJECT: tmp, OMEGA_TEST_BOOT_DIR: path.join(tmp, 'dist') }, async () => {
+          await withEnv({ ...CLEARED, OMEGA_TEST_BOOT_PROJECT: tmp, OMEGA_TEST_BOOT_DIR: path.join(tmp, 'dist') }, async () => {
             const discovery = resolveBootDir(tmp);
             ctx.expect(discovery.dir).toBe(null);
             // The caller named this directory — a manifest Chrome cannot parse

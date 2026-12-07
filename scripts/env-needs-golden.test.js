@@ -10,6 +10,7 @@
  * Run: node --test scripts/env-needs-golden.test.js
  */
 const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -488,10 +489,7 @@ describe('env-needs-golden', () => {
       fs.writeFileSync(FIXTURE, `${JSON.stringify(sortKeys(recorded), null, 2)}\n`);
     }
 
-    for (const key of Object.keys(process.env)) {
-      if (!(key in savedProcessEnv)) delete process.env[key];
-    }
-    Object.assign(process.env, savedProcessEnv);
+    replaceEnv(savedProcessEnv);
     fs.rmSync(SCRATCH, { recursive: true, force: true });
   });
 

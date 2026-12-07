@@ -8,21 +8,7 @@ const path = require('path');
 
 const helpers = require(path.join(__dirname, '..', '..', '..', 'utils', 'url-helpers.js'));
 const defineCases = require('@omega.js/devkit/test/define-cases');
-
-function withEnv(overrides, fn) {
-  const originals = {};
-  for (const [k, v] of Object.entries(overrides)) {
-    originals[k] = process.env[k];
-    if (v === null) delete process.env[k];
-    else            process.env[k] = v;
-  }
-  try { return fn(); } finally {
-    for (const [k, v] of Object.entries(originals)) {
-      if (v === undefined) delete process.env[k];
-      else                 process.env[k] = v;
-    }
-  }
-}
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 // The shape the helpers see at runtime: an omega instance carrying the resolved config
 // (OMEGA_BUILD_JSON.config, `dev` block and all) plus mode-helpers' getEnvironment().
@@ -42,10 +28,10 @@ function fakeOmega(environment, ports, origin) {
 
 // No env channel published: the state a packaged main process is in.
 const NO_ENV = {
-  OMEGA_HOSTING_PORT: null,
-  OMEGA_HTTPS_PORT: null,
-  OMEGA_FUNCTIONS_PORT: null,
-  OMEGA_WEBSITE_PORT: null,
+  OMEGA_HOSTING_PORT: undefined,
+  OMEGA_HTTPS_PORT: undefined,
+  OMEGA_FUNCTIONS_PORT: undefined,
+  OMEGA_WEBSITE_PORT: undefined,
 };
 
 module.exports = defineCases({
@@ -288,7 +274,7 @@ module.exports = defineCases({
       // baked map, then a throw, on 127.0.0.1 like every plain-http emulator.
       name: 'getAuthEmulatorUrl: the auth emulator rides the same chain (lib/auth.js)',
       run: (ctx) => {
-        withEnv({ OMEGA_AUTH_PORT: null }, () => {
+        withEnv({ OMEGA_AUTH_PORT: undefined }, () => {
           ctx.expect(helpers.getAuthEmulatorUrl(fakeOmega('testing', { auth: 9109 }))).toBe('http://127.0.0.1:9109');
           ctx.expect(() => helpers.getAuthEmulatorUrl(fakeOmega('testing'))).toThrow(/dev port for `auth`/);
           ctx.expect(() => helpers.getAuthEmulatorUrl(fakeOmega('testing'))).toThrow(/bundle task/);

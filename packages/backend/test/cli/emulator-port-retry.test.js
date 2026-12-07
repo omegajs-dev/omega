@@ -14,6 +14,7 @@ const jetpack = require('fs-jetpack');
 
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
 const { isPortFree, CLASSIC_PORTS } = require('../../dist/vendor/config/index.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 const frameworkPackage = require('../../package.json');
 
@@ -250,7 +251,7 @@ async function freeHighPort() {
   throw new Error(`every port in ${first}-${first + 19} is held, so the reap case has nowhere to listen`);
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'emulator boot bumps and retries once when a port is taken mid-bind',
   type: 'group',
   timeout: 120000,
@@ -485,4 +486,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

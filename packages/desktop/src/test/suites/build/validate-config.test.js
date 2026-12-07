@@ -4,6 +4,7 @@
 // prove the vendored package loads from dist, the desktop refinements apply, and the
 // shipped defaults stay compatible with the shared schema.
 
+require('@omega.js/devkit/test/temp-home');
 const { validateConfig, runSchema, formatErrors, loadConfig } = require('@omega.js/config');
 
 const path = require('path');

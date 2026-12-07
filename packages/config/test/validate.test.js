@@ -5,6 +5,7 @@
  * load.test.js.)
  */
 const { describe, test, expect } = require('@omega.js/devkit/test');
+const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 
 const {
   validateConfig,
@@ -34,8 +35,7 @@ function loadStaged(source) {
   const path = require('node:path');
   const { loadConfig } = require('../src/load.js');
 
-  const previous = process.env.OMEGA_HOME;
-  process.env.OMEGA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-home-'));
+  const giveBack = takeScratchHome();
 
   try {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-brand-'));
@@ -43,8 +43,7 @@ function loadStaged(source) {
     fs.writeFileSync(path.join(root, 'config', 'omega.json5'), source);
     return loadConfig(root);
   } finally {
-    if (previous === undefined) delete process.env.OMEGA_HOME;
-    else process.env.OMEGA_HOME = previous;
+    giveBack();
   }
 }
 
@@ -887,7 +886,7 @@ describe('validate', () => {
   test('the loader-filled company and the baked build facts pass a DECORATED re-validation', () => {
     const resolved = {
       ...VALID,
-      company: { id: null, name: 'Sandbox Brand', url: 'https://sandbox.test', images: {} },
+      company: { id: null, name: 'Sandbox Brand', url: 'https://sandbox.test', images: {}, cloud: { config: { apiKey: 'sandbox-web-key', projectId: 'sandbox-prod' } }, credit: false, webhooks: true },
       runtime: 'electron',
       environment: 'production',
       version: '1.2.3',
@@ -975,15 +974,12 @@ describe('validate', () => {
   // The drift guard: a framework's ANNOTATED DEFAULT is the checklist of what
   // its runtime reads, so it must declare itself completely.
   test('the desktop annotated default carries no undeclared paths (#911)', () => {
-    const fs = require('node:fs');
-    const os = require('node:os');
     const path = require('node:path');
     const { loadConfig } = require('../src/load.js');
 
     // Every load records its brand in the machine registry, and a framework's
     // default file is no brand of this machine: point the home at a temp dir.
-    const previous = process.env.OMEGA_HOME;
-    process.env.OMEGA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-home-'));
+    const giveBack = takeScratchHome();
 
     try {
       const defaults = path.join(__dirname, '..', '..', 'desktop', 'src', 'defaults');
@@ -992,8 +988,7 @@ describe('validate', () => {
       expect(errors, errors.join(' | ')).toStrictEqual([]);
       expect(warnings, warnings.join(' | ')).toStrictEqual([]);
     } finally {
-      if (previous === undefined) delete process.env.OMEGA_HOME;
-      else process.env.OMEGA_HOME = previous;
+      giveBack();
     }
   });
 
@@ -1001,12 +996,10 @@ describe('validate', () => {
   // load, which hoists targets.<name>.* to the top level where strictness sees it.
   test('the in-repo brands load with zero errors, whole-file and per target', () => {
     const fs = require('node:fs');
-    const os = require('node:os');
     const path = require('node:path');
     const { loadConfig } = require('../src/load.js');
 
-    const previous = process.env.OMEGA_HOME;
-    process.env.OMEGA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-home-'));
+    const giveBack = takeScratchHome();
 
     try {
       for (const brand of ['naked-brand', 'sandbox-brand', 'playground-omega', 'newsflash-brand']) {
@@ -1023,8 +1016,7 @@ describe('validate', () => {
         }
       }
     } finally {
-      if (previous === undefined) delete process.env.OMEGA_HOME;
-      else process.env.OMEGA_HOME = previous;
+      giveBack();
     }
   });
 

@@ -27,12 +27,12 @@ const jetpack = require('fs-jetpack');
 
 const Logger = require('./logger.js');
 const { writeJson } = require('./write-json.js');
-const { findBrandRoot } = require('./local.js');
+const { findInstallRoot } = require('./local.js');
 
 const logger = new Logger('deploy-record');
 
 function stateFile(dir) {
-  return path.join(findBrandRoot(dir), '.omega', 'state.json');
+  return path.join(findInstallRoot(dir), '.omega', 'state.json');
 }
 
 /**

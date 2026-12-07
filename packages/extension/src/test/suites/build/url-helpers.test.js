@@ -9,21 +9,7 @@ const path = require('path');
 
 const helpers = require(path.join(__dirname, '..', '..', '..', 'utils', 'url-helpers.js'));
 const defineCases = require('@omega.js/devkit/test/define-cases');
-
-function withEnv(overrides, fn) {
-  const originals = {};
-  for (const [k, v] of Object.entries(overrides)) {
-    originals[k] = process.env[k];
-    if (v === null) delete process.env[k];
-    else            process.env[k] = v;
-  }
-  try { return fn(); } finally {
-    for (const [k, v] of Object.entries(originals)) {
-      if (v === undefined) delete process.env[k];
-      else                 process.env[k] = v;
-    }
-  }
-}
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 // The shape getApiUrl() sees at runtime: a context `Omega` carrying the parsed
 // baked config plus its getEnvironment().
@@ -38,7 +24,7 @@ function fakeOmega(environment, ports) {
 }
 
 // Neither env channel published — the state every browser context is in.
-const NO_ENV = { OMEGA_HOSTING_PORT: null, OMEGA_HTTPS_PORT: null };
+const NO_ENV = { OMEGA_HOSTING_PORT: undefined, OMEGA_HTTPS_PORT: undefined };
 
 module.exports = defineCases({
   type: 'suite',
@@ -132,7 +118,7 @@ module.exports = defineCases({
       // background-auth.js connects a testing run's auth to this URL.
       name: 'getAuthEmulatorUrl: env, then the baked dev.ports.auth, on 127.0.0.1, else a throw',
       run: (ctx) => {
-        withEnv({ ...NO_ENV, OMEGA_AUTH_PORT: null }, () => {
+        withEnv({ ...NO_ENV, OMEGA_AUTH_PORT: undefined }, () => {
           ctx.expect(helpers.getAuthEmulatorUrl(fakeOmega('testing', { auth: 9109 }))).toBe('http://127.0.0.1:9109');
           ctx.expect(() => helpers.getAuthEmulatorUrl(fakeOmega('testing'))).toThrow(/dev port for `auth`/);
         });

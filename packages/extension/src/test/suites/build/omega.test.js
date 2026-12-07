@@ -23,6 +23,7 @@ const fs = require('fs');
 const http = require('http');
 const { pathToFileURL } = require('url');
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 const { User } = require('@omega.js/account');
 const { RUNTIME, withRuntime, importWithRuntime } = require('../../utils/chrome-runtime.js');
 
@@ -33,24 +34,6 @@ const url = (...segments) => pathToFileURL(path.join(SRC, ...segments)).href;
 const PAGE_CONTEXTS = ['popup', 'options', 'sidepanel', 'page'];
 const BASE_CONTEXTS = ['background', 'content', 'offscreen'];
 const ALL_CONTEXTS = [...BASE_CONTEXTS, ...PAGE_CONTEXTS];
-
-// Run `fn` with the env vars in `vars` set (undefined = deleted); the
-// originals come back after.
-function withEnv(vars, fn) {
-  const saved = Object.keys(vars).map((key) => [key, process.env[key]]);
-  try {
-    for (const [key, value] of Object.entries(vars)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    return fn();
-  } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-}
 
 // Import background.js with the worker's globals present: `importScripts` (its
 // line one loads /build.js) and `self` (the listeners it adds at load). Its
@@ -270,7 +253,9 @@ module.exports = defineCases({
 
           // The API base is read as the call starts: the local stack, here this server
           const vars = { OMEGA_ENVIRONMENT: 'testing', OMEGA_HTTPS_PORT: undefined, OMEGA_HOSTING_PORT: String(api.port) };
-          const answer = await withEnv(vars, () => omega.request('/notes', { method: 'POST', body: { text: 'hi' } }));
+          let call;
+          withEnv(vars, () => { call = omega.request('/notes', { method: 'POST', body: { text: 'hi' } }); });
+          const answer = await call;
 
           ctx.expect(answer).toEqual({ ok: true });
           ctx.expect(api.received).toEqual([{ method: 'POST', url: '/notes', authorization: 'Bearer token-1', body: '{"text":"hi"}' }]);

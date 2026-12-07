@@ -115,9 +115,9 @@ for (const [name, fake] of Object.entries(FAKES)) {
 // A run that falls into the manage handoff inherits this env: no machine credential
 // rides along, and every CLI's config home sits under a fresh throwaway root.
 const { scrubCredentialEnv } = require('@omega.js/devkit/test/credential-scrub');
+const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const scrubbed = scrubCredentialEnv(process.env, fs.mkdtempSync(path.join(os.tmpdir(), 'omega-onboard-homes-')));
-Object.keys(process.env).filter((name) => !(name in scrubbed)).forEach((name) => { delete process.env[name]; });
-Object.assign(process.env, scrubbed);
+replaceEnv(scrubbed);
 
 // ─── The fake gh ─────────────────────────────────────────────────────────────
 

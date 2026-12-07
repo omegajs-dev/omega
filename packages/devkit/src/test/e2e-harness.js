@@ -1,31 +1,13 @@
 /**
- * The brand e2e harness — a brand's own browser lane, standing on its REAL
- * local stack ([#775](https://github.com/Omega-JS-Stack/omega/issues/775)).
- *
- * It boots what a developer boots: the backend emulator (persona seeding
- * included) and the website's real `omega dev`. Nothing static, nothing built.
- * That is the whole point of the rewrite: `omega build` is always a PRODUCTION
- * build, so a served build never connects to the emulator, and a lane driving
- * it proves a page nobody will ever load. Dev mode connects to the emulators
- * with zero flags, which is exactly the stack a brand's pages are written for.
- *
- * It owns its stack and never disturbs a live one: every CLASSIC port is HELD
- * for the run, so the N7 allocator in both children bumps past them onto fresh
- * ones. A classic port somebody else already holds is left alone, and the
- * allocator bumps around it just the same.
- *
- * Usage:
- *   const { E2eHarness } = require('@omega.js/devkit/test/e2e-harness');
- *   const harness = new E2eHarness(brandRoot);
- *   await harness.boot();
- *   const browser = await harness.launchBrowser();
- *   const page = await browser.newPage();
- *   await harness.preparePage(page);
- *   // ... the brand's cases drive the page ...
- *   await harness.teardown();
- *
- * A brand lane is a `defineCases` suite: `boot()` in its `setup`, `teardown()`
- * in its `cleanup`, and each check one case.
+ * The brand e2e harness: a brand's own browser lane on its REAL local stack,
+ * the backend emulator (personas seeded) and the website's real `omega dev`.
+ * Nothing is built: `omega build` is always a PRODUCTION build, which never
+ * connects to the emulator, while dev mode connects with zero flags.
+ * Every CLASSIC port is HELD for the run, so both children bump onto fresh
+ * ones and a live stack (or a port somebody else holds) is left alone.
+ * A lane is a `defineCases` suite: `boot()` in its `setup`, `teardown()` in its
+ * `cleanup`; `launchBrowser()` and `preparePage(page)` wire each page, and a
+ * case awaits a promise made in the page through `callPage(page, fn, ...args)`.
  */
 const path = require('path');
 const fs = require('fs');
@@ -35,6 +17,7 @@ const { startChild, stopChild } = require('./boot-child.js');
 const { holdClassicPorts, releasePorts, CLASSIC_HOLD_PORTS } = require('./port-hold.js');
 const { launchBrowser } = require('./browser.js');
 const { targetOfType } = require('./target-of-type.js');
+const { callPage } = require('./page-call.js');
 
 // Covers emulator boot AND persona seeding (~55 accounts) — the ready marker
 // fires after both.
@@ -299,4 +282,4 @@ class E2eHarness {
   }
 }
 
-module.exports = { E2eHarness, bootLeg, discoverTargets, resolveLocalBin, resolveDevTarget, EMULATOR_READY_MARKER, DEV_READY_MARKER };
+module.exports = { E2eHarness, callPage, bootLeg, discoverTargets, resolveLocalBin, resolveDevTarget, EMULATOR_READY_MARKER, DEV_READY_MARKER };

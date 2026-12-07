@@ -7,6 +7,7 @@
 // dependencies, so nothing installs — a satisfied target installing nothing is
 // exactly what makes ensureTarget safe on every verb.
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');

@@ -21,6 +21,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { SRC, stageProject, inProject } = require('../../utils/package-project.js');
 
@@ -81,7 +82,7 @@ async function publishRejected(stores, stderr) {
   } finally {
     console.log = log;
     console.error = error;
-    process.env = env;
+    replaceEnv(env);
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 
@@ -192,7 +193,7 @@ module.exports = defineCases({
             });
           }, TASK_PATH);
         } finally {
-          process.env = env;
+          replaceEnv(env);
         }
 
         ctx.expect(command).toContain('npx web-ext sign');
@@ -238,7 +239,7 @@ module.exports = defineCases({
             });
           }, TASK_PATH);
         } finally {
-          process.env = env;
+          replaceEnv(env);
         }
 
         ctx.expect(command).not.toContain('--id');
@@ -278,7 +279,7 @@ module.exports = defineCases({
           }, TASK_PATH);
         } finally {
           console.log = log;
-          process.env = env;
+          replaceEnv(env);
         }
 
         ctx.expect(fs.readFileSync(path.join(tmp, 'config', 'omega.json5'), 'utf8')).toBe(source);
@@ -307,7 +308,7 @@ module.exports = defineCases({
             });
           }, TASK_PATH);
         } finally {
-          process.env = env;
+          replaceEnv(env);
         }
 
         ctx.expect(fs.readFileSync(path.join(tmp, 'config', 'omega.json5'), 'utf8')).toBe(source);
@@ -336,7 +337,7 @@ module.exports = defineCases({
               .catch((error) => { message = error.message; });
           }, TASK_PATH);
         } finally {
-          process.env = env;
+          replaceEnv(env);
         }
 
         ctx.expect(message).toContain('targets.extension.listings.chrome.id');
@@ -362,7 +363,7 @@ module.exports = defineCases({
             await task.publishToEdge({ config: {} }).catch((error) => { message = error.message; });
           }, TASK_PATH);
         } finally {
-          process.env = env;
+          replaceEnv(env);
         }
 
         ctx.expect(message).toContain('targets.extension.listings.edge.id');

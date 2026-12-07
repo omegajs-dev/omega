@@ -51,7 +51,7 @@ npx omega cdp eval "example.com" 'getComputedStyle(document.body).backgroundColo
 npx omega cdp eval "/views/main/" "window.desktop.ipc.invoke('my-app:some-channel')"   # the real IPC surface
 ```
 
-Promises are awaited, results print as JSON, and expressions run with a user gesture (focus()/clipboard-ish APIs behave like real input).
+Promises are awaited, each held until its value arrives ([how](../devkit/index.md#test-modules-srctest)); results print as JSON, and expressions run with a user gesture (focus()/clipboard-ish APIs behave like real input).
 
 ### shot vs capture — the compositing discriminator
 

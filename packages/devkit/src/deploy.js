@@ -12,7 +12,7 @@
 const path = require('node:path');
 const { execSync, execFileSync } = require('node:child_process');
 
-const { findBrandRoot, discoverTargets, frameworkPackagesOf } = require('./local.js');
+const { findInstallRoot, discoverTargets, frameworkPackagesOf } = require('./local.js');
 const { stageLocalPackages, STAGING_DIR } = require('./pack-local.js');
 const { assertBrandLockfile } = require('./brand-version.js');
 const {
@@ -573,7 +573,7 @@ async function deployViaDispatch(options) {
  * @returns {string[]} One line per offender: `<manifest> → <name>: <spec>`.
  */
 function findLocalSpecs(options = {}) {
-  const brandRoot = findBrandRoot(options.dir || process.cwd());
+  const brandRoot = findInstallRoot(options.dir || process.cwd());
   const offenders = [];
 
   for (const targetDir of discoverTargets(brandRoot)) {
@@ -616,7 +616,7 @@ function findLocalSpecs(options = {}) {
  *   The lane, plus the brand root every step of it works from.
  */
 function resolveDeployLane(options = {}) {
-  const brandRoot = findBrandRoot(options.dir || process.cwd());
+  const brandRoot = findInstallRoot(options.dir || process.cwd());
   const execFn = options.execFn || ((cmd, opts) => execSync(cmd, opts).toString());
   const git = (command) => {
     try {

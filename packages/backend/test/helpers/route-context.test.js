@@ -26,6 +26,7 @@
 const Context = require('../../dist/omega/context.js');
 const { User } = require('../../dist/omega/helpers/account.js');
 const { bootOmega } = require('./_boot-omega.js');
+const { withScratchHome } = require('./_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 let booted = null;
@@ -47,9 +48,10 @@ function withSentryRecorder(instance, fn) {
   }
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'Context shape + report() + one-door error semantics',
   type: 'group',
+
   tests: [
     {
       name: 'a-context-with-no-request-is-signed-out-with-no-input',
@@ -191,4 +193,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

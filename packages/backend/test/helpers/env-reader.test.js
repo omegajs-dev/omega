@@ -27,7 +27,9 @@ const { baseMissingKeys } = require('../../dist/vendor/config/index.js');
 const { getEnvironment } = require('../../dist/vendor/config/environment.js');
 
 const env = require('../../dist/omega/libraries/env.js');
+const { withScratchHome } = require('./_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
 
 const OMEGA_PATH = require.resolve('../../dist/omega/index.js');
 const REQUIRED = baseMissingKeys({}, { target: 'backend', verb: 'start' }).map((row) => row.key);
@@ -55,29 +57,6 @@ function projectDir({ consumerConfig }) {
   }
 
   return dir;
-}
-
-/**
- * Run `thunk` with `vars` applied to process.env (null deletes), restoring
- * every touched name afterwards — a leaked value would steer the environment
- * resolution of every later test in the run.
- */
-function withEnv(vars, thunk) {
-  const saved = {};
-  for (const [name, value] of Object.entries(vars)) {
-    saved[name] = process.env[name];
-    if (value === null) delete process.env[name];
-    else process.env[name] = value;
-  }
-
-  try {
-    return thunk();
-  } finally {
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
 }
 
 // The ONE input getEnvironment() reads
@@ -174,7 +153,7 @@ const HALF_KEYED_CAPTCHA = {
   targets: { backend: { type: 'backend' } },
 };
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'The one env reader (#581): declared keys only, and a boot that refuses without the required ones',
   type: 'group',
 
@@ -320,7 +299,7 @@ module.exports = defineCases({
       name: "assertRules() names the key its own config made mandatory, and the path that did (#626)",
 
       run() {
-        withEnv({ RECAPTCHA_SECRET_KEY: null }, () => {
+        withEnv({ RECAPTCHA_SECRET_KEY: undefined }, () => {
           expect(() => env.assertRules(HALF_KEYED_CAPTCHA)).toThrow((error) => {
             expect(error.name).toBe('MissingConditionalEnvKeysError');
             expect(error.keys).toEqual(['RECAPTCHA_SECRET_KEY']);
@@ -339,7 +318,7 @@ module.exports = defineCases({
 
         // …and a brand that never set the site key owes nothing either: the
         // rule is one-directional, and an unkeyed brand is sanctioned (#17)
-        withEnv({ RECAPTCHA_SECRET_KEY: null }, () => {
+        withEnv({ RECAPTCHA_SECRET_KEY: undefined }, () => {
           expect(env.assertRules({ brand: { id: 'fixture' } })).toBe(undefined);
         });
       },
@@ -363,4 +342,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

@@ -39,13 +39,15 @@ async function run(omega) {
       distSnapshotBefore: spec.distSnapshotBefore,
     };
 
+    // window-manager quits on `window-all-closed` (win/linux): a suite closing the last
+    // window must not end the run. The harness ends the run itself, with app.exit.
+    app.removeAllListeners('window-all-closed');
+
     // A main-process body sees Node's `require`, `process` and `Buffer`, as a module would.
     for (const suite of spec.mainSuites) {
       await runSuite(rebuildSuite(suite, 'boot', { require, process, Buffer }), { expect, extras, report: emit });
     }
 
-    // window-manager quits on `window-all-closed` (win/linux): closing a view window must not end the run.
-    if (spec.viewSuites.length > 0) app.removeAllListeners('window-all-closed');
     const sources = engineSources();
     for (let i = 0; i < spec.viewSuites.length; i += 1) {
       await runViewSuite(spec.viewSuites[i], i, omega, spec, sources, emit);

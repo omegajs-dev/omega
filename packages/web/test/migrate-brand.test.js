@@ -4,6 +4,8 @@
  * winning, and the web-only sections land under `targets.<folder name>`. A
  * target's own config/omega.json5 is its override layer: never read or written.
  */
+require('@omega.js/devkit/test/temp-home');
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');

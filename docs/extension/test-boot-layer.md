@@ -60,6 +60,7 @@ Beside the `ctx` every layer gets (`expect`, `waitFor`, `state`, `layer`, `skip`
 | `ctx.extension.optionsUrl` | string\|null | `chrome-extension://<id>/<manifest.options_ui.page>` or null |
 | `ctx.extension.swTarget` | Puppeteer Target | The service worker target (null when the extension has no SW) |
 | `ctx.page` | Puppeteer Page | A fresh tab: use `page.goto`, `page.evaluate`, `page.$eval`, etc. |
+| `ctx.callPage(fn, ...args)` | function | Runs `fn` in `ctx.page` with its arguments and answers its value, the page holding its promise until the value has arrived; a page promise a case awaits goes through it, never a bare `page.evaluate` ([test-framework.md](test-framework.md#the-ctx-object)) |
 
 Each boot case gets a **fresh** `ctx.page`, closed once the case reports. The browser and the extension load are shared across all boot cases in a single `npx omega test` run (one Chromium boot per run).
 

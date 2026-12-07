@@ -9,31 +9,7 @@
 
 const isTestStealth = require('../../../utils/test-stealth.js');
 const defineCases = require('@omega.js/devkit/test/define-cases');
-
-// Run fn with OMEGA_ENVIRONMENT / OMEGA_TEST_SHOW set to the given values (undefined = unset),
-// restoring the real environment afterwards so other build suites are unaffected.
-function withEnv(vars, fn) {
-  const saved = {};
-  for (const [key, value] of Object.entries(vars)) {
-    saved[key] = process.env[key];
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
-}
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 module.exports = defineCases({
   type: 'group',

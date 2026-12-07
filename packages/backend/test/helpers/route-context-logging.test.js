@@ -20,6 +20,7 @@
 // Record every console call the thunk makes, restoring console afterward.
 
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
 const Context = require('../../dist/omega/context.js');
 function withConsoleRecorder(fn) {
   const calls = { log: [], error: [] };
@@ -36,36 +37,15 @@ function withConsoleRecorder(fn) {
   }
 }
 
-// Run the thunk with the environment resolving to production. getEnvironment() reads
-// these vars live on every call, so swapping them is the real switch — the test
-// lane's OMEGA_ENVIRONMENT=testing is overwritten, and the ambient signals come off.
-function withProductionEnvironment(fn) {
-  const original = {
-    OMEGA_ENVIRONMENT: process.env.OMEGA_ENVIRONMENT,
-    ENVIRONMENT: process.env.ENVIRONMENT,
-    TERM_PROGRAM: process.env.TERM_PROGRAM,
-    FUNCTIONS_EMULATOR: process.env.FUNCTIONS_EMULATOR,
-  };
-
-  delete process.env.TERM_PROGRAM;
-  delete process.env.FUNCTIONS_EMULATOR;
-  // The ONE environment input (#817): a deployed production run is what this
-  // simulates, so the lane names it outright.
-  process.env.OMEGA_ENVIRONMENT = 'production';
-  process.env.ENVIRONMENT = 'production';
-
-  try {
-    return fn();
-  } finally {
-    Object.entries(original).forEach(([key, value]) => {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    });
-  }
-}
+// The environment resolving to production, a deployed run named outright:
+// getEnvironment() reads these live, so the test lane's testing is overwritten
+// and the ambient signals come off.
+const PRODUCTION = {
+  OMEGA_ENVIRONMENT: 'production',
+  ENVIRONMENT: 'production',
+  TERM_PROGRAM: undefined,
+  FUNCTIONS_EMULATOR: undefined,
+};
 
 // [HH:MM:SS] followed by the identity tag.
 const LOCAL_LINE = /^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/backend:/;
@@ -114,7 +94,7 @@ module.exports = defineCases({
     {
       name: 'in-production-the-tag-stands-alone-no-timestamp-bracket',
       run: async ({ expect, omega }) => {
-        const line = withProductionEnvironment(() => {
+        const line = withEnv(PRODUCTION, () => {
           const ctx = new Context(omega, {}, { functionName: 'user-signup' });
 
           expect(ctx.isProduction(), 'the production branch was not reached').toBe(true);

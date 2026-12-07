@@ -81,8 +81,9 @@ function resolveConfig(section, gates) {
   if (!options.dsn) {
     return disabled(options, 'no dsn set');
   }
+  // `gates.forceHint` is how a host with a force switch says to use it; a page has none
   if (!gates.isProduction && !gates.allowInDev) {
-    return disabled(options, 'not a production run (set OMEGA_SENTRY_FORCE=true to override)');
+    return disabled(options, gates.forceHint ? `not a production run (${gates.forceHint})` : 'not a production run');
   }
 
   if (!options.environment) {

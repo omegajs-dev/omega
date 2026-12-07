@@ -60,8 +60,10 @@ describe('sentry-idle', () => {
       },
     });
 
-    // A DSN in the one error-reporting home is what turns Sentry on
-    const SENTRY_ON = { monitoring: { providers: { sentry: { dsn: 'https://key@o1.ingest.sentry.io/1' } } } };
+    // A DSN in the one error-reporting home turns Sentry on, on a production page:
+    // the monitoring gate turns every other page down
+    const WITH_DSN = { monitoring: { providers: { sentry: { dsn: 'https://key@o1.ingest.sentry.io/1' } } } };
+    const SENTRY_ON = { ...WITH_DSN, environment: 'production' };
 
     let Omega;
     let idleCallbacks;
@@ -116,6 +118,10 @@ describe('sentry-idle', () => {
       return runIdle(until);
     }
 
+    // An `until` that holds after `count` idle rounds: a page that never starts
+    // the SDK has nothing else to wait on
+    const rounds = (count) => () => count-- <= 0;
+
     // Whether a buffered entry holds the thrown value, itself or one level down
     const holds = (entry, value) => entry === value || Object.values(entry || {}).some((field) => (
       field === value || (field !== null && typeof field === 'object' && Object.values(field).includes(value))
@@ -166,16 +172,74 @@ describe('sentry-idle', () => {
       standInIdle();
     };
 
-    test('Sentry: started when the page is idle, early errors replayed once > should install no buffer and import no SDK when Sentry is off (case 10)', async () => {
+    test('Sentry: started when the page is idle, early errors replayed once > should install no buffer and import no SDK on a production page with no DSN (case 10)', async () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
-      await boot();
+      await boot({ environment: 'production' });
       await goIdle();
 
       expect(global.window.__OMEGA_EARLY_ERRORS, 'no early-error buffer').toBe(undefined);
       expect(sdkAsked, 'the Sentry SDK was never imported').toBe(0);
     });
+
+    for (const environment of ['development', 'testing']) {
+      test(`Sentry: the monitoring gate decides whether a page starts it > should never import or start the SDK on a ${environment} page with a DSN`, async () => {
+        await beforeHook();
+        await beforeEachHook();
+        beforeEachHook2();
+        await boot({ ...WITH_DSN, environment });
+        await goIdle(rounds(10));
+
+        expect(sdkAsked, 'the Sentry SDK was never imported').toBe(0);
+        expect(sdkStarted(), 'nor started').toBe(false);
+      });
+    }
+
+    test('Sentry: the monitoring gate decides whether a page starts it > should start the SDK on a production page with a DSN, tracing on, and let our errors report', async () => {
+      await beforeHook();
+      await beforeEachHook();
+      beforeEachHook2();
+      await boot(SENTRY_ON);
+      await goIdle();
+
+      expect(globalThis.__omegaSentry.inits.length, 'the SDK started once').toBe(1);
+      const options = globalThis.__omegaSentry.inits[0];
+
+      expect(options.dsn).toBe('https://key@o1.ingest.sentry.io/1');
+      expect(options.environment).toBe('production');
+      expect(options.integrations.map((integration) => integration.name).includes('BrowserTracing'), 'tracing rides').toBe(true);
+
+      const event = { exception: { values: [{ stacktrace: { frames: [{ filename: 'https://brand.test/assets/js/main.js' }] } }] } };
+      expect(options.beforeSend(event, {}), 'an error from our bundle is sent').toBeTruthy();
+    });
+
+    // The web head inlines the buffer whenever a DSN is set; desktop and the extension have none
+    for (const [shape, inlined] of [['with the head\'s inline buffer', true], ['with no inline buffer', false]]) {
+      test(`Sentry: the monitoring gate decides whether a page starts it > should send nothing and grow no buffer when an error is captured on a turned-down page ${shape}`, async () => {
+        await beforeHook();
+        await beforeEachHook();
+        beforeEachHook2();
+        if (inlined) {
+          installEarlyErrorBuffer(global.window);
+        }
+
+        const omega = await boot({ ...WITH_DSN, environment: 'development' });
+        const bufferLength = () => (global.window.__OMEGA_EARLY_ERRORS || []).length;
+        const held = bufferLength();
+
+        const captured = new Error('captured on a development page');
+        const thrown = new Error('thrown on a development page');
+        omega.sentry.captureException(captured);
+        dispatch('error', { error: thrown, message: thrown.message });
+
+        expect(bufferLength(), 'the early-error buffer did not grow').toBe(held);
+
+        await goIdle(rounds(10));
+
+        expect(sdkAsked, 'nothing was sent: the Sentry SDK was never imported').toBe(0);
+      });
+    }
 
     test('Sentry: started when the page is idle, early errors replayed once > should resolve initialize() without the SDK, and start Sentry once the page is idle (case 8)', async () => {
       await beforeHook();

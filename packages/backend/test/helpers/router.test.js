@@ -22,6 +22,7 @@ const path = require('node:path');
 const { resolveRoutePath, dispatch } = require('../../dist/omega/router.js');
 const { bootOmega } = require('./_boot-omega.js');
 const { serveOnce } = require('./_handler-cases.js');
+const { withScratchHome } = require('./_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 // The router only ever reads req.path.
@@ -38,7 +39,7 @@ function consumerCwd(route) {
   return cwd;
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'router resolveRoutePath() route path extraction',
   type: 'group',
 
@@ -172,4 +173,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

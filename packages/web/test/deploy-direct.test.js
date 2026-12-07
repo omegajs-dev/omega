@@ -9,6 +9,8 @@
  * url. The build+push path is exercised live against the playground via the
  * manager's pipeline command, not here.
  */
+require('@omega.js/devkit/test/temp-home');
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');

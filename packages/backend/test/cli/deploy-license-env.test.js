@@ -23,6 +23,7 @@ const expect = require('../../dist/vendor/devkit/test/expect.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 const frameworkPackage = require('../../package.json');
 const { withoutCI } = require('../../dist/vendor/devkit/test/without-ci.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 
 // Thrown from the license seam: the deploy stops there, so nothing is staged
 // and firebase is never spawned.
@@ -52,7 +53,7 @@ function makeBrand() {
   return { projectDir, cleanup: () => jetpack.remove(brandRoot) };
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'The deploy lane loads the .env cascade before the license check (#320)',
   type: 'group',
   timeout: 30000,
@@ -164,4 +165,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

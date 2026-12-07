@@ -6,6 +6,7 @@
  */
 const { User } = require('../../dist/omega/helpers/account.js');
 const { bootOmega } = require('./_boot-omega.js');
+const { withScratchHome } = require('./_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 // A real boot installs the backend's generators on User, once
@@ -20,7 +21,7 @@ function createUser(settings) {
   return new User(settings).toJSON();
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'User() schema resolver',
   type: 'group',
 
@@ -773,4 +774,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

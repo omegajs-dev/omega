@@ -25,9 +25,10 @@ const {
 const { log } = require('./lib/log.js');
 const { resolveSpawn } = require('./lib/env.js');
 const { connectWithDeadline, listToolsOnce } = require('./lib/oneshot.js');
-const { descendantPids, killTree } = require('./lib/kill-tree.js');
+const { captureTree, sameProcess } = require('./lib/kill-tree.js');
 const registry = require('./lib/registry.js');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
+const { readProcessTable } = require('@omega.js/devkit/process-tree');
 
 // ---------- Upstream registry (from disk) ----------
 
@@ -114,15 +115,15 @@ const spawnUpstream = async (name) => {
 const killUpstream = async (name, { wait = false } = {}) => {
   const state = session[name];
   if (!state || !state.transport) return;
-  // The pid and the WHOLE tree under it are read BEFORE the close, while both
-  // still exist: close() clears the transport's own process handle, so nothing
-  // read afterwards can even name the child. And close() only ever reaches
-  // that ROOT pid — everything below is reparented to init the moment it dies,
-  // out of reach of any later walk, one level at a time as each level goes.
-  // For an `npx`-wrapped upstream the root is only the npm wrapper, so this
+  // The WHOLE tree, with each command line, is read BEFORE the close: close()
+  // clears the transport's process handle, and everything below the root is
+  // reparented to init the moment it dies. For an `npx`-wrapped upstream this
   // capture is the last handle on the real server and the browser it started.
   const pid = state.transport.pid;
-  const descendants = pid ? descendantPids(pid) : [];
+  const captured = pid ? captureTree(pid) : [];
+  if (pid && captured.length === 0) {
+    log('warn', `Upstream "${name}" (pid ${pid}): no process table could be read, or the child is already gone, so nothing will be forced after the grace`);
+  }
 
   // The slot is emptied when the close STARTS, not when it finishes: a close
   // runs for seconds against a child that will not go politely, and a call
@@ -140,27 +141,20 @@ const killUpstream = async (name, { wait = false } = {}) => {
     log('warn', `client.close() for "${name}" threw: ${err.message}`);
   }
 
-  // close() should terminate the child; force-kill after grace period if needed.
+  // close() should terminate the child; after the grace, force each captured
+  // process, deepest first, whose live row still shows the command it had.
   const reaped = new Promise((resolve) => {
     const timer = setTimeout(() => {
-      if (pid) {
+      const rows = captured.length > 0 ? readProcessTable() : [];
+      for (const member of captured) {
+        if (!sameProcess(member, rows)) continue;
+        if (member.pid === pid) log('warn', `Upstream "${name}" still alive after close(); SIGKILL`);
         try {
-          process.kill(pid, 0);
-          log('warn', `Upstream "${name}" still alive after close(); SIGKILL`);
-          killTree(pid, 'SIGKILL');
-        } catch {
-          // process is gone — fine
-        }
-      }
-      // What the child started outlives it either way. One that already exited
-      // alongside its parent is a no-op (ESRCH); anything else — a pid that
-      // has become somebody else's since the capture — is reported and stepped
-      // over, because the graces after it still have trees to kill.
-      for (const child of descendants) {
-        try {
-          killTree(child, 'SIGKILL');
+          process.kill(member.pid, 'SIGKILL');
         } catch (err) {
-          log('warn', `Killing "${name}" descendant ${child} threw: ${err.message}`);
+          // ESRCH is an exit between the read and the signal; anything else is
+          // reported and stepped over, since the rest of the tree still goes.
+          if (err.code !== 'ESRCH') log('warn', `Killing "${name}" process ${member.pid} threw: ${err.message}`);
         }
       }
       resolve();

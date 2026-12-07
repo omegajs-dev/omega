@@ -15,7 +15,7 @@ monitoring: {
   providers: {
     sentry: {
       dsn:              'https://...@sentry.io/0',
-      environment:      null,                // null = auto-detect ('production' if OMEGA_BUILD_MODE=true, else 'development')
+      environment:      null,                // null = auto-detect ('production' on a production run, else 'development')
       tracesSampleRate: 0.1,
       attachScreenshot: false,
     },
@@ -30,12 +30,14 @@ block and feeds it straight to `Sentry.init`, so nothing role-level ever reaches
 
 ## Enable / disable rules
 
-Sentry is **disabled** in any of these cases:
-- `config.monitoring.providers.sentry.dsn` is empty
-- `OMEGA_SENTRY_ENABLED=false` env var
-- Running in development mode (`OMEGA_BUILD_MODE` is not `'true'`) **AND** `OMEGA_SENTRY_FORCE` is not `'true'`
-
-This means dev builds don't pollute your Sentry project with spurious errors. Override with `OMEGA_SENTRY_FORCE=true npm start` if you want to test sentry locally.
+- Sentry is **disabled** in any of these cases:
+  - `config.monitoring.providers.sentry.dsn` is empty
+  - `OMEGA_SENTRY_ENABLED=false` env var
+  - A test run (`OMEGA_ENVIRONMENT=testing`): no force switch overrides it
+  - A run that is not a production run, **AND** `OMEGA_SENTRY_FORCE` is not `'true'`
+- The env vars are process variables, so only the main and preload processes read them: `OMEGA_SENTRY_FORCE=true npm start` reports from a development run's main process.
+- A renderer page starts Sentry through @omega.js/client off its baked `config.environment` and has no force switch: a page that is not a production page never reports.
+- What counts as a production run, and the order the switches win in: [the switches](../shared/monitoring.md#the-switches).
 
 ## Per-context architecture
 

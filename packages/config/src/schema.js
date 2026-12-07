@@ -501,14 +501,9 @@ const SHARED_SCHEMA = [
   },
 
   // ── company (ONE typed key, the rest RESOLVED) ───────────────────────────
-  // The brand's relationship to its company lives OUTSIDE `brand` (Ian
-  // 2026-09-12: "brand key is for things about this brand, and the
-  // parent/company/organization key is OUTSIDE of that"), and the loader fills
-  // the SAME key with the company's public facts (#677): `company.name`,
-  // `company.url` and `company.images.wordmark` are RESOLVED, never typed, and
-  // the loader refuses each of them in an authored file. A brand with no
-  // company resolves to its own name and url under a null id, so no reader
-  // carries a fallback.
+  // The loader fills this key, outside `brand`: `.name`, `.url`, `.images`,
+  // `.credit` and `.cloud` are RESOLVED_COMPANY_KEYS, never typed. A brand with
+  // no company resolves to its own name, url and `cloud.config`, credit false.
   {
     path:        'company.id',
     type:        'string',
@@ -1434,7 +1429,7 @@ const TARGET_SCHEMAS = {
       path:        'app.copyright',
       type:        'string',
       required:    false,
-      description: 'The copyright string baked into the mac plist and the Windows version resource. A `{YEAR}` token expands at build time. Unset, it is `© {YEAR}, <brand.name>`.',
+      description: 'The copyright string baked into the mac plist and the Windows version resource. A `{YEAR}` token expands at build time. Unset, it is `© {YEAR}, <brand.name>`, or `© {YEAR} <brand.name> by <company.name>` when `company.credit` is true.',
     },
     {
       path:        'app.languages',

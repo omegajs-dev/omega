@@ -3,7 +3,7 @@
  *
  * The single home for every "work against the local framework source" mechanic:
  * - resolveMonorepoRoot()  — find the Omega monorepo on this machine
- * - findBrandRoot()        — walk up from a cwd to the brand repo root
+ * - findInstallRoot(): walk up from a cwd to the folder a project installs from
  * - discoverTargets()      — list the brand's target directories
  * - frameworkPackagesOf()  — which @omega.js packages a target depends on
  * - linkLocalPackages()    — file:-install those from the monorepo (idempotent)
@@ -115,15 +115,14 @@ function hasTargets(dir) {
 }
 
 /**
- * Walk up from a starting directory to the brand repo root: the first
- * directory with BOTH a package.json and a targets/<name>/package.json (a brand
- * monorepo). The Omega monorepo itself is never a brand root — a standalone
- * project living inside it (spike, fixture) resolves to itself. Falls back to the
- * nearest package.json (a standalone project), then to the starting directory.
+ * Walk up from a starting directory to the folder a project installs from: the
+ * brand root (a package.json beside a targets/<name>/package.json, never the
+ * Omega monorepo) from anywhere inside a brand, else the nearest project
+ * folder, else the starting directory. Never null.
  * @param {string} startDir - Directory to walk up from (usually process.cwd()).
- * @returns {string} Absolute brand root path.
+ * @returns {string} Absolute path of the folder the project installs from.
  */
-function findBrandRoot(startDir) {
+function findInstallRoot(startDir) {
   let dir = path.resolve(startDir);
   let nearestPackage = null;
 
@@ -324,7 +323,7 @@ async function linkLocalPackages(options) {
   const { dir, monorepoRoot, logger, dryRun } = options;
   const actions = [];
 
-  const installRoot = findBrandRoot(dir);
+  const installRoot = findInstallRoot(dir);
   let installNeeded = false;
 
   // Manifest snapshots for rollback: every spec flips BEFORE the single
@@ -421,7 +420,7 @@ async function restoreRegistrySpecs(options) {
   const { dir, logger, dryRun, range } = options;
   const actions = [];
 
-  const installRoot = findBrandRoot(dir);
+  const installRoot = findInstallRoot(dir);
   let installNeeded = false;
 
   const manifestBackups = new Map();
@@ -2012,7 +2011,7 @@ module.exports = {
   isMonorepoRoot,
   resolveMonorepoRoot,
   packageDir,
-  findBrandRoot,
+  findInstallRoot,
   discoverTargets,
   frameworkPackagesOf,
   resolvePackageDir,

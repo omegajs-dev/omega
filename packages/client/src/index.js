@@ -137,7 +137,8 @@ class Omega {
       // Set platform and runtime on HTML element
       this._setHtmlDataAttributes();
 
-      // Sentry starts once the page is idle, never on the boot path: the early-
+      // Sentry starts once the page is idle, never on the boot path, and only
+      // where schedule()'s monitoring gate lets this page report: the early-
       // error buffer goes in now, and the SDK replays it when it has loaded
       if (this.config.sentry?.enabled) {
         this.sentry.schedule(this.config.sentry.config);
@@ -827,11 +828,11 @@ class Omega {
     const brandUrl = this.config.brand?.url; // schema enforces an http(s) URL
     const baseUrl = url || brandUrl || window.location.origin;
 
-    // This brand's project id addresses only this brand's own url: another
-    // url (the company's) on a default Pages host has no address here.
-    const ownUrl = !url || url === brandUrl;
+    // A project id addresses only its own url: this brand's Firebase config for
+    // its own, the resolved company's for the company's, none for any other url.
+    const owner = !url || url === brandUrl ? this._resolveFirebaseConfig() : (url === this.config.company?.url ? this.config.company.cloud?.config : null);
 
-    const address = apiAddress(baseUrl, ownUrl ? this._resolveFirebaseConfig()?.projectId : undefined);
+    const address = apiAddress(baseUrl, owner?.projectId);
     if (!address) {
       throw new Error(`No API address for ${baseUrl}: a default Pages host needs cloud.config.projectId`);
     }

@@ -139,6 +139,14 @@ omega.initialize().then(() => {
 
 Every window created via `omega.windows.create()` is automatically wired up with the consumer's `src/integrations/context-menu/index.js` (see [context-menu.md](context-menu.md)). Idempotent per webContents (uses a WeakSet). For windows you create directly with `new BrowserWindow()`, call `omega.contextMenu.attach(win.webContents)` manually.
 
+## Auto-attach outside-link guard
+
+- Every window created via `omega.windows.create()` also carries the outside-link guard (`src/lib/_external-links.js`), so an outside site never loads in it:
+  - `window.open` and a `target="_blank"` link open no app window; an `http`/`https` address goes to the system browser.
+  - A plain outside link leaves the window on its own view and sends the address to the system browser.
+  - A `mailto:` link, either way, goes to the mail app; any other address opens nothing.
+- A window you create directly with `new BrowserWindow()`, or a `WebContentsView`, gets no guard. The rule lives in [index.md](index.md#file-conventions) (the outside-link bullet).
+
 ## Testing mode: stealth surfacing
 
 When `omega.isTesting()` (i.e. under `npx omega test`), every surfacing path in this lib (`ready-to-show`, `windows.show()`, the create-dedup focus) goes **stealth** instead of `win.show()`: `_surface()` applies the shared recipe from `src/utils/stealth-window.js` and surfaces via `showInactive()`, with no `win.focus()`/dock surfacing. **The full stealth story lives in [test-framework.md](test-framework.md) (SSOT)**: the recipe and why it's not `hide()`/`minimize()`, the raw-window `browser-window-created` hook, `webContents.focus()` suppression, macOS app-level activation suppression, and the **`OMEGA_TEST_SHOW=1`** opt-out. Covered by `suites/main/stealth-window.test.js`.

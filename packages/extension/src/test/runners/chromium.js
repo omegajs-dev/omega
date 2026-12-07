@@ -11,6 +11,7 @@ const fs = require('fs');
 const chalk = require('chalk').default;
 const { serializeSuite, specKey } = require('@omega.js/devkit/test/serialize');
 const { EVENT_PREFIX, parseEventLine, reportEvery, createEventTracker } = require('@omega.js/devkit/test/events');
+const { evaluateHeld } = require('@omega.js/devkit/test/page-call');
 const { attachLiveWorker, whileWorkerLive } = require('./service-worker.js');
 const { loadPuppeteer, launchChrome, waitForTarget } = require('./helpers.js');
 
@@ -26,6 +27,8 @@ const SW_LIVE_TIMEOUT_MS = 10000;
 const literal = (value) => (value === undefined ? 'undefined' : JSON.stringify(value));
 // A body spliced in as a literal function: an MV3 worker refuses every runtime compile (`eval`, `new Function`).
 const fnLiteral = (source) => (source === undefined ? 'undefined' : `async (ctx) => {\n${source}\n}`);
+// The error a payload threw or rejected with in the worker or the page, by its own text.
+const payloadError = (exceptionDetails) => new Error((exceptionDetails.exception && exceptionDetails.exception.description) || exceptionDetails.text);
 
 /**
  * The script one suite runs as inside a worker or a page: devkit's engine
@@ -111,17 +114,19 @@ function inWorker(browser, extId) {
     const session = await attachLiveWorker(browser, extId, SW_LIVE_TIMEOUT_MS);
     const onConsole = (evt) => onLine(evt.args.map((a) => (a.value !== undefined ? String(a.value) : (a.description || ''))).join(' '), `sw:${evt.type}`);
     session.on('Runtime.consoleAPICalled', onConsole);
+    // One crash race for the suite, run by every command: a crashed worker answers
+    // nothing more, so a command sent after the crash (the handle's release) fails at once.
+    let suiteDone;
+    const crashed = whileWorkerLive(session, extId, new Promise((resolve) => { suiteDone = resolve; }));
+    const send = (method, params) => Promise.race([session.send(method, params), crashed]);
     try {
-      const { exceptionDetails } = await whileWorkerLive(session, extId, (async () => {
-        // Enabling replays the worker's stored console lines, earlier suites' events included.
-        await session.send('Runtime.discardConsoleEntries');
-        await session.send('Runtime.enable');
-        return session.send('Runtime.evaluate', { expression: payload, awaitPromise: true });
-      })());
-      if (exceptionDetails) {
-        throw new Error((exceptionDetails.exception && exceptionDetails.exception.description) || exceptionDetails.text);
-      }
+      // Enabling replays the worker's stored console lines, earlier suites' events included.
+      await send('Runtime.discardConsoleEntries');
+      await send('Runtime.enable');
+      const { exceptionDetails } = await evaluateHeld(send, { expression: payload });
+      if (exceptionDetails) throw payloadError(exceptionDetails);
     } finally {
+      suiteDone();
       session.off('Runtime.consoleAPICalled', onConsole);
       // A worker that died mid-suite takes its session with it.
       await session.detach().catch(() => {});
@@ -142,7 +147,15 @@ function inPage(browser, url) {
     page.on('console', onConsole);
     try {
       await page.goto(url, { waitUntil: 'domcontentloaded' });
-      await page.evaluate(payload);
+      // A session with no context named evaluates in the top frame's main world, as page.evaluate does.
+      const session = await page.createCDPSession();
+      try {
+        const { exceptionDetails } = await evaluateHeld((method, params) => session.send(method, params), { expression: payload, userGesture: true });
+        if (exceptionDetails) throw payloadError(exceptionDetails);
+      } finally {
+        // A page the browser already lost took its session with it.
+        await session.detach().catch(() => {});
+      }
     } finally {
       page.off('console', onConsole);
       // A page the browser already lost has nothing left to close.

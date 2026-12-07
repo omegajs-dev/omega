@@ -52,7 +52,8 @@ function logKey() {
  * Minimal in-memory Firestore stand-in — the stages only ever write one
  * prune-log doc per lane, and stage 3's paid exclusion reads users by email
  * (the marketing library's canonical lookup). An email absent from
- * `usersByEmail` is a pure newsletter contact with no account.
+ * `usersByEmail` is a pure newsletter contact with no account; one mapped to
+ * an Error is a lookup that fails.
  */
 function buildAdmin(usersByEmail = {}) {
   const writes = [];
@@ -64,6 +65,10 @@ function buildAdmin(usersByEmail = {}) {
           limit: () => ({
             get: async () => {
               const userDoc = usersByEmail[value];
+
+              if (userDoc instanceof Error) {
+                throw userDoc;
+              }
 
               return userDoc
                 ? { empty: false, docs: [{ data: () => userDoc }] }
@@ -87,6 +92,7 @@ function buildAssistant() {
   const ctx = {
     log: (...args) => calls.logs.push(args.join(' ')),
     error: (...args) => calls.errors.push(args.join(' ')),
+    debug: () => {},
   };
 
   return { ctx, calls };
@@ -611,6 +617,55 @@ module.exports = defineCases({
 
         expect(removals, `Nothing left to prune means no deletes, got ${JSON.stringify(removals)}`).toEqual([]);
         expect(writes.length, 'Nothing deleted means nothing logged').toBe(0);
+      },
+    },
+
+    {
+      name: 'stage 3: a subscriber whose paid lookup fails is kept for that run',
+
+      async run() {
+        const { admin } = buildAdmin({ 'unknown@gmail.com': new Error('firestore unavailable') });
+        const { ctx } = buildAssistant();
+        const removals = [];
+
+        await withProviders({
+          beehiiv: {
+            listSubscriptions: async () => ({
+              success: true,
+              subscriptions: [subscription({ email: 'unknown@gmail.com' })],
+            }),
+            removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
+          },
+          env: { BEEHIIV_API_KEY: 'test-key' },
+        }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+
+        expect(removals, `A subscriber we could not check is never deleted, got ${JSON.stringify(removals)}`).toEqual([]);
+      },
+    },
+
+    {
+      name: 'stage 3: a lookup that works and finds no user stays a delete target beside a failed one',
+
+      async run() {
+        const { admin } = buildAdmin({ 'unknown@gmail.com': new Error('firestore unavailable') });
+        const { ctx } = buildAssistant();
+        const removals = [];
+
+        await withProviders({
+          beehiiv: {
+            listSubscriptions: async () => ({
+              success: true,
+              subscriptions: [
+                subscription({ email: 'unknown@gmail.com' }),
+                subscription({ email: 'noaccount@gmail.com' }),
+              ],
+            }),
+            removeContact: async (email) => { removals.push(email); return { success: true, deleted: true }; },
+          },
+          env: { BEEHIIV_API_KEY: 'test-key' },
+        }, () => stageNewsletterPrune(buildOmega(NEWSLETTER_ENABLED, admin), ctx));
+
+        expect(removals, `No user document is not a failed lookup, got ${JSON.stringify(removals)}`).toEqual(['noaccount@gmail.com']);
       },
     },
 

@@ -3,6 +3,7 @@
 // audit operates on process.cwd() so we stage a fake consumer dir in a temp folder, chdir in,
 // invoke the gulp task, and inspect what it does (calls done() vs calls done(err)).
 
+require('@omega.js/devkit/test/temp-home');
 const path    = require('path');
 const fs      = require('fs');
 const os      = require('os');

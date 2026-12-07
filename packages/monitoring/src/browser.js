@@ -1,25 +1,32 @@
 /**
- * browser — the web-bundle entry (#380). @omega.js/client's sentry module is
- * its only host, which puts one policy on every browser surface the client
- * ships into (@omega.js/web pages and @omega.js/extension views alike).
+ * browser: the web-bundle entry. @omega.js/client's sentry module is its only
+ * host, so every browser surface the client ships into gets one policy.
  *
- * The doctrine this file enforces (Ian, 2026-08-20): client-side, ONLY errors
- * from our own framework code report. A web page shares its global with
- * everything — user-land inline scripts, ad and chat widgets, browser
- * extensions injecting into the DOM — and none of that is ours to answer for.
- * So the send gate is a stack-frame check against our bundle URLs, on top of
- * the environment gates (development, Lighthouse, automated browsers) the
- * client already ran.
+ * Client-side, ONLY errors from our own framework code report: the send gate is
+ * a stack-frame check against our bundle URLs, after the Lighthouse and
+ * automated-browser drops. A page outside production never loads the SDK at
+ * all (`readGates` below, asked before the client schedules it).
  *
  * No `process` and no `require` of an SDK: this file is BUNDLED into a page.
- * The host imports @sentry/browser itself (dynamically, to keep it out of the
- * initial chunk) and passes the module in.
+ * The host imports @sentry/browser itself, dynamically, and passes it in.
  */
 
 const { DEFAULTS, normalizeUser, createBundleFilter } = require('./core.js');
+const { readEnvironmentGates } = require('./gates.js');
 const { createLogger } = require('./logger.js');
 
 const logger = createLogger('browser');
+
+/**
+ * Read the page's gates for core.resolveConfig(): the one environment's gates
+ * (gates.js) and nothing over them. A page has no process, so it has no kill
+ * variable, no force switch and no hint naming one.
+ * @param {object} host - the client instance, carrying the baked `config`
+ * @returns {{ killed: boolean, killedReason: string|null, isProduction: boolean, allowInDev: boolean }}
+ */
+function readGates(host) {
+  return readEnvironmentGates(host, 'config.environment');
+}
 
 /** Lighthouse audits every error it can provoke — none of it is a real user's. */
 function isLighthouse() {
@@ -103,13 +110,12 @@ function scrubAuthParams(url) {
  *   (the build maps `monitoring.providers.sentry` into the client's `sentry.config`)
  * @param {string} [params.release] - the host's release tag (core.releaseTag)
  * @param {string} [params.environment]
- * @param {() => boolean} [params.isDevelopment] - the host's dev signal, read per event
  * @param {() => object} [params.getUser] - the signed-in user, read per event
  * @param {() => object} [params.getTags] - extra tags, read per event
  * @returns {object} the options object to hand Sentry.init()
  */
 function buildInitOptions(params) {
-  const { Sentry, release, environment, isDevelopment, getUser, getTags } = params || {};
+  const { Sentry, release, environment, getUser, getTags } = params || {};
 
   const options = { ...DEFAULTS, ...((params && params.config) || {}) };
 
@@ -162,10 +168,6 @@ function buildInitOptions(params) {
         hint,
       });
 
-      if (isDevelopment && isDevelopment()) {
-        logger.log('Development mode — not sending');
-        return null;
-      }
       if (isLighthouse()) {
         logger.log('Lighthouse detected — not sending');
         return null;
@@ -238,4 +240,4 @@ function installEarlyErrorBuffer(win) {
   return buffer;
 }
 
-module.exports = { buildInitOptions, isLighthouse, isAutomatedBrowser, scrubAuthParams, installEarlyErrorBuffer };
+module.exports = { readGates, buildInitOptions, isLighthouse, isAutomatedBrowser, scrubAuthParams, installEarlyErrorBuffer };

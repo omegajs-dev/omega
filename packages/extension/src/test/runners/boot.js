@@ -1,7 +1,7 @@
 /**
  * The `boot` driver: Chrome with the project's built extension loaded unpacked.
  * A suite without `view` runs here, in the runner process, each case with
- * `ctx.extension` and a fresh `ctx.page`; a suite with `view: '<name>'` runs
+ * `ctx.extension`, a fresh `ctx.page` and `ctx.callPage` bound to it; a suite with `view: '<name>'` runs
  * inside `views/<name>/index.html` of the same loaded extension.
  */
 
@@ -11,6 +11,7 @@ const expect = require('@omega.js/devkit/test/expect');
 const { runSuite } = require('@omega.js/devkit/test/run-case');
 const { specKey } = require('@omega.js/devkit/test/serialize');
 const { reportEvery } = require('@omega.js/devkit/test/events');
+const { callPage } = require('@omega.js/devkit/test/page-call');
 const { loadPuppeteer, launchChrome, waitForTarget } = require('./helpers.js');
 const { runAppSuite, inPage } = require('./chromium.js');
 
@@ -140,7 +141,10 @@ async function runBootSuites({ browser, dir, extension, suites, report, pages })
   for (const suite of suites.filter((s) => typeof specKey(s, 'view') !== 'string')) {
     await runSuite(suite, {
       expect,
-      extras: async () => ({ extension, page: await pages.open() }),
+      extras: async () => {
+        const page = await pages.open();
+        return { extension, page, callPage: (fn, ...args) => callPage(page, fn, ...args) };
+      },
       report: async (event) => {
         report(event);
         await pages.close();

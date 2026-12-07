@@ -13,6 +13,7 @@ const { execFileSync } = require('child_process');
 
 const validateCerts = require(path.join(__dirname, '..', '..', '..', 'commands', 'validate-certs.js'));
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 // A REAL signing certificate: a self-signed cert exported to a .p12 with a
 // password, so the expiry read is the same openssl path a build takes.
@@ -33,47 +34,6 @@ function stageSigningCert({ days = 365 } = {}) {
   ], { stdio: 'pipe', env: { ...process.env, OMEGA_P12_PASSWORD: password } });
 
   return { dir, p12Path, password };
-}
-
-// Run one call with exactly these env vars set (undefined deletes the key), then
-// put the environment back the way it was. An ASYNC call holds the window until
-// it settles: checkMac awaits the Keychain query, and a restore that fired at
-// the first await would hand the rest of the run this machine's real signing env.
-function withEnv(vars, run) {
-  const previous = {};
-  for (const [key, value] of Object.entries(vars)) {
-    previous[key] = process.env[key];
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-
-  const restore = () => {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  };
-
-  let result;
-  try {
-    result = run();
-  } catch (error) {
-    restore();
-    throw error;
-  }
-
-  if (result && typeof result.then === 'function') {
-    return result.finally(restore);
-  }
-
-  restore();
-  return result;
 }
 
 // Run one call as if this leg were `platform`, then put the real value back.

@@ -8,7 +8,8 @@ const { describe, test, expect } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { buildInitOptions, scrubAuthParams, installEarlyErrorBuffer } = require('../src/browser.js');
+const { readGates, buildInitOptions, scrubAuthParams, installEarlyErrorBuffer } = require('../src/browser.js');
+const { resolveConfig } = require('../src/core.js');
 
 const DSN = 'https://key@o1.ingest.sentry.io/1';
 
@@ -58,6 +59,31 @@ function onPage(fn) {
   }
 }
 
+// A browser's navigator for the call: Node ships a getter-only one, so it is redefined, then put back
+function underBrowser(fields, fn) {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+  Object.defineProperty(globalThis, 'navigator', { value: { ...fields }, configurable: true, writable: true });
+  try {
+    return fn();
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', saved);
+  }
+}
+
+// A page has no process environment: the call runs with OMEGA_ENVIRONMENT unset,
+// so the baked config.environment is the only input
+function asPage(fn) {
+  const saved = process.env.OMEGA_ENVIRONMENT;
+
+  delete process.env.OMEGA_ENVIRONMENT;
+  try {
+    return fn();
+  } finally {
+    if (saved !== undefined) process.env.OMEGA_ENVIRONMENT = saved;
+  }
+}
+
 // Whether a buffered entry holds the thrown value, itself or one level down
 const holds = (entry, value) => entry === value || Object.values(entry || {}).some((field) => (
   field === value || (field !== null && typeof field === 'object' && Object.values(field).includes(value))
@@ -68,6 +94,33 @@ describe('browser', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'browser.js'), 'utf8');
     expect(!/process\.env\.[A-Za-z_]/.test(source), 'no process.env read').toBeTruthy();
     expect(!/require\(['"]@sentry/.test(source), 'the SDK is passed in, never required').toBeTruthy();
+
+    const gates = fs.readFileSync(path.join(__dirname, '..', 'src', 'gates.js'), 'utf8');
+    expect(!/process\.env\.[A-Za-z_]/.test(gates), 'the gates it shares with a process read no process.env either').toBeTruthy();
+  });
+
+  test('the page gates: testing is killed, production reports, development is neither, and none can force', () => {
+    const page = (environment) => asPage(() => readGates({ config: { environment } }));
+    const reasonOf = (gates) => resolveConfig({ providers: { sentry: { dsn: DSN } } }, gates).reason;
+
+    const testing = page('testing');
+    expect(testing.killed).toBe(true);
+    expect(testing.killedReason).toBe('test run (config.environment=testing)');
+
+    const production = page('production');
+    expect(production.killed).toBe(false);
+    expect(production.isProduction).toBe(true);
+    expect(reasonOf(production), 'a production page reports').toBe(null);
+
+    const development = page('development');
+    expect(development.killed).toBe(false);
+    expect(development.isProduction).toBe(false);
+    expect(reasonOf(development), 'no force hint on a page').toBe('not a production run');
+
+    for (const gates of [testing, production, development]) {
+      expect(gates.allowInDev, 'a page has no force switch').toBe(false);
+      expect(gates.forceHint, 'nor a hint naming one').toBe(undefined);
+    }
   });
 
   test('the resolved options carry the release, environment and sampling knobs', () => {
@@ -100,7 +153,6 @@ describe('browser', () => {
     const options = buildInitOptions({
       Sentry: FakeSentry,
       config: { dsn: DSN },
-      isDevelopment: () => false,
       getUser: () => ({ uid: 'abc123', email: 'user@example.com' }),
     });
 
@@ -113,22 +165,28 @@ describe('browser', () => {
   });
 
   test('an error from anyone else on the page never reports', () => {
-    const options = buildInitOptions({ Sentry: FakeSentry, config: { dsn: DSN }, isDevelopment: () => false });
+    const options = buildInitOptions({ Sentry: FakeSentry, config: { dsn: DSN } });
 
     expect(quiet(() => options.beforeSend(foreignEvent(), {})), 'a third-party widget is not ours to answer for').toBe(null);
     expect(quiet(() => options.beforeSend({ message: 'Script error.' }, {})), 'cross-origin noise carries no frame').toBe(null);
   });
 
-  test('development never sends, however framework the stack is', () => {
-    const options = buildInitOptions({ Sentry: FakeSentry, config: { dsn: DSN }, isDevelopment: () => true });
-    expect(quiet(() => options.beforeSend(frameworkEvent(), {}))).toBe(null);
-  });
+  // An audit or a driven browser is not a visitor, so even our own error stays home
+  for (const [who, browser] of [
+    ['Lighthouse', { userAgent: 'Mozilla/5.0 (Linux; Android 11) Chrome/120.0 Mobile Safari/537.36 Chrome-Lighthouse', webdriver: false }],
+    ['an automated browser', { userAgent: 'Mozilla/5.0 (Macintosh) Chrome/120.0 Safari/537.36', webdriver: true }],
+  ]) {
+    test(`a production page under ${who} still drops our own error event`, () => {
+      const options = buildInitOptions({ Sentry: FakeSentry, config: { dsn: DSN }, environment: 'production' });
+
+      expect(underBrowser(browser, () => quiet(() => options.beforeSend(frameworkEvent(), {})))).toBe(null);
+    });
+  }
 
   test('an explicit opt-in is what it takes to send an email', () => {
     const options = buildInitOptions({
       Sentry: FakeSentry,
       config: { dsn: DSN, scrubEmail: false },
-      isDevelopment: () => false,
       getUser: () => ({ uid: 'abc123', email: 'user@example.com' }),
     });
 
@@ -166,7 +224,6 @@ describe('browser', () => {
     const options = buildInitOptions({
       Sentry: FakeSentry,
       config: { dsn: DSN },
-      isDevelopment: () => false,
       getUser: () => ({ uid: 'abc123', email: 'user@example.com' }),
     });
 
@@ -183,7 +240,6 @@ describe('browser', () => {
     const options = buildInitOptions({
       Sentry: FakeSentry,
       config: { dsn: DSN },
-      isDevelopment: () => false,
       getTags: () => ({ 'page.id': 'checkout' }),
     });
 

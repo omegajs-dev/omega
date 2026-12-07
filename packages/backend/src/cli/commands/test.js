@@ -14,6 +14,7 @@ const EmulatorCommand = require('./emulator');
 const { isCustomProject, refuseWhenToolsMissing } = require('../utils/project-type');
 const { runTargetChecks } = require('../utils/target-checks');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
+const { fixtureScratchHome } = require('@omega.js/devkit/test/scratch-home');
 
 // The bundled fixture's test-only admin keys and uuid namespace: the harness's
 // own values, never config keys.
@@ -517,9 +518,12 @@ class TestCommand extends BaseCommand {
       return false;
     }
 
+    const bundledFixture = path.resolve(__dirname, '..', '..', 'test', 'fixtures', 'firebase-project');
     const fixture = process.env.OMEGA_TEST_BOOT_PROJECT
       ? path.resolve(process.env.OMEGA_TEST_BOOT_PROJECT)
-      : path.resolve(__dirname, '..', '..', 'test', 'fixtures', 'firebase-project');
+      : bundledFixture;
+
+    fixtureScratchHome(fixture, bundledFixture);
 
     process.env.OMEGA_TEST_BOOT_PROJECT = fixture;
     self.firebaseProjectPath = fixture;

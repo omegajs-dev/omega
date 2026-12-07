@@ -12,34 +12,17 @@ const fs   = require('fs');
 const os   = require('os');
 const JSON5 = require('json5');
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 const { hashKey } = require('@omega.js/devkit/translate');
 const { SRC, stageProject, inProject, MANIFEST } = require('../../utils/package-project.js');
 
 const PUBLISH_TASK_PATH = path.join(SRC, 'gulp', 'tasks', 'publish.js');
 const { readBakedBuildJson } = require(path.join(SRC, 'gulp', 'tasks', 'utils', 'build-json.js'));
 
-// Set env vars for one test, restoring exactly what was there (an empty string
-// means "declared but empty", the CI-with-no-.env shape) — returns the undo.
-//
-// OMEGA_ENVIRONMENT is always saved and cleared, whether or not the caller names
-// it: it is the ONE environment input
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)) and src/build.js
-// WRITES it at load from the lane, so a case that flips OMEGA_BUILD_MODE and
-// re-enters inProject() would otherwise leave the lane's word behind it.
-function withEnv(vars) {
-  const previous = { OMEGA_ENVIRONMENT: process.env.OMEGA_ENVIRONMENT };
-  delete process.env.OMEGA_ENVIRONMENT;
-  for (const [key, value] of Object.entries(vars)) {
-    previous[key] = process.env[key];
-    process.env[key] = value;
-  }
-  return () => {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  };
-}
+// OMEGA_ENVIRONMENT is the ONE environment input and src/build.js WRITES it at
+// load from the lane, so a case that flips OMEGA_BUILD_MODE and re-enters
+// inProject() clears it too, or the lane's word would be left behind it.
+const CLEARED = { OMEGA_ENVIRONMENT: undefined };
 
 // A consumer build hook that records WHICH path the resolver found it at, and
 // the SHAPE of the argument it was handed (#591).
@@ -473,12 +456,7 @@ module.exports = defineCases({
 
             // The zips are a BUILD-mode artifact, and a build-mode packageFn
             // also zips the source out of git, which a temp project has none of.
-            const restore = withEnv({ OMEGA_BUILD_MODE: 'true' });
-            try {
-              await task.packageZip();
-            } finally {
-              restore();
-            }
+            await withEnv({ ...CLEARED, OMEGA_BUILD_MODE: 'true' }, () => task.packageZip());
 
             const calls = [];
             const publish = require(PUBLISH_TASK_PATH);
@@ -830,10 +808,8 @@ module.exports = defineCases({
           config: `{ brand: { id: 'staged', name: 'Staged', url: 'https://staged.example.com' } }`,
           files: { 'dist/manifest.json': MANIFEST(`description: 'no externally_connectable anywhere'`) },
         });
-        const restore = withEnv({ OMEGA_BUILD_MODE: 'true' });
-
         try {
-          await inProject(tmp, async (task) => {
+          await withEnv({ ...CLEARED, OMEGA_BUILD_MODE: 'true' }, () => inProject(tmp, async (task) => {
             const outputDir = path.join(tmp, 'out');
             await task.compileManifest(outputDir, 'chrome');
             const m = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
@@ -841,9 +817,8 @@ module.exports = defineCases({
             // The published extension is reachable from the brand's own site;
             // the localhost dev origin is not in a packaged build
             ctx.expect(m.externally_connectable.matches).toEqual(['https://staged.example.com/*']);
-          });
+          }));
         } finally {
-          restore();
           fs.rmSync(tmp, { recursive: true, force: true });
         }
       },
@@ -884,24 +859,23 @@ module.exports = defineCases({
           config: `{ brand: { id: 'staged', name: 'Staged', url: 'https://staged.example.com' } }`,
           files: { 'dist/manifest.json': MANIFEST(`externally_connectable: { matches: [] }`) },
         });
-        const restore = withEnv({ OMEGA_BUILD_MODE: 'true' });
-
         try {
-          await inProject(declared, async (task) => {
-            const outputDir = path.join(declared, 'out');
-            await task.compileManifest(outputDir, 'chrome');
-            const m = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
-            ctx.expect(m.externally_connectable.matches).toEqual(['https://partner.example.com/*']);
-          });
+          await withEnv({ ...CLEARED, OMEGA_BUILD_MODE: 'true' }, async () => {
+            await inProject(declared, async (task) => {
+              const outputDir = path.join(declared, 'out');
+              await task.compileManifest(outputDir, 'chrome');
+              const m = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
+              ctx.expect(m.externally_connectable.matches).toEqual(['https://partner.example.com/*']);
+            });
 
-          await inProject(emptied, async (task) => {
-            const outputDir = path.join(emptied, 'out');
-            await task.compileManifest(outputDir, 'chrome');
-            const m = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
-            ctx.expect(m.externally_connectable).toBeUndefined();
+            await inProject(emptied, async (task) => {
+              const outputDir = path.join(emptied, 'out');
+              await task.compileManifest(outputDir, 'chrome');
+              const m = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
+              ctx.expect(m.externally_connectable).toBeUndefined();
+            });
           });
         } finally {
-          restore();
           fs.rmSync(declared, { recursive: true, force: true });
           fs.rmSync(emptied, { recursive: true, force: true });
         }
@@ -945,18 +919,16 @@ module.exports = defineCases({
       name: 'a build hook run under OMEGA_BUILD_MODE gets mode: production (#591)',
       run: async (ctx) => {
         const tmp = stageHookProject({ 'hooks/build/pre.js': HOOK('nested') });
-        const restore = withEnv({ OMEGA_BUILD_MODE: 'true' });
         try {
-          await inProject(tmp, async (task) => {
+          await withEnv({ ...CLEARED, OMEGA_BUILD_MODE: 'true' }, () => inProject(tmp, async (task) => {
             // A build-mode package also zips the source from git, which this temp
             // project has none of; the pre hook runs before that step.
             await runPackage(task);
 
             const ran = JSON.parse(fs.readFileSync(path.join(tmp, 'hook-ran.json'), 'utf8'));
             ctx.expect(ran.mode).toBe('production');
-          });
+          }));
         } finally {
-          restore();
           fs.rmSync(tmp, { recursive: true, force: true });
         }
       },

@@ -15,6 +15,7 @@
 const { generateSectionImage } = require('../../dist/omega/libraries/email/generators/lib/svg-illustrator.js');
 const Context = require('../../dist/omega/context.js');
 const { bootOmega } = require('../helpers/_boot-omega.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 // Scripted reply with no <svg> in it, so BOTH attempts of the retry loop run
@@ -24,9 +25,10 @@ const NO_SVG_PROMPT = '[[reply:a description, not markup]]';
 const NEWSLETTER_CONFIG = { provider: { svg: 'test' }, model: { svg: 'test' } };
 const BRAND = { name: 'OMEGA Playground', color: { primary: '#5B5BFF', secondary: '#1E1E2A' } };
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'Newsletter SVG illustrator (retry token accounting)',
   type: 'group',
+
   tests: [
     {
       name: 'svg-retry-attempts-accumulate-into-the-section-tokens',
@@ -49,4 +51,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

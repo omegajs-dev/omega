@@ -553,10 +553,11 @@ class JourneyRun {
 
   childEnv(extra, { scrub = false } = {}) {
     const base = scrub ? scrubCredentialEnv(process.env, this.tempRoot) : { ...process.env };
-    // A throwaway Claude Code config: the plugin steps of onboard, `i local`
-    // and manage never reach the developer's own.
+    // A throwaway Claude Code config and omega home: the plugin steps and the
+    // brand list of onboard, `i local`, manage and dev never reach the developer's own.
     const claudeConfig = path.join(this.tempRoot, 'claude');
-    return { ...base, OMEGA_MONOREPO: this.monorepoRoot, CLAUDE_CONFIG_DIR: claudeConfig, ...extra };
+    const omegaHome = path.join(this.tempRoot, 'omega-home');
+    return { ...base, OMEGA_MONOREPO: this.monorepoRoot, CLAUDE_CONFIG_DIR: claudeConfig, OMEGA_HOME: omegaHome, ...extra };
   }
 }
 

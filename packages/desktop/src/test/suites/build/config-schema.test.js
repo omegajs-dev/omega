@@ -5,6 +5,7 @@
 // This is a SUITE (sequential, shared state) — the raw file is loaded once by the first
 // test, the resolved config once, and both are reused via state by the rest.
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs = require('fs');
 const JSON5 = require('json5');

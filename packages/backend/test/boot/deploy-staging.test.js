@@ -21,6 +21,7 @@ const jetpack = require('fs-jetpack');
 
 const { stageFunctions } = require('../../dist/cli/utils/stage-functions.js');
 const { loadConfig } = require('../helpers/_shared-config.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 const BACKEND_BIN = path.resolve(__dirname, '../../bin/omega');
@@ -29,7 +30,7 @@ function makeTmp() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'backend-stage-'));
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'Deploy staging: the functions upload is self-contained',
   type: 'group',
   timeout: 120000,
@@ -141,6 +142,7 @@ module.exports = defineCases({
         jetpack.copy(distDir, uploadDir);
         const uploaded = loadConfig(uploadDir, 'backend', {
           defaults: { brand: { id: 'my-app', name: 'My Brand' } },
+          record: false,
         });
         expect(uploaded.config.brand.name, 'brand layer crossed the boundary').toBe('Acme Corp');
         expect(uploaded.config.flavor, 'brand target section survived the flatten').toBe('api');
@@ -153,7 +155,7 @@ module.exports = defineCases({
           targets: { backend: { type: 'backend', flavor: 'api' }, web: { type: 'web' } },
         }`);
         stageFunctions({ projectDir: targetRoot });
-        const restaged = loadConfig(distDir, 'backend');
+        const restaged = loadConfig(distDir, 'backend', { record: false });
         expect(restaged.config.brand.name, 'brand edit reflected on re-stage').toBe('Acme Corp RENAMED');
 
         jetpack.remove(tmp);
@@ -257,4 +259,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

@@ -51,6 +51,7 @@ function makeCompanyFixture(name, extra) {
     'parent/config/omega.json5': `{
       brand: { id: 'itw-creative-works', name: 'ITW Creative Works', url: 'https://itwcreativeworks.com', images: { wordmark: '/assets/images/brand/wordmark.png' } },
       company: { id: 'self' },
+      cloud: { organizationId: '123456789', config: { apiKey: 'itw-web-key', projectId: 'itw-prod' } },
     }`,
     'parent/company/config/omega.json5': `{
       monitoring: { providers: { sentry: { org: 'itw' } } },
@@ -62,12 +63,16 @@ function makeCompanyFixture(name, extra) {
     'child/config/omega.json5': `{
       brand: { id: 'playground', name: 'OMEGA Playground', url: 'https://playground.omegajs.dev' },
       company: { id: 'itw-creative-works' },
+      cloud: { config: { apiKey: 'playground-web-key', projectId: 'playground-prod' } },
       targets: { web: { type: 'web' } },
     }`,
   }, extra));
 
   return { root, parentRoot: path.join(root, 'parent'), childRoot: path.join(root, 'child') };
 }
+
+// The parent fixture's own Firebase block, the one block a sub-brand carries from it.
+const PARENT_CLOUD_CONFIG = { apiKey: 'itw-web-key', projectId: 'itw-prod' };
 
 // The registry line a parent's own run would have written.
 function registerParent(parentRoot) {
@@ -317,16 +322,19 @@ describe('company', () => {
   });
 
   // ─── The resolved `company` section ───
-  test('the resolved config carries the filled company section for child, self and standalone', (t) => {
+  test('the resolved config carries the filled company section, credit included, for child, self and standalone', (t) => {
     const { root, parentRoot, childRoot } = makeCompanyFixture('company-resolved-section');
     useHome(t, root);
     registerParent(parentRoot);
 
+    // A sub-brand carries the parent's Firebase block, never its own, and none of the parent's other cloud keys
     expect(loadConfig(childRoot).config.company).toStrictEqual({
       id: 'itw-creative-works',
       name: 'ITW Creative Works',
       url: 'https://itwcreativeworks.com',
       images: { wordmark: '/assets/images/brand/wordmark.png' },
+      cloud: { config: PARENT_CLOUD_CONFIG },
+      credit: true,
       // The one typed key beside `id`, default true so no reader needs a fallback
       webhooks: true,
     });
@@ -336,11 +344,13 @@ describe('company', () => {
       name: 'ITW Creative Works',
       url: 'https://itwcreativeworks.com',
       images: { wordmark: '/assets/images/brand/wordmark.png' },
+      cloud: { config: PARENT_CLOUD_CONFIG },
+      credit: false,
       webhooks: true,
     });
 
     const standalone = makeFixture('company-resolved-standalone', {
-      'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' } }`,
+      'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' }, cloud: { config: { projectId: 'acme-prod' } } }`,
     });
     t.after(() => fs.rmSync(standalone, { recursive: true, force: true }));
 
@@ -349,8 +359,125 @@ describe('company', () => {
       name: 'Acme',
       url: 'https://acme.test',
       images: {},
+      cloud: { config: { projectId: 'acme-prod' } },
+      credit: false,
       webhooks: true,
     });
+  });
+
+  test('a sub-brand whose parent\'s name does not resolve credits no company', (t) => {
+    const root = makeFixture('company-credit-unresolved', {
+      'brand/config/omega.json5': `{ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' }, company: { id: 'unknown-co' } }`,
+    });
+    useHome(t, root);
+
+    const { company } = loadConfig(path.join(root, 'brand')).config;
+
+    expect(company.id).toBe('unknown-co');
+    expect(company.name).toBe(null);
+    expect(company.credit).toBe(false);
+  });
+
+  test('a brand that names itself by its own id credits no company', (t) => {
+    const root = makeFixture('company-credit-own-id', {
+      'brand/config/omega.json5': `{ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' }, company: { id: 'acme' } }`,
+    });
+    useHome(t, root);
+    recordBrand({ id: 'acme', root: path.join(root, 'brand'), name: 'Acme', url: 'https://acme.test' });
+
+    const { company } = loadConfig(path.join(root, 'brand')).config;
+
+    expect(company.name).toBe('Acme');
+    expect(company.credit).toBe(false);
+  });
+
+  test('a parent whose config has schema errors: none reach the sub-brand, and its block still does', (t) => {
+    const { root, parentRoot, childRoot } = makeCompanyFixture('company-parent-invalid', {
+      'parent/config/omega.json5': `{
+        brand: { id: 'itw-creative-works', name: 'ITW Creative Works', url: 'https://itwcreativeworks.com' },
+        company: { id: 'self' },
+        cloud: { config: { apiKey: 'itw-web-key', projectId: 'itw-prod' } },
+        theme: { appearance: 'neon' },
+        parentOnlyTypo: true,
+      }`,
+    });
+    useHome(t, root);
+    registerParent(parentRoot);
+
+    const { config, errors } = loadConfig(childRoot);
+
+    expect(errors.filter((error) => /parentOnlyTypo|theme\.appearance/.test(error)), 'the parent\'s errors are the parent\'s').toStrictEqual([]);
+    expect(config.company.name).toBe('ITW Creative Works');
+    expect(config.company.cloud.config).toStrictEqual(PARENT_CLOUD_CONFIG);
+  });
+
+  test('a parent whose config cannot be parsed: the brands-file line\'s facts and an empty Firebase block', (t) => {
+    const { root, parentRoot, childRoot } = makeCompanyFixture('company-parent-torn', {
+      'parent/config/omega.json5': `{ brand: { id: 'itw-creative-works', name: `,
+    });
+    useHome(t, root);
+    registerParent(parentRoot);
+
+    const { company } = loadConfig(childRoot).config;
+
+    expect(company.name).toBe('ITW Creative Works');
+    expect(company.url).toBe('https://itwcreativeworks.com');
+    expect(company.cloud.config).toStrictEqual({});
+  });
+
+  test('a parent whose own file types a resolved key: the sub-brand still loads, with the "does not load" warning', (t) => {
+    // A brand root with a target, so it reads as a brand and never as an upload; an id
+    // of its own, so no earlier case in this process has already warned about it
+    const { root, parentRoot, childRoot } = makeCompanyFixture('company-parent-typed', {
+      'parent/config/omega.json5': `{
+        brand: { id: 'typed-co', name: 'Typed Co', url: 'https://typed-co.test' },
+        company: { id: 'self', name: 'Typed Inc' },
+        targets: { web: { type: 'web' } },
+      }`,
+      'parent/targets/web/package.json': `{ "name": "typed-co-web" }`,
+      'child/config/omega.json5': `{ brand: { id: 'playground', name: 'OMEGA Playground' }, company: { id: 'typed-co' } }`,
+    });
+    useHome(t, root);
+    recordBrand({ id: 'typed-co', root: parentRoot, name: 'Typed Co', url: 'https://typed-co.test' });
+
+    const warnings = [];
+    const realWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(' '));
+    t.after(() => { console.warn = realWarn; });
+
+    const { company } = loadConfig(childRoot).config;
+
+    expect(warnings.some((line) => line.includes('typed-co') && line.includes('does not load')), warnings.join('\n')).toBeTruthy();
+    expect(company.name, 'the brands-file line stands in').toBe('Typed Co');
+  });
+
+  test('two brands that name each other as company: each load ends, with the other\'s facts', (t) => {
+    const root = makeFixture('company-cycle', {
+      'a/config/omega.json5': `{ brand: { id: 'brand-a', name: 'Brand A', url: 'https://brand-a.test' }, company: { id: 'brand-b' }, cloud: { config: { projectId: 'brand-a-prod' } } }`,
+      'b/config/omega.json5': `{ brand: { id: 'brand-b', name: 'Brand B', url: 'https://brand-b.test' }, company: { id: 'brand-a' }, cloud: { config: { projectId: 'brand-b-prod' } } }`,
+    });
+    useHome(t, root);
+    recordBrand({ id: 'brand-a', root: path.join(root, 'a'), name: 'Brand A', url: 'https://brand-a.test' });
+    recordBrand({ id: 'brand-b', root: path.join(root, 'b'), name: 'Brand B', url: 'https://brand-b.test' });
+
+    const a = loadConfig(path.join(root, 'a')).config.company;
+    const b = loadConfig(path.join(root, 'b')).config.company;
+
+    expect({ name: a.name, cloud: a.cloud }).toStrictEqual({ name: 'Brand B', cloud: { config: { projectId: 'brand-b-prod' } } });
+    expect({ name: b.name, cloud: b.cloud }).toStrictEqual({ name: 'Brand A', cloud: { config: { projectId: 'brand-a-prod' } } });
+  });
+
+  test('a sub-brand\'s load never rewrites its parent\'s line in the brands file', (t) => {
+    const { root, parentRoot, childRoot } = makeCompanyFixture('company-parent-line');
+    useHome(t, root);
+
+    // A line the parent's own load would refresh: an old name and an old stamp.
+    const line = { root: parentRoot, name: 'ITW Old Name', url: 'https://itwcreativeworks.com', updatedAt: '2026-01-01T00:00:00.000Z' };
+    seedRegistry({ 'itw-creative-works': line });
+
+    loadConfig(childRoot);
+
+    expect(readRegistry()['itw-creative-works']).toStrictEqual(line);
   });
 
   test('the company CONFIG layer is the parent company tree, under the brand file', (t) => {
@@ -373,6 +500,36 @@ describe('company', () => {
     useHome(t, root);
 
     expect(() => loadConfig(path.join(root, 'brand', 'targets', 'web'), 'web')).toThrow(/company\.url .* is resolved from the company, delete it/);
+  });
+
+  test('a typed company.credit is refused at the authored brand file', (t) => {
+    const root = makeFixture('company-typed-credit', {
+      'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'itw-creative-works', credit: true }, targets: { web: { type: 'web' } } }`,
+      'brand/targets/web/package.json': `{ "name": "acme-web" }`,
+    });
+    useHome(t, root);
+
+    expect(() => loadConfig(path.join(root, 'brand', 'targets', 'web'), 'web')).toThrow(/company\.credit .* is resolved from the company, delete it/);
+  });
+
+  test('a typed company.cloud is refused by name, in a brand file and in a company file', (t) => {
+    const typed = `cloud: { config: { projectId: 'typed-prod' } }`;
+    const inBrand = makeCompanyFixture('company-typed-cloud-brand', {
+      'child/config/omega.json5': `{ brand: { id: 'playground', name: 'OMEGA Playground' }, company: { id: 'itw-creative-works', ${typed} }, targets: { web: { type: 'web' } } }`,
+    });
+    useHome(t, inBrand.root);
+    registerParent(inBrand.parentRoot);
+
+    expect(() => loadConfig(path.join(inBrand.childRoot, 'targets', 'web'), 'web')).toThrow(/company\.cloud/);
+
+    const inCompany = makeCompanyFixture('company-typed-cloud-company', {
+      'parent/company/config/omega.json5': `{ company: { ${typed} } }`,
+    });
+    t.after(() => fs.rmSync(inCompany.root, { recursive: true, force: true }));
+    process.env.OMEGA_HOME = path.join(inCompany.root, 'home');
+    registerParent(inCompany.parentRoot);
+
+    expect(() => loadConfig(path.join(inCompany.childRoot, 'targets', 'web'), 'web')).toThrow(/company\.cloud/);
   });
 
   test('a target-level compose output carries the resolved facts, and still loads', (t) => {
@@ -398,6 +555,8 @@ describe('company', () => {
       name: 'ITW Creative Works',
       url: 'https://itwcreativeworks.com',
       images: { wordmark: '/assets/images/brand/wordmark.png' },
+      cloud: { config: PARENT_CLOUD_CONFIG },
+      credit: true,
       webhooks: true,
     });
   });
@@ -410,7 +569,7 @@ describe('company', () => {
     // No registry line: the runner has no machine map and no company tree.
     fs.writeFileSync(path.join(childRoot, COMPANY_RESOLVED_FILE), JSON.stringify({
       config: { monitoring: { providers: { sentry: { org: 'itw' } } } },
-      company: { id: 'itw-creative-works', name: 'ITW Creative Works', url: 'https://itwcreativeworks.com', images: { wordmark: '/wordmark.png' } },
+      company: { id: 'itw-creative-works', name: 'ITW Creative Works', url: 'https://itwcreativeworks.com', images: { wordmark: '/wordmark.png' }, cloud: { config: PARENT_CLOUD_CONFIG } },
     }));
 
     const company = resolveCompany(childRoot);
@@ -421,6 +580,7 @@ describe('company', () => {
     const { config, files } = loadConfig(childRoot);
     expect(config.monitoring.providers.sentry.org).toBe('itw');
     expect(config.company.url).toBe('https://itwcreativeworks.com');
+    expect(config.company.cloud.config, 'the runner reads back the parent\'s block, never its own').toStrictEqual(PARENT_CLOUD_CONFIG);
     expect(files.company).toBe(path.join(childRoot, COMPANY_RESOLVED_FILE));
   });
 

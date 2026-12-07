@@ -18,7 +18,7 @@ const { clientConfig, CLIENT_SECTIONS, ANALYTICS_PROVIDERS } = require('../src/i
 const RESOLVED = () => ({
   // client sections
   brand: { id: 'acme', name: 'Acme', url: 'https://acme.com' },
-  company: { id: 'itw-creative-works', name: 'ITW', url: 'https://itw.com' },
+  company: { id: 'itw-creative-works', name: 'ITW', url: 'https://itw.com', images: {}, cloud: { config: { apiKey: 'itw-web-key', projectId: 'itw-prod' } } },
   theme: { id: 'classy', appearance: 'dark' },
   analytics: { providers: { google: { id: 'G-1' } } },
   advertising: { providers: { adsense: { client: 'ca-pub-1' } } },
@@ -132,6 +132,13 @@ describe('client-config', () => {
     expect(client.cloud.organizationId).toBe(undefined);
     expect(client.cloud.apiSubdomain).toBe(undefined);
     expect(client.cloud.provider).toBe(undefined);
+  });
+
+  test('the resolved company carries its Firebase block to the browser', () => {
+    const client = clientConfig(RESOLVED());
+
+    // The client derives a Pages-hosted company's API address from this projectId
+    expect(client.company.cloud.config).toStrictEqual({ apiKey: 'itw-web-key', projectId: 'itw-prod' });
   });
 
   test('forms and inbound ride the LEAVES the runtime reads, never their provisioning siblings', () => {

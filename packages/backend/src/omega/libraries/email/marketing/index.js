@@ -96,9 +96,46 @@ function isMarketingRevoked(userDoc) {
 }
 
 /**
- * Look up a user doc by email (same query the marketing webhook providers use).
- * Returns the doc data, or null when no user matches OR the lookup fails (fail open —
- * a rare duplicate add is recoverable; silently dropping contacts is not).
+ * The failed checks of a `validate()` answer, each by name with its reason
+ * (`localPart: Matches junk pattern`). A check's other fields (`domain`,
+ * `localPart`, `matchedPrefix`) are parts of the address, so none rides along.
+ *
+ * @param {object} checks - The `checks` of a `validate()` answer
+ * @returns {string}
+ */
+function failedChecks(checks) {
+  return Object.entries(checks)
+    .filter(([, check]) => check.valid === false)
+    .map(([name, check]) => (check.reason ? `${name}: ${check.reason}` : name))
+    .join(', ');
+}
+
+/**
+ * Read a user doc by email (same query the marketing webhook providers use).
+ * Returns the doc data, or null when no user matches; a failed query rejects, so
+ * a caller that must not read a failure as "no user" can tell the two apart.
+ *
+ * @param {object} admin - firebase-admin instance
+ * @param {string} email - Email address
+ * @returns {Promise<object|null>}
+ */
+async function readUserByEmail(admin, email) {
+  const snapshot = await admin.firestore().collection('users')
+    .where('auth.email', '==', email.trim().toLowerCase())
+    .limit(1)
+    .get();
+
+  if (snapshot.empty) {
+    return null;
+  }
+
+  return snapshot.docs[0].data();
+}
+
+/**
+ * Look up a user doc by email. Returns the doc data, or null when no user matches
+ * OR the lookup fails (fail open: a rare duplicate add is recoverable; silently
+ * dropping contacts is not).
  *
  * @param {object} admin - firebase-admin instance
  * @param {object} ctx - Assistant (for logging)
@@ -106,26 +143,17 @@ function isMarketingRevoked(userDoc) {
  * @returns {Promise<object|null>}
  */
 async function findUserByEmail(admin, ctx, email) {
-  const snapshot = await admin.firestore().collection('users')
-    .where('auth.email', '==', email.trim().toLowerCase())
-    .limit(1)
-    .get()
-    .catch((e) => {
-      ctx.error('Marketing: User lookup by email failed (proceeding without consent gate):', e);
-      return null;
-    });
-
-  if (!snapshot || snapshot.empty) {
+  return readUserByEmail(admin, email).catch((e) => {
+    ctx.error('Marketing: User lookup by email failed (proceeding without consent gate):', e);
     return null;
-  }
-
-  return snapshot.docs[0].data();
+  });
 }
 
 // Exposed as statics for plain-node unit tests (consent-gate.test.js,
 // campaign-config-fault.test.js)
 Marketing.isMarketingRevoked = isMarketingRevoked;
 Marketing.findUserByEmail = findUserByEmail;
+Marketing.readUserByEmail = readUserByEmail;
 Marketing.providerFailure = providerFailure;
 Marketing.roleOn = roleOn;
 Marketing.roleProvider = roleProvider;
@@ -146,13 +174,15 @@ Marketing.prototype.add = async function (options) {
   const userDoc = await findUserByEmail(self.admin, ctx, email);
 
   if (isMarketingRevoked(userDoc)) {
-    ctx.warn(`Marketing.add(): Consent revoked, skipping: ${email}`);
+    ctx.warn('Marketing.add(): Consent revoked, skipping');
+    ctx.debug('Marketing.add(): Consent revoked for:', email);
     return { blocked: 'consent', email };
   }
 
   const validation = await validate(email);
   if (!validation.valid) {
-    ctx.warn(`Marketing.add(): Validation failed, skipping: ${email}`, validation.checks);
+    ctx.warn(`Marketing.add(): Validation failed (${failedChecks(validation.checks)}), skipping`);
+    ctx.debug('Marketing.add(): Validation failed for:', email, validation.checks);
     return { blocked: 'validation', email, checks: validation.checks };
   }
 
@@ -237,13 +267,15 @@ Marketing.prototype.sync = async function (userDocOrUid) {
   // Consent gate — never re-add a user who revoked marketing consent (payment-event
   // syncs, admin re-syncs, and batch syncs all funnel through here).
   if (isMarketingRevoked(userDoc)) {
-    ctx.warn(`Marketing.sync(): Consent revoked, skipping: ${email}`);
+    ctx.warn('Marketing.sync(): Consent revoked, skipping');
+    ctx.debug('Marketing.sync(): Consent revoked for:', email);
     return { blocked: 'consent', email };
   }
 
   const validation = await validate(email);
   if (!validation.valid) {
-    ctx.warn(`Marketing.sync(): Validation failed, skipping: ${email}`, validation.checks);
+    ctx.warn(`Marketing.sync(): Validation failed (${failedChecks(validation.checks)}), skipping`);
+    ctx.debug('Marketing.sync(): Validation failed for:', email, validation.checks);
     return { blocked: 'validation', email, checks: validation.checks };
   }
 

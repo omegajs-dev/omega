@@ -13,6 +13,7 @@ const path = require('node:path');
 const { dispatch } = require('../../dist/omega/router.js');
 const { bootOmega } = require('../helpers/_boot-omega.js');
 const { scratch, serveOnce } = require('../helpers/_handler-cases.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 // One tools/list request through dispatch(), its status and body
@@ -30,7 +31,7 @@ function message(text) {
   return JSON.parse(data ? data.slice('data: '.length) : text);
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'MCP HTTP endpoint: the consumer mcp.js',
   type: 'group',
 
@@ -72,4 +73,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

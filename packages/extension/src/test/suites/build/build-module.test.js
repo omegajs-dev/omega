@@ -4,30 +4,14 @@
 // build.getConfig() / getManifest() resolve their files against process.cwd() at CALL
 // time, so each body runs while the project is still the cwd.
 
+require('@omega.js/devkit/test/temp-home');
 const path    = require('path');
 const fs      = require('fs');
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 const { SRC, stageProject, inProject } = require('../../utils/package-project.js');
 
 const BUILD_PATH = path.join(SRC, 'build.js');
-
-// Runs `fn` with the env vars in `vars` set (undefined = deleted); the
-// originals come back after `fn` settles.
-async function withEnv(vars, fn) {
-  const saved = Object.keys(vars).map((key) => [key, process.env[key]]);
-  try {
-    for (const [key, value] of Object.entries(vars)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    return await fn();
-  } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-}
 
 module.exports = defineCases({
   type: 'suite',

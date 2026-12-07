@@ -5,6 +5,8 @@
  * omega.json5 seed passes the real config loader, and the CI template is
  * genuinely Ruby-free. The bin itself is exercised once end-to-end.
  */
+require('@omega.js/devkit/test/temp-home');
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');

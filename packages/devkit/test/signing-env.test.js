@@ -17,6 +17,7 @@ const jetpack = require('fs-jetpack');
 
 const { deriveSigningEnv, signingPathCandidates, CERT_REL } = require('../src/signing-env.js');
 const { certsSourceDir } = require('../src/signing-tree.js');
+const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 
 const PASSWORD = 'fixture-password';
 const KEY_ID = 'FIXKEY1234';
@@ -43,16 +44,11 @@ process.on('exit', () => fs.rmSync(FIXTURE_DIR, { recursive: true, force: true }
  */
 function stage(t, { company = false, config = {} } = {}) {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'omega-brand-'));
-  const home = fs.mkdtempSync(path.join(tmpdir(), 'omega-home-'));
-
-  const priorHome = process.env.OMEGA_HOME;
-  process.env.OMEGA_HOME = home;
+  const giveBack = takeScratchHome();
 
   t.after(() => {
     fs.rmSync(root, { recursive: true, force: true });
-    fs.rmSync(home, { recursive: true, force: true });
-    if (priorHome === undefined) delete process.env.OMEGA_HOME;
-    else process.env.OMEGA_HOME = priorHome;
+    giveBack();
   });
 
   const brandConfig = { brand: { id: 'fixture-brand' }, ...config };
@@ -70,7 +66,7 @@ function stage(t, { company = false, config = {} } = {}) {
     jetpack.dir(path.join(parentRoot, 'company'));
 
     // The machine registry is how a sibling's `company: { id }` resolves.
-    jetpack.write(path.join(home, 'brands.json'), JSON.stringify({
+    jetpack.write(path.join(process.env.OMEGA_HOME, 'brands.json'), JSON.stringify({
       'parent-brand': { root: parentRoot, name: 'Parent', url: 'https://parent.test' },
     }));
 

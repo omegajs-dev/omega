@@ -4,6 +4,7 @@
 // machine-independent — no real nvm installs are touched.
 
 const { describe, test, expect } = require('@omega.js/devkit/test');
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -17,24 +18,6 @@ function makeFakeNvm(base, version, shimScript) {
   jetpack.write(shim, shimScript);
   jetpack.file(shim, { mode: '755' });
   return binDir;
-}
-
-function withEnv(overrides, fn) {
-  const saved = {};
-  for (const [key, value] of Object.entries(overrides)) {
-    saved[key] = process.env[key];
-    process.env[key] = value;
-  }
-  const restore = () => {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  };
-  const result = fn();
-  if (result && typeof result.finally === 'function') return result.finally(restore);
-  restore();
-  return result;
 }
 
 describe('node-version', () => {

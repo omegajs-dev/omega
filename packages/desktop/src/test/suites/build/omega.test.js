@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const build = require('../../../build.js');
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -40,30 +41,9 @@ function loadRenderer(win) {
 // The production preload's `window.desktop` keys, in source order
 const DESKTOP_KEYS = ['environment', 'ipc', 'storage', 'theme', 'fontawesome', 'logger', 'autoUpdater', 'analytics', 'context', 'usage', 'remoteConfig'];
 
-// The one input and the two lane flags that decide it, saved and restored
-// around every case that touches them (#817).
-const LANE_KEYS = ['OMEGA_ENVIRONMENT', 'OMEGA_BUILD_MODE', 'NODE_ENV'];
-
-/**
- * Run `fn` with exactly `vars` set on the lane keys (null clears them all).
- * @param {object|null} vars - the lane env for this case.
- * @param {function} fn - the body.
- * @returns {*} whatever `fn` returns.
- */
-function withEnvironment(vars, fn) {
-  const saved = {};
-  for (const key of LANE_KEYS) saved[key] = process.env[key];
-  try {
-    for (const key of LANE_KEYS) delete process.env[key];
-    Object.assign(process.env, vars || {});
-    return fn();
-  } finally {
-    for (const key of LANE_KEYS) {
-      if (saved[key] === undefined) delete process.env[key];
-      else process.env[key] = saved[key];
-    }
-  }
-}
+// The one input and the two lane flags that decide it, cleared around every
+// case that touches them, which then sets its own lane.
+const CLEARED = { OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: undefined, NODE_ENV: undefined };
 
 /**
  * What src/build.js resolves at LOAD for a given lane. build.js sets the input
@@ -73,7 +53,7 @@ function withEnvironment(vars, fn) {
  */
 function laneEnvironment(vars) {
   const buildPath = require.resolve('../../../build.js');
-  return withEnvironment(vars, () => {
+  return withEnv({ ...CLEARED, ...vars }, () => {
     const saved = require.cache[buildPath];
     delete require.cache[buildPath];
     try {
@@ -145,15 +125,15 @@ module.exports = defineCases({
         delete process.env.OMEGA_HTTPS_PORT;
         try {
           const answers = (omega) => [omega.getEnvironment(), omega.isTesting(), omega.getApiUrl()];
-          withEnvironment({ OMEGA_ENVIRONMENT: 'testing' }, () => {
+          withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
             ctx.expect(answers(preload)).toEqual(['testing', true, 'http://127.0.0.1:5012']);
             ctx.expect(answers(preload)).toEqual(answers(main));
           });
-          withEnvironment({ OMEGA_ENVIRONMENT: 'development' }, () => {
+          withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
             ctx.expect(answers(preload)).toEqual(answers(main));
           });
           // No lane variable: the baked config.environment answers
-          withEnvironment(null, () => {
+          withEnv(CLEARED, () => {
             ctx.expect(answers(preload)).toEqual(['production', false, 'https://api.demo.example.com']);
             ctx.expect(answers(preload)).toEqual(answers(main));
           });
@@ -268,7 +248,7 @@ module.exports = defineCases({
       // Nothing sniffs NODE_ENV or app.isPackaged any more.
       name: 'getEnvironment answers the one input, for each of the three names',
       run: (ctx) => {
-        withEnvironment(null, () => {
+        withEnv(CLEARED, () => {
           for (const name of ['development', 'testing', 'production']) {
             process.env.OMEGA_ENVIRONMENT = name;
             ctx.expect(build.getEnvironment()).toBe(name);
@@ -298,7 +278,7 @@ module.exports = defineCases({
     {
       name: 'no input at all is a loud error naming OMEGA_ENVIRONMENT, never a default',
       run: (ctx) => {
-        withEnvironment(null, () => {
+        withEnv(CLEARED, () => {
           delete process.env.OMEGA_ENVIRONMENT;
           ctx.expect(() => build.getEnvironment()).toThrow(/OMEGA_ENVIRONMENT/);
           process.env.OMEGA_ENVIRONMENT = 'staging';
@@ -311,7 +291,7 @@ module.exports = defineCases({
       // NEVER disagree with it, and exactly one is always true.
       name: 'invariant: is*() exactly matches getEnvironment() + mutually exclusive (every scenario)',
       run: (ctx) => {
-        withEnvironment(null, () => {
+        withEnv(CLEARED, () => {
           for (const name of ['development', 'testing', 'production']) {
             process.env.OMEGA_ENVIRONMENT = name;
             const e = build.getEnvironment();

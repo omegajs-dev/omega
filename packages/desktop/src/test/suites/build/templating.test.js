@@ -1,6 +1,7 @@
 // Build-layer tests for lib/templating.js — render, buildPageVars, renderPage —
 // and the html task that renders every view through them.
 
+require('@omega.js/devkit/test/temp-home');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

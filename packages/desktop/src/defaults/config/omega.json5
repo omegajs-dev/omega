@@ -108,7 +108,8 @@
       // `com.example.my.app`), the same id the certificates service registers.
       // No prefix declared → reverse-domain of `brand.url`
       // (`https://foo.example.com` → `com.example.foo`; no url → `app.<brand.id>`),
-      // `productName` ← `brand.name`, `copyright` ← `© <year>, <brand.name>`.
+      // `productName` ← `brand.name`, `copyright` ← `© <year>, <brand.name>`
+      // (`© <year> <brand.name> by <company.name>` for a brand with a parent company).
       // Override any of these explicitly only if you must.
       //
       // `category` is a generic high-level category. @omega.js/desktop maps it to per-platform values
@@ -118,11 +119,12 @@
       // something specific. See @omega.js/manager/docs/desktop/installer-options.md for the full table.
       //
       // `copyright` accepts a `{YEAR}` token expanded at build time to the current year.
-      // Default is `© {YEAR}, <brand.name>`. Set explicitly only to change the holder.
+      // Default is `© {YEAR}, <brand.name>`, or `© {YEAR} <brand.name> by <company.name>`
+      // for a brand with a parent company. Set explicitly only to change the holder.
       app: {
         appId:           null,
         productName:     null,
-        copyright:       null,                // null → `© {YEAR}, <brand.name>`
+        copyright:       null,                // null → `© {YEAR}, <brand.name>` (or `... <brand.name> by <company.name>`)
         category:        'productivity',
         languages:       ['en'],              // applied as mac.electronLanguages
         darkModeSupport: true,                // mac honors via NSRequiresAquaSystemAppearance; win/linux ignore

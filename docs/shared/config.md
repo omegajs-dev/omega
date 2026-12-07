@@ -49,7 +49,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   // manager loads the brand config unfolded, and a website-only brand has no
   // `targets.backend` to hold them (presence there would enable the target). A
   // `targets.backend.<same key>` block still overrides any of them.
-  company:        { id: '<parent brand.id>' | 'self', webhooks: true },   // #677: the ONE key joining a brand to its company, OUTSIDE `brand`. `id` and `webhooks` are the only typed keys; the loader FILLS the same key with { id, name, url, images: { wordmark }, webhooks } from the parent's own config, and a brand with no company resolves to its own name/url under a null id, so no reader carries a fallback. `webhooks: false` says the provider ACCOUNT (SendGrid Event Webhook, Beehiiv webhook) is somebody else's and the walk never repoints its one webhook. See "The company" below
+  company:        { id: '<parent brand.id>' | 'self', webhooks: true },   // #677: the ONE key joining a brand to its company, OUTSIDE `brand`. `id` and `webhooks` are the only typed keys; the loader FILLS the same key with { id, name, url, images: { wordmark }, credit, cloud: { config }, webhooks } from the parent's own load, and a brand with no company resolves to its own name/url/cloud.config under a null id with credit false, so no reader carries a fallback. `webhooks: false` says the provider ACCOUNT (SendGrid Event Webhook, Beehiiv webhook) is somebody else's and the walk never repoints its one webhook. See "The company" below
   domain:         { enabled, providers: { namecheap: {} }, email: { providers: { cloudflare: {} }, forwarding: [] } },   // TWO roles (#425): the REGISTRAR is the one key under `providers` (namecheap is the one the service drives by API; every other registrar gets manual instructions), the mailbox provider the one key under `email.providers`. Presence picks; no entry = nothing chosen, and the service skips; `false` at either email key means none
   certificates:   { enabled, providers: { apple: { bundleIdPrefix, capabilities: [], profiles: [], certificates: [] } } },   // Apple signing for desktop/mobile targets. bundleIdPrefix is the brand's own answer ('com.mycompany' + brand.id composes the bundle id); the credentials live in .env (APPLE_API_ISSUER, APPLE_API_KEY_ID, APPLE_TEAM_ID)
   reviews:        { enabled, sites: [] },
@@ -251,11 +251,12 @@ targets: {
   `getApiUrl` throw naming `cloud.config.projectId`. A Pages host derives no email: onboarding's
   `deriveEmail` answers `''` (the account ask offers no default), and the Stripe account step
   with no `brand.contact.email` skips with the default-address reason. The analytics streams step
-  creates no stream for a target whose `targetUrl` is null, one skip line each. The manager's
-  company webhooks read a Pages parent's project id from the company layer (the brand's own when
-  it is its parent) and skip with the reason without one. The backend knows only its own project
-  id, so its `getParentApiUrl` answers `''` for a sub-brand's Pages-hosted parent, and its
-  forwarder reaches no Pages-hosted child (a `brands` registry doc carries no project id).
+  creates no stream for a target whose `targetUrl` is null, one skip line each. Every parent reader
+  passes the resolved `company.cloud.config.projectId` (the brand's own when it is its parent): the
+  backend's `getParentApiUrl`, the client's `getApiUrl(null, company.url)` and the manager's company
+  webhooks, which skip naming the default host and the missing `cloud.config.projectId`. The
+  backend's marketing webhook forwarder still reaches no Pages-hosted child: a `brands` registry doc carries no project id.
+  - The backend's `getParentApiUrl` in a brand that is its own parent passes its own region (`resourceZone`); every other parent reader uses the default region (`FUNCTIONS_REGION`): a sub-brand cannot know its parent's region.
 - **Validator rules**: a key must be a dir-safe slug (`/^[a-z][a-z0-9-]*$/`, because it is a
   folder name), an entry must be a plain object, and its `type` must be one of the six. An ARRAY
   is the retired multi-instance form and names its replacement, a sibling key
@@ -444,12 +445,22 @@ company: { id: 'self' },                 // the company brand itself, kept visib
 ```
 
 - **The `id` is the only key a consumer types.** The loader FILLS the same object at load,
-  from the parent's own config: `company: { id, name, url, images: { wordmark } }`. One name,
-  one shape, at every level.
+  from the parent's own config: `company: { id, name, url, images: { wordmark }, credit, cloud: { config } }`.
+  One name, one shape, at every level.
+  - The parent is read by the SAME loader as the brand's own config, on the parent's brand root: every layer, the schema defaults, no target, the production view, and no line written in the machine registry.
+  - `name`, `url` and `images` come from that load, and so does `cloud.config`: the parent's own Firebase block, under the key name it already has, which is what a parent reader needs to reach a parent on a default Pages host.
+  - Only the sections `PARENT_SECTIONS` in `company.js` names are carried (`cloud.config` today), never the whole parent config, because the whole `company` section ships to every browser. A later need adds one section to that one list.
+  - The parent's load never fails the brand's: the parent's schema errors are its own, a parent whose load throws gives its brands-file line's name and url and an empty `cloud.config` (one warning line), and two brands naming each other end the walk at the second visit.
 - **A brand with no `company` key resolves to `{ id: null, name: brand.name, url: brand.url,
-  images: {} }`**, so no reader anywhere needs a fallback: the footer credit, the email
-  wordmark and the in-house ads api all read one shape. `company.name` / `company.url` /
-  `company.images` are RESOLVED, never typed: an authored one fails the load naming the key.
+  images: {}, credit: false, cloud: { config: <its own> } }`**, and a `self` brand's `cloud.config` is its own too,
+  so no reader needs a fallback: the footer credit, the email wordmark and the in-house ads api read
+  one shape.
+- **`company.credit` is the one answer to "is there a parent to name"**: `true` when `company.id` names a company other than the brand itself and that company's name resolved, else `false`.
+  - Every `by <parent>` line reads it and compares no names: the web footer, the `parentOrganization` structured data, the terms and privacy pages, the desktop copyright and the About view.
+  - Each links `company.url` only when it is set (the loader answers `null`, never `''`, for a missing url).
+- **`company.name` / `.url` / `.images` / `.credit` / `.cloud` are RESOLVED, never typed.**
+  - One authored in a company file, in the brand file a target's load reads, or in a brand root's own file read as the local layer fails the load naming the key, so the brand root (with a target named or none) and `targets/<name>` refuse alike.
+  - The local layer is a brand root's own file when its folder holds a `targets/` tree. A target's staged compose output and a deployed upload carry the facts on purpose and hold no `targets/` tree, so they stay exempt.
 - **The company's shared files live in `company/` inside the company brand's own repo**
   (`company/config/omega.json5`, `company/.env`, `company/.omega/certificates/apple/`), and
   inheritance is ONE rule: a brand-level file the child lacks resolves from there at the same
@@ -468,9 +479,9 @@ company: { id: 'self' },                 // the company brand itself, kept visib
   registry file it cannot parse; `OMEGA_DEBUG` prints each write's caller and its kept and
   pruned ids ([#941](https://github.com/Omega-JS-Stack/omega/issues/941)).
 - **Off-laptop, nothing ever reads `company/`**: the machine that dispatches a deploy resolves
-  it and writes `config/company-resolved.json5` beside the brand config (`{ config, company }`),
-  which the mirror push carries and then removes; the loader reads that generated layer when the
-  registry has no line. The env half needs nothing: the deploy precheck's secrets push sends the COMPOSED target
+  it and writes `config/company-resolved.json5` beside the brand config (`{ config, company }`,
+  `company` the resolved section, `cloud` included), which the mirror push carries and then
+  removes; the loader reads that generated layer back whole when the registry has no line. The env half needs nothing: the deploy precheck's secrets push sends the COMPOSED target
   env (company ← brand ← target) as that repo's own secrets.
 
 Full contract, and the `omega company init` half: [../manager/company.md](../manager/company.md).
@@ -1153,9 +1164,9 @@ A key the code reads owes a rule; a key nothing reads is dead and goes. What sta
   `targets.desktop.windows` (per-window BrowserWindow options), `targets.desktop.cdp`,
   `targets.desktop.fileAssociations`, `targets.desktop.protocols`, and the backend's
   `targets.backend.mcp.authUrl`.
-- **The keys framework code writes**, never a brand: the `company.name` / `.url` / `.images`
-  the loader fills (a staged compose output carries them on purpose, and the loader refuses a
-  TYPED one in a brand or company file), and, only under `validateConfig(config, { decorated:
+- **The keys framework code writes**, never a brand: the `company.name` / `.url` / `.images` / `.credit` / `.cloud`
+  the loader fills (a staged compose output carries them on purpose, and every load refuses a
+  TYPED one in the brand root's file or the company file), and, only under `validateConfig(config, { decorated:
   true })`, the build facts a surface bakes (`runtime`, `environment`, `version`, `buildTime`,
   `target`, `dev`). The desktop boot and its build audit validate a baked config that way; an
   authored load declares none of them, so a brand typing one, or a typo under `dev`, fails.
@@ -2216,8 +2227,9 @@ const {
   reloadEnv,           // (startDir, options?) → same — drops the FILE-owned keys, then loads again, so an EDITED value lands and the shell still wins (#724)
   resolveEnvChain,     // (startDir) → { local, brand, company } .env paths (no loading)
   loadEnvChain,        // (paths) → loaded[] — dotenv strongest-first, nulls/missing skip
-  resolveCompany,      // (brandRoot) → { id, name, url, images, root, dir, file(relPath), config }: the ONE company resolver (#677)
-  recordBrand,         // ({ id, root, name, url }) → wrote?: the machine registry line every loadConfig refreshes, unless it is passed `record: false` (`omega status`)
+  resolveCompany,      // (brandRoot) → { id, name, url, images, credit, cloud: { config }, webhooks, root, dir, file(relPath), config }: the ONE company resolver (#677); a parent on this machine is read through loadConfig
+  companySection,      // (company) → { id, name, url, images, credit, cloud: { config }, webhooks }: the RESOLVED `company` section a config carries, picked from a resolveCompany() answer
+  recordBrand,         // ({ id, root, name, url }) → wrote?: the machine registry line every loadConfig refreshes, unless it is passed `record: false` (`omega status`, a parent company's read, the backend's own templates, a test's temp brand)
   readRegistry,        // () → { <brand.id>: { root, name, url, updatedAt } }: ~/.omega/brands.json (OMEGA_HOME moves it)
   COMPANY_RESOLVED_FILE, // 'config/company-resolved.json5': the generated layer a deploy hands a runner
   // The brand's logo names (mint-bridge.js): the committed sources, the manager's mint root, the web's brand-image site paths

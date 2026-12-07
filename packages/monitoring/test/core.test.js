@@ -65,6 +65,14 @@ describe('core', () => {
     expect(on.options.environment, 'a dev-allowed run tags itself development').toBe('development');
   });
 
+  test('the non-production reason names a force switch only when the gates carry its hint', () => {
+    const bare = core.resolveConfig(section({ dsn: DSN }), { isProduction: false });
+    expect(bare.reason, 'a host with no switch gets no hint').toBe('not a production run');
+
+    const hinted = core.resolveConfig(section({ dsn: DSN }), { isProduction: false, forceHint: 'set X=true to override' });
+    expect(hinted.reason).toBe('not a production run (set X=true to override)');
+  });
+
   test('a production run resolves the init options out of the provider block (#425)', () => {
     const result = core.resolveConfig({ enabled: true, providers: { sentry: { dsn: DSN, sampleRate: 0.25 } } }, { isProduction: true });
     expect(result.shouldEnable).toBe(true);

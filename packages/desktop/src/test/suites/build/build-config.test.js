@@ -1,6 +1,9 @@
 // Build-layer tests for gulp/tasks/build-config.js — verify the object generation
 // from @omega.js/desktop defaults + consumer config + override merging.
 
+// The task cases load a staged project's config, which records its brand in the machine registry
+require('@omega.js/devkit/test/temp-home');
+
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -75,6 +78,33 @@ async function driveTask(task, { platform, login, snap = {} }) {
     });
   } finally {
     entry.exports = realExports;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Run the build-config task in a desktop target of a staged brand whose company is a
+ * parent brand on this machine, and read the electron-builder.yml it wrote.
+ * @param {{ brand: object, parent: object }} world - The brand's and the parent brand's `brand` sections.
+ * @returns {Promise<object>} The written yml, parsed.
+ */
+async function buildConfigUnderParent({ brand, parent }) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-parent-company-'));
+  const parentRoot = path.join(root, 'parent');
+  const projectRoot = path.join(root, 'brand', 'targets', 'desktop');
+  jetpack.write(path.join(parentRoot, 'config', 'omega.json5'), JSON.stringify({ brand: parent, company: { id: 'self' } }, null, 2));
+  jetpack.write(path.join(root, 'brand', 'config', 'omega.json5'), JSON.stringify({ brand, company: { id: parent.id }, targets: { desktop: { type: 'desktop' } } }, null, 2));
+  jetpack.write(path.join(root, 'home', 'brands.json'), JSON.stringify({ [parent.id]: { root: parentRoot } }));
+  jetpack.write(path.join(projectRoot, 'package.json'), '{ "name": "acme-desktop", "version": "1.0.0" }');
+
+  const env = { OMEGA_BUILD_OUTPUT: undefined, OMEGA_HOME: path.join(root, 'home') };
+  try {
+    const error = await inProcess({ platform: 'darwin', cwd: projectRoot, env }, () => new Promise((resolve) => {
+      require(path.join(TASKS, 'build-config.js'))((ended) => resolve(ended || null));
+    }));
+    if (error) throw error;
+    return yaml.load(jetpack.read(path.join(projectRoot, 'dist', 'electron-builder.yml')));
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
@@ -363,6 +393,67 @@ module.exports = defineCases({
         const year = new Date().getFullYear();
         ctx.expect(baseConfig({ brand: { name: 'Somiibo' } }).copyright).toBe(`© ${year}, Somiibo`);
         ctx.expect(baseConfig({}).copyright).toBe(`© ${year}`);
+      },
+    },
+    {
+      name: 'the build-config task under a parent company that resolves (company.credit true) and no app.copyright writes "© <year> <brand> by <company>" as copyright and legalTrademarks',
+      run: async (ctx) => {
+        const year = new Date().getFullYear();
+        const written = await buildConfigUnderParent({
+          brand: { id: 'acme-app', name: 'Acme', url: 'https://acme.example.com', contact: { email: 'support@acme.example.com' } },
+          parent: { id: 'acme-holdings', name: 'Acme Holdings', url: 'https://acme-holdings.example.com' },
+        });
+
+        ctx.expect(written.copyright).toBe(`© ${year} Acme by Acme Holdings`);
+        ctx.expect(written.win.legalTrademarks).toBe(`© ${year} Acme by Acme Holdings`);
+      },
+    },
+    {
+      name: 'baseConfig: an app.copyright in config is used as written, parent company or not',
+      run: (ctx) => {
+        const { baseConfig } = require(path.join(__dirname, '..', '..', '..', 'gulp', 'tasks', 'build-config.js'));
+        const brand = { name: 'Acme' };
+        const app = { copyright: 'Copyright Acme Labs Ltd' };
+        const worlds = {
+          'a parent company': { id: 'acme-holdings', name: 'Acme Holdings', url: 'https://acme-holdings.example.com', credit: true },
+          'no parent company': { id: null, name: 'Acme', url: 'https://acme.example.com', credit: false },
+        };
+
+        for (const [world, company] of Object.entries(worlds)) {
+          const out = baseConfig({ brand, company, app });
+          ctx.expect(out.copyright, world).toBe('Copyright Acme Labs Ltd');
+          ctx.expect(out.win.legalTrademarks, world).toBe('Copyright Acme Labs Ltd');
+        }
+      },
+    },
+    {
+      name: 'baseConfig: company.credit true with no url credits the parent by name',
+      run: (ctx) => {
+        const { baseConfig } = require(path.join(__dirname, '..', '..', '..', 'gulp', 'tasks', 'build-config.js'));
+        const year = new Date().getFullYear();
+        const out = baseConfig({ brand: { name: 'Acme' }, company: { id: 'acme-holdings', name: 'Acme Holdings', url: null, credit: true } });
+
+        ctx.expect(out.copyright).toBe(`© ${year} Acme by Acme Holdings`);
+        ctx.expect(out.win.legalTrademarks).toBe(`© ${year} Acme by Acme Holdings`);
+      },
+    },
+    {
+      name: 'baseConfig: company.credit false reads "© <year>, <brand>", whatever company.name holds',
+      run: (ctx) => {
+        const { baseConfig } = require(path.join(__dirname, '..', '..', '..', 'gulp', 'tasks', 'build-config.js'));
+        const year = new Date().getFullYear();
+        const brand = { name: 'Acme', url: 'https://acme.example.com' };
+        const worlds = {
+          'no company': { id: null, name: 'Acme', url: 'https://acme.example.com', credit: false },
+          'the company brand itself': { id: 'self', name: 'Acme', url: 'https://acme.example.com', credit: false },
+          'another name, not credited': { id: 'acme-holdings', name: 'Acme Holdings', url: 'https://acme-holdings.example.com', credit: false },
+        };
+
+        for (const [world, company] of Object.entries(worlds)) {
+          const out = baseConfig({ brand, company });
+          ctx.expect(out.copyright, world).toBe(`© ${year}, Acme`);
+          ctx.expect(out.win.legalTrademarks, world).toBe(`© ${year}, Acme`);
+        }
       },
     },
     {

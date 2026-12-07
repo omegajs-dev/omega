@@ -150,11 +150,13 @@ const { user } = omega.auth;
 
 - **Class**: `Sentry` (`omega.sentry`)
 - **Key Methods**: `schedule(config)`, `init(config)`, `captureException(error, context)`
+- **Gate**: `schedule()` first asks `@omega.js/monitoring`'s one gate, `resolveConfig`, with `@omega.js/monitoring/browser`'s `readGates(omega)` off the page's `config.environment`. A page has no force switch: [monitoring.md § The switches](../shared/monitoring.md#the-switches)
+- **Turned down**: a development or testing page imports no SDK, logs the gate's reason once, and lets go of the buffer as a failed load does
 - **Start**: `initialize()` calls `schedule()` when Sentry is on and never awaits the SDK. `schedule()` installs the early-error buffer (`@omega.js/monitoring/browser`'s `installEarlyErrorBuffer`), then hands `init()` to `dom.js`'s `whenSettled`, with a timer standing in where `requestIdleCallback` is missing. A test drives the window's `requestIdleCallback` (or its `load` event). The sequence and its timings: [monitoring.md § When Sentry starts](../shared/monitoring.md#when-sentry-starts)
 - **Replay**: when `init()` has initialized the SDK it captures every buffered entry through `Sentry.captureException` (so `beforeSend`'s filters apply), stops the buffer's listeners and empties it: each early error is captured once. A buffered `error` or `unhandledrejection` rides the SDK's own global-handler mechanism (`handled: false`, `auto.browser.global_handlers.onerror` / `.onunhandledrejection`); a buffered `captureException()` call keeps its own context
 - **Before init**: `captureException()` pushes `{ type: 'capture', error, context }` to the buffer instead of dropping it; with Sentry off (no buffer) it logs and returns null
 - **Failed load**: when `init()` rejects (the SDK import failed), the buffer's listeners stop and it empties for good, and `captureException()` stops pushing
-- **Filtering**: Blocks dev mode, Lighthouse, Selenium/Puppeteer
+- **Filtering**: Blocks Lighthouse, Selenium/Puppeteer; a page outside production never gets this far (the Gate above)
 
 ## DOM (`dom.js`)
 
@@ -198,7 +200,7 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 - **Key Methods**: `render($el, options)` (the full ladder), `renderHouse($el, options)` (fallback lane directly — the desktop/extension lane), `mount($el, options?)` (lazy IntersectionObserver arm from `data-omega-vert*` attributes, idempotent), `bind(root?)` (auto-mount every `[data-omega-vert]`), `resolveSource(source?)`
 - **The ladder** (docs/web/ads-system.md, monorepo): AdSense when `advertising.providers.adsense.client` is configured and the type is a provider type — script-load failure of `adsbygoogle.js` IS the adblock detector (no bait divs, no poll); fill awaited via a MutationObserver on `data-ad-status` + timeout; `unfilled`/timeout/blocked → the `advertising.fallback` lane (`'inhouse'`) → no-fill collapse (`display: none` + `omega-vert:no-fill`)
 - **House lane**: sandboxed iframe → `<source>/omega/verts/serve` (`parent`, `tags`, `vertId`, `height`, `theme`, cache-buster); origin-validated postMessage vocabulary `omega-vert:set-dimensions` / `omega-vert:click`; HOST-owned lifecycle — rotation timer (`rotateInterval`, off by default), staleness recovery (`visibilitychange`/`online` → reload when stale), fill timer
-- **Source resolution** (`advertising.providers.inhouse.source`): `'self'` → `getApiUrl()`, `'company'` → `config.company.url` through the api derivation (`getApiUrl(null, companyUrl)`, which hands the url no project id of this brand's, so a company on a default Pages host has no address: `getApiUrl` throws naming `cloud.config.projectId` and the source resolves to nothing, with a warning), full URL → verbatim
+- **Source resolution** (`advertising.providers.inhouse.source`): `'self'` → `getApiUrl()`, `'company'` → `config.company.url` through the api derivation (`getApiUrl(null, companyUrl)`, which hands the company's url the resolved `company.cloud.config.projectId`, so a company on a default Pages host answers its project's `omega_api` functions address; a company with no project id there, or any other url on a default Pages host, throws naming `cloud.config.projectId` and the source resolves to nothing, with a warning), full URL → verbatim
 - **Element vocabulary**: `data-omega-vert` (type: `display`/`in-article`/`in-feed`/`multiplex`/`house`), `data-omega-vert-size` (preset or px), `data-omega-vert-id`, `data-omega-vert-tags` — the web `verts/unit` section and the phase-4 desktop/extension binding share it
 - **Events**: `omega-vert:fill` / `omega-vert:no-fill` / `omega-vert:click` / `omega-vert:reload` bubble from the host (+ `onFill`/`onNoFill`/`onClick`/`onReload` callbacks)
 

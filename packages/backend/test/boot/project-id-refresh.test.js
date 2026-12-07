@@ -15,6 +15,7 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const ProjectIdConsistencyTest = require('../../dist/cli/commands/setup-tests/project-id-consistency.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 function stage(configProjectId, firebasercProjectId) {
@@ -33,7 +34,7 @@ function stage(configProjectId, firebasercProjectId) {
   return tmp;
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'Project-id consistency — fix refreshes the shared setup context',
   type: 'group',
   timeout: 30000,
@@ -70,4 +71,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

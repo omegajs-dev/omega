@@ -43,7 +43,7 @@
  *
  * Run: npx omega test backend:routes/payments/cancel-trialing
  */
-const { buildUser, callHandler, withEnvironment, PRODUCTION_ENVIRONMENT } = require('./_route-harness.js');
+const { buildUser, callHandler, PRODUCTION_ENVIRONMENT } = require('./_route-harness.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/cancel/post.js'));
@@ -58,6 +58,7 @@ const chargebeeCancel = require('../../../dist/omega/routes/payments/cancel/prov
 const paypalCancel = require('../../../dist/omega/routes/payments/cancel/providers/paypal.js');
 const testCancel = require('../../../dist/omega/routes/payments/cancel/providers/test.js');
 const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
 const DAY = 24 * 60 * 60;
 
@@ -109,7 +110,7 @@ function cancel(omega, user) {
 // every caller may bypass them by design, so a testing-run assertion would
 // prove nothing (the reasoning cancel-skip-guards.test.js sets out in full).
 function cancelInProduction(omega, user) {
-  return withEnvironment(PRODUCTION_ENVIRONMENT, () => cancel(omega, user));
+  return withEnv(PRODUCTION_ENVIRONMENT, () => cancel(omega, user));
 }
 
 // The subscription shapes the pipeline writes, as the classifier sees them.

@@ -19,6 +19,7 @@ const { MACHINE_TOOLS, machineToolLine } = require('../../dist/vendor/devkit/mac
 const { FIREBASE_ONLY_SETUP_CHECKS } = require('../../dist/cli/utils/project-type.js');
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 /** A backend target named `backend` on disk, its project type as given (omitted = firebase). */
@@ -76,7 +77,7 @@ async function withoutMachineTools(fn) {
   return { output: [...lines, thrown ? thrown.message : ''].join('\n'), code };
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'Backend machine tools (#1032): the emulator lane refuses on a missing tool, a custom backend skips the tool checks',
   type: 'group',
 
@@ -126,4 +127,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

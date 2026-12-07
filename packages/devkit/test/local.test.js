@@ -9,7 +9,7 @@
 // file: specs, and a registry stub on an ephemeral 127.0.0.1 port for the
 // registry side.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const { describe, test, expect, mkTmp } = require('@omega.js/devkit/test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -20,29 +20,11 @@ const crypto = require('node:crypto');
 const local = require('../src/local');
 const { assertBrandLockfile } = require('../src/brand-version');
 const { regenerateLockfile } = require('../src/lockfile');
+const { withEnv } = require('../src/test/with-env.js');
 
 const MONOREPO_ROOT = fs.realpathSync(path.resolve(__dirname, '..', '..', '..'));
 const FIXTURES = path.join(__dirname, 'fixtures', 'local');
 const FAKE_MONOREPO = path.join(FIXTURES, 'fake-monorepo');
-
-/** Run fn with OMEGA_MONOREPO set (or deleted for undefined), restoring after. */
-function withEnv(value, fn) {
-  const previous = process.env.OMEGA_MONOREPO;
-  if (value === undefined) {
-    delete process.env.OMEGA_MONOREPO;
-  } else {
-    process.env.OMEGA_MONOREPO = value;
-  }
-  try {
-    return fn();
-  } finally {
-    if (previous === undefined) {
-      delete process.env.OMEGA_MONOREPO;
-    } else {
-      process.env.OMEGA_MONOREPO = previous;
-    }
-  }
-}
 
 /**
  * Stage a brand root whose one target declares @omega.js/web, beside a
@@ -233,19 +215,19 @@ describe('local', () => {
   });
 
   test('resolveMonorepoRoot self-locates the repo these tests run inside', () => {
-    withEnv(undefined, () => {
+    withEnv({ OMEGA_MONOREPO: undefined }, () => {
       expect(local.resolveMonorepoRoot()).toBe(MONOREPO_ROOT);
     });
   });
 
   test('resolveMonorepoRoot honors OMEGA_MONOREPO override', () => {
-    withEnv(FAKE_MONOREPO, () => {
+    withEnv({ OMEGA_MONOREPO: FAKE_MONOREPO }, () => {
       expect(local.resolveMonorepoRoot()).toBe(path.resolve(FAKE_MONOREPO));
     });
   });
 
   test('resolveMonorepoRoot throws on an invalid OMEGA_MONOREPO', () => {
-    withEnv(path.join(FIXTURES, 'brand'), () => {
+    withEnv({ OMEGA_MONOREPO: path.join(FIXTURES, 'brand') }, () => {
       expect(() => local.resolveMonorepoRoot()).toThrow(/OMEGA_MONOREPO/);
     });
   });
@@ -255,19 +237,45 @@ describe('local', () => {
     expect(local.packageDir('/repo', '@omega.js/client')).toBe(path.join('/repo', 'packages', 'client'));
   });
 
-  // ---- findBrandRoot / discoverTargets
-  test('findBrandRoot walks up from a target to the brand monorepo root', () => {
+  // ---- findInstallRoot / discoverTargets
+  test('findInstallRoot answers the brand root from a target, its functions/, a deep folder and the root', () => {
     const brand = path.join(FIXTURES, 'brand');
-    expect(local.findBrandRoot(path.join(brand, 'targets', 'site'))).toBe(brand);
-    expect(local.findBrandRoot(path.join(brand, 'targets', 'backend-api', 'functions'))).toBe(brand);
-    expect(local.findBrandRoot(brand)).toBe(brand);
+    expect(local.findInstallRoot(path.join(brand, 'targets', 'site'))).toBe(brand);
+    expect(local.findInstallRoot(path.join(brand, 'targets', 'backend-api', 'functions'))).toBe(brand);
+    expect(local.findInstallRoot(path.join(brand, 'targets', 'site', 'src', 'assets', 'js'))).toBe(brand);
+    expect(local.findInstallRoot(brand)).toBe(brand);
   });
 
-  test('findBrandRoot treats a standalone project as its own root — never the Omega monorepo', () => {
+  test('findInstallRoot treats a standalone project as its own root, never the Omega monorepo', () => {
     const standalone = path.join(FIXTURES, 'standalone-project');
-    // The fixture lives INSIDE the Omega monorepo (which has brands/) — the walk
+    // The fixture lives INSIDE the Omega monorepo (which has brands/): the walk
     // must stop at the project, not classify the monorepo as a brand.
-    expect(local.findBrandRoot(standalone)).toBe(standalone);
+    expect(local.findInstallRoot(standalone)).toBe(standalone);
+  });
+
+  test('findInstallRoot from inside a monorepo framework package answers that package, never the monorepo root', () => {
+    const web = path.join(MONOREPO_ROOT, 'packages', 'web');
+    expect(local.findInstallRoot(path.join(web, 'src', 'commands'))).toBe(web);
+  });
+
+  test('findInstallRoot never answers a monorepo root that holds a targets/ folder', () => {
+    const root = mkTmp('omega-install-root-');
+    const web = path.join(root, 'packages', 'web');
+    fs.mkdirSync(path.join(web, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'packages', 'devkit'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'targets', 'x'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'omega', private: true }));
+    fs.writeFileSync(path.join(root, 'packages', 'devkit', 'package.json'), JSON.stringify({ name: '@omega.js/devkit' }));
+    fs.writeFileSync(path.join(web, 'package.json'), JSON.stringify({ name: '@omega.js/web' }));
+    fs.writeFileSync(path.join(root, 'targets', 'x', 'package.json'), JSON.stringify({ name: 'x' }));
+    expect(local.findInstallRoot(path.join(web, 'src'))).toBe(web);
+  });
+
+  test('the ./local entry exports findInstallRoot and no second findBrandRoot', () => {
+    const entry = require('@omega.js/devkit/local');
+    expect(typeof entry.findInstallRoot).toBe('function');
+    // config's findBrandRoot is the one function of that name.
+    expect(entry.findBrandRoot).toBe(undefined);
   });
 
   test('discoverTargets lists the brand root plus every target with a package.json', () => {

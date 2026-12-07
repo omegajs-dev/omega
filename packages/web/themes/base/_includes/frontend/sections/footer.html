@@ -94,16 +94,14 @@
           {% if data.copyright.text %}
             {{ data.copyright.text | omega_liquify }}
           {% else %}
-            {% comment %} A sub-brand credits its parent, linked when the
-            resolved company.url names one (#677). A standalone brand resolves
-            its company to ITSELF, so the name check below keeps the plain line
-            with no fallback of its own {% endcomment %}
-            {% assign parent_company = resolved.config.company.name %}
-            {% if parent_company and parent_company != '' and parent_company != 'null' and parent_company != resolved.config.brand.name %}
+            {% comment %} A sub-brand credits its parent when the loader's
+            company.credit says so, linked when company.url names one (the
+            loader answers null, never '', for a missing url) {% endcomment %}
+            {% if resolved.config.company.credit %}
               {% if resolved.config.company.url %}
-                {% capture parent_mark %}<a href="{{ resolved.config.company.url }}">{{ parent_company }}</a>{% endcapture %}
+                {% capture parent_mark %}<a href="{{ resolved.config.company.url }}">{{ resolved.config.company.name }}</a>{% endcapture %}
               {% else %}
-                {% capture parent_mark %}{{ parent_company }}{% endcapture %}
+                {% capture parent_mark %}{{ resolved.config.company.name }}{% endcapture %}
               {% endif %}
               © {{ site.omega.date.year }} {{ resolved.config.brand.name }} by {{ parent_mark }}. All rights reserved.
             {% else %}

@@ -21,6 +21,9 @@ const path = require('node:path');
 const defineCases = require('@omega.js/devkit/test/define-cases');
 const expect = require('@omega.js/devkit/test/expect');
 
+// Every temp brand's config load records its brand: keep that off the real ~/.omega
+require('@omega.js/devkit/test/temp-home');
+
 const { loadSiteData } = require('../src/consumer.js');
 const { SITE_FACT_KEYS } = require('../src/config-sections.js');
 const { buildWith, readBuildJson, miniData } = require('./lib/build.js');

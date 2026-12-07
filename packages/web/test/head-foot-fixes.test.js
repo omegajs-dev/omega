@@ -15,6 +15,13 @@ const { buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'head-foot-test');
 
+// The page's Organization node, out of the brand schema block.
+function brandSchema(html) {
+  const match = html.match(/<script id="omega-schema-brand"[^>]*>([\s\S]*?)<\/script>/);
+  if (!match) throw new Error('the page carries no brand schema block');
+  return JSON.parse(match[1]);
+}
+
 module.exports = defineCases({
   type: 'group',
   description: 'head-foot-fixes',
@@ -214,6 +221,52 @@ module.exports = defineCases({
 
         // …and it is the same instant the rest of the build stamp names.
         ctx.expect(Math.abs(Date.parse(modified[1]) - Date.now()) < 10 * 60 * 1000, 'the stamp is this build, not a fixed date baked into a template').toBeTruthy();
+      },
+    },
+
+    // The parent company rides the same resolved `company` fields the footer
+    // credits, so the Organization data names the same parent the page shows.
+    {
+      name: 'company.credit true with a url carries parentOrganization with the company name and url',
+      run: async (ctx) => {
+        const pages = await buildWith(
+          { ...miniData, company: { id: 'mini-holdings', name: 'Mini Holdings', url: 'https://miniholdings.example.com', images: {}, credit: true } },
+          {},
+          'head-foot-parent-org',
+        );
+        const brand = brandSchema(pages.get('/'));
+
+        ctx.expect(brand.parentOrganization).toEqual({
+          '@type': 'Organization',
+          name: 'Mini Holdings',
+          url: 'https://miniholdings.example.com',
+        });
+      },
+    },
+
+    {
+      name: 'company.credit true with no url carries parentOrganization with the name alone',
+      run: async (ctx) => {
+        const pages = await buildWith(
+          { ...miniData, company: { id: 'mini-holdings', name: 'Mini Holdings', url: null, images: {}, credit: true } },
+          {},
+          'head-foot-parent-org-no-url',
+        );
+        const parent = brandSchema(pages.get('/')).parentOrganization;
+
+        ctx.expect(parent, 'the parent is still named').toBeTruthy();
+        ctx.expect(parent['@type']).toBe('Organization');
+        ctx.expect(parent.name).toBe('Mini Holdings');
+        ctx.expect('url' in parent, 'no url key at all, never an empty one').toBe(false);
+      },
+    },
+
+    {
+      name: 'company.credit false carries no parentOrganization, whatever company.name holds',
+      run: async (ctx) => {
+        const company = { id: 'mini-holdings', name: 'Mini Holdings', url: 'https://miniholdings.example.com', images: {}, credit: false };
+        const brand = brandSchema((await buildWith({ ...miniData, company })).get('/'));
+        ctx.expect('parentOrganization' in brand, 'another name, not credited').toBe(false);
       },
     },
   ],

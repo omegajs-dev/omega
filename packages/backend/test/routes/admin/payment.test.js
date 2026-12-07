@@ -16,6 +16,7 @@ const { dispatch } = require('../../../dist/omega/router.js');
 const { bootOmega } = require('../../helpers/_boot-omega.js');
 const { captureOutput } = require('../../helpers/_capture-output.js');
 const { scratch, serveOnce } = require('../../helpers/_handler-cases.js');
+const { withScratchHome } = require('../../helpers/_scratch-home.js');
 const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
 
 const PRODUCT_ID = 'scratch-product-2';
@@ -71,7 +72,7 @@ const pay = (omega, admin, body) => serveOnce((req, res) => dispatch(omega, req,
   body,
 });
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'Admin payment route: the consumer payment provider is an ES module class',
   type: 'group',
 
@@ -133,4 +134,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

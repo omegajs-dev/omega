@@ -4,6 +4,7 @@
 // brand inside the framework monorepo) the remote is the ENCLOSING repo, so the
 // dispatch went to a workflow that was never there.
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs   = require('fs');
 const os   = require('os');

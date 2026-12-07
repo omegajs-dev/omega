@@ -14,6 +14,7 @@ const Context = require('../../dist/omega/context.js');
 const { User } = require('../../dist/omega/helpers/account.js');
 const { callTool } = require('../../dist/mcp/call-tool.js');
 const { bootOmega } = require('../helpers/_boot-omega.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 let booted = null;
@@ -32,7 +33,7 @@ function recordingClient(answer) {
   };
 }
 
-module.exports = defineCases({
+module.exports = defineCases(withScratchHome({
   description: 'MCP callTool(): handler tools get the caller, route tools the client',
   type: 'group',
 
@@ -103,4 +104,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

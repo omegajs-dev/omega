@@ -37,7 +37,7 @@ const { isPortFree } = require('@omega.js/config');
 // ONE snapshot of every process on the machine, read once: two `ps` calls describe
 // two moments. STOP_GRACE_MS lives in devkit's process-tree, where the emulator command reads it too,
 // so both grant SIGTERM the same grace.
-const { readProcessTableText, parseProcessTable, STOP_GRACE_MS } = require('@omega.js/devkit/process-tree');
+const { readProcessTableText, parseProcessTable, endProcesses, STOP_GRACE_MS } = require('@omega.js/devkit/process-tree');
 
 const DEFAULT_PORT_RELEASE_TIMEOUT_MS = 5000;
 const DEFAULT_POLL_INTERVAL_MS = 100;
@@ -222,30 +222,17 @@ function readProcessRow(pid) {
 }
 
 /**
- * Poll a pid set until every one is gone or the window closes.
- *
- * ONE snapshot per pass, indexed by pid, rather than a `ps` per pid: the pile
- * this sweep exists for was ~100 processes deep, and a per-pid read would fork
- * a hundred times every 100ms for the whole grace window.
- * @param {number[]} pids - The pids to watch.
- * @param {number} timeoutMs - How long to wait in total.
+ * Which of a pid set are still running, from ONE snapshot indexed by pid rather
+ * than a `ps` per pid: the pile this sweep exists for was ~100 processes deep,
+ * and a per-pid read would fork a hundred times on every pass of the grace wait.
+ * @param {number[]} pids - The pids to look for.
  * @param {Function} readTable - The `ps -A` snapshot seam.
- * @param {number} pollIntervalMs - How often to look.
- * @returns {Promise<number[]>} The pids still alive when the window closed.
+ * @returns {number[]} The pids the snapshot still lists.
  */
-async function waitForExit(pids, timeoutMs, readTable, pollIntervalMs) {
-  const deadline = Date.now() + timeoutMs;
-  let alive = pids;
+function stillRunning(pids, readTable) {
+  const running = new Set(parseProcessTable(readTable()).map((row) => row.pid));
 
-  while (alive.length > 0 && Date.now() < deadline) {
-    await powertools.wait(pollIntervalMs);
-
-    const running = new Set(parseProcessTable(readTable()).map((row) => row.pid));
-
-    alive = alive.filter((pid) => running.has(Number(pid)));
-  }
-
-  return alive;
+  return pids.filter((pid) => running.has(Number(pid)));
 }
 
 /**
@@ -292,24 +279,14 @@ function formatReapLine(reaped, killed) {
 }
 
 /**
- * Reap every ORPHANED emulator-family process on the machine.
- *
- * SIGTERM to every match, the grace window, then SIGKILL to whatever is still
- * standing — and the survivor's row is READ AGAIN first, because the window is
- * long enough for a number to be freed and handed out again, and there is no
- * apologising to a SIGKILL. Then the ports those rows published are waited on,
- * so the allocator that probes them moments later is not racing a JVM that is
- * still unwinding.
- * @param {object} [options]
- * @param {number} [options.uid] - This user's uid.
- * @param {Function} [options.readTable] - The `ps -A` snapshot seam.
- * @param {Function} [options.readProcess] - The per-pid `ps` seam.
- * @param {Function} [options.kill] - The signal seam.
- * @param {Function} [options.isFree] - The port probe seam.
- * @param {Function} [options.log] - Where the one line goes (silent by default).
- * @param {number} [options.graceMs] - How long a SIGTERM gets before SIGKILL.
- * @param {number} [options.portReleaseTimeoutMs] - How long a freed port gets to come back.
- * @param {number} [options.pollIntervalMs] - How often either wait looks.
+ * Reap every ORPHANED emulator-family process on the machine: SIGTERM to every
+ * match, the grace, then SIGKILL to a survivor whose row, READ AGAIN, is still
+ * one (a number can be handed out again inside the window). Then the ports those
+ * rows published are waited on, so the allocator is not racing an unwinding JVM.
+ * @param {object} [options] - The seams: `uid`, `readTable` (the `ps -A` snapshot),
+ *   `readProcess` (the per-pid `ps`), `kill`, `isFree` (the port probe), `log`
+ *   (silent by default), `graceMs` (what a SIGTERM gets before SIGKILL), and
+ *   `portReleaseTimeoutMs` and `pollIntervalMs` (the port wait's window and pace).
  * @returns {Promise<{reaped: Array<{pid: number, label: string}>, killed: number[]}>}
  */
 async function reapMachineOrphans({
@@ -337,32 +314,16 @@ async function reapMachineOrphans({
     return { reaped: [], killed: [] };
   }
 
-  for (const target of targets) {
-    try { kill(target.pid, 'SIGTERM'); } catch (e) { /* exited between the read and the signal */ }
-  }
-
-  const survivors = await waitForExit(targets.map((target) => target.pid), graceMs, readTable, pollIntervalMs);
-  const killed = [];
-
-  for (const pid of survivors) {
-    const live = readProcess(pid);
-
-    if (!isOrphanedEmulatorFamily(live, uid)) {
-      continue;
-    }
-
-    try {
-      kill(pid, 'SIGKILL');
-      killed.push(pid);
-    } catch (e) { /* gone in the meantime */ }
-  }
-
-  await waitForExit(killed, graceMs, readTable, pollIntervalMs);
+  const { forced: killed, spared } = await endProcesses(targets.map((target) => target.pid), {
+    grace: graceMs,
+    kill: kill,
+    alive: (pids) => stillRunning(pids, readTable),
+    mayForce: (pid) => isOrphanedEmulatorFamily(readProcess(pid), uid),
+  });
 
   // Only what actually went down: a target that outlived the grace window and
   // came back as somebody else's number was spared, and reporting it reaped
   // would name a pid this sweep never took.
-  const spared = survivors.filter((pid) => !killed.includes(pid));
   const reaped = targets
     .filter((target) => !spared.includes(target.pid))
     .map((target) => ({ pid: target.pid, label: describeFamilyMember(target.command) }));
@@ -388,5 +349,4 @@ module.exports = {
   waitForPortsReleased: waitForPortsReleased,
   readProcessTableText: readProcessTableText,
   readProcessRow: readProcessRow,
-  DEFAULT_POLL_INTERVAL_MS: DEFAULT_POLL_INTERVAL_MS,
 };

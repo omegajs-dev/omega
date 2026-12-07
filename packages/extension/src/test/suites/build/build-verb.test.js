@@ -8,6 +8,7 @@
 const path = require('path');
 const fs   = require('fs');
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 const SRC          = path.join(__dirname, '..', '..', '..');
 const CLI_PATH     = path.join(SRC, 'cli.js');
@@ -38,23 +39,10 @@ function freshCli() {
   return require(CLI_PATH);
 }
 
-// OMEGA_ENVIRONMENT rides the list because it is the ONE environment input
-// ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)) and src/build.js
-// WRITES it at load from the lane, so clearing the build-mode flag and
-// re-requiring the CLI without clearing it leaves the previous lane's word in
-// the process, for this case and for the next suite.
-async function withEnv(run) {
-  const keys = ['OMEGA_ENVIRONMENT', 'OMEGA_BUILD_MODE'];
-  const previous = keys.map((key) => [key, process.env[key]]);
-  keys.forEach((key) => delete process.env[key]);
-  try {
-    return await run();
-  } finally {
-    previous.forEach(([key, value]) => {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    });
-  }
-}
+// OMEGA_ENVIRONMENT rides the list because it is the ONE environment input and
+// src/build.js WRITES it at load from the lane, so clearing the build-mode flag
+// without it leaves the previous lane's word in the process for the next suite.
+const CLEARED = { OMEGA_ENVIRONMENT: undefined, OMEGA_BUILD_MODE: undefined };
 
 module.exports = defineCases({
   type: 'suite',
@@ -106,7 +94,7 @@ module.exports = defineCases({
       name: 'runPlan sets the env flag and runs the steps in order',
       run: async (ctx) => {
         const log = [];
-        await withEnv(async () => {
+        await withEnv(CLEARED, async () => {
           await build.runPlan(build.plan({}), {}, recorder(log));
           ctx.expect(process.env.OMEGA_BUILD_MODE).toBe('true');
         });
@@ -119,7 +107,7 @@ module.exports = defineCases({
         const lanes = [];
         const runners = { clean: () => {}, gulp: (options, step) => { lanes.push([step.task, ...step.args]); } };
 
-        await withEnv(async () => {
+        await withEnv(CLEARED, async () => {
           await build.runPlan(build.plan({ 'cached-only': true, cachedOnly: true }), {}, runners);
           await build.runPlan(build.plan({}), {}, runners);
         });

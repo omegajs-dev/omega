@@ -2,8 +2,9 @@
  * The footer copyright line: a sub-brand credits the parent company from the
  * RESOLVED `company` section (#677: the loader fills name/url from the parent's
  * own config, the brand types only `company: { id }`), never a typed literal.
- * Three shapes: no parent (the plain line), a parent without a url (plain
- * text), a parent with one (a link). The year keeps coming from site.omega.date.
+ * The loader's `company.credit` decides: false gives the plain line, true
+ * credits the parent as plain text with no url and as a link with one. The
+ * year keeps coming from site.omega.date.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -22,38 +23,39 @@ module.exports = defineCases({
   description: 'footer-copyright',
   tests: [
     {
-      name: 'no parent company configured → the plain brand line stands',
+      name: 'company.credit false → the plain brand line stands, whatever company.name holds',
       run: async (ctx) => {
-        const pages = await buildWith(miniData, {}, 'footer-copyright-none');
+        const company = { id: 'mini-holdings', name: 'Mini Holdings', url: 'https://miniholdings.example.com', images: {}, credit: false };
+        const pages = await buildWith({ ...miniData, company }, {}, 'footer-copyright-none');
         const line = copyrightLine(pages.get('/'));
 
         ctx.expect(line.includes('MiniCo. All rights reserved.'), `plain line: ${line}`).toBeTruthy();
-        ctx.expect(!line.includes(' by '), 'nothing to credit').toBeTruthy();
+        ctx.expect(!line.includes(' by ') && !line.includes('Mini Holdings'), 'another name, not credited').toBeTruthy();
       },
     },
 
     {
-      name: 'a resolved company with no url → the parent is credited as plain text',
+      name: 'company.credit true with no url → the parent is credited as plain text',
       run: async (ctx) => {
         const pages = await buildWith(
-          { ...miniData, company: { id: 'mini-holdings', name: 'Mini Holdings', url: null, images: {} } },
+          { ...miniData, company: { id: 'mini-holdings', name: 'Mini Holdings', url: null, images: {}, credit: true } },
           {},
           'footer-copyright-text',
         );
         const line = copyrightLine(pages.get('/'));
 
         ctx.expect(line.includes('MiniCo by Mini Holdings. All rights reserved.'), `credited: ${line}`).toBeTruthy();
-        ctx.expect(!line.includes('<a'), 'no url configured, so no link').toBeTruthy();
+        ctx.expect(!line.includes('<a') && !line.includes('href'), 'no url configured, so no link and no empty href').toBeTruthy();
       },
     },
 
     {
-      name: 'a resolved company name + url → the parent name links the parent site',
+      name: 'company.credit true with a url → the parent name links the parent site',
       run: async (ctx) => {
         const pages = await buildWith(
           {
             ...miniData,
-            company: { id: 'mini-holdings', name: 'Mini Holdings', url: 'https://miniholdings.example.com', images: {} },
+            company: { id: 'mini-holdings', name: 'Mini Holdings', url: 'https://miniholdings.example.com', images: {}, credit: true },
           },
           {},
           'footer-copyright-link',
@@ -125,21 +127,5 @@ module.exports = defineCases({
       },
     },
 
-    {
-      name: 'a company that IS the brand adds no self-credit (the standalone resolution)',
-      run: async (ctx) => {
-        // A brand with no company resolves to its OWN name and url, which is what
-        // lets every reader work with no fallback (#677).
-        const pages = await buildWith(
-          { ...miniData, company: { id: null, name: 'MiniCo', url: miniData.brand.url, images: {} } },
-          {},
-          'footer-copyright-self',
-        );
-        const line = copyrightLine(pages.get('/'));
-
-        ctx.expect(line.includes('MiniCo. All rights reserved.'), `plain line: ${line}`).toBeTruthy();
-        ctx.expect(!line.includes(' by '), 'never "MiniCo by MiniCo"').toBeTruthy();
-      },
-    },
   ],
 });

@@ -9,6 +9,8 @@
  * startup output and then dies on the missing input — enough of a run to prove
  * the tee is attached from the first line, and cheap.
  */
+require('@omega.js/devkit/test/temp-home');
+
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');

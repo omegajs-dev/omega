@@ -23,6 +23,7 @@
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const route = loadHandler(require.resolve('../../dist/omega/routes/marketing/webhook/forward/post.js'));
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
 
 // The stand-in sits at globalThis.fetch, the network boundary wonderful-fetch
 // calls on every request. Each call is recorded as it reached the wire: the
@@ -102,21 +103,6 @@ function makeOmega(configOverrides) {
 function resetFetchMock() {
   fetchCalls.length = 0;
   fetchMockBehavior = () => ({ received: true });
-}
-
-// Saves and restores process.env so tests don't leak side effects
-function withEnv(envOverrides, fn) {
-  const saved = {};
-  for (const k of Object.keys(envOverrides)) {
-    saved[k] = process.env[k];
-    process.env[k] = envOverrides[k];
-  }
-  return Promise.resolve(fn()).finally(() => {
-    for (const k of Object.keys(envOverrides)) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
-  });
 }
 
 module.exports = defineCases({

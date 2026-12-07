@@ -24,12 +24,13 @@ const JSON5 = require('json5');
 const { stageFunctions, envWatchInputs, watchAndStage } = require('../../dist/cli/utils/stage-functions.js');
 const { ENV_FILE } = require('../../dist/vendor/devkit/env-file.js');
 const TestCommand = require('../../dist/cli/commands/test.js');
+const { withScratchHome } = require('../helpers/_scratch-home.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
 /**
  * A backend target inside a brand monorepo whose brand names a COMPANY (#677):
  * the parent brand's company/ tree holds the shared .env, and the machine
- * registry (pointed at this fixture's own home) says where the parent is.
+ * registry (the suite's scratch home) says where the parent is.
  */
 function seedBrand({ companyEnv, brandEnv, brandEnvOverlays, brandConfig, brandConfigOverlays, targetEnv }) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-stage-env-')));
@@ -43,8 +44,7 @@ function seedBrand({ companyEnv, brandEnv, brandEnvOverlays, brandConfig, brandC
     company: { id: 'self' },
   }));
   jetpack.write(path.join(companyRoot, '.env'), companyEnv || '');
-  jetpack.write(path.join(root, 'home', 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
-  process.env.OMEGA_HOME = path.join(root, 'home');
+  jetpack.write(path.join(process.env.OMEGA_HOME, 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
   jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify({
     brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
     company: { id: 'fixture-co' },
@@ -122,7 +122,9 @@ async function waitUntilArmed(lines, touchFile, contents, { reason, timeoutMs = 
   throw new Error(`The watcher never logged "${expected}" for ${touchFile} within ${timeoutMs} ms; it logged: ${JSON.stringify(lines.slice(start))}`);
 }
 
-module.exports = defineCases({
+// seedBrand writes the parent's line into the suite's scratch home, and the runner is
+// one process: the cleanup gives back the home every later suite reads.
+module.exports = defineCases(withScratchHome({
   description: 'Stage composes dist/.env from the cascade (brand root ← target override)',
   type: 'group',
   timeout: 30000,
@@ -492,4 +494,4 @@ module.exports = defineCases({
       },
     },
   ],
-});
+}));

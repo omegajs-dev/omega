@@ -221,6 +221,15 @@
     "url": "{{ resolved.config.url }}",
     "name": "{{ resolved.config.brand.name | omega_json_escape }}",
     "description": "{{ resolved.config.brand.description | omega_json_escape }}",
+    {%- comment -%} The parent company when the loader's company.credit says
+    so, its url only when company.url names one {%- endcomment -%}
+    {%- if resolved.config.company.credit %}
+    "parentOrganization": {
+      "@type": "Organization",
+      "name": "{{ resolved.config.company.name | omega_json_escape }}"{% if resolved.config.company.url %},
+      "url": "{{ resolved.config.company.url | omega_json_escape }}"{% endif %}
+    },
+    {%- endif %}
     "logo": "{% omega_external resolved.config.brand.images.brandmark %}",
     "sameAs": [
       {%- for social in resolved.config.socials -%}

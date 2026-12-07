@@ -22,10 +22,20 @@ The typed keys are the whole surface:
 The loader FILLS the same key at load, so what a reader sees is:
 
 ```js
-company: { id, name, url, images: { wordmark }, webhooks }
+company: { id, name, url, images: { wordmark }, credit, cloud: { config }, webhooks }
 ```
 
-One name, one shape, at every level (the same-name doctrine, [../shared/rulings.md](../shared/rulings.md)). The name, url and wordmark come from the PARENT's own config, so no brand ever restates a fact its parent owns; `webhooks` is the brand's OWN statement and is read from its own file at every branch. A brand with no `company` key resolves to `{ id: null, name: brand.name, url: brand.url, images: {}, webhooks: true }`, so no reader anywhere carries a fallback: the footer credit, the email wordmark, the in-house ads api and the webhook topology all read one shape.
+One name, one shape, at every level (the same-name doctrine, [../shared/rulings.md](../shared/rulings.md)). The name, url, wordmark and `cloud.config` (the parent's Firebase block, which its project id rides in) come from the PARENT's own config, read by the same loader as the brand's own, so no brand ever restates a fact its parent owns; `webhooks` is the brand's OWN statement and is read from its own file at every branch. A brand with no `company` key resolves to `{ id: null, name: brand.name, url: brand.url, images: {}, credit: false, cloud: { config: <its own> }, webhooks: true }`, so no reader anywhere carries a fallback: the footer credit, the email wordmark, the in-house ads api and the webhook topology all read one shape.
+
+- **`company.credit` answers "is there a parent to name".**
+  - It is `true` when the brand's `company.id` names a company other than itself and that company's name resolved.
+  - It is `false` for a brand with no company, a `self` brand or one naming its own id, and an id whose name does not resolve.
+  - Every `by <parent>` line reads it and compares no names: the web footer, the `parentOrganization` structured data, the terms and privacy pages, the desktop copyright and the desktop About view.
+  - Each links `company.url` only when it is set. The legal document's entity line and the backend's `isParent()` are not credit lines.
+- **`name`, `url`, `images`, `credit` and `cloud` are RESOLVED, never typed.**
+  - One typed in a company file or a brand root's own file fails the load naming the key, from the brand root (with a target or none) and from `targets/<name>` alike.
+  - A brand root is a folder holding a `targets/` tree. A target's staged compose output and a deployed upload carry the facts on purpose and hold none, so they load as they are.
+  - A parent whose own file types one does not fail its brands: each gets the parent's "does not load" warning and the brands-file name and url.
 
 The onboard and manage walks ask for `company.id` like any other field: joining a company is a single answer.
 
@@ -153,7 +163,7 @@ Company itw-creative-works is not on this machine: inheritance off. Clone it and
 No runner ever reads `company/`. A deploy resolves the company on the developer's machine and writes ONE generated file beside the brand config, which the mirror push carries and then removes:
 
 ```
-config/company-resolved.json5    // { config: <the company layer>, company: { id, name, url, images } }
+config/company-resolved.json5    // { config: <the company layer>, company: { id, name, url, images, credit, cloud: { config }, webhooks } }
 ```
 
 The loader reads it when the registry has no line, so a runner gets exactly what the dispatching machine resolved (it is `config/company-resolved.json5`, beside the brand config, because every brand ignores `.omega/` whole and git cannot re-include a path under an excluded directory). The env half needs nothing: the deploy precheck's secrets push sends the COMPOSED target env (company, then brand, then target) as that repo's own secrets, so the company's `.env` values are already there.

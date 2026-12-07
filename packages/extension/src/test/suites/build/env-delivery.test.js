@@ -10,6 +10,7 @@
 // `origin` in that temp dir (the origin gate reads it, #934): no network, no
 // remote.
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');

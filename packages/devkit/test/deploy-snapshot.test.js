@@ -216,7 +216,7 @@ async function pushWithCompany({ base, brandRoot, bare }) {
   // A parent brand carrying a company/ tree, plus the machine registry line its
   // own runs write: exactly what the dispatching machine has and a runner lacks.
   const parentRoot = path.join(base, 'parent');
-  jetpack.write(path.join(parentRoot, 'config', 'omega.json5'), `{ brand: { id: 'acme-co', name: 'Acme Co', url: 'https://acme.test', images: { wordmark: '/wordmark.png' } }, company: { id: 'self' } }`);
+  jetpack.write(path.join(parentRoot, 'config', 'omega.json5'), `{ brand: { id: 'acme-co', name: 'Acme Co', url: 'https://acme.test', images: { wordmark: '/wordmark.png' } }, company: { id: 'self' }, cloud: { config: { apiKey: 'acme-co-web-key', projectId: 'acme-co-prod' } } }`);
   jetpack.write(path.join(parentRoot, 'company', 'config', 'omega.json5'), `{ monitoring: { providers: { sentry: { org: 'acme-co' } } } }`);
   jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), `{ brand: { id: 'playground', name: 'Playground' }, company: { id: 'acme-co' } }`);
 
@@ -796,7 +796,13 @@ describe('deploy-snapshot', () => {
     const carried = JSON5.parse(run('git', ['show', 'main:config/company-resolved.json5'], bare));
     // `webhooks` rides too (#677): the runner's readers need the brand's opt-out
     // statement as much as its public facts.
-    expect(carried.company).toStrictEqual({ id: 'acme-co', name: 'Acme Co', url: 'https://acme.test', images: { wordmark: '/wordmark.png' }, webhooks: true });
+    // So does the parent's Firebase block: a runner has no parent repo to load it from.
+    expect(carried.company).toStrictEqual({
+      id: 'acme-co', name: 'Acme Co', url: 'https://acme.test', images: { wordmark: '/wordmark.png' },
+      credit: true,
+      cloud: { config: { apiKey: 'acme-co-web-key', projectId: 'acme-co-prod' } },
+      webhooks: true,
+    });
     expect(carried.config.monitoring.providers.sentry.org, 'the company CONFIG layer rides too').toBe('acme-co');
 
     // ...and the developer's tree is clean again.

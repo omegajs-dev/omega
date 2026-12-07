@@ -7,6 +7,7 @@
 // Offline by construction: a temp consumer dir with a config and the scaffold's
 // own main.scss, compiled against this package's dist assets.
 
+require('@omega.js/devkit/test/temp-home');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

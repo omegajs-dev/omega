@@ -4,6 +4,7 @@
 // `_.` renames, omega.json5 defaults merge (consumer keys survive — the setup
 // data-loss regression), preserve-if-exists rules, .nvmrc templating, convergence.
 
+require('@omega.js/devkit/test/temp-home');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');

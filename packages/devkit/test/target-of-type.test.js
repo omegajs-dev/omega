@@ -1,0 +1,37 @@
+/**
+ * `targetOfType(brandRoot, type)`: the test lanes' one answer to which dir boots
+ * for a target type. It runs inside the lane process, which keeps the real machine
+ * home, so reading the brand's config must record no line in the machine registry.
+ *
+ * Run: npm test -- test/target-of-type.test.js
+ */
+const { describe, test, expect, mkTmp } = require('@omega.js/devkit/test');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
+const { targetOfType } = require('@omega.js/devkit/test/target-of-type');
+
+// A brand whose one web target is named `site`, with its dir on disk.
+function brandWithSiteTarget() {
+  const root = mkTmp('devkit-target-of-type-');
+  fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
+  brand: { id: 'target-of-type-fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
+  targets: { site: { type: 'web' } },
+}
+`);
+  fs.mkdirSync(path.join(root, 'targets', 'site'), { recursive: true });
+  return root;
+}
+
+describe('targetOfType', () => {
+  test('answers the named target of a type and records no line in the machine registry', (t) => {
+    const giveBack = takeScratchHome();
+    t.after(giveBack);
+    const root = brandWithSiteTarget();
+
+    expect(targetOfType(root, 'web')).toEqual({ name: 'site', dir: path.join(root, 'targets', 'site') });
+    expect(fs.existsSync(path.join(process.env.OMEGA_HOME, 'brands.json'))).toBe(false);
+  });
+});

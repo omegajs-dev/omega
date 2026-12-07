@@ -23,9 +23,9 @@ const { execFileSync, spawn } = require('node:child_process');
 const { realpathSync } = require('node:fs');
 const net = require('node:net');
 const { join } = require('node:path');
-const { setTimeout: sleep } = require('node:timers/promises');
 const jetpack = require('fs-jetpack');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
+const { endProcesses } = require('@omega.js/devkit/process-tree');
 
 const LOG_TAG = '[@omega.js/manager:test:emulator]';
 
@@ -33,7 +33,6 @@ const READY_TIMEOUT_MS = Number(process.env.OMEGA_EMULATOR_READY_TIMEOUT || 1800
 const HARD_KILL_AFTER_MS = 15000;
 const COLLECT_LOOKUP_TIMEOUT_MS = 5000;
 const COLLECT_GRACE_MS = 2000;
-const COLLECT_KILL_TIMEOUT_MS = 2000;
 
 // ─── Tool availability ───────────────────────────────────────────────────────
 
@@ -92,31 +91,6 @@ function signalGroup(child, hardKillAfterMs) {
 }
 
 // ─── Collection (#460) ───────────────────────────────────────────────────────
-
-/** @returns {boolean} True while the pid still answers (EPERM answers: alive, just not ours). */
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-}
-
-/** @returns {Promise<boolean>} True once the pid stops answering, or false at the deadline. */
-async function waitForExit(pid, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-
-  while (Date.now() < deadline) {
-    if (!alive(pid)) {
-      return true;
-    }
-    await sleep(50);
-  }
-
-  return !alive(pid);
-}
 
 /**
  * Read a bounded line of process table, or nothing at all.
@@ -187,7 +161,7 @@ async function collectStrayEmulators({ projectId, dir, graceMs = COLLECT_GRACE_M
     .map(Number)
     .filter((pid) => Number.isInteger(pid) && pid > 0 && pid !== process.pid);
 
-  const collected = [];
+  const owned = [];
   const spared = [];
 
   for (const pid of candidates) {
@@ -206,21 +180,12 @@ async function collectStrayEmulators({ projectId, dir, graceMs = COLLECT_GRACE_M
       continue;
     }
 
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch {
-      continue; // it went down with the CLI after all
-    }
-
-    if (!await waitForExit(pid, graceMs)) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch { /* already gone */ }
-      await waitForExit(pid, COLLECT_KILL_TIMEOUT_MS);
-    }
-
-    collected.push(pid);
+    owned.push(pid);
   }
+
+  // A pid still alive after the force is not collected.
+  const { left } = await endProcesses(owned, { grace: graceMs });
+  const collected = owned.filter((pid) => !left.includes(pid));
 
   if (collected.length) {
     console.warn(`${LOG_TAG} collected ${collected.length} leaked ${projectId} emulator(s): ${collected.join(', ')}`);

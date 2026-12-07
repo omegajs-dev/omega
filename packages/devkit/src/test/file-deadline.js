@@ -57,7 +57,8 @@ function fileDeadline({ file, rel, limit }) {
     expired = true;
     const tree = fileTree(processTree.readProcessTable(), file);
     controller.abort();
-    const alive = new Set(await processTree.endProcesses(tree.map((row) => row.pid)));
+    const { left } = await processTree.endProcesses(tree.map((row) => row.pid));
+    const alive = new Set(left);
     // The child's own command line is node's whole option list; the file names it already.
     const label = (row) => (row === tree[0] ? 'its process' : row.command);
     const ended = tree.filter((row) => !alive.has(row.pid)).map(label);

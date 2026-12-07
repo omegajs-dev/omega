@@ -4,8 +4,8 @@
  * target it declares: a consumer never inherits a legacy shape from us.
  */
 const { describe, test, expect } = require('@omega.js/devkit/test');
+const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const JSON5 = require('json5');
 
@@ -22,12 +22,7 @@ const DEFAULT_CONFIGS = [
 describe('framework-defaults', () => {
   test('each framework default config loads with zero errors, whole-file and per declared target', (t) => {
     // A load records its brand in the machine registry: keep that off the real one
-    const previous = process.env.OMEGA_HOME;
-    process.env.OMEGA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-home-'));
-    t.after(() => {
-      if (previous === undefined) delete process.env.OMEGA_HOME;
-      else process.env.OMEGA_HOME = previous;
-    });
+    t.after(takeScratchHome());
 
     for (const relative of DEFAULT_CONFIGS) {
       const dir = path.join(PACKAGES, relative);

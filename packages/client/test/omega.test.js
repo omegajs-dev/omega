@@ -209,6 +209,29 @@ describe('omega', () => {
     expect(() => omega.getApiUrl()).toThrow(/cloud\.config\.projectId/);
   });
 
+  // A brand and its Pages-hosted company, each with its own Firebase project.
+  const PAGES_COMPANY_URL = 'https://parentco.github.io/parentco-web';
+  const WITH_PAGES_COMPANY = {
+    ...TEST_CONFIG,
+    brand: { ...TEST_CONFIG.brand, url: 'https://ian.github.io/site' },
+    firebase: { app: { enabled: false, config: { projectId: 'own-project' } } },
+    company: { id: 'parentco', name: 'ParentCo', url: PAGES_COMPANY_URL, images: {}, cloud: { config: { projectId: 'parentco-prod' } } },
+  };
+
+  test('Omega methods > the company\'s url on a default Pages host reaches the company project\'s Cloud Functions address', async () => {
+    await beforeEachHook();
+    const omega = getOmega();
+    await omega.initialize(WITH_PAGES_COMPANY);
+    expect(omega.getApiUrl(null, PAGES_COMPANY_URL)).toBe('https://us-central1-parentco-prod.cloudfunctions.net/omega_api');
+  });
+
+  test('Omega methods > any other url on a default Pages host has no API address and says which key is missing', async () => {
+    await beforeEachHook();
+    const omega = getOmega();
+    await omega.initialize(WITH_PAGES_COMPANY);
+    expect(() => omega.getApiUrl(null, 'https://stranger.github.io/elsewhere')).toThrow(/cloud\.config\.projectId/);
+  });
+
   {
     // Every module is a plain PROPERTY of the instance. A leftover zero-arg
     // accessor (`auth()`) would be a function here, so it fails loudly.

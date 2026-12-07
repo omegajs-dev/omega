@@ -98,7 +98,7 @@ function brandConfig({ url = `https://${DOMAIN}`, company = null, webhooks = tru
       contact: { email: `support@${DOMAIN}` },
       ...(address ? { address } : {}),
     },
-    company: { ...(company || { id: null, url, images: {} }), webhooks },
+    company: { cloud: { config: {} }, ...(company || { id: null, url, images: {} }), webhooks },
     marketing: {
       campaigns: {
         ...structuredClone(DEFAULTS.marketing.campaigns),
@@ -289,7 +289,7 @@ ${GROUP_KEYS.map((key) => `            ${key}: ${GROUP_IDS[key]},`).join('\n')}
 }
 `;
 
-function runService(config, { sendgrid, cloudflare = null, options = {}, serviceData = {}, webhookKey = true, brandRoot, companyConfig } = {}) {
+function runService(config, { sendgrid, cloudflare = null, options = {}, serviceData = {}, webhookKey = true, brandRoot } = {}) {
   if (webhookKey) {
     process.env.OMEGA_WEBHOOK_KEY = WEBHOOK_KEY;
   } else {
@@ -307,7 +307,6 @@ function runService(config, { sendgrid, cloudflare = null, options = {}, service
     serviceData,
     sendgridApi: sendgrid,
     cloudflareApi: cloudflare,
-    companyConfig,
   });
 }
 
@@ -1003,8 +1002,8 @@ describe('campaigns', () => {
     const api = fakeSendgrid({ ...convergedResponses(), updateEventWebhookSettings: {} });
 
     const result = await runService(
-      brandConfig({ company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {} } }),
-      { sendgrid: api, serviceData: { listId: 'lst_1' }, companyConfig: { cloud: { config: { projectId: 'parent-app' } } } },
+      brandConfig({ company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {}, cloud: { config: { projectId: 'parent-app' } } } }),
+      { sendgrid: api, serviceData: { listId: 'lst_1' } },
     );
 
     expect(result.status).toBe('success');
@@ -1016,7 +1015,7 @@ describe('campaigns', () => {
   test('campaigns: a company on a default Pages host with no project id is no forwarder to point the Event Webhook at', async () => {
     const api = fakeSendgrid(convergedResponses());
 
-    const result = await runService(brandConfig({ company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {} } }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
+    const result = await runService(brandConfig({ company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {}, cloud: { config: {} } } }), { sendgrid: api, serviceData: { listId: 'lst_1' } });
 
     expect(result.status).toBe('success');
     expect(api.callsTo('getEventWebhookSettings').length, 'never api.parent-org.github.io, a host nobody serves').toBe(0);

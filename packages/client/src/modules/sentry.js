@@ -45,11 +45,22 @@ class Sentry {
   }
 
   /**
-   * Start error tracking off the boot path: install the early-error buffer
-   * now, and load the SDK once the page is idle.
+   * Start error tracking off the boot path when the monitoring gate lets this
+   * page report: install the early-error buffer now, and load the SDK once the
+   * page is idle. A page the gate turns down lets go of any buffer instead.
    * @param {Object} config - the resolved Sentry settings for this surface
    */
   schedule(config) {
+    // `config` is the flat provider block, so it rides back under the section
+    // shape the gate reads
+    const gate = monitoringCore.resolveConfig({ providers: { sentry: config } }, monitoring.readGates(this.omega));
+
+    if (!gate.shouldEnable) {
+      logger.log(`disabled: ${gate.reason}`);
+      this._closeEarlyErrors();
+      return;
+    }
+
     monitoring.installEarlyErrorBuffer(window);
 
     // init() logs its own failure; a scheduled start has no caller to rethrow to.
@@ -68,10 +79,8 @@ class Sentry {
    * @returns {Promise} Resolves when initialization is complete
    */
   init(config = {}) {
-    // Dynamically imported to keep the SDK out of the initial chunk — and
-    // never reached at all when the config carries no DSN (index.js gates on
-    // `config.sentry.enabled`, which the build maps from
-    // `monitoring.providers.sentry.dsn`).
+    // Dynamically imported to keep the SDK out of the initial chunk, and never
+    // reached on a page schedule()'s gate turned down or with no DSN
     return import('@sentry/browser')
       .then((sdk) => {
         this.Sentry = sdk;
@@ -96,7 +105,6 @@ class Sentry {
           // target answers from, so an artifact that baked no environment
           // throws by name here instead of tagging every event `undefined`.
           environment: this.omega.getEnvironment(),
-          isDevelopment: () => this.omega.isDevelopment(),
           getUser: () => {
             // The stored auth state holds the User as its stored document
             // (User.toJSON), so identity sits under the document's `auth` branch
