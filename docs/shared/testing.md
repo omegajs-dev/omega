@@ -93,6 +93,10 @@ A run takes minutes, so root `npm test` never runs it; run it after any change t
 
 **A case that reads a verb log runs the verb inside `withoutCI(fn)` from `@omega.js/devkit/test/without-ci`** ([#1101](https://github.com/Omega-JS-Stack/omega/issues/1101)). The tee declines under `CI`/`GITHUB_ACTIONS` ([logging.md](logging.md)), so the case lifts both for the call and puts them back after it (a returned promise first settles), and it proves the tee on a runner instead of skipping there. A case that sets `CI` on purpose keeps it.
 
+- **A case that swaps the whole environment sets it with `replaceEnv(env)` from `@omega.js/devkit/test/replace-env`**, and puts it back the same way with the copy it saved.
+  - It never reassigns `process.env`: on Node 24.23 a reassigned one does not reach the children a later case spawns.
+- **A case that sets or clears a few env vars runs its body inside `withEnv(vars, fn)` from `@omega.js/devkit/test/with-env`** (`undefined` clears a name), which puts each back after; a local copy of it is a defect.
+
 **A fixture certificate with an explicit validity window (an expired one, or one ending on a chosen day) is minted by `mintCert({ keyPath, certPath, days, subject, outform })` from `@omega.js/devkit/test/mint-cert`** ([#1102](https://github.com/Omega-JS-Stack/omega/issues/1102)), never by `req -x509 -not_before`/`-not_after` (OpenSSL 3.4 and later only). It signs through `openssl ca -selfsign` with a throwaway config and database, which every openssl a test meets accepts (the runner's 3.0, a Mac's LibreSSL); a negative `days` is already expired, a missing key file is generated first, and the file is DER unless `outform: 'PEM'`.
 
 - **A call that awaits a promise made in a page or a worker holds that promise there until its value has arrived**, through `@omega.js/devkit/test/page-call`, never a bare `page.evaluate` or `Runtime.evaluate`. Why, and how the hold works: [devkit/index.md](../devkit/index.md#test-modules-srctest).
@@ -216,9 +220,9 @@ At a **brand root** (a directory carrying `config/omega.json5` with no framework
 
 ## CI runner notes
 
-- **The pull request gate is the workkit kit's caller.** `.github/workflows/checks.yml` is the kit's file, and its standards step rewrites it at every session start, so no edit to it survives. Its `checks` job calls the kit's reusable `ci.yml`, whose steps, and when it skips the suite, the kit's `docs/project-state.md` states.
+- **The pull request gate is the workkit kit's caller.** `.github/workflows/workkit-checks.yml` is the kit's file, and its standards step rewrites it at every session start, so no edit to it survives. Its `checks` job calls the kit's reusable `ci.yml`, whose steps, and when it skips the suite, the kit's `docs/project-state.md` states.
 - **The caller's `release` job makes the GitHub releases.** On a push to `main` it calls the kit's reusable `release.yml`, which makes the GitHub release, and with it the `v<version>` tag, of each `chore(release)` commit the push brings; a pull request never runs it. The release runbook: [publishing.md](publishing.md).
-- **Omega's own CI setup is three `hooks.ciSetup` entries in `.workkit/settings.json`**, run in order through `bash` from the repo root before the install; the first failure fails the job and names the command. A setup step omega needs in CI goes there, never into `checks.yml`.
+- **Omega's own CI setup is three `hooks.ciSetup` entries in `.workkit/settings.json`**, run in order through `bash` from the repo root before the install; the first failure fails the job and names the command. A setup step omega needs in CI goes there, never into `workkit-checks.yml`.
   1. `FUNCTIONS_DISCOVERY_TIMEOUT=120`, appended to `$GITHUB_ENV`: the backend suite's emulator function workers need the longer discovery leash on a 2-core runner.
   2. `firebase-tools` at its pinned version, installed globally, for the emulators.
   3. Java 21 on the path: `JAVA_HOME` set from the Java 21 the runner image ships (`$JAVA_HOME_21_X64`), its `bin` added through `$GITHUB_PATH`. An image without it fails the entry by name.

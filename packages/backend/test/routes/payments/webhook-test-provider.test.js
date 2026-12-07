@@ -14,38 +14,19 @@
  * Run: npx omega test backend:routes/payments/webhook-test-provider
  */
 
-// Run the thunk with the environment resolving to production. getEnvironment() reads
-// these vars live on every call, so swapping them is the real switch — the test
-// lane's OMEGA_ENVIRONMENT=testing is overwritten, and the ambient signals come off.
-
 const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 const Context = require('../../../dist/omega/context.js');
-function withProductionEnvironment(fn) {
-  const original = {
-    OMEGA_ENVIRONMENT: process.env.OMEGA_ENVIRONMENT,
-    ENVIRONMENT: process.env.ENVIRONMENT,
-    TERM_PROGRAM: process.env.TERM_PROGRAM,
-    FUNCTIONS_EMULATOR: process.env.FUNCTIONS_EMULATOR,
-  };
 
-  delete process.env.TERM_PROGRAM;
-  delete process.env.FUNCTIONS_EMULATOR;
-  // The ONE environment input (#817), named the way a deployed lane names it.
-  process.env.OMEGA_ENVIRONMENT = 'production';
-  process.env.ENVIRONMENT = 'production';
-
-  try {
-    return fn();
-  } finally {
-    Object.entries(original).forEach(([key, value]) => {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    });
-  }
-}
+// The environment resolving to production, named the way a deployed lane names
+// it: getEnvironment() reads these live, so the test lane's testing is
+// overwritten and the ambient signals come off. A case holds it for the call's start.
+const PRODUCTION = {
+  OMEGA_ENVIRONMENT: 'production',
+  ENVIRONMENT: 'production',
+  TERM_PROGRAM: undefined,
+  FUNCTIONS_EMULATOR: undefined,
+};
 
 // A minimal express-shaped response recorder — the one external sink respond() writes to.
 function recordingResponse() {
@@ -101,11 +82,15 @@ module.exports = defineCases({
     {
       name: 'test-provider-is-blocked-in-production',
       async run({ expect, omega }) {
-        const sent = await withProductionEnvironment(() => callWebhook({
-          omega,
-          query: { provider: 'test', key: VALID_KEY() },
-          body: { id: '_test-evt-prod-guard', type: 'customer.subscription.updated', data: { object: { id: 'sub_guard' } } },
-        }));
+        let call;
+        withEnv(PRODUCTION, () => {
+          call = callWebhook({
+            omega,
+            query: { provider: 'test', key: VALID_KEY() },
+            body: { id: '_test-evt-prod-guard', type: 'customer.subscription.updated', data: { object: { id: 'sub_guard' } } },
+          });
+        });
+        const sent = await call;
 
         expect(sent.code, `Test provider should be forbidden in production, got ${sent.code}`).toBe(403);
       },
@@ -114,12 +99,16 @@ module.exports = defineCases({
     {
       name: 'real-providers-are-untouched-in-production',
       async run({ expect, omega }) {
-        const sent = await withProductionEnvironment(() => callWebhook({
-          omega,
-          query: { provider: 'stripe', key: VALID_KEY() },
-          // An unsupported event type — the handler ignores it before any Firestore write.
-          body: { id: '_test-evt-prod-stripe', type: 'ping.unsupported', data: { object: {} } },
-        }));
+        let call;
+        withEnv(PRODUCTION, () => {
+          call = callWebhook({
+            omega,
+            query: { provider: 'stripe', key: VALID_KEY() },
+            // An unsupported event type: the handler ignores it before any Firestore write.
+            body: { id: '_test-evt-prod-stripe', type: 'ping.unsupported', data: { object: {} } },
+          });
+        });
+        const sent = await call;
 
         expect(sent.code, `Stripe should still be accepted in production, got ${sent.code}`).toBe(200);
         expect(sent.body.ignored, 'Unsupported event should be ignored').toBe(true);
@@ -146,11 +135,15 @@ module.exports = defineCases({
     {
       name: 'the-key-still-gates-before-the-provider-guard',
       async run({ expect, omega }) {
-        const sent = await withProductionEnvironment(() => callWebhook({
-          omega,
-          query: { provider: 'test', key: 'wrong-key' },
-          body: { id: '_test-evt-prod-badkey', type: 'customer.subscription.updated', data: { object: { id: 'sub_guard' } } },
-        }));
+        let call;
+        withEnv(PRODUCTION, () => {
+          call = callWebhook({
+            omega,
+            query: { provider: 'test', key: 'wrong-key' },
+            body: { id: '_test-evt-prod-badkey', type: 'customer.subscription.updated', data: { object: { id: 'sub_guard' } } },
+          });
+        });
+        const sent = await call;
 
         expect(sent.code, `A wrong key should still be the first rejection, got ${sent.code}`).toBe(401);
       },

@@ -19,11 +19,12 @@
  *
  * Run: npx omega test framework:routes/payments/uncancel
  */
-const { buildUser, callHandler, recordingResponse, withEnvironment } = require('./_route-harness.js');
+const { buildUser, callHandler, recordingResponse } = require('./_route-harness.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/uncancel/post.js'));
 const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 const Context = require('../../../dist/omega/context.js');
 
 const PROVIDERS = ['stripe', 'chargebee', 'paypal', 'test'];
@@ -212,7 +213,7 @@ module.exports = defineCases({
         // the route refused BEFORE dispatch — no network dependency at all.
         // Only the SECRET is an env key now (#893): the public client id is
         // config, which a route test never rewrites.
-        const sent = await withEnvironment({ PAYPAL_CLIENT_SECRET: null }, () => uncancel(omega, user));
+        const sent = await withEnv({ PAYPAL_CLIENT_SECRET: undefined }, () => uncancel(omega, user));
 
         expect(sent.code, `An unsupported operation is a client fault, not an outage, got ${sent.code}: ${JSON.stringify(sent.body)}`).toBe(400);
         expect(`${sent.body}`, `The refusal should point at the billing portal, got: ${sent.body}`).toMatch(/billing portal/i);
@@ -229,8 +230,8 @@ module.exports = defineCases({
         // machine-readable half.
         const user = pendingSubscriber(omega, { uid: '_test-uncancel-paypal-code', provider: 'paypal', resourceId: 'I-TESTUNCANCEL' });
 
-        const { sent, properties } = await withEnvironment(
-          { PAYPAL_CLIENT_SECRET: null },
+        const { sent, properties } = await withEnv(
+          { PAYPAL_CLIENT_SECRET: undefined },
           () => uncancelReadingProperties(omega, user),
         );
 

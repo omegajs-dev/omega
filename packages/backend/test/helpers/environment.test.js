@@ -36,30 +36,21 @@
 // stays this file's own, so a getter that stopped honouring the injected map
 // still fails here.
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
 const { CLASSIC_PORTS, envEnvironment } = require('../../dist/vendor/config/index.js');
 function localPort(name) {
   return process.env[`OMEGA_${name.toUpperCase()}_PORT`] || CLASSIC_PORTS[name];
 }
 
-// Run a thunk with the environment input set, restoring it afterward.
-// `OMEGA_ENVIRONMENT` is the ONLY input getEnvironment() reads (#817), so
-// naming it is the whole raw-signal surface; the other three are the AMBIENT
-// signals the boot resolves it FROM, cleared here so nothing ambiguous is left.
-function withEnv(overrides, fn) {
-  const KEYS = ['OMEGA_ENVIRONMENT', 'ENVIRONMENT', 'FUNCTIONS_EMULATOR', 'TERM_PROGRAM'];
-  const saved = {};
-  for (const k of KEYS) saved[k] = process.env[k];
-  try {
-    for (const k of KEYS) delete process.env[k];
-    for (const k of Object.keys(overrides)) process.env[k] = overrides[k];
-    return fn();
-  } finally {
-    for (const k of KEYS) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
-  }
-}
+// `OMEGA_ENVIRONMENT` is the ONLY input getEnvironment() reads, so naming it
+// is the whole raw-signal surface; the other three are the AMBIENT signals the
+// boot resolves it FROM, cleared per case so nothing ambiguous is left.
+const CLEARED = {
+  OMEGA_ENVIRONMENT: undefined,
+  ENVIRONMENT: undefined,
+  FUNCTIONS_EMULATOR: undefined,
+  TERM_PROGRAM: undefined,
+};
 
 module.exports = defineCases({
   description: 'Environment detection + URL helpers',
@@ -73,7 +64,7 @@ module.exports = defineCases({
       async run({ omega, expect }) {
         // The boot resolved the input once; nothing re-sniffs ENVIRONMENT or
         // FUNCTIONS_EMULATOR at read time any more (#817).
-        withEnv({ OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }, () => {
           expect(omega.getEnvironment()).toBe('testing');
         });
       },
@@ -81,7 +72,7 @@ module.exports = defineCases({
     {
       name: 'getEnvironment: production when the lane named production',
       async run({ omega, expect }) {
-        withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
           expect(omega.getEnvironment()).toBe('production');
         });
       },
@@ -89,7 +80,7 @@ module.exports = defineCases({
     {
       name: 'getEnvironment: development when the lane named development',
       async run({ omega, expect }) {
-        withEnv({ OMEGA_ENVIRONMENT: 'development' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
           expect(omega.getEnvironment()).toBe('development');
         });
       },
@@ -99,20 +90,20 @@ module.exports = defineCases({
       async run({ omega, expect }) {
         // envEnvironment() is the PRODUCER of the input, and the boot runs it
         // once. Its ambient rules are unchanged: an emulator run is development.
-        withEnv({ FUNCTIONS_EMULATOR: 'true' }, () => {
+        withEnv({ ...CLEARED, FUNCTIONS_EMULATOR: 'true' }, () => {
           expect(envEnvironment()).toBe('development');
         });
-        withEnv({ ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, ENVIRONMENT: 'production' }, () => {
           expect(envEnvironment()).toBe('production');
         });
-        withEnv({ OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }, () => {
           expect(envEnvironment(), 'a test run is not production, whatever else says').toBe('testing');
         });
-        withEnv({}, () => {
+        withEnv(CLEARED, () => {
           expect(envEnvironment(), 'no signal is production, a deployed function carries none').toBe('production');
         });
         // And the input, once named, wins over every ambient signal.
-        withEnv({ OMEGA_ENVIRONMENT: 'development', ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development', ENVIRONMENT: 'production' }, () => {
           expect(envEnvironment()).toBe('development');
         });
       },
@@ -123,7 +114,7 @@ module.exports = defineCases({
         // The four framework copies this replaced each had their own default,
         // and they disagreed (#817). There is none here: a process whose lane
         // never named an environment says so instead of guessing one.
-        withEnv({}, () => {
+        withEnv(CLEARED, () => {
           let thrown = null;
 
           try {
@@ -166,7 +157,7 @@ module.exports = defineCases({
           { env: { OMEGA_ENVIRONMENT: 'development' },                    expect: 'development' },
         ];
         for (const s of scenarios) {
-          withEnv(s.env, () => {
+          withEnv({ ...CLEARED, ...s.env }, () => {
             const e = omega.getEnvironment();
             expect(e, `getEnvironment for ${JSON.stringify(s.env)}`).toBe(s.expect);
             // Each is*() must equal (getEnvironment() === its value) — no independent reads.
@@ -186,7 +177,7 @@ module.exports = defineCases({
           { OMEGA_ENVIRONMENT: 'development' },
         ];
         for (const env of envs) {
-          withEnv(env, () => {
+          withEnv({ ...CLEARED, ...env }, () => {
             const trueCount = [omega.isDevelopment(), omega.isTesting(), omega.isProduction()]
               .filter(Boolean).length;
             expect(trueCount, `exactly one true for ${JSON.stringify(env)}`).toBe(1);
@@ -197,7 +188,7 @@ module.exports = defineCases({
     {
       name: 'isProduction is a real positive check (NOT just !isDevelopment) — false in testing',
       async run({ omega, expect }) {
-        withEnv({ OMEGA_ENVIRONMENT: 'testing' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
           expect(omega.isDevelopment(), 'isDevelopment false in testing').toBe(false);
           expect(omega.isProduction(), 'isProduction false in testing').toBe(false);
           expect(omega.isTesting(), 'isTesting true in testing').toBe(true);
@@ -216,7 +207,7 @@ module.exports = defineCases({
           { OMEGA_ENVIRONMENT: 'development' },
         ];
         for (const env of cases) {
-          withEnv(env, () => {
+          withEnv({ ...CLEARED, ...env }, () => {
             expect(ctx.getEnvironment(), 'getEnvironment forward').toBe(omega.getEnvironment());
             expect(ctx.isDevelopment(), 'isDevelopment forward').toBe(omega.isDevelopment());
             expect(ctx.isTesting(), 'isTesting forward').toBe(omega.isTesting());
@@ -232,13 +223,13 @@ module.exports = defineCases({
       name: 'getApiUrl: localhost in development AND testing, prod otherwise',
       async run({ omega, expect }) {
         const hosting = `http://localhost:${localPort('hosting')}`;
-        withEnv({ OMEGA_ENVIRONMENT: 'development' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
           expect(omega.getApiUrl(), 'dev → localhost').toBe(hosting);
         });
-        withEnv({ OMEGA_ENVIRONMENT: 'testing' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
           expect(omega.getApiUrl(), 'testing → localhost').toBe(hosting);
         });
-        withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
           expect(omega.getApiUrl(), 'prod → api.<domain>').toMatch(/^https:\/\/api\./);
         });
       },
@@ -255,13 +246,13 @@ module.exports = defineCases({
       name: 'getFunctionsUrl: localhost in development AND testing, cloudfunctions otherwise',
       async run({ omega, expect }) {
         const functions = new RegExp(`^http://localhost:${localPort('functions')}/`);
-        withEnv({ OMEGA_ENVIRONMENT: 'development' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
           expect(omega.getFunctionsUrl(), `dev → localhost:${localPort('functions')}`).toMatch(functions);
         });
-        withEnv({ OMEGA_ENVIRONMENT: 'testing' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
           expect(omega.getFunctionsUrl(), `testing → localhost:${localPort('functions')}`).toMatch(functions);
         });
-        withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {
+        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
           expect(omega.getFunctionsUrl(), 'prod → cloudfunctions.net').toMatch(/cloudfunctions\.net$/);
         });
       },
@@ -277,19 +268,19 @@ module.exports = defineCases({
         const website = localPort('website');
         try {
           delete process.env.OMEGA_HTTPS_PORT;
-          withEnv({ OMEGA_ENVIRONMENT: 'development' }, () => {
+          withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
             expect(omega.getWebsiteUrl(), `dev → localhost:${website}`).toBe(`http://localhost:${website}`);
           });
-          withEnv({ OMEGA_ENVIRONMENT: 'testing' }, () => {
+          withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
             expect(omega.getWebsiteUrl(), `testing → localhost:${website}`).toBe(`http://localhost:${website}`);
           });
 
           process.env.OMEGA_HTTPS_PORT = '5002';
-          withEnv({ OMEGA_ENVIRONMENT: 'development' }, () => {
+          withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
             expect(omega.getWebsiteUrl(), 'dev behind the https proxy → https website').toBe(`https://localhost:${website}`);
           });
 
-          withEnv({ OMEGA_ENVIRONMENT: 'production' }, () => {
+          withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
             const url = omega.getWebsiteUrl();
             expect(url.includes('localhost'), 'prod → NOT localhost').toBe(false);
           });

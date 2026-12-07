@@ -20,29 +20,11 @@ const crypto = require('node:crypto');
 const local = require('../src/local');
 const { assertBrandLockfile } = require('../src/brand-version');
 const { regenerateLockfile } = require('../src/lockfile');
+const { withEnv } = require('../src/test/with-env.js');
 
 const MONOREPO_ROOT = fs.realpathSync(path.resolve(__dirname, '..', '..', '..'));
 const FIXTURES = path.join(__dirname, 'fixtures', 'local');
 const FAKE_MONOREPO = path.join(FIXTURES, 'fake-monorepo');
-
-/** Run fn with OMEGA_MONOREPO set (or deleted for undefined), restoring after. */
-function withEnv(value, fn) {
-  const previous = process.env.OMEGA_MONOREPO;
-  if (value === undefined) {
-    delete process.env.OMEGA_MONOREPO;
-  } else {
-    process.env.OMEGA_MONOREPO = value;
-  }
-  try {
-    return fn();
-  } finally {
-    if (previous === undefined) {
-      delete process.env.OMEGA_MONOREPO;
-    } else {
-      process.env.OMEGA_MONOREPO = previous;
-    }
-  }
-}
 
 /**
  * Stage a brand root whose one target declares @omega.js/web, beside a
@@ -233,19 +215,19 @@ describe('local', () => {
   });
 
   test('resolveMonorepoRoot self-locates the repo these tests run inside', () => {
-    withEnv(undefined, () => {
+    withEnv({ OMEGA_MONOREPO: undefined }, () => {
       expect(local.resolveMonorepoRoot()).toBe(MONOREPO_ROOT);
     });
   });
 
   test('resolveMonorepoRoot honors OMEGA_MONOREPO override', () => {
-    withEnv(FAKE_MONOREPO, () => {
+    withEnv({ OMEGA_MONOREPO: FAKE_MONOREPO }, () => {
       expect(local.resolveMonorepoRoot()).toBe(path.resolve(FAKE_MONOREPO));
     });
   });
 
   test('resolveMonorepoRoot throws on an invalid OMEGA_MONOREPO', () => {
-    withEnv(path.join(FIXTURES, 'brand'), () => {
+    withEnv({ OMEGA_MONOREPO: path.join(FIXTURES, 'brand') }, () => {
       expect(() => local.resolveMonorepoRoot()).toThrow(/OMEGA_MONOREPO/);
     });
   });

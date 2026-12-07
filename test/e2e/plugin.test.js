@@ -11,6 +11,7 @@
  * Skips without `claude`.
  */
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -74,14 +75,12 @@ async function onMachine(home, cwd, helper) {
   const saved = { cwd: process.cwd(), env: { ...process.env } };
   const env = claudeEnv(home);
   process.chdir(cwd);
-  for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
-  Object.assign(process.env, env);
+  replaceEnv(env);
   try {
     return await helper();
   } finally {
     process.chdir(saved.cwd);
-    for (const key of Object.keys(process.env)) delete process.env[key];
-    Object.assign(process.env, saved.env);
+    replaceEnv(saved.env);
   }
 }
 

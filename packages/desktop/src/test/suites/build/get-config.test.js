@@ -7,6 +7,7 @@ const path    = require('path');
 const fs      = require('fs');
 const os      = require('os');
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 function stageConsumer(jsonText, overlays) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-getconfig-'));
@@ -16,24 +17,6 @@ function stageConsumer(jsonText, overlays) {
     fs.writeFileSync(path.join(tmp, 'config', `omega.${environment}.json5`), contents);
   }
   return tmp;
-}
-
-// Run `fn` with the build-mode flag and this machine's ambient environment
-// stated the way a real run states them; the originals come back after.
-function withEnv(vars, fn) {
-  const saved = Object.keys(vars).map((key) => [key, process.env[key]]);
-  try {
-    for (const [key, value] of Object.entries(vars)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-    return fn();
-  } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
 }
 
 function loadConfigInDir(dir) {

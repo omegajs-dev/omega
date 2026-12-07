@@ -20,12 +20,13 @@
  * Run: npx omega test backend:routes/payments/cancel-provider-errors
  */
 const Stripe = require('stripe');
-const { buildUser, callHandler, withEnvironment } = require('./_route-harness.js');
+const { buildUser, callHandler } = require('./_route-harness.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/cancel/post.js'));
 const isAlreadyGone = require('../../../dist/omega/libraries/payment/provider-errors.js');
 const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
 // A subscriber on a real provider, old enough to clear the age guard.
 function subscriber(omega, { uid, status, provider }) {
@@ -50,7 +51,7 @@ function subscriber(omega, { uid, status, provider }) {
 // Cancel with Stripe unconfigured — StripeLib.init() throws, the transient failure
 // closest to a real outage that can be produced offline.
 function cancelWithoutStripeKey(omega, user) {
-  return withEnvironment({ STRIPE_SECRET_KEY: null }, () => callHandler({
+  return withEnv({ STRIPE_SECRET_KEY: undefined }, () => callHandler({
     omega,
     handler,
     functionName: 'payments-cancel',

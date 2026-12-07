@@ -35,6 +35,7 @@ const powertools = require('node-powertools');
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
 const WatchCommand = require('../../dist/cli/commands/watch.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { replaceEnv } = require('../../dist/vendor/devkit/test/replace-env.js');
 
 const { isStoppableEmulatorProcess, listListeningPids, PORT_LOOKUP_TIMEOUT_MS } = EmulatorCommand;
 
@@ -202,10 +203,7 @@ async function bootableCommand(script) {
     lines,
     ports: emulators,
     cleanup: () => {
-      for (const key of Object.keys(process.env)) {
-        if (!(key in savedEnv)) delete process.env[key];
-      }
-      Object.assign(process.env, savedEnv);
+      replaceEnv(savedEnv);
       jetpack.remove(projectDir);
     },
   };

@@ -61,6 +61,16 @@
       },
       {
         "package": "@omega.js/devkit",
+        "from": "src/test/replace-env.js",
+        "to": "vendor/devkit/test/replace-env.js"
+      },
+      {
+        "package": "@omega.js/devkit",
+        "from": "src/test/with-env.js",
+        "to": "vendor/devkit/test/with-env.js"
+      },
+      {
+        "package": "@omega.js/devkit",
         "from": "src/test/fixtures/esm-only-package",
         "to": "vendor/devkit/test/fixtures/esm-only-package"
       }

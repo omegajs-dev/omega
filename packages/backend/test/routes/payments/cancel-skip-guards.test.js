@@ -20,11 +20,12 @@
  *
  * Run: npx omega test backend:routes/payments/cancel-skip-guards
  */
-const { buildUser, callHandler, withEnvironment, PRODUCTION_ENVIRONMENT } = require('./_route-harness.js');
+const { buildUser, callHandler, PRODUCTION_ENVIRONMENT } = require('./_route-harness.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/cancel/post.js'));
 const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const { withEnv } = require('../../../dist/vendor/devkit/test/with-env.js');
 
 // A paid subscriber whose subscription is minutes old — the shape the age guard exists for.
 function youngSubscriber(omega, { uid, admin }) {
@@ -69,7 +70,7 @@ module.exports = defineCases({
       async run({ expect, omega }) {
         const user = youngSubscriber(omega, { uid: '_test-skip-guards-plain', admin: false });
 
-        const sent = await withEnvironment(PRODUCTION_ENVIRONMENT, () => cancel(omega, user));
+        const sent = await withEnv(PRODUCTION_ENVIRONMENT, () => cancel(omega, user));
 
         expect(sent.code, `An ordinary caller's skipGuards must not waive the age guard, got ${sent.code}: ${sent.body}`).toBe(400);
         expect(`${sent.body}`, 'The age guard should be the rejection').toMatch(/still being set up/i);
@@ -82,7 +83,7 @@ module.exports = defineCases({
       async run({ expect, omega }) {
         const user = youngSubscriber(omega, { uid: '_test-skip-guards-admin', admin: true });
 
-        const sent = await withEnvironment(PRODUCTION_ENVIRONMENT, () => cancel(omega, user));
+        const sent = await withEnv(PRODUCTION_ENVIRONMENT, () => cancel(omega, user));
 
         expect(sent.code, `An admin should reach the provider lookup, got ${sent.code}: ${sent.body}`).toBe(400);
         expect(`${sent.body}`, 'An admin should get PAST the age guard').toMatch(/Unknown provider/i);

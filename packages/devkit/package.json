@@ -99,6 +99,8 @@
     "./test/journey-harness": "./src/test/journey-harness.js",
     "./test/credential-scrub": "./src/test/credential-scrub.js",
     "./test/without-ci": "./src/test/without-ci.js",
+    "./test/replace-env": "./src/test/replace-env.js",
+    "./test/with-env": "./src/test/with-env.js",
     "./test/mint-cert": "./src/test/mint-cert.js",
     "./test/stdout-guard": "./src/test/stdout-guard.js",
     "./test/guard-stdout": "./src/test/guard-stdout.js",

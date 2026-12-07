@@ -188,16 +188,17 @@ module.exports = defineCases({
       },
     },
     {
-      name: 'attachLiveWorker on a worker that is gone rejects naming the extension',
+      name: 'attachLiveWorker with no live worker for the extension rejects naming the extension',
       run: async (ctx) => {
         const { attachLiveWorker } = require('../../runners/service-worker.js');
-        const { browser, extId } = await harnessBrowser(ctx);
-        await stopAllWorkers(browser);
-        await ctx.waitFor(() => !browser.targets().some((t) => t.type() === 'service_worker' && t.url().includes(extId)), 5000);
+        const { browser } = await harnessBrowser(ctx);
+        // An id no installed extension has: a stopped real worker can come back
+        // before the attach looks, so stopping one races the check.
+        const missing = 'a'.repeat(32);
 
         let error = null;
-        try { await attachLiveWorker(browser, extId, 1500); } catch (e) { error = e; }
-        ctx.expect(error && error.message).toBe(`service worker for ${extId} is not active`);
+        try { await attachLiveWorker(browser, missing, 1500); } catch (e) { error = e; }
+        ctx.expect(error && error.message).toBe(`service worker for ${missing} is not active`);
       },
     },
   ],

@@ -15,6 +15,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { scrubCredentialEnv } = require('../src/test/credential-scrub.js');
+const { replaceEnv } = require('../src/test/replace-env.js');
 
 const BACKEND_DIR = path.join(__dirname, '..', '..', 'backend');
 
@@ -56,14 +57,12 @@ function adcFixture() {
  */
 async function withProcessEnv(env, thunk) {
   const saved = { ...process.env };
-  for (const name of Object.keys(process.env)) delete process.env[name];
-  Object.assign(process.env, env);
+  replaceEnv(env);
 
   try {
     return await thunk();
   } finally {
-    for (const name of Object.keys(process.env)) delete process.env[name];
-    Object.assign(process.env, saved);
+    replaceEnv(saved);
   }
 }
 
