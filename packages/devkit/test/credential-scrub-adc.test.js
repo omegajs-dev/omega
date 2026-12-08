@@ -8,10 +8,9 @@
  * Real library, stand-in credentials file (made-up values) in a temp HOME.
  * No network: a fixed project id keeps the library off gcloud and the metadata server.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { scrubCredentialEnv } = require('../src/test/credential-scrub.js');
@@ -34,26 +33,20 @@ const STAND_IN = {
 
 /** A temp HOME holding a stand-in default credentials file, plus an empty scrub home root. */
 function adcFixture() {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-adc-home-'));
-  const homeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-adc-scrub-'));
+  const home = mkTmp('omega-adc-home-');
+  const homeRoot = mkTmp('omega-adc-scrub-');
   const gcloudDir = path.join(home, '.config', 'gcloud');
   fs.mkdirSync(gcloudDir, { recursive: true });
   fs.writeFileSync(path.join(gcloudDir, 'application_default_credentials.json'), JSON.stringify(STAND_IN));
 
-  return {
-    home,
-    homeRoot,
-    cleanup() {
-      fs.rmSync(home, { recursive: true, force: true });
-      fs.rmSync(homeRoot, { recursive: true, force: true });
-    },
-  };
+  return { home, homeRoot };
 }
 
 /**
  * Run `thunk` with process.env replaced by `env` wholesale, restoring the
  * runner's own env afterwards: the library reads process.env, and a leaked
- * HOME would steer every later test in the run.
+ * HOME would steer every later test in the run. Not `withEnv`, which sets only
+ * the names it is given: the scrubbed env must also lack every name it dropped.
  */
 async function withProcessEnv(env, thunk) {
   const saved = { ...process.env };
@@ -75,35 +68,27 @@ describe('credential-scrub-adc', () => {
   test('with the scrub\'s variable, the auth library rejects and names the missing path', async () => {
     const fixture = adcFixture();
 
-    try {
-      const scrubbed = scrubCredentialEnv({ ...process.env, HOME: fixture.home }, fixture.homeRoot);
-      const missing = path.join(fixture.homeRoot, 'gcloud', 'application_default_credentials.json');
+    const scrubbed = scrubCredentialEnv({ ...process.env, HOME: fixture.home }, fixture.homeRoot);
+    const missing = path.join(fixture.homeRoot, 'gcloud', 'application_default_credentials.json');
 
-      await withProcessEnv(scrubbed, async () => {
-        await assert.rejects(applicationDefault(), (error) => {
-          assert.ok(error.message.includes(missing), `the rejection names ${missing}: ${error.message}`);
-          return true;
-        });
+    await withProcessEnv(scrubbed, async () => {
+      await assert.rejects(applicationDefault(), (error) => {
+        assert.ok(error.message.includes(missing), `the rejection names ${missing}: ${error.message}`);
+        return true;
       });
-    } finally {
-      fixture.cleanup();
-    }
+    });
   });
 
   test('without the scrub\'s variable, the auth library loads the stored file under HOME', async () => {
     const fixture = adcFixture();
 
-    try {
-      const scrubbed = scrubCredentialEnv({ ...process.env, HOME: fixture.home }, fixture.homeRoot);
-      delete scrubbed.GOOGLE_APPLICATION_CREDENTIALS;
+    const scrubbed = scrubCredentialEnv({ ...process.env, HOME: fixture.home }, fixture.homeRoot);
+    delete scrubbed.GOOGLE_APPLICATION_CREDENTIALS;
 
-      await withProcessEnv(scrubbed, async () => {
-        const { credential } = await applicationDefault();
-        assert.ok(credential instanceof UserRefreshClient, 'the stand-in authorized_user file loaded');
-        assert.strictEqual(credential._clientId, STAND_IN.client_id);
-      });
-    } finally {
-      fixture.cleanup();
-    }
+    await withProcessEnv(scrubbed, async () => {
+      const { credential } = await applicationDefault();
+      assert.ok(credential instanceof UserRefreshClient, 'the stand-in authorized_user file loaded');
+      assert.strictEqual(credential._clientId, STAND_IN.client_id);
+    });
   });
 });

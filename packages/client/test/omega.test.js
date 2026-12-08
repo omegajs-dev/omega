@@ -1,4 +1,4 @@
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, silenceConsole, captureConsole } = require('@omega.js/devkit/test');
 require('./setup.js');
 const assert = require('node:assert/strict');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -289,19 +289,17 @@ describe('omega', () => {
     }
   });
 
-  test('omega.ready > rejects with the error initialize() rethrows', async () => {
+  test('omega.ready > rejects with the error initialize() rethrows', async (t) => {
     await beforeEachHook();
     const { Omega } = await import('../src/index.js');
     const omega = new Omega();
-    const realError = console.error;
-    console.error = () => {};
+    silenceConsole(t);
 
     try {
       // A bridge with no event() is a broken host: initialize() raises
       await assert.rejects((() => omega.initialize({ ...TEST_CONFIG, analyticsBridge: {} }))(), { message: /carries no event\(\)/ });
       await assert.rejects(omega.ready, { message: /carries no event\(\)/ }, 'a consumer awaiting ready sees the same error');
     } finally {
-      console.error = realError;
       clearInterval(omega._versionCheckInterval);
     }
   });
@@ -384,37 +382,31 @@ describe('omega', () => {
       await beforeEachHook();
       t.after(afterEachHook);
       const omega = getOmega();
-      const realWarn = console.warn;
-      let warnings = [];
-      console.warn = (...args) => warnings.push(args.join(' '));
+      const warnings = captureConsole(t, ['warn']);
       const originLines = () => warnings.filter((line) => line.includes('No resolved dev website origin'));
 
-      try {
-        // The stack published its origin — protocol and port both, and a bumped
-        // https run is exactly the case a port-only map could never express
-        await omega.initialize({
-          ...TEST_CONFIG,
-          environment: 'development',
-          dev: { ports: { website: 4001 }, origin: 'https://localhost:4001' },
-        });
-        assert.strictEqual(omega.getDevWebsiteOrigin(), 'https://localhost:4001');
-        assert.strictEqual(originLines().length, 0, 'a resolved fact says nothing');
+      // The stack published its origin (protocol and port both), and a bumped
+      // https run is exactly the case a port-only map could never express
+      await omega.initialize({
+        ...TEST_CONFIG,
+        environment: 'development',
+        dev: { ports: { website: 4001 }, origin: 'https://localhost:4001' },
+      });
+      assert.strictEqual(omega.getDevWebsiteOrigin(), 'https://localhost:4001');
+      assert.strictEqual(originLines().length, 0, 'a resolved fact says nothing');
 
-        // Nothing published one: the classic https://localhost:4000 assumption is
-        // gone (#834). A wrong dev origin fails as a silent connection refusal,
-        // so the miss is loud at the read instead.
-        warnings = [];
-        await omega.initialize({ ...TEST_CONFIG, environment: 'development' });
-        assert.throws(() => omega.getDevWebsiteOrigin(), (error) => {
-          assert.match(error.message, /dev website origin/);
-          assert.match(error.message, /OMEGA_BUILD_JSON\.config\.dev/, 'names the channel');
-          assert.match(error.message, /`omega dev` \(into the page chrome, per response\)/, 'names the build step that writes it');
-          return true;
-        });
-        assert.strictEqual(originLines().length, 0, 'nothing is assumed, so nothing is warned about');
-      } finally {
-        console.warn = realWarn;
-      }
+      // Nothing published one, and no classic https://localhost:4000 is
+      // assumed: a wrong dev origin fails as a silent connection refusal,
+      // so the miss is loud at the read instead.
+      warnings.length = 0;
+      await omega.initialize({ ...TEST_CONFIG, environment: 'development' });
+      assert.throws(() => omega.getDevWebsiteOrigin(), (error) => {
+        assert.match(error.message, /dev website origin/);
+        assert.match(error.message, /OMEGA_BUILD_JSON\.config\.dev/, 'names the channel');
+        assert.match(error.message, /`omega dev` \(into the page chrome, per response\)/, 'names the build step that writes it');
+        return true;
+      });
+      assert.strictEqual(originLines().length, 0, 'nothing is assumed, so nothing is warned about');
     });
 
     test('Dev ports (N7) > should prefer an https (mkcert proxy) entry over plain-http hosting', async (t) => {
@@ -485,30 +477,25 @@ describe('omega', () => {
       });
 
       const urls = [];
-      const originalFetch = global.fetch;
-      const originalReload = global.window.location.reload;
+      const fetchStub = t.mock.method(globalThis, 'fetch', async (url) => {
+        urls.push(url);
+        return { ok: true, json: async () => ({ 'npm-build': { timestamp: new Date(Date.now() + 86400000).toISOString() } }) };
+      });
+      // The stub location in setup.js has no reload for mock.method to wrap.
       let reloads = 0;
       global.window.location.reload = () => { reloads++; };
+      t.after(() => { delete global.window.location.reload; });
 
-      try {
-        // The retired shape: fetched, parsed, and rejected — no /@output/ probe
-        global.fetch = async (url) => {
-          urls.push(url);
-          return { ok: true, json: async () => ({ 'npm-build': { timestamp: new Date(Date.now() + 86400000).toISOString() } }) };
-        };
-        await omega._checkVersion();
-        assert.strictEqual(urls.length, 1, 'exactly one path is probed');
-        assert.ok(urls[0].startsWith('/build.json?cb='), '/build.json is the one path');
-        assert.strictEqual(reloads, 0, 'the retired key never reloads the page');
+      // The retired shape: fetched, parsed, and rejected; no /@output/ probe
+      await omega._checkVersion();
+      assert.strictEqual(urls.length, 1, 'exactly one path is probed');
+      assert.ok(urls[0].startsWith('/build.json?cb='), '/build.json is the one path');
+      assert.strictEqual(reloads, 0, 'the retired key never reloads the page');
 
-        // The current shape: a newer timestamp reloads
-        global.fetch = async () => ({ ok: true, json: async () => ({ timestamp: new Date(Date.now() + 86400000).toISOString() }) });
-        await omega._checkVersion();
-        assert.strictEqual(reloads, 1, 'a newer build.json timestamp reloads');
-      } finally {
-        global.fetch = originalFetch;
-        global.window.location.reload = originalReload;
-      }
+      // The current shape: a newer timestamp reloads
+      fetchStub.mock.mockImplementation(async () => ({ ok: true, json: async () => ({ timestamp: new Date(Date.now() + 86400000).toISOString() }) }));
+      await omega._checkVersion();
+      assert.strictEqual(reloads, 1, 'a newer build.json timestamp reloads');
     });
   }
 });

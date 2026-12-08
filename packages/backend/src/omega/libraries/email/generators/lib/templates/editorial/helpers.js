@@ -7,6 +7,7 @@
  * import from here; other templates (clean, future minimal/digest variants)
  * don't touch this file.
  */
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const { escape } = require('../newsletter-shared.js');
 
 const SERIF_FONT = 'Georgia, \'Times New Roman\', serif';
@@ -57,8 +58,7 @@ function stripSentence(body, sentence) {
     return body || '';
   }
 
-  const escaped = sentence.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`\\s*${escaped}\\s*`, '');
+  const pattern = new RegExp(`\\s*${escapeRegex(sentence)}\\s*`, '');
 
   return body.replace(pattern, ' ').trim();
 }

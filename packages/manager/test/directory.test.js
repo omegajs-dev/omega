@@ -8,14 +8,14 @@
  * zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/directory/index.js');
 const { OWNED_SECTIONS } = require('../src/services/directory/lib/blocks.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.DIRECTORY_SERVICE_ACCOUNT;
+after(applyEnv({ DIRECTORY_SERVICE_ACCOUNT: undefined }));
 
 const BRAND = { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' };
 const COMPANY = { id: 'parent-brand', name: 'Parent Brand', url: 'https://parent-brand.test', images: {} };

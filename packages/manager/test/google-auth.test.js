@@ -4,16 +4,16 @@
  * re-consents instead of 403ing), and the headless fail-fast (also covered
  * from the pipeline side in pipeline.test.js).
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const { GoogleOAuth2Client, GOOGLE_SCOPES, googleTokenStorePath, startAuthUrlReprint, CONSENT_REQUIRED } = require('../src/lib/google-auth.js');
 
 function tmpStore(tokens) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-google-auth-'));
+  const dir = mkTmp('omega-google-auth-');
   const storePath = path.join(dir, 'tokens.json');
   if (tokens) {
     fs.writeFileSync(storePath, JSON.stringify(tokens));
@@ -47,15 +47,13 @@ function flowClient(storePath, flow) {
 // ═══ Permission-seam diagnostics (2026-07-19 live find: the manage identity
 // had no role on a hand-minted project and the raw 403 diagnosed nothing) ═══
 
-function stubFetch(response) {
-  const original = global.fetch;
-  global.fetch = async () => ({
+function stubFetch(t, response) {
+  t.mock.method(global, 'fetch', async () => ({
     ok: response.ok,
     status: response.status,
     headers: { get: () => null },
     json: async () => response.body,
-  });
-  return () => { global.fetch = original; };
+  }));
 }
 
 function cachedStore(extra = {}) {
@@ -108,14 +106,9 @@ describe('google-auth', () => {
       expiry: Date.now() + 3_600_000,
     });
 
-    process.env.OMEGA_NON_INTERACTIVE = '1';
-    try {
-      // Headless, so the re-consent surfaces as the fail-fast error — proving
-      // the cached-but-underscoped token was NOT accepted
-      await assert.rejects(client(storePath).getAccessToken(), { message: /Google consent required/ });
-    } finally {
-      delete process.env.OMEGA_NON_INTERACTIVE;
-    }
+    // Headless, so the re-consent surfaces as the fail-fast error, proving
+    // the cached-but-underscoped token was NOT accepted
+    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => assert.rejects(client(storePath).getAccessToken(), { message: /Google consent required/ }));
   });
 
   test('google-auth: a subset grant re-consents too', async () => {
@@ -126,12 +119,7 @@ describe('google-auth', () => {
       scopes: ['https://www.googleapis.com/auth/firebase'],
     });
 
-    process.env.OMEGA_NON_INTERACTIVE = '1';
-    try {
-      await assert.rejects(client(storePath).getAccessToken(), { message: /Google consent required/ });
-    } finally {
-      delete process.env.OMEGA_NON_INTERACTIVE;
-    }
+    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => assert.rejects(client(storePath).getAccessToken(), { message: /Google consent required/ }));
   });
 
   test('google-auth: the headless consent throw is CODED — a pending human gate, not a failure (#228)', async () => {
@@ -143,16 +131,11 @@ describe('google-auth', () => {
       expiry: Date.now() + 3_600_000,
     });
 
-    process.env.OMEGA_NON_INTERACTIVE = '1';
-    try {
-      await assert.rejects(client(storePath).getAccessToken(), (error) => {
-        assert.strictEqual(error.code, CONSENT_REQUIRED, 'the walk classes it by code, never by message sniffing');
-        assert.match(error.message, /Google consent required/);
-        return true;
-      });
-    } finally {
-      delete process.env.OMEGA_NON_INTERACTIVE;
-    }
+    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => assert.rejects(client(storePath).getAccessToken(), (error) => {
+      assert.strictEqual(error.code, CONSENT_REQUIRED, 'the walk classes it by code, never by message sniffing');
+      assert.match(error.message, /Google consent required/);
+      return true;
+    }));
   });
 
   test('google-auth: saveTokens records the granted scopes', () => {
@@ -222,10 +205,10 @@ describe('google-auth', () => {
       log: (line) => lines.push(line),
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await delay(40);
     stop();
     const printedWhileOpen = lines.length;
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await delay(30);
 
     assert.ok(printedWhileOpen >= 2, `reprinted while waiting (got ${printedWhileOpen} lines)`);
     const printed = lines.join('\n');
@@ -234,44 +217,36 @@ describe('google-auth', () => {
     assert.strictEqual(lines.length, printedWhileOpen, 'stops the moment the flow settles');
   });
 
-  test('google-auth: 403s name the acting identity, grant command, and re-consent path', async () => {
+  test('google-auth: 403s name the acting identity, grant command, and re-consent path', async (t) => {
     const storePath = cachedStore({ account_email: 'itw.creative.works@gmail.com' });
-    const restore = stubFetch({
+    stubFetch(t, {
       ok: false,
       status: 403,
       body: { error: { message: 'The caller does not have permission', status: 'PERMISSION_DENIED' } },
     });
-    try {
-      await assert.rejects(client(storePath).makeRequest('https://cloudbilling.googleapis.com/v1/projects/omegajs/billingInfo'), (err) => {
-          assert.match(err.message, /The caller does not have permission/, 'keeps the raw API message');
-          assert.match(err.message, /acting Google identity: itw\.creative\.works@gmail\.com/, 'names the acting account');
-          assert.ok(err.message.includes(storePath), 'names the token store');
-          assert.ok(err.message.includes('gcloud projects add-iam-policy-binding omegajs --member=user:itw.creative.works@gmail.com --role=roles/owner'), 'gives the exact grant command with the project parsed from the URL');
-          assert.match(err.message, /consent as an owning account/, 'offers the re-consent alternative');
-          assert.strictEqual(err.status, 'PERMISSION_DENIED');
-          return true;
-        });
-    } finally {
-      restore();
-    }
+    await assert.rejects(client(storePath).makeRequest('https://cloudbilling.googleapis.com/v1/projects/omegajs/billingInfo'), (err) => {
+        assert.match(err.message, /The caller does not have permission/, 'keeps the raw API message');
+        assert.match(err.message, /acting Google identity: itw\.creative\.works@gmail\.com/, 'names the acting account');
+        assert.ok(err.message.includes(storePath), 'names the token store');
+        assert.ok(err.message.includes('gcloud projects add-iam-policy-binding omegajs --member=user:itw.creative.works@gmail.com --role=roles/owner'), 'gives the exact grant command with the project parsed from the URL');
+        assert.match(err.message, /consent as an owning account/, 'offers the re-consent alternative');
+        assert.strictEqual(err.status, 'PERMISSION_DENIED');
+        return true;
+      });
   });
 
-  test('google-auth: non-permission errors stay undecorated', async () => {
+  test('google-auth: non-permission errors stay undecorated', async (t) => {
     const storePath = cachedStore();
-    const restore = stubFetch({
+    stubFetch(t, {
       ok: false,
       status: 400,
       body: { error: { message: 'Invalid argument', status: 'INVALID_ARGUMENT' } },
     });
-    try {
-      await assert.rejects(client(storePath).makeRequest('https://firebase.googleapis.com/v1beta1/projects/omegajs'), (err) => {
-          assert.match(err.message, /Invalid argument/);
-          assert.ok(!err.message.includes('acting Google identity'), 'no identity block on non-403s');
-          return true;
-        });
-    } finally {
-      restore();
-    }
+    await assert.rejects(client(storePath).makeRequest('https://firebase.googleapis.com/v1beta1/projects/omegajs'), (err) => {
+        assert.match(err.message, /Invalid argument/);
+        assert.ok(!err.message.includes('acting Google identity'), 'no identity block on non-403s');
+        return true;
+      });
   });
 
   test('google-auth: saveTokens merges over the store — refresh saves keep account_email', () => {

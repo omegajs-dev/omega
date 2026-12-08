@@ -5,10 +5,9 @@
  * package.json rather than any config key.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, trackedFiles, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
 
 const {
   REPO_PROVIDERS,
@@ -180,13 +179,9 @@ describe('repo', () => {
     assert.strictEqual(pagesAddress(vercel, 'web'), null);
   });
 
-  test('brandVisibility: the brand root package.json `private` field, absent meaning private', (t) => {
-    const root = path.join(__dirname, '..', '.temp', `repo-visibility-${process.pid}`);
-    fs.rmSync(root, { recursive: true, force: true });
-    fs.mkdirSync(root, { recursive: true });
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  test('brandVisibility: the brand root package.json `private` field, absent meaning private', () => {
+    const root = writeTree({ 'package.json': JSON.stringify({ name: 'acme' }) }, 'omega-config-repo-visibility-');
 
-    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'acme' }));
     assert.strictEqual(brandVisibility(root), 'private', 'absent = private: every brand monorepo is private by default');
 
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'acme', private: true }));
@@ -202,13 +197,9 @@ describe('repo', () => {
   // C6: a MISSING manifest is the one expected absence. Anything else (a
   // manifest that does not parse, a permission error) is this machine being
   // broken, and 'private' is a plausible-looking answer that hides the break.
-  test('brandVisibility: a manifest that does not parse fails LOUDLY, never as private', (t) => {
-    const root = path.join(__dirname, '..', '.temp', `repo-visibility-broken-${process.pid}`);
-    fs.rmSync(root, { recursive: true, force: true });
-    fs.mkdirSync(root, { recursive: true });
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  test('brandVisibility: a manifest that does not parse fails LOUDLY, never as private', () => {
+    const root = writeTree({ 'package.json': '{ "name": "acme", ' }, 'omega-config-repo-visibility-broken-');
 
-    fs.writeFileSync(path.join(root, 'package.json'), '{ "name": "acme", ');
     assert.throws(() => brandVisibility(root), SyntaxError);
   });
 
@@ -218,9 +209,8 @@ describe('repo', () => {
     const root = path.join(__dirname, '..', '..', '..');
     const scopes = ['packages/*/src/**', 'docs/**', 'brands/*/config/**', 'agent-plugins/**'].map((glob) => `:(glob)${glob}`);
     const allowed = (file) => file.startsWith('packages/manager/src/migrate/') || file === 'docs/shared/breaking-changes.md';
-    const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...scopes], { cwd: root, encoding: 'utf8' })
-      .split('\0')
-      .filter((file) => file && !allowed(file) && fs.existsSync(path.join(root, file)));
+    const files = trackedFiles(root, scopes)
+      .filter((file) => !allowed(file) && fs.existsSync(path.join(root, file)));
     const hits = files.flatMap((file) => fs.readFileSync(path.join(root, file), 'utf8')
       .split('\n')
       .flatMap((line, index) => (/\brepo\.org\b|--org\b/.test(line) ? [`${file}:${index + 1}: ${line.trim()}`] : [])));

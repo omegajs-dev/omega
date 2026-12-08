@@ -4,9 +4,8 @@
  * `module.exports` hook is refused by name, and a missing one is skipped.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { defaultExport, runConsumerHook } = require('../src/run-consumer-hook.js');
@@ -27,20 +26,11 @@ export default async ({ build, ...rest }) => {
  * into it until the case ends.
  */
 function project(t, files) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-hook-')));
+  const dir = writeTree({ 'package.json': '{"name":"devkit-hook-consumer"}', ...files }, 'devkit-hook-');
   const cwd = process.cwd();
 
-  fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"devkit-hook-consumer"}');
-  for (const [rel, contents] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-    fs.writeFileSync(path.join(dir, rel), contents);
-  }
-
   process.chdir(dir);
-  t.after(() => {
-    process.chdir(cwd);
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
+  t.after(() => process.chdir(cwd));
   return dir;
 }
 

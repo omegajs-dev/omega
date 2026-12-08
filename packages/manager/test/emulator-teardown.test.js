@@ -14,10 +14,10 @@
  * process that boots one, tears it down with the helper, and EXITS.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/devkit/test');
+const { describe, test, after, alive, groupLives, endTree, mkTmp } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
-const { setTimeout: sleep } = require('node:timers/promises');
+const { setTimeout: delay } = require('node:timers/promises');
 const { realpathSync } = require('node:fs');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -84,7 +84,7 @@ stray.unref();
 process.stdout.write('stray ' + stray.pid + '\\n');
 `;
 
-const scripts = jetpack.tmpDir({ prefix: 'omega-emulator-teardown' });
+const scripts = jetpack.cwd(mkTmp('omega-emulator-teardown'));
 scripts.write('stub.js', STUB);
 scripts.write('driver.js', DRIVER);
 scripts.write('sleeper.js', SLEEPER);
@@ -98,21 +98,10 @@ const STRAY_STUB_PATH = join(scripts.cwd(), 'stray-stub.js');
 // on a tick (a cloud container's) takes about two seconds, so the window
 // outlasts that and still sits far under the stub's 60-second sleep.
 const GROUP_GONE_WINDOW_MS = 5000;
-const GROUP_GONE_POLL_MS = 20;
 
-/** @returns {Promise<boolean>} True once no process in the group answers. */
-async function groupGone(pid) {
-  const deadline = Date.now() + GROUP_GONE_WINDOW_MS;
-  while (Date.now() < deadline) {
-    try {
-      process.kill(-pid, 0);
-    } catch {
-      return true;
-    }
-    await sleep(GROUP_GONE_POLL_MS);
-  }
-
-  return false;
+/** Wait until no process in the group <pid> leads answers. */
+function groupGone(t, pid, why) {
+  return t.waitFor(() => assert.ok(!groupLives(pid), why), { timeout: GROUP_GONE_WINDOW_MS });
 }
 
 // ─── The collection pass (#460) ──────────────────────────────────────────────
@@ -123,27 +112,9 @@ async function groupGone(pid) {
 const spawned = new Set();
 const laneDirs = new Set();
 
-/** @returns {boolean} True while the pid still answers. */
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-}
-
-/** @returns {Promise<boolean>} True once the pid stops answering. */
-async function processGone(pid) {
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    if (!alive(pid)) {
-      return true;
-    }
-    await sleep(20);
-  }
-
-  return false;
+/** Wait until <pid> stops answering. */
+function processGone(t, pid, why) {
+  return t.waitFor(() => assert.ok(!alive(pid), why), { timeout: 1000 });
 }
 
 /**
@@ -172,22 +143,15 @@ function spawnFakeEmulator({ projectId, rules }) {
 }
 
 describe('emulator-teardown', () => {
-  after(async () => {
-    await (() => jetpack.remove(scripts.cwd()))();
-    await (() => {
-      for (const pid of spawned) {
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch { /* already gone */ }
-      }
+  after(() => {
+    for (const pid of spawned) endTree(pid, 'SIGKILL');
 
-      for (const dir of laneDirs) {
-        jetpack.remove(dir);
-      }
-    })();
+    for (const dir of laneDirs) {
+      jetpack.remove(dir);
+    }
   });
 
-  test('teardown: node exits after a stop, with the pipe-holding grandchild gone', async () => {
+  test('teardown: node exits after a stop, with the pipe-holding grandchild gone', async (t) => {
     const driver = spawn(process.execPath, [DRIVER_PATH, HELPER, STUB_PATH], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
 
     let log = '';
@@ -196,17 +160,15 @@ describe('emulator-teardown', () => {
     const exited = once(driver, 'exit').then(([code]) => code);
     // ref: false — a won race must not hold THIS process open for the rest of
     // the window either. The live driver keeps the loop alive while it matters.
-    const hung = sleep(20000, 'HUNG', { ref: false });
+    const hung = delay(20000, 'HUNG', { ref: false });
     const outcome = await Promise.race([exited, hung]);
 
     if (outcome === 'HUNG') {
-      // Never leave a group behind for the next lane to trip over — the driver's
-      // own, and the stub group it left holding the pipes.
-      for (const pid of [driver.pid, Number(log.match(/group (\d+)/)?.[1])]) {
-        try {
-          process.kill(-pid, 'SIGKILL');
-        } catch { /* already gone */ }
-      }
+      // Never leave a group behind for the next lane to trip over: the driver's
+      // own, and the stub group it left holding the pipes, once the driver named it.
+      endTree(driver.pid, 'SIGKILL');
+      const stub = log.match(/group (\d+)/);
+      if (stub) endTree(Number(stub[1]), 'SIGKILL');
     }
 
     assert.notStrictEqual(outcome, 'HUNG', `node never exited after the teardown — a pipe is still held:\n${log}`);
@@ -214,10 +176,10 @@ describe('emulator-teardown', () => {
     assert.match(log, /stopped/, 'the teardown resolved');
 
     const group = Number(log.match(/group (\d+)/)[1]);
-    assert.strictEqual(await groupGone(group), true, 'the child that inherited the pipes was signalled too, not just the leader');
+    await groupGone(t, group, 'the child that inherited the pipes was signalled too, not just the leader');
   });
 
-  test('teardown: a group that ignores SIGTERM is SIGKILLed inside the backstop window', async () => {
+  test('teardown: a group that ignores SIGTERM is SIGKILLed inside the backstop window', async (t) => {
     const child = spawn(process.execPath, [STUB_PATH, 'hold-sigterm'], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
 
     child.stderr.on('data', () => {});
@@ -230,10 +192,10 @@ describe('emulator-teardown', () => {
     assert.ok(elapsed < 5000, `the teardown returned in ${elapsed}ms, not inside its backstop window`);
     assert.strictEqual(child.stdout.destroyed, true, 'the readable pipe was released');
     assert.strictEqual(child.stderr.destroyed, true, 'the error pipe was released');
-    assert.strictEqual(await groupGone(child.pid), true, 'SIGKILL reached the whole group');
+    await groupGone(t, child.pid, 'SIGKILL reached the whole group');
   });
 
-  test('collection: the detached emulator a dead CLI left behind is collected', async () => {
+  test('collection: the detached emulator a dead CLI left behind is collected', async (t) => {
     const projectId = 'demo-omega-collect-test';
     const { dir, rules } = laneDir('omega-collect-lane');
 
@@ -256,10 +218,10 @@ describe('emulator-teardown', () => {
     const report = await stopProcessGroup(cli, { collect: { projectId, dir } });
 
     assert.deepStrictEqual(report.collected, [strayPid], 'the stop path reported the stray it collected');
-    assert.strictEqual(await processGone(strayPid), true, 'the leaked emulator is dead after the stop path ran');
+    await processGone(t, strayPid, 'the leaked emulator is dead after the stop path ran');
   });
 
-  test('collection: a process this lane cannot prove is its own is spared, not killed', async () => {
+  test('collection: a process this lane cannot prove is its own is spared, not killed', async (t) => {
     const projectId = 'demo-omega-collect-test';
     const { dir, rules } = laneDir('omega-collect-lane');
 
@@ -274,7 +236,7 @@ describe('emulator-teardown', () => {
 
     assert.deepStrictEqual(report.collected, [mine], 'only the emulator this lane could prove was its own was collected');
     assert.deepStrictEqual(report.spared, [otherLane], 'the same project from another run was reported, not killed');
-    assert.strictEqual(await processGone(mine), true, 'this lane collected its own');
+    await processGone(t, mine, 'this lane collected its own');
     assert.strictEqual(alive(otherProject), true, 'a different project id survived the collection pass');
     assert.strictEqual(alive(otherLane), true, 'a different lane dir survived the collection pass');
   });

@@ -4,20 +4,17 @@
  * Run: node --test scripts/agent-plugins-quality.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { spawnSync } = require('child_process');
-const fs = require('fs');
+const { describe, test, runOk } = require('@omega.js/devkit/test');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const path = require('path');
 
 const { ROOT, readJson, project } = require('./agent-plugins-fixtures');
 
 const QUALITY_HOOK = path.join(ROOT, 'agent-plugins', 'claude', 'hooks', 'quality', 'run.sh');
 
-// One script serves both events, so every call names the event it is playing.
-const quality = (payload) => spawnSync(QUALITY_HOOK, {
-  input: JSON.stringify(payload),
-  encoding: 'utf8',
-});
+// One script serves both events, so every call names the event it is playing;
+// the hook exits 0 on both, so a call answers its stdout.
+const quality = (payload) => runOk(QUALITY_HOOK, [], { input: JSON.stringify(payload) });
 
 const edited = (dir, relative, session) => quality({
   hook_event_name: 'PostToolUse',
@@ -31,10 +28,9 @@ const stopped = (session, stopHookActive) => quality({
   stop_hook_active: Boolean(stopHookActive),
 });
 
-const context = (result) => {
-  assert.strictEqual(result.status, 0, `hook exited ${result.status}: ${result.stderr}`);
-  if (!result.stdout) return '';
-  return JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+const context = (stdout) => {
+  if (!stdout) return '';
+  return JSON.parse(stdout).hookSpecificOutput.additionalContext;
 };
 
 let qualitySessions = 0;
@@ -56,38 +52,34 @@ describe('agent-plugins-quality', () => {
     for (const [file, skills] of table) {
       const context2 = context(edited(dir, file, qualitySession()));
       for (const skill of skills) {
-        assert.match(context2, new RegExp(skill), `${file} did not ask for ${skill}`);
+        assert.match(context2, new RegExp(escapeRegex(skill)), `${file} did not ask for ${skill}`);
       }
-      assert.match(context2, new RegExp(file.replace(/[/.]/g, '\\$&')), `${file} is not named in the reminder`);
+      assert.match(context2, new RegExp(escapeRegex(file)), `${file} is not named in the reminder`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('quality: a non-web file is silent', () => {
     const dir = project({ name: 'a-brand', dependencies: { '@omega.js/web': '^1.0.0' } });
     for (const quiet of ['src/lib/helper.js', 'README.md', 'test/build/x.test.js']) {
-      assert.strictEqual(edited(dir, quiet, qualitySession()).stdout, '', `${quiet} was not silent`);
+      assert.strictEqual(edited(dir, quiet, qualitySession()), '', `${quiet} was not silent`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('quality: projects without @omega.js deps are never policed', () => {
     const dir = project({ name: 'somebody-else', dependencies: { react: '^19.0.0' } });
-    assert.strictEqual(edited(dir, 'src/pages/index.html', qualitySession()).stdout, '');
-    fs.rmSync(dir, { recursive: true, force: true });
+    assert.strictEqual(edited(dir, 'src/pages/index.html', qualitySession()), '');
   });
 
   test('quality: a skill is named once per session, and the Stop pass still counts every file', () => {
     const dir = project({ name: 'a-brand', dependencies: { '@omega.js/web': '^1.0.0' } });
     const session = qualitySession();
     assert.match(context(edited(dir, 'src/pages/index.html', session)), /omega:seo/);
-    assert.strictEqual(edited(dir, 'src/pages/about.html', session).stdout, '', 'the second page re-asked');
+    assert.strictEqual(edited(dir, 'src/pages/about.html', session), '', 'the second page re-asked');
 
     const context2 = context(stopped(session));
     assert.match(context2, /2 web surface\(s\)/);
     assert.match(context2, /index\.html/);
     assert.match(context2, /about\.html/);
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('quality: Stop blocks once on edited surfaces, then lets the sign-off through', () => {
@@ -95,13 +87,12 @@ describe('agent-plugins-quality', () => {
     const session = qualitySession();
     edited(dir, 'src/assets/css/main.scss', session);
 
-    const blocked = JSON.parse(stopped(session).stdout);
+    const blocked = JSON.parse(stopped(session));
     assert.strictEqual(blocked.decision, 'block');
     assert.match(blocked.reason, /omega:quality/);
     assert.match(blocked.hookSpecificOutput.additionalContext, /omega:accessibility, omega:brandcheck/);
 
-    assert.strictEqual(stopped(session).stdout, '', 'the block repeated with nothing new edited');
-    fs.rmSync(dir, { recursive: true, force: true });
+    assert.strictEqual(stopped(session), '', 'the block repeated with nothing new edited');
   });
 
   test('quality: a path with a space survives the Stop pass whole', () => {
@@ -117,18 +108,16 @@ describe('agent-plugins-quality', () => {
     const line = context2.split('\n').find((l) => l.startsWith('Before signing off'));
     const listed = line.match(/checklists in: (.*?)\./)[1].split(', ');
     assert.deepStrictEqual(listed, ['omega:accessibility', 'omega:seo']);
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('quality: Stop is silent with no web edit, and while a block is already active', () => {
     const clean = qualitySession();
-    assert.strictEqual(stopped(clean).stdout, '');
+    assert.strictEqual(stopped(clean), '');
 
     const dir = project({ name: 'a-brand', dependencies: { '@omega.js/web': '^1.0.0' } });
     const session = qualitySession();
     edited(dir, 'src/pages/index.html', session);
-    assert.strictEqual(stopped(session, true).stdout, '', 'blocked again inside its own block');
-    fs.rmSync(dir, { recursive: true, force: true });
+    assert.strictEqual(stopped(session, true), '', 'blocked again inside its own block');
   });
 
   test('quality: hooks.json wires the same script on PostToolUse Write|Edit and Stop', () => {

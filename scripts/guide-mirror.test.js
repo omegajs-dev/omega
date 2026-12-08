@@ -12,6 +12,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -115,7 +116,7 @@ describe('guide-mirror', () => {
       const line = section.split('\n').find((text) => text.includes('designated test consumer'));
       assert.ok(start !== -1 && line, `${name}: no designated test consumer under For Framework Development`);
       assert.ok(line.includes(`brands/playground-omega/targets/${name}`), `${name}: the consumer is not its playground target`);
-      return line.replace(/^\d+\.\s*/, '').replace(new RegExp(`\\b${name}\\b`, 'g'), '<framework>');
+      return line.replace(/^\d+\.\s*/, '').replace(new RegExp(`\\b${escapeRegex(name)}\\b`, 'g'), '<framework>');
     });
     assert.strictEqual(new Set(lines).size, 1, `the four lines differ:\n${lines.join('\n')}`);
   });

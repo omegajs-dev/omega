@@ -4,10 +4,9 @@
  * a Cloudflare fake for hosting, the service runner, and the answers a fully
  * converged project gives.
  */
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
+const { mkTmp } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../../src/config.js');
 const service = require('../../src/services/cloud/index.js');
@@ -34,7 +33,7 @@ const DEFAULT_ROOT_CONFIG = `{\n  brand: { id: 'fixture-brand' },\n}\n`;
 // Every fixture root is a real brand root: the auth redirect confirm and the
 // VAPID paste-back land in config/omega.json5
 function tmpRoot(source = DEFAULT_ROOT_CONFIG) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-fb-'));
+  const root = mkTmp('omega-manager-fb-');
   jetpack.write(path.join(root, 'config', 'omega.json5'), source);
   return root;
 }

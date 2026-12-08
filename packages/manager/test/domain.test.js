@@ -6,7 +6,7 @@
  * IP-whitelist walkthrough (#698), and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { stripVTControlCharacters } = require('node:util');
 const JSON5 = require('json5');
@@ -15,12 +15,11 @@ const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/domain/index.js');
 const { NamecheapAPI, API_ACCESS_URL, isWhitelistError } = require('../src/services/domain/lib/namecheap-api.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
+const { waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.CLOUDFLARE_TOKEN;
-delete process.env.NAMECHEAP_USERNAME;
-delete process.env.NAMECHEAP_API_KEY;
+after(applyEnv({ CLOUDFLARE_TOKEN: undefined, NAMECHEAP_USERNAME: undefined, NAMECHEAP_API_KEY: undefined }));
 
 const DOMAIN = 'fixture-brand.test';
 // Cloudflare returns these unsorted — handlers must sort before comparing
@@ -101,19 +100,6 @@ function fakeNamecheap({ current = [], getDnsError = null, rejections = 0 } = {}
   return api;
 }
 
-/** Run fn with console.log captured; returns the joined lines. */
-async function captureLogAsync(fn) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    await fn();
-  } finally {
-    console.log = original;
-  }
-  return stripVTControlCharacters(lines.join('\n'));
-}
-
 function runService(config, { cloudflare, namecheap, options = {}, brandRoot } = {}) {
   return service.run({
     brandId: 'fixture-brand',
@@ -138,26 +124,16 @@ const REGISTRAR_ASK_CONFIG = `{
 `;
 
 /** Run fn with the registrar's credentials in the env, so the ask is the only gate. */
-async function withRegistrarCredentials(fn) {
-  process.env.CLOUDFLARE_TOKEN = 'fixture-cf-token';
-  process.env.NAMECHEAP_USERNAME = 'fixture-user';
-  process.env.NAMECHEAP_API_KEY = 'fixture-key';
-  try {
-    return await fn();
-  } finally {
-    delete process.env.CLOUDFLARE_TOKEN;
-    delete process.env.NAMECHEAP_USERNAME;
-    delete process.env.NAMECHEAP_API_KEY;
-  }
+function withRegistrarCredentials(fn) {
+  return withEnv({ CLOUDFLARE_TOKEN: 'fixture-cf-token', NAMECHEAP_USERNAME: 'fixture-user', NAMECHEAP_API_KEY: 'fixture-key' }, fn);
 }
 
 describe('domain', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
-  test('domain: headless with no registrar picked skips, printing the line that names domain.providers', async () => {
-    let result;
-    const printed = await captureLogAsync(async () => {
-      result = await runService(brandConfig({ provider: null }));
-    });
+  test('domain: headless with no registrar picked skips, printing the line that names domain.providers', async (t) => {
+    const lines = captureConsole(t);
+    const result = await runService(brandConfig({ provider: null }));
+    const printed = stripVTControlCharacters(lines.join('\n'));
 
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /domain\.providers/);
@@ -330,25 +306,20 @@ describe('domain', () => {
   });
 
   // ─── The IP-whitelist walkthrough (#698) ─────────────────────────────────────
-  test('domain: the client tags a whitelist rejection with its code and the caller IP (#698)', async () => {
-    const realFetch = global.fetch;
-    global.fetch = async (url) => (String(url).includes('ipify')
+  test('domain: the client tags a whitelist rejection with its code and the caller IP (#698)', async (t) => {
+    t.mock.method(global, 'fetch', async (url) => (String(url).includes('ipify')
       ? { json: async () => ({ ip: CLIENT_IP }) }
-      : { text: async () => '<?xml version="1.0" encoding="utf-8"?><ApiResponse Status="ERROR"><Errors><Error Number="1011102">API Key is invalid or API access has not been enabled</Error></Errors></ApiResponse>' });
+      : { text: async () => '<?xml version="1.0" encoding="utf-8"?><ApiResponse Status="ERROR"><Errors><Error Number="1011102">API Key is invalid or API access has not been enabled</Error></Errors></ApiResponse>' }));
 
-    try {
-      const api = new NamecheapAPI({ username: 'fixture-user', apiKey: 'fixture-key' });
-      const error = await api.getDns('fixture-brand', 'test').then(() => null, (e) => e);
+    const api = new NamecheapAPI({ username: 'fixture-user', apiKey: 'fixture-key' });
+    const error = await api.getDns('fixture-brand', 'test').then(() => null, (e) => e);
 
-      assert.ok(error, 'a Status="ERROR" response throws');
-      assert.strictEqual(error.namecheapCode, '1011102');
-      assert.strictEqual(error.clientIp, CLIENT_IP, 'the walkthrough gets the IP to whitelist off the error');
-      assert.strictEqual(isWhitelistError(error), true);
-      // Every other API failure stays on the plain warn path
-      assert.strictEqual(isWhitelistError(new Error('Namecheap API error: Domain not found')), false);
-    } finally {
-      global.fetch = realFetch;
-    }
+    assert.ok(error, 'a Status="ERROR" response throws');
+    assert.strictEqual(error.namecheapCode, '1011102');
+    assert.strictEqual(error.clientIp, CLIENT_IP, 'the walkthrough gets the IP to whitelist off the error');
+    assert.strictEqual(isWhitelistError(error), true);
+    // Every other API failure stays on the plain warn path
+    assert.strictEqual(isWhitelistError(new Error('Namecheap API error: Domain not found')), false);
   });
 
   test('domain: a whitelist rejection opens the API access page with the IP and rechecks until it passes (#698)', async () => {
@@ -363,7 +334,7 @@ describe('domain', () => {
     try {
       const run = runService(brandConfig(), { cloudflare: fakeCloudflare(zone), namecheap });
 
-      await tty.waitFor(`Add ${CLIENT_IP} under "Whitelisted IPs"`);
+      await waitForOutput(tty.streams, `Add ${CLIENT_IP} under "Whitelisted IPs"`);
       await tty.answer('Press Enter to open the Namecheap API access page', '\r');
       await tty.answer('(enter)=check now, (s)=skip', '\r');
       const result = await run;
@@ -378,22 +349,21 @@ describe('domain', () => {
     }
   });
 
-  test('domain: a recheck that fails for a NEW reason reports THAT error, not the stale whitelist one (#698)', async () => {
+  test('domain: a recheck that fails for a NEW reason reports THAT error, not the stale whitelist one (#698)', async (t) => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'pending', name_servers: CF_NS };
     // The whitelist stops the first read; by the recheck the IP is on the list
     // and Namecheap answers with the real problem — the domain isn't in the account
     const namecheap = fakeNamecheap({ rejections: 1, getDnsError: 'Namecheap API error: Domain not found' });
     setBrowserOpener(async () => true);
     const tty = openTtyPrompt();
-    let result;
 
     try {
-      const printed = await captureLogAsync(async () => {
-        const run = runService(brandConfig(), { cloudflare: fakeCloudflare(zone), namecheap });
+      const lines = captureConsole(t);
+      const run = runService(brandConfig(), { cloudflare: fakeCloudflare(zone), namecheap });
 
-        await tty.answer('Press Enter to open the Namecheap API access page', '\r');
-        result = await run;
-      });
+      await tty.answer('Press Enter to open the Namecheap API access page', '\r');
+      const result = await run;
+      const printed = stripVTControlCharacters(lines.join('\n'));
 
       assert.match(printed, /Domain not found/, 'the recheck error is printed, never swallowed');
       assert.match(printed, /not purchased\?/, 'the non-whitelist hint is reachable on this branch');

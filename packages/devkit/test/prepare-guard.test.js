@@ -12,24 +12,16 @@
 // `scripts.prepare` on every build.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, runOk, describeRun, withEnv, captureConsole } = require('@omega.js/devkit/test');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 
 const guardPrepare = require('../tools/prepare-guard');
 const { prepareDecision, rewire, GUARDED_PREPARE, UNGUARDED_PREPARE } = guardPrepare;
 const local = require('../src/local');
 
 const GUARD = path.join(__dirname, '..', 'tools', 'prepare-guard.js');
-
-/** Fresh scratch dir (real path — macOS /var is a symlink), cleaned after the test. */
-function makeScratch(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-prepare-guard-')));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
 
 /**
  * Write a scratch monorepo (package.json named "omega" + a packages/devkit
@@ -115,12 +107,7 @@ function writeConsumer(dir, packageDir) {
  * @returns {{status: number, stdout: string, stderr: string}}
  */
 function npm(args, cwd) {
-  const result = spawnSync('npm', [...args, '--offline', '--no-audit', '--no-fund'], {
-    cwd,
-    encoding: 'utf8',
-    shell: process.platform === 'win32',
-  });
-  return { status: result.status, stdout: result.stdout || '', stderr: result.stderr || '' };
+  return run('npm', [...args, '--offline', '--no-audit', '--no-fund'], { cwd });
 }
 
 /** How many times the scratch package's prepare has built. */
@@ -128,16 +115,10 @@ function buildCount(buildsLog) {
   return fs.existsSync(buildsLog) ? fs.readFileSync(buildsLog, 'utf8').trim().split('\n').filter(Boolean).length : 0;
 }
 
-/** Capture console.warn around a call, restoring after. */
-function captured(fn) {
-  const warnings = [];
-  const original = console.warn;
-  console.warn = (...args) => warnings.push(args.join(' '));
-  try {
-    return { result: fn(), warnings: warnings.join('\n') };
-  } finally {
-    console.warn = original;
-  }
+/** Capture the case <t>'s console.warn from a call on. */
+function captured(t, fn) {
+  const warnings = captureConsole(t, ['warn']);
+  return { result: fn(), warnings: warnings.join('\n') };
 }
 
 // ── staying wired ───────────────────────────────────────────────────────────
@@ -212,8 +193,8 @@ function linkPreparePackage(scratchRoot) {
 
 describe('prepare-guard', () => {
   // ── the decision ────────────────────────────────────────────────────────────
-  test('a consumer install reaching into the monorepo skips the prepare', (t) => {
-    const scratch = makeScratch(t);
+  test('a consumer install reaching into the monorepo skips the prepare', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
     const consumer = path.join(scratch, '..', 'brand');
 
@@ -228,7 +209,7 @@ describe('prepare-guard', () => {
   });
 
   test('an uninstalled checkout skips on any install, wherever the root is (npm reifies a linked prepare before that checkout is installed)', (t) => {
-    const scratch = makeScratch(t);
+    const scratch = mkTmp('omega-prepare-guard-');
     const { root, packageDir } = writeMonorepo(path.join(scratch, 'monorepo'), { installed: false });
 
     // A brand outside the checkout, and a brand INSIDE it (the snapshot a nested
@@ -239,7 +220,7 @@ describe('prepare-guard', () => {
       assert.strictEqual(decision.reason, 'monorepo-uninstalled');
     }
 
-    const { result, warnings } = captured(() => guardPrepare({ packageDir, env: { npm_command: 'ci', npm_config_local_prefix: path.join(scratch, 'brand') } }));
+    const { result, warnings } = captured(t, () => guardPrepare({ packageDir, env: { npm_command: 'ci', npm_config_local_prefix: path.join(scratch, 'brand') } }));
     assert.strictEqual(result, false);
     assert.match(warnings, /not installed yet/);
 
@@ -248,8 +229,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(prepareDecision({ packageDir, env: { npm_command: 'install', npm_config_local_prefix: root } }).skip, false);
   });
 
-  test('npm ci in a consumer skips too — it installs the tree the same way', (t) => {
-    const scratch = makeScratch(t);
+  test('npm ci in a consumer skips too — it installs the tree the same way', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
 
     const decision = prepareDecision({
@@ -260,8 +241,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(decision.skip, true);
   });
 
-  test('INIT_CWD is the fallback when npm names no local prefix', (t) => {
-    const scratch = makeScratch(t);
+  test('INIT_CWD is the fallback when npm names no local prefix', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
 
     const decision = prepareDecision({
@@ -273,8 +254,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(decision.reason, 'consumer-install');
   });
 
-  test("the monorepo's own root install builds", (t) => {
-    const scratch = makeScratch(t);
+  test("the monorepo's own root install builds", () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
 
     const decision = prepareDecision({
@@ -286,8 +267,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(decision.reason, 'monorepo-install');
   });
 
-  test('a workspace install builds — npm runs it from the monorepo root', (t) => {
-    const scratch = makeScratch(t);
+  test('a workspace install builds — npm runs it from the monorepo root', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
 
     const decision = prepareDecision({
@@ -304,8 +285,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(decision.reason, 'monorepo-install');
   });
 
-  test('an install typed inside the package builds — its root is still the monorepo', (t) => {
-    const scratch = makeScratch(t);
+  test('an install typed inside the package builds — its root is still the monorepo', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
 
     const decision = prepareDecision({
@@ -316,8 +297,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(decision.skip, false);
   });
 
-  test('an install from a brand INSIDE the monorepo builds — it is a monorepo workflow', (t) => {
-    const scratch = makeScratch(t);
+  test('an install from a brand INSIDE the monorepo builds — it is a monorepo workflow', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
     const brand = path.join(scratch, 'brands', 'sandbox-brand');
     fs.mkdirSync(brand, { recursive: true });
@@ -331,8 +312,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(decision.reason, 'monorepo-install');
   });
 
-  test('npm update, rebuild and dedupe in a consumer skip too — each re-runs a file:-linked prepare', (t) => {
-    const scratch = makeScratch(t);
+  test('npm update, rebuild and dedupe in a consumer skip too — each re-runs a file:-linked prepare', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
     const consumer = path.join(scratch, '..', 'brand');
 
@@ -346,8 +327,8 @@ describe('prepare-guard', () => {
     }
   });
 
-  test("the monorepo's own update/rebuild/dedupe still builds", (t) => {
-    const scratch = makeScratch(t);
+  test("the monorepo's own update/rebuild/dedupe still builds", () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
 
     for (const command of ['update', 'rebuild', 'dedupe']) {
@@ -360,8 +341,8 @@ describe('prepare-guard', () => {
     }
   });
 
-  test('the pack/publish prepare lane always builds, wherever it was invoked from', (t) => {
-    const scratch = makeScratch(t);
+  test('the pack/publish prepare lane always builds, wherever it was invoked from', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
     const elsewhere = path.join(scratch, '..', 'elsewhere');
 
@@ -375,8 +356,8 @@ describe('prepare-guard', () => {
     }
   });
 
-  test('a manual `npm run prepare` builds — run-script is not an install', (t) => {
-    const scratch = makeScratch(t);
+  test('a manual `npm run prepare` builds — run-script is not an install', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
 
     const decision = prepareDecision({
@@ -388,8 +369,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(decision.reason, 'not-install');
   });
 
-  test('a package outside any monorepo checkout builds', (t) => {
-    const scratch = makeScratch(t);
+  test('a package outside any monorepo checkout builds', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const loose = path.join(scratch, 'loose-package');
     fs.mkdirSync(loose, { recursive: true });
     fs.writeFileSync(path.join(loose, 'package.json'), JSON.stringify({ name: '@omega.js/widget', version: '1.0.0' }));
@@ -403,8 +384,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(decision.reason, 'no-monorepo');
   });
 
-  test('an install that names no root builds — no evidence is not evidence of a consumer', (t) => {
-    const scratch = makeScratch(t);
+  test('an install that names no root builds — no evidence is not evidence of a consumer', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
 
     const decision = prepareDecision({ packageDir, env: { npm_command: 'install' } });
@@ -415,11 +396,11 @@ describe('prepare-guard', () => {
 
   // ── the gate ────────────────────────────────────────────────────────────────
   test('the gate returns false and prints ONE line naming the package, the install and the watch', (t) => {
-    const scratch = makeScratch(t);
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
     const consumer = path.join(scratch, '..', 'brand');
 
-    const { result, warnings } = captured(() => guardPrepare({
+    const { result, warnings } = captured(t, () => guardPrepare({
       packageDir,
       env: { npm_command: 'install', npm_config_local_prefix: consumer },
     }));
@@ -427,15 +408,15 @@ describe('prepare-guard', () => {
     assert.strictEqual(result, false);
     assert.strictEqual(warnings.split('\n').length, 1);
     assert.match(warnings, /@omega\.js\/widget/);
-    assert.match(warnings, new RegExp(path.resolve(consumer).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(warnings, new RegExp(escapeRegex(path.resolve(consumer))));
     assert.match(warnings, /npm start/);
   });
 
   test('the gate returns true and stays silent for a monorepo install', (t) => {
-    const scratch = makeScratch(t);
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
 
-    const { result, warnings } = captured(() => guardPrepare({
+    const { result, warnings } = captured(t, () => guardPrepare({
       packageDir,
       env: { npm_command: 'install', npm_config_local_prefix: scratch },
     }));
@@ -445,8 +426,8 @@ describe('prepare-guard', () => {
   });
 
   // ── real npm ────────────────────────────────────────────────────────────────
-  test('WITHOUT the guard, a consumer npm install rebuilds the linked package (the bug)', (t) => {
-    const scratch = makeScratch(t);
+  test('WITHOUT the guard, a consumer npm install rebuilds the linked package (the bug)', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { root, packageDir, buildsLog } = writeMonorepo(path.join(scratch, 'monorepo'), { guarded: false });
     const consumer = writeConsumer(path.join(scratch, 'brand'), packageDir);
 
@@ -459,8 +440,8 @@ describe('prepare-guard', () => {
     assert.ok(buildCount(buildsLog) > afterMonorepoInstall, 'npm ran the prepare inside the monorepo package');
   });
 
-  test('WITH the guard, a consumer npm install leaves the linked package untouched', (t) => {
-    const scratch = makeScratch(t);
+  test('WITH the guard, a consumer npm install leaves the linked package untouched', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { root, packageDir, buildsLog } = writeMonorepo(path.join(scratch, 'monorepo'));
     const consumer = writeConsumer(path.join(scratch, 'brand'), packageDir);
 
@@ -469,61 +450,53 @@ describe('prepare-guard', () => {
     assert.ok(afterMonorepoInstall >= 1, 'the monorepo install still builds');
 
     const install = npm(['install'], consumer);
-    assert.strictEqual(install.status, 0, install.stderr);
+    assert.strictEqual(install.status, 0, describeRun(install));
     assert.strictEqual(buildCount(buildsLog), afterMonorepoInstall, 'no rebuild inside the monorepo package');
     assert.ok(fs.existsSync(path.join(consumer, 'node_modules', '@omega.js', 'widget')), 'the link is still installed');
 
     // Same install with the lifecycle output shown: the notice is on the wire
     fs.rmSync(path.join(consumer, 'node_modules'), { recursive: true, force: true });
     const loud = npm(['install', '--foreground-scripts'], consumer);
-    assert.strictEqual(loud.status, 0, loud.stderr);
+    assert.strictEqual(loud.status, 0, describeRun(loud));
     assert.strictEqual(buildCount(buildsLog), afterMonorepoInstall, 'still no rebuild');
     assert.match(`${loud.stdout}${loud.stderr}`, /skipped @omega\.js\/widget's prepare/);
   });
 
-  test('WITH the guard, `npm pack` in the linked package still builds its dist', (t) => {
-    const scratch = makeScratch(t);
+  test('WITH the guard, `npm pack` in the linked package still builds its dist', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const { root, packageDir, buildsLog } = writeMonorepo(path.join(scratch, 'monorepo'));
 
     assert.strictEqual(npm(['install'], root).status, 0);
     const afterMonorepoInstall = buildCount(buildsLog);
 
     const pack = npm(['pack', '--dry-run'], packageDir);
-    assert.strictEqual(pack.status, 0, pack.stderr);
+    assert.strictEqual(pack.status, 0, describeRun(pack));
     assert.strictEqual(buildCount(buildsLog), afterMonorepoInstall + 1, 'the publish lane built');
   });
 
-  test('a real prepare-package build overwrites the gate (why rewire exists)', (t) => {
-    const scratch = makeScratch(t);
+  test('a real prepare-package build overwrites the gate (why rewire exists)', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const packageDir = writePreparable(path.join(scratch, 'widget'), { hooked: false });
 
-    const built = spawnSync(process.execPath, ['-e', `require('${require.resolve('prepare-package')}')()`], {
-      cwd: packageDir,
-      encoding: 'utf8',
-    });
+    runOk(process.execPath, ['-e', `require('${require.resolve('prepare-package')}')()`], { cwd: packageDir });
 
-    assert.strictEqual(built.status, 0, built.stderr);
     assert.strictEqual(prepareScript(packageDir), UNGUARDED_PREPARE, 'prepare-package owns scripts.prepare');
   });
 
-  test('the after CHAIN puts the gate back on every real prepare-package build', (t) => {
-    const scratch = makeScratch(t);
+  test('the after CHAIN puts the gate back on every real prepare-package build', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const packageDir = writePreparable(path.join(scratch, 'widget'));
 
-    const built = spawnSync(process.execPath, ['-e', `require('${require.resolve('prepare-package')}')()`], {
-      cwd: packageDir,
-      encoding: 'utf8',
-    });
+    runOk(process.execPath, ['-e', `require('${require.resolve('prepare-package')}')()`], { cwd: packageDir });
 
-    assert.strictEqual(built.status, 0, built.stderr);
     // Every entry of the array runs, not just the first: the gate is the LAST one
     assert.ok(fs.existsSync(path.join(packageDir, 'first-hook.txt')), 'the first after hook ran');
     assert.strictEqual(prepareScript(packageDir), GUARDED_PREPARE);
     assert.ok(fs.existsSync(path.join(packageDir, 'dist', 'index.js')), 'the build still ran');
   });
 
-  test('rewire is idempotent — an already-gated manifest is left byte-identical', (t) => {
-    const scratch = makeScratch(t);
+  test('rewire is idempotent — an already-gated manifest is left byte-identical', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const packageDir = writePreparable(path.join(scratch, 'widget'));
     const manifestPath = path.join(packageDir, 'package.json');
     const before = fs.readFileSync(manifestPath, 'utf8');
@@ -532,8 +505,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(fs.readFileSync(manifestPath, 'utf8'), before);
   });
 
-  test('rewire never stomps a prepare it does not own', (t) => {
-    const scratch = makeScratch(t);
+  test('rewire never stomps a prepare it does not own', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const packageDir = writePreparable(path.join(scratch, 'widget'));
     const manifestPath = path.join(packageDir, 'package.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -548,8 +521,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(GUARDED_PREPARE, GATED_SCRIPT);
   });
 
-  test('a prepare whose after hook FAILS still leaves the gate wired (#870)', (t) => {
-    const scratch = makeScratch(t);
+  test('a prepare whose after hook FAILS still leaves the gate wired (#870)', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     linkPreparePackage(scratch);
     const packageDir = writePreparable(path.join(scratch, 'widget'), {
       failing: true,
@@ -566,8 +539,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(prepareScript(packageDir), GATED_SCRIPT, 'the gate is back even though the chain died');
   });
 
-  test('a prepare that ends on a string nobody owns exits NONZERO (C4)', (t) => {
-    const scratch = makeScratch(t);
+  test('a prepare that ends on a string nobody owns exits NONZERO (C4)', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     linkPreparePackage(scratch);
     const packageDir = writePreparable(path.join(scratch, 'widget'), {
       hooked: false,
@@ -593,10 +566,8 @@ describe('prepare-guard', () => {
     assert.strictEqual(prepareScript(packageDir), 'node scripts/build.js', 'the deliberate prepare is left alone');
   });
 
-  test('the freshness heal never leaves a manifest its prepare stripped (#870)', (t) => {
-    delete process.env.OMEGA_SKIP_FRESHNESS;
-    delete process.env.OMEGA_FRESH_REEXEC;
-    const scratch = makeScratch(t);
+  test('the freshness heal never leaves a manifest its prepare stripped (#870)', () => {
+    const scratch = mkTmp('omega-prepare-guard-');
     const root = path.join(scratch, 'monorepo');
     const packageDir = path.join(root, 'packages', 'widget');
 
@@ -638,7 +609,10 @@ describe('prepare-guard', () => {
     fs.writeFileSync(path.join(consumer, 'package.json'), `${JSON.stringify({ name: 'consumer', version: '1.0.0' }, null, 2)}\n`);
     fs.symlinkSync(packageDir, path.join(consumer, 'node_modules', '@omega.js', 'widget'), 'dir');
 
-    const healed = local.ensureFreshLocalDist({ packageName: '@omega.js/widget', fromDir: consumer });
+    const healed = withEnv(
+      { OMEGA_SKIP_FRESHNESS: undefined, OMEGA_FRESH_REEXEC: undefined },
+      () => local.ensureFreshLocalDist({ packageName: '@omega.js/widget', fromDir: consumer }),
+    );
 
     assert.strictEqual(healed.status, 'heal-failed', 'the prepare failure is still a loud stop');
     assert.strictEqual(prepareScript(packageDir), GATED_SCRIPT, 'the heal restored the gate its prepare stripped');
@@ -647,20 +621,17 @@ describe('prepare-guard', () => {
   test('the guard and local.js answer isMonorepoRoot from the one function in monorepo-root.js', (t) => {
     // A pass-through spy on the one export, then a fresh guard: a private copy
     // inside the guard decides the same case without ever asking it.
-    const scratch = makeScratch(t);
+    const scratch = mkTmp('omega-prepare-guard-');
     const { packageDir } = writeMonorepo(scratch);
     const home = require('../src/monorepo-root');
     const asked = [];
     const original = home.isMonorepoRoot;
     const guardPath = require.resolve('../tools/prepare-guard');
-    home.isMonorepoRoot = (dir) => {
+    t.mock.method(home, 'isMonorepoRoot', (dir) => {
       asked.push(dir);
       return original(dir);
-    };
-    t.after(() => {
-      home.isMonorepoRoot = original;
-      delete require.cache[guardPath];
     });
+    t.after(() => { delete require.cache[guardPath]; });
     delete require.cache[guardPath];
 
     const decision = require(guardPath).prepareDecision({

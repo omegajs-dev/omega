@@ -4,11 +4,11 @@
  * every invocation (cwd + argv) to a log, so routing, forwarding, and exit
  * aggregation are asserted from what actually got spawned.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 const { withoutCI } = require('@omega.js/devkit/test/without-ci');
 
 const testCommand = require('../src/commands/test.js');
@@ -37,11 +37,6 @@ if (fs.existsSync(path.join(brandRoot, 'NOMATCH-' + ${JSON.stringify(name)}))) p
 `;
 }
 
-function write(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, content);
-}
-
 /**
  * The target's own `omega` on its npm-script PATH, pointing at the fake
  * framework bin: `npm run test` in the target reaches it as `omega test`.
@@ -60,27 +55,25 @@ function linkTargetBin(brand, target, pkg) {
  * packages hoisted to the brand root; `extension` adds an extension target the same way.
  */
 function stageBrand({ backend = {}, backendScripts, lanes = {}, brandE2e, extension = false } = {}) {
-  // realpath: macOS tmpdir is a symlink (/var → /private/var) and spawned
-  // children report the real cwd
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-test-cmd-')));
+  const scratch = mkTmp('mgr-test-cmd-');
   const brand = path.join(scratch, 'brand');
 
-  write(path.join(brand, 'package.json'), JSON.stringify({
+  jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
     name: 'fixture-brand', private: true, workspaces: ['targets/*'],
   }));
-  write(path.join(brand, 'config', 'omega.json5'), `{
+  jetpack.write(path.join(brand, 'config', 'omega.json5'), `{
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
   targets: { web: { type: 'web' }, backend: ${JSON.stringify({ type: 'backend', ...backend })}${extension ? ", extension: { type: 'extension' }" : ''} },
 }
 `);
 
-  write(path.join(brand, 'targets', 'web', 'package.json'), JSON.stringify({
+  jetpack.write(path.join(brand, 'targets', 'web', 'package.json'), JSON.stringify({
     name: 'web', private: true, devDependencies: { '@omega.js/web': '*' }, scripts: { test: 'omega test' },
   }));
 
   // Target-root manifest (src/dist pillar): the backend's framework dep is a
   // RUNTIME dependency on the ONE target package.json — no functions/ manifest.
-  write(path.join(brand, 'targets', 'backend', 'package.json'), JSON.stringify({
+  jetpack.write(path.join(brand, 'targets', 'backend', 'package.json'), JSON.stringify({
     name: 'backend', private: true, dependencies: { '@omega.js/backend': '*' },
     scripts: backendScripts === undefined ? { test: 'omega test' } : backendScripts,
   }));
@@ -88,7 +81,7 @@ function stageBrand({ backend = {}, backendScripts, lanes = {}, brandE2e, extens
 
   const frameworks = [['@omega.js/web', 'web'], ['@omega.js/backend', 'backend']];
   if (extension) {
-    write(path.join(brand, 'targets', 'extension', 'package.json'), JSON.stringify({
+    jetpack.write(path.join(brand, 'targets', 'extension', 'package.json'), JSON.stringify({
       name: 'extension', private: true, devDependencies: { '@omega.js/extension': '*' }, scripts: { test: 'omega test' },
     }));
     frameworks.push(['@omega.js/extension', 'extension']);
@@ -96,25 +89,25 @@ function stageBrand({ backend = {}, backendScripts, lanes = {}, brandE2e, extens
 
   for (const [pkg, short] of frameworks) {
     const pkgDir = path.join(brand, 'node_modules', pkg);
-    write(path.join(pkgDir, 'package.json'), JSON.stringify({
+    jetpack.write(path.join(pkgDir, 'package.json'), JSON.stringify({
       name: pkg, bin: { omega: './bin.js' },
       // A framework declares the opt-in lanes it serves (#775) — the brand
       // root reads it to know which targets a --lane run applies to.
       ...(lanes[pkg] ? { omega: { testLanes: lanes[pkg] } } : {}),
     }));
-    write(path.join(pkgDir, 'bin.js'), fakeBinSource(short));
+    jetpack.write(path.join(pkgDir, 'bin.js'), fakeBinSource(short));
     linkTargetBin(brand, short, pkg);
   }
 
   // The brand's OWN e2e lane: a defineCases suite in test/e2e/, run in-process,
   // so its first case records this process's pid; FAIL-brand-e2e fails its second.
   if (brandE2e === 'suite' || brandE2e === 'failing') {
-    write(path.join(brand, 'test', 'e2e', 'a.test.js'), BRAND_SUITE_SOURCE);
-    if (brandE2e === 'failing') write(path.join(brand, 'FAIL-brand-e2e'), '');
+    jetpack.write(path.join(brand, 'test', 'e2e', 'a.test.js'), BRAND_SUITE_SOURCE);
+    if (brandE2e === 'failing') jetpack.write(path.join(brand, 'FAIL-brand-e2e'), '');
   } else if (brandE2e === 'run-js') {
-    write(path.join(brand, 'test', 'e2e', 'run.js'), fakeBinSource('brand-e2e').replace("'..', '..', '..'", "'..', '..'"));
+    jetpack.write(path.join(brand, 'test', 'e2e', 'run.js'), fakeBinSource('brand-e2e').replace("'..', '..', '..'", "'..', '..'"));
   } else if (brandE2e === 'dir-only') {
-    write(path.join(brand, 'test', 'e2e', 'helpers.js'), '');
+    jetpack.write(path.join(brand, 'test', 'e2e', 'helpers.js'), '');
   }
 
   return { scratch, brand };
@@ -317,7 +310,7 @@ describe('test-command', () => {
   });
 
   test('outside any brand: errors with exit 1', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-test-cmd-nobrand-'));
+    const scratch = mkTmp('mgr-test-cmd-nobrand-');
     const code = await runTestCommand(scratch, []);
     assert.strictEqual(code, 1);
   });

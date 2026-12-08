@@ -4,10 +4,9 @@
  * never changes, and writeConfigValues normalizes order on every writeback.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const JSON5 = require('json5');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
@@ -118,7 +117,7 @@ describe('order', () => {
   });
 
   test('writeConfigValues normalizes key order on every writeback', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-order-'));
+    const root = mkTmp('omega-order-');
     fs.mkdirSync(path.join(root, 'config'));
     fs.writeFileSync(path.join(root, 'config', 'omega.json5'), SCRAMBLED);
 
@@ -129,8 +128,6 @@ describe('order', () => {
     const keys = Object.keys(JSON5.parse(written));
     assert.deepStrictEqual(keys, ['brand', 'company', 'domain', 'marketing', 'zebraCustom']);
     assert.match(written, /listId: "lst_2"/);
-
-    fs.rmSync(root, { recursive: true, force: true });
   });
 
   test('canonical list sanity: no duplicates', () => {
@@ -158,7 +155,7 @@ describe('order', () => {
 
   test('loadConfig: a target with no omega.json5 of its own rides the brand file alone', () => {
     const { loadConfig } = require('../src/load.js');
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-optional-target-'));
+    const root = mkTmp('omega-optional-target-');
     fs.mkdirSync(path.join(root, 'config'));
     fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
   brand: { id: "demo", name: "Demo" },
@@ -178,10 +175,7 @@ describe('order', () => {
     assert.ok(files.brand.endsWith('config/omega.json5'));
 
     // Standalone (no brand above) still requires its own file
-    const lone = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-lone-'));
+    const lone = mkTmp('omega-lone-');
     assert.throws(() => loadConfig(lone, 'web'), { message: /No omega\.json5 found/ });
-
-    fs.rmSync(root, { recursive: true, force: true });
-    fs.rmSync(lone, { recursive: true, force: true });
   });
 });

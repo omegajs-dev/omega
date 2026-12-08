@@ -240,24 +240,21 @@ describe('utilities', () => {
         // that resolves tells the visitor their key is in the buffer when it is not.
         // The two browser seams are swapped per test and put back.
         const realClipboard = navigator.clipboard;
-        const realExecCommand = document.execCommand;
         const realCreateElement = document.createElement;
 
         const afterEachHook = () => {
           navigator.clipboard = realClipboard;
-          document.execCommand = realExecCommand;
-          document.createElement = realCreateElement;
         };
 
-        // The textareas the fallback lane mints, in order.
-        function captureElements() {
+        // The textareas the fallback lane mints, in order, for the length of case <t>.
+        function captureElements(t) {
           const created = [];
 
-          document.createElement = (tag) => {
+          t.mock.method(document, 'createElement', (tag) => {
             const element = realCreateElement(tag);
             created.push(element);
             return element;
-          };
+          });
 
           return created;
         }
@@ -280,9 +277,9 @@ describe('utilities', () => {
           t.after(afterEachHook);
           // A denied permission or a blurred document — not a failure yet.
           navigator.clipboard = { writeText: async () => { throw new Error('denied'); } };
-          document.execCommand = () => true;
+          t.mock.method(document, 'execCommand', () => true);
 
-          const created = captureElements();
+          const created = captureElements(t);
 
           await getOmega().utilities.clipboardCopy('fallback lane');
 
@@ -297,7 +294,7 @@ describe('utilities', () => {
           // `execCommand` says no with a FALSE RETURN, never a throw — the unchecked
           // return is what made every refusal look like a success.
           navigator.clipboard = undefined;
-          document.execCommand = () => false;
+          t.mock.method(document, 'execCommand', () => false);
 
           await assert.rejects((() => getOmega().utilities.clipboardCopy('refused'))(), { message: /Failed to copy to clipboard/ });
         });
@@ -307,7 +304,7 @@ describe('utilities', () => {
           await beforeEachHook();
           t.after(afterEachHook);
           navigator.clipboard = { writeText: async () => { throw new Error('denied'); } };
-          document.execCommand = () => { throw new Error('not allowed'); };
+          t.mock.method(document, 'execCommand', () => { throw new Error('not allowed'); });
 
           await assert.rejects((() => getOmega().utilities.clipboardCopy('refused'))());
         });

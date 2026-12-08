@@ -5,8 +5,7 @@
  * Run: node --test scripts/agent-plugins-subagent.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { execFileSync } = require('child_process');
+const { describe, test, runOk, describeRun } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -14,7 +13,7 @@ const { PLUGIN_ROOT, INJECT_HOOK, project, inject, doneWhenBrand, gate } = requi
 
 // A spawn carries no prompt, only the subagent's own id and type beside the
 // session; the plugin root comes from the environment Claude Code sets.
-const spawnAgent = (dir, { session, agent }) => execFileSync(INJECT_HOOK, ['subagent'], {
+const spawnAgent = (dir, { session, agent }) => runOk(INJECT_HOOK, ['subagent'], {
   input: JSON.stringify({
     hook_event_name: 'SubagentStart',
     session_id: session,
@@ -23,7 +22,6 @@ const spawnAgent = (dir, { session, agent }) => execFileSync(INJECT_HOOK, ['suba
     cwd: dir,
   }),
   env: { ...process.env, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT },
-  encoding: 'utf8',
 });
 
 // The hook's markers outlive the test process, so every case takes a fresh session.
@@ -55,7 +53,6 @@ describe('agent-plugins-subagent', () => {
     assert.doesNotMatch(context, /via the Skill tool/);
     assert.match(lines.at(-2), /node_modules\/@omega\.js\/manager\/AGENTS\.md/, 'the brand line names the framework map');
     assert.match(lines.at(-1), /hooks\/gate\/mark\.sh" <skill> --session /, 'the last line names the gate mark command');
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('subagent: the mark command it is handed unlocks the gate for that skill', () => {
@@ -66,9 +63,9 @@ describe('agent-plugins-subagent', () => {
     const file = path.join(dir, 'targets', 'web', 'src', 'index.html');
 
     assert.strictEqual(gate(file, session).status, 2, 'the edit is refused before the mark');
-    execFileSync(script, ['omega:web', '--session', marked], { encoding: 'utf8' });
-    assert.strictEqual(gate(file, session).status, 0, 'the handed command did not unlock the gate');
-    fs.rmSync(dir, { recursive: true, force: true });
+    runOk(script, ['omega:web', '--session', marked]);
+    const unlocked = gate(file, session);
+    assert.strictEqual(unlocked.status, 0, `the handed command did not unlock the gate: ${describeRun(unlocked)}`);
   });
 
   test('subagent: each agent gets its copy once, and the main chat keeps its own', () => {
@@ -78,14 +75,12 @@ describe('agent-plugins-subagent', () => {
     assert.strictEqual(spawnAgent(dir, { session, agent: 'agent-1' }), '', 'the same agent was injected twice');
     assert.match(spawnAgent(dir, { session, agent: 'agent-2' }), /omega:web/, 'a second agent got no copy');
     assert.match(inject(dir, session), /invoke these skills via the Skill tool/, 'the spawns used up the main chat injection');
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('subagent: outside an omega project it gets nothing', () => {
     for (const manifest of [{ name: 'plain', dependencies: { express: '^4.0.0' } }, null]) {
       const dir = project(manifest);
       assert.strictEqual(spawnAgent(dir, { session: agentSession(), agent: 'agent-1' }), '');
-      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

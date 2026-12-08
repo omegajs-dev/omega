@@ -39,9 +39,9 @@ const CARRIES_AMOUNT = `// Fixture Brand
 const readConfig = (brand) => fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8');
 
 describe('migrate-prices', () => {
-  test('migrate --execute: a one-time `prices.amount` is CONVERTED to `prices.once` (#849)', async () => {
+  test('migrate --execute: a one-time `prices.amount` is CONVERTED to `prices.once` (#849)', async (t) => {
     const brand = stageBrand(CARRIES_AMOUNT);
-    const { text } = await runMigrate(brand, { execute: true });
+    const { text } = await runMigrate(t, brand, { execute: true });
 
     const parsed = JSON5.parse(readConfig(brand));
     assert.deepStrictEqual(parsed.payment.products[0].prices, { once: 9.99 }, 'the price moved, and the old key is gone');
@@ -50,14 +50,14 @@ describe('migrate-prices', () => {
     assert.ok(line && line.includes('prices.once'), `the line names both halves of the move: ${text}`);
   });
 
-  test('migrate --execute: a stray `amount` on a plan moves to `once` and the load then refuses it (#849)', async () => {
+  test('migrate --execute: a stray `amount` on a plan moves to `once` and the load then refuses it (#849)', async (t) => {
     // The row is type-blind, so a subscription's `amount` becomes `once`; the
     // validator refuses `once` on a plan, so the brand hears about it loudly
     const brand = stageBrand(CARRIES_AMOUNT.replace(
       "{ id: 'kit', name: 'Kit', type: 'one-time', prices: { amount: 9.99 } }",
       "{ id: 'plan', name: 'Plan', type: 'subscription', prices: { monthly: 9.99, amount: 9.99 } }",
     ));
-    await runMigrate(brand, { execute: true });
+    await runMigrate(t, brand, { execute: true });
 
     const parsed = JSON5.parse(readConfig(brand));
     assert.deepStrictEqual(parsed.payment.products[0].prices, { monthly: 9.99, once: 9.99 }, 'the row moved it like any other');

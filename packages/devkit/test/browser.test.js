@@ -8,39 +8,29 @@
 // proves puppeteer, not this.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
-const os = require('node:os');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 
 const { launchBrowser, resolvePuppeteer, puppeteerRoot, LAUNCH_ARGS } = require('../src/test/browser.js');
-
-function write(filePath, contents) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, contents);
-}
-
-function scratch() {
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-browser-')));
-}
 
 /**
  * A brand root: package.json declaring @omega.js/manager, an optional fixture
  * puppeteer in its node_modules, and a target dir a lane could run from.
  */
 function stageBrand({ manager = true, puppeteer = 'installed', chrome = 'present' } = {}) {
-  const root = path.join(scratch(), 'brand');
-  write(path.join(root, 'package.json'), JSON.stringify({
+  const root = path.join(mkTmp('devkit-browser-'), 'brand');
+  jetpack.write(path.join(root, 'package.json'), JSON.stringify({
     name: 'fixture-brand',
     private: true,
     ...(manager ? { devDependencies: { '@omega.js/manager': '*' } } : {}),
   }));
-  write(path.join(root, 'test', 'e2e', 'run.js'), '');
+  jetpack.write(path.join(root, 'test', 'e2e', 'run.js'), '');
 
   if (puppeteer === 'installed') {
     const chromePath = chrome === 'present' ? process.execPath : path.join(root, 'no-such-chrome');
-    write(path.join(root, 'node_modules', 'puppeteer', 'package.json'), JSON.stringify({ name: 'puppeteer', version: '24.0.0', main: 'index.js' }));
-    write(path.join(root, 'node_modules', 'puppeteer', 'index.js'),
+    jetpack.write(path.join(root, 'node_modules', 'puppeteer', 'package.json'), JSON.stringify({ name: 'puppeteer', version: '24.0.0', main: 'index.js' }));
+    jetpack.write(path.join(root, 'node_modules', 'puppeteer', 'index.js'),
       `module.exports = {\n`
       + `  executablePath: () => ${JSON.stringify(chromePath)},\n`
       + `  launch: async (options) => ({ launched: options }),\n`
@@ -55,18 +45,18 @@ describe('browser', () => {
   test('the walk stops at the nearest manifest declaring @omega.js/manager', () => {
     const root = stageBrand();
     // A target sits between the lane and the brand root, with its own manifest
-    write(path.join(root, 'targets', 'web', 'package.json'), JSON.stringify({ name: 'web' }));
-    write(path.join(root, 'targets', 'web', 'test', 'e2e', 'run.js'), '');
+    jetpack.write(path.join(root, 'targets', 'web', 'package.json'), JSON.stringify({ name: 'web' }));
+    jetpack.write(path.join(root, 'targets', 'web', 'test', 'e2e', 'run.js'), '');
 
     assert.strictEqual(puppeteerRoot(path.join(root, 'test', 'e2e')), root);
     assert.strictEqual(puppeteerRoot(path.join(root, 'targets', 'web', 'test', 'e2e')), root, 'a target target-root manifest is not the brand root');
   });
 
   test('with no manager declared anywhere, the NEAREST manifest answers, never the outermost', () => {
-    const dir = scratch();
-    write(path.join(dir, 'package.json'), JSON.stringify({ name: 'monorepo', workspaces: ['packages/*'] }));
+    const dir = mkTmp('devkit-browser-');
+    jetpack.write(path.join(dir, 'package.json'), JSON.stringify({ name: 'monorepo', workspaces: ['packages/*'] }));
     const pkgDir = path.join(dir, 'packages', 'devkit');
-    write(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@omega.js/devkit' }));
+    jetpack.write(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@omega.js/devkit' }));
 
     // Resolution only needs a starting point node can climb FROM: the nearest
     // manifest reaches every install above it, while the outermost would skip a
@@ -79,7 +69,7 @@ describe('browser', () => {
   test('a DECLARING ancestor still wins over the nearer non-declaring one', () => {
     const root = stageBrand();
     const targetDir = path.join(root, 'targets', 'web');
-    write(path.join(targetDir, 'package.json'), JSON.stringify({ name: 'web' }));
+    jetpack.write(path.join(targetDir, 'package.json'), JSON.stringify({ name: 'web' }));
 
     // The brand root declares the manager; the target manifest between them does
     // not, and must not capture the walk.
@@ -88,7 +78,7 @@ describe('browser', () => {
 
   test('an unreadable manifest is walked past, never read as a brand root', () => {
     const root = stageBrand();
-    write(path.join(root, 'targets', 'web', 'package.json'), '{ not json');
+    jetpack.write(path.join(root, 'targets', 'web', 'package.json'), '{ not json');
 
     assert.strictEqual(puppeteerRoot(path.join(root, 'targets', 'web')), root);
   });

@@ -5,7 +5,7 @@
 // the real command contract: module.exports = async (options) => {}.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const path = require('path');
 const { createCliRouter } = require('../src/cli-router');
 
@@ -26,21 +26,15 @@ function makeMain(overrides) {
   return new Main();
 }
 
-// Capture console output + exit code around a process() call, restoring after.
-async function captured(fn) {
-  const out = [];
-  const err = [];
-  const origLog = console.log;
-  const origError = console.error;
+// Capture the case <t>'s console output + exit code around a process() call, restoring the exit code after.
+async function captured(t, fn) {
+  const out = captureConsole(t, ['log']);
+  const err = captureConsole(t, ['error']);
   const origExitCode = process.exitCode;
-  console.log = (...args) => out.push(args.join(' '));
-  console.error = (...args) => err.push(args.join(' '));
   try {
     await fn();
     return { out: out.join('\n'), err: err.join('\n'), exitCode: process.exitCode };
   } finally {
-    console.log = origLog;
-    console.error = origError;
     process.exitCode = origExitCode;
   }
 }
@@ -79,11 +73,11 @@ describe('cli-router', () => {
     assert.strictEqual(options.__ran, 'version');
   });
 
-  test('no positional or flag falls back to the default command (help)', async () => {
+  test('no positional or flag falls back to the default command (help)', async (t) => {
     // #675 retired `setup`, so the OMEGA default is help: a bare `omega` prints
     // the listing instead of silently running a command.
     const options = { _: [] };
-    const { out } = await captured(() => makeMain().process(options));
+    const { out } = await captured(t, () => makeMain().process(options));
     assert.strictEqual(options.__ran, undefined, 'a bare invocation runs no command');
     assert.match(out, /Usage: omega <command>/);
   });
@@ -94,14 +88,14 @@ describe('cli-router', () => {
     assert.strictEqual(options.__ran, 'version');
   });
 
-  test('unknown positional prints the available-command listing and sets exit code 1 (no throw)', async () => {
-    const { err, exitCode } = await captured(() => makeMain().process({ _: ['nope'] }));
+  test('unknown positional prints the available-command listing and sets exit code 1 (no throw)', async (t) => {
+    const { err, exitCode } = await captured(t, () => makeMain().process({ _: ['nope'] }));
     assert.match(err, /Unknown command "nope"/);
     assert.match(err, /Available: boom, install, refuse, setup, version/);
     assert.strictEqual(exitCode, 1);
   });
 
-  test('a fallback handler runs a command that has no file, and a null one leaves the unknown answer', async () => {
+  test('a fallback handler runs a command that has no file, and a null one leaves the unknown answer', async (t) => {
     const asked = [];
     const main = makeMain({
       fallback: (command) => {
@@ -114,7 +108,7 @@ describe('cli-router', () => {
     await main.process(options);
     assert.strictEqual(options.__ran, 'fallback');
 
-    const { err, exitCode } = await captured(() => main.process({ _: ['nope'] }));
+    const { err, exitCode } = await captured(t, () => main.process({ _: ['nope'] }));
     assert.match(err, /Unknown command "nope"/);
     assert.strictEqual(exitCode, 1);
 
@@ -122,8 +116,8 @@ describe('cli-router', () => {
     assert.deepStrictEqual(asked, ['passed', 'nope'], 'a command with a file never asks the fallback');
   });
 
-  test('command errors surface once (own stack, exit code 1) with no wrapper prefix or rethrow', async () => {
-    const { err, exitCode } = await captured(() => makeMain().process({ _: ['boom'] }));
+  test('command errors surface once (own stack, exit code 1) with no wrapper prefix or rethrow', async (t) => {
+    const { err, exitCode } = await captured(t, () => makeMain().process({ _: ['boom'] }));
     assert.match(err, /kaboom/);
     // The other half of #706's rule: a BUG still prints its stack. The refusal
     // twin below asserts the absence, so this one asserts the presence — together
@@ -133,36 +127,36 @@ describe('cli-router', () => {
     assert.strictEqual(exitCode, 1);
   });
 
-  test('a crafted refusal prints its message alone — no stack under it (#706)', async () => {
+  test('a crafted refusal prints its message alone: no stack under it (#706)', async (t) => {
     // A refused command renders the SAME way on every surface: the crafted lines,
     // nothing added. The stack belongs to a bug, and a refusal is not one.
-    const { err, exitCode } = await captured(() => makeMain().process({ _: ['refuse'] }));
+    const { err, exitCode } = await captured(t, () => makeMain().process({ _: ['refuse'] }));
     assert.match(err, /refusing to scaffold into/);
     assert.doesNotMatch(err, /at Object/, 'a refusal never prints a stack frame');
     assert.doesNotMatch(err, /^Error: /m, 'nor the Error: prefix a stack carries');
     assert.strictEqual(exitCode, 1);
   });
 
-  test('--help routes to the built-in help, never the default command', async () => {
+  test('--help routes to the built-in help, never the default command', async (t) => {
     const options = { _: [], help: true };
-    const { out } = await captured(() => makeMain().process(options));
+    const { out } = await captured(t, () => makeMain().process(options));
     assert.strictEqual(options.__ran, undefined);
     assert.match(out, /Usage: omega <command>/);
     assert.match(out, /install \(-i, i, --install\)/);
     assert.match(out, /setup \(-s, --setup\)/);
   });
 
-  test('--help beats a positional command — `omega deploy --help` must never RUN deploy', async () => {
+  test('--help beats a positional command: `omega deploy --help` must never RUN deploy', async (t) => {
     const options = { _: ['install'], help: true };
-    const { out } = await captured(() => makeMain().process(options));
+    const { out } = await captured(t, () => makeMain().process(options));
     assert.strictEqual(options.__ran, undefined);
     assert.match(out, /Usage: omega <command>/);
   });
 
-  test('positional "help" and -h reach the same built-in help', async () => {
-    const positional = await captured(() => makeMain().process({ _: ['help'] }));
+  test('positional "help" and -h reach the same built-in help', async (t) => {
+    const positional = await captured(t, () => makeMain().process({ _: ['help'] }));
     assert.match(positional.out, /Usage: omega <command>/);
-    const shortFlag = await captured(() => makeMain().process({ _: [], h: true }));
+    const shortFlag = await captured(t, () => makeMain().process({ _: [], h: true }));
     assert.match(shortFlag.out, /Usage: omega <command>/);
   });
 });

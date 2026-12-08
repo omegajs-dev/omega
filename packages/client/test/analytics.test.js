@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, captureConsole } = require('@omega.js/devkit/test');
 require('./setup.js');
 const fs = require('fs');
 const path = require('path');
@@ -15,20 +15,20 @@ describe('analytics', () => {
   before(() => createOmega());
   after(() => disposeOmega());
 
-  test('Analytics Module (C4 cp106a — de-ITW) > carries ZERO baked-in GA4 credentials', async () => {
+  test('Analytics Module (C4 cp106a: de-ITW) > carries ZERO baked-in GA4 credentials', async () => {
     await beforeEachHook();
     assert.ok(!SOURCE.includes('DEV_CREDENTIALS'), 'dev-credentials table is gone');
     assert.ok(!/G-[A-Z0-9]{6,}/.test(SOURCE), 'no measurement ids in source');
     assert.ok(SOURCE.includes('config.measurementId || config.id'), 'ids come from config alone');
   });
 
-  test('Analytics Module (C4 cp106a — de-ITW) > flat analytics handoff is dead — canonical providers shape only', async () => {
+  test('Analytics Module (C4 cp106a: de-ITW) > flat analytics handoff is dead — canonical providers shape only', async () => {
     await beforeEachHook();
     assert.ok(!INDEX_SOURCE.includes('googleSecret'), 'flat googleSecret handoff gone from index.js');
     assert.ok(INDEX_SOURCE.includes('analytics?.providers?.google'), 'index.js reads the canonical providers shape');
   });
 
-  test('Analytics Module (C4 cp106a — de-ITW) > dev mode logs events without posting; production posts', async () => {
+  test('Analytics Module (C4 cp106a: de-ITW) > dev mode logs events without posting; production posts', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -38,44 +38,39 @@ describe('analytics', () => {
     global.document = global.document || { title: 't' };
 
     const fetchCalls = [];
-    const realFetch = global.fetch;
-    global.fetch = (url, options) => {
+    t.mock.method(globalThis, 'fetch', (url, options) => {
       fetchCalls.push(url);
       return Promise.resolve({ ok: true });
-    };
+    });
 
-    try {
-      // Dev: initializes with config creds, logs, never posts
-      const dev = new Analytics({
-        utilities: { getRuntime: () => 'electron' },
-        isDevelopment: () => true,
-      });
-      dev.init({ id: 'G-TESTONLY', secret: 'test-secret' });
-      dev.event('app_launch');
-      assert.strictEqual(fetchCalls.length, 0, 'dev mode must never hit the Measurement Protocol');
+    // Dev: initializes with config creds, logs, never posts
+    const dev = new Analytics({
+      utilities: { getRuntime: () => 'electron' },
+      isDevelopment: () => true,
+    });
+    dev.init({ id: 'G-TESTONLY', secret: 'test-secret' });
+    dev.event('app_launch');
+    assert.strictEqual(fetchCalls.length, 0, 'dev mode must never hit the Measurement Protocol');
 
-      // Production: same config posts for real
-      const prod = new Analytics({
-        utilities: { getRuntime: () => 'electron' },
-        isDevelopment: () => false,
-      });
-      prod.init({ id: 'G-TESTONLY', secret: 'test-secret' });
-      assert.ok(fetchCalls.length > 0, 'production posts via the Measurement Protocol');
-      assert.ok(fetchCalls[0].includes('measurement_id=G-TESTONLY'), 'config id rides the request');
+    // Production: same config posts for real
+    const prod = new Analytics({
+      utilities: { getRuntime: () => 'electron' },
+      isDevelopment: () => false,
+    });
+    prod.init({ id: 'G-TESTONLY', secret: 'test-secret' });
+    assert.ok(fetchCalls.length > 0, 'production posts via the Measurement Protocol');
+    assert.ok(fetchCalls[0].includes('measurement_id=G-TESTONLY'), 'config id rides the request');
 
-      // No config at all → inert (no invented fallbacks)
-      const bare = new Analytics({
-        utilities: { getRuntime: () => 'electron' },
-        isDevelopment: () => true,
-      });
-      bare.init({});
-      assert.strictEqual(bare.initialized, false, 'no config → no analytics, no fallback creds');
-    } finally {
-      global.fetch = realFetch;
-    }
+    // No config at all → inert (no invented fallbacks)
+    const bare = new Analytics({
+      utilities: { getRuntime: () => 'electron' },
+      isDevelopment: () => true,
+    });
+    bare.init({});
+    assert.strictEqual(bare.initialized, false, 'no config → no analytics, no fallback creds');
   });
 
-  test('Analytics Module (C4 cp106a — de-ITW) > identity: uuidv5 client_id/user_id in the project namespace (desktop convention)', async () => {
+  test('Analytics Module (C4 cp106a: de-ITW) > identity: uuidv5 client_id/user_id in the project namespace (desktop convention)', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
     const { v5: uuidv5 } = require('uuid');
@@ -90,11 +85,10 @@ describe('analytics', () => {
     global.document = global.document || { title: 't' };
 
     const sent = [];
-    const realFetch = global.fetch;
-    global.fetch = (url, options) => {
+    t.mock.method(globalThis, 'fetch', (url, options) => {
       sent.push({ url, body: JSON.parse(options.body) });
       return Promise.resolve({ ok: true });
-    };
+    });
 
     try {
       const omega = {
@@ -137,12 +131,11 @@ describe('analytics', () => {
       b.event('app_launch');
       assert.deepStrictEqual(sent[0].body.user_properties, { plan: { value: 'premium' } });
     } finally {
-      global.fetch = realFetch;
       delete global.localStorage;
     }
   });
 
-  test('Analytics Module (C4 cp106a — de-ITW) > the device id is the shared derivation, storage-backed, always a real UUID (#396)', async () => {
+  test('Analytics Module (C4 cp106a: de-ITW) > the device id is the shared derivation, storage-backed, always a real UUID (#396)', async () => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -191,20 +184,19 @@ describe('analytics', () => {
     }
   });
 
-  test('Analytics on web (#159: gtag delegation) > web events delegate to the page gtag; the Measurement Protocol stays off web', async () => {
+  test('Analytics on web (#159: gtag delegation) > web events delegate to the page gtag; the Measurement Protocol stays off web', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
     const calls = [];
     const fetchCalls = [];
-    const realFetch = global.fetch;
     // The page global as a browser has it: `window.gtag` IS the bare `gtag` the
     // guarded transport checks for.
     globalThis.gtag = (...args) => calls.push(args);
-    global.fetch = (url) => {
+    t.mock.method(globalThis, 'fetch', (url) => {
       fetchCalls.push(url);
       return Promise.resolve({ ok: true });
-    };
+    });
 
     try {
       const web = new Analytics({
@@ -242,7 +234,6 @@ describe('analytics', () => {
       web.event('vert_click');
       assert.strictEqual(fetchCalls.length, 0, 'a missing gtag never falls back to the fetch path');
     } finally {
-      global.fetch = realFetch;
       delete globalThis.gtag;
     }
   });
@@ -267,7 +258,7 @@ describe('analytics', () => {
     }
   });
 
-  test('Analytics in desktop\'s renderer (#411: one sender, reached over IPC) > a bridged renderer forwards every event to main and never sends one itself', async () => {
+  test('Analytics in desktop\'s renderer (#411: one sender, reached over IPC) > a bridged renderer forwards every event to main and never sends one itself', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -275,11 +266,10 @@ describe('analytics', () => {
     global.document = global.document || { title: 't' };
 
     const fetchCalls = [];
-    const realFetch = global.fetch;
-    global.fetch = (url) => {
+    t.mock.method(globalThis, 'fetch', (url) => {
       fetchCalls.push(url);
       return Promise.resolve({ ok: true });
-    };
+    });
 
     // The preload's surface: fire-and-forget IPC into the main process, whose
     // sender owns the device id, the session id and the engagement time.
@@ -290,54 +280,50 @@ describe('analytics', () => {
       setUserProperties: (props) => properties.push(props),
     };
 
-    try {
-      // An Electron window sets no config.runtime, so a desktop renderer
-      // resolves as the WEB runtime — the bridge, not the runtime name, is
-      // what makes this client a forwarder.
-      const renderer = new Analytics({
-        utilities: { getRuntime: () => 'web' },
-        isDevelopment: () => false,
-      });
-      renderer.init({ id: 'G-TESTONLY', secret: 'test-secret', projectId: 'proj-x', bridge });
+    // An Electron window sets no config.runtime, so a desktop renderer
+    // resolves as the WEB runtime: the bridge, not the runtime name, is
+    // what makes this client a forwarder.
+    const renderer = new Analytics({
+      utilities: { getRuntime: () => 'web' },
+      isDevelopment: () => false,
+    });
+    renderer.init({ id: 'G-TESTONLY', secret: 'test-secret', projectId: 'proj-x', bridge });
 
-      assert.strictEqual(renderer.initialized, true, 'a bridged renderer initializes');
-      assert.strictEqual(renderer.secret, null, 'the Measurement Protocol secret is never held in a renderer');
-      assert.strictEqual(renderer.clientId, null, 'and no second device id is ever minted here');
+    assert.strictEqual(renderer.initialized, true, 'a bridged renderer initializes');
+    assert.strictEqual(renderer.secret, null, 'the Measurement Protocol secret is never held in a renderer');
+    assert.strictEqual(renderer.clientId, null, 'and no second device id is ever minted here');
 
-      renderer.event('vert_click', { vert_id: 'omega-promo' });
-      assert.strictEqual(forwarded.length, 1, 'the event forwards exactly once');
-      assert.deepStrictEqual(forwarded[0], { name: 'vert_click', params: { vert_id: 'omega-promo' } }, 'the canonical name and the caller params are all that cross — main owns the page context');
-      assert.strictEqual(fetchCalls.length, 0, 'a bridged renderer never posts to the Measurement Protocol');
+    renderer.event('vert_click', { vert_id: 'omega-promo' });
+    assert.strictEqual(forwarded.length, 1, 'the event forwards exactly once');
+    assert.deepStrictEqual(forwarded[0], { name: 'vert_click', params: { vert_id: 'omega-promo' } }, 'the canonical name and the caller params are all that cross; main owns the page context');
+    assert.strictEqual(fetchCalls.length, 0, 'a bridged renderer never posts to the Measurement Protocol');
 
-      renderer.setUserProperties({ plan: 'premium' });
-      assert.deepStrictEqual(properties, [{ plan: 'premium' }], 'user properties ride the same bridge, unwrapped');
+    renderer.setUserProperties({ plan: 'premium' });
+    assert.deepStrictEqual(properties, [{ plan: 'premium' }], 'user properties ride the same bridge, unwrapped');
 
-      // Main's auth bridge fires login/logout off the same Firebase user, so a
-      // bridged renderer firing its own would double-count every sign-in.
-      forwarded.length = 0;
-      renderer.handleAuthChange({ uid: 'uid-1', providerId: 'google' });
-      assert.deepStrictEqual(forwarded, [], 'login stays main\'s to fire');
+    // Main's auth bridge fires login/logout off the same Firebase user, so a
+    // bridged renderer firing its own would double-count every sign-in.
+    forwarded.length = 0;
+    renderer.handleAuthChange({ uid: 'uid-1', providerId: 'google' });
+    assert.deepStrictEqual(forwarded, [], 'login stays main\'s to fire');
 
-      // The drop is the BRIDGE's doing, not web's: an electron-runtime client
-      // handed credentials keeps neither, so the guard holds wherever a host
-      // wires the bridge.
-      const electron = new Analytics({
-        utilities: { getRuntime: () => 'electron' },
-        isDevelopment: () => false,
-      });
-      electron.init({ id: 'G-TESTONLY', secret: 'test-secret', projectId: 'proj-x', bridge });
+    // The drop is the BRIDGE's doing, not web's: an electron-runtime client
+    // handed credentials keeps neither, so the guard holds wherever a host
+    // wires the bridge.
+    const electron = new Analytics({
+      utilities: { getRuntime: () => 'electron' },
+      isDevelopment: () => false,
+    });
+    electron.init({ id: 'G-TESTONLY', secret: 'test-secret', projectId: 'proj-x', bridge });
 
-      assert.strictEqual(electron.secret, null, 'a bridged electron client drops the api_secret too');
-      assert.strictEqual(electron.clientId, null, 'and mints no device id of its own');
+    assert.strictEqual(electron.secret, null, 'a bridged electron client drops the api_secret too');
+    assert.strictEqual(electron.clientId, null, 'and mints no device id of its own');
 
-      fetchCalls.length = 0;
-      forwarded.length = 0;
-      electron.event('vert_click');
-      assert.strictEqual(fetchCalls.length, 0, 'it never reaches the Measurement Protocol');
-      assert.strictEqual(forwarded.length, 1, 'it forwards instead');
-    } finally {
-      global.fetch = realFetch;
-    }
+    fetchCalls.length = 0;
+    forwarded.length = 0;
+    electron.event('vert_click');
+    assert.strictEqual(fetchCalls.length, 0, 'it never reaches the Measurement Protocol');
+    assert.strictEqual(forwarded.length, 1, 'it forwards instead');
   });
 
   test('Analytics in desktop\'s renderer (#411: one sender, reached over IPC) > a forward never throws at the caller, and an unknown name never leaves the renderer', async () => {
@@ -466,7 +452,7 @@ describe('analytics', () => {
     }
   });
 
-  test('Analytics rides the shared catalog (#328 stage E) > the catalog decides the name, and an unknown one is never posted', async () => {
+  test('Analytics rides the shared catalog (#328 stage E) > the catalog decides the name, and an unknown one is never posted', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -474,36 +460,31 @@ describe('analytics', () => {
     global.document = global.document || { title: 't' };
 
     const bodies = [];
-    const realFetch = global.fetch;
-    global.fetch = (url, options) => {
+    t.mock.method(globalThis, 'fetch', (url, options) => {
       bodies.push(JSON.parse(options.body));
       return Promise.resolve({ ok: true });
-    };
+    });
 
-    try {
-      const prod = new Analytics({
-        utilities: { getRuntime: () => 'electron' },
-        isDevelopment: () => false,
-      });
-      prod.init({ id: 'G-TESTONLY', secret: 'test-secret' });
-      bodies.length = 0;
+    const prod = new Analytics({
+      utilities: { getRuntime: () => 'electron' },
+      isDevelopment: () => false,
+    });
+    prod.init({ id: 'G-TESTONLY', secret: 'test-secret' });
+    bodies.length = 0;
 
-      // A canonical name posts under the GA4 mapping's NATIVE name
-      prod.event('screen_view', { screen_name: 'settings' });
-      const names = bodies.flatMap((b) => (b.events || []).map((e) => e.name));
-      assert.ok(names.includes('screen_view'), `the catalog's GA4 name rides the payload (got: ${names.join(', ')})`);
+    // A canonical name posts under the GA4 mapping's NATIVE name
+    prod.event('screen_view', { screen_name: 'settings' });
+    const names = bodies.flatMap((b) => (b.events || []).map((e) => e.name));
+    assert.ok(names.includes('screen_view'), `the catalog's GA4 name rides the payload (got: ${names.join(', ')})`);
 
-      // A name no catalog entry declares is a programmer error: production logs
-      // and skips it rather than shipping junk into the property
-      bodies.length = 0;
-      prod.event('signup-completed!');
-      assert.strictEqual(bodies.length, 0, 'an uncatalogued name is never posted');
-    } finally {
-      global.fetch = realFetch;
-    }
+    // A name no catalog entry declares is a programmer error: production logs
+    // and skips it rather than shipping junk into the property
+    bodies.length = 0;
+    prod.event('signup-completed!');
+    assert.strictEqual(bodies.length, 0, 'an uncatalogued name is never posted');
   });
 
-  test('Analytics rides the shared catalog (#328 stage E) > the Measurement Protocol answers false for a provider whose row has none', async () => {
+  test('Analytics rides the shared catalog (#328 stage E) > the Measurement Protocol answers false for a provider whose row has none', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
     const facade = require('@omega.js/analytics');
@@ -513,46 +494,40 @@ describe('analytics', () => {
     global.document = global.document || { title: 't' };
 
     const bodies = [];
-    const realFetch = global.fetch;
-    global.fetch = (url, options) => {
+    t.mock.method(globalThis, 'fetch', (url, options) => {
       bodies.push(JSON.parse(options.body));
       return Promise.resolve({ ok: true });
-    };
+    });
 
-    try {
-      // The host carries the build's bake as a real one does; the module reads the
-      // rows themselves from its own import of @omega.js/config/analytics-providers
-      const config = clientConfig({ analytics: { providers: { google: { id: 'G-TESTONLY' } } } });
-      const extension = new Analytics({
-        config: config,
-        utilities: { getRuntime: () => 'browser-extension' },
-        isDevelopment: () => false,
-      });
-      extension.init({ id: 'G-TESTONLY', secret: 'test-secret', projectId: 'proj-x' });
-      await new Promise((resolve) => setImmediate(resolve));
-      bodies.length = 0;
+    // The host carries the build's bake as a real one does; the module reads the
+    // rows themselves from its own import of @omega.js/config/analytics-providers
+    const config = clientConfig({ analytics: { providers: { google: { id: 'G-TESTONLY' } } } });
+    const extension = new Analytics({
+      config: config,
+      utilities: { getRuntime: () => 'browser-extension' },
+      isDevelopment: () => false,
+    });
+    extension.init({ id: 'G-TESTONLY', secret: 'test-secret', projectId: 'proj-x' });
+    await new Promise((resolve) => setImmediate(resolve));
+    bodies.length = 0;
 
-      // sign_up maps every provider, so each descriptor reaches the client's transport
-      const { results } = facade.event('sign_up', { method: 'email' });
-      const outcomes = Object.fromEntries(results.map((result) => [result.descriptor.provider, result.outcome]));
+    // sign_up maps every provider, so each descriptor reaches the client's transport
+    const { results } = facade.event('sign_up', { method: 'email' });
+    const outcomes = Object.fromEntries(results.map((result) => [result.descriptor.provider, result.outcome]));
 
-      assert.deepStrictEqual(outcomes, { google: 'sent', meta: 'blocked (no global)', tiktok: 'blocked (no global)' }, 'only the provider whose row has a Measurement Protocol is delivered');
-      assert.deepStrictEqual(bodies.map((body) => body.events[0].name), ['sign_up'], 'one post, under the GA4 name');
-    } finally {
-      global.fetch = realFetch;
-    }
+    assert.deepStrictEqual(outcomes, { google: 'sent', meta: 'blocked (no global)', tiktok: 'blocked (no global)' }, 'only the provider whose row has a Measurement Protocol is delivered');
+    assert.deepStrictEqual(bodies.map((body) => body.events[0].name), ['sign_up'], 'one post, under the GA4 name');
   });
 
-  test('Analytics rides the shared catalog (#328 stage E) > login/logout fire off auth change on the runtimes that own them', async () => {
+  test('Analytics rides the shared catalog (#328 stage E) > login/logout fire off auth change on the runtimes that own them', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
     const bodies = [];
-    const realFetch = global.fetch;
-    global.fetch = (url, options) => {
+    t.mock.method(globalThis, 'fetch', (url, options) => {
       bodies.push(JSON.parse(options.body));
       return Promise.resolve({ ok: true });
-    };
+    });
 
     const namesOf = () => bodies.flatMap((b) => (b.events || []).map((e) => e.name));
 
@@ -580,15 +555,9 @@ describe('analytics', () => {
       });
       dev.init({ id: 'G-TESTONLY', secret: 'test-secret', projectId: 'proj-x' });
 
-      const lines = [];
-      const realLog = console.log;
-      console.log = (...args) => lines.push(args.join(' '));
-      try {
-        dev.handleAuthChange({ uid: 'uid-1', providerId: 'google' });
-        dev.handleAuthChange(null);
-      } finally {
-        console.log = realLog;
-      }
+      const lines = captureConsole(t);
+      dev.handleAuthChange({ uid: 'uid-1', providerId: 'google' });
+      dev.handleAuthChange(null);
 
       assert.ok(lines.some((line) => line.includes('login → ')), 'the login fire logs its walk');
       assert.ok(lines.some((line) => line.includes('logout → ')), 'signing out fires logout');
@@ -613,12 +582,11 @@ describe('analytics', () => {
       assert.deepStrictEqual(calls.filter(([command, name]) => command === 'event' && name === 'login'), [], 'and never double-fires the login the auth page already counted');
       assert.deepStrictEqual(calls[0], ['set', { user_id: web.userId }], 'the identity is sent (#159)');
     } finally {
-      global.fetch = realFetch;
       delete globalThis.gtag;
     }
   });
 
-  test('Analytics session id in an extension context (#412) > a reopened popup rejoins the live session, and rotates after 30 idle minutes', async () => {
+  test('Analytics session id in an extension context (#412) > a reopened popup rejoins the live session, and rotates after 30 idle minutes', async (t) => {
     await beforeEachHook();
     const Analytics = (await import(SOURCE_PATH)).default;
 
@@ -635,11 +603,10 @@ describe('analytics', () => {
     };
 
     const bodies = [];
-    const realFetch = global.fetch;
-    global.fetch = (url, options) => {
+    t.mock.method(globalThis, 'fetch', (url, options) => {
       bodies.push(JSON.parse(options.body));
       return Promise.resolve({ ok: true });
-    };
+    });
 
     // Every open is a fresh top-level context: a new client, an empty
     // sessionStorage, and the launch page_view fired once the cache has loaded
@@ -679,7 +646,6 @@ describe('analytics', () => {
       const third = await openPopup();
       assert.notStrictEqual(third._getSessionId(), `${idleSince}`, 'a session idle past 30 minutes rotates');
     } finally {
-      global.fetch = realFetch;
       global.sessionStorage.clear();
       delete global.chrome;
     }

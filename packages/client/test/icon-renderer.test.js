@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const path = require('path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
 const beforeEachHook = clearStorage;
@@ -71,7 +72,7 @@ function transport(svgFor = () => RAW_SVG) {
 }
 
 // The module resolves asynchronously; let the microtask queue drain.
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const settle = () => delay(0);
 
 describe('icon-renderer', () => {
   before(() => createOmega());

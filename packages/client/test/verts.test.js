@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mock } = require('@omega.js/devkit/test');
+const { setTimeout: delay } = require('node:timers/promises');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -108,34 +109,26 @@ describe('verts', () => {
       assert.strictEqual(getOmega().verts.resolveSource('company'), 'https://api.parentco.example.com');
     });
 
-    test('Verts Module > source resolution > \'company\' on a default Pages host resolves the company project\'s functions address', async () => {
+    test('Verts Module > source resolution > \'company\' on a default Pages host resolves the company project\'s functions address', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      const saved = getOmega().config.company;
-      getOmega().config.company = { ...saved, url: 'https://parentco.github.io/parentco-web' };
-      try {
-        assert.strictEqual(getOmega().verts.resolveSource('company'), 'https://us-central1-parentco-prod.cloudfunctions.net/omega_api');
-      } finally {
-        getOmega().config.company = saved;
-      }
+      t.mock.property(getOmega().config, 'company', { ...getOmega().config.company, url: 'https://parentco.github.io/parentco-web' });
+      assert.strictEqual(getOmega().verts.resolveSource('company'), 'https://us-central1-parentco-prod.cloudfunctions.net/omega_api');
     });
 
-    test('Verts Module > source resolution > \'company\' with no resolved company url resolves null', async () => {
+    test('Verts Module > source resolution > \'company\' with no resolved company url resolves null', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      const saved = getOmega().config.company;
-      getOmega().config.company = undefined;
+      t.mock.property(getOmega().config, 'company', undefined);
       assert.strictEqual(getOmega().verts.resolveSource('company'), null);
-      getOmega().config.company = saved;
     });
 
-    test('Verts Module > source resolution > unconfigured/unknown sources resolve null', async () => {
+    test('Verts Module > source resolution > unconfigured/unknown sources resolve null', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      const saved = getOmega().config.advertising;
-      getOmega().config.advertising = undefined;
+      const advertising = t.mock.property(getOmega().config, 'advertising', undefined);
       assert.strictEqual(getOmega().verts.resolveSource(), null);
-      getOmega().config.advertising = saved;
+      advertising.mock.restore();
       assert.strictEqual(getOmega().verts.resolveSource('sideways'), null);
     });
 
@@ -157,11 +150,10 @@ describe('verts', () => {
       result.unit.destroy();
     });
 
-    test('Verts Module > the ladder (render) > no provider + no fallback → the terminal promo lane', async () => {
+    test('Verts Module > the ladder (render) > no provider + no fallback → the terminal promo lane', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      const saved = getOmega().config.advertising;
-      getOmega().config.advertising = { providers: {} };
+      t.mock.property(getOmega().config, 'advertising', { providers: {} });
       const $host = makeHost();
       const order = [];
       const result = await getOmega().verts.render($host, {
@@ -172,28 +164,25 @@ describe('verts', () => {
       assert.strictEqual(result.lane, 'promo');
       assert.deepStrictEqual(order, ['no-fill', 'promo'], 'no-fill still reports first, nothing was sold');
       result.unit.destroy();
-      getOmega().config.advertising = saved;
     });
 
     // #527 — the adsense block has ONE switch, the client id: a configured
     // client means this surface renders units off it, full stop. The split
     // gates (`units`, a provider-level `enabled`) are gone, so a config still
     // carrying them is an undeclared key that changes nothing — the lane runs.
-    test('Verts Module > the ladder (render) > a configured client id runs the provider lane — no second gate switches it off', async () => {
+    test('Verts Module > the ladder (render) > a configured client id runs the provider lane: no second gate switches it off', async (t) => {
       await beforeHook();
       await beforeEachHook();
       const verts = getOmega().verts;
-      const saved = getOmega().config.advertising;
-      const savedScript = verts._adsenseScript;
-      getOmega().config.advertising = {
+      t.mock.property(getOmega().config, 'advertising', {
         providers: {
           adsense: { client: 'ca-pub-1234567890', displaySlot: '1111111111', units: false, enabled: false },
           inhouse: { source: 'https://verts.example.com/' },
         },
         fallback: 'inhouse',
-      };
+      });
       // The one thing a unit test cannot do for real: fetch Google's tag.
-      verts._adsenseScript = Promise.resolve({ script: {}, cached: true });
+      t.mock.property(verts, '_adsenseScript', Promise.resolve({ script: {}, cached: true }));
 
       const $host = makeHost();
       const result = await verts.render($host, { type: 'display', fillTimeout: 10 });
@@ -204,8 +193,6 @@ describe('verts', () => {
       assert.strictEqual(result.lane, 'house');
 
       result.unit.destroy();
-      verts._adsenseScript = savedScript;
-      getOmega().config.advertising = saved;
     });
 
     test('Verts Module > the ladder (render) > unknown types skip the provider lane and ride the ladder', async () => {
@@ -311,7 +298,7 @@ describe('verts', () => {
         });
     }
 
-    test('Verts Module > house unit — no fill > emits onNoFill and hands the host to the promo when no dimensions arrive within the fill timeout', async () => {
+    test('Verts Module > house unit: no fill > emits onNoFill and hands the host to the promo when no dimensions arrive within the fill timeout', async () => {
       await beforeHook();
       await beforeEachHook();
       const $host = makeHost();
@@ -323,7 +310,7 @@ describe('verts', () => {
         onNoFill: () => { noFill = true; },
       });
 
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await delay(80);
       assert.strictEqual(noFill, true);
       assert.strictEqual(unit.destroyed, true);
       assert.strictEqual($host.styles.display, undefined, 'the host stays visible');
@@ -333,7 +320,7 @@ describe('verts', () => {
       assert.strictEqual($promo.style.height, '250px', 'the promo fills the reserved size');
     });
 
-    test('Verts Module > house unit — no fill > a filled unit never no-fill collapses', async () => {
+    test('Verts Module > house unit: no fill > a filled unit never no-fill collapses', async () => {
       await beforeHook();
       await beforeEachHook();
       const $host = makeHost();
@@ -345,24 +332,22 @@ describe('verts', () => {
       });
       unit.handleMessage({ origin: 'https://verts.example.com', data: { type: 'omega-vert:set-dimensions', height: 100 } });
 
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await delay(80);
       assert.strictEqual(noFill, false);
       assert.strictEqual(unit.destroyed, false);
       unit.destroy();
     });
 
-    test('Verts Module > house unit — no fill > renderHouse with no resolvable source goes straight to the promo', async () => {
+    test('Verts Module > house unit: no fill > renderHouse with no resolvable source goes straight to the promo', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      const saved = getOmega().config.advertising;
-      getOmega().config.advertising = {};
+      t.mock.property(getOmega().config, 'advertising', {});
       const $host = makeHost();
       let noFill = false;
       const result = getOmega().verts.renderHouse($host, { onNoFill: () => { noFill = true; } });
       assert.strictEqual(result.lane, 'promo');
       assert.strictEqual(noFill, true);
       assert.strictEqual($host.children[0].className, 'omega-vert-promo');
-      getOmega().config.advertising = saved;
     });
 
     {
@@ -416,7 +401,7 @@ describe('verts', () => {
           assert.strictEqual(verts.pageTheme(), '', 'nothing stamped leaves the frame on the OS branch');
         });
 
-        test('Verts Module > element binding (data-omega-vert) > the page theme rides BOTH lanes: the house serve URL and the promo document', async () => {
+        test('Verts Module > element binding (data-omega-vert) > the page theme rides BOTH lanes: the house serve URL and the promo document', async (t) => {
           await beforeHook();
           await beforeEachHook();
           document.documentElement.setAttribute('data-bs-theme', 'dark');
@@ -427,31 +412,30 @@ describe('verts', () => {
           assert.ok(house.unit.$iframe.src.includes('theme=dark'), 'the serve URL carries the page theme');
           house.unit.destroy();
 
-          const saved = getOmega().config.advertising;
-          getOmega().config.advertising = {}; // no source → the terminal promo lane
+          t.mock.property(getOmega().config, 'advertising', {}); // no source → the terminal promo lane
           const $promo = makeAdElement({ 'data-omega-vert': 'display' });
           const promo = await getOmega().verts.mount($promo, {});
           assert.strictEqual(promo.lane, 'promo');
           assert.ok(promo.unit.$iframe.srcdoc.includes('<html lang="en" data-theme="dark">'), 'the promo document is stamped dark');
 
-          getOmega().config.advertising = saved;
           promo.unit.destroy();
           document.documentElement.removeAttribute('data-bs-theme');
         });
 
-        test('Verts Module > element binding (data-omega-vert) > a page theme FLIP re-stamps live promo frames, and leaves a pinned host alone', async () => {
+        test('Verts Module > element binding (data-omega-vert) > a page theme FLIP re-stamps live promo frames, and leaves a pinned host alone', async (t) => {
           await beforeHook();
           await beforeEachHook();
-          // node has no DOM observer — this stub is the browser's callback wiring
+          // node has no DOM observer: this stub is the browser's callback wiring,
+          // and an absent global is no property for t.mock to restore
           const observers = [];
           const savedObserver = global.MutationObserver;
+          t.after(() => { global.MutationObserver = savedObserver; });
           global.MutationObserver = class {
             constructor(callback) { this.callback = callback; observers.push(this); }
             observe(target, options) { this.target = target; this.options = options; }
             disconnect() {}
           };
-          const saved = getOmega().config.advertising;
-          getOmega().config.advertising = {}; // no source → the terminal promo lane
+          t.mock.property(getOmega().config, 'advertising', {}); // no source → the terminal promo lane
 
           document.documentElement.setAttribute('data-bs-theme', 'light');
           const $free = makeAdElement({ 'data-omega-vert': 'display' });
@@ -470,9 +454,7 @@ describe('verts', () => {
 
           free.unit.destroy();
           pinned.unit.destroy();
-          getOmega().config.advertising = saved;
           document.documentElement.removeAttribute('data-bs-theme');
-          global.MutationObserver = savedObserver;
         });
 
         test('Verts Module > element binding (data-omega-vert) > mount arms immediately without IntersectionObserver, attributes drive the ladder, and it is idempotent', async () => {
@@ -503,11 +485,10 @@ describe('verts', () => {
           result.unit.destroy();
         });
 
-        test('Verts Module > element binding (data-omega-vert) > bind scans [data-omega-vert] under a root and mounts each once', async () => {
+        test('Verts Module > element binding (data-omega-vert) > bind scans [data-omega-vert] under a root and mounts each once', async (t) => {
           await beforeHook();
           await beforeEachHook();
-          const saved = getOmega().config.advertising;
-          getOmega().config.advertising = {}; // no source/fallback → straight to the promo, no timers
+          t.mock.property(getOmega().config, 'advertising', {}); // no source/fallback → straight to the promo, no timers
           const $a = makeAdElement({ 'data-omega-vert': 'house' });
           const $b = makeAdElement({ 'data-omega-vert': 'display' });
           const root = { querySelectorAll: () => [$a, $b] };
@@ -518,16 +499,14 @@ describe('verts', () => {
           // Re-bind mounts nothing new
           assert.deepStrictEqual(getOmega().verts.bind(root), []);
 
-          await new Promise((resolve) => setTimeout(resolve, 5));
+          await delay(5);
           assert.strictEqual($a.children[0].className, 'omega-vert-promo', 'the exhausted ladder rendered the promo');
-          getOmega().config.advertising = saved;
         });
 
-        test('Verts Module > element binding (data-omega-vert) > an armed-but-not-intersecting unit runs NOTHING until it nears the viewport', async () => {
+        test('Verts Module > element binding (data-omega-vert) > an armed-but-not-intersecting unit runs NOTHING until it nears the viewport', async (t) => {
           await beforeHook();
           await beforeEachHook();
-          const saved = getOmega().config.advertising;
-          getOmega().config.advertising = {}; // exhausted ladder → promo the moment it runs
+          t.mock.property(getOmega().config, 'advertising', {}); // exhausted ladder → promo the moment it runs
 
           let observed = null;
           let callback = null;
@@ -549,11 +528,10 @@ describe('verts', () => {
 
             // Near the viewport → the ladder runs and ends at the promo
             callback([{ isIntersecting: true }]);
-            await new Promise((resolve) => setTimeout(resolve, 5));
+            await delay(5);
             assert.strictEqual($el.children[0].className, 'omega-vert-promo');
           } finally {
             delete global.IntersectionObserver;
-            getOmega().config.advertising = saved;
           }
         });
     }
@@ -764,7 +742,7 @@ describe('verts', () => {
         });
     }
 
-    test('Verts Module > house unit — host-owned lifecycle > isStale reflects staleAfter against the last (re)load', async () => {
+    test('Verts Module > house unit: host-owned lifecycle > isStale reflects staleAfter against the last (re)load', async () => {
       await beforeHook();
       await beforeEachHook();
       const $host = makeHost();
@@ -782,7 +760,7 @@ describe('verts', () => {
       unit.destroy();
     });
 
-    test('Verts Module > house unit — host-owned lifecycle > recover reloads only a stale, filled unit', async () => {
+    test('Verts Module > house unit: host-owned lifecycle > recover reloads only a stale, filled unit', async () => {
       await beforeHook();
       await beforeEachHook();
       const $host = makeHost();
@@ -810,7 +788,7 @@ describe('verts', () => {
       unit.destroy();
     });
 
-    test('Verts Module > house unit — host-owned lifecycle > rotation reloads on the configured interval and stops on destroy', async () => {
+    test('Verts Module > house unit: host-owned lifecycle > rotation reloads on the configured interval and stops on destroy', async (t) => {
       await beforeHook();
       await beforeEachHook();
       const $host = makeHost();
@@ -824,16 +802,15 @@ describe('verts', () => {
 
       // Poll for two ticks under a generous ceiling: a loaded machine delays
       // the timer, and the promise is that it fires, not how fast
-      for (const deadline = Date.now() + 2000; reloads < 2 && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 5));
-      assert.ok(reloads >= 2, `rotation never reached two ticks (${reloads})`);
+      await t.waitFor(() => assert.ok(reloads >= 2, `rotation never reached two ticks (${reloads})`), { timeout: 2000, interval: 5 });
 
       unit.destroy();
       const after = reloads;
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await delay(60);
       assert.strictEqual(reloads, after, 'destroy stops rotation');
     });
 
-    test('Verts Module > house unit — host-owned lifecycle > reload re-arms the fill timer with a fresh cache-busted URL', async () => {
+    test('Verts Module > house unit: host-owned lifecycle > reload re-arms the fill timer with a fresh cache-busted URL', async () => {
       await beforeHook();
       await beforeEachHook();
       const $host = makeHost();
@@ -844,14 +821,14 @@ describe('verts', () => {
       unit.filled = true;
       const firstSrc = unit.$iframe.src;
 
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await delay(5);
       unit.fillTimeout = 30;
       unit.reload('stale');
       assert.strictEqual(unit.filled, false, 'reload resets fill state');
       assert.notStrictEqual(unit.$iframe.src, firstSrc, 'fresh serve URL');
 
       // The re-armed fill timer tears down an unanswered reload
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await delay(80);
       assert.strictEqual(unit.destroyed, true);
     });
 
@@ -860,22 +837,14 @@ describe('verts', () => {
         // The real analytics instance, wrapped: every call is recorded AND passed
         // through to the module's own event() (no stand-in implementation).
         function recordAnalytics(run) {
-          const analytics = getOmega().analytics;
-          const original = analytics.event;
-          const calls = [];
-
-          analytics.event = function (name, params) {
-            calls.push({ name, params });
-            return original.call(this, name, params);
-          };
+          const event = mock.method(getOmega().analytics, 'event');
 
           try {
             run();
+            return event.mock.calls.map(({ arguments: [name, params] }) => ({ name, params }));
           } finally {
-            analytics.event = original;
+            event.mock.restore();
           }
-
-          return calls;
         }
 
         function promoHrefOf(html) {
@@ -916,11 +885,10 @@ describe('verts', () => {
           result.unit.destroy();
         });
 
-        test('Verts Module > click tracking + utm > a brand with no id falls back to the host page hostname', async () => {
+        test('Verts Module > click tracking + utm > a brand with no id falls back to the host page hostname', async (t) => {
           await beforeHook();
           await beforeEachHook();
-          const saved = getOmega().config.brand;
-          getOmega().config.brand = { name: 'No Id' };
+          t.mock.property(getOmega().config, 'brand', { name: 'No Id' });
 
           const $host = makeHost();
           const result = getOmega().verts.renderPromo($host, { size: 'rectangle' });
@@ -928,7 +896,6 @@ describe('verts', () => {
 
           assert.strictEqual(href.searchParams.get('utm_source'), 'localhost', 'the parent host fallback');
           result.unit.destroy();
-          getOmega().config.brand = saved;
         });
 
         test('Verts Module > click tracking + utm > the house serve URL carries the brand id, so the redirect route tags the same source', async () => {
@@ -945,11 +912,10 @@ describe('verts', () => {
           unit.destroy();
         });
 
-        test('Verts Module > click tracking + utm > a brand with no id sends no brand param, so the backend falls back to the parent host', async () => {
+        test('Verts Module > click tracking + utm > a brand with no id sends no brand param, so the backend falls back to the parent host', async (t) => {
           await beforeHook();
           await beforeEachHook();
-          const saved = getOmega().config.brand;
-          getOmega().config.brand = { name: 'No Id' };
+          t.mock.property(getOmega().config, 'brand', { name: 'No Id' });
 
           const $host = makeHost();
           const { unit } = getOmega().verts.renderHouse($host, {
@@ -959,7 +925,6 @@ describe('verts', () => {
 
           assert.strictEqual(new URL(unit.$iframe.src).searchParams.get('brand'), null);
           unit.destroy();
-          getOmega().config.brand = saved;
         });
 
         test('Verts Module > click tracking + utm > the promo click message fires the host-side analytics event', async () => {

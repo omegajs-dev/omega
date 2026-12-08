@@ -17,10 +17,8 @@
  * target type, and the loud skip in a real run — are build-clean-command.test.js.
  * Nothing here spawns a real script.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
-const { mkdtempSync, rmSync } = require('node:fs');
-const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -39,7 +37,7 @@ const BASE = { brand: { id: 'b', name: 'B', url: 'https://b.test' } };
  * whose package.json carries `scripts`.
  */
 function makeBrand({ scripts = {}, targets = { web: { type: 'web' }, api: { type: 'custom' } }, dirs = ['web', 'api'] } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'omega-custom-'));
+  const root = mkTmp('omega-custom-');
   jetpack.write(join(root, 'config', 'omega.json5'), JSON.stringify({ ...BASE, targets }, null, 2));
   jetpack.write(join(root, 'package.json'), { name: 'b', workspaces: ['targets/*'] });
 
@@ -84,80 +82,61 @@ describe('custom-target', () => {
 
   test('custom-target: discoverTargets marks the dir custom instead of leaving it unmapped', () => {
     const root = makeBrand();
-    try {
-      const found = discoverTargets(root);
-      const api = found.find((entry) => entry.name === 'api');
+    const found = discoverTargets(root);
+    const api = found.find((entry) => entry.name === 'api');
 
-      assert.strictEqual(api.custom, true);
-      // `target` stays null so every existing framework-service filter
-      // (`entry.target`) skips it by construction
-      assert.strictEqual(api.target, null);
-      assert.strictEqual(found.find((entry) => entry.name === 'web').custom, undefined);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(api.custom, true);
+    // `target` stays null so every existing framework-service filter
+    // (`entry.target`) skips it by construction
+    assert.strictEqual(api.target, null);
+    assert.strictEqual(found.find((entry) => entry.name === 'web').custom, undefined);
   });
 
   // ─── the verbs ───────────────────────────────────────────────────────────────
   test('custom-target: a target with no package.json scripts declares no verbs', () => {
     const root = makeBrand({ scripts: {} });
-    try {
-      const entry = discoverTargets(root).find((item) => item.name === 'api');
-      assert.deepStrictEqual(targetScripts(entry.path), {});
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const entry = discoverTargets(root).find((item) => item.name === 'api');
+    assert.deepStrictEqual(targetScripts(entry.path), {});
   });
 
   // ─── service ops: skipped, except workspace ──────────────────────────────────
-  test('custom-target: the workspace structure check recognizes the dir, never warns it unmapped', async () => {
+  test('custom-target: the workspace structure check recognizes the dir, never warns it unmapped', async (t) => {
     const root = makeBrand();
-    const lines = [];
-    const original = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+    const lines = captureConsole(t);
 
-    try {
-      const targets = discoverTargets(root);
-      const result = await ensureStructure({
-        brandRoot: root,
-        brand: {
-          root,
-          config: { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } },
-          enabledTargets: ['web', 'api'],
-        },
-        targets,
-        options: {},
-      });
+    const targets = discoverTargets(root);
+    const result = await ensureStructure({
+      brandRoot: root,
+      brand: {
+        root,
+        config: { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } },
+        enabledTargets: ['web', 'api'],
+      },
+      targets,
+      options: {},
+    });
 
-      assert.notStrictEqual(result.status, 'error');
-      assert.doesNotMatch(lines.join('\n'), /maps to no target/);
-      // The declared custom target with no dir IS still a problem, same as a
-      // framework target's — proven below
-    } finally {
-      console.log = original;
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.notStrictEqual(result.status, 'error');
+    assert.doesNotMatch(lines.join('\n'), /maps to no target/);
+    // The declared custom target with no dir IS still a problem, same as a
+    // framework target's: proven below
   });
 
   test('custom-target: a declared custom target with no dir is reported like any other', async () => {
     const root = makeBrand({ dirs: ['web'] });
-    try {
-      const result = await ensureStructure({
-        brandRoot: root,
-        brand: {
-          root,
-          config: { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } },
-          enabledTargets: ['web', 'api'],
-        },
-        targets: discoverTargets(root),
-        options: {},
-      });
+    const result = await ensureStructure({
+      brandRoot: root,
+      brand: {
+        root,
+        config: { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } },
+        enabledTargets: ['web', 'api'],
+      },
+      targets: discoverTargets(root),
+      options: {},
+    });
 
-      assert.strictEqual(result.status, 'error');
-      assert.match(result.error, /targets\/api/);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /targets\/api/);
   });
 
   // ─── the dev fan-out ─────────────────────────────────────────────────────────
@@ -196,91 +175,71 @@ describe('custom-target', () => {
 
   test('custom-target: the fan-outs run a custom target\'s own script, bare', () => {
     const root = makeBrand({ scripts: { deploy: 'render deploy', test: 'node --test' } });
-    try {
-      const entry = discoverTargets(root).find((item) => item.name === 'api');
+    const entry = discoverTargets(root).find((item) => item.name === 'api');
 
-      const deploy = resolveTargetRun(entry, 'deploy', ['--snapshot=abc']);
-      assert.strictEqual(deploy.kind, 'custom');
-      assert.strictEqual(deploy.command, 'npm');
-      assert.deepStrictEqual(deploy.args, ['run', 'deploy'], 'a package script has no contract for the brand flags');
-      assert.strictEqual(deploy.label, 'npm run deploy');
+    const deploy = resolveTargetRun(entry, 'deploy', ['--snapshot=abc']);
+    assert.strictEqual(deploy.kind, 'custom');
+    assert.strictEqual(deploy.command, 'npm');
+    assert.deepStrictEqual(deploy.args, ['run', 'deploy'], 'a package script has no contract for the brand flags');
+    assert.strictEqual(deploy.label, 'npm run deploy');
 
-      // An absent verb is the loud skip, never an error
-      const clean = resolveTargetRun(entry, 'clean', []);
-      assert.strictEqual(clean.kind, 'skip');
-      assert.match(clean.detail, /no "clean" script/);
+    // An absent verb is the loud skip, never an error
+    const clean = resolveTargetRun(entry, 'clean', []);
+    assert.strictEqual(clean.kind, 'skip');
+    assert.match(clean.detail, /no "clean" script/);
 
-      // A DRY RUN must never execute a custom script: it has no contract for the flag
-      const dry = resolveTargetRun(entry, 'deploy', ['--dry-run'], { dryRun: true });
-      assert.strictEqual(dry.kind, 'plan');
-      assert.match(dry.detail, /npm run deploy/);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    // A DRY RUN must never execute a custom script: it has no contract for the flag
+    const dry = resolveTargetRun(entry, 'deploy', ['--dry-run'], { dryRun: true });
+    assert.strictEqual(dry.kind, 'plan');
+    assert.match(dry.detail, /npm run deploy/);
   });
 
   // ─── the in-process scaffold the deploy fan-out calls (#901) ─────────────────
   test('resolveTargetScaffold: a framework target resolves its own ensure-target function', () => {
     const root = makeBrand();
-    try {
-      // The entry every framework exposes at ONE subpath, staged here as the
-      // installed package the target's dependency declaration points at.
-      jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
-      jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'ensure-target.js'), 'exports.ensureTarget = () => ({ written: [], merged: [], changed: [] });\n');
+    // The entry every framework exposes at ONE subpath, staged here as the
+    // installed package the target's dependency declaration points at.
+    jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
+    jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'ensure-target.js'), 'exports.ensureTarget = () => ({ written: [], merged: [], changed: [] });\n');
 
-      const entry = discoverTargets(root).find((item) => item.name === 'web');
-      const scaffold = resolveTargetScaffold(entry);
+    const entry = discoverTargets(root).find((item) => item.name === 'web');
+    const scaffold = resolveTargetScaffold(entry);
 
-      assert.strictEqual(scaffold.kind, 'framework');
-      assert.strictEqual(scaffold.framework, '@omega.js/web');
-      assert.strictEqual(typeof scaffold.ensureTarget, 'function');
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(scaffold.kind, 'framework');
+    assert.strictEqual(scaffold.framework, '@omega.js/web');
+    assert.strictEqual(typeof scaffold.ensureTarget, 'function');
   });
 
   test('resolveTargetScaffold: a framework exposing no ensure-target entry is an ERROR naming it', () => {
     const root = makeBrand();
-    try {
-      jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
+    jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
 
-      const entry = discoverTargets(root).find((item) => item.name === 'web');
-      const scaffold = resolveTargetScaffold(entry);
+    const entry = discoverTargets(root).find((item) => item.name === 'web');
+    const scaffold = resolveTargetScaffold(entry);
 
-      assert.strictEqual(scaffold.kind, 'error');
-      assert.match(scaffold.detail, /@omega\.js\/web exposes no ensure-target entry/);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(scaffold.kind, 'error');
+    assert.match(scaffold.detail, /@omega\.js\/web exposes no ensure-target entry/);
   });
 
   test('resolveTargetScaffold: an ensure-target that THROWS at load is an ERROR naming the package', () => {
     const root = makeBrand();
-    try {
-      jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
-      jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'ensure-target.js'), 'throw new Error("boom at load");\n');
+    jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'package.json'), { name: '@omega.js/web' });
+    jetpack.write(join(root, 'node_modules', '@omega.js', 'web', 'ensure-target.js'), 'throw new Error("boom at load");\n');
 
-      const entry = discoverTargets(root).find((item) => item.name === 'web');
-      const scaffold = resolveTargetScaffold(entry);
+    const entry = discoverTargets(root).find((item) => item.name === 'web');
+    const scaffold = resolveTargetScaffold(entry);
 
-      assert.strictEqual(scaffold.kind, 'error');
-      assert.match(scaffold.detail, /@omega\.js\/web\/ensure-target failed to load: boom at load/);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(scaffold.kind, 'error');
+    assert.match(scaffold.detail, /@omega\.js\/web\/ensure-target failed to load: boom at load/);
   });
 
   test('resolveTargetScaffold: a custom target has no framework scaffold, and that is a SKIP', () => {
     const root = makeBrand({ scripts: { deploy: 'render deploy' } });
-    try {
-      const entry = discoverTargets(root).find((item) => item.name === 'api');
-      const scaffold = resolveTargetScaffold(entry);
+    const entry = discoverTargets(root).find((item) => item.name === 'api');
+    const scaffold = resolveTargetScaffold(entry);
 
-      assert.strictEqual(scaffold.kind, 'skip');
-      assert.match(scaffold.detail, /no framework scaffold/);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(scaffold.kind, 'skip');
+    assert.match(scaffold.detail, /no framework scaffold/);
   });
 
   test('custom-target: --target= addresses a custom target by name', () => {

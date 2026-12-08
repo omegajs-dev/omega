@@ -7,7 +7,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, withEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -19,7 +19,6 @@ const {
   overlayServersDir,
   envFile,
 } = require('../src/lib/paths.js');
-const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 describe('paths', () => {
   test('PACKAGE_ROOT is the package itself — its package.json is the router', () => {

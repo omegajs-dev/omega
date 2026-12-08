@@ -7,10 +7,10 @@
 // in boot-child.test.js, port-hold.test.js and browser.test.js.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 
 const {
   E2eHarness,
@@ -23,23 +23,8 @@ const {
 } = require('../src/test/e2e-harness');
 const { startChild, stopChild } = require('../src/test/boot-child');
 
-function makeTempBrand(structure) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-harness-test-')));
-  for (const relative of structure) {
-    const target = path.join(root, relative);
-    if (relative.endsWith('/')) {
-      fs.mkdirSync(target, { recursive: true });
-    } else {
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, relative.endsWith('.json') ? '{}' : '');
-    }
-  }
-  return root;
-}
-
-function write(filePath, contents) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, contents);
+function makeTempBrand(files) {
+  return writeTree(Object.fromEntries(files.map((relative) => [relative, relative.endsWith('.json') ? '{}' : ''])), 'e2e-harness-test-');
 }
 
 describe('e2e-harness', () => {
@@ -62,7 +47,7 @@ describe('e2e-harness', () => {
 
   test('discoverTargets finds the web leg by TYPE, whatever the brand named it (#886)', () => {
     const root = makeTempBrand(['targets/storefront/package.json', 'targets/api/package.json']);
-    write(path.join(root, 'config', 'omega.json5'), "{ targets: { storefront: { type: 'web' }, api: { type: 'backend' } } }\n");
+    jetpack.write(path.join(root, 'config', 'omega.json5'), "{ targets: { storefront: { type: 'web' }, api: { type: 'backend' } } }\n");
 
     const targets = discoverTargets(root);
     assert.strictEqual(targets.web, path.join(root, 'targets', 'storefront'));
@@ -99,7 +84,7 @@ describe('e2e-harness', () => {
   // ---- resolveLocalBin
   test('resolveLocalBin climbs to the nearest install carrying the bin', () => {
     const root = makeTempBrand([]);
-    write(path.join(root, 'node_modules', '.bin', 'mgr'), '#!/bin/sh\n');
+    jetpack.write(path.join(root, 'node_modules', '.bin', 'mgr'), '#!/bin/sh\n');
     const targetDir = path.join(root, 'targets', 'backend');
     fs.mkdirSync(targetDir, { recursive: true });
 
@@ -108,9 +93,9 @@ describe('e2e-harness', () => {
 
   test('resolveLocalBin prefers the NEAREST install over an outer one', () => {
     const root = makeTempBrand([]);
-    write(path.join(root, 'node_modules', '.bin', 'omega'), '#!/bin/sh\n');
+    jetpack.write(path.join(root, 'node_modules', '.bin', 'omega'), '#!/bin/sh\n');
     const targetDir = path.join(root, 'targets', 'web');
-    write(path.join(targetDir, 'node_modules', '.bin', 'omega'), '#!/bin/sh\n');
+    jetpack.write(path.join(targetDir, 'node_modules', '.bin', 'omega'), '#!/bin/sh\n');
 
     assert.strictEqual(resolveLocalBin('omega', targetDir), path.join(targetDir, 'node_modules', '.bin', 'omega'));
   });
@@ -124,7 +109,7 @@ describe('e2e-harness', () => {
   test('a web target declaring @omega.js/web resolves to that framework', () => {
     const root = makeTempBrand([]);
     const webDir = path.join(root, 'targets', 'web');
-    write(path.join(webDir, 'package.json'), JSON.stringify({
+    jetpack.write(path.join(webDir, 'package.json'), JSON.stringify({
       name: 'web', devDependencies: { '@omega.js/web': '*' },
     }));
 
@@ -135,9 +120,9 @@ describe('e2e-harness', () => {
 
   test('a web target declaring NO framework refuses by name (never a stray dispatch)', () => {
     const root = makeTempBrand([]);
-    write(path.join(root, 'config', 'omega.json5'), "{ targets: { web: { type: 'web' } } }\n");
+    jetpack.write(path.join(root, 'config', 'omega.json5'), "{ targets: { web: { type: 'web' } } }\n");
     const webDir = path.join(root, 'targets', 'web');
-    write(path.join(webDir, 'package.json'), JSON.stringify({ name: 'web' }));
+    jetpack.write(path.join(webDir, 'package.json'), JSON.stringify({ name: 'web' }));
 
     assert.throws(() => resolveDevTarget(webDir, root), { message: /^targets\/web declares no web framework dependency, so there is no `omega dev` to boot/ });
   });
@@ -194,6 +179,7 @@ describe('e2e-harness', () => {
     // The injected function must set the runtime channel the client reads for
     // the keys a page's own chrome does NOT carry
     const win = {};
+    // Saved by hand: Node has no `window`, and `t.mock.property` refuses a property the object lacks.
     const originalWindow = global.window;
     global.window = win;
     try {

@@ -12,7 +12,7 @@
  * guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/analytics/index.js');
@@ -29,10 +29,7 @@ const { openTtyPrompt } = require('./lib/interactive.js');
 const readEnv = (brandRoot) => jetpack.read(join(brandRoot, '.env')) || '';
 
 // Tests must never see real credentials from the shell environment
-delete process.env.GOOGLE_CLIENT_ID;
-delete process.env.GOOGLE_CLIENT_SECRET;
-delete process.env.META_ACCESS_TOKEN;
-delete process.env.TIKTOK_ACCESS_TOKEN;
+after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, META_ACCESS_TOKEN: undefined, TIKTOK_ACCESS_TOKEN: undefined }));
 
 const DOMAIN = 'fixture-brand.test';
 const ACCOUNT = '999888';
@@ -119,18 +116,17 @@ function brandConfig({
  * Stub the real browser launch — pressEnterToOpen's seam (module.exports
  * .openInBrowser), the moment a human would see the page.
  */
-function stubBrowser(onOpen) {
+function stubBrowser(t, onOpen) {
   const promptModule = require('@omega.js/devkit/prompt');
-  const real = promptModule.openInBrowser;
   const opened = [];
 
-  promptModule.openInBrowser = (url) => {
+  t.mock.method(promptModule, 'openInBrowser', (url) => {
     opened.push(url);
     onOpen?.(url);
     return true;
-  };
+  });
 
-  return { opened, restore: () => { promptModule.openInBrowser = real; } };
+  return { opened };
 }
 
 const READ_METHODS = [
@@ -255,14 +251,6 @@ const DOWN = '\x1B[B'; // arrow-down escape for select() answers
 // so with a dim note instead of prompting; an explicit brand value wins in
 // the merge and gets no note; the picker stays the fallback.
 
-/** Capture console.log lines around a flow run (prompt I/O bypasses console). */
-function captureLog() {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => { lines.push(args.join(' ')); };
-  return { lines, restore: () => { console.log = original; } };
-}
-
 const COMPANY_NOTE = 'defaulting to company account';
 
 // ─── Pixel API clients (#417) ────────────────────────────────────────────────
@@ -270,21 +258,21 @@ const COMPANY_NOTE = 'defaulting to company account';
 // proven against the live Marketing API; TikTok's is the SCAFFOLD half —
 // pinning it here is what makes the flip a token, not a rewrite.
 
-/** Record every fetch and answer with a canned response. */
-function stubFetch(response) {
-  const original = global.fetch;
+/** Record every fetch for the case <t>, answering the Nth call with the Nth response (the last one repeats). */
+function stubFetch(t, ...responses) {
   const calls = [];
 
-  global.fetch = async (url, options = {}) => {
+  t.mock.method(global, 'fetch', async (url, options = {}) => {
     calls.push({ url, options });
+    const response = responses[Math.min(calls.length, responses.length) - 1];
     return {
       ok: response.ok !== false,
       status: response.status || 200,
       text: async () => JSON.stringify(response.body),
     };
-  };
+  });
 
-  return { calls, restore: () => { global.fetch = original; } };
+  return { calls };
 }
 
 describe('analytics', () => {
@@ -556,7 +544,7 @@ describe('analytics', () => {
     assert.strictEqual(api.mutations().length, 0);
   });
 
-  test('analytics: interactive acknowledgement — Enter-gated open, retry poll lands the secret in ONE run', async () => {
+  test('analytics: interactive acknowledgement: Enter-gated open, retry poll lands the secret in ONE run', async (t) => {
     // openInBrowser is the moment the human sees the page — the stub "acks"
     let acked = false;
     const api = fakeAnalytics({
@@ -573,7 +561,7 @@ describe('analytics', () => {
       },
     });
 
-    const browser = stubBrowser(() => { acked = true; });
+    const browser = stubBrowser(t, () => { acked = true; });
     const tty = openTtyPrompt();
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     try {
@@ -589,7 +577,6 @@ describe('analytics', () => {
       assert.strictEqual(result.status, 'success', 'the acknowledged run finishes green — no rerun needed');
       assert.match(browser.opened[0], /analytics\.google\.com/);
     } finally {
-      browser.restore();
       tty.close();
     }
   });
@@ -788,10 +775,10 @@ describe('analytics', () => {
     assert.strictEqual(result.output.tiktok.tokenConfigured, false);
   });
 
-  test('analytics: interactive paste-in walks to the token page (Enter-gated) and saves it to the brand .env', async () => {
+  test('analytics: interactive paste-in walks to the token page (Enter-gated) and saves it to the brand .env', async (t) => {
     const jetpack = require('fs-jetpack');
     const brandRoot = makeBrandRoot('{}');
-    const browser = stubBrowser();
+    const browser = stubBrowser(t);
     const tty = openTtyPrompt();
 
     try {
@@ -808,16 +795,15 @@ describe('analytics', () => {
       assert.match(jetpack.read(`${brandRoot}/.env`), /^META_ACCESS_TOKEN="pasted-meta-token"$/m);
       assert.strictEqual(process.env.META_ACCESS_TOKEN, 'pasted-meta-token');
     } finally {
-      browser.restore();
       tty.close();
       delete process.env.META_ACCESS_TOKEN;
     }
   });
 
-  test('analytics: an empty paste-in keeps the warned guidance and writes nothing', async () => {
+  test('analytics: an empty paste-in keeps the warned guidance and writes nothing', async (t) => {
     const jetpack = require('fs-jetpack');
     const brandRoot = makeBrandRoot('{}');
-    const browser = stubBrowser();
+    stubBrowser(t);
     const tty = openTtyPrompt();
 
     try {
@@ -832,7 +818,6 @@ describe('analytics', () => {
       assert.strictEqual(jetpack.exists(`${brandRoot}/.env`), false);
       assert.strictEqual(process.env.META_ACCESS_TOKEN, undefined);
     } finally {
-      browser.restore();
       tty.close();
     }
   });
@@ -965,7 +950,7 @@ describe('analytics', () => {
     assert.notStrictEqual(result.status, 'skipped', 'a configurable-but-uncreated pixel is work');
   });
 
-  test('analytics: ONE interactive pass — gate, token paste-in, account discovery, pixel create', async () => {
+  test('analytics: ONE interactive pass: gate, token paste-in, account discovery, pixel create', async (t) => {
     const jetpack = require('fs-jetpack');
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const meta = fakePixelApi({
@@ -973,7 +958,7 @@ describe('analytics', () => {
       listPixels: [],
       createPixel: (accountId, name) => ({ id: 'PX-NEW', name }),
     });
-    const browser = stubBrowser();
+    const browser = stubBrowser(t);
     const tty = openTtyPrompt();
 
     try {
@@ -997,7 +982,6 @@ describe('analytics', () => {
       assert.strictEqual(result.output.meta.pixelId, 'PX-NEW', 'the token check reports the pixel this pass made');
       assert.strictEqual(result.output.meta.tokenConfigured, true);
     } finally {
-      browser.restore();
       tty.close();
       delete process.env.META_ACCESS_TOKEN;
     }
@@ -1021,12 +1005,12 @@ describe('analytics', () => {
     }
   });
 
-  test('analytics: providers.meta = false disables the provider — no calls, no prompts, no warn', { timeout: 10000 }, async () => {
+  test('analytics: providers.meta = false disables the provider: no calls, no prompts, no warn', { timeout: 10000 }, async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const before = readConfigSource(brandRoot);
     const meta = fakePixelApi(); // any call throws
     const tty = openTtyPrompt(); // interactive: an ignored opt-out would prompt (and time this test out)
-    const log = captureLog();
+    const lines = captureConsole(t);
 
     let result;
     try {
@@ -1035,7 +1019,6 @@ describe('analytics', () => {
         { meta, tiktokToken: 'tiktok-token', brandRoot },
       );
     } finally {
-      log.restore();
       tty.close();
     }
 
@@ -1043,7 +1026,7 @@ describe('analytics', () => {
     assert.strictEqual(result.output.meta, undefined, 'a disabled provider reports nothing');
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(readConfigSource(brandRoot), before);
-    assert.ok(log.lines.some((line) => line.includes('Meta Pixel disabled (analytics.providers.meta: false)')), 'the opt-out is reported as disabled, not as unconfigured');
+    assert.ok(lines.some((line) => line.includes('Meta Pixel disabled (analytics.providers.meta: false)')), 'the opt-out is reported as disabled, not as unconfigured');
   });
 
   test('analytics: a token seeing exactly one ad account auto-selects it — and the rerun is a byte-identical no-op', async () => {
@@ -1074,25 +1057,20 @@ describe('analytics', () => {
     assert.strictEqual(second.status, 'success');
   });
 
-  test('analytics: several visible ad accounts without a TTY list the candidates and create nothing', async () => {
+  test('analytics: several visible ad accounts without a TTY list the candidates and create nothing', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const before = readConfigSource(brandRoot);
     const meta = fakePixelApi({
       listAdAccounts: [AD_ACCOUNT, { id: '9999999999', name: 'Second Account' }],
     }); // listPixels/createPixel would throw
 
-    const log = captureLog();
-    let result;
-    try {
-      result = await runService(brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
-    } finally {
-      log.restore();
-    }
+    const lines = captureConsole(t);
+    const result = await runService(brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(meta.callsTo('listPixels').length, 0, 'no account, no create');
-    assert.ok(log.lines.some((line) => line.includes('2 ad accounts visible')));
-    assert.ok(log.lines.some((line) => line.includes('Second Account')));
+    assert.ok(lines.some((line) => line.includes('2 ad accounts visible')));
+    assert.ok(lines.some((line) => line.includes('Second Account')));
     assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
@@ -1121,23 +1099,18 @@ describe('analytics', () => {
     }
   });
 
-  test('analytics: a token that sees no ad accounts warns with the fix, and creates nothing', async () => {
+  test('analytics: a token that sees no ad accounts warns with the fix, and creates nothing', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const before = readConfigSource(brandRoot);
     const meta = fakePixelApi({ listAdAccounts: [] });
 
-    const log = captureLog();
-    let result;
-    try {
-      result = await runService(brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
-    } finally {
-      log.restore();
-    }
+    const lines = captureConsole(t);
+    const result = await runService(brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(meta.callsTo('listPixels').length, 0);
-    assert.ok(log.lines.some((line) => line.includes('No ad accounts are visible to META_ACCESS_TOKEN')));
-    assert.ok(log.lines.some((line) => line.includes('Add assets')));
+    assert.ok(lines.some((line) => line.includes('No ad accounts are visible to META_ACCESS_TOKEN')));
+    assert.ok(lines.some((line) => line.includes('Add assets')));
     assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
@@ -1239,7 +1212,7 @@ describe('analytics', () => {
     }
   });
 
-  test('property-flow: company-inherited account resolves with the company-default note, no prompt', async () => {
+  test('property-flow: company-inherited account resolves with the company-default note, no prompt', async (t) => {
     const api = { listAccounts: async () => { throw new Error('must not list accounts — the company default resolves it'); } };
     const context = {
       brandId: 'fixture-brand',
@@ -1254,19 +1227,14 @@ describe('analytics', () => {
       companyConfig: { analytics: { providers: { google: { accountId: ACCOUNT } } } },
     };
 
-    const log = captureLog();
-    let propertyId;
-    try {
-      propertyId = await resolveGoogleProperty(context, api);
-    } finally {
-      log.restore();
-    }
+    const lines = captureConsole(t);
+    const propertyId = await resolveGoogleProperty(context, api);
 
     assert.strictEqual(propertyId, PROPERTY);
-    assert.ok(log.lines.some((line) => line.includes(`Google Analytics account ${ACCOUNT}`) && line.includes(COMPANY_NOTE)));
+    assert.ok(lines.some((line) => line.includes(`Google Analytics account ${ACCOUNT}`) && line.includes(COMPANY_NOTE)));
   });
 
-  test('property-flow: explicit brand accountId beats the company default — no company note', async () => {
+  test('property-flow: explicit brand accountId beats the company default: no company note', async (t) => {
     const api = { listAccounts: async () => { throw new Error('must not list accounts'); } };
     const context = {
       brandId: 'fixture-brand',
@@ -1280,16 +1248,11 @@ describe('analytics', () => {
       companyConfig: { analytics: { providers: { google: { accountId: ACCOUNT } } } },
     };
 
-    const log = captureLog();
-    let propertyId;
-    try {
-      propertyId = await resolveGoogleProperty(context, api);
-    } finally {
-      log.restore();
-    }
+    const lines = captureConsole(t);
+    const propertyId = await resolveGoogleProperty(context, api);
 
     assert.strictEqual(propertyId, PROPERTY);
-    assert.ok(!log.lines.some((line) => line.includes(COMPANY_NOTE)));
+    assert.ok(!lines.some((line) => line.includes(COMPANY_NOTE)));
   });
 
   test('property-flow: company layer without an accountId → interactive picker fallback', async () => {
@@ -1326,92 +1289,64 @@ describe('analytics', () => {
     }
   });
 
-  test('meta-api: pixels are listed and created on the ad account edge with the system-user token', async () => {
-    const list = stubFetch({ body: { data: [{ id: 'PX1', name: 'Fixture Brand' }] } });
-    let created;
-    try {
-      const api = new MetaMarketingAPI({ accessToken: 'sys-user-token' });
-      assert.deepStrictEqual(await api.listPixels('1234567890'), [{ id: 'PX1', name: 'Fixture Brand' }]);
+  test('meta-api: pixels are listed and created on the ad account edge with the system-user token', async (t) => {
+    const stub = stubFetch(t, { body: { data: [{ id: 'PX1', name: 'Fixture Brand' }] } }, { body: { id: 'PX-NEW' } });
+    const api = new MetaMarketingAPI({ accessToken: 'sys-user-token' });
+    assert.deepStrictEqual(await api.listPixels('1234567890'), [{ id: 'PX1', name: 'Fixture Brand' }]);
 
-      assert.match(list.calls[0].url, /^https:\/\/graph\.facebook\.com\/v21\.0\/act_1234567890\/adspixels\?fields=id,name/);
-      assert.strictEqual(list.calls[0].options.headers.Authorization, 'Bearer sys-user-token');
+    assert.match(stub.calls[0].url, /^https:\/\/graph\.facebook\.com\/v21\.0\/act_1234567890\/adspixels\?fields=id,name/);
+    assert.strictEqual(stub.calls[0].options.headers.Authorization, 'Bearer sys-user-token');
 
-      created = stubFetch({ body: { id: 'PX-NEW' } });
-      assert.deepStrictEqual(await api.createPixel('act_1234567890', 'Fixture Brand'), { id: 'PX-NEW', name: 'Fixture Brand' });
-      assert.strictEqual(created.calls[0].url, 'https://graph.facebook.com/v21.0/act_1234567890/adspixels', 'an act_-prefixed id is not double-prefixed');
-      assert.strictEqual(created.calls[0].options.method, 'POST');
-      assert.deepStrictEqual(JSON.parse(created.calls[0].options.body), { name: 'Fixture Brand' });
-    } finally {
-      created?.restore(); // restores the list stub…
-      list.restore();     // …which restores the real fetch
-    }
+    assert.deepStrictEqual(await api.createPixel('act_1234567890', 'Fixture Brand'), { id: 'PX-NEW', name: 'Fixture Brand' });
+    assert.strictEqual(stub.calls[1].url, 'https://graph.facebook.com/v21.0/act_1234567890/adspixels', 'an act_-prefixed id is not double-prefixed');
+    assert.strictEqual(stub.calls[1].options.method, 'POST');
+    assert.deepStrictEqual(JSON.parse(stub.calls[1].options.body), { name: 'Fixture Brand' });
   });
 
-  test('meta-api: ad accounts come back with the BARE id config carries, not the act_ ref', async () => {
-    const stub = stubFetch({
+  test('meta-api: ad accounts come back with the BARE id config carries, not the act_ ref', async (t) => {
+    const stub = stubFetch(t, {
       body: { data: [{ id: 'act_1234567890', account_id: '1234567890', name: 'Fixture Brand Ads' }] },
     });
-    try {
-      const api = new MetaMarketingAPI({ accessToken: 'sys-user-token' });
-      assert.deepStrictEqual(await api.listAdAccounts(), [{ id: '1234567890', name: 'Fixture Brand Ads' }]);
-      assert.strictEqual(stub.calls[0].url, 'https://graph.facebook.com/v21.0/me/adaccounts?fields=id,name,account_id&limit=100');
-      assert.strictEqual(stub.calls[0].options.headers.Authorization, 'Bearer sys-user-token');
-    } finally {
-      stub.restore();
-    }
+    const api = new MetaMarketingAPI({ accessToken: 'sys-user-token' });
+    assert.deepStrictEqual(await api.listAdAccounts(), [{ id: '1234567890', name: 'Fixture Brand Ads' }]);
+    assert.strictEqual(stub.calls[0].url, 'https://graph.facebook.com/v21.0/me/adaccounts?fields=id,name,account_id&limit=100');
+    assert.strictEqual(stub.calls[0].options.headers.Authorization, 'Bearer sys-user-token');
   });
 
-  test('meta-api: a client built BEFORE the paste-in still authenticates (the env is read per request)', async () => {
+  test('meta-api: a client built BEFORE the paste-in still authenticates (the env is read per request)', async (t) => {
     const api = new MetaMarketingAPI(); // built while META_ACCESS_TOKEN is unset
-    const stub = stubFetch({ body: { data: [] } });
-    process.env.META_ACCESS_TOKEN = 'pasted-this-run';
-    try {
-      await api.listAdAccounts();
-      assert.strictEqual(stub.calls[0].options.headers.Authorization, 'Bearer pasted-this-run');
-    } finally {
-      stub.restore();
-      delete process.env.META_ACCESS_TOKEN;
-    }
+    const stub = stubFetch(t, { body: { data: [] } });
+    await withEnv({ META_ACCESS_TOKEN: 'pasted-this-run' }, () => api.listAdAccounts());
+    assert.strictEqual(stub.calls[0].options.headers.Authorization, 'Bearer pasted-this-run');
   });
 
-  test('meta-api: a Graph error surfaces its own message', async () => {
-    const stub = stubFetch({ ok: false, status: 400, body: { error: { message: '(#200) Requires ads_management permission' } } });
-    try {
-      await assert.rejects(new MetaMarketingAPI({ accessToken: 't' }).listPixels('1'), { message: /Meta API error \(400\): \(#200\) Requires ads_management permission/ });
-    } finally {
-      stub.restore();
-    }
+  test('meta-api: a Graph error surfaces its own message', async (t) => {
+    stubFetch(t, { ok: false, status: 400, body: { error: { message: '(#200) Requires ads_management permission' } } });
+    await assert.rejects(new MetaMarketingAPI({ accessToken: 't' }).listPixels('1'), { message: /Meta API error \(400\): \(#200\) Requires ads_management permission/ });
   });
 
-  test('tiktok-api: the v1.3 pixel endpoints speak advertiser_id + the Access-Token header', async () => {
-    const list = stubFetch({ body: { code: 0, data: { pixels: [{ pixel_code: 'TT1', pixel_name: 'Fixture Brand' }] } } });
-    let created;
-    try {
-      const api = new TikTokBusinessAPI({ accessToken: 'tt-token' });
-      assert.deepStrictEqual(await api.listPixels('7000000000000000001'), [{ id: 'TT1', name: 'Fixture Brand' }]);
-      assert.strictEqual(list.calls[0].url, 'https://business-api.tiktok.com/open_api/v1.3/pixel/list/?advertiser_id=7000000000000000001');
-      assert.strictEqual(list.calls[0].options.headers['Access-Token'], 'tt-token');
+  test('tiktok-api: the v1.3 pixel endpoints speak advertiser_id + the Access-Token header', async (t) => {
+    const stub = stubFetch(
+      t,
+      { body: { code: 0, data: { pixels: [{ pixel_code: 'TT1', pixel_name: 'Fixture Brand' }] } } },
+      { body: { code: 0, data: { pixel_code: 'TT-NEW', pixel_name: 'Fixture Brand' } } },
+    );
+    const api = new TikTokBusinessAPI({ accessToken: 'tt-token' });
+    assert.deepStrictEqual(await api.listPixels('7000000000000000001'), [{ id: 'TT1', name: 'Fixture Brand' }]);
+    assert.strictEqual(stub.calls[0].url, 'https://business-api.tiktok.com/open_api/v1.3/pixel/list/?advertiser_id=7000000000000000001');
+    assert.strictEqual(stub.calls[0].options.headers['Access-Token'], 'tt-token');
 
-      created = stubFetch({ body: { code: 0, data: { pixel_code: 'TT-NEW', pixel_name: 'Fixture Brand' } } });
-      assert.deepStrictEqual(await api.createPixel('7000000000000000001', 'Fixture Brand'), { id: 'TT-NEW', name: 'Fixture Brand' });
-      assert.strictEqual(created.calls[0].url, 'https://business-api.tiktok.com/open_api/v1.3/pixel/create/');
-      assert.deepStrictEqual(JSON.parse(created.calls[0].options.body), {
-        advertiser_id: '7000000000000000001',
-        pixel_name: 'Fixture Brand',
-        pixel_mode: 'STANDARD_MODE',
-      });
-    } finally {
-      created?.restore(); // restores the list stub…
-      list.restore();     // …which restores the real fetch
-    }
+    assert.deepStrictEqual(await api.createPixel('7000000000000000001', 'Fixture Brand'), { id: 'TT-NEW', name: 'Fixture Brand' });
+    assert.strictEqual(stub.calls[1].url, 'https://business-api.tiktok.com/open_api/v1.3/pixel/create/');
+    assert.deepStrictEqual(JSON.parse(stub.calls[1].options.body), {
+      advertiser_id: '7000000000000000001',
+      pixel_name: 'Fixture Brand',
+      pixel_mode: 'STANDARD_MODE',
+    });
   });
 
-  test('tiktok-api: a 200 carrying a non-zero code is an error, not a success', async () => {
-    const stub = stubFetch({ body: { code: 40002, message: 'Advertiser not authorized' } });
-    try {
-      await assert.rejects(new TikTokBusinessAPI({ accessToken: 't' }).listPixels('1'), { message: /TikTok API error \(40002\): Advertiser not authorized/ });
-    } finally {
-      stub.restore();
-    }
+  test('tiktok-api: a 200 carrying a non-zero code is an error, not a success', async (t) => {
+    stubFetch(t, { body: { code: 40002, message: 'Advertiser not authorized' } });
+    await assert.rejects(new TikTokBusinessAPI({ accessToken: 't' }).listPixels('1'), { message: /TikTok API error \(40002\): Advertiser not authorized/ });
   });
 });

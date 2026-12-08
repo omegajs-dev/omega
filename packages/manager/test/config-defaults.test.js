@@ -5,9 +5,8 @@
 // rewrites a value the brand authored. Real files in a temp dir, no mocks.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const JSON5 = require('json5');
 
@@ -37,7 +36,7 @@ const AUTHORED = `// Fixture Brand — hand-edited
 `;
 
 function makeBrand(contents = AUTHORED) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-defaults-'));
+  const root = mkTmp('omega-config-defaults-');
   fs.mkdirSync(path.join(root, 'config'), { recursive: true });
   fs.writeFileSync(path.join(root, 'config', 'omega.json5'), contents);
   return root;
@@ -170,7 +169,7 @@ describe('config-defaults', () => {
   });
 
   test('defaults: a brand root with no config/omega.json5 steps aside', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-defaults-none-'));
+    const root = mkTmp('omega-config-defaults-none-');
 
     assert.strictEqual(await defaultsOp({ brandRoot: root, options: {} }), null);
   });

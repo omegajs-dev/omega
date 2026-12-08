@@ -8,10 +8,9 @@
  * Run: node --test scripts/private-refs.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { spawnSync } = require('node:child_process');
+const { describe, test, mkTmp, run, runOk, describeRun } = require('@omega.js/devkit/test');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { PRIVATE_REFERENCE } = require('../packages/devkit/tools/vendor');
@@ -28,7 +27,7 @@ const WHITESPACE_FORMS = {
 
 // A tree holding every whitespace form plus lines that are NOT private references.
 function fixtureTree() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'private-refs-'));
+  const dir = mkTmp('private-refs-');
   for (const [name, contents] of Object.entries(WHITESPACE_FORMS)) {
     fs.writeFileSync(path.join(dir, name), contents);
   }
@@ -48,9 +47,8 @@ describe('private-refs', () => {
     }
   });
 
-  test('scanTree: every whitespace form is a hit, reported at its line; published refs and prose are not', (t) => {
+  test('scanTree: every whitespace form is a hit, reported at its line; published refs and prose are not', () => {
     const dir = fixtureTree();
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
     const { hits, files } = scanTree(dir);
 
@@ -58,20 +56,18 @@ describe('private-refs', () => {
     assert.strictEqual(files, 4);
   });
 
-  test('CLI (the CI step): a tree with raw private references exits 1 naming each; a clean tree exits 0', (t) => {
+  test('CLI (the CI step): a tree with raw private references exits 1 naming each; a clean tree exits 0', () => {
     const dir = fixtureTree();
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-    const dirty = spawnSync(process.execPath, [SCRIPT, dir], { encoding: 'utf8' });
-    assert.strictEqual(dirty.status, 1, dirty.stdout + dirty.stderr);
+    const dirty = run(process.execPath, [SCRIPT, dir]);
+    assert.strictEqual(dirty.status, 1, describeRun(dirty));
     for (const name of Object.keys(WHITESPACE_FORMS)) {
-      assert.match(dirty.stderr, new RegExp(`raw private ref: ${name.replace('.', '\\.')}:1`));
+      assert.match(dirty.stderr, new RegExp(`raw private ref: ${escapeRegex(name)}:1`));
     }
 
     for (const name of Object.keys(WHITESPACE_FORMS)) {
       fs.rmSync(path.join(dir, name));
     }
-    const clean = spawnSync(process.execPath, [SCRIPT, dir], { encoding: 'utf8' });
-    assert.strictEqual(clean.status, 0, clean.stdout + clean.stderr);
+    runOk(process.execPath, [SCRIPT, dir]);
   });
 });

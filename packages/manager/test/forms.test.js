@@ -8,14 +8,14 @@
  * guarantee, and the typed-value encode/decode round-trip.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, withEnv, applyEnv } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../src/config.js');
 const { encodeFields, decodeFields } = require('../src/lib/firestore-rest.js');
 const service = require('../src/services/forms/index.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.SLAPFORM_SERVICE_ACCOUNT;
+after(applyEnv({ SLAPFORM_SERVICE_ACCOUNT: undefined }));
 
 const BRAND_NAME = 'Fixture Brand';
 const FORM_ID = 'form_fixture1';
@@ -397,10 +397,7 @@ describe('forms', () => {
     assert.deepStrictEqual(decodeFields(encoded), doc);
   });
 
-  test('forms 2b: missing formId + SA + template donor mints the brand-owned form end to end', async (t) => {
-    process.env[PASSWORD_PIN_VAR] = 'fixture-password-123';
-    t.after(() => delete process.env[PASSWORD_PIN_VAR]);
-
+  test('forms 2b: missing formId + SA + template donor mints the brand-owned form end to end', async () => {
     const store = fakeStore({ 'forms/tmplForm1': TEMPLATE_FORM });
     const authAdmin = fakeAuthAdmin();
     const brandRoot = makeRoot(`{
@@ -409,7 +406,7 @@ describe('forms', () => {
 }
 `);
 
-    const result = await service.run({
+    const result = await withEnv({ [PASSWORD_PIN_VAR]: 'fixture-password-123' }, () => service.run({
       brandId: 'fixture-brand',
       brandRoot,
       brandConfig: createConfig(),
@@ -420,7 +417,7 @@ describe('forms', () => {
       serviceData: {},
       slapformDb: store,
       slapformAuthAdmin: authAdmin,
-    });
+    }));
 
     assert.strictEqual(result.status, 'success');
 
@@ -484,10 +481,7 @@ describe('forms', () => {
     assert.ok(!readSource(brandRoot).includes('formId:'), 'no writeback on dry run');
   });
 
-  test('forms 2b: an existing product user is reused — no createUser, no users write', async (t) => {
-    process.env[PASSWORD_PIN_VAR] = 'fixture-password-123';
-    t.after(() => delete process.env[PASSWORD_PIN_VAR]);
-
+  test('forms 2b: an existing product user is reused: no createUser, no users write', async () => {
     const store = fakeStore({ 'forms/tmplForm1': TEMPLATE_FORM });
     const authAdmin = fakeAuthAdmin({ existing: { uid: 'uid_existing9', email: 'support@fixture-brand.test' } });
     const brandRoot = makeRoot(`{
@@ -496,7 +490,7 @@ describe('forms', () => {
 }
 `);
 
-    const result = await service.run({
+    const result = await withEnv({ [PASSWORD_PIN_VAR]: 'fixture-password-123' }, () => service.run({
       brandId: 'fixture-brand',
       brandRoot,
       brandConfig: createConfig(),
@@ -507,7 +501,7 @@ describe('forms', () => {
       serviceData: {},
       slapformDb: store,
       slapformAuthAdmin: authAdmin,
-    });
+    }));
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(authAdmin.calls.map((c) => c.method), ['getUserByEmail']);

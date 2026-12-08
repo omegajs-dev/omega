@@ -4,8 +4,7 @@
  * and Google's application default credentials) so none is in reach.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const childProcess = require('node:child_process');
+const { describe, test, mkTmp, runOk } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -14,11 +13,6 @@ const { scrubCredentialEnv, CLI_CONFIG_HOMES } = require('../src/test/credential
 
 const ONBOARD_SEAMS = path.join(__dirname, '..', '..', 'manager', 'test', 'lib', 'onboard-seams.js');
 const ADC_FILE = path.join('gcloud', 'application_default_credentials.json');
-
-/** A real, empty throwaway home root. */
-function tempHomeRoot() {
-  return fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'credential-scrub-'));
-}
 
 describe('credential-scrub', () => {
   test('scrubCredentialEnv drops credential-shaped vars, keeps operating env, adds the stored-login redirects', () => {
@@ -74,13 +68,11 @@ describe('credential-scrub', () => {
   });
 
   test('a scrub with a home root points GOOGLE_APPLICATION_CREDENTIALS at a throwaway path no file sits at', () => {
-    const homeRoot = tempHomeRoot();
+    const homeRoot = mkTmp('credential-scrub-');
     const scrubbed = scrubCredentialEnv({ PATH: '/usr/bin' }, homeRoot);
 
     assert.strictEqual(scrubbed.GOOGLE_APPLICATION_CREDENTIALS, path.join(homeRoot, ADC_FILE));
     assert.strictEqual(fs.existsSync(scrubbed.GOOGLE_APPLICATION_CREDENTIALS), false);
-
-    fs.rmSync(homeRoot, { recursive: true, force: true });
   });
 
   test('scrubCredentialEnv replaces an incoming GOOGLE_APPLICATION_CREDENTIALS with the throwaway path', () => {
@@ -101,8 +93,8 @@ describe('credential-scrub', () => {
       "const keys = ['GH_CONFIG_DIR', 'XDG_CONFIG_HOME', 'CLOUDSDK_CONFIG', 'GOOGLE_APPLICATION_CREDENTIALS'];",
       'process.stdout.write(JSON.stringify(Object.fromEntries(keys.map((key) => [key, process.env[key]]))));',
     ].join('\n');
-    const output = childProcess.execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' });
-    const env = JSON.parse(output.slice(output.indexOf('{')));
+    const stdout = runOk(process.execPath, ['-e', script]);
+    const env = JSON.parse(stdout.slice(stdout.indexOf('{')));
 
     assert.strictEqual(typeof env.GH_CONFIG_DIR, 'string', 'GH_CONFIG_DIR is set');
     const homeRoot = path.dirname(env.GH_CONFIG_DIR);

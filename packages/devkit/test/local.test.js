@@ -9,18 +9,18 @@
 // file: specs, and a registry stub on an ephemeral 127.0.0.1 port for the
 // registry side.
 
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, runOk, withEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 const { spawnSync } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const local = require('../src/local');
 const { assertBrandLockfile } = require('../src/brand-version');
 const { regenerateLockfile } = require('../src/lockfile');
-const { withEnv } = require('../src/test/with-env.js');
 
 const MONOREPO_ROOT = fs.realpathSync(path.resolve(__dirname, '..', '..', '..'));
 const FIXTURES = path.join(__dirname, 'fixtures', 'local');
@@ -35,7 +35,7 @@ const FAKE_MONOREPO = path.join(FIXTURES, 'fake-monorepo');
  * @returns {{ scratch: string, brandRoot: string, monorepoRoot: string }}
  */
 function stageLinkedBrand(link) {
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-linked-brand-')));
+  const scratch = mkTmp('omega-linked-brand-');
   const monorepoRoot = path.join(scratch, 'omega');
   const brandRoot = path.join(scratch, 'brand');
   const target = path.join(brandRoot, 'targets', 'web');
@@ -64,29 +64,19 @@ function stageLinkedBrand(link) {
 
 // ---- Vendor propagation
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The deadline a propagation pass has to start or finish.
+const PASS_DEADLINE = 5000;
 
-/** Poll until check() is true or fail with what after timeoutMs. */
-async function waitUntil(check, what, timeoutMs = 5000) {
-  const start = Date.now();
-  while (!check()) {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error(`timed out waiting for ${what}`);
-    }
-    await sleep(25);
-  }
-}
-
-/** Scratch packages/ tree with a devkit-like src dir. Caller removes scratch. */
+/** Scratch packages/ tree with a devkit-like src dir. */
 function vendorScratch({ withSrc = true } = {}) {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-vendor-prop-'));
+  const scratch = mkTmp('omega-vendor-prop-');
   const packagesDir = path.join(scratch, 'packages');
   // withSrc: false → no real fs watcher installs, so poke()-driven tests
   // exercise the pass machinery alone (macOS FSEvents can replay the recent
   // mkdir as a spurious event under load — a real watcher on the scratch dir
   // makes poke-based assertions racy)
   fs.mkdirSync(withSrc ? path.join(packagesDir, 'devkit', 'src') : packagesDir, { recursive: true });
-  return { scratch, packagesDir };
+  return { packagesDir };
 }
 
 // ---- #938: both flips regenerate the brand's OWN lockfile
@@ -101,7 +91,7 @@ function vendorScratch({ withSrc = true } = {}) {
  * @returns {{ scratch: string, outer: string, brand: string, targetA: string }}
  */
 function makeNestedBrand(dependencies) {
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-nested-brand-')));
+  const scratch = mkTmp('omega-nested-brand-');
   const outer = path.join(scratch, 'outer');
   const brand = path.join(outer, 'brand');
   const targetA = path.join(brand, 'targets', 'target-a');
@@ -124,8 +114,7 @@ async function withRegistry(scratch, fn) {
   const source = path.join(scratch, 'registry-src');
   fs.mkdirSync(source, { recursive: true });
   fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.1.0' }));
-  const packed = spawnSync('npm', ['pack', '--pack-destination', scratch], { cwd: source, encoding: 'utf8' });
-  assert.strictEqual(packed.status, 0, packed.stderr);
+  runOk('npm', ['pack', '--pack-destination', scratch], { cwd: source });
   const tarball = fs.readFileSync(path.join(scratch, 'omega.js-client-0.1.0.tgz'));
   const integrity = `sha512-${crypto.createHash('sha512').update(tarball).digest('base64')}`;
 
@@ -152,17 +141,13 @@ async function withRegistry(scratch, fn) {
 
   const url = `http://127.0.0.1:${server.address().port}`;
   const env = { npm_config_registry: `${url}/`, npm_config_cache: path.join(scratch, 'npm-cache'), npm_config_update_notifier: 'false' };
-  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, env);
-  try {
-    await fn({ url, requests });
-  } finally {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+  await withEnv(env, async () => {
+    try {
+      await fn({ url, requests });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
     }
-    await new Promise((resolve) => server.close(resolve));
-  }
+  });
 }
 
 /** The lock the local era left behind: @omega.js/client a LINK into a checkout. */
@@ -323,167 +308,134 @@ describe('local', () => {
   });
 
   test('linkLocalPackages skips deps already resolving to the monorepo copy under its file: spec', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-local-test-'));
-    try {
-      const clientSpec = `file:${path.relative(fs.realpathSync(scratch), fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client'))).split(path.sep).join('/')}`;
-      fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({
-        name: 'scratch-target',
-        dependencies: { '@omega.js/client': clientSpec },
-      }));
-      fs.mkdirSync(path.join(scratch, 'node_modules', '@omega.js'), { recursive: true });
-      fs.symlinkSync(path.join(FAKE_MONOREPO, 'packages', 'client'), path.join(scratch, 'node_modules', '@omega.js', 'client'));
+    const scratch = mkTmp('omega-local-test-');
+    const clientSpec = `file:${path.relative(scratch, fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client'))).split(path.sep).join('/')}`;
+    fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({
+      name: 'scratch-target',
+      dependencies: { '@omega.js/client': clientSpec },
+    }));
+    fs.mkdirSync(path.join(scratch, 'node_modules', '@omega.js'), { recursive: true });
+    fs.symlinkSync(path.join(FAKE_MONOREPO, 'packages', 'client'), path.join(scratch, 'node_modules', '@omega.js', 'client'));
 
-      const actions = await local.linkLocalPackages({ dir: scratch, monorepoRoot: FAKE_MONOREPO, dryRun: true });
-      assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
-        { name: '@omega.js/client', action: 'skip' },
-      ]);
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    const actions = await local.linkLocalPackages({ dir: scratch, monorepoRoot: FAKE_MONOREPO, dryRun: true });
+    assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
+      { name: '@omega.js/client', action: 'skip' },
+    ]);
   });
 
   test('linkLocalPackages flips a registry pin even when a parent node_modules already resolves local', async () => {
     // An in-repo brand resolves every @omega.js package through the monorepo
     // root's workspace links, so the tree alone must never excuse a registry pin.
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-local-pin-'));
-    try {
-      const webPackage = path.join(scratch, 'packages', 'web');
-      fs.mkdirSync(webPackage, { recursive: true });
-      fs.writeFileSync(path.join(webPackage, 'package.json'), JSON.stringify({ name: '@omega.js/web', version: '0.51.0' }));
-      fs.mkdirSync(path.join(scratch, 'node_modules', '@omega.js'), { recursive: true });
-      fs.symlinkSync(webPackage, path.join(scratch, 'node_modules', '@omega.js', 'web'));
+    const scratch = mkTmp('omega-local-pin-');
+    const webPackage = path.join(scratch, 'packages', 'web');
+    fs.mkdirSync(webPackage, { recursive: true });
+    fs.writeFileSync(path.join(webPackage, 'package.json'), JSON.stringify({ name: '@omega.js/web', version: '0.51.0' }));
+    fs.mkdirSync(path.join(scratch, 'node_modules', '@omega.js'), { recursive: true });
+    fs.symlinkSync(webPackage, path.join(scratch, 'node_modules', '@omega.js', 'web'));
 
-      const brand = path.join(scratch, 'brands', 'x');
-      const webTarget = path.join(brand, 'targets', 'web');
-      fs.mkdirSync(webTarget, { recursive: true });
-      fs.writeFileSync(path.join(brand, 'package.json'), JSON.stringify({
-        name: 'x', private: true, workspaces: ['targets/*'],
-      }));
-      fs.writeFileSync(path.join(webTarget, 'package.json'), JSON.stringify({
-        name: 'x-web', private: true, dependencies: { '@omega.js/web': '0.51.0' },
-      }));
+    const brand = path.join(scratch, 'brands', 'x');
+    const webTarget = path.join(brand, 'targets', 'web');
+    fs.mkdirSync(webTarget, { recursive: true });
+    fs.writeFileSync(path.join(brand, 'package.json'), JSON.stringify({
+      name: 'x', private: true, workspaces: ['targets/*'],
+    }));
+    fs.writeFileSync(path.join(webTarget, 'package.json'), JSON.stringify({
+      name: 'x-web', private: true, dependencies: { '@omega.js/web': '0.51.0' },
+    }));
 
-      const actions = await local.linkLocalPackages({ dir: webTarget, monorepoRoot: scratch, dryRun: true });
-      assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
-        { name: '@omega.js/web', action: 'link' },
-      ]);
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    const actions = await local.linkLocalPackages({ dir: webTarget, monorepoRoot: scratch, dryRun: true });
+    assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
+      { name: '@omega.js/web', action: 'link' },
+    ]);
   });
 
   test('linkLocalPackages links a fresh outside brand with ONE real install — unpublished sibling specs cannot 404 (cp194)', async () => {
     // Two targets whose @omega.js deps exist ONLY in the fake monorepo: with the
     // old per-dep `npm install <path>` mechanics, linking target-a died on target-b's
     // registry-unresolvable spec. The tree-wide flip must link both offline.
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-local-brand-'));
-    try {
-      fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({
-        name: 'scratch-brand', private: true, workspaces: ['targets/*'],
-      }));
-      const targetA = path.join(scratch, 'targets', 'target-a');
-      const targetB = path.join(scratch, 'targets', 'target-b');
-      fs.mkdirSync(targetA, { recursive: true });
-      fs.mkdirSync(targetB, { recursive: true });
-      fs.writeFileSync(path.join(targetA, 'package.json'), JSON.stringify({
-        name: 'scratch-target-a', private: true, dependencies: { '@omega.js/client': '*' },
-      }));
-      fs.writeFileSync(path.join(targetB, 'package.json'), JSON.stringify({
-        name: 'scratch-target-b', private: true, devDependencies: { '@omega.js/devkit': '*' },
-      }));
+    const scratch = mkTmp('omega-local-brand-');
+    fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({
+      name: 'scratch-brand', private: true, workspaces: ['targets/*'],
+    }));
+    const targetA = path.join(scratch, 'targets', 'target-a');
+    const targetB = path.join(scratch, 'targets', 'target-b');
+    fs.mkdirSync(targetA, { recursive: true });
+    fs.mkdirSync(targetB, { recursive: true });
+    fs.writeFileSync(path.join(targetA, 'package.json'), JSON.stringify({
+      name: 'scratch-target-a', private: true, dependencies: { '@omega.js/client': '*' },
+    }));
+    fs.writeFileSync(path.join(targetB, 'package.json'), JSON.stringify({
+      name: 'scratch-target-b', private: true, devDependencies: { '@omega.js/devkit': '*' },
+    }));
 
-      const actions = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
-      assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
-        { name: '@omega.js/client', action: 'link' },
-        { name: '@omega.js/devkit', action: 'link' },
-      ]);
+    const actions = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
+    assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
+      { name: '@omega.js/client', action: 'link' },
+      { name: '@omega.js/devkit', action: 'link' },
+    ]);
 
-      // Specs flipped in place, placement preserved
-      const pkgA = JSON.parse(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8'));
-      const pkgB = JSON.parse(fs.readFileSync(path.join(targetB, 'package.json'), 'utf8'));
-      assert.match(pkgA.dependencies['@omega.js/client'], /^file:/, 'app-a dep flipped to file:');
-      assert.match(pkgB.devDependencies['@omega.js/devkit'], /^file:/, 'app-b devDep flipped to file: in place');
+    // Specs flipped in place, placement preserved
+    const pkgA = JSON.parse(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8'));
+    const pkgB = JSON.parse(fs.readFileSync(path.join(targetB, 'package.json'), 'utf8'));
+    assert.match(pkgA.dependencies['@omega.js/client'], /^file:/, 'app-a dep flipped to file:');
+    assert.match(pkgB.devDependencies['@omega.js/devkit'], /^file:/, 'app-b devDep flipped to file: in place');
 
-      // The one real install materialized links for BOTH targets (hoisted)
-      assert.strictEqual(fs.realpathSync(path.join(scratch, 'node_modules', '@omega.js', 'client')), fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client')), 'client resolves to the monorepo copy');
-      assert.strictEqual(fs.realpathSync(path.join(scratch, 'node_modules', '@omega.js', 'devkit')), fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'devkit')), 'sibling devkit resolves to the monorepo copy');
+    // The one real install materialized links for BOTH targets (hoisted)
+    assert.strictEqual(fs.realpathSync(path.join(scratch, 'node_modules', '@omega.js', 'client')), fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client')), 'client resolves to the monorepo copy');
+    assert.strictEqual(fs.realpathSync(path.join(scratch, 'node_modules', '@omega.js', 'devkit')), fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'devkit')), 'sibling devkit resolves to the monorepo copy');
 
-      // Rerun converges: everything skips, no manifest churn
-      const before = fs.readFileSync(path.join(targetA, 'package.json'), 'utf8');
-      const again = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
-      assert.deepStrictEqual(again.map(({ action }) => action), ['skip', 'skip'], 'second run all-skip');
-      assert.strictEqual(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8'), before, 'no rewrite on rerun');
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    // Rerun converges: everything skips, no manifest churn
+    const before = fs.readFileSync(path.join(targetA, 'package.json'), 'utf8');
+    const again = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
+    assert.deepStrictEqual(again.map(({ action }) => action), ['skip', 'skip'], 'second run all-skip');
+    assert.strictEqual(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8'), before, 'no rewrite on rerun');
   });
 
   // ---- Watch lock
   test('acquireWatchLock takes, holds, and releases the single-instance lock', () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-lock-test-'));
-    try {
-      const first = local.acquireWatchLock(scratch);
-      assert.deepStrictEqual(first, { acquired: true, pid: process.pid });
-      assert.strictEqual(fs.existsSync(path.join(scratch, local.WATCH_LOCK)), true);
+    const scratch = mkTmp('omega-lock-test-');
+    const first = local.acquireWatchLock(scratch);
+    assert.deepStrictEqual(first, { acquired: true, pid: process.pid });
+    assert.strictEqual(fs.existsSync(path.join(scratch, local.WATCH_LOCK)), true);
 
-      // Second take fails while the (live) owner holds it
-      const second = local.acquireWatchLock(scratch);
-      assert.deepStrictEqual(second, { acquired: false, pid: process.pid });
+    // Second take fails while the (live) owner holds it
+    const second = local.acquireWatchLock(scratch);
+    assert.deepStrictEqual(second, { acquired: false, pid: process.pid });
 
-      local.releaseWatchLock(scratch);
-      assert.strictEqual(fs.existsSync(path.join(scratch, local.WATCH_LOCK)), false);
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    local.releaseWatchLock(scratch);
+    assert.strictEqual(fs.existsSync(path.join(scratch, local.WATCH_LOCK)), false);
   });
 
   test('a stale lock (dead pid) is cleared and re-acquirable', () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-lock-test-'));
-    try {
-      // A real pid that is guaranteed dead: a child that has already exited
-      const dead = spawnSync(process.execPath, ['-e', '']);
-      const lockPath = path.join(scratch, local.WATCH_LOCK);
-      fs.mkdirSync(path.dirname(lockPath), { recursive: true });
-      fs.writeFileSync(lockPath, JSON.stringify({ pid: dead.pid }));
+    const scratch = mkTmp('omega-lock-test-');
+    // A real pid that is guaranteed dead: a child that has already exited
+    const dead = spawnSync(process.execPath, ['-e', '']);
+    const lockPath = path.join(scratch, local.WATCH_LOCK);
+    jetpack.write(lockPath, JSON.stringify({ pid: dead.pid }));
 
-      assert.strictEqual(local.readLiveWatchPid(scratch), null);
-      assert.strictEqual(fs.existsSync(lockPath), false); // stale lock swept
-      assert.strictEqual(local.acquireWatchLock(scratch).acquired, true);
-      local.releaseWatchLock(scratch);
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    assert.strictEqual(local.readLiveWatchPid(scratch), null);
+    assert.strictEqual(fs.existsSync(lockPath), false); // stale lock swept
+    assert.strictEqual(local.acquireWatchLock(scratch).acquired, true);
+    local.releaseWatchLock(scratch);
   });
 
   test('#587: resolveLinkedMonorepo names the checkout a brand resolves INTO', () => {
-    const { scratch, brandRoot, monorepoRoot } = stageLinkedBrand('monorepo');
-    try {
-      assert.strictEqual(local.resolveLinkedMonorepo(brandRoot), monorepoRoot);
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    const { brandRoot, monorepoRoot } = stageLinkedBrand('monorepo');
+    assert.strictEqual(local.resolveLinkedMonorepo(brandRoot), monorepoRoot);
   });
 
   test('#587: a registry-installed brand resolves into no monorepo at all', () => {
-    const { scratch, brandRoot } = stageLinkedBrand('registry');
-    try {
-      assert.strictEqual(local.resolveLinkedMonorepo(brandRoot), null);
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    const { brandRoot } = stageLinkedBrand('registry');
+    assert.strictEqual(local.resolveLinkedMonorepo(brandRoot), null);
   });
 
   test('startMonorepoWatch declines to double-start when the lock is held', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-lock-test-'));
-    try {
-      local.acquireWatchLock(scratch); // held by us — a live process
-      const { ready, ...result } = local.startMonorepoWatch({ monorepoRoot: scratch });
-      assert.deepStrictEqual(result, { alreadyRunning: true, pid: process.pid, child: null });
-      await ready; // no initial prepare of our own to wait for (#670)
-      local.releaseWatchLock(scratch);
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    const scratch = mkTmp('omega-lock-test-');
+    local.acquireWatchLock(scratch); // held by us, a live process
+    const { ready, ...result } = local.startMonorepoWatch({ monorepoRoot: scratch });
+    assert.deepStrictEqual(result, { alreadyRunning: true, pid: process.pid, child: null });
+    await ready; // no initial prepare of our own to wait for (#670)
+    local.releaseWatchLock(scratch);
   });
 
   // The pass/debounce/coalesce logic is tested through poke() — the documented
@@ -491,7 +443,7 @@ describe('local', () => {
   // asynchronously, so a write landing right after fs.watch() can be lost;
   // the one integration test below covers the fs layer flake-free).
   test('startVendorPropagation watches only packages with an existing src/', () => {
-    const { scratch, packagesDir } = vendorScratch();
+    const { packagesDir } = vendorScratch();
     const propagation = local.startVendorPropagation({
       packagesDir,
       packages: ['devkit', 'config', 'account'], // only devkit/src exists in the scratch
@@ -501,12 +453,11 @@ describe('local', () => {
       assert.deepStrictEqual(propagation.watched, ['devkit']);
     } finally {
       propagation.close();
-      fs.rmSync(scratch, { recursive: true, force: true });
     }
   });
 
-  test('a change re-prepares every dependent, in order', async () => {
-    const { scratch, packagesDir } = vendorScratch({ withSrc: false });
+  test('a change re-prepares every dependent, in order', async (t) => {
+    const { packagesDir } = vendorScratch({ withSrc: false });
     const calls = [];
     const propagation = local.startVendorPropagation({
       packagesDir,
@@ -517,17 +468,16 @@ describe('local', () => {
     });
     try {
       propagation.poke('devkit');
-      await waitUntil(() => calls.length >= 2, 'the pass to cover both dependents');
-      await sleep(150); // settle: a single change must not schedule another pass
+      await t.waitFor(() => assert.ok(calls.length >= 2, 'the pass to cover both dependents'), { timeout: PASS_DEADLINE });
+      await delay(150); // settle: a single change must not schedule another pass
       assert.deepStrictEqual(calls, ['backend', 'client']);
     } finally {
       propagation.close();
-      fs.rmSync(scratch, { recursive: true, force: true });
     }
   });
 
-  test('rapid changes inside the debounce window coalesce into one pass', async () => {
-    const { scratch, packagesDir } = vendorScratch({ withSrc: false });
+  test('rapid changes inside the debounce window coalesce into one pass', async (t) => {
+    const { packagesDir } = vendorScratch({ withSrc: false });
     const calls = [];
     const propagation = local.startVendorPropagation({
       packagesDir,
@@ -540,17 +490,16 @@ describe('local', () => {
       propagation.poke('devkit');
       propagation.poke('devkit');
       propagation.poke('devkit');
-      await waitUntil(() => calls.length >= 1, 'the coalesced pass');
-      await sleep(200); // settle: the burst must not schedule further passes
+      await t.waitFor(() => assert.ok(calls.length >= 1, 'the coalesced pass'), { timeout: PASS_DEADLINE });
+      await delay(200); // settle: the burst must not schedule further passes
       assert.deepStrictEqual(calls, ['backend']);
     } finally {
       propagation.close();
-      fs.rmSync(scratch, { recursive: true, force: true });
     }
   });
 
-  test('a change landing mid-pass queues exactly one follow-up pass', async () => {
-    const { scratch, packagesDir } = vendorScratch({ withSrc: false });
+  test('a change landing mid-pass queues exactly one follow-up pass', async (t) => {
+    const { packagesDir } = vendorScratch({ withSrc: false });
     const calls = [];
     const resolvers = [];
     const propagation = local.startVendorPropagation({
@@ -565,27 +514,26 @@ describe('local', () => {
     });
     try {
       propagation.poke('devkit');
-      await waitUntil(() => calls.length === 1, 'the first pass to start');
+      await t.waitFor(() => assert.ok(calls.length === 1, 'the first pass to start'), { timeout: PASS_DEADLINE });
 
       // Two more changes while the first pass is still blocked in runPrepare —
       // they must fold into ONE follow-up, not one pass per change
       propagation.poke('devkit');
       propagation.poke('devkit');
-      await sleep(100); // let their debounce fire and mark the run pending
+      await delay(100); // let their debounce fire and mark the run pending
       resolvers.shift()();
 
-      await waitUntil(() => calls.length === 2, 'the follow-up pass');
+      await t.waitFor(() => assert.ok(calls.length === 2, 'the follow-up pass'), { timeout: PASS_DEADLINE });
       resolvers.shift()();
-      await sleep(200); // settle: no third pass
+      await delay(200); // settle: no third pass
       assert.strictEqual(calls.length, 2);
     } finally {
       propagation.close();
-      fs.rmSync(scratch, { recursive: true, force: true });
     }
   });
 
-  test('a failing prepare is contained — the rest of the pass still runs', async () => {
-    const { scratch, packagesDir } = vendorScratch({ withSrc: false });
+  test('a failing prepare is contained: the rest of the pass still runs', async (t) => {
+    const { packagesDir } = vendorScratch({ withSrc: false });
     const calls = [];
     const logs = [];
     const propagation = local.startVendorPropagation({
@@ -603,17 +551,16 @@ describe('local', () => {
     });
     try {
       propagation.poke('devkit');
-      await waitUntil(() => calls.length >= 2, 'the pass to reach the second dependent');
+      await t.waitFor(() => assert.ok(calls.length >= 2, 'the pass to reach the second dependent'), { timeout: PASS_DEADLINE });
       assert.deepStrictEqual(calls, ['backend', 'client']);
       assert.ok(logs.some((line) => line.includes('backend') && line.includes('boom')), 'failure surfaced in the log');
     } finally {
       propagation.close();
-      fs.rmSync(scratch, { recursive: true, force: true });
     }
   });
 
-  test('close() stops the watch — later changes trigger nothing', async () => {
-    const { scratch, packagesDir } = vendorScratch({ withSrc: false });
+  test('close() stops the watch: later changes trigger nothing', async () => {
+    const { packagesDir } = vendorScratch({ withSrc: false });
     const calls = [];
     const propagation = local.startVendorPropagation({
       packagesDir,
@@ -623,17 +570,13 @@ describe('local', () => {
       debounceMs: 25,
     });
     propagation.close();
-    try {
-      propagation.poke('devkit');
-      await sleep(150);
-      assert.deepStrictEqual(calls, []);
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    propagation.poke('devkit');
+    await delay(150);
+    assert.deepStrictEqual(calls, []);
   });
 
-  test('the real fs watch feeds the same pipeline (recursive, by package name)', async () => {
-    const { scratch, packagesDir } = vendorScratch();
+  test('the real fs watch feeds the same pipeline (recursive, by package name)', async (t) => {
+    const { packagesDir } = vendorScratch();
     const calls = [];
     const propagation = local.startVendorPropagation({
       packagesDir,
@@ -656,139 +599,122 @@ describe('local', () => {
           throw new Error('fs.watch never delivered an event');
         }
         fs.writeFileSync(target, `// v${version += 1}\n`);
-        await sleep(200);
+        await delay(200);
       }
 
-      // Late events may run extra passes — assert structure, not pass count:
+      // Late events may run extra passes, so assert structure, not pass count:
       // every completed pass covers both dependents in order.
-      await waitUntil(() => calls.length >= 2, 'the first pass to complete');
-      await sleep(300);
+      await t.waitFor(() => assert.ok(calls.length >= 2, 'the first pass to complete'), { timeout: PASS_DEADLINE });
+      await delay(300);
       assert.ok(calls.length >= 2, 'at least one full pass ran');
       for (let i = 0; i + 1 < calls.length; i += 2) {
         assert.deepStrictEqual(calls.slice(i, i + 2), ['backend', 'client'], `pass ${i / 2} covers both dependents in order`);
       }
     } finally {
       propagation.close();
-      fs.rmSync(scratch, { recursive: true, force: true });
     }
   });
 
   // ---- restoreRegistrySpecs (the publish-day inverse)
   test('restoreRegistrySpecs plans the linked version for file: specs and skips registry specs', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-restore-'));
-    try {
-      // A fake linked package whose version the flip derives
-      const pkgDir = path.join(scratch, 'monorepo', 'packages', 'client');
-      fs.mkdirSync(pkgDir, { recursive: true });
-      fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.1.0' }));
+    const scratch = mkTmp('omega-restore-');
+    // A fake linked package whose version the flip derives
+    const pkgDir = path.join(scratch, 'monorepo', 'packages', 'client');
+    fs.mkdirSync(pkgDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.1.0' }));
 
-      const brand = path.join(scratch, 'brand');
-      const targetDir = path.join(brand, 'targets', 'site');
-      fs.mkdirSync(targetDir, { recursive: true });
-      fs.writeFileSync(path.join(brand, 'package.json'), JSON.stringify({ name: 'brand', private: true, workspaces: ['targets/*'] }));
-      fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({
-        name: 'site',
-        dependencies: {
-          '@omega.js/client': `file:${path.relative(targetDir, pkgDir).split(path.sep).join('/')}`,
-          '@omega.js/web': '^0.1.0',
-        },
-      }));
+    const brand = path.join(scratch, 'brand');
+    const targetDir = path.join(brand, 'targets', 'site');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(brand, 'package.json'), JSON.stringify({ name: 'brand', private: true, workspaces: ['targets/*'] }));
+    fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({
+      name: 'site',
+      dependencies: {
+        '@omega.js/client': `file:${path.relative(targetDir, pkgDir).split(path.sep).join('/')}`,
+        '@omega.js/web': '^0.1.0',
+      },
+    }));
 
-      const actions = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true });
-      assert.deepStrictEqual(actions.map(({ name, spec, action }) => ({ name, spec, action })), [
-        { name: '@omega.js/client', spec: '0.1.0', action: 'flip' },
-        { name: '@omega.js/web', spec: '^0.1.0', action: 'skip' },
-      ]);
+    const actions = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true });
+    assert.deepStrictEqual(actions.map(({ name, spec, action }) => ({ name, spec, action })), [
+      { name: '@omega.js/client', spec: '0.1.0', action: 'flip' },
+      { name: '@omega.js/web', spec: '^0.1.0', action: 'skip' },
+    ]);
 
-      // Explicit range override wins over the derived version, verbatim
-      const overridden = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true, range: '^0.2.0' });
-      assert.strictEqual(overridden.find((action) => action.name === '@omega.js/client').spec, '^0.2.0');
+    // Explicit range override wins over the derived version, verbatim
+    const overridden = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true, range: '^0.2.0' });
+    assert.strictEqual(overridden.find((action) => action.name === '@omega.js/client').spec, '^0.2.0');
 
-      // dryRun writes nothing — the file: spec survives verbatim
-      const manifest = JSON.parse(fs.readFileSync(path.join(targetDir, 'package.json'), 'utf8'));
-      assert.ok(manifest.dependencies['@omega.js/client'].startsWith('file:'));
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    // dryRun writes nothing: the file: spec survives verbatim
+    const manifest = JSON.parse(fs.readFileSync(path.join(targetDir, 'package.json'), 'utf8'));
+    assert.ok(manifest.dependencies['@omega.js/client'].startsWith('file:'));
   });
 
   test('restoreRegistrySpecs writes the EXACT version, never a caret (#794 lockstep)', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-restore-exact-'));
-    try {
-      const pkgDir = path.join(scratch, 'monorepo', 'packages', 'client');
-      fs.mkdirSync(pkgDir, { recursive: true });
-      fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.3.0' }));
+    const scratch = mkTmp('omega-restore-exact-');
+    const pkgDir = path.join(scratch, 'monorepo', 'packages', 'client');
+    fs.mkdirSync(pkgDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.3.0' }));
 
-      const brand = path.join(scratch, 'brand');
-      const targetDir = path.join(brand, 'targets', 'site');
-      fs.mkdirSync(targetDir, { recursive: true });
-      fs.writeFileSync(path.join(brand, 'package.json'), JSON.stringify({ name: 'brand', private: true, workspaces: ['targets/*'] }));
-      fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({
-        name: 'site',
-        dependencies: {
-          '@omega.js/client': `file:${path.relative(targetDir, pkgDir).split(path.sep).join('/')}`,
-        },
-      }));
+    const brand = path.join(scratch, 'brand');
+    const targetDir = path.join(brand, 'targets', 'site');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(brand, 'package.json'), JSON.stringify({ name: 'brand', private: true, workspaces: ['targets/*'] }));
+    fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({
+      name: 'site',
+      dependencies: {
+        '@omega.js/client': `file:${path.relative(targetDir, pkgDir).split(path.sep).join('/')}`,
+      },
+    }));
 
-      // The plan carries the bare version — a caret would let this target float
-      // ahead of its siblings the moment the family releases again
-      const planned = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true });
-      assert.deepStrictEqual(planned.map(({ name, spec, action }) => ({ name, spec, action })), [
-        { name: '@omega.js/client', spec: '0.3.0', action: 'flip' },
-      ]);
+    // The plan carries the bare version: a caret would let this target float
+    // ahead of its siblings the moment the family releases again
+    const planned = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true });
+    assert.deepStrictEqual(planned.map(({ name, spec, action }) => ({ name, spec, action })), [
+      { name: '@omega.js/client', spec: '0.3.0', action: 'flip' },
+    ]);
 
-      // The planned spec IS the string the flip writes (setDependencySpec takes
-      // it verbatim); the write leg itself stays out of this test because its
-      // install resolves the family from the REGISTRY, which no offline run can
-      // do for an unpublished version.
+    // The planned spec IS the string the flip writes (setDependencySpec takes
+    // it verbatim); the write leg itself stays out of this test because its
+    // install resolves the family from the REGISTRY, which no offline run can
+    // do for an unpublished version.
 
-      // An explicit range still wins verbatim — the caller owns that string
-      const overridden = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true, range: '^9.9.9' });
-      assert.strictEqual(overridden.find((action) => action.name === '@omega.js/client').spec, '^9.9.9');
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    // An explicit range still wins verbatim: the caller owns that string
+    const overridden = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true, range: '^9.9.9' });
+    assert.strictEqual(overridden.find((action) => action.name === '@omega.js/client').spec, '^9.9.9');
   });
 
   test('#938: linkLocalPackages writes the BRAND\'s own lockfile when the brand sits inside an outer workspace', async () => {
-    const { scratch, outer, brand, targetA } = makeNestedBrand({ '@omega.js/client': '*' });
-    try {
-      await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
+    const { outer, brand, targetA } = makeNestedBrand({ '@omega.js/client': '*' });
+    await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
 
-      const spec = JSON.parse(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8')).dependencies['@omega.js/client'];
-      const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
-      const expectedLink = path.relative(brand, fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client'))).split(path.sep).join('/');
+    const spec = JSON.parse(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8')).dependencies['@omega.js/client'];
+    const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
+    const expectedLink = path.relative(brand, fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client'))).split(path.sep).join('/');
 
-      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].link, true, 'the brand lock carries the link');
-      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, expectedLink);
-      assert.strictEqual(lock.packages['targets/target-a'].dependencies['@omega.js/client'], spec, 'and records the flipped spec');
-      assert.ok(fs.existsSync(path.join(outer, 'package-lock.json')), 'npm still wrote the outer lock (the climb the helper answers)');
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    assert.strictEqual(lock.packages['node_modules/@omega.js/client'].link, true, 'the brand lock carries the link');
+    assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, expectedLink);
+    assert.strictEqual(lock.packages['targets/target-a'].dependencies['@omega.js/client'], spec, 'and records the flipped spec');
+    assert.ok(fs.existsSync(path.join(outer, 'package-lock.json')), 'npm still wrote the outer lock (the climb the helper answers)');
   });
 
   test('#938: restoreRegistrySpecs regenerates the BRAND\'s lockfile, dropping the stale link npm would otherwise keep', async () => {
     const { scratch, brand, targetA } = makeLinkedBrand();
 
-    try {
-      await withRegistry(scratch, async ({ url }) => {
-        const actions = await local.restoreRegistrySpecs({ dir: targetA });
-        assert.deepStrictEqual(actions.map(({ name, spec, action }) => ({ name, spec, action })), [
-          { name: '@omega.js/client', spec: '0.1.0', action: 'flip' },
-        ]);
+    await withRegistry(scratch, async ({ url }) => {
+      const actions = await local.restoreRegistrySpecs({ dir: targetA });
+      assert.deepStrictEqual(actions.map(({ name, spec, action }) => ({ name, spec, action })), [
+        { name: '@omega.js/client', spec: '0.1.0', action: 'flip' },
+      ]);
 
-        const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
-        const entry = lock.packages['node_modules/@omega.js/client'];
-        assert.strictEqual(entry.link, undefined, 'no link left');
-        assert.strictEqual(entry.version, '0.1.0');
-        assert.strictEqual(entry.resolved, `${url}/client-0.1.0.tgz`, 'resolved from the registry');
-        assert.strictEqual(lock.packages['../../linked-client'], undefined, 'the link target entry is gone too');
-        assert.doesNotThrow(() => assertBrandLockfile({ root: brand }), 'the deploy gate accepts it');
-      });
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+      const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
+      const entry = lock.packages['node_modules/@omega.js/client'];
+      assert.strictEqual(entry.link, undefined, 'no link left');
+      assert.strictEqual(entry.version, '0.1.0');
+      assert.strictEqual(entry.resolved, `${url}/client-0.1.0.tgz`, 'resolved from the registry');
+      assert.strictEqual(lock.packages['../../linked-client'], undefined, 'the link target entry is gone too');
+      assert.doesNotThrow(() => assertBrandLockfile({ root: brand }), 'the deploy gate accepts it');
+    });
   });
 
   test('#862: restoreRegistrySpecs prunes the lock BEFORE the install, so no @omega.js package stays linked', async () => {
@@ -797,17 +723,13 @@ describe('local', () => {
     const { scratch, outer, brand, targetA } = makeLinkedBrand();
     fs.rmSync(path.join(outer, 'package.json'));
 
-    try {
-      await withRegistry(scratch, async () => {
-        await local.restoreRegistrySpecs({ dir: targetA });
+    await withRegistry(scratch, async () => {
+      await local.restoreRegistrySpecs({ dir: targetA });
 
-        const installed = path.join(brand, 'node_modules/@omega.js/client');
-        assert.strictEqual(fs.lstatSync(installed).isSymbolicLink(), false, `${installed} is still a link`);
-        assert.strictEqual(local.resolveLinkedMonorepo(brand), null);
-      });
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+      const installed = path.join(brand, 'node_modules/@omega.js/client');
+      assert.strictEqual(fs.lstatSync(installed).isSymbolicLink(), false, `${installed} is still a link`);
+      assert.strictEqual(local.resolveLinkedMonorepo(brand), null);
+    });
   });
 
   test('#862: restoreRegistrySpecs with nothing to flip fails loudly on a tree that is still linked', async () => {
@@ -816,21 +738,17 @@ describe('local', () => {
     const { scratch, outer, brand, targetA, linked } = makeLinkedBrand();
     fs.rmSync(path.join(outer, 'package.json'));
 
-    try {
-      await withRegistry(scratch, async () => {
-        await local.restoreRegistrySpecs({ dir: targetA });
+    await withRegistry(scratch, async () => {
+      await local.restoreRegistrySpecs({ dir: targetA });
 
-        const installed = path.join(brand, 'node_modules/@omega.js/client');
-        fs.rmSync(installed, { recursive: true });
-        fs.symlinkSync(linked, installed);
+      const installed = path.join(brand, 'node_modules/@omega.js/client');
+      fs.rmSync(installed, { recursive: true });
+      fs.symlinkSync(linked, installed);
 
-        await assert.rejects(local.restoreRegistrySpecs({ dir: targetA }), { message: `omega i live left ${installed} linked into ${linked}` });
-        // A plan writes nothing, so it verifies nothing
-        await local.restoreRegistrySpecs({ dir: targetA, dryRun: true });
-      });
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+      await assert.rejects(local.restoreRegistrySpecs({ dir: targetA }), { message: `omega i live left ${installed} linked into ${linked}` });
+      // A plan writes nothing, so it verifies nothing
+      await local.restoreRegistrySpecs({ dir: targetA, dryRun: true });
+    });
   });
 
   test('#938: restoreRegistrySpecs with nothing to flip still heals a lock that disagrees, and leaves an agreeing one alone', async () => {
@@ -843,24 +761,20 @@ describe('local', () => {
     fs.writeFileSync(path.join(linked, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.1.0' }));
     writeStaleLinkLock(brand, '../../linked-client');
 
-    try {
-      await withRegistry(scratch, async ({ url, requests }) => {
-        const actions = await local.restoreRegistrySpecs({ dir: targetA });
-        assert.deepStrictEqual(actions.map(({ action }) => action), ['skip']);
-        const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
-        assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, `${url}/client-0.1.0.tgz`);
-        assert.doesNotThrow(() => assertBrandLockfile({ root: brand }));
+    await withRegistry(scratch, async ({ url, requests }) => {
+      const actions = await local.restoreRegistrySpecs({ dir: targetA });
+      assert.deepStrictEqual(actions.map(({ action }) => action), ['skip']);
+      const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
+      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, `${url}/client-0.1.0.tgz`);
+      assert.doesNotThrow(() => assertBrandLockfile({ root: brand }));
 
-        // A rerun on the healed lock asks npm nothing at all
-        requests.length = 0;
-        const before = fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8');
-        await local.restoreRegistrySpecs({ dir: targetA });
-        assert.deepStrictEqual(requests, [], 'no registry call on an agreeing lock');
-        assert.strictEqual(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'), before);
-      });
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+      // A rerun on the healed lock asks npm nothing at all
+      requests.length = 0;
+      const before = fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8');
+      await local.restoreRegistrySpecs({ dir: targetA });
+      assert.deepStrictEqual(requests, [], 'no registry call on an agreeing lock');
+      assert.strictEqual(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'), before);
+    });
   });
 
   test('#938: regenerateLockfile prunes a STALE workspace entry (a renamed target) so npm cannot re-create the link it declares', async () => {
@@ -887,23 +801,19 @@ describe('local', () => {
       },
     }, null, 2));
 
-    try {
-      await withRegistry(scratch, async ({ url }) => {
-        const lines = [];
-        await regenerateLockfile({ root: brand, log: (line) => lines.push(line) });
+    await withRegistry(scratch, async ({ url }) => {
+      const lines = [];
+      await regenerateLockfile({ root: brand, log: (line) => lines.push(line) });
 
-        const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
-        assert.strictEqual(lock.packages['node_modules/@omega.js/client'].link, undefined, 'no link re-created');
-        assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, `${url}/client-0.1.0.tgz`);
-        assert.strictEqual(lock.packages['targets/website'], undefined, 'the stale workspace entry is gone');
-        assert.strictEqual(lock.packages['targets/website/node_modules/left-pad'], undefined, 'and everything under it');
-        assert.strictEqual(lock.packages['node_modules/old-website'], undefined, 'and the link that pointed at it');
-        assert.ok(lock.packages['targets/target-a'], 'the live workspace stays');
-        assert.ok(lines.some((line) => line.includes('targets/website')), `the prune is logged (got ${JSON.stringify(lines)})`);
-        assert.doesNotThrow(() => assertBrandLockfile({ root: brand }));
-      });
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+      const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
+      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].link, undefined, 'no link re-created');
+      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, `${url}/client-0.1.0.tgz`);
+      assert.strictEqual(lock.packages['targets/website'], undefined, 'the stale workspace entry is gone');
+      assert.strictEqual(lock.packages['targets/website/node_modules/left-pad'], undefined, 'and everything under it');
+      assert.strictEqual(lock.packages['node_modules/old-website'], undefined, 'and the link that pointed at it');
+      assert.ok(lock.packages['targets/target-a'], 'the live workspace stays');
+      assert.ok(lines.some((line) => line.includes('targets/website')), `the prune is logged (got ${JSON.stringify(lines)})`);
+      assert.doesNotThrow(() => assertBrandLockfile({ root: brand }));
+    });
   });
 });

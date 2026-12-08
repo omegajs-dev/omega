@@ -12,7 +12,7 @@
  * closest() here is a real parent-chain walk, not a stub of a match.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mock, captureConsole } = require('@omega.js/devkit/test');
 require('./setup.js');
 
 // ─── The minimum DOM the module touches ───
@@ -69,38 +69,34 @@ describe('triggers', () => {
     let triggers;
     let click;
     let listenerCount;
-    let originalAddEventListener;
-    let originalWarn;
+    let addEventListener;
     let warnings;
 
     let beforeHookRun;
     const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
-      originalAddEventListener = global.document.addEventListener;
       listenerCount = 0;
-      global.document.addEventListener = (type, handler) => {
+      addEventListener = mock.method(global.document, 'addEventListener', (type, handler) => {
         if (type === 'click') {
           listenerCount++;
           click = handler;
         }
-      };
+      });
 
       const Triggers = (await import('../src/modules/triggers.js')).default;
       triggers = new Triggers();
     })()));
 
     const afterHook = () => {
-      global.document.addEventListener = originalAddEventListener;
+      addEventListener.mock.restore();
     };
 
-    const beforeEachHook = () => {
-      warnings = [];
-      originalWarn = console.warn;
-      console.warn = (...args) => warnings.push(args.join(' '));
+    const beforeEachHook = (t) => {
+      warnings = captureConsole(t, ['warn']);
     };
 
-    test('triggers > registers a handler and arms exactly one document listener', async () => {
+    test('triggers > registers a handler and arms exactly one document listener', async (t) => {
       await beforeHook();
-      beforeEachHook();
+      beforeEachHook(t);
       triggers.register('demo', () => {});
 
       assert.strictEqual(typeof click, 'function', 'the delegated click handler is attached');
@@ -108,13 +104,11 @@ describe('triggers', () => {
 
       triggers.register('other', () => {});
       assert.strictEqual(listenerCount, 1, 'a second registration reuses the ONE listener');
-
-      console.warn = originalWarn;
     });
 
-    test('triggers > dispatches to the handler for a click INSIDE the trigger element (closest)', async () => {
+    test('triggers > dispatches to the handler for a click INSIDE the trigger element (closest)', async (t) => {
       await beforeHook();
-      beforeEachHook();
+      beforeEachHook(t);
       const calls = [];
       triggers.register('signout', (event, element) => calls.push([event, element]));
 
@@ -129,13 +123,11 @@ describe('triggers', () => {
       assert.strictEqual(calls[0][1], button, 'handler gets the TRIGGER element, not the click target');
       assert.strictEqual(event.prevented, true, 'the framework owns the click: default suppressed');
       assert.strictEqual(event.stopped, true, 'the framework owns the click: propagation stopped');
-
-      console.warn = originalWarn;
     });
 
-    test('triggers > answers `omega-<name>` only — an unregistered class is ignored', async () => {
+    test('triggers > answers `omega-<name>` only: an unregistered class is ignored', async (t) => {
       await beforeHook();
-      beforeEachHook();
+      beforeEachHook(t);
       let ran = 0;
       triggers.register('password-toggle', () => { ran++; });
 
@@ -151,13 +143,11 @@ describe('triggers', () => {
       const event = makeClick(makeElement(['omega-password-toggle']));
       click(event);
       assert.strictEqual(ran, 1, 'the omega- prefixed class does fire it');
-
-      console.warn = originalWarn;
     });
 
-    test('triggers > re-registering a name REPLACES the handler and warns (never stacks)', async () => {
+    test('triggers > re-registering a name REPLACES the handler and warns (never stacks)', async (t) => {
       await beforeHook();
-      beforeEachHook();
+      beforeEachHook(t);
       const ran = [];
       triggers.register('replaceme', () => ran.push('first'));
       assert.deepStrictEqual(warnings, [], 'a fresh name warns about nothing');
@@ -168,34 +158,25 @@ describe('triggers', () => {
 
       click(makeClick(makeElement(['omega-replaceme'])));
       assert.deepStrictEqual(ran, ['second'], 'only the new handler ran');
-
-      console.warn = originalWarn;
     });
 
-    test('triggers > rejects a non-function handler', async () => {
+    test('triggers > rejects a non-function handler', async (t) => {
       await beforeHook();
-      beforeEachHook();
+      beforeEachHook(t);
       assert.throws(() => triggers.register('bogus', 'nope'), { message: /needs a handler function/ });
-
-      console.warn = originalWarn;
     });
 
     test('triggers > a throwing handler is logged, never allowed to break the others', async (t) => {
       t.after(afterHook);
       await beforeHook();
-      beforeEachHook();
-      const errors = [];
-      const originalError = console.error;
-      console.error = (...args) => errors.push(args.join(' '));
+      beforeEachHook(t);
+      const errors = captureConsole(t, ['error']);
 
       let sibling = 0;
       triggers.register('boom', () => { throw new Error('handler exploded'); });
       triggers.register('fine', () => { sibling++; });
 
       click(makeClick(makeElement(['omega-boom', 'omega-fine'])));
-
-      console.error = originalError;
-      console.warn = originalWarn;
 
       assert.strictEqual(sibling, 1, 'the sibling trigger on the same element still ran');
       assert.strictEqual(errors.length, 1);

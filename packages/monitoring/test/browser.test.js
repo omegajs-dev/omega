@@ -5,7 +5,7 @@
  * environment gates still hold, and the user that rides is scrubbed.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, withEnv, silenceConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -28,20 +28,9 @@ function foreignEvent() {
   return { exception: { values: [{ stacktrace: { frames: [{ filename: 'https://cdn.thirdparty.com/widget.js' }] } }] } };
 }
 
-// The logger writes every caught error to the console — silence it per test.
-function quiet(fn) {
-  const saved = { log: console.log, error: console.error };
-  console.log = () => {};
-  console.error = () => {};
-  try {
-    return fn();
-  } finally {
-    Object.assign(console, saved);
-  }
-}
-
 // A page's window that records its listeners, set as the global for the call,
-// since the head inlines the same function to run against the real one.
+// since the head inlines the same function to run against the real one. Set by
+// hand: Node has no `window`, and `t.mock.property` refuses an absent property.
 function onPage(fn) {
   const listeners = {};
   const page = {
@@ -61,6 +50,7 @@ function onPage(fn) {
 }
 
 // A browser's navigator for the call: Node ships a getter-only one, so it is redefined, then put back
+// (`t.mock.property` sets a getter-only property but cannot restore it)
 function underBrowser(fields, fn) {
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
 
@@ -74,16 +64,7 @@ function underBrowser(fields, fn) {
 
 // A page has no process environment: the call runs with OMEGA_ENVIRONMENT unset,
 // so the baked config.environment is the only input
-function asPage(fn) {
-  const saved = process.env.OMEGA_ENVIRONMENT;
-
-  delete process.env.OMEGA_ENVIRONMENT;
-  try {
-    return fn();
-  } finally {
-    if (saved !== undefined) process.env.OMEGA_ENVIRONMENT = saved;
-  }
-}
+const asPage = (fn) => withEnv({ OMEGA_ENVIRONMENT: undefined }, fn);
 
 // Whether a buffered entry holds the thrown value, itself or one level down
 const holds = (entry, value) => entry === value || Object.values(entry || {}).some((field) => (
@@ -150,14 +131,15 @@ describe('browser', () => {
     assert.strictEqual(withReplay.replaysOnErrorSampleRate, 0.1);
   });
 
-  test('an error from our bundle reports, tagged and carrying the scrubbed user', () => {
+  test('an error from our bundle reports, tagged and carrying the scrubbed user', (t) => {
+    silenceConsole(t);
     const options = buildInitOptions({
       Sentry: FakeSentry,
       config: { dsn: DSN },
       getUser: () => ({ uid: 'abc123', email: 'user@example.com' }),
     });
 
-    const sent = quiet(() => options.beforeSend(frameworkEvent(), {}));
+    const sent = options.beforeSend(frameworkEvent(), {});
 
     assert.ok(sent, 'the event survives the gate');
     assert.strictEqual(sent.tags['process.type'], 'browser');
@@ -165,11 +147,12 @@ describe('browser', () => {
     assert.deepStrictEqual(sent.user, { id: 'abc123' }, 'the uid rides, the email is scrubbed');
   });
 
-  test('an error from anyone else on the page never reports', () => {
+  test('an error from anyone else on the page never reports', (t) => {
+    silenceConsole(t);
     const options = buildInitOptions({ Sentry: FakeSentry, config: { dsn: DSN } });
 
-    assert.strictEqual(quiet(() => options.beforeSend(foreignEvent(), {})), null, 'a third-party widget is not ours to answer for');
-    assert.strictEqual(quiet(() => options.beforeSend({ message: 'Script error.' }, {})), null, 'cross-origin noise carries no frame');
+    assert.strictEqual(options.beforeSend(foreignEvent(), {}), null, 'a third-party widget is not ours to answer for');
+    assert.strictEqual(options.beforeSend({ message: 'Script error.' }, {}), null, 'cross-origin noise carries no frame');
   });
 
   // An audit or a driven browser is not a visitor, so even our own error stays home
@@ -177,21 +160,23 @@ describe('browser', () => {
     ['Lighthouse', { userAgent: 'Mozilla/5.0 (Linux; Android 11) Chrome/120.0 Mobile Safari/537.36 Chrome-Lighthouse', webdriver: false }],
     ['an automated browser', { userAgent: 'Mozilla/5.0 (Macintosh) Chrome/120.0 Safari/537.36', webdriver: true }],
   ]) {
-    test(`a production page under ${who} still drops our own error event`, () => {
+    test(`a production page under ${who} still drops our own error event`, (t) => {
+      silenceConsole(t);
       const options = buildInitOptions({ Sentry: FakeSentry, config: { dsn: DSN }, environment: 'production' });
 
-      assert.strictEqual(underBrowser(browser, () => quiet(() => options.beforeSend(frameworkEvent(), {}))), null);
+      assert.strictEqual(underBrowser(browser, () => options.beforeSend(frameworkEvent(), {})), null);
     });
   }
 
-  test('an explicit opt-in is what it takes to send an email', () => {
+  test('an explicit opt-in is what it takes to send an email', (t) => {
+    silenceConsole(t);
     const options = buildInitOptions({
       Sentry: FakeSentry,
       config: { dsn: DSN, scrubEmail: false },
       getUser: () => ({ uid: 'abc123', email: 'user@example.com' }),
     });
 
-    const sent = quiet(() => options.beforeSend(frameworkEvent(), {}));
+    const sent = options.beforeSend(frameworkEvent(), {});
     assert.deepStrictEqual(sent.user, { id: 'abc123', email: 'user@example.com' });
   });
 
@@ -221,7 +206,8 @@ describe('browser', () => {
     assert.deepStrictEqual(other, { category: 'console', message: 'Signing in with private key' }, 'nothing else is touched');
   });
 
-  test('the request url an event ships carries no key either (#661)', () => {
+  test('the request url an event ships carries no key either (#661)', (t) => {
+    silenceConsole(t);
     const options = buildInitOptions({
       Sentry: FakeSentry,
       config: { dsn: DSN },
@@ -231,20 +217,21 @@ describe('browser', () => {
     const event = frameworkEvent();
     event.request = { url: 'https://brand.test/signin?authPrivateKey=pk-test-abc', headers: { Referer: 'https://brand.test/' } };
 
-    const sent = quiet(() => options.beforeSend(event, {}));
+    const sent = options.beforeSend(event, {});
 
     assert.strictEqual(sent.request.url, 'https://brand.test/signin', 'httpContext attaches the address bar at capture time');
     assert.deepStrictEqual(sent.user, { id: 'abc123' }, 'and the email scrub still holds');
   });
 
-  test('a host can add its own tags per event', () => {
+  test('a host can add its own tags per event', (t) => {
+    silenceConsole(t);
     const options = buildInitOptions({
       Sentry: FakeSentry,
       config: { dsn: DSN },
       getTags: () => ({ 'page.id': 'checkout' }),
     });
 
-    const sent = quiet(() => options.beforeSend(frameworkEvent(), {}));
+    const sent = options.beforeSend(frameworkEvent(), {});
     assert.strictEqual(sent.tags['page.id'], 'checkout');
   });
 

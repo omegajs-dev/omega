@@ -28,6 +28,7 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const { escapeRegex } = require('./escape-regex.js');
 
 // The ONE pinned Socket Firewall action. A workflow installs the firewall
 // through Socket's own action rather than through npm ([#871](https://github.com/Omega-JS-Stack/omega/issues/871)):
@@ -92,7 +93,7 @@ const SCOPED_ACTION_INPUTS = {
  * @returns {string} The same text with every token replaced.
  */
 function renderInstallFirewall(contents) {
-  return contents.replace(new RegExp(`^([ \\t]*)${escapeRegExp(FIREWALL_TOKEN)}[ \\t]*$`, 'gm'), (full, indent) => [
+  return contents.replace(new RegExp(`^([ \\t]*)${escapeRegex(FIREWALL_TOKEN)}[ \\t]*$`, 'gm'), (full, indent) => [
     `${indent}# The firewall binary comes through Socket's own action (#871): it downloads`,
     `${indent}# with the job's token, so the shared anonymous GitHub API quota of a hosted`,
     `${indent}# runner never fails the step, and it caches the binary between runs.`,
@@ -134,12 +135,7 @@ function renderInstallFirewall(contents) {
 function renderInstallWorkspace(contents, options) {
   const composed = !!(options && options.composed);
 
-  return contents.replace(new RegExp(`[ \\t]*${escapeRegExp(INSTALL_WORKSPACE_TOKEN)}`, 'g'), composed ? ` ${INSTALL_WORKSPACE_FLAG}` : '');
-}
-
-/** The literal, safe to drop into a RegExp. */
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return contents.replace(new RegExp(`[ \\t]*${escapeRegex(INSTALL_WORKSPACE_TOKEN)}`, 'g'), composed ? ` ${INSTALL_WORKSPACE_FLAG}` : '');
 }
 
 /**

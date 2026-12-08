@@ -20,9 +20,8 @@
 // key nobody has pasted yet is a hostage note.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
 
@@ -37,7 +36,7 @@ const { OPERATIONS } = require('../src/config.js');
 // A real brand root on disk — the op resolves each enabled target's config
 // through @omega.js/config, so the brand's FILE is the honest input.
 function writeBrand(config) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'manager-env-rules-'));
+  const root = mkTmp('manager-env-rules-');
   fs.mkdirSync(path.join(root, 'config'), { recursive: true });
   fs.writeFileSync(path.join(root, 'config', 'omega.json5'), JSON.stringify(config, null, 2));
   return root;
@@ -45,32 +44,18 @@ function writeBrand(config) {
 
 // Run the op against a brand fixture with the named keys forced absent/present,
 // capturing the lines it prints and restoring the process env afterwards.
-async function runOp(config, { env = {}, stage } = {}) {
+async function runOp(t, config, { env = {}, stage } = {}) {
   const brandRoot = writeBrand(config);
   if (stage) stage(brandRoot);
-  const saved = {};
-  for (const [name, value] of Object.entries(env)) {
-    saved[name] = process.env[name];
-    if (value === null) delete process.env[name];
-    else process.env[name] = value;
-  }
+  // A null value forces the key absent
+  const vars = Object.fromEntries(Object.entries(env).map(([name, value]) => [name, value ?? undefined]));
 
-  const lines = [];
-  const originalLog = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-
-  try {
+  const lines = captureConsole(t);
+  return withEnv(vars, async () => {
     const brand = loadBrand(brandRoot);
     const result = await envRulesOp({ brandRoot: brand.root, brandConfig: brand.config, options: {} });
     return { result, lines, keys: result.output.envRules.violations.map((violation) => violation.key) };
-  } finally {
-    console.log = originalLog;
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-    fs.rmSync(brandRoot, { recursive: true, force: true });
-  }
+  });
 }
 
 // The CANONICAL brand shape (brands/playground-omega): the GA4 stream id is
@@ -105,7 +90,7 @@ const GA_KEYS = {
 const SIGNING_PASSWORD = 'fixture-password';
 const SIGNING_KEY_ID = 'FIXKEY1234';
 
-const SIGNING_FIXTURE = fs.mkdtempSync(path.join(os.tmpdir(), 'manager-env-rules-signing-'));
+const SIGNING_FIXTURE = mkTmp('manager-env-rules-signing-');
 execSync(
   `openssl req -x509 -nodes -newkey rsa:2048 -keyout "${SIGNING_FIXTURE}/private.key" -out "${SIGNING_FIXTURE}/cert.pem" -days 365 -subj "/CN=Fixture/C=US"`,
   { stdio: 'pipe' },
@@ -114,7 +99,6 @@ execSync(
   `openssl pkcs12 -export -legacy -inkey "${SIGNING_FIXTURE}/private.key" -in "${SIGNING_FIXTURE}/cert.pem" -out "${SIGNING_FIXTURE}/fixture.p12" -passout pass:${SIGNING_PASSWORD}`,
   { stdio: 'pipe' },
 );
-process.on('exit', () => fs.rmSync(SIGNING_FIXTURE, { recursive: true, force: true }));
 
 const APPLE_BRAND = {
   brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
@@ -145,8 +129,8 @@ const APPLE_ENV = {
 };
 
 describe('env-rules', () => {
-  test('env-rules op: the canonical per-target GA id owes its target\'s secret', async () => {
-    const { lines, keys } = await runOp(CANONICAL, {
+  test('env-rules op: the canonical per-target GA id owes its target\'s secret', async (t) => {
+    const { lines, keys } = await runOp(t, CANONICAL, {
       env: { RECAPTCHA_SECRET_KEY: null, ...GA_KEYS },
     });
 
@@ -168,11 +152,11 @@ describe('env-rules', () => {
     assert.match(said, /captcha\.providers\.recaptcha\.siteKey/);
   });
 
-  test('env-rules op: a target the brand does not enable owes nothing', async () => {
+  test('env-rules op: a target the brand does not enable owes nothing', async (t) => {
     // The SHARED-id shape: one id for every surface. Only the enabled targets'
     // secrets are owed — the desktop/extension halves of a web+backend brand are
     // keys nobody could ever fill in for a target that does not exist.
-    const { keys } = await runOp({
+    const { keys } = await runOp(t, {
       ...CANONICAL,
       analytics: { providers: { google: { id: 'G-SHARED' } } },
       targets: { web: { type: 'web' }, backend: { type: 'backend' } },
@@ -181,8 +165,8 @@ describe('env-rules', () => {
     assert.deepStrictEqual(keys.sort(), ['GOOGLE_ANALYTICS_SECRET_BACKEND', 'GOOGLE_ANALYTICS_SECRET_WEB']);
   });
 
-  test('env-rules op: each target\'s own secret is judged on its own', async () => {
-    const { keys } = await runOp(CANONICAL, {
+  test('env-rules op: each target\'s own secret is judged on its own', async (t) => {
+    const { keys } = await runOp(t, CANONICAL, {
       env: { RECAPTCHA_SECRET_KEY: 'fixture-secret', ...GA_KEYS, GOOGLE_ANALYTICS_SECRET_WEB: 'web-secret' },
     });
 
@@ -191,8 +175,8 @@ describe('env-rules', () => {
 
   // The target is addressed by NAME and typed by its `type` (#886): the schema's
   // rules are scoped by TYPE, so a renamed target still owes its type's key.
-  test('env-rules op: a web target NAMED site still owes GOOGLE_ANALYTICS_SECRET_WEB', async () => {
-    const { keys, lines } = await runOp({
+  test('env-rules op: a web target NAMED site still owes GOOGLE_ANALYTICS_SECRET_WEB', async (t) => {
+    const { keys, lines } = await runOp(t, {
       brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
       analytics: { providers: { google: { id: null } } },
       targets: { site: { type: 'web', analytics: { providers: { google: { id: 'G-SITE' } } } } },
@@ -202,10 +186,10 @@ describe('env-rules', () => {
     assert.match(lines.join('\n'), /analytics\.providers\.google\.id/);
   });
 
-  test('env-rules op: a target-less entry is judged against the brand config', async () => {
+  test('env-rules op: a target-less entry is judged against the brand config', async (t) => {
     // SENTRY_AUTH_TOKEN belongs to the monitoring SERVICE — no target reads it,
     // so no target's resolved config could ever raise it.
-    const { keys } = await runOp({
+    const { keys } = await runOp(t, {
       brand: { id: 'fixture' },
       monitoring: { providers: { sentry: { dsn: 'https://abc@o1.ingest.sentry.io/2' } } },
       targets: { web: { type: 'web' } },
@@ -214,14 +198,14 @@ describe('env-rules', () => {
     assert.deepStrictEqual(keys, ['SENTRY_AUTH_TOKEN']);
   });
 
-  test('env-rules op: a target-less entry sees the PER-TARGET value too (#683)', async () => {
+  test('env-rules op: a target-less entry sees the PER-TARGET value too (#683)', async (t) => {
     // The canonical Sentry shape: the monitoring service provisions one project
     // per surface and writes the DSN to targets.<t>.monitoring.providers.sentry.dsn,
     // leaving the shared slot null (brands/playground-omega is exactly this). A
     // brand-ROOT read of monitoring.providers.sentry.dsn therefore saw nothing,
     // so SENTRY_AUTH_TOKEN — the key the service needs to have provisioned any
     // of it — was never owed on the shape brands actually carry.
-    const { keys } = await runOp({
+    const { keys } = await runOp(t, {
       brand: { id: 'fixture' },
       monitoring: { providers: { sentry: { dsn: null } } },
       targets: {
@@ -233,8 +217,9 @@ describe('env-rules', () => {
     assert.deepStrictEqual(keys, ['SENTRY_AUTH_TOKEN']);
   });
 
-  test('env-rules op: a key the cascade already serves is not a violation', async () => {
+  test('env-rules op: a key the cascade already serves is not a violation', async (t) => {
     const { result } = await runOp(
+      t,
       { brand: { id: 'fixture' }, captcha: { providers: { recaptcha: { siteKey: '6Lfixture' } } }, targets: { backend: { type: 'backend' } } },
       { env: { RECAPTCHA_SECRET_KEY: 'fixture-secret' } },
     );
@@ -242,8 +227,8 @@ describe('env-rules', () => {
     assert.deepStrictEqual(result.output.envRules.violations, []);
   });
 
-  test('env-rules op: an unconfigured brand owes nothing — the rule is one-directional', async () => {
-    const { result, lines } = await runOp({ brand: { id: 'fixture' }, targets: { web: { type: 'web' }, backend: { type: 'backend' } } }, {
+  test('env-rules op: an unconfigured brand owes nothing — the rule is one-directional', async (t) => {
+    const { result, lines } = await runOp(t, { brand: { id: 'fixture' }, targets: { web: { type: 'web' }, backend: { type: 'backend' } } }, {
       env: { RECAPTCHA_SECRET_KEY: null, ...GA_KEYS },
     });
 
@@ -251,14 +236,14 @@ describe('env-rules', () => {
     assert.match(lines.join('\n'), /✓/, 'the clean state still says so');
   });
 
-  test('env-rules op: a signing tree ANSWERS CSC_LINK and APPLE_API_KEY, so neither is owed (#910)', async () => {
-    const { keys } = await runOp(APPLE_BRAND, { env: { ...GA_KEYS, ...APPLE_ENV }, stage: stageSigningTree });
+  test('env-rules op: a signing tree ANSWERS CSC_LINK and APPLE_API_KEY, so neither is owed (#910)', async (t) => {
+    const { keys } = await runOp(t, APPLE_BRAND, { env: { ...GA_KEYS, ...APPLE_ENV }, stage: stageSigningTree });
 
     assert.deepStrictEqual(keys, [], `the derivation answers both: ${keys.join(', ')}`);
   });
 
-  test('env-rules op: with no signing tree, both derived keys are still owed (#910)', async () => {
-    const { keys, lines } = await runOp(APPLE_BRAND, { env: { ...GA_KEYS, ...APPLE_ENV } });
+  test('env-rules op: with no signing tree, both derived keys are still owed (#910)', async (t) => {
+    const { keys, lines } = await runOp(t, APPLE_BRAND, { env: { ...GA_KEYS, ...APPLE_ENV } });
 
     assert.deepStrictEqual(keys.sort(), ['APPLE_API_KEY', 'CSC_LINK']);
     assert.match(lines.join('\n'), /certificates\.providers\.apple/);

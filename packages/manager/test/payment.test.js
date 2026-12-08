@@ -10,17 +10,14 @@
  * the dry-run zero-mutation guarantee on a fully drifted account.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/payment/index.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.STRIPE_SECRET_KEY;
-delete process.env.PAYPAL_CLIENT_SECRET;
-delete process.env.CHARGEBEE_API_KEY;
-delete process.env.OMEGA_WEBHOOK_KEY;
+after(applyEnv({ STRIPE_SECRET_KEY: undefined, PAYPAL_CLIENT_SECRET: undefined, CHARGEBEE_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined }));
 
 const BRAND_ID = 'fixture-brand';
 const DOMAIN = 'fixture-brand.test';
@@ -307,14 +304,6 @@ function runService(rawConfig, { stripe = null, paypal = null, chargebee = null,
 // walk reminds instead of precreating: sandbox runs close paypal-products with
 // the buyer note, live runs and unconfigured PayPal stay silent.
 
-/** Capture console.log lines around a walk run (the walk's report is console output). */
-function captureLog() {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => { lines.push(args.join(' ')); };
-  return { lines, restore: () => { console.log = original; } };
-}
-
 const BUYER_REMINDER = 'sandbox BUYER account';
 
 // ─── Interactive provider credential entry (config-landing flow) ────────────
@@ -520,7 +509,7 @@ describe('payment', () => {
     assert.deepStrictEqual(stripe.mutations(), []);
   });
 
-  test('stripe-radar + disputes: Enter-gated opens + interactive confirms stamp both flags, service passes', async () => {
+  test('stripe-radar + disputes: Enter-gated opens + interactive confirms stamp both flags, service passes', async (t) => {
     const stripe = fakeStripe(stripeConverged());
     // paypal/chargebee disabled — enabled-but-unconfigured providers would
     // offer their credential-entry flow first in an interactive run
@@ -529,8 +518,7 @@ describe('payment', () => {
     // pressEnterToOpen launches via prompt's openInBrowser — stub it
     const promptModule = require('@omega.js/devkit/prompt');
     const opened = [];
-    const realOpen = promptModule.openInBrowser;
-    promptModule.openInBrowser = (url) => { opened.push(url); return true; };
+    t.mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
     const brandRoot = makeBrandRoot(writebackSource(config));
 
@@ -554,18 +542,16 @@ describe('payment', () => {
       ]);
       assert.deepStrictEqual(stripe.mutations(), []);
     } finally {
-      promptModule.openInBrowser = realOpen;
       tty.close();
     }
   });
 
-  test('stripe-radar: interactive decline stays warned and unstamped', async () => {
+  test('stripe-radar: interactive decline stays warned and unstamped', async (t) => {
     const stripe = fakeStripe(stripeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }), payment: { providers: { paypal: false, chargebee: false } } });
 
     const promptModule = require('@omega.js/devkit/prompt');
-    const realOpen = promptModule.openInBrowser;
-    promptModule.openInBrowser = () => true;
+    t.mock.method(promptModule, 'openInBrowser', () => true);
     const tty = openTtyPrompt();
     const brandRoot = makeBrandRoot(writebackSource(config));
 
@@ -578,7 +564,6 @@ describe('payment', () => {
       assert.strictEqual(result.status, 'warned');
       assert.ok(!readConfigSource(brandRoot).includes('radarConfirmed'));
     } finally {
-      promptModule.openInBrowser = realOpen;
       tty.close();
     }
   });
@@ -784,7 +769,7 @@ describe('payment', () => {
     ]);
   });
 
-  test('stripe-webhook: legacy twin on the brand host → deleted; the desired URL and other hosts untouched', async () => {
+  test('stripe-webhook: legacy twin on the brand host → deleted; the desired URL and other hosts untouched', async (t) => {
     const responses = stripeConverged();
     responses.listWebhookEndpoints = {
       data: [
@@ -797,22 +782,18 @@ describe('payment', () => {
     const stripe = fakeStripe(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    const log = captureLog();
-    try {
-      await runService(config, { stripe, confirmed: true });
-    } finally {
-      log.restore();
-    }
+    const lines = captureConsole(t);
+    await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('deleteWebhookEndpoint').map((c) => c.args), [['we_legacy']]);
     assert.deepStrictEqual(stripe.callsTo('updateWebhookEndpoint'), []);
     assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint'), []);
 
     // One loud line naming the URL — with the key redacted, never the secret
-    const loud = log.lines.filter((line) => line.includes('Deleted stale webhook'));
+    const loud = lines.filter((line) => line.includes('Deleted stale webhook'));
     assert.strictEqual(loud.length, 1);
     assert.ok(loud[0].includes(`https://api.${DOMAIN}/omega/payments/webhook?processor=stripe&key=***`));
-    assert.ok(!log.lines.some((line) => line.includes(WEBHOOK_KEY)));
+    assert.ok(!lines.some((line) => line.includes(WEBHOOK_KEY)));
   });
 
   test('stripe-webhook: converged host → a second run still makes no webhook calls', async () => {
@@ -1105,57 +1086,44 @@ describe('payment', () => {
     assert.ok(readConfigSource(stripeRoot).includes(`{ id: 'proof-press', stripe: { productId: "prod_qa" } }, // Proof Press`));
   });
 
-  test('paypal-products: sandbox mode closes with the sandbox-buyer reminder (#348)', async () => {
+  test('paypal-products: sandbox mode closes with the sandbox-buyer reminder (#348)', async (t) => {
     const responses = paypalConverged();
     responses.getAccountInfo = { appId: 'APP-1', environment: 'sandbox', clientId: 'client-id-fixture' };
     const paypal = fakePaypal(responses);
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    const log = captureLog();
-    let result;
-    try {
-      result = await runService(config, { paypal, options: { provider: 'paypal' } });
-    } finally {
-      log.restore();
-    }
+    const lines = captureConsole(t);
+    const result = await runService(config, { paypal, options: { provider: 'paypal' } });
 
     assert.strictEqual(result.status, 'success');
-    const reminder = log.lines.find((line) => line.includes(BUYER_REMINDER));
+    const reminder = lines.find((line) => line.includes(BUYER_REMINDER));
     assert.ok(reminder, 'sandbox run printed no buyer reminder');
     assert.ok(reminder.includes('proof-press'), 'the reminder names the QA fixture product');
-    const pointer = log.lines.find((line) => line.includes('https://developer.paypal.com/dashboard/accounts'));
+    const pointer = lines.find((line) => line.includes('https://developer.paypal.com/dashboard/accounts'));
     assert.ok(pointer, 'the reminder points at the Developer Dashboard sandbox accounts page');
     assert.ok(pointer.includes('@omega.js/manager/docs/backend/paypal-sandbox-qa.md'), 'the reminder points at the runbook');
     assert.deepStrictEqual(paypal.mutations(), []); // a reminder, never a mutation
   });
 
-  test('paypal-products: live mode prints no buyer reminder (#348)', async () => {
+  test('paypal-products: live mode prints no buyer reminder (#348)', async (t) => {
     const paypal = fakePaypal(paypalConverged()); // environment: 'live'
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) });
 
-    const log = captureLog();
-    try {
-      await runService(config, { paypal, options: { provider: 'paypal' } });
-    } finally {
-      log.restore();
-    }
+    const lines = captureConsole(t);
+    await runService(config, { paypal, options: { provider: 'paypal' } });
 
-    assert.ok(!log.lines.some((line) => line.includes(BUYER_REMINDER)));
+    assert.ok(!lines.some((line) => line.includes(BUYER_REMINDER)));
   });
 
-  test('paypal-products: unconfigured PayPal prints no buyer reminder (#348)', async () => {
+  test('paypal-products: unconfigured PayPal prints no buyer reminder (#348)', async (t) => {
     const stripe = fakeStripe(stripeConverged());
     const config = brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }); // no paypal client injected
 
-    const log = captureLog();
-    try {
-      await runService(config, { stripe, confirmed: true });
-    } finally {
-      log.restore();
-    }
+    const lines = captureConsole(t);
+    await runService(config, { stripe, confirmed: true });
 
-    assert.ok(log.lines.some((line) => line.includes('PayPal not configured')));
-    assert.ok(!log.lines.some((line) => line.includes(BUYER_REMINDER)));
+    assert.ok(lines.some((line) => line.includes('PayPal not configured')));
+    assert.ok(!lines.some((line) => line.includes(BUYER_REMINDER)));
   });
 
   test('paypal-webhook: missing → created with exact URL + events', async () => {
@@ -1379,47 +1347,40 @@ describe('payment', () => {
     assert.ok(!readConfigSource(brandRoot).includes('productId'));
   });
 
-  test('provider-setup: stripe flow lands the publishable key in config and the secret in .env + process.env', async () => {
-    const saved = process.env.STRIPE_SECRET_KEY;
-    delete process.env.STRIPE_SECRET_KEY;
+  test('provider-setup: stripe flow lands the publishable key in config and the secret in .env + process.env', async (t) => {
     // The Enter-gated open runs through devkit/prompt's own launcher seam
     const promptModule = require('@omega.js/devkit/prompt');
-    const realOpen = promptModule.openInBrowser;
     const opened = [];
-    promptModule.openInBrowser = (url) => { opened.push(url); return true; };
+    t.mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
     const brandRoot = makeBrandRoot(PROVIDER_FLOW_CONFIG);
     const context = providerFlowContext(brandRoot);
     const tty = openTtyPrompt();
 
     try {
-      const run = providerSetupFlow(context, 'stripe');
-      await tty.answer('Set up now?', '\r'); // Yes
-      await tty.answer('Stripe publishable key', 'pk_test_fixture123\r');
-      // The secret half rides the shared setup contract (#608) — the gate above
-      // already ran, so it goes straight to the Enter-gated open + guided paste
-      await tty.answer('Press Enter to open the Stripe secret key page', '\r');
-      await tty.answer('Paste STRIPE_SECRET_KEY:', 'sk_test_fixture456\r');
-      const landed = await run;
+      await withEnv({ STRIPE_SECRET_KEY: undefined }, async () => {
+        const run = providerSetupFlow(context, 'stripe');
+        await tty.answer('Set up now?', '\r'); // Yes
+        await tty.answer('Stripe publishable key', 'pk_test_fixture123\r');
+        // The secret half rides the shared setup contract: the gate above
+        // already ran, so it goes straight to the Enter-gated open + guided paste
+        await tty.answer('Press Enter to open the Stripe secret key page', '\r');
+        await tty.answer('Paste STRIPE_SECRET_KEY:', 'sk_test_fixture456\r');
+        const landed = await run;
 
-      assert.strictEqual(landed, true);
-      // ONE open, and only after Enter — never auto-opened
-      assert.deepStrictEqual(opened, ['https://dashboard.stripe.com/apikeys']);
-      // Public half → omega.json5 (comment preserved), in-memory patched
-      const written = readConfigSource(brandRoot);
-      assert.ok(written.includes('publishableKey: "pk_test_fixture123"'));
-      assert.ok(written.includes('// publishableKey lands here'));
-      assert.strictEqual(context.brandConfig.payment.providers.stripe.publishableKey, 'pk_test_fixture123');
-      // Secret half → brand .env + the current process
-      assert.ok(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('STRIPE_SECRET_KEY="sk_test_fixture456"'));
-      assert.strictEqual(process.env.STRIPE_SECRET_KEY, 'sk_test_fixture456');
+        assert.strictEqual(landed, true);
+        // ONE open, and only after Enter: never auto-opened
+        assert.deepStrictEqual(opened, ['https://dashboard.stripe.com/apikeys']);
+        // Public half → omega.json5 (comment preserved), in-memory patched
+        const written = readConfigSource(brandRoot);
+        assert.ok(written.includes('publishableKey: "pk_test_fixture123"'));
+        assert.ok(written.includes('// publishableKey lands here'));
+        assert.strictEqual(context.brandConfig.payment.providers.stripe.publishableKey, 'pk_test_fixture123');
+        // Secret half → brand .env + the current process
+        assert.ok(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('STRIPE_SECRET_KEY="sk_test_fixture456"'));
+        assert.strictEqual(process.env.STRIPE_SECRET_KEY, 'sk_test_fixture456');
+      });
     } finally {
       tty.close();
-      promptModule.openInBrowser = realOpen;
-      if (saved === undefined) {
-        delete process.env.STRIPE_SECRET_KEY;
-      } else {
-        process.env.STRIPE_SECRET_KEY = saved;
-      }
     }
   });
 
@@ -1441,44 +1402,37 @@ describe('payment', () => {
     }
   });
 
-  test('provider-setup: the coinbase flow asks for the API key ALONE — there is no public half', async () => {
+  test('provider-setup: the coinbase flow asks for the API key ALONE: there is no public half', async (t) => {
     // Every sibling lands a public value in omega.json5 beside its secret
     // (publishableKey, clientId, site). Coinbase Commerce has none: the API key is
     // the entire credential, which is exactly why its config switch is `enabled`.
-    const saved = process.env.COINBASE_COMMERCE_API_KEY;
-    delete process.env.COINBASE_COMMERCE_API_KEY;
     const promptModule = require('@omega.js/devkit/prompt');
-    const realOpen = promptModule.openInBrowser;
     const opened = [];
-    promptModule.openInBrowser = (url) => { opened.push(url); return true; };
+    t.mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
     const brandRoot = makeBrandRoot(COINBASE_FLOW_CONFIG);
     const context = coinbaseFlowContext(brandRoot);
     const tty = openTtyPrompt();
 
     try {
-      const run = providerSetupFlow(context, 'coinbase');
-      await tty.answer('Set up now?', '\r'); // Yes
-      // No public-field prompt at all — straight to the shared secret ask (#608)
-      await tty.answer('Press Enter to open the Coinbase Commerce', '\r');
-      await tty.answer('Paste COINBASE_COMMERCE_API_KEY:', 'cb_fixture_key_789\r');
-      const landed = await run;
+      await withEnv({ COINBASE_COMMERCE_API_KEY: undefined }, async () => {
+        const run = providerSetupFlow(context, 'coinbase');
+        await tty.answer('Set up now?', '\r'); // Yes
+        // No public-field prompt at all: straight to the shared secret ask
+        await tty.answer('Press Enter to open the Coinbase Commerce', '\r');
+        await tty.answer('Paste COINBASE_COMMERCE_API_KEY:', 'cb_fixture_key_789\r');
+        const landed = await run;
 
-      assert.strictEqual(landed, true);
-      assert.strictEqual(opened.length, 1, 'ONE Enter-gated open, the page that mints the key');
-      assert.match(opened[0], /commerce\.coinbase\.com/);
-      // The secret lands in the brand .env and this run's process
-      assert.ok(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('COINBASE_COMMERCE_API_KEY="cb_fixture_key_789"'));
-      assert.strictEqual(process.env.COINBASE_COMMERCE_API_KEY, 'cb_fixture_key_789');
-      // And NOTHING was written to omega.json5 — there is no public half to land
-      assert.strictEqual(readConfigSource(brandRoot), COINBASE_FLOW_CONFIG);
+        assert.strictEqual(landed, true);
+        assert.strictEqual(opened.length, 1, 'ONE Enter-gated open, the page that mints the key');
+        assert.match(opened[0], /commerce\.coinbase\.com/);
+        // The secret lands in the brand .env and this run's process
+        assert.ok(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('COINBASE_COMMERCE_API_KEY="cb_fixture_key_789"'));
+        assert.strictEqual(process.env.COINBASE_COMMERCE_API_KEY, 'cb_fixture_key_789');
+        // And NOTHING was written to omega.json5: there is no public half to land
+        assert.strictEqual(readConfigSource(brandRoot), COINBASE_FLOW_CONFIG);
+      });
     } finally {
       tty.close();
-      promptModule.openInBrowser = realOpen;
-      if (saved === undefined) {
-        delete process.env.COINBASE_COMMERCE_API_KEY;
-      } else {
-        process.env.COINBASE_COMMERCE_API_KEY = saved;
-      }
     }
   });
 
@@ -1486,29 +1440,24 @@ describe('payment', () => {
     // The sibling providers disable at `payment.providers.<name>` because their
     // switch IS the block. Coinbase's switch is `enabled`, so Disable has to land
     // THERE — the one shape the schema declares and the checkout reads (#642).
-    const saved = process.env.COINBASE_COMMERCE_API_KEY;
-    delete process.env.COINBASE_COMMERCE_API_KEY;
     const brandRoot = makeBrandRoot(COINBASE_FLOW_CONFIG);
     const context = coinbaseFlowContext(brandRoot);
     const tty = openTtyPrompt();
 
     try {
-      const run = providerSetupFlow(context, 'coinbase');
-      await tty.answer('Set up now?', '\x1B[B\x1B[B\r'); // Disable (stop prompting)
-      const landed = await run;
+      await withEnv({ COINBASE_COMMERCE_API_KEY: undefined }, async () => {
+        const run = providerSetupFlow(context, 'coinbase');
+        await tty.answer('Set up now?', '\x1B[B\x1B[B\r'); // Disable (stop prompting)
+        const landed = await run;
 
-      assert.strictEqual(landed, false);
-      assert.strictEqual(context.brandConfig.payment.providers.coinbase.enabled, false);
-      assert.ok(readConfigSource(brandRoot).includes('enabled: false'), 'the switch is off in omega.json5');
-      // Disable steps aside BEFORE the secret ask, so no brand .env is even created
-      assert.strictEqual(existsSync(joinPath(brandRoot, '.env')), false, 'and no key was asked for');
+        assert.strictEqual(landed, false);
+        assert.strictEqual(context.brandConfig.payment.providers.coinbase.enabled, false);
+        assert.ok(readConfigSource(brandRoot).includes('enabled: false'), 'the switch is off in omega.json5');
+        // Disable steps aside BEFORE the secret ask, so no brand .env is even created
+        assert.strictEqual(existsSync(joinPath(brandRoot, '.env')), false, 'and no key was asked for');
+      });
     } finally {
       tty.close();
-      if (saved === undefined) {
-        delete process.env.COINBASE_COMMERCE_API_KEY;
-      } else {
-        process.env.COINBASE_COMMERCE_API_KEY = saved;
-      }
     }
   });
 

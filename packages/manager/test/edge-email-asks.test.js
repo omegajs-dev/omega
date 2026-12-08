@@ -6,8 +6,9 @@
  * every answer lands in a real config/omega.json5.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const { stripVTControlCharacters } = require('node:util');
+const { setTimeout: delay } = require('node:timers/promises');
 const JSON5 = require('json5');
 
 // The machine registry is per-machine state: fixtures write into a temp home
@@ -24,8 +25,7 @@ const {
 const { openTtyPrompt } = require('./lib/interactive.js');
 
 // Tests must never see a real token from the shell environment
-delete process.env.CLOUDFLARE_TOKEN;
-delete process.env.SENDGRID_API_KEY;
+after(applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined }));
 
 const DOWN = '\x1B[B'; // arrow-down escape for select() answers
 const YES = '\r';
@@ -52,32 +52,29 @@ const ANSWER_MARK = /[\u2714\u221A]/;
  * A fake terminal that answers its prompts in order, whatever their wording:
  * each answer waits for the next live prompt, types, then waits for its tick.
  */
-function promptSequence() {
+function promptSequence(t) {
   const streams = makeStreams({ tty: true });
   setPromptStreams(streams);
   let cursor = 0;
 
-  async function until(check, what) {
-    const start = Date.now();
-    while (!check(streams.getRendered())) {
-      if (Date.now() - start > 2000) {
-        throw new Error(`Timed out waiting for ${what}. Rendered: ${JSON.stringify(streams.getRendered())}`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
-
   const promptShown = (rendered) => LIVE_PROMPT.test(rendered.slice(cursor));
+  const nextPrompt = () => t.waitFor(() => {
+    const rendered = streams.getRendered();
+    assert.match(rendered.slice(cursor), LIVE_PROMPT, `the next prompt. Rendered: ${JSON.stringify(rendered)}`);
+  }, { timeout: 2000 });
 
   return {
     async waitForPrompt() {
-      await until(promptShown, 'the next prompt');
+      await nextPrompt();
     },
     async answerNext(keys) {
-      await until(promptShown, 'the next prompt');
+      await nextPrompt();
       const typedAt = streams.getRendered().length;
       streams.input.write(keys);
-      await until((rendered) => ANSWER_MARK.test(rendered.slice(typedAt)), 'the answer to land');
+      await t.waitFor(() => {
+        const rendered = streams.getRendered();
+        assert.match(rendered.slice(typedAt), ANSWER_MARK, `the answer to land. Rendered: ${JSON.stringify(rendered)}`);
+      }, { timeout: 2000 });
       cursor = typedAt + streams.getRendered().slice(typedAt).search(ANSWER_MARK) + 1;
     },
     /** Await `run`, failing the moment it opens a prompt instead of finishing. */
@@ -88,7 +85,7 @@ function promptSequence() {
         if (promptShown(streams.getRendered())) {
           throw new Error(`Unexpected prompt. Rendered: ${JSON.stringify(streams.getRendered().slice(cursor))}`);
         }
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await delay(10);
       }
       return done;
     },
@@ -140,27 +137,14 @@ function createdMx(api) {
     .sort();
 }
 
-/** Run fn with console.log captured; returns the joined lines, colour stripped. */
-async function captureLogAsync(fn) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    await fn();
-  } finally {
-    console.log = original;
-  }
-  return stripVTControlCharacters(lines.join('\n'));
-}
-
 const PROVIDER_LINE = /→ Set domain\.email\.providers in config\/omega\.json5/g;
 
 describe('edge-email-asks', () => {
   // ─── The provider ask, in the edge setup ─────────────────────────────────────
-  test('edge setup: the provider ask runs before the dns-records op issues any call', async () => {
+  test('edge setup: the provider ask runs before the dns-records op issues any call', async (t) => {
     const config = brandConfig();
     const api = walkApi(config, [MAILGUN_MX]);
-    const terminal = promptSequence();
+    const terminal = promptSequence(t);
 
     try {
       const run = runService(config, api, {}, makeBrandRoot(EMAIL_ASK_CONFIG));
@@ -176,11 +160,11 @@ describe('edge-email-asks', () => {
     }
   });
 
-  test('edge setup: picking the provider the apex MX belongs to deletes no MX record on that walk', async () => {
+  test('edge setup: picking the provider the apex MX belongs to deletes no MX record on that walk', async (t) => {
     const brandRoot = makeBrandRoot(EMAIL_ASK_CONFIG);
     const config = brandConfig();
     const api = walkApi(config, [MAILGUN_MX]);
-    const terminal = promptSequence();
+    const terminal = promptSequence(t);
 
     try {
       const run = runService(config, api, {}, brandRoot);
@@ -195,11 +179,11 @@ describe('edge-email-asks', () => {
     }
   });
 
-  test('edge setup: picking a different provider deletes the old MX on that walk, and the next walk creates the picked one\'s', { timeout: 20000 }, async () => {
+  test('edge setup: picking a different provider deletes the old MX on that walk, and the next walk creates the picked one\'s', { timeout: 20000 }, async (t) => {
     const brandRoot = makeBrandRoot(EMAIL_ASK_CONFIG);
     const config = brandConfig();
     const api = walkApi(config, [PRIVATEEMAIL_MX]);
-    let terminal = promptSequence();
+    let terminal = promptSequence(t);
 
     try {
       const run = runService(config, api, {}, brandRoot);
@@ -217,7 +201,7 @@ describe('edge-email-asks', () => {
     const again = brandConfig();
     again.domain.email.providers = { squarespace: {} };
     const nextApi = walkApi(again, []);
-    terminal = promptSequence();
+    terminal = promptSequence(t);
     try {
       await terminal.noPromptDuring(runService(again, nextApi, {}, brandRoot));
     } finally {
@@ -227,11 +211,11 @@ describe('edge-email-asks', () => {
     assert.deepStrictEqual(createdMx(nextApi), ['mxa.mailgun.org', 'mxb.mailgun.org']);
   });
 
-  test('edge setup: with no MX at the apex, the picked provider\'s MX records land on that walk', async () => {
+  test('edge setup: with no MX at the apex, the picked provider\'s MX records land on that walk', async (t) => {
     const brandRoot = makeBrandRoot(EMAIL_ASK_CONFIG);
     const config = brandConfig();
     const api = walkApi(config, []);
-    const terminal = promptSequence();
+    const terminal = promptSequence(t);
 
     try {
       const run = runService(config, api, {}, brandRoot);
@@ -245,7 +229,7 @@ describe('edge-email-asks', () => {
     }
   });
 
-  test('edge setup: Skip at the provider ask deletes and creates no MX record and leaves config unchanged', async () => {
+  test('edge setup: Skip at the provider ask deletes and creates no MX record and leaves config unchanged', async (t) => {
     // The zone id is already landed, so the zone op has nothing to write either
     const brandRoot = makeBrandRoot(`{
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://${DOMAIN}' },
@@ -256,7 +240,7 @@ describe('edge-email-asks', () => {
     const config = brandConfig();
     config.edge.providers.cloudflare.zone = 'zone-1';
     const api = walkApi(config, [MAILGUN_MX]);
-    const terminal = promptSequence();
+    const terminal = promptSequence(t);
 
     try {
       const run = runService(config, api, {}, brandRoot);
@@ -271,11 +255,11 @@ describe('edge-email-asks', () => {
     }
   });
 
-  test('edge setup: Disable at the provider ask lands domain.email.providers: false, deletes no MX, and the next walk does not ask', { timeout: 20000 }, async () => {
+  test('edge setup: Disable at the provider ask lands domain.email.providers: false, deletes no MX, and the next walk does not ask', { timeout: 20000 }, async (t) => {
     const brandRoot = makeBrandRoot(EMAIL_ASK_CONFIG);
     const config = brandConfig();
     const api = walkApi(config, [MAILGUN_MX]);
-    let terminal = promptSequence();
+    let terminal = promptSequence(t);
 
     try {
       const run = runService(config, api, {}, brandRoot);
@@ -291,7 +275,7 @@ describe('edge-email-asks', () => {
     // The next walk loads the landed false
     const again = brandConfig();
     again.domain.email.providers = false;
-    terminal = promptSequence();
+    terminal = promptSequence(t);
     try {
       await terminal.noPromptDuring(runService(again, walkApi(again, [MAILGUN_MX]), {}, brandRoot));
     } finally {
@@ -299,25 +283,23 @@ describe('edge-email-asks', () => {
     }
   });
 
-  test('edge setup: a headless or dry run never asks, prints the line naming the key, and deletes no MX', { timeout: 20000 }, async () => {
+  test('edge setup: a headless or dry run never asks, prints the line naming the key, and deletes no MX', { timeout: 20000 }, async (t) => {
     // Headless: no terminal to ask in
-    process.env.OMEGA_NON_INTERACTIVE = '1';
     const headlessApi = walkApi(brandConfig(), [MAILGUN_MX]);
-    try {
-      const printed = await captureLogAsync(() => runService(brandConfig(), headlessApi, {}, makeBrandRoot(EMAIL_ASK_CONFIG)));
+    const lines = captureConsole(t);
+    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, async () => {
+      await runService(brandConfig(), headlessApi, {}, makeBrandRoot(EMAIL_ASK_CONFIG));
+      const printed = stripVTControlCharacters(lines.splice(0).join('\n'));
       assert.strictEqual(printed.match(PROVIDER_LINE)?.length, 1, `one provider line in: ${printed}`);
       assert.deepStrictEqual(deletedRecordIds(headlessApi), []);
-    } finally {
-      delete process.env.OMEGA_NON_INTERACTIVE;
-    }
+    });
 
     // Dry run: a terminal is there, and still nothing is asked
     const dryApi = walkApi(brandConfig(), [MAILGUN_MX]);
-    const terminal = promptSequence();
+    const terminal = promptSequence(t);
     try {
-      const printed = await captureLogAsync(() => terminal.noPromptDuring(
-        runService(brandConfig(), dryApi, { dryRun: true }, makeBrandRoot(EMAIL_ASK_CONFIG)),
-      ));
+      await terminal.noPromptDuring(runService(brandConfig(), dryApi, { dryRun: true }, makeBrandRoot(EMAIL_ASK_CONFIG)));
+      const printed = stripVTControlCharacters(lines.splice(0).join('\n'));
       assert.strictEqual(printed.match(PROVIDER_LINE)?.length, 1, `one provider line in: ${printed}`);
       assert.deepStrictEqual(deletedRecordIds(dryApi), []);
     } finally {
@@ -325,7 +307,7 @@ describe('edge-email-asks', () => {
     }
   });
 
-  test('edge setup: a subdomain project is never asked for a mail provider', { timeout: 20000 }, async () => {
+  test('edge setup: a subdomain project is never asked for a mail provider', { timeout: 20000 }, async (t) => {
     const sub = `app.${DOMAIN}`;
     const config = brandConfig(`https://${sub}`);
     const api = fakeApi({
@@ -339,7 +321,7 @@ describe('edge-email-asks', () => {
         ],
       },
     });
-    const terminal = promptSequence();
+    const terminal = promptSequence(t);
 
     try {
       await terminal.noPromptDuring(runService(config, api, {}, makeBrandRoot(EMAIL_ASK_CONFIG)));
@@ -349,13 +331,13 @@ describe('edge-email-asks', () => {
   });
 
   // ─── The forwarding ask, in the email-routing op ─────────────────────────────
-  test('email-routing: a routing provider with an empty forwarding list asks, and the two entries land one rule', async () => {
+  test('email-routing: a routing provider with an empty forwarding list asks, and the two entries land one rule', async (t) => {
     const brandRoot = makeBrandRoot(EMAIL_ASK_CONFIG);
     const config = brandConfig();
     config.domain.email.providers = { cloudflare: {} };
     config.domain.email.forwarding = [];
     const api = routingApi();
-    const terminal = promptSequence();
+    const terminal = promptSequence(t);
 
     try {
       const run = ensureEmailRouting(askContext(config, api, brandRoot));

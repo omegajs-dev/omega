@@ -7,7 +7,7 @@
  * (require(esm)).
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mock } = require('@omega.js/devkit/test');
 require('./setup.js');
 const path = require('path');
 const { createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -238,12 +238,11 @@ describe('motion', () => {
 
         /** Run scan with prefers-reduced-motion answering `reduced`. */
         function scanWith(reduced, videos) {
-          const original = global.window.matchMedia;
-          global.window.matchMedia = (query) => ({ matches: reduced && query.includes('prefers-reduced-motion') });
+          const matchMedia = mock.method(global.window, 'matchMedia', (query) => ({ matches: reduced && query.includes('prefers-reduced-motion') }));
           try {
             motion.createMotion().scan(rootOf(videos));
           } finally {
-            global.window.matchMedia = original;
+            matchMedia.mock.restore();
           }
         }
 

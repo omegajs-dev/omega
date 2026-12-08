@@ -38,6 +38,11 @@ jobs:
       - name: Install
         run: npm ci
 
+      # devkit's local HTTPS cases generate real certificates, and the suite
+      # fails where mkcert is missing.
+      - name: Install mkcert
+        run: sudo apt-get update && sudo apt-get install -y mkcert
+
       - name: devkit suite
         run: npm test --workspace=packages/devkit
 

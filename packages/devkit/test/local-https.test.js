@@ -2,19 +2,17 @@
 // forwarding proxy behind `omega serve`/`omega emulator` (backend) and
 // `omega dev` (web).
 //
-// Cert generation and the live proxy round-trips need mkcert on the machine;
-// those tests skip cleanly when it's absent (the module's own no-mkcert
-// fallback is exactly `null`). The pure checks always run.
+// Cert generation and the live proxy round-trips need mkcert, declared through
+// the kit's `needs`: where mkcert is missing it fails the whole file as it
+// loads, the pure checks included, and only a cloud session skips those cases.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, needs } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
 const tls = require('node:tls');
-const { execSync } = require('node:child_process');
 const {
   ensureLocalHttpsCerts,
   startLocalHttpsProxy,
@@ -23,19 +21,6 @@ const {
   mkcertInstallHint,
   mkcertCaRootPem,
 } = require('../src/local-https.js');
-
-const hasMkcert = (() => {
-  try {
-    execSync('which mkcert', { stdio: 'pipe' });
-    return true;
-  } catch (e) {
-    return false;
-  }
-})();
-
-function tmpDir(name) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), `devkit-https-${name}-`));
-}
 
 function once(emitter, event) {
   return new Promise((resolve) => emitter.once(event, resolve));
@@ -61,20 +46,20 @@ describe('local-https', () => {
   });
 
   test('mkcertCaRootPem: a CAROOT holding rootCA.pem → the joined path', () => {
-    const dir = tmpDir('caroot');
+    const dir = mkTmp('devkit-https-caroot-');
     fs.writeFileSync(path.join(dir, 'rootCA.pem'), 'root-ca-bytes');
 
     assert.strictEqual(mkcertCaRootPem({ exec: () => `${dir}\n` }), path.join(dir, 'rootCA.pem'));
   });
 
   test('mkcertCaRootPem: a CAROOT without the root file → null', () => {
-    const dir = tmpDir('caroot-empty');
+    const dir = mkTmp('devkit-https-caroot-empty-');
 
     assert.strictEqual(mkcertCaRootPem({ exec: () => `${dir}\n` }), null);
   });
 
   test('mkcertCaRootPem: memoised — three call sites, one shell call', () => {
-    const dir = tmpDir('caroot-memo');
+    const dir = mkTmp('devkit-https-caroot-memo-');
     fs.writeFileSync(path.join(dir, 'rootCA.pem'), 'root-ca-bytes');
 
     let calls = 0;
@@ -124,19 +109,19 @@ describe('local-https', () => {
   });
 
   test('findCertPair: empty dir → null', () => {
-    const dir = tmpDir('empty');
+    const dir = mkTmp('devkit-https-empty-');
     assert.strictEqual(findCertPair(dir), null);
   });
 
   test('checkCertProblem: garbage file → unreadable', () => {
-    const dir = tmpDir('garbage');
+    const dir = mkTmp('devkit-https-garbage-');
     const file = path.join(dir, 'localhost.pem');
     fs.writeFileSync(file, 'not a certificate');
     assert.strictEqual(checkCertProblem(file), 'unreadable certificate');
   });
 
-  test('ensureLocalHttpsCerts: generates then reuses a pair', { skip: !hasMkcert }, async () => {
-    const dir = tmpDir('gen');
+  test('ensureLocalHttpsCerts: generates then reuses a pair', { skip: needs('mkcert') }, async () => {
+    const dir = mkTmp('devkit-https-gen-');
 
     const first = await ensureLocalHttpsCerts({ certsDir: dir });
     assert.ok(first, 'pair generated');
@@ -150,8 +135,8 @@ describe('local-https', () => {
     assert.ok(logs.some((line) => line.includes('existing mkcert certificates')), 'reuse logged');
   });
 
-  test('proxy round-trip: TLS in, plain http out, x-forwarded headers set', { skip: !hasMkcert }, async () => {
-    const dir = tmpDir('proxy');
+  test('proxy round-trip: TLS in, plain http out, x-forwarded headers set', { skip: needs('mkcert') }, async () => {
+    const dir = mkTmp('devkit-https-proxy-');
     const certs = await ensureLocalHttpsCerts({ certsDir: dir });
     assert.ok(certs, 'certs available');
 
@@ -191,8 +176,8 @@ describe('local-https', () => {
     upstream.closeAllConnections?.();
   });
 
-  test('plain http on the TLS port → 307 redirect to https (same host + path)', { skip: !hasMkcert }, async () => {
-    const dir = tmpDir('redirect');
+  test('plain http on the TLS port → 307 redirect to https (same host + path)', { skip: needs('mkcert') }, async () => {
+    const dir = mkTmp('devkit-https-redirect-');
     const certs = await ensureLocalHttpsCerts({ certsDir: dir });
     assert.ok(certs, 'certs available');
 
@@ -212,8 +197,8 @@ describe('local-https', () => {
     proxy.close();
   });
 
-  test('proxy tunnels WebSocket upgrades (dev-server live-reload)', { skip: !hasMkcert }, async () => {
-    const dir = tmpDir('ws');
+  test('proxy tunnels WebSocket upgrades (dev-server live-reload)', { skip: needs('mkcert') }, async () => {
+    const dir = mkTmp('devkit-https-ws-');
     const certs = await ensureLocalHttpsCerts({ certsDir: dir });
     assert.ok(certs, 'certs available');
 

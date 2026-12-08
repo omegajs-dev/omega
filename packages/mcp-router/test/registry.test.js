@@ -5,9 +5,8 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const registry = require('../src/lib/registry.js');
@@ -20,7 +19,7 @@ const registry = require('../src/lib/registry.js');
  * @returns {{bundledDir: string, overlayDir: string}} The layer options
  */
 function fixture(bundled = {}, overlay = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-registry-'));
+  const root = mkTmp('mcp-router-registry-');
   const dirs = {};
   for (const [layer, entries] of Object.entries({ bundled, overlay })) {
     const dir = path.join(root, layer);
@@ -137,11 +136,9 @@ describe('registry', () => {
     assert.deepStrictEqual(Object.keys(registry.loadUpstreams(layers)), ['alpha']);
   });
 
-  test('the default layers are the package servers dir and the overlay env seam', (t) => {
-    t.after(() => { delete process.env.MCP_ROUTER_SERVERS_DIR; });
-    process.env.MCP_ROUTER_SERVERS_DIR = '/tmp/some-overlay';
+  test('the default layers are the package servers dir and the overlay env seam', () => withEnv({ MCP_ROUTER_SERVERS_DIR: '/tmp/some-overlay' }, () => {
     const layers = registry.layers();
     assert.strictEqual(layers.bundledDir, path.join(__dirname, '..', 'servers'));
     assert.strictEqual(layers.overlayDir, '/tmp/some-overlay');
-  });
+  }));
 });

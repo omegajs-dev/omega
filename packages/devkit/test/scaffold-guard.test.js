@@ -1,12 +1,11 @@
 /**
  * scaffold-guard — the refusal every framework's ensure-target runs before it
  * writes ([#699](https://github.com/Omega-JS-Stack/omega/issues/699)). Real
- * directories in an os.tmpdir() scratch, no mocks.
+ * directories in a temp-dir scratch, no mocks.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 const { assertScaffoldable, nearestManifest } = require('../src/scaffold-guard.js');
@@ -18,7 +17,7 @@ const { assertScaffoldable, nearestManifest } = require('../src/scaffold-guard.j
  * @returns {string} The repo root
  */
 function stageRepo(manifests) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'scaffold-guard-'));
+  const root = mkTmp('scaffold-guard-');
   fs.mkdirSync(path.join(root, '.git'));
   for (const [dir, manifest] of Object.entries(manifests)) {
     const full = path.join(root, dir);
@@ -92,7 +91,7 @@ describe('scaffold-guard', () => {
   });
 
   test('nearestManifest: the walk stops at the nearest .git — a manifest outside the repo is never adopted', () => {
-    const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'scaffold-guard-outer-'));
+    const outer = mkTmp('scaffold-guard-outer-');
     fs.writeFileSync(path.join(outer, 'package.json'), JSON.stringify({ name: 'outer', workspaces: ['*'] }));
     const repo = path.join(outer, 'repo');
     fs.mkdirSync(path.join(repo, '.git'), { recursive: true });

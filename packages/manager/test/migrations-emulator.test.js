@@ -22,8 +22,7 @@
  * in this repo handles a missing tool.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const jetpack = require('fs-jetpack');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 
 const { OPERATIONS } = require('../src/config.js');
 const { encodeFields, decodeFields } = require('../src/lib/firestore-rest.js');
@@ -166,12 +165,8 @@ const laneOptions = unavailable ? { skip: unavailable } : {};
 describe('migrations-emulator', () => {
   test('payment-provider: the audit writes nothing, --execute lands every collection, a rerun is a no-op', laneOptions, async (t) => {
     const emulator = await startEmulator({ projectId: PROJECT_ID, prefix: 'omega-migrations-emulator' });
-    const root = jetpack.tmpDir({ prefix: 'omega-migrations-brand' }).cwd();
-    t.after(async () => {
-      await emulator.stop();
-      jetpack.remove(emulator.dir);
-      jetpack.remove(root);
-    });
+    const root = mkTmp('omega-migrations-brand');
+    t.after(() => emulator.stop());
 
     const db = emulatorClient(emulator.port);
 

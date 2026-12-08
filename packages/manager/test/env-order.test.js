@@ -5,9 +5,8 @@
 // through it without losing a value.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const dotenv = require('dotenv');
 
@@ -18,10 +17,6 @@ const { renderEnvTemplate, convergeEnv } = require('../src/lib/env-order.js');
 const { writeEnvValue } = require('../src/lib/env-secret.js');
 const { buildScaffoldPlan } = require('../src/lib/scaffold.js');
 const { buildCompanyScaffoldPlan } = require('../src/lib/company-scaffold.js');
-
-function tmpdir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'omega-env-order-'));
-}
 
 /** The values the loader sees: dotenv's parse, empty values dropped. */
 function effective(content) {
@@ -232,90 +227,73 @@ describe('env-order', () => {
 
   // ─── writeEnvValue ───────────────────────────────────────────────────────────
   test('env-order: writeEnvValue lands a known key in Default with its value, Custom untouched', () => {
-    const root = tmpdir();
-    try {
-      const envPath = path.join(root, '.env');
-      fs.writeFileSync(envPath, `${renderEnvTemplate()}MINE="keep-me"\n`);
+    const root = mkTmp('omega-env-order-');
+    const envPath = path.join(root, '.env');
+    fs.writeFileSync(envPath, `${renderEnvTemplate()}MINE="keep-me"\n`);
 
-      writeEnvValue(root, 'OMEGA_WEBHOOK_KEY', 'minted-fake');
-      const env = fs.readFileSync(envPath, 'utf8');
-      const [defaults, custom] = sections(env);
-      assert.match(defaults, /^OMEGA_WEBHOOK_KEY="minted-fake"$/m);
-      assert.doesNotMatch(env, /^# OMEGA_WEBHOOK_KEY=/m);
-      assert.strictEqual(custom, 'MINE="keep-me"\n');
+    writeEnvValue(root, 'OMEGA_WEBHOOK_KEY', 'minted-fake');
+    const env = fs.readFileSync(envPath, 'utf8');
+    const [defaults, custom] = sections(env);
+    assert.match(defaults, /^OMEGA_WEBHOOK_KEY="minted-fake"$/m);
+    assert.doesNotMatch(env, /^# OMEGA_WEBHOOK_KEY=/m);
+    assert.strictEqual(custom, 'MINE="keep-me"\n');
 
-      // A second write replaces the value in place
-      writeEnvValue(root, 'OMEGA_WEBHOOK_KEY', 'rotated-fake');
-      assert.strictEqual(fs.readFileSync(envPath, 'utf8'), env.replace('minted-fake', 'rotated-fake'));
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    // A second write replaces the value in place
+    writeEnvValue(root, 'OMEGA_WEBHOOK_KEY', 'rotated-fake');
+    assert.strictEqual(fs.readFileSync(envPath, 'utf8'), env.replace('minted-fake', 'rotated-fake'));
   });
 
   test('env-order: writeEnvValue marks a fresh file and puts an unknown key under Custom', () => {
-    const root = tmpdir();
-    try {
-      writeEnvValue(root, 'FIXTURE_SECRET', 'fresh-fake');
-      const env = fs.readFileSync(path.join(root, '.env'), 'utf8');
-      assert.strictEqual(env.split('\n')[0], DEFAULT_MARKER);
-      assert.strictEqual(sections(env)[1], 'FIXTURE_SECRET="fresh-fake"\n');
-      assert.strictEqual(convergeEnv(env).changed, false);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    const root = mkTmp('omega-env-order-');
+    writeEnvValue(root, 'FIXTURE_SECRET', 'fresh-fake');
+    const env = fs.readFileSync(path.join(root, '.env'), 'utf8');
+    assert.strictEqual(env.split('\n')[0], DEFAULT_MARKER);
+    assert.strictEqual(sections(env)[1], 'FIXTURE_SECRET="fresh-fake"\n');
+    assert.strictEqual(convergeEnv(env).changed, false);
   });
 
   // context.companyRoot is the company TREE the walk resolved (#677): a dir
   // with a `.env` like any other layer root, which is all this op needs.
   test('workspace env-order op: converges brand AND company .env files onto the markers', async () => {
-    const brandRoot = tmpdir();
-    const companyRoot = tmpdir();
-    try {
-      fs.writeFileSync(path.join(brandRoot, '.env'), 'SENDGRID_API_KEY="sg"\nBRAND_OWN="b"\n');
-      fs.writeFileSync(path.join(companyRoot, '.env'), 'CSC_KEY_PASSWORD="pw"\nCOMPANY_OWN="c"\n');
+    const brandRoot = mkTmp('omega-env-order-');
+    const companyRoot = mkTmp('omega-env-order-');
+    fs.writeFileSync(path.join(brandRoot, '.env'), 'SENDGRID_API_KEY="sg"\nBRAND_OWN="b"\n');
+    fs.writeFileSync(path.join(companyRoot, '.env'), 'CSC_KEY_PASSWORD="pw"\nCOMPANY_OWN="c"\n');
 
-      const result = await envOrderOp({ brandRoot, companyRoot, options: {} });
-      assert.deepStrictEqual(result.output.envOrder, { brand: 'converged', company: 'converged' });
+    const result = await envOrderOp({ brandRoot, companyRoot, options: {} });
+    assert.deepStrictEqual(result.output.envOrder, { brand: 'converged', company: 'converged' });
 
-      const brandEnv = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-      assert.match(sections(brandEnv)[0], /^SENDGRID_API_KEY="sg"$/m);
-      assert.strictEqual(sections(brandEnv)[1], 'BRAND_OWN="b"\n');
+    const brandEnv = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
+    assert.match(sections(brandEnv)[0], /^SENDGRID_API_KEY="sg"$/m);
+    assert.strictEqual(sections(brandEnv)[1], 'BRAND_OWN="b"\n');
 
-      const companyEnv = fs.readFileSync(path.join(companyRoot, '.env'), 'utf8');
-      assert.match(sections(companyEnv)[0], /^CSC_KEY_PASSWORD="pw"$/m);
-      assert.strictEqual(sections(companyEnv)[1], 'COMPANY_OWN="c"\n');
+    const companyEnv = fs.readFileSync(path.join(companyRoot, '.env'), 'utf8');
+    assert.match(sections(companyEnv)[0], /^CSC_KEY_PASSWORD="pw"$/m);
+    assert.strictEqual(sections(companyEnv)[1], 'COMPANY_OWN="c"\n');
 
-      const rerun = await envOrderOp({ brandRoot, companyRoot, options: {} });
-      assert.deepStrictEqual(rerun.output.envOrder, { brand: 'current', company: 'current' });
-      assert.strictEqual(fs.readFileSync(path.join(brandRoot, '.env'), 'utf8'), brandEnv);
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-      fs.rmSync(companyRoot, { recursive: true, force: true });
-    }
+    const rerun = await envOrderOp({ brandRoot, companyRoot, options: {} });
+    assert.deepStrictEqual(rerun.output.envOrder, { brand: 'current', company: 'current' });
+    assert.strictEqual(fs.readFileSync(path.join(brandRoot, '.env'), 'utf8'), brandEnv);
   });
 
   test('workspace env-order op: dry run plans and writes nothing; missing and declined files noted', async () => {
-    const brandRoot = tmpdir();
-    try {
-      const before = 'SENDGRID_API_KEY="sg"\nGH_TOKEN="gh"\n';
-      const envPath = path.join(brandRoot, '.env');
-      fs.writeFileSync(envPath, before);
+    const brandRoot = mkTmp('omega-env-order-');
+    const before = 'SENDGRID_API_KEY="sg"\nGH_TOKEN="gh"\n';
+    const envPath = path.join(brandRoot, '.env');
+    fs.writeFileSync(envPath, before);
 
-      const result = await envOrderOp({ brandRoot, options: { dryRun: true } });
-      assert.deepStrictEqual(result.output.envOrder, { brand: 'planned' });
-      assert.strictEqual(fs.readFileSync(envPath, 'utf8'), before);
+    const result = await envOrderOp({ brandRoot, options: { dryRun: true } });
+    assert.deepStrictEqual(result.output.envOrder, { brand: 'planned' });
+    assert.strictEqual(fs.readFileSync(envPath, 'utf8'), before);
 
-      const exotic = 'GH_TOKEN: colon-form\n';
-      fs.writeFileSync(envPath, exotic);
-      const declined = await envOrderOp({ brandRoot, options: {} });
-      assert.deepStrictEqual(declined.output.envOrder, { brand: 'skipped' });
-      assert.strictEqual(fs.readFileSync(envPath, 'utf8'), exotic);
+    const exotic = 'GH_TOKEN: colon-form\n';
+    fs.writeFileSync(envPath, exotic);
+    const declined = await envOrderOp({ brandRoot, options: {} });
+    assert.deepStrictEqual(declined.output.envOrder, { brand: 'skipped' });
+    assert.strictEqual(fs.readFileSync(envPath, 'utf8'), exotic);
 
-      fs.rmSync(envPath);
-      const missing = await envOrderOp({ brandRoot, options: {} });
-      assert.deepStrictEqual(missing.output.envOrder, { brand: 'missing' });
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    fs.rmSync(envPath);
+    const missing = await envOrderOp({ brandRoot, options: {} });
+    assert.deepStrictEqual(missing.output.envOrder, { brand: 'missing' });
   });
 });

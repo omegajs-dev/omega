@@ -12,10 +12,10 @@
  * Real files on disk, run through the real command: nothing is stubbed.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { writeJson } = require('@omega.js/devkit/write-json');
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega (#677).
@@ -25,7 +25,7 @@ const bumpCommand = require('../src/commands/bump.js');
 
 /** A brand with two targets and the lock npm writes beside them. */
 function stageBrand({ version = '0.1.0' } = {}) {
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-bump-')));
+  const scratch = mkTmp('mgr-bump-');
   const brand = path.join(scratch, 'brand');
 
   fs.mkdirSync(path.join(brand, 'config'), { recursive: true });
@@ -35,10 +35,10 @@ function stageBrand({ version = '0.1.0' } = {}) {
 }
 `);
 
-  write(path.join(brand, 'package.json'), { name: 'fixture-brand', version, private: true, workspaces: ['targets/*'] });
-  write(path.join(brand, 'targets', 'web', 'package.json'), { name: 'fixture-web', version, private: true });
-  write(path.join(brand, 'targets', 'desktop', 'package.json'), { name: 'fixture-desktop', version, private: true });
-  write(path.join(brand, 'package-lock.json'), {
+  writeJson(path.join(brand, 'package.json'), { name: 'fixture-brand', version, private: true, workspaces: ['targets/*'] });
+  writeJson(path.join(brand, 'targets', 'web', 'package.json'), { name: 'fixture-web', version, private: true });
+  writeJson(path.join(brand, 'targets', 'desktop', 'package.json'), { name: 'fixture-desktop', version, private: true });
+  writeJson(path.join(brand, 'package-lock.json'), {
     name: 'fixture-brand',
     lockfileVersion: 3,
     packages: {
@@ -49,11 +49,6 @@ function stageBrand({ version = '0.1.0' } = {}) {
   });
 
   return brand;
-}
-
-function write(file, content) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(content, null, 2)}\n`);
 }
 
 function read(file) {
@@ -72,44 +67,37 @@ function versions(brand) {
   };
 }
 
-/** Run the command from `cwd` with console captured, restoring cwd + exitCode. */
-async function runBump(cwd, ...tokens) {
+/** Run the command from `cwd` with the case <t>'s console captured, restoring cwd + exitCode. */
+async function runBump(t, cwd, ...tokens) {
   const cwd0 = process.cwd();
-  const lines = [];
-  const originalLog = console.log;
-  const originalError = console.error;
-
-  console.log = (...args) => lines.push(args.map(String).join(' '));
-  console.error = (...args) => lines.push(args.map(String).join(' '));
+  const lines = captureConsole(t, ['log', 'error']);
   process.chdir(cwd);
 
   try {
     await bumpCommand({ _: ['bump', ...tokens] });
     return { text: lines.join('\n'), code: process.exitCode };
   } finally {
-    console.log = originalLog;
-    console.error = originalError;
     process.chdir(cwd0);
     process.exitCode = undefined;
   }
 }
 
 describe('bump-command', () => {
-  test('a bare run prints the brand and its version, and writes nothing', async () => {
+  test('a bare run prints the brand and its version, and writes nothing', async (t) => {
     const brand = stageBrand();
     const before = fs.readFileSync(path.join(brand, 'package.json'), 'utf8');
 
-    const { text, code } = await runBump(brand);
+    const { text, code } = await runBump(t, brand);
 
     assert.strictEqual(text.trim(), 'fixture-brand v0.1.0', 'the brand id and the one version, nothing else');
     assert.strictEqual(code, undefined, 'a report exits clean');
     assert.strictEqual(fs.readFileSync(path.join(brand, 'package.json'), 'utf8'), before, 'a bare run is a read');
   });
 
-  test('`patch` moves the root AND every target AND the lock, together', async () => {
+  test('`patch` moves the root AND every target AND the lock, together', async (t) => {
     const brand = stageBrand();
 
-    const { text, code } = await runBump(brand, 'patch');
+    const { text, code } = await runBump(t, brand, 'patch');
 
     assert.deepStrictEqual(versions(brand), {
       root: '0.1.1', web: '0.1.1', desktop: '0.1.1', lockWeb: '0.1.1', lockDesktop: '0.1.1',
@@ -124,27 +112,27 @@ describe('bump-command', () => {
     assert.strictEqual(fs.existsSync(path.join(brand, '.git')), false);
   });
 
-  test('minor and major are the other two kinds, and an unknown token is refused naming all three', async () => {
+  test('minor and major are the other two kinds, and an unknown token is refused naming all three', async (t) => {
     const brand = stageBrand();
 
-    await runBump(brand, 'minor');
+    await runBump(t, brand, 'minor');
     assert.strictEqual(versions(brand).root, '0.2.0');
 
-    await runBump(brand, 'major');
+    await runBump(t, brand, 'major');
     assert.strictEqual(versions(brand).desktop, '1.0.0', 'every target followed the major too');
 
-    const { text, code } = await runBump(brand, 'v2');
+    const { text, code } = await runBump(t, brand, 'v2');
     assert.match(text, /Unknown bump "v2"/);
     assert.match(text, /patch, minor, major/, 'the error names what the verb does take');
     assert.strictEqual(code, 1);
     assert.strictEqual(versions(brand).root, '1.0.0', 'a refused token writes nothing');
   });
 
-  test('outside a brand it refuses: there is no nearest manifest to bump instead', async () => {
-    const loose = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-bump-loose-')));
+  test('outside a brand it refuses: there is no nearest manifest to bump instead', async (t) => {
+    const loose = mkTmp('mgr-bump-loose-');
     fs.writeFileSync(path.join(loose, 'package.json'), '{"name":"standalone","version":"1.2.3"}\n');
 
-    const { text, code } = await runBump(loose, 'patch');
+    const { text, code } = await runBump(t, loose, 'patch');
 
     assert.match(text, /Not inside a brand monorepo/);
     assert.match(text, /omega bump` at the brand root/, 'the error names where the verb belongs');

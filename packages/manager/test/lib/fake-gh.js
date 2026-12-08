@@ -10,7 +10,6 @@
  * in `failing` answers a server error, and `noSlurp` is an old CLI without the flag.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const STATE_ENV = 'OMEGA_TEST_FAKE_GH';
@@ -92,23 +91,26 @@ function createGh(account) {
 
 /**
  * The PATH door: a `gh` first on this process' PATH (and every child's), signed
- * out until `useGh` signs it in. Its folder is removed when the process exits.
- * @returns {{ useGh: function, withoutGh: function, ghCalls: function }}
+ * out until `useGh` signs it in. `restore` puts the env back; its folder is
+ * removed when the process exits.
+ * @returns {{ useGh: function, withoutGh: function, ghCalls: function, restore: function }}
  */
 function activate() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-fake-gh-'));
-  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+  // Required here, not at the top: this file is also the fake `gh` itself, which needs no test door
+  const { mkTmp, applyEnv } = require('@omega.js/devkit/test');
+  const dir = mkTmp('omega-fake-gh-');
   fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${__filename}" "$@"\n`, { mode: 0o755 });
-  process.env.PATH = [dir, process.env.PATH].join(path.delimiter);
-  process.env[LOG_ENV] = path.join(dir, 'calls.log');
-  delete process.env[STATE_ENV];
+  const restore = applyEnv({
+    PATH: [dir, process.env.PATH].join(path.delimiter),
+    [LOG_ENV]: path.join(dir, 'calls.log'),
+    [STATE_ENV]: undefined,
+  });
 
   return {
+    restore,
     /** Sign the PATH gh in as `account` (null signs it out). Returns the undo. */
     useGh(account) {
-      if (account) process.env[STATE_ENV] = JSON.stringify(account);
-      else delete process.env[STATE_ENV];
-      return () => { delete process.env[STATE_ENV]; };
+      return applyEnv({ [STATE_ENV]: account ? JSON.stringify(account) : undefined });
     },
     /**
      * Take every `gh`, this one and any real one, off PATH, keeping the first
@@ -116,17 +118,12 @@ function activate() {
      * `git` too). Returns the undo.
      */
     withoutGh() {
-      const previous = process.env.PATH;
-      const entries = previous.split(path.delimiter);
+      const entries = process.env.PATH.split(path.delimiter);
       const git = entries.map((entry) => path.join(entry, 'git')).find((file) => fs.existsSync(file));
-      if (!git) throw new Error(`withoutGh: no git on PATH (${previous})`);
-      const gitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-fake-gh-git-'));
+      if (!git) throw new Error(`withoutGh: no git on PATH (${process.env.PATH})`);
+      const gitDir = mkTmp('omega-fake-gh-git-');
       fs.symlinkSync(git, path.join(gitDir, 'git'));
-      process.env.PATH = [gitDir, ...entries.filter((entry) => !fs.existsSync(path.join(entry, 'gh')))].join(path.delimiter);
-      return () => {
-        process.env.PATH = previous;
-        fs.rmSync(gitDir, { recursive: true, force: true });
-      };
+      return applyEnv({ PATH: [gitDir, ...entries.filter((entry) => !fs.existsSync(path.join(entry, 'gh')))].join(path.delimiter) });
     },
     /** Every call the PATH gh has answered, as the words after `gh`. */
     ghCalls() {

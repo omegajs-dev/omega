@@ -3,8 +3,7 @@
  * the ONE environment (#817), never a build-mode flag of its own.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { withEnv } = require('@omega.js/devkit/test/with-env');
+const { describe, test, withEnv } = require('@omega.js/devkit/test');
 
 const { readGates } = require('../src/env.js');
 const { resolveConfig } = require('../src/core.js');

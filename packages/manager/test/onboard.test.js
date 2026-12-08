@@ -6,10 +6,10 @@
  * scaffold, testing honestly nudging toward the update service.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, run, withEnv, applyEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 
 // Before the source loads: no real npm install, dev stack or GitHub call
@@ -34,47 +34,25 @@ const MANAGER_VERSION = require('../package.json').version;
 // Onboarding and manage reach for `claude`. File-wide that is a fake machine
 // that already has the plugin, so no wizard below meets the install offer and
 // nothing here touches the real ~/.claude; the offer's own tests swap in theirs.
-createMachine({
+after(createMachine({
   marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
   installed: { 'omega@omega': MANAGER_VERSION },
   published: MANAGER_VERSION,
-}).activate();
+}).activate());
 
 // Fixture brands must never reach a real external account via shell-exported
 // credentials — every service must skip in the manage pins and the handoff
 // child process (which inherits this env)
-delete process.env.GH_TOKEN;
-delete process.env.CLOUDFLARE_TOKEN;
-delete process.env.NAMECHEAP_USERNAME;
-delete process.env.NAMECHEAP_API_KEY;
-delete process.env.GOOGLE_CLIENT_ID;
-delete process.env.GOOGLE_CLIENT_SECRET;
-delete process.env.RECAPTCHA_SITE_KEY;
-delete process.env.RECAPTCHA_SECRET_KEY;
-delete process.env.META_ACCESS_TOKEN;
-delete process.env.TIKTOK_ACCESS_TOKEN;
-delete process.env.SENDGRID_API_KEY;
-delete process.env.OMEGA_WEBHOOK_KEY;
-delete process.env.BEEHIIV_API_KEY;
-delete process.env.STRIPE_SECRET_KEY;
-delete process.env.PAYPAL_CLIENT_SECRET;
-delete process.env.CHARGEBEE_API_KEY;
-delete process.env.SLAPFORM_SERVICE_ACCOUNT;
-delete process.env.CHATSY_SERVICE_ACCOUNT;
-delete process.env.REPLYIFY_SERVICE_ACCOUNT;
-delete process.env.SERVER_SERVICE_ACCOUNT;
-delete process.env.APPLE_API_ISSUER;
-delete process.env.APPLE_API_KEY_ID;
-delete process.env.APPLE_TEAM_ID;
-delete process.env.CSC_KEY_PASSWORD;
-delete process.env.APPLE_KEYCHAIN_PASSWORD;
-delete process.env.ACCOUNT_PASSWORD_SEED;
+after(applyEnv(Object.fromEntries([
+  'GH_TOKEN', 'CLOUDFLARE_TOKEN', 'NAMECHEAP_USERNAME', 'NAMECHEAP_API_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
+  'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN', 'SENDGRID_API_KEY',
+  'OMEGA_WEBHOOK_KEY', 'BEEHIIV_API_KEY', 'STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'CHARGEBEE_API_KEY',
+  'SLAPFORM_SERVICE_ACCOUNT', 'CHATSY_SERVICE_ACCOUNT', 'REPLYIFY_SERVICE_ACCOUNT', 'SERVER_SERVICE_ACCOUNT',
+  'APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID', 'CSC_KEY_PASSWORD', 'APPLE_KEYCHAIN_PASSWORD',
+  'ACCOUNT_PASSWORD_SEED',
+].map((name) => [name, undefined]))));
 
 const FAKE_FETCH_200 = { fetch: async () => ({ status: 200, json: async () => ({}) }), retryDelayMs: 0 };
-
-function tempDir(prefix = 'omega-onboard-') {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-}
 
 function readConfig(root) {
   return JSON5.parse(fs.readFileSync(path.join(root, 'config', 'omega.json5'), 'utf8'));
@@ -94,8 +72,7 @@ function stubFrameworks(root, names) {
   // A real install links every framework's `omega` bin, which the derived target
   // scripts (`build: omega build`) call; the stub's answers every verb with success
   const bin = path.join(root, 'node_modules', '.bin', 'omega');
-  fs.mkdirSync(path.dirname(bin), { recursive: true });
-  fs.writeFileSync(bin, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  jetpack.write(bin, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
 }
 
 // ─── The Claude plugin offer ─────────────────────────────────────────────────
@@ -141,7 +118,7 @@ describe('onboard', () => {
 
   // ─── Non-interactive (flags + derivation) ────────────────────────────────────
   test('fresh onboard initializes git with a first commit that honors .gitignore (cp196)', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
 
     const report = await runOnboard(root, { id: 'gitful', manage: false });
 
@@ -149,31 +126,29 @@ describe('onboard', () => {
     assert.strictEqual(report.git.committed, true);
     assert.ok(fs.existsSync(path.join(root, '.git')), '.git exists');
 
-    const { spawnSync } = require('node:child_process');
-    const count = spawnSync('git', ['-C', root, 'rev-list', '--count', 'HEAD'], { encoding: 'utf8' });
+    const count = run('git', ['-C', root, 'rev-list', '--count', 'HEAD']);
     assert.strictEqual(count.stdout.trim(), '1', 'exactly one commit');
 
-    const tracked = spawnSync('git', ['-C', root, 'ls-files'], { encoding: 'utf8' }).stdout;
+    const tracked = run('git', ['-C', root, 'ls-files']).stdout;
     assert.ok(tracked.includes('config/omega.json5'), 'config committed');
     assert.ok(tracked.includes('package.json'), 'manifest committed');
     assert.ok(!tracked.includes('.env'), '.env never committed (scaffolded .gitignore is live before the commit)');
   });
 
   test('onboard inside an existing work tree skips git init (cp196)', async () => {
-    const root = tempDir();
-    const { spawnSync } = require('node:child_process');
-    spawnSync('git', ['-C', root, 'init'], { stdio: 'ignore' });
+    const root = mkTmp('omega-onboard-');
+    run('git', ['-C', root, 'init']);
 
     const report = await runOnboard(root, { id: 'nested', manage: false });
 
     assert.strictEqual(report.git.initialized, false);
     assert.strictEqual(report.git.reason, 'existing repository');
-    const count = spawnSync('git', ['-C', root, 'rev-list', '--count', 'HEAD'], { encoding: 'utf8' });
+    const count = run('git', ['-C', root, 'rev-list', '--count', 'HEAD']);
     assert.notStrictEqual(count.stdout.trim(), '1', 'no commit was made on the existing repo');
   });
 
   test('non-interactive: full flags scaffold the complete brand monorepo', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
 
     const report = await runOnboard(root, {
       id: 'acme',
@@ -301,7 +276,7 @@ describe('onboard', () => {
   });
 
   test('non-interactive: everything derives from the directory name', async () => {
-    const parent = tempDir();
+    const parent = mkTmp('omega-onboard-');
     const root = path.join(parent, 'sweet-saucy');
     fs.mkdirSync(root);
 
@@ -321,7 +296,7 @@ describe('onboard', () => {
   });
 
   test('non-interactive: --contactName is no longer a flag: no person is written', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
 
     const report = await runOnboard(root, { id: 'flagged', url: 'https://flagged.test', contactName: 'Wile E. Coyote, CEO', manage: false });
 
@@ -330,7 +305,7 @@ describe('onboard', () => {
   });
 
   test('non-interactive: underivable id is a clear error, bad flag values throw', async () => {
-    const parent = tempDir();
+    const parent = mkTmp('omega-onboard-');
     const root = path.join(parent, '№∆');
     fs.mkdirSync(root);
 
@@ -345,7 +320,7 @@ describe('onboard', () => {
 
   // ─── Interactive wizard (real prompts over fake TTY streams) ─────────────────
   test('interactive: the full wizard — typed id, accepted defaults, checkbox targets, manage declined', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
     const tty = openTtyPrompt();
 
     try {
@@ -374,7 +349,7 @@ describe('onboard', () => {
       assert.strictEqual(config.brand.description, 'A wizard-made brand');
       assert.ok(!('tagline' in config.brand));
       // No contact person is asked for, and none is written
-      await assert.rejects(tty.waitFor('Contact person', 0), { message: /Timed out/ });
+      assert.ok(!tty.streams.getRendered().includes('Contact person'), 'the wizard asks for no contact person');
       assert.deepStrictEqual(config.brand.contact, { email: 'support@wizardbrand.com' });
       assert.deepStrictEqual(Object.keys(config.targets), ['web']);
       // Inherited account list stays unwritten — the source layer keeps owning it
@@ -387,7 +362,7 @@ describe('onboard', () => {
   });
 
   test('interactive: customizing the account list writes account.admins into the brand config', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
     const tty = openTtyPrompt();
 
     try {
@@ -416,7 +391,7 @@ describe('onboard', () => {
   });
 
   test('interactive: dry-run never prompts, even with a TTY, and writes nothing', async () => {
-    const parent = tempDir();
+    const parent = mkTmp('omega-onboard-');
     const root = path.join(parent, 'dry-brand');
     fs.mkdirSync(root);
     const tty = openTtyPrompt();
@@ -435,7 +410,7 @@ describe('onboard', () => {
 
   // ─── Fill-missing semantics ──────────────────────────────────────────────────
   test('rerun converges: second onboard keeps every file, existing files are never overwritten', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
     const custom = '{\n  "name": "hand-tuned",\n  "private": true,\n  "workspaces": ["targets/*"]\n}\n';
     fs.writeFileSync(path.join(root, 'package.json'), custom);
 
@@ -450,7 +425,7 @@ describe('onboard', () => {
   });
 
   test('resume from inside an existing brand: answers come from its config, only gaps fill in', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
     fs.mkdirSync(path.join(root, 'config'));
     fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
     brand: { id: 'existing', name: 'Existing Brand', url: 'https://existing.test' },
@@ -472,7 +447,7 @@ describe('onboard', () => {
   });
 
   test('resume: a target NAMED admin scaffolds targets/admin around its declared type (#886)', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
     fs.mkdirSync(path.join(root, 'config'));
     fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
     brand: { id: 'named', name: 'Named Brand', url: 'https://named.test' },
@@ -497,7 +472,7 @@ describe('onboard', () => {
 
   // ─── Legacy port ─────────────────────────────────────────────────────────────
   test('port: a carried legacy oauth.json converts ONCE into the canonical google-oauth.json (#501)', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
     const secrets = path.join(root, '.omega', 'secrets');
     fs.mkdirSync(secrets, { recursive: true });
     fs.writeFileSync(path.join(secrets, 'oauth.json'), `${JSON.stringify({
@@ -523,7 +498,7 @@ describe('onboard', () => {
 
   // ─── The company field (#677) ────────────────────────────────────────────────
   test('company: the wizard asks ONE field, and the answer lands as the top-level key', async (t) => {
-    const dir = tempDir('omega-onboard-co-');
+    const dir = mkTmp('omega-onboard-co-');
     const root = path.join(dir, 'acme');
     fs.mkdirSync(root);
     const tty = openTtyPrompt();
@@ -537,47 +512,43 @@ describe('onboard', () => {
     company: { id: 'self' },
   }`);
 
-    const previousHome = process.env.OMEGA_HOME;
-    process.env.OMEGA_HOME = path.join(dir, 'home');
-    t.after(() => {
-      tty.close();
-      if (previousHome === undefined) delete process.env.OMEGA_HOME;
-      else process.env.OMEGA_HOME = previousHome;
+    t.after(() => tty.close());
+    await withEnv({ OMEGA_HOME: path.join(dir, 'home') }, async () => {
+      recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixture-co.com' });
+
+      const run = runOnboard(root, { id: 'acme', name: 'Acme', url: 'https://acme.com', targets: 'web', manage: false });
+
+      await tty.answer('Company brand id', 'fixture-co\r');
+      await tty.answer('Brand description', '\r');
+      await tty.answer('Brand tagline', '\r');
+      await tty.answer('Keep this account list?', '\r');
+
+      const report = await run;
+
+      assert.strictEqual(report.mode, 'fresh');
+      assert.strictEqual(report.valid, true);
+
+      // The one key, outside `brand`, and nothing else about the relationship
+      const config = readConfig(root);
+      assert.deepStrictEqual(config.company, { id: 'fixture-co' });
+      assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'company.json')), false, 'the stamp is retired (#677)');
+
+      // The signing prefix comes from the COMPANY's domain, not the brand's
+      assert.strictEqual(config.certificates?.providers?.apple?.bundleIdPrefix, undefined, 'no signing target, no prefix written');
+
+      // Onboarding the same brand again converges and keeps the answer; Enter keeps the current targets
+      const rerun = runOnboard(root, { manage: false });
+      await tty.answer('Targets (', '\r');
+      const again = await rerun;
+      assert.strictEqual(again.mode, 'resume');
+      assert.strictEqual(again.created.length, 0);
+      assert.deepStrictEqual(readConfig(root).company, { id: 'fixture-co' });
     });
-    recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixture-co.com' });
-
-    const run = runOnboard(root, { id: 'acme', name: 'Acme', url: 'https://acme.com', targets: 'web', manage: false });
-
-    await tty.answer('Company brand id', 'fixture-co\r');
-    await tty.answer('Brand description', '\r');
-    await tty.answer('Brand tagline', '\r');
-    await tty.answer('Keep this account list?', '\r');
-
-    const report = await run;
-
-    assert.strictEqual(report.mode, 'fresh');
-    assert.strictEqual(report.valid, true);
-
-    // The one key, outside `brand`, and nothing else about the relationship
-    const config = readConfig(root);
-    assert.deepStrictEqual(config.company, { id: 'fixture-co' });
-    assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'company.json')), false, 'the stamp is retired (#677)');
-
-    // The signing prefix comes from the COMPANY's domain, not the brand's
-    assert.strictEqual(config.certificates?.providers?.apple?.bundleIdPrefix, undefined, 'no signing target, no prefix written');
-
-    // Onboarding the same brand again converges and keeps the answer; Enter keeps the current targets
-    const rerun = runOnboard(root, { manage: false });
-    await tty.answer('Targets (', '\r');
-    const again = await rerun;
-    assert.strictEqual(again.mode, 'resume');
-    assert.strictEqual(again.created.length, 0);
-    assert.deepStrictEqual(readConfig(root).company, { id: 'fixture-co' });
   });
 
   // ─── Manage pins ─────────────────────────────────────────────────────────────
   test('fresh scaffold runs the workspace service green', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
     await runOnboard(root, { id: 'green', targets: 'web,backend', manage: false, execFn: toolProbe() });
 
     const report = await runManage(root, { service: 'workspace', execFn: toolProbe() });
@@ -587,7 +558,7 @@ describe('onboard', () => {
   });
 
   test('full manage on a fresh brand: services skip cleanly, testing honestly nudges toward the frameworks', async () => {
-    const root = tempDir();
+    const root = mkTmp('omega-onboard-');
     await runOnboard(root, { id: 'nudge', targets: 'web,backend', manage: false, execFn: toolProbe() });
     // Both declared frameworks stubbed (the backend's is a runtime dep on its
     // target manifest since the src/dist pillar) — mirrors a post-`mgr i local` brand
@@ -614,7 +585,7 @@ describe('onboard', () => {
   });
 
   test('manage handoff: --manage spawns the real CLI in the new brand', async () => {
-    const parent = tempDir();
+    const parent = mkTmp('omega-onboard-');
     const root = path.join(parent, 'handoff-brand');
     fs.mkdirSync(root);
     stubFrameworks(root, ['@omega.js/web']);
@@ -644,7 +615,7 @@ describe('onboard', () => {
     const tty = openTtyPrompt();
     t.after(() => tty.close());
 
-    const { report, asked } = await driveWizard(tty, runOnboard(tempDir(), { id: 'offer-yes', ...OFFER_FLAGS }), { ...WIZARD_ANSWERS, Claude: 'y\r' });
+    const { report, asked } = await driveWizard(tty, runOnboard(mkTmp('omega-onboard-'), { id: 'offer-yes', ...OFFER_FLAGS }), { ...WIZARD_ANSWERS, Claude: 'y\r' });
 
     assert.strictEqual(report.valid, true);
     assert.ok(asked.includes('Claude'), 'the install was offered');
@@ -660,7 +631,7 @@ describe('onboard', () => {
     const tty = openTtyPrompt();
     t.after(() => tty.close());
 
-    const { report, asked } = await driveWizard(tty, runOnboard(tempDir(), { id: 'offer-no', ...OFFER_FLAGS }), { ...WIZARD_ANSWERS, Claude: 'n\r' });
+    const { report, asked } = await driveWizard(tty, runOnboard(mkTmp('omega-onboard-'), { id: 'offer-no', ...OFFER_FLAGS }), { ...WIZARD_ANSWERS, Claude: 'n\r' });
 
     assert.strictEqual(report.valid, true);
     assert.ok(asked.includes('Claude'), 'the install was offered');
@@ -672,7 +643,7 @@ describe('onboard', () => {
     const machine = createMachine({ published: MANAGER_VERSION });
     t.after(machine.activate());
 
-    const report = await runOnboard(tempDir(), { id: 'offer-headless', ...OFFER_FLAGS });
+    const report = await runOnboard(mkTmp('omega-onboard-'), { id: 'offer-headless', ...OFFER_FLAGS });
 
     assert.strictEqual(report.valid, true);
     assert.deepStrictEqual(machine.mutations(), []);

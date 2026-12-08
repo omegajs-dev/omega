@@ -13,10 +13,9 @@
  * dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { mkdtempSync, mkdirSync, writeFileSync } = require('node:fs');
-const { tmpdir } = require('node:os');
-const { join, dirname } = require('node:path');
+const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
 const { generateKeyPairSync, createVerify } = require('node:crypto');
 const jetpack = require('fs-jetpack');
 
@@ -27,7 +26,7 @@ const { createAuthAdmin, CUSTOM_TOKEN_AUD } = require('../src/lib/auth-admin.js'
 const { writeEnvValue } = require('../src/lib/env-secret.js');
 const service = require('../src/services/account/index.js');
 
-delete process.env.ACCOUNT_PASSWORD_SEED;
+after(applyEnv({ ACCOUNT_PASSWORD_SEED: undefined }));
 
 const SEED = 'fixture-seed';
 const DOMAIN = 'fixture-brand.test';
@@ -50,7 +49,7 @@ const ADMIN_QUERY = {
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 function stageBrand() {
-  return mkdtempSync(join(tmpdir(), 'omega-account-'));
+  return mkTmp('omega-account-');
 }
 
 function brandConfig({ account, admins, products, cloud, url } = {}) {
@@ -122,33 +121,18 @@ function convergedClients() {
   };
 }
 
-async function runService(config, { root, auth, firestore, backend, options = {}, seed = SEED } = {}) {
-  const previousSeed = process.env.ACCOUNT_PASSWORD_SEED;
-  if (seed === null) {
-    delete process.env.ACCOUNT_PASSWORD_SEED;
-  } else {
-    process.env.ACCOUNT_PASSWORD_SEED = seed;
-  }
-
-  try {
-    return await service.run({
-      brandId: 'fixture-brand',
-      brandRoot: root || stageBrand(),
-      brandConfig: config,
-      operations: OPERATIONS.account,
-      options,
-      serviceData: {},
-      authAdmin: auth,
-      firestore,
-      accountBackend: backend,
-    });
-  } finally {
-    if (previousSeed === undefined) {
-      delete process.env.ACCOUNT_PASSWORD_SEED;
-    } else {
-      process.env.ACCOUNT_PASSWORD_SEED = previousSeed;
-    }
-  }
+function runService(config, { root, auth, firestore, backend, options = {}, seed = SEED } = {}) {
+  return withEnv({ ACCOUNT_PASSWORD_SEED: seed === null ? undefined : seed }, () => service.run({
+    brandId: 'fixture-brand',
+    brandRoot: root || stageBrand(),
+    brandConfig: config,
+    operations: OPERATIONS.account,
+    options,
+    serviceData: {},
+    authAdmin: auth,
+    firestore,
+    accountBackend: backend,
+  }));
 }
 
 // ─── Owner password channels (env → hook → seed) ─────────────────────────────
@@ -156,8 +140,7 @@ async function runService(config, { root, auth, firestore, backend, options = {}
 /** Write a hook file under a root's config/hooks/ tree. */
 function writeHook(root, hookPath, source) {
   const file = `${join(root, 'config', 'hooks', ...hookPath.split('/'))}.js`;
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, source);
+  jetpack.write(file, source);
   return file;
 }
 
@@ -315,19 +298,18 @@ describe('account', () => {
     assert.strictEqual(passwordEnvVar('ian.wiedenman@gmail.com'), 'OMEGA_ACCOUNT_PASSWORD__IAN_WIEDENMAN_GMAIL_COM');
   });
 
-  test('account: an env-pinned password wins and no seed is ever generated', async (t) => {
+  test('account: an env-pinned password wins and no seed is ever generated', async () => {
     const root = stageBrand();
-    const envVar = passwordEnvVar(EMAIL);
-    process.env[envVar] = 'EnvPinned1!';
-    t.after(() => delete process.env[envVar]);
 
-    const { auth, firestore, backend } = convergedClients();
-    const result = await runService(brandConfig(), { root, auth, firestore, backend, seed: null });
+    await withEnv({ [passwordEnvVar(EMAIL)]: 'EnvPinned1!' }, async () => {
+      const { auth, firestore, backend } = convergedClients();
+      const result = await runService(brandConfig(), { root, auth, firestore, backend, seed: null });
 
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(backend.of('verifyPassword')[0].args, [EMAIL, 'EnvPinned1!']);
-    // Fully env-covered → the lazy seed channel never materializes
-    assert.strictEqual(jetpack.exists(join(root, '.env')), false);
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(backend.of('verifyPassword')[0].args, [EMAIL, 'EnvPinned1!']);
+      // Fully env-covered → the lazy seed channel never materializes
+      assert.strictEqual(jetpack.exists(join(root, '.env')), false);
+    });
   });
 
   test('account: a real brand hook supplies the password (formula over email/domain/apex/brand)', async () => {
@@ -349,20 +331,17 @@ describe('account', () => {
     assert.strictEqual(jetpack.exists(join(root, '.env')), false);
   });
 
-  test('account: the env pin beats the hook', async (t) => {
+  test('account: the env pin beats the hook', async () => {
     const root = stageBrand();
     writeHook(root, 'account/password', 'export default () => "HookLoses1!";\n');
-    const envVar = passwordEnvVar(EMAIL);
-    process.env[envVar] = 'EnvWins1!';
-    t.after(() => delete process.env[envVar]);
 
     const { auth, firestore, backend } = convergedClients();
-    await runService(brandConfig(), { root, auth, firestore, backend, seed: null });
+    await withEnv({ [passwordEnvVar(EMAIL)]: 'EnvWins1!' }, () => runService(brandConfig(), { root, auth, firestore, backend, seed: null }));
 
     assert.deepStrictEqual(backend.of('verifyPassword')[0].args, [EMAIL, 'EnvWins1!']);
   });
 
-  test('account: a company hook covers a brand that names one (Ian\'s formula lives in HIS tree)', async (t) => {
+  test('account: a company hook covers a brand that names one (Ian\'s formula lives in HIS tree)', async () => {
     // The company tree lives inside the PARENT brand's repo (#677), and the
     // machine registry line is what says where the parent is.
     const parentRoot = stageBrand();
@@ -376,15 +355,8 @@ describe('account', () => {
 
     const home = stageBrand();
     writeFileSync(join(home, 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
-    const previousHome = process.env.OMEGA_HOME;
-    process.env.OMEGA_HOME = home;
-    t.after(() => {
-      if (previousHome === undefined) delete process.env.OMEGA_HOME;
-      else process.env.OMEGA_HOME = previousHome;
-    });
-
     const { auth, firestore, backend } = convergedClients();
-    const result = await runService(brandConfig(), { root, auth, firestore, backend, seed: null });
+    const result = await withEnv({ OMEGA_HOME: home }, () => runService(brandConfig(), { root, auth, firestore, backend, seed: null }));
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(backend.of('verifyPassword')[0].args, [EMAIL, `Co1!fixture-brand/${EMAIL}`]);

@@ -4,9 +4,8 @@
  * where a brand's installed register lives. Pure functions over fixture text.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { registerPath, dueEntries, formatDueSteps } = require('../src/lib/breaking-changes.js');
@@ -77,13 +76,12 @@ describe('breaking-changes', () => {
 
   // ─── registerPath ────────────────────────────────────────────────────────────
   test('registerPath: the register of the manager installed in the brand', () => {
-    const brand = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-breaking-changes-')));
+    const brand = mkTmp('mgr-breaking-changes-');
     const manager = path.join(brand, 'node_modules', '@omega.js', 'manager');
     fs.mkdirSync(path.join(manager, 'docs', 'shared'), { recursive: true });
     fs.writeFileSync(path.join(manager, 'package.json'), JSON.stringify({ name: '@omega.js/manager', version: '0.55.0' }));
     fs.writeFileSync(path.join(manager, 'docs', 'shared', 'breaking-changes.md'), REGISTER);
 
     assert.strictEqual(registerPath(brand), path.join(manager, 'docs', 'shared', 'breaking-changes.md'));
-    fs.rmSync(brand, { recursive: true, force: true });
   });
 });

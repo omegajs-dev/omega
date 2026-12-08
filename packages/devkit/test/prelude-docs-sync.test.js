@@ -9,9 +9,8 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const docsSync = require('../src/preludes/docs-sync.js');
@@ -19,14 +18,10 @@ const { PRELUDES } = require('../src/preludes/index.js');
 
 const DEVKIT = path.join(__dirname, '..');
 
-function tmpdir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'omega-docs-sync-'));
-}
-
 // A monorepo (docs/ + a manager package + the real devkit) and a brand whose
 // node_modules/@omega.js/manager links into it.
 function linkedBrand() {
-  const root = tmpdir();
+  const root = mkTmp('omega-docs-sync-');
   const monorepo = path.join(root, 'omega');
   const manager = path.join(monorepo, 'packages', 'manager');
   fs.mkdirSync(path.join(monorepo, 'docs', 'shared'), { recursive: true });
@@ -69,20 +64,12 @@ describe('prelude-docs-sync', () => {
     assert.strictEqual(fs.statSync(untouched).mtime.getTime(), past.getTime(), 'the unchanged file is untouched');
   });
 
-  test('docs-sync: with no injected log, the sync line goes to stderr, never stdout', () => {
+  test('docs-sync: with no injected log, the sync line goes to stderr, never stdout', (t) => {
     const { brand } = linkedBrand();
-    const out = [];
-    const err = [];
-    const original = { log: console.log, error: console.error };
-    console.log = (line) => out.push(line);
-    console.error = (line) => err.push(line);
+    const out = captureConsole(t, ['log']);
+    const err = captureConsole(t, ['error']);
 
-    try {
-      docsSync.run({ brandRoot: brand });
-    } finally {
-      console.log = original.log;
-      console.error = original.error;
-    }
+    docsSync.run({ brandRoot: brand });
 
     assert.deepStrictEqual(out, [], 'a verb\'s stdout carries none of the prelude');
     assert.strictEqual(err.length, 1);
@@ -90,7 +77,7 @@ describe('prelude-docs-sync', () => {
   });
 
   test('docs-sync: a published manager and a run outside a brand are left alone', () => {
-    const brand = tmpdir();
+    const brand = mkTmp('omega-docs-sync-');
     const manager = path.join(brand, 'node_modules', '@omega.js', 'manager');
     fs.mkdirSync(path.join(manager, 'docs'), { recursive: true });
     fs.writeFileSync(path.join(manager, 'package.json'), JSON.stringify({ name: '@omega.js/manager' }));
@@ -99,6 +86,6 @@ describe('prelude-docs-sync', () => {
     assert.deepStrictEqual(docsSync.run({ brandRoot: brand }), { synced: false, reason: 'published' });
     assert.strictEqual(fs.readFileSync(path.join(manager, 'docs', 'omega.md'), 'utf8'), '# shipped\n');
     assert.deepStrictEqual(docsSync.run({ brandRoot: null }), { synced: false, reason: 'no-brand' });
-    assert.deepStrictEqual(docsSync.run({ brandRoot: tmpdir() }), { synced: false, reason: 'no-manager' });
+    assert.deepStrictEqual(docsSync.run({ brandRoot: mkTmp('omega-docs-sync-') }), { synced: false, reason: 'no-manager' });
   });
 });

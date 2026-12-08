@@ -5,7 +5,8 @@
  * no-op, and the dry-run guarantee).
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { setTimeout: delay } = require('node:timers/promises');
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega (#677).
@@ -20,8 +21,7 @@ const {
 } = require('./lib/edge-fixture.js');
 
 // Tests must never see a real token from the shell environment
-delete process.env.CLOUDFLARE_TOKEN;
-delete process.env.SENDGRID_API_KEY;
+after(applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined }));
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -49,19 +49,6 @@ function fakeSendgrid({ domains = SENDGRID_DOMAINS, links = [] } = {}) {
   };
 }
 
-/** Run fn with console.log captured; returns the joined lines. */
-async function captureLogAsync(fn) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    await fn();
-  } finally {
-    console.log = original;
-  }
-  return lines.join('\n');
-}
-
 // A brand served from its GitHub Pages address owns no domain for the edge to manage.
 const PAGES_URL = 'https://dreamr-design.github.io/dreamr-web';
 const PAGES_REASON = 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage';
@@ -83,6 +70,7 @@ const QR_RULE = {
 
 const { setBrowserOpener } = require('@omega.js/devkit/flows');
 const { openTtyPrompt } = require('./lib/interactive.js');
+const { waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
 
 describe('edge', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
@@ -119,7 +107,7 @@ describe('edge', () => {
     try {
       const run = runService(brandConfig(PAGES_URL), undefined);
       // A prompt renders before the run could settle, so whichever comes first says whether it asked
-      const asked = await Promise.race([run.then(() => false), tty.waitFor('?').then(() => true)]);
+      const asked = await Promise.race([run.then(() => false), waitForOutput(tty.streams, '?').then(() => true)]);
 
       assert.strictEqual(asked, false, 'no token ask, no setup ask: there is no domain to set up');
       const result = await run;
@@ -401,8 +389,9 @@ describe('edge', () => {
 
   // #692: no answer is a LOUD skip. Silence was the bug — `emailurl.<domain>`
   // never existed, so the #646 proxy-once-valid flip could never engage.
-  test('dns-records: an unanswered SendGrid read skips the SendGrid records and says why (#692)', async () => {
+  test('dns-records: an unanswered SendGrid read skips the SendGrid records and says why (#692)', async (t) => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
+    const lines = captureConsole(t);
 
     const run = async (extra) => {
       const api = fakeApi({
@@ -411,7 +400,8 @@ describe('edge', () => {
           'POST /zones/zone-1/dns_records': { id: 'new' },
         },
       });
-      const logs = await captureLogAsync(() => ensureDns(handlerContext(brandConfig(), api, extra)));
+      await ensureDns(handlerContext(brandConfig(), api, extra));
+      const logs = lines.splice(0).join('\n');
       const sendgridRecords = api.calls.filter((c) =>
         c.method === 'POST' && /^(emailauth|emailurl|123|s[12]\._domainkey)\./.test(c.body.name),
       );
@@ -476,7 +466,7 @@ describe('edge', () => {
   // #662 + #692: the wait is for a branding that EXISTS and has not validated
   // yet. A host with no branding at all gets one from the campaigns service
   // later in the same walk (#693), so waiting on it HERE would never end.
-  test('dns-records: no link branding at all skips the wait and points at the campaigns service (#693)', async () => {
+  test('dns-records: no link branding at all skips the wait and points at the campaigns service (#693)', async (t) => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
 
     const api = fakeApi({
@@ -490,21 +480,21 @@ describe('edge', () => {
     // handler that finishes inside the beat is one that never started waiting.
     const tty = openTtyPrompt();
     let result;
-    const logs = await captureLogAsync(async () => {
-      try {
-        const run = ensureDns(handlerContext(brandConfig(), api, {
-          sendgridApi: fakeSendgrid({ links: [{ domain: 'other-brand.test', subdomain: 'emailurl', valid: true }] }),
-        }));
-        const raced = await Promise.race([run, new Promise((resolve) => setTimeout(() => resolve('WAITED'), 750))]);
-        if (raced === 'WAITED') {
-          await tty.answer('(enter)=check now, (s)=skip', 's'); // release it, then fail
-          await run;
-        }
-        result = raced;
-      } finally {
-        tty.close();
+    const lines = captureConsole(t);
+    try {
+      const run = ensureDns(handlerContext(brandConfig(), api, {
+        sendgridApi: fakeSendgrid({ links: [{ domain: 'other-brand.test', subdomain: 'emailurl', valid: true }] }),
+      }));
+      const raced = await Promise.race([run, delay(750, 'WAITED')]);
+      if (raced === 'WAITED') {
+        await tty.answer('(enter)=check now, (s)=skip', 's'); // release it, then fail
+        await run;
       }
-    });
+      result = raced;
+    } finally {
+      tty.close();
+    }
+    const logs = lines.join('\n');
 
     assert.notStrictEqual(result, 'WAITED', 'the branding arrives from the campaigns service — a wait on it here would never end');
     const created = api.calls.find((c) => c.method === 'POST' && c.body.name === `emailurl.${DOMAIN}`);
@@ -570,19 +560,18 @@ describe('edge', () => {
 
   // #692: the domain-auth read is a READ, so a dry run does it too and plans the
   // records it found — the old config-gated path planned nothing at all here.
-  test('dns-records: dry-run reads SendGrid live and names the host in the plan (#692)', async () => {
+  test('dns-records: dry-run reads SendGrid live and names the host in the plan (#692)', async (t) => {
     const ensureDns = require('../src/services/edge/ensure/dns-records.js');
     const api = fakeApi({
       responses: { 'GET /zones/zone-1/dns_records': [] },
     });
 
-    let result;
-    const logs = await captureLogAsync(async () => {
-      result = await ensureDns(handlerContext(brandConfig(), api, {
-        options: { dryRun: true },
-        sendgridApi: fakeSendgrid({ links: [{ domain: DOMAIN, subdomain: 'emailurl', valid: true }] }),
-      }));
-    });
+    const lines = captureConsole(t);
+    const result = await ensureDns(handlerContext(brandConfig(), api, {
+      options: { dryRun: true },
+      sendgridApi: fakeSendgrid({ links: [{ domain: DOMAIN, subdomain: 'emailurl', valid: true }] }),
+    }));
+    const logs = lines.join('\n');
 
     assert.deepStrictEqual(api.mutations(), []);
     // The 5 platform records + emailauth, the owner CNAME, emailurl, 2 DKIM keys
@@ -1234,23 +1223,18 @@ describe('edge', () => {
   // retired /backend-manager alias is no prefix, so it reaches the origin like
   // any other path (#945). `fetch` is the one global the worker calls, so the
   // test records what it was handed instead of reaching the network.
-  test('api proxy worker: /omega proxies to the functions, the retired /backend-manager alias passes through', async () => {
+  test('api proxy worker: /omega proxies to the functions, the retired /backend-manager alias passes through', async (t) => {
     const { default: worker } = await import('../src/services/edge/workers/omega-api-proxy.js');
-    const originalFetch = globalThis.fetch;
     const seen = [];
-    globalThis.fetch = async (target) => {
+    t.mock.method(globalThis, 'fetch', async (target) => {
       seen.push(typeof target === 'string' ? target : target.url);
       return 'response';
-    };
+    });
 
-    try {
-      // The two bindings the edge service puts on the worker: the brand's and FUNCTIONS_REGION
-      const env = { FIREBASE_PROJECT_ID: 'fixture-project', FUNCTIONS_REGION: 'us-central1' };
-      await worker.fetch(new Request('https://api.fixture-brand.test/omega/user/signup?x=1'), env);
-      await worker.fetch(new Request('https://api.fixture-brand.test/backend-manager/user/signup'), env);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+    // The two bindings the edge service puts on the worker: the brand's and FUNCTIONS_REGION
+    const env = { FIREBASE_PROJECT_ID: 'fixture-project', FUNCTIONS_REGION: 'us-central1' };
+    await worker.fetch(new Request('https://api.fixture-brand.test/omega/user/signup?x=1'), env);
+    await worker.fetch(new Request('https://api.fixture-brand.test/backend-manager/user/signup'), env);
 
     assert.deepStrictEqual(seen, [
       'https://us-central1-fixture-project.cloudfunctions.net/omega_api/user/signup?x=1',

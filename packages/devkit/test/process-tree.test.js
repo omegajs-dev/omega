@@ -8,11 +8,14 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, SPAWN_DEADLINE } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, alive, endTree, SPAWN_DEADLINE } = require('@omega.js/devkit/test');
 const { readProcessTable, descendantsOf, endProcesses } = require('../src/process-tree.js');
-const { tempPath, takeFile, alive, endAlive } = require('./runner/_fixtures/helpers.js');
 
-const PATIENCE = 20000;
+// A case's cleanup: force each of its processes still standing.
+const endAlive = (pids) => {
+  for (const pid of pids.filter(alive)) endTree(pid, 'SIGKILL');
+};
+
 const GRACE = 300;
 const POSIX_ONLY = process.platform === 'win32' && 'a child that ignores the ask needs POSIX signals';
 
@@ -77,17 +80,14 @@ const pidOf = (entry) => Number(typeof entry === 'object' ? entry.pid : entry);
 
 describe('process tree', () => {
   test('case-8 descendantsOf walks a real three-deep tree into a child\'s own session, and endProcesses ends it, forcing the deaf one', { skip: process.platform === 'win32' && 'the process tree is not swept on Windows' }, async (t) => {
-    const out = tempPath('tree.txt');
+    const out = path.join(mkTmp('process-tree-'), 'tree.txt');
     const top = spawn(process.execPath, ['-e', LEVEL, out, '3'], {
       env: { ...process.env, TREE_LEVEL: LEVEL },
       stdio: 'ignore',
     });
-    t.after(() => {
-      endAlive([top.pid, ...Object.values(recorded(out))]);
-      takeFile(out);
-    });
+    t.after(() => endAlive([top.pid, ...Object.values(recorded(out))]));
 
-    await t.waitFor(() => assert.ok(allLevels(out), 'all three levels recorded their pids'), { timeout: PATIENCE });
+    await t.waitFor(() => assert.ok(allLevels(out), 'all three levels recorded their pids'), { timeout: SPAWN_DEADLINE });
     const levels = allLevels(out);
     assert.strictEqual(levels[3], top.pid);
 

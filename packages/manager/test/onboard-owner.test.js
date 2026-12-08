@@ -5,10 +5,11 @@
  * `gh` the seams put first on PATH; nothing here reaches GitHub.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole, withOrigin } = require('@omega.js/devkit/test');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const {
-  useGh, withoutGh, ghCalls, folder, withOrigin, readConfig, pluginInstalled, captureConsole, quietly, driveWizard, pressEnterThrough, sleep,
+  useGh, withoutGh, ghCalls, folder, readConfig, pluginInstalled, CONSOLE_METHODS, quietly, driveWizard, pressEnterThrough,
   ENTER_THE_REST,
 } = require('./lib/onboard-seams.js');
 require('@omega.js/devkit/test/temp-home');
@@ -27,20 +28,9 @@ const SKIP_LINE = 'GitHub CLI is not signed in, so the repo owner was not set. S
 /** Open a fake terminal with the console captured, both undone after the test. */
 function terminal(t) {
   const tty = openTtyPrompt();
-  const capture = captureConsole();
-  t.after(() => {
-    tty.close();
-    capture.restore();
-  });
-  return { tty, capture };
-}
-
-async function until(check, label, timeoutMs = 10000) {
-  const start = Date.now();
-  while (!(await check())) {
-    if (Date.now() - start > timeoutMs) throw new Error(`timed out waiting for ${label}`);
-    await sleep(20);
-  }
+  const lines = captureConsole(t, CONSOLE_METHODS);
+  t.after(() => tty.close());
+  return { tty, lines };
 }
 
 describe('onboard-owner', () => {
@@ -51,9 +41,9 @@ describe('onboard-owner', () => {
 
     // The list reads: create a new org, then the holder; a number key picks
     const pickSecond = async () => {
-      await sleep(100);
+      await delay(100);
       await tty.answer('zz-holder', '2');
-      await sleep(150);
+      await delay(150);
       await tty.answer('zz-holder', '\r');
     };
     const { report } = await driveWizard(tty, runOnboard(root, { id: 'acme', ...FLAGS }), { ...ENTER_THE_REST, 'zz-holder': pickSecond });
@@ -63,44 +53,44 @@ describe('onboard-owner', () => {
   });
 
   test('#889 case 3: an origin of someone/acme-omega makes someone the default, and a run with no terminal writes repo.owner: someone', async (t) => {
-    const headless = withOrigin(folder('acme-omega'), 'someone/acme-omega');
-    await quietly(() => runOnboard(headless, { id: 'acme', ...FLAGS }));
+    const headless = withOrigin(folder('acme-omega'), 'https://github.com/someone/acme-omega.git');
+    await quietly(t, () => runOnboard(headless, { id: 'acme', ...FLAGS }));
     assert.deepStrictEqual(readConfig(headless).repo, { owner: 'someone' });
 
     // In a terminal, Enter takes the default, ahead of the org named like the brand
     t.after(useGh({ user: 'jane', orgs: ['acme', 'someone', 'zeta'] }));
-    const typed = withOrigin(folder('acme-omega'), 'someone/acme-omega');
+    const typed = withOrigin(folder('acme-omega'), 'https://github.com/someone/acme-omega.git');
     const { tty } = terminal(t);
     await pressEnterThrough(tty, runOnboard(typed, { id: 'acme', ...FLAGS }));
     assert.deepStrictEqual(readConfig(typed).repo, { owner: 'someone' });
   });
 
-  test('#889 case 4: --owner=acme-co writes repo: { owner: \'acme-co\' }', async () => {
+  test('#889 case 4: --owner=acme-co writes repo: { owner: \'acme-co\' }', async (t) => {
     const root = folder('flagged');
 
-    await quietly(() => runOnboard(root, { id: 'acme', owner: 'acme-co', ...FLAGS }));
+    await quietly(t, () => runOnboard(root, { id: 'acme', owner: 'acme-co', ...FLAGS }));
 
     assert.deepStrictEqual(readConfig(root).repo, { owner: 'acme-co' });
   });
 
-  test('--org is no alias: --org=acme-co writes no repo block', async () => {
+  test('--org is no alias: --org=acme-co writes no repo block', async (t) => {
     const root = folder('old-flag');
 
-    await quietly(() => runOnboard(root, { id: 'acme', org: 'acme-co', ...FLAGS }));
+    await quietly(t, () => runOnboard(root, { id: 'acme', org: 'acme-co', ...FLAGS }));
 
     assert.ok(!('repo' in readConfig(root)), 'the retired flag is unknown, so nothing names an owner');
   });
 
-  test('a bare --owner is refused, naming the flag form', async () => {
+  test('a bare --owner is refused, naming the flag form', async (t) => {
     const root = folder('bare-owner');
 
-    await assert.rejects((() => quietly(() => runOnboard(root, { id: 'acme', owner: true, ...FLAGS })))(), { message: /Invalid --owner: pass the GitHub owner \(--owner=acme\)/ });
+    await assert.rejects((() => quietly(t, () => runOnboard(root, { id: 'acme', owner: true, ...FLAGS })))(), { message: /Invalid --owner: pass the GitHub owner \(--owner=acme\)/ });
   });
 
-  test('#889 case 5: no terminal, no flag and no origin writes no repo block', async () => {
+  test('#889 case 5: no terminal, no flag and no origin writes no repo block', async (t) => {
     const root = folder('ownerless');
 
-    await quietly(() => runOnboard(root, { id: 'acme', ...FLAGS }));
+    await quietly(t, () => runOnboard(root, { id: 'acme', ...FLAGS }));
 
     assert.ok(!('repo' in readConfig(root)), 'no repo block');
   });
@@ -110,33 +100,34 @@ describe('onboard-owner', () => {
     const first = terminal(t);
     await pressEnterThrough(first.tty, runOnboard(signedOut, { id: 'acme', ...FLAGS }));
     first.tty.close();
-    first.capture.restore();
-    assert.ok(first.capture.text().includes(SKIP_LINE), `signed out, the skip line: ${first.capture.text()}`);
+    const firstText = first.lines.join('\n');
+    assert.ok(firstText.includes(SKIP_LINE), `signed out, the skip line: ${firstText}`);
     assert.ok(!('repo' in readConfig(signedOut)));
 
     t.after(withoutGh());
     const missing = folder('no-gh');
     const second = terminal(t);
     await pressEnterThrough(second.tty, runOnboard(missing, { id: 'acme', ...FLAGS }));
-    assert.ok(second.capture.text().includes(SKIP_LINE), `no gh at all, the skip line: ${second.capture.text()}`);
+    const secondText = second.lines.join('\n');
+    assert.ok(secondText.includes(SKIP_LINE), `no gh at all, the skip line: ${secondText}`);
     assert.ok(!('repo' in readConfig(missing)));
   });
 
   test('#889 case 6, with an origin: in a terminal, a GitHub CLI that cannot answer leaves the origin owner as the answer, and no skip line', async (t) => {
-    const signedOut = withOrigin(folder('acme-omega'), 'someone/acme-omega');
+    const signedOut = withOrigin(folder('acme-omega'), 'https://github.com/someone/acme-omega.git');
     const first = terminal(t);
     await pressEnterThrough(first.tty, runOnboard(signedOut, { id: 'acme', ...FLAGS }));
     first.tty.close();
-    first.capture.restore();
+    const firstText = first.lines.join('\n');
     assert.deepStrictEqual(readConfig(signedOut).repo, { owner: 'someone' }, 'signed out');
-    assert.ok(!first.capture.text().includes(SKIP_LINE), `no skip line when the origin answers: ${first.capture.text()}`);
+    assert.ok(!firstText.includes(SKIP_LINE), `no skip line when the origin answers: ${firstText}`);
 
     t.after(withoutGh());
-    const missing = withOrigin(folder('acme-omega'), 'someone/acme-omega');
+    const missing = withOrigin(folder('acme-omega'), 'https://github.com/someone/acme-omega.git');
     const second = terminal(t);
     await pressEnterThrough(second.tty, runOnboard(missing, { id: 'acme', ...FLAGS }));
     assert.deepStrictEqual(readConfig(missing).repo, { owner: 'someone' }, 'no gh at all');
-    assert.ok(!second.capture.text().includes(SKIP_LINE));
+    assert.ok(!second.lines.join('\n').includes(SKIP_LINE));
   });
 
   test('#889 case 6, an old GitHub CLI: when `gh api user/orgs` fails (no --slurp), the wizard skips the question and never throws', async (t) => {
@@ -165,9 +156,9 @@ describe('onboard-owner', () => {
 
     // The list reads: create a new org, then acme, the best match; a number key picks
     const pickSecond = async () => {
-      await sleep(100);
+      await delay(100);
       await tty.answer('beta', '2');
-      await sleep(150);
+      await delay(150);
       await tty.answer('beta', '\r');
     };
     const { asked } = await driveWizard(tty, runOnboard(root, { id: 'acme', ...FLAGS, execFn }), { ...ENTER_THE_REST, beta: pickSecond, Claude: 'n\r' });
@@ -182,26 +173,26 @@ describe('onboard-owner', () => {
   test('#889 case 7:picking "create a new org" prints the GitHub page for it and asks again', async (t) => {
     t.after(useGh({ user: 'jane', orgs: ['zeta', 'acme', 'beta'] }));
     const root = folder('creator');
-    const { tty, capture } = terminal(t);
+    const { tty, lines } = terminal(t);
     // Printed to the console or onto the prompt itself
-    const pageShown = async () => capture.text().includes(CREATE_ORG_URL) || tty.waitFor(CREATE_ORG_URL, 0).then(() => true, () => false);
+    const pageShown = () => lines.join('\n').includes(CREATE_ORG_URL) || tty.streams.getRendered().includes(CREATE_ORG_URL);
 
     // The list reads: create a new org, acme, beta, jane, zeta; a number key picks
     const pickOwner = async () => {
-      await sleep(100);
+      await delay(100);
       await tty.answer('zeta', '1');
-      await sleep(150);
+      await delay(150);
       await tty.answer('zeta', '\r');
-      await until(pageShown, 'the create-org page');
-      await sleep(300);
+      await t.waitFor(() => assert.ok(pageShown(), 'the create-org page'), { timeout: 10000 });
+      await delay(300);
       await tty.answer('zeta', '2');
-      await sleep(150);
+      await delay(150);
       await tty.answer('zeta', '\r');
     };
 
     await driveWizard(tty, runOnboard(root, { id: 'acme', ...FLAGS }), { ...ENTER_THE_REST, zeta: pickOwner });
 
-    assert.ok(await pageShown(), 'the GitHub page for a new org was printed');
+    assert.ok(pageShown(), 'the GitHub page for a new org was printed');
     assert.deepStrictEqual(readConfig(root).repo, { owner: 'acme' }, 'the question came back, and the second answer was written');
   });
 });

@@ -24,9 +24,8 @@
  * process.env before the case returns.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { loadEnv } = require('@omega.js/config');
@@ -56,9 +55,8 @@ process.env[SHELL_KEY] = 'shell';
  * A standalone target dir with a `.env` — the smallest chain that reloads
  * (nothing above it, so nothing else can claim a key).
  */
-function targetFixture(t, contents) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-env-watch-')));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+function targetFixture(contents) {
+  const root = mkTmp('devkit-env-watch-');
 
   fs.writeFileSync(path.join(root, '.env'), contents);
 
@@ -67,7 +65,7 @@ function targetFixture(t, contents) {
 
 /**
  * Arm a watcher, apply `mutate` (idempotent), and resolve once the watcher has
- * reloaded. The watcher closes here, before the case's own cleanup removes its folder.
+ * reloaded. The watcher closes here, before the case returns.
  */
 async function afterReload(root, mutate) {
   let reloaded = false;
@@ -91,41 +89,43 @@ async function afterReload(root, mutate) {
 describe('env-watch', () => {
   after(() => { delete process.env[SHELL_KEY]; });
 
-  test('a NEW key lands after the debounce', async (t) => {
+  test('a NEW key lands after the debounce', async () => {
     const key = `OMEGA_ENV_WATCH_NEW_${process.pid}`;
     const seed = `OMEGA_ENV_WATCH_SEED_${process.pid}`;
-    t.after(() => { delete process.env[key]; delete process.env[seed]; });
 
-    const root = targetFixture(t, `${seed}="seed"\n`);
-    assert.strictEqual(process.env[key], undefined, 'the key must not exist before the reload, or the case proves nothing');
+    await withEnv({ [key]: undefined, [seed]: undefined }, async () => {
+      const root = targetFixture(`${seed}="seed"\n`);
+      assert.strictEqual(process.env[key], undefined, 'the key must not exist before the reload, or the case proves nothing');
 
-    await afterReload(root, () => {
-      fs.writeFileSync(path.join(root, '.env'), `${seed}="seed"\n${key}="landed"\n`);
+      await afterReload(root, () => {
+        fs.writeFileSync(path.join(root, '.env'), `${seed}="seed"\n${key}="landed"\n`);
+      });
+
+      assert.strictEqual(process.env[key], 'landed', 'a key process.env did not already carry is claimed by the reload');
     });
-
-    assert.strictEqual(process.env[key], 'landed', 'a key process.env did not already carry is claimed by the reload');
   });
 
-  test('an EDITED value lands — the file layer owns the key, so the reload rewrites it', async (t) => {
+  test('an EDITED value lands: the file layer owns the key, so the reload rewrites it', async () => {
     const key = `OMEGA_ENV_WATCH_EDITED_${process.pid}`;
-    t.after(() => { delete process.env[key]; });
 
-    const root = targetFixture(t, `${key}="original"\n`);
+    await withEnv({ [key]: undefined }, async () => {
+      const root = targetFixture(`${key}="original"\n`);
 
-    // The boot load: what every dev lane's CLI/gulp start already did, and what
-    // puts the key in process.env — as a FILE-owned key — in the first place.
-    loadEnv(root);
-    assert.strictEqual(process.env[key], 'original', 'the boot load must have claimed the key, or the case proves nothing');
+      // The boot load: what every dev lane's CLI/gulp start already did, and what
+      // puts the key in process.env (as a FILE-owned key) in the first place.
+      loadEnv(root);
+      assert.strictEqual(process.env[key], 'original', 'the boot load must have claimed the key, or the case proves nothing');
 
-    await afterReload(root, () => {
-      fs.writeFileSync(path.join(root, '.env'), `${key}="edited"\n`);
+      await afterReload(root, () => {
+        fs.writeFileSync(path.join(root, '.env'), `${key}="edited"\n`);
+      });
+
+      assert.strictEqual(process.env[key], 'edited', 'a file layer owns what it loaded, so the reload drops it and re-reads the edit');
     });
-
-    assert.strictEqual(process.env[key], 'edited', 'a file layer owns what it loaded, so the reload drops it and re-reads the edit');
   });
 
-  test('a SHELL-set key survives an edited file value untouched', async (t) => {
-    const root = targetFixture(t, `${SHELL_KEY}="from-file"\n`);
+  test('a SHELL-set key survives an edited file value untouched', async () => {
+    const root = targetFixture(`${SHELL_KEY}="from-file"\n`);
 
     // The boot load: the file loses to the shell, the same no-override rule that
     // has always made an exported value win.
@@ -139,20 +139,21 @@ describe('env-watch', () => {
     assert.strictEqual(process.env[SHELL_KEY], 'shell', 'the reload rewrites only file-owned keys — the shell owns this one forever');
   });
 
-  test('a key DROPPED from the file is dropped from the process', async (t) => {
+  test('a key DROPPED from the file is dropped from the process', async () => {
     const key = `OMEGA_ENV_WATCH_REMOVED_${process.pid}`;
     const kept = `OMEGA_ENV_WATCH_KEPT_${process.pid}`;
-    t.after(() => { delete process.env[key]; delete process.env[kept]; });
 
-    const root = targetFixture(t, `${key}="original"\n${kept}="kept"\n`);
+    await withEnv({ [key]: undefined, [kept]: undefined }, async () => {
+      const root = targetFixture(`${key}="original"\n${kept}="kept"\n`);
 
-    loadEnv(root);
-    assert.strictEqual(process.env[key], 'original', 'the boot load must have claimed the key, or the case proves nothing');
+      loadEnv(root);
+      assert.strictEqual(process.env[key], 'original', 'the boot load must have claimed the key, or the case proves nothing');
 
-    await afterReload(root, () => {
-      fs.writeFileSync(path.join(root, '.env'), `${kept}="kept"\n`);
+      await afterReload(root, () => {
+        fs.writeFileSync(path.join(root, '.env'), `${kept}="kept"\n`);
+      });
+
+      assert.strictEqual(process.env[key], undefined, 'a file-owned key the file no longer declares is gone: the reload re-reads the file, it does not merge onto the old set');
     });
-
-    assert.strictEqual(process.env[key], undefined, 'a file-owned key the file no longer declares is gone — the reload re-reads the file, it does not merge onto the old set');
   });
 });

@@ -6,17 +6,12 @@
 // exists at that boundary. A stubbed spawn would prove none of it.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 
 const { startChild, stopChild } = require('../src/test/boot-child.js');
-
-function scratch() {
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'boot-child-')));
-}
 
 /** A child that prints `lines` (each after `delay` ms) and then runs forever. */
 function foreverScript(lines, delay = 30) {
@@ -25,7 +20,7 @@ function foreverScript(lines, delay = 30) {
 
 describe('boot-child', () => {
   test('startChild resolves the marker capture group and tees the output to its log', async () => {
-    const dir = scratch();
+    const dir = mkTmp('boot-child-');
     const logFile = path.join(dir, 'logs', 'dev.log');
 
     const { child, ready } = startChild({
@@ -49,7 +44,7 @@ describe('boot-child', () => {
   });
 
   test('a child booted inside a brand target runs on the caller\'s env as given, with no marker added', async () => {
-    const brandRoot = scratch();
+    const brandRoot = mkTmp('boot-child-');
     const targetDir = path.join(brandRoot, 'targets', 'backend');
     fs.mkdirSync(targetDir, { recursive: true });
     fs.writeFileSync(path.join(brandRoot, 'package.json'), '{"name":"acme","workspaces":["targets/*"]}');
@@ -72,7 +67,7 @@ describe('boot-child', () => {
   });
 
   test('a marker with no capture group resolves null', async () => {
-    const dir = scratch();
+    const dir = mkTmp('boot-child-');
     const { child, ready } = startChild({
       bin: process.execPath,
       args: ['-e', foreverScript(['Emulator ready. Press Ctrl+C to exit'])],
@@ -90,7 +85,7 @@ describe('boot-child', () => {
   });
 
   test('a marker split across two reads still matches (the buffer, not the chunk)', async () => {
-    const dir = scratch();
+    const dir = mkTmp('boot-child-');
     // Two writes, no newline between them: the marker only exists across both.
     const script = 'process.stdout.write("Dev server: http://loc");'
       + 'setTimeout(() => process.stdout.write("alhost:41235\\n"), 80);'
@@ -113,7 +108,7 @@ describe('boot-child', () => {
   });
 
   test('a child that dies before its marker rejects with the code and the log path', async () => {
-    const dir = scratch();
+    const dir = mkTmp('boot-child-');
     const logFile = path.join(dir, 'emulator.log');
 
     const { ready } = startChild({
@@ -131,7 +126,7 @@ describe('boot-child', () => {
   });
 
   test('a grandchild holding the pipes open does not stall the early-exit rejection', async () => {
-    const dir = scratch();
+    const dir = mkTmp('boot-child-');
     const logFile = path.join(dir, 'emulator.log');
     // The emulator shape: the child spawns a longer-lived process that
     // inherits its stdout, then dies. Its pipes reach no EOF until the
@@ -157,7 +152,7 @@ describe('boot-child', () => {
   });
 
   test('a child that never prints its marker rejects on the timeout', async () => {
-    const dir = scratch();
+    const dir = mkTmp('boot-child-');
     const { child, ready } = startChild({
       bin: process.execPath,
       args: ['-e', foreverScript(['still warming up'])],
@@ -176,7 +171,7 @@ describe('boot-child', () => {
   });
 
   test('stopChild ends the whole process group, and the child releases what it held', async () => {
-    const dir = scratch();
+    const dir = mkTmp('boot-child-');
     // A child holding a port is the real case: an emulator whose port stays
     // bound is an emulator the next lane cannot boot.
     const port = 46031;
@@ -204,7 +199,7 @@ describe('boot-child', () => {
   });
 
   test('stopChild on an already-exited child is a no-op', async () => {
-    const dir = scratch();
+    const dir = mkTmp('boot-child-');
     const { child, ready } = startChild({
       bin: process.execPath,
       args: ['-e', 'process.exit(0);'],

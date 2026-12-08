@@ -4,10 +4,7 @@
  * accumulation across handlers, setup skip, stop-on-error.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 
 const { createServiceRunner, splitReturn } = require('../src/lib/service-runner.js');
 const { CONSENT_REQUIRED } = require('../src/lib/google-auth.js');
@@ -23,13 +20,7 @@ const CONSENT_THROW = `module.exports = async () => {
 // ─── Runner behavior over a staged service dir ───────────────────────────────
 
 function stageService(handlers) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-svc-'));
-  for (const [relative, source] of Object.entries(handlers)) {
-    const file = path.join(dir, relative);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, source);
-  }
-  return dir;
+  return writeTree(handlers, 'omega-manager-svc-');
 }
 
 describe('runner', () => {

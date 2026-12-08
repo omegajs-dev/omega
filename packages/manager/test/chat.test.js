@@ -9,10 +9,9 @@
  * reconciliation through the shared lib, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const { mkdtempSync, mkdirSync, writeFileSync } = fs;
-const { tmpdir } = require('node:os');
+const { mkdirSync, writeFileSync } = fs;
 const { join } = require('node:path');
 
 const { setBrowserOpener } = require('@omega.js/devkit/flows');
@@ -23,7 +22,7 @@ const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.CHATSY_SERVICE_ACCOUNT;
+after(applyEnv({ CHATSY_SERVICE_ACCOUNT: undefined }));
 
 const BRAND_NAME = 'Fixture Brand';
 const URL = 'https://fixture-brand.test';
@@ -326,7 +325,7 @@ describe('chat', () => {
   });
 
   test('chat: config/chatsy.md is appended to the baseline with {website} replaced', async () => {
-    const brandRoot = mkdtempSync(join(tmpdir(), 'omega-chatsy-'));
+    const brandRoot = mkTmp('omega-chatsy-');
     mkdirSync(join(brandRoot, 'config'), { recursive: true });
     writeFileSync(join(brandRoot, 'config', 'chatsy.md'), 'Extra facts live at {website}/docs\n');
 
@@ -472,10 +471,7 @@ describe('chat', () => {
   });
 
   // ─── 2b create-on-missing (operator SA mints the brand's own agent) ──────────
-  test('chat 2b: missing agentId + SA + template donor mints the brand-owned agent', async (t) => {
-    process.env.OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST = 'fixture-password-123';
-    t.after(() => delete process.env.OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST);
-
+  test('chat 2b: missing agentId + SA + template donor mints the brand-owned agent', async () => {
     const docs = { 'agents/tmplAgent1': { name: 'Donor Agent', owner: 'uid_donor', settings: { welcomeMessage: 'hi' } } };
     const store = {
       getDoc: async (p) => structuredClone(docs[p] ?? null),
@@ -494,7 +490,7 @@ describe('chat', () => {
 }
 `);
 
-    const result = await service.run({
+    const result = await withEnv({ OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: 'fixture-password-123' }, () => service.run({
       brandId: 'fixture-brand',
       brandRoot,
       brandConfig: config,
@@ -505,7 +501,7 @@ describe('chat', () => {
       serviceData: {},
       chatsyDb: store,
       chatsyAuthAdmin: authAdmin,
-    });
+    }));
 
     assert.strictEqual(result.status, 'success');
     const agentId = result.state.agentId;

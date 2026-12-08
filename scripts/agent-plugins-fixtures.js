@@ -3,10 +3,9 @@
  * agent-plugins.test.js (the plugin itself) and one agent-plugins-<hook>.test.js
  * per hook, the subagent suite being the inject hook's SubagentStart mode.
  */
-const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { mkTmp, run, runOk } = require('@omega.js/devkit/test');
 
 const ROOT = path.join(__dirname, '..');
 const PLUGIN_ROOT = path.join(ROOT, 'agent-plugins', 'claude');
@@ -18,7 +17,7 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 // A project fixture: a directory with its own .git, so the hook's walk up to
 // the git root stops here instead of wandering out of the temp dir.
 const project = (manifest) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-inject-'));
+  const dir = mkTmp('omega-inject-');
   fs.mkdirSync(path.join(dir, '.git'));
   if (manifest !== null) {
     const body = typeof manifest === 'string' ? manifest : JSON.stringify(manifest);
@@ -29,16 +28,15 @@ const project = (manifest) => {
 
 // A session id is unique per run: the hook's markers outlive the test process.
 let sessions = 0;
-const inject = (dir, session) => execFileSync(INJECT_HOOK, {
+const inject = (dir, session) => runOk(INJECT_HOOK, [], {
   input: JSON.stringify({ session_id: session || `test-${process.pid}-${++sessions}`, cwd: dir, prompt: 'hello' }),
-  encoding: 'utf8',
 });
 
 // A brand fixture: the root manifest carries @omega.js/manager, config/omega.json5
 // declares the targets, and each targets/<dir> carries its own manifest, the
 // shape the hook has to read past the root manifest to see.
 const brand = ({ config, targets } = {}) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-brand-'));
+  const dir = mkTmp('omega-brand-');
   fs.mkdirSync(path.join(dir, '.git'));
   fs.writeFileSync(
     path.join(dir, 'package.json'),
@@ -66,7 +64,7 @@ const doneWhenBrand = () => brand({
 
 // The monorepo fixture: packages/<pkg> whose manifest IS @omega.js/<pkg>.
 const monorepo = () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-mono-'));
+  const dir = mkTmp('omega-mono-');
   fs.mkdirSync(path.join(dir, '.git'));
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'omega' }));
   for (const pkg of ['web', 'backend', 'client', 'devkit', 'config']) {
@@ -79,15 +77,25 @@ const monorepo = () => {
   return dir;
 };
 
-const gate = (filePath, session) => spawnSync(GATE_HOOK, {
+const gate = (filePath, session) => run(GATE_HOOK, [], {
   input: JSON.stringify({
     hook_event_name: 'PreToolUse',
     session_id: session,
     tool_name: 'Write',
     tool_input: { file_path: filePath },
   }),
-  encoding: 'utf8',
 });
+
+// A PATH folder holding only <tools>, each a link to the real one: a hook run
+// under it finds every tool it uses but the one left out.
+const binOf = (tools) => {
+  const bin = mkTmp('omega-bin-');
+  for (const tool of tools) {
+    const found = runOk('/bin/bash', ['-c', `command -v ${tool}`]);
+    fs.symlinkSync(found.trim(), path.join(bin, tool));
+  }
+  return bin;
+};
 
 module.exports = {
   ROOT,
@@ -101,4 +109,5 @@ module.exports = {
   doneWhenBrand,
   monorepo,
   gate,
+  binOf,
 };

@@ -5,11 +5,11 @@
  * comment-preserving guarantee (bytes outside the edited spans survive).
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { mkTmp } = require('@omega.js/devkit/test');
 
 function makeBrandRoot(source) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-writeback-'));
+  const root = mkTmp('omega-writeback-');
   fs.mkdirSync(path.join(root, 'config'));
   fs.writeFileSync(path.join(root, 'config', 'omega.json5'), source);
   return root;

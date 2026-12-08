@@ -8,7 +8,7 @@
  * and the dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS } = require('../src/config.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
@@ -18,7 +18,7 @@ const service = require('../src/services/monitoring/index.js');
 const DOWN = '\x1B[B';
 
 // Tests must never see real credentials from the shell environment
-delete process.env.SENTRY_AUTH_TOKEN;
+after(applyEnv({ SENTRY_AUTH_TOKEN: undefined }));
 
 const ORG = { slug: 'fixture-org', links: { regionUrl: 'https://us.sentry.io' } };
 const ALL_TARGETS = { web: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' }, extension: { type: 'extension' } };

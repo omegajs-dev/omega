@@ -7,7 +7,8 @@
  * check, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -20,9 +21,7 @@ const {
 } = require('./lib/cloud-fixture.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.GOOGLE_CLIENT_ID;
-delete process.env.GOOGLE_CLIENT_SECRET;
-delete process.env.CLOUDFLARE_TOKEN;
+after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined }));
 
 // The two runtime accounts a functions deploy acts as
 const APPSPOT_SA = `${PROJECT}@appspot.gserviceaccount.com`;
@@ -352,21 +351,14 @@ describe('cloud', () => {
     assert.ok(result.output.billing.needsInteractive.includes('billing account'));
   });
 
-  test('billing: an unreadable billing API says "could not check", never announces Spark (#56)', async () => {
+  test('billing: an unreadable billing API says "could not check", never announces Spark (#56)', async (t) => {
     const handler = require('../src/services/cloud/ensure/billing.js');
     // getProjectBillingInfo() swallows every read failure into null (the live
     // run's auth attempt timed out), so the step knows nothing about the plan.
     const api = fakeFirebase({ getProjectBillingInfo: null });
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+    const lines = captureConsole(t);
 
-    let result;
-    try {
-      result = await handler(handlerContext(brandConfig(), api));
-    } finally {
-      console.log = originalLog;
-    }
+    const result = await handler(handlerContext(brandConfig(), api));
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(api.mutations().length, 0);
@@ -578,72 +570,52 @@ describe('cloud', () => {
     assert.notStrictEqual(result.status, 'warned');
   });
 
-  test('service-account: a dry run PLANS the actAs grant and writes nothing (#878)', async () => {
+  test('service-account: a dry run PLANS the actAs grant and writes nothing (#878)', async (t) => {
     const handler = require('../src/services/cloud/ensure/service-account.js');
     const api = fakeFirebase({
       ...convergedResponses(),
       getServiceAccountIamPolicy: () => ({ bindings: [] }),
     });
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+    const lines = captureConsole(t);
 
-    try {
-      await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot(), options: { dryRun: true } }));
-    } finally {
-      console.log = originalLog;
-    }
+    await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot(), options: { dryRun: true } }));
 
     assert.deepStrictEqual(api.mutations(), [], 'a dry run grants nothing');
     assert.match(lines.join('\n'), /Dry run .{0,3} would grant roles\/iam\.serviceAccountUser on the default service accounts/);
   });
 
-  test('service-account: a refused actAs grant warns LOUDLY with the by-hand command (#878)', async () => {
+  test('service-account: a refused actAs grant warns LOUDLY with the by-hand command (#878)', async (t) => {
     const handler = require('../src/services/cloud/ensure/service-account.js');
     const api = fakeFirebase({
       ...convergedResponses(),
       getServiceAccountIamPolicy: () => ({ bindings: [] }),
       setServiceAccountIamPolicy: () => { throw new Error('Permission denied (403)'); },
     });
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+    const lines = captureConsole(t);
 
-    let result;
-    try {
-      result = await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot() }));
-    } finally {
-      console.log = originalLog;
-    }
+    const result = await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot() }));
 
     // The run summary names the operation by this reason (#643)
     assert.strictEqual(result.status, 'warned');
     assert.match(result.reason, /roles\/iam\.serviceAccountUser/);
-    assert.match(result.reason, new RegExp(APPSPOT_SA.replace(/\./g, '\\.')));
+    assert.match(result.reason, new RegExp(escapeRegex(APPSPOT_SA)));
     assert.strictEqual(result.state.serviceAccount.email, SA_EMAIL, 'the key the rest of the run needs still travels');
-    assert.match(lines.join('\n'), new RegExp(`gcloud iam service-accounts add-iam-policy-binding ${APPSPOT_SA} --project ${PROJECT} --member="serviceAccount:${SA_EMAIL}" --role="${ACT_AS_ROLE}"`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(lines.join('\n'), new RegExp(escapeRegex(`gcloud iam service-accounts add-iam-policy-binding ${APPSPOT_SA} --project ${PROJECT} --member="serviceAccount:${SA_EMAIL}" --role="${ACT_AS_ROLE}"`)));
   });
 
-  test('service-account: a failed project number lookup is blamed on the LOOKUP, not on an account (#878)', async () => {
+  test('service-account: a failed project number lookup is blamed on the LOOKUP, not on an account (#878)', async (t) => {
     const handler = require('../src/services/cloud/ensure/service-account.js');
     const api = fakeFirebase({
       ...convergedResponses(),
       getProjectNumber: () => { throw new Error('caller lacks resourcemanager.projects.get'); },
     });
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+    const lines = captureConsole(t);
 
-    let result;
-    try {
-      result = await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot() }));
-    } finally {
-      console.log = originalLog;
-    }
+    const result = await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot() }));
 
     assert.strictEqual(result.status, 'warned');
     assert.match(result.reason, /the project number lookup failed/);
-    assert.doesNotMatch(result.reason, new RegExp(APPSPOT_SA.replace(/\./g, '\\.')), 'no account is named for a failure that happened before any account was read');
+    assert.doesNotMatch(result.reason, new RegExp(escapeRegex(APPSPOT_SA)), 'no account is named for a failure that happened before any account was read');
     assert.strictEqual(api.callsTo('setServiceAccountIamPolicy').length, 0, 'nothing was granted');
     assert.strictEqual(result.state.serviceAccount.email, SA_EMAIL, 'the key the rest of the run needs still travels');
     assert.match(lines.join('\n'), /Could not resolve the project number for the deploy role grant/);
@@ -720,7 +692,7 @@ describe('cloud', () => {
     assert.strictEqual(jetpack.read(secretsPath, 'json').clientSecret, 'fixture-secret', 'the console is the source of truth — a stale secret is replaced');
   });
 
-  test('authentication: interactive redirect-URI confirm records completion in config (#434)', async () => {
+  test('authentication: interactive redirect-URI confirm records completion in config (#434)', async (t) => {
     const handler = require('../src/services/cloud/ensure/authentication.js');
     const prompt = require('@omega.js/devkit/prompt');
     const api = fakeFirebase(convergedResponses());
@@ -728,8 +700,7 @@ describe('cloud', () => {
 
     // Stub the real browser launch behind the press-Enter-to-open step
     const opened = [];
-    const realOpen = prompt.openInBrowser;
-    prompt.openInBrowser = (url) => { opened.push(url); return true; };
+    t.mock.method(prompt, 'openInBrowser', (url) => { opened.push(url); return true; });
 
     try {
       const context = handlerContext(brandConfig(), api);
@@ -743,7 +714,6 @@ describe('cloud', () => {
       assert.match(readConfigSource(context.brandRoot), /oauthRedirectsConfigured: true/);
       assert.strictEqual(opened.length, 1, 'Enter opened the OAuth client settings');
     } finally {
-      prompt.openInBrowser = realOpen;
       tty.close();
     }
   });
@@ -759,14 +729,13 @@ describe('cloud', () => {
     assert.strictEqual(api.mutations().length, 0);
   });
 
-  test('cloud-messaging: interactive paste-back validates lengths and splits the pair across its two homes (#434)', async () => {
+  test('cloud-messaging: interactive paste-back validates lengths and splits the pair across its two homes (#434)', async (t) => {
     const handler = require('../src/services/cloud/ensure/cloud-messaging.js');
     const prompt = require('@omega.js/devkit/prompt');
     const api = fakeFirebase({ isServiceEnabled: () => true });
     const tty = openTtyPrompt();
 
-    const realOpen = prompt.openInBrowser;
-    prompt.openInBrowser = () => true;
+    t.mock.method(prompt, 'openInBrowser', () => true);
 
     try {
       const context = handlerContext(brandConfig(), api);
@@ -786,7 +755,6 @@ describe('cloud', () => {
       assert.notStrictEqual(result.status, 'warned');
       assert.strictEqual(api.mutations().length, 0);
     } finally {
-      prompt.openInBrowser = realOpen;
       tty.close();
     }
   });
@@ -1060,18 +1028,11 @@ describe('cloud', () => {
     }
   });
 
-  test('oauth-consent: a non-interactive run warns with the console URL and never asks (#667)', async () => {
+  test('oauth-consent: a non-interactive run warns with the console URL and never asks (#667)', async (t) => {
     const api = fakeFirebase({ listBrands: [INTERNAL_BRAND] });
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+    const lines = captureConsole(t);
 
-    let result;
-    try {
-      result = await ensureOAuthConsent(handlerContext(brandConfig(), api));
-    } finally {
-      console.log = originalLog;
-    }
+    const result = await ensureOAuthConsent(handlerContext(brandConfig(), api));
 
     assert.strictEqual(result.status, 'warned');
     assert.match(result.reason, /consent audience is Internal/);
@@ -1122,7 +1083,7 @@ describe('cloud', () => {
     assert.strictEqual(result.state.oauthConsent.supportEmail, INTERNAL_BRAND.supportEmail);
   });
 
-  test('oauth-consent: an org-less project names the cause, never the generic could-not-create line (#667)', async () => {
+  test('oauth-consent: an org-less project names the cause, never the generic could-not-create line (#667)', async (t) => {
     // Brand creation is org-only: an org-less project answers 400 "Project
     // must belong to an organization"
     const api = fakeFirebase({
@@ -1130,16 +1091,9 @@ describe('cloud', () => {
       getAuthenticatedEmail: 'owner@example.com',
       createBrand: () => { throw new Error('Google API Error: Project must belong to an organization.'); },
     });
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+    const lines = captureConsole(t);
 
-    let result;
-    try {
-      result = await ensureOAuthConsent(handlerContext(brandConfig(), api));
-    } finally {
-      console.log = originalLog;
-    }
+    const result = await ensureOAuthConsent(handlerContext(brandConfig(), api));
 
     const printed = lines.join('\n');
     assert.strictEqual(result.status, 'warned');
@@ -1148,27 +1102,16 @@ describe('cloud', () => {
     assert.ok(!printed.includes('Could not create OAuth consent screen'), 'a known cause never gets the generic line');
   });
 
-  test('oauth-consent: the walk NAMES the console branding page — Google gives no API for it (#696)', async () => {
+  test('oauth-consent: the walk NAMES the console branding page: Google gives no API for it (#696)', async (t) => {
     // The logo, the home/privacy/terms links and the authorized domains live on
     // a page with no API, so the run cannot reconcile them: it names the page
     // and says what is safe to change right now (#693's ruling).
-    const capture = () => {
-      const lines = [];
-      const originalLog = console.log;
-      console.log = (...args) => lines.push(args.join(' '));
-      return { lines, restore: () => { console.log = originalLog; } };
-    };
+    const lines = captureConsole(t);
 
     const existing = fakeFirebase({ listBrands: [{ ...INTERNAL_BRAND, orgInternalOnly: false }] });
-    const read = capture();
-    let result;
-    try {
-      result = await ensureOAuthConsent(handlerContext(brandConfig(), existing));
-    } finally {
-      read.restore();
-    }
+    const result = await ensureOAuthConsent(handlerContext(brandConfig(), existing));
 
-    const printed = read.lines.join('\n');
+    const printed = lines.splice(0).join('\n');
     assert.strictEqual(result.status, undefined, 'naming a manual step never warns or fails the run');
     assert.ok(printed.includes(BRANDING_URL), `the branding page URL is named, got:\n${printed}`);
     assert.match(printed, /safe anytime/, 'the one-line checklist says links + authorized domains are safe anytime');
@@ -1182,14 +1125,9 @@ describe('cloud', () => {
       getAuthenticatedEmail: 'owner@example.com',
       createBrand: (projectId, title, email) => ({ name: 'projects/123/brands/b9', applicationTitle: title, supportEmail: email }),
     });
-    const write = capture();
-    try {
-      await ensureOAuthConsent(handlerContext(brandConfig(), created));
-    } finally {
-      write.restore();
-    }
+    await ensureOAuthConsent(handlerContext(brandConfig(), created));
 
-    assert.ok(write.lines.join('\n').includes(BRANDING_URL), 'the created screen names the branding page too');
+    assert.ok(lines.join('\n').includes(BRANDING_URL), 'the created screen names the branding page too');
   });
 
   test('project-flow: selecting an existing project lands cloud.config.projectId in omega.json5', async () => {

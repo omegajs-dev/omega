@@ -4,7 +4,7 @@
  * outside-monorepo brand birth, and are exercised there, not here.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -20,7 +20,7 @@ const STAGES = ['clone', 'onboard', 'link', 'bootDev', 'homepage', 'sampleConten
 
 /** A run bound to a throwaway log dir: no brand, no children. */
 function runInTempLogDir(options = {}) {
-  const logDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'journey-run-'));
+  const logDir = mkTmp('journey-run-');
   const lines = [];
   const run = new JourneyRun({
     monorepoRoot: os.tmpdir(),
@@ -35,7 +35,7 @@ function runInTempLogDir(options = {}) {
 /** A run whose clone already landed: a temp root holding the brand dir, as clone() leaves it. */
 function runWithClonedBrand(options = {}) {
   const made = runInTempLogDir(options);
-  const tempRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'omega-journey-'));
+  const tempRoot = mkTmp('omega-journey-');
   made.run.tempRoot = tempRoot;
   made.run.brandRoot = path.join(tempRoot, 'journey-brand');
   fs.mkdirSync(made.run.brandRoot);
@@ -77,10 +77,7 @@ describe('journey-harness', () => {
     run.tempRoot = logDir;
 
     // The machine may set any of these itself; cleared here so "none is set" reads plainly
-    const saved = Object.fromEntries(STORED_LOGIN_VARS.map((key) => [key, process.env[key]]));
-    for (const key of STORED_LOGIN_VARS) delete process.env[key];
-
-    try {
+    withEnv(Object.fromEntries(STORED_LOGIN_VARS.map((key) => [key, undefined])), () => {
       const scrubbed = run.childEnv({}, { scrub: true });
       assert.strictEqual(scrubbed.GH_CONFIG_DIR, path.join(logDir, 'gh'));
       assert.strictEqual(scrubbed.XDG_CONFIG_HOME, path.join(logDir, 'xdg'));
@@ -89,28 +86,19 @@ describe('journey-harness', () => {
 
       const plain = run.childEnv();
       for (const key of STORED_LOGIN_VARS) assert.strictEqual(key in plain, false, key);
-    } finally {
-      for (const [key, value] of Object.entries(saved)) {
-        if (value !== undefined) process.env[key] = value;
-      }
-      fs.rmSync(logDir, { recursive: true, force: true });
-    }
+    });
   });
 
   test('childEnv points OMEGA_HOME at the omega-home folder under the run temp root, scrubbed or not', () => {
     const { run, logDir } = runInTempLogDir();
     run.tempRoot = logDir;
 
-    try {
-      assert.strictEqual(run.childEnv({}, { scrub: true }).OMEGA_HOME, path.join(logDir, 'omega-home'));
-      assert.strictEqual(run.childEnv().OMEGA_HOME, path.join(logDir, 'omega-home'));
-    } finally {
-      fs.rmSync(logDir, { recursive: true, force: true });
-    }
+    assert.strictEqual(run.childEnv({}, { scrub: true }).OMEGA_HOME, path.join(logDir, 'omega-home'));
+    assert.strictEqual(run.childEnv().OMEGA_HOME, path.join(logDir, 'omega-home'));
   });
 
   test('latestRunFile picks the newest .omega/runs entry; null without one', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'journey-unit-'));
+    const root = mkTmp('journey-unit-');
     assert.strictEqual(latestRunFile(root), null);
 
     const runsDir = path.join(root, '.omega', 'runs');
@@ -121,12 +109,10 @@ describe('journey-harness', () => {
     fs.writeFileSync(path.join(runsDir, '2026-07-17T02-30-00.json'), '{}');
     fs.writeFileSync(path.join(runsDir, 'notes.txt'), 'ignored');
     assert.strictEqual(latestRunFile(root), path.join(runsDir, '2026-07-17T02-30-00.json'));
-
-    fs.rmSync(root, { recursive: true, force: true });
   });
 
   test('discoverBrandTargets returns package.json-bearing target dirs in journey order', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'journey-unit-'));
+    const root = mkTmp('journey-unit-');
     assert.deepStrictEqual(discoverBrandTargets(root), []); // no targets/ at all
 
     for (const name of ['extension', 'backend', 'web', 'desktop', 'docs']) {
@@ -136,8 +122,6 @@ describe('journey-harness', () => {
     fs.mkdirSync(path.join(root, 'targets', 'no-manifest')); // skipped: no package.json
 
     assert.deepStrictEqual(discoverBrandTargets(root).map((dir) => path.basename(dir)), ['web', 'backend', 'desktop', 'extension', 'docs']);
-
-    fs.rmSync(root, { recursive: true, force: true });
   });
 
   // --- JourneyRun: one method per stage, no step recorder ---
@@ -158,14 +142,10 @@ describe('journey-harness', () => {
 
   test('a JourneyRun keeps no step recorder and writes no steps.log', () => {
     const { run, logDir } = runInTempLogDir();
-    try {
-      for (const key of ['step', 'steps', 'stepsLog', 'status']) {
-        assert.strictEqual(run[key], undefined, key);
-      }
-      assert.strictEqual(fs.existsSync(path.join(logDir, 'steps.log')), false);
-    } finally {
-      fs.rmSync(logDir, { recursive: true, force: true });
+    for (const key of ['step', 'steps', 'stepsLog', 'status']) {
+      assert.strictEqual(run[key], undefined, key);
     }
+    assert.strictEqual(fs.existsSync(path.join(logDir, 'steps.log')), false);
   });
 
   test('the harness source imports no steps-log', () => {
@@ -175,7 +155,7 @@ describe('journey-harness', () => {
 
   // --- startServer: ready lines resolve, a fail line rejects at once ---
   test('startServer rejects ready on a failPatterns match, naming the stage, the key and the line', { timeout: 20000 }, async () => {
-    const { run, logDir } = runInTempLogDir();
+    const { run } = runInTempLogDir();
     const server = run.startServer('dev', process.execPath, ['-e', printThenSleep(['booting', 'Persona seeding failed: no trigger'])], {
       cwd: os.tmpdir(),
       env: process.env,
@@ -188,12 +168,11 @@ describe('journey-harness', () => {
       await exitWithin(server.child, 5000);
     } finally {
       if (running(server.child)) await server.stop();
-      fs.rmSync(logDir, { recursive: true, force: true });
     }
   });
 
   test('startServer resolves ready when every ready pattern prints and no fail pattern does', { timeout: 20000 }, async () => {
-    const { run, logDir } = runInTempLogDir();
+    const { run } = runInTempLogDir();
     const server = run.startServer('dev', process.execPath, ['-e', printThenSleep(['Emulator ready. Press Ctrl+C', '✓ Personas seeded (91 accounts)'])], {
       cwd: os.tmpdir(),
       env: process.env,
@@ -208,78 +187,52 @@ describe('journey-harness', () => {
       await exitWithin(server.child, 5000);
     } finally {
       if (running(server.child)) await server.stop();
-      fs.rmSync(logDir, { recursive: true, force: true });
     }
   });
 
   // --- stages that run on plain files ---
   test('finish() removes the temp brand of a complete run', async () => {
-    const { run, logDir, tempRoot } = runWithClonedBrand();
-    try {
-      run.complete = true;
-      await run.finish();
-      assert.strictEqual(fs.existsSync(tempRoot), false);
-    } finally {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
-      fs.rmSync(logDir, { recursive: true, force: true });
-    }
+    const { run, tempRoot } = runWithClonedBrand();
+    run.complete = true;
+    await run.finish();
+    assert.strictEqual(fs.existsSync(tempRoot), false);
   });
 
   test('finish() keeps the temp brand of a run that never completed, and names it', async () => {
-    const { run, logDir, lines, tempRoot } = runWithClonedBrand();
-    try {
-      await run.finish();
-      assert.strictEqual(fs.existsSync(path.join(run.brandRoot, 'package.json')), true);
-      assert.ok(lines.join('\n').includes(`brand kept for inspection: ${run.brandRoot}`));
-    } finally {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
-      fs.rmSync(logDir, { recursive: true, force: true });
-    }
+    const { run, lines } = runWithClonedBrand();
+    await run.finish();
+    assert.strictEqual(fs.existsSync(path.join(run.brandRoot, 'package.json')), true);
+    assert.ok(lines.join('\n').includes(`brand kept for inspection: ${run.brandRoot}`));
   });
 
   test('finish() keeps the temp brand of a complete run asked to keep it', async () => {
     // The lane turns OMEGA_JOURNEY_KEEP=1 into this option; the harness reads no env for it
-    const { run, logDir, tempRoot } = runWithClonedBrand({ keep: true });
-    try {
-      run.complete = true;
-      await run.finish();
-      assert.strictEqual(fs.existsSync(path.join(run.brandRoot, 'package.json')), true);
-    } finally {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
-      fs.rmSync(logDir, { recursive: true, force: true });
-    }
+    const { run } = runWithClonedBrand({ keep: true });
+    run.complete = true;
+    await run.finish();
+    assert.strictEqual(fs.existsSync(path.join(run.brandRoot, 'package.json')), true);
   });
 
   test('sampleContent() names the 11 materialized posts of the web target', async () => {
-    const { run, logDir, tempRoot } = runWithClonedBrand();
-    try {
-      const sampleRoot = path.join(run.brandRoot, 'targets', 'web', '.omega', 'sample-content');
-      fs.mkdirSync(path.join(sampleRoot, '_posts'), { recursive: true });
-      fs.writeFileSync(path.join(sampleRoot, '.gitignore'), '*\n');
-      // Rolling dates: the newest post sits ten days back
-      for (let i = 0; i < 11; i += 1) {
-        fs.writeFileSync(path.join(sampleRoot, '_posts', `${daysAgo(10 + i)}-sample-${i}.md`), '---\n---\n');
-      }
-
-      const detail = await run.sampleContent();
-      assert.match(detail, new RegExp(`^11 posts, newest ${daysAgo(10)}`));
-    } finally {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
-      fs.rmSync(logDir, { recursive: true, force: true });
+    const { run } = runWithClonedBrand();
+    const sampleRoot = path.join(run.brandRoot, 'targets', 'web', '.omega', 'sample-content');
+    fs.mkdirSync(path.join(sampleRoot, '_posts'), { recursive: true });
+    fs.writeFileSync(path.join(sampleRoot, '.gitignore'), '*\n');
+    // Rolling dates: the newest post sits ten days back
+    for (let i = 0; i < 11; i += 1) {
+      fs.writeFileSync(path.join(sampleRoot, '_posts', `${daysAgo(10 + i)}-sample-${i}.md`), '---\n---\n');
     }
+
+    const detail = await run.sampleContent();
+    assert.match(detail, new RegExp(`^11 posts, newest ${daysAgo(10)}`));
   });
 
   test('sampleContent() throws when the web target materialized no post', async () => {
-    const { run, logDir, tempRoot } = runWithClonedBrand();
-    try {
-      const sampleRoot = path.join(run.brandRoot, 'targets', 'web', '.omega', 'sample-content');
-      fs.mkdirSync(path.join(sampleRoot, '_posts'), { recursive: true });
-      fs.writeFileSync(path.join(sampleRoot, '.gitignore'), '*\n');
+    const { run } = runWithClonedBrand();
+    const sampleRoot = path.join(run.brandRoot, 'targets', 'web', '.omega', 'sample-content');
+    fs.mkdirSync(path.join(sampleRoot, '_posts'), { recursive: true });
+    fs.writeFileSync(path.join(sampleRoot, '.gitignore'), '*\n');
 
-      await assert.rejects(run.sampleContent(), { message: /expected 11 sample posts, found 0/ });
-    } finally {
-      fs.rmSync(tempRoot, { recursive: true, force: true });
-      fs.rmSync(logDir, { recursive: true, force: true });
-    }
+    await assert.rejects(run.sampleContent(), { message: /expected 11 sample posts, found 0/ });
   });
 });

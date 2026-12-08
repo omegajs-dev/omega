@@ -6,19 +6,19 @@
  * fake on PATH (test/lib/fake-gh.js); nothing here reaches GitHub.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
 require('@omega.js/devkit/test/temp-home');
-const { withEnv } = require('@omega.js/devkit/test/with-env');
 
 const { activate } = require('./lib/fake-gh.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
 const { OPERATIONS } = require('../src/config.js');
 const service = require('../src/services/repo/index.js');
 
-const { useGh, withoutGh } = activate();
+const { useGh, withoutGh, restore } = activate();
+after(restore);
 
 const SIGN_IN_LINE = 'GitHub CLI is not authenticated. Run: gh auth login (or set GH_TOKEN in the brand .env)';
 const INSTALL_LINE = 'GitHub CLI (gh) is not installed. Install from: https://cli.github.com/';
@@ -26,7 +26,7 @@ const JOURNEY = path.join(__dirname, '..', '..', '..', 'test', 'e2e', 'journey.t
 
 /** A brand with a repo block, walked through the service with no client injected. */
 function walk() {
-  const root = jetpack.tmpDir({ prefix: 'omega-repo-signed-out-' }).cwd();
+  const root = mkTmp('omega-repo-signed-out-');
   jetpack.write(path.join(root, 'package.json'), { name: 'fixture-brand', private: true });
   const config = {
     brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },

@@ -5,7 +5,7 @@
  * Runs against the fully converged project, so the ask is the run's only prompt.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const { stripVTControlCharacters } = require('node:util');
 const JSON5 = require('json5');
 
@@ -16,9 +16,7 @@ const {
 } = require('./lib/cloud-fixture.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.GOOGLE_CLIENT_ID;
-delete process.env.GOOGLE_CLIENT_SECRET;
-delete process.env.CLOUDFLARE_TOKEN;
+after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined }));
 process.env.VAPID_PRIVATE_KEY = 'p'.repeat(43);
 
 const UNAUTHORED = `{
@@ -32,19 +30,6 @@ const AUTHORED_FALSE = `{
   cloud: { shared: false },
 }
 `;
-
-/** Run fn with console.log captured; returns the joined lines, colors stripped. */
-async function captureLogAsync(fn) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    await fn();
-  } finally {
-    console.log = original;
-  }
-  return stripVTControlCharacters(lines.join('\n'));
-}
 
 /** A converged run whose merged config carries the schema's `shared: false`. */
 function convergedRun(brandRoot) {
@@ -96,13 +81,12 @@ describe('cloud-shared-ask', () => {
     }
   });
 
-  test('cloud: shared unauthored, headless: no prompt, and the headless line names cloud.shared', async () => {
+  test('cloud: shared unauthored, headless: no prompt, and the headless line names cloud.shared', async (t) => {
     const brandRoot = stagedRoot(UNAUTHORED);
-    let result;
 
-    const printed = await captureLogAsync(async () => {
-      result = await convergedRun(brandRoot);
-    });
+    const lines = captureConsole(t);
+    const result = await convergedRun(brandRoot);
+    const printed = stripVTControlCharacters(lines.join('\n'));
 
     assert.strictEqual(result.status, 'success', 'the service goes on as it does today');
     assert.strictEqual(readConfigSource(brandRoot), UNAUTHORED);

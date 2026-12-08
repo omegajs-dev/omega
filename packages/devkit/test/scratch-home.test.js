@@ -10,11 +10,10 @@
  * Run: npm test -- test/scratch-home.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, withEnv, describeRun } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 
 const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 
@@ -22,14 +21,6 @@ const MODULE = require.resolve('@omega.js/devkit/test/scratch-home');
 const TMP = [os.tmpdir(), fs.realpathSync(os.tmpdir())];
 
 const underTmp = (dir) => TMP.some((root) => dir.startsWith(`${root}${path.sep}`));
-
-// Put OMEGA_HOME back to `value` (unset when undefined) at the end of a case.
-function restoreHome(t, value) {
-  t.after(() => {
-    if (value === undefined) delete process.env.OMEGA_HOME;
-    else process.env.OMEGA_HOME = value;
-  });
-}
 
 // Call fixtureScratchHome in a child with no OMEGA_HOME; it reports the answer and the home after.
 function fixtureFrom(project, bundled) {
@@ -41,45 +32,43 @@ function fixtureFrom(project, bundled) {
   const env = { ...process.env };
   delete env.OMEGA_HOME;
 
-  const result = spawnSync(process.execPath, ['-e', script], { env, encoding: 'utf8' });
-  assert.strictEqual(result.status, 0, result.stderr);
+  const result = run(process.execPath, ['-e', script], { env });
+  assert.strictEqual(result.status, 0, describeRun(result));
   return JSON.parse(result.stderr);
 }
 
 describe('scratch-home', () => {
-  test('takeScratchHome over a set home: a new temp folder, then the earlier home back and the folder gone', (t) => {
+  test('takeScratchHome over a set home: a new temp folder, then the earlier home back and the folder gone', () => {
     const earlier = mkTmp('devkit-scratch-earlier-');
-    restoreHome(t, process.env.OMEGA_HOME);
-    process.env.OMEGA_HOME = earlier;
+    withEnv({ OMEGA_HOME: earlier }, () => {
+      const giveBack = takeScratchHome();
+      const scratch = process.env.OMEGA_HOME;
 
-    const giveBack = takeScratchHome();
-    const scratch = process.env.OMEGA_HOME;
+      assert.notStrictEqual(scratch, earlier, 'the home moved off the earlier one');
+      assert.strictEqual(underTmp(scratch), true, `${scratch} is under the OS temp folder`);
+      assert.match(path.basename(scratch), /^omega-test-home-/, 'the folder carries the scratch home prefix');
+      assert.strictEqual(fs.statSync(scratch).isDirectory(), true, `${scratch} exists while taken`);
 
-    assert.notStrictEqual(scratch, earlier, 'the home moved off the earlier one');
-    assert.strictEqual(underTmp(scratch), true, `${scratch} is under the OS temp folder`);
-    assert.match(path.basename(scratch), /^omega-test-home-/, 'the folder carries the scratch home prefix');
-    assert.strictEqual(fs.statSync(scratch).isDirectory(), true, `${scratch} exists while taken`);
+      giveBack();
 
-    giveBack();
-
-    assert.strictEqual(process.env.OMEGA_HOME, earlier);
-    assert.strictEqual(fs.existsSync(scratch), false, `${scratch} is left behind`);
+      assert.strictEqual(process.env.OMEGA_HOME, earlier);
+      assert.strictEqual(fs.existsSync(scratch), false, `${scratch} is left behind`);
+    });
   });
 
-  test('takeScratchHome over an unset home: the home is unset again after the give-back', (t) => {
-    restoreHome(t, process.env.OMEGA_HOME);
-    delete process.env.OMEGA_HOME;
+  test('takeScratchHome over an unset home: the home is unset again after the give-back', () => {
+    withEnv({ OMEGA_HOME: undefined }, () => {
+      const giveBack = takeScratchHome();
+      const scratch = process.env.OMEGA_HOME;
 
-    const giveBack = takeScratchHome();
-    const scratch = process.env.OMEGA_HOME;
+      assert.strictEqual(underTmp(scratch), true, `${scratch} is under the OS temp folder`);
+      assert.match(path.basename(scratch), /^omega-test-home-/, 'the folder carries the scratch home prefix');
 
-    assert.strictEqual(underTmp(scratch), true, `${scratch} is under the OS temp folder`);
-    assert.match(path.basename(scratch), /^omega-test-home-/, 'the folder carries the scratch home prefix');
+      giveBack();
 
-    giveBack();
-
-    assert.strictEqual('OMEGA_HOME' in process.env, false, `OMEGA_HOME is still ${process.env.OMEGA_HOME}`);
-    assert.strictEqual(fs.existsSync(scratch), false, `${scratch} is left behind`);
+      assert.strictEqual('OMEGA_HOME' in process.env, false, `OMEGA_HOME is still ${process.env.OMEGA_HOME}`);
+      assert.strictEqual(fs.existsSync(scratch), false, `${scratch} is left behind`);
+    });
   });
 
   test('fixtureScratchHome with the bundled fixture takes a scratch home for the process', () => {

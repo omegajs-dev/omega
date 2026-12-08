@@ -6,10 +6,8 @@
  * validate-certs step now both depend on.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { execFileSync } = require('node:child_process');
+const { describe, test, mkTmp, runOk } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { certificateExpiry } = require('../src/certificate-expiry.js');
@@ -18,9 +16,8 @@ const { mintCert } = require('@omega.js/devkit/test/mint-cert');
 const PASSWORD = 'fixture-pass';
 
 /** A self-signed cert + key + .p12 whose lifetime we chose. */
-function stageCert(t, { days = 365 } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-expiry-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+function stageCert({ days = 365 } = {}) {
+  const dir = mkTmp('omega-expiry-');
 
   const keyPath = path.join(dir, 'private.key');
   const certPath = path.join(dir, 'cert.cer');
@@ -28,17 +25,17 @@ function stageCert(t, { days = 365 } = {}) {
 
   mintCert({ keyPath, certPath, days, subject: '/CN=Expiry Fixture/C=US' });
 
-  execFileSync('openssl', [
+  runOk('openssl', [
     'pkcs12', '-export', '-legacy', '-inkey', keyPath, '-in', certPath,
     '-out', p12Path, '-passout', 'env:OMEGA_P12_PASSWORD',
-  ], { stdio: 'pipe', env: { ...process.env, OMEGA_P12_PASSWORD: PASSWORD } });
+  ], { env: { ...process.env, OMEGA_P12_PASSWORD: PASSWORD } });
 
   return { dir, certPath, p12Path };
 }
 
 describe('certificate-expiry', () => {
-  test('certificateExpiry: a .cer reports its expiry date and the days left', (t) => {
-    const { certPath } = stageCert(t, { days: 365 });
+  test('certificateExpiry: a .cer reports its expiry date and the days left', () => {
+    const { certPath } = stageCert({ days: 365 });
 
     const { expiresAt, daysLeft } = certificateExpiry(certPath);
 
@@ -47,8 +44,8 @@ describe('certificate-expiry', () => {
     assert.strictEqual(Math.round((expiresAt - new Date()) / 86400000), 365);
   });
 
-  test('certificateExpiry: a .p12 reads through its password, the same answer as its .cer', (t) => {
-    const { certPath, p12Path } = stageCert(t, { days: 90 });
+  test('certificateExpiry: a .p12 reads through its password, the same answer as its .cer', () => {
+    const { certPath, p12Path } = stageCert({ days: 90 });
 
     const fromP12 = certificateExpiry(p12Path, { password: PASSWORD });
     const fromCer = certificateExpiry(certPath);
@@ -57,8 +54,8 @@ describe('certificate-expiry', () => {
     assert.ok(fromP12.daysLeft >= 88 && fromP12.daysLeft <= 90, `daysLeft was ${fromP12.daysLeft}`);
   });
 
-  test('certificateExpiry: an expired certificate reports negative days, never an error', (t) => {
-    const { certPath } = stageCert(t, { days: -30 });
+  test('certificateExpiry: an expired certificate reports negative days, never an error', () => {
+    const { certPath } = stageCert({ days: -30 });
 
     const { daysLeft, expiresAt } = certificateExpiry(certPath);
 
@@ -66,8 +63,8 @@ describe('certificate-expiry', () => {
     assert.ok(expiresAt < new Date());
   });
 
-  test('certificateExpiry: an unreadable file THROWS, it is never zero days left', (t) => {
-    const { dir, p12Path } = stageCert(t);
+  test('certificateExpiry: an unreadable file THROWS, it is never zero days left', () => {
+    const { dir, p12Path } = stageCert();
 
     assert.throws(() => certificateExpiry(path.join(dir, 'nope.cer')), { message: /no file at/ });
 

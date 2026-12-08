@@ -3,12 +3,9 @@
  * the schema is the ONE home of every config default, the merge chain's lowest
  * layer derives from it, and `missingDefaults()` names the blocks a brand file
  * has yet to materialize (the manage-walk heal reads exactly this list).
- *
- * Fixtures are built under packages/config/.temp/ (gitignored), matching the
- * writeback tests' convention.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
@@ -21,19 +18,8 @@ const {
 } = require('../src/index.js');
 const { SHARED_SCHEMA, TARGET_SCHEMAS } = require('../src/schema.js');
 
-const TEMP_ROOT = path.join(__dirname, '..', '.temp');
-
-function makeBrand(name, contents) {
-  const root = path.join(TEMP_ROOT, `${name}-${process.pid}`);
-  fs.rmSync(root, { recursive: true, force: true });
-  fs.mkdirSync(path.join(root, 'config'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'config', 'omega.json5'), contents);
-  return root;
-}
-
-function cleanup(t, root) {
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-}
+/** A brand fixture holding only <contents> as its config/omega.json5. */
+const makeBrand = (name, contents) => writeTree({ 'config/omega.json5': contents }, `omega-config-${name}-`);
 
 // ─── connections: the packaged card table (#793) ───
 
@@ -123,14 +109,13 @@ describe('defaults', () => {
   });
 
   // ─── The merge chain's lowest layer ───
-  test('loadConfig: schema defaults are the LOWEST layer — a brand value beats them', (t) => {
+  test('loadConfig: schema defaults are the LOWEST layer, so a brand value beats them', () => {
     const root = makeBrand('defaults-lowest', `{
   brand: { id: 'mini', name: 'MiniCo' },
   marketing: { prune: { enabled: false } },
   targets: { web: { type: 'web' } },
 }
 `);
-    cleanup(t, root);
 
     const { config } = loadConfig(root, 'web');
 
@@ -139,13 +124,12 @@ describe('defaults', () => {
     assert.strictEqual(config.repo, undefined, 'a brand that declares no repo block resolves none (#883)');
   });
 
-  test('loadConfig: framework defaults still layer ON TOP of the schema defaults', (t) => {
+  test('loadConfig: framework defaults still layer ON TOP of the schema defaults', () => {
     const root = makeBrand('defaults-framework', `{
   brand: { id: 'mini', name: 'MiniCo' },
   targets: { web: { type: 'web' } },
 }
 `);
-    cleanup(t, root);
 
     const { config } = loadConfig(root, 'web', { defaults: { marketing: { prune: { enabled: false } } } });
 
@@ -174,14 +158,13 @@ describe('defaults', () => {
     assert.strictEqual(block.value.include, undefined, 'but never with the include list inside it');
   });
 
-  test('#858: a brand include list REPLACES the default rather than merging with it', (t) => {
+  test('#858: a brand include list REPLACES the default rather than merging with it', () => {
     const root = makeBrand('translation-include', `{
   brand: { id: 'mini', name: 'MiniCo' },
   translation: { languages: ['es'], include: ['docs/**'] },
   targets: { web: { type: 'web' } },
 }
 `);
-    cleanup(t, root);
 
     const { config } = loadConfig(root, 'web');
 
@@ -258,7 +241,7 @@ describe('defaults', () => {
     }
   });
 
-  test('#793: the validator accepts the connections defaults, and a brand overrides them per key', (t) => {
+  test('#793: the validator accepts the connections defaults, and a brand overrides them per key', () => {
     // The section is FREE-FORM (a brand ships providers the schema cannot know),
     // so the defaults have to pass the same validation a brand's own entries do
     const defaults = { ...schemaDefaults(), brand: { id: 'mini', name: 'MiniCo' } };
@@ -275,7 +258,6 @@ describe('defaults', () => {
   targets: { web: { type: 'web' } },
 }
 `);
-    cleanup(t, root);
 
     const { config } = loadConfig(root, 'web');
 
@@ -315,14 +297,13 @@ describe('defaults', () => {
     assert.strictEqual(rule.materialize, false, 'the flag lives on the rule, beside the default it governs');
   });
 
-  test('edge.providers.cloudflare.webAnalytics.enabled resolves true and is never written into a brand file', (t) => {
+  test('edge.providers.cloudflare.webAnalytics.enabled resolves true and is never written into a brand file', () => {
     const root = makeBrand('web-analytics', `{
   brand: { id: 'mini', name: 'MiniCo', url: 'https://mini.test' },
   edge: { providers: { cloudflare: { zone: 'zone-1' } } },
   targets: { web: { type: 'web' } },
 }
 `);
-    cleanup(t, root);
 
     assert.strictEqual(loadConfig(root, 'web').config.edge.providers.cloudflare.webAnalytics.enabled, true);
 

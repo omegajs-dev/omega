@@ -5,9 +5,8 @@
  * touches the network.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const update = require('../src/update.js');
@@ -59,7 +58,7 @@ const lookup = async (name) => {
 
 /** Stage a target dir with a package.json and optional installed copies. */
 function stageTarget(manifest, installed = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-update-'));
+  const dir = mkTmp('devkit-update-');
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest));
   for (const [name, version] of Object.entries(installed)) {
     const pkgDir = path.join(dir, 'node_modules', ...name.split('/'));
@@ -78,7 +77,6 @@ async function fixtureRows(minAge = 7) {
     devDependencies: { 'breaking-pkg': '^1.0.0' },
   }, { 'stable-pkg': '1.2.3', 'fresh-pkg': '2.0.5', 'breaking-pkg': '1.0.0' });
   const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge });
-  fs.rmSync(dir, { recursive: true, force: true });
   return report.rows;
 }
 
@@ -98,7 +96,6 @@ async function familyReport() {
     dependencies: { '@omega.js/web': '0.54.1', 'day-old-pkg': '^1.0.0' },
   }, { '@omega.js/web': '0.54.1', 'day-old-pkg': '1.0.0' });
   const report = await update.buildUpdateReport({ dir, lookup, now: NOW });
-  fs.rmSync(dir, { recursive: true, force: true });
   return report;
 }
 
@@ -193,8 +190,6 @@ describe('update', () => {
 
     // prod rows sort before dev rows
     assert.ok(names.indexOf('fresh-pkg') < names.indexOf('breaking-pkg'), 'prod group first');
-
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('buildUpdateReport: quarantine clears once installed matches latest, and at min-age 0', async () => {
@@ -205,16 +200,12 @@ describe('update', () => {
     const dir2 = stageTarget({ name: 'y', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
     const report2 = await update.buildUpdateReport({ dir: dir2, lookup, now: NOW, minAge: 0 });
     assert.strictEqual(report2.rows[0].quarantined, false, 'min-age 0 disables the quarantine');
-
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(dir2, { recursive: true, force: true });
   });
 
   test('buildUpdateReport: lookup failure surfaces as a row error, not a crash', async () => {
     const dir = stageTarget({ name: 'z', dependencies: { 'missing-pkg': '^1.0.0' } });
     const report = await update.buildUpdateReport({ dir, lookup, now: NOW });
     assert.strictEqual(report.rows[0].error, '404 for missing-pkg');
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('selectUpdates: default = non-breaking + non-quarantined; majors and fresh releases held', async () => {
@@ -288,7 +279,6 @@ describe('update', () => {
     assert.ok(logger.lines.some((line) => line.includes('stable-pkg')), 'table row printed');
     assert.ok(logger.lines.some((line) => line.includes('--dry-run') && line.includes('`omega update` installs')), 'dry-run hint names what a bare run does');
     assert.ok(!logger.lines.some((line) => line.includes('--apply')), 'no retired switch in the output');
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('runUpdate bare: installs via npu, holds quarantined + majors, warns on missing npu', async () => {
@@ -323,8 +313,6 @@ describe('update', () => {
     });
     assert.ok(calls2.every((cmd) => cmd.startsWith('npm install')), 'plain npm fallback');
     assert.ok(logger2.lines.some((line) => line.includes('WITHOUT the Socket supply-chain firewall')), 'loud note');
-
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('runUpdate --force-fresh: quarantined release installs', async () => {
@@ -336,7 +324,6 @@ describe('update', () => {
       execFn: (cmd) => calls.push(cmd),
     });
     assert.deepStrictEqual(calls, ['npu install fresh-pkg@2.1.0']);
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('formatReport: QUARANTINED status + legends + local skips', async () => {
@@ -351,7 +338,6 @@ describe('update', () => {
     assert.ok(lines.some((line) => line.includes('QUARANTINED = latest published < 7 days ago')));
     assert.ok(lines.some((line) => line.includes('major = breaking')));
     assert.ok(lines.some((line) => line.includes('skipped @omega.js/web (file:../x)')));
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('QUARANTINE_EXEMPT: the one allowlist holds the @omega.js family alone', () => {
@@ -406,6 +392,5 @@ describe('update', () => {
 
     assert.ok(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')), 'a held row');
     assert.ok(lines.some((line) => line.includes('@omega.js')), `the legend names the family:\n${lines.join('\n')}`);
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

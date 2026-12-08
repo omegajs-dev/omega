@@ -8,13 +8,13 @@
  * reads first), and the dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/server/index.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.SERVER_SERVICE_ACCOUNT;
+after(applyEnv({ SERVER_SERVICE_ACCOUNT: undefined }));
 
 const BRAND = { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' };
 const REPO = { provider: 'github', owner: 'fixture-org' };

@@ -11,9 +11,7 @@
  * testing.test.js.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { mkdtempSync } = require('node:fs');
-const { tmpdir } = require('node:os');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -38,7 +36,7 @@ const TWO_WEB_CONFIG = `{
 }`;
 
 function stageBrand({ config = TWO_WEB_CONFIG, dirs = ['web', 'admin'] } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'omega-targets-'));
+  const root = mkTmp('omega-targets-');
   jetpack.write(join(root, 'package.json'), { name: 'fixture-brand', private: true, workspaces: ['targets/*'] });
   jetpack.write(join(root, 'config', 'omega.json5'), config);
   for (const dir of dirs) {

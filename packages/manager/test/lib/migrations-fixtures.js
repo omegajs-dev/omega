@@ -3,9 +3,7 @@
  * of the FirestoreREST client and the auth admin, a service runner, and a users
  * doc already converged to the account schema.
  */
-const { mkdtempSync } = require('node:fs');
-const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+const { mkTmp } = require('@omega.js/devkit/test');
 
 const { OPERATIONS } = require('../../src/config.js');
 const { DEFAULT_USER } = require('../../src/services/migrations/lib/user-schema.js');
@@ -26,7 +24,7 @@ const tsObj = (iso) => ({
 });
 
 function stageBrand() {
-  return mkdtempSync(join(tmpdir(), 'omega-migrations-'));
+  return mkTmp('omega-migrations-');
 }
 
 function brandConfig(overrides = {}) {

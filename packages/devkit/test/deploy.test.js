@@ -4,7 +4,7 @@
  * layering, the dispatch plan shape (dry-run = the plan, nothing sent),
  * success/failure against an injected fetch, and the no-token error.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withOrigin } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
@@ -25,10 +25,9 @@ const {
 /** A brand tree: a root with `targets/site`, linked or registry-clean. */
 function stageBrandTree({ linked }) {
   const fs = require('node:fs');
-  const os = require('node:os');
   const path = require('node:path');
 
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-deploy-lane-')));
+  const scratch = mkTmp('omega-deploy-lane-');
   const targetDir = path.join(scratch, 'brand', 'targets', 'site');
   fs.mkdirSync(targetDir, { recursive: true });
   fs.mkdirSync(path.join(scratch, 'brand', 'config'), { recursive: true });
@@ -106,36 +105,27 @@ describe('deploy', () => {
 
   test('dispatchTarget: the repo from config, and the COMPOSED workflow name inside a brand (#847)', () => {
     const fs = require('node:fs');
-    const os = require('node:os');
     const path = require('node:path');
     const { dispatchTarget } = require('../src/deploy.js');
 
     const config = { brand: { id: 'acme' }, repo: { owner: 'Acme-Org' } };
-    const brandRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-dispatch-target-')));
+    const brandRoot = mkTmp('omega-dispatch-target-');
     const targetDir = path.join(brandRoot, 'targets', 'extension');
 
-    try {
-      fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
-      fs.mkdirSync(targetDir, { recursive: true });
-      fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), '{ brand: { id: \'acme\' }, targets: { extension: { type: \'extension\' } } }');
+    fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), '{ brand: { id: \'acme\' }, targets: { extension: { type: \'extension\' } } }');
 
-      // A target inside a brand: its CI lives at the BRAND ROOT under the
-      // per-target name the scaffold composed (#265).
-      assert.deepStrictEqual(dispatchTarget({ projectRoot: targetDir, config, workflow: 'publish.yml' }), { owner: 'Acme-Org', repo: 'acme-omega', workflow: 'extension-publish.yml' });
+    // A target inside a brand: its CI lives at the BRAND ROOT under the
+    // per-target name the scaffold composed.
+    assert.deepStrictEqual(dispatchTarget({ projectRoot: targetDir, config, workflow: 'publish.yml' }), { owner: 'Acme-Org', repo: 'acme-omega', workflow: 'extension-publish.yml' });
 
-      // Standalone: the framework's own file name, unchanged.
-      const standalone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-dispatch-standalone-')));
-      try {
-        assert.deepStrictEqual(dispatchTarget({ projectRoot: standalone, config, workflow: 'build.yml' }), { owner: 'Acme-Org', repo: 'acme-omega', workflow: 'build.yml' });
+    // Standalone: the framework's own file name, unchanged.
+    const standalone = mkTmp('omega-dispatch-standalone-');
+    assert.deepStrictEqual(dispatchTarget({ projectRoot: standalone, config, workflow: 'build.yml' }), { owner: 'Acme-Org', repo: 'acme-omega', workflow: 'build.yml' });
 
-        // Half an address addresses nothing: the repo rule is dispatchRepo's.
-        assert.throws(() => dispatchTarget({ projectRoot: standalone, config: { brand: { id: 'acme' } }, workflow: 'build.yml' }), { message: /brand repo to dispatch on/ });
-      } finally {
-        fs.rmSync(standalone, { recursive: true, force: true });
-      }
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    // Half an address addresses nothing: the repo rule is dispatchRepo's.
+    assert.throws(() => dispatchTarget({ projectRoot: standalone, config: { brand: { id: 'acme' } }, workflow: 'build.yml' }), { message: /brand repo to dispatch on/ });
   });
 
   test('resolveToken: GH_TOKEN → GITHUB_TOKEN → gh auth token → null', () => {
@@ -209,37 +199,31 @@ describe('deploy', () => {
   // ---- findLocalSpecs (what makes a tree LINKED, and so a snapshot lane, #872)
   test('findLocalSpecs lists tree-wide file: @omega.js specs', () => {
     const fs = require('node:fs');
-    const os = require('node:os');
     const path = require('node:path');
     const { findLocalSpecs } = require('../src/deploy.js');
 
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-deploy-guard-'));
-    try {
-      const targetDir = path.join(scratch, 'targets', 'site');
-      fs.mkdirSync(targetDir, { recursive: true });
-      fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ name: 'brand', private: true, workspaces: ['targets/*'] }));
-      fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({
-        name: 'site',
-        dependencies: { '@omega.js/web': 'file:../../monorepo/packages/web', '@omega.js/client': '^0.1.0' },
-      }));
+    const scratch = mkTmp('omega-deploy-guard-');
+    const targetDir = path.join(scratch, 'targets', 'site');
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ name: 'brand', private: true, workspaces: ['targets/*'] }));
+    fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({
+      name: 'site',
+      dependencies: { '@omega.js/web': 'file:../../monorepo/packages/web', '@omega.js/client': '^0.1.0' },
+    }));
 
-      const offenders = findLocalSpecs({ dir: targetDir });
-      assert.strictEqual(offenders.length, 1, 'exactly the file: spec is an offender');
-      assert.match(offenders[0], /@omega\.js\/web: file:/);
+    const offenders = findLocalSpecs({ dir: targetDir });
+    assert.strictEqual(offenders.length, 1, 'exactly the file: spec is an offender');
+    assert.match(offenders[0], /@omega\.js\/web: file:/);
 
-      // Registry-clean tree: an empty list, which is the push lane
-      fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({
-        name: 'site',
-        dependencies: { '@omega.js/web': '^0.1.0', '@omega.js/client': '^0.1.0' },
-      }));
-      assert.deepStrictEqual(findLocalSpecs({ dir: targetDir }), []);
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
+    // Registry-clean tree: an empty list, which is the push lane
+    fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({
+      name: 'site',
+      dependencies: { '@omega.js/web': '^0.1.0', '@omega.js/client': '^0.1.0' },
+    }));
+    assert.deepStrictEqual(findLocalSpecs({ dir: targetDir }), []);
   });
 
   test('resolveDeployLane: ONE lane for every brand with a repo, on omega-deploy (#915)', () => {
-    const fs = require('node:fs');
     const path = require('node:path');
     const { resolveDeployLane } = require('../src/deploy.js');
 
@@ -247,144 +231,117 @@ describe('deploy', () => {
     // mirror repo takes the snapshot on the deploy branch like any other brand,
     // and that repo's own default branch holds the composed workflows.
     const nested = stageBrandTree({ linked: false });
-    try {
-      const lane = resolveDeployLane({ dir: nested.targetDir, execFn: () => `${nested.scratch}\n` });
-      assert.deepStrictEqual({ mode: lane.mode, ref: lane.ref, nested: lane.nested, linked: lane.linked, brandRoot: lane.brandRoot }, { mode: 'snapshot', ref: 'omega-deploy', nested: true, linked: false, brandRoot: nested.brandRoot });
-    } finally {
-      fs.rmSync(nested.scratch, { recursive: true, force: true });
-    }
+    const nestedLane = resolveDeployLane({ dir: nested.targetDir, execFn: () => `${nested.scratch}\n` });
+    assert.deepStrictEqual({ mode: nestedLane.mode, ref: nestedLane.ref, nested: nestedLane.nested, linked: nestedLane.linked, brandRoot: nestedLane.brandRoot }, { mode: 'snapshot', ref: 'omega-deploy', nested: true, linked: false, brandRoot: nested.brandRoot });
 
     // Linked, its own repo: the packed tarballs never enter the real history
     const linked = stageBrandTree({ linked: true });
-    try {
-      const lane = resolveDeployLane({ dir: linked.targetDir, execFn: (cmd) => (cmd.includes('--show-toplevel') ? `${linked.brandRoot}\n` : 'feature\n') });
-      assert.deepStrictEqual({ mode: lane.mode, ref: lane.ref, nested: lane.nested, linked: lane.linked }, { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: true });
-    } finally {
-      fs.rmSync(linked.scratch, { recursive: true, force: true });
-    }
+    const linkedLane = resolveDeployLane({ dir: linked.targetDir, execFn: (cmd) => (cmd.includes('--show-toplevel') ? `${linked.brandRoot}\n` : 'feature\n') });
+    assert.deepStrictEqual({ mode: linkedLane.mode, ref: linkedLane.ref, nested: linkedLane.nested, linked: linkedLane.linked }, { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: true });
 
-    // Registry-clean and its own repo: the SAME lane (#915). The push lane, which
+    // Registry-clean and its own repo: the SAME lane. The push lane, which
     // committed the developer's branch and dispatched it, is gone: CI only ever
     // builds omega-deploy, whoever started the deploy.
     const plain = stageBrandTree({ linked: false });
-    try {
-      const lane = resolveDeployLane({
-        dir: plain.brandRoot,
-        execFn: (cmd) => (cmd.includes('--show-toplevel') ? `${plain.brandRoot}\n` : 'release/2\n'),
-      });
-      assert.deepStrictEqual({ mode: lane.mode, ref: lane.ref, nested: lane.nested, linked: lane.linked }, { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: false });
-    } finally {
-      fs.rmSync(plain.scratch, { recursive: true, force: true });
-    }
+    const plainLane = resolveDeployLane({
+      dir: plain.brandRoot,
+      execFn: (cmd) => (cmd.includes('--show-toplevel') ? `${plain.brandRoot}\n` : 'release/2\n'),
+    });
+    assert.deepStrictEqual({ mode: plainLane.mode, ref: plainLane.ref, nested: plainLane.nested, linked: plainLane.linked }, { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: false });
 
     // A brand outside git at all cannot snapshot: the dispatch alone, on whatever
     // the deploy branch already holds
     const loose = stageBrandTree({ linked: false });
-    try {
-      const lane = resolveDeployLane({
-        dir: loose.brandRoot,
-        execFn: () => { throw new Error('not a git repository'); },
-      });
-      assert.deepStrictEqual({ mode: lane.mode, ref: lane.ref, nested: lane.nested, repo: lane.repo }, { mode: 'dispatch', ref: 'omega-deploy', nested: false, repo: false });
-    } finally {
-      fs.rmSync(loose.scratch, { recursive: true, force: true });
-    }
+    const looseLane = resolveDeployLane({
+      dir: loose.brandRoot,
+      execFn: () => { throw new Error('not a git repository'); },
+    });
+    assert.deepStrictEqual({ mode: looseLane.mode, ref: looseLane.ref, nested: looseLane.nested, repo: looseLane.repo }, { mode: 'dispatch', ref: 'omega-deploy', nested: false, repo: false });
   });
 
   test('deployViaDispatch: the snapshot lane checks, composes, packs, pushes, restores, waits, THEN dispatches (#872, #915)', async () => {
-    const fs = require('node:fs');
     const order = [];
     const nested = stageBrandTree({ linked: true });
     let waitedFor = null;
 
-    try {
-      const result = await deployViaDispatch({
+    const result = await deployViaDispatch({
+      workflow: 'desktop-build.yml',
+      owner: 'Omega-JS-Stack',
+      repo: 'playground-omega',
+      dir: nested.targetDir,
+      token: 'tok',
+      execFn: () => `${nested.scratch}\n`,
+      fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
+      steps: {
+        ...laneSteps(order),
+        stage: async ({ dir }) => {
+          order.push(`stage:${dir}`);
+          return { staged: ['@omega.js/web'], restore: async () => order.push('restore') };
+        },
+        push: (options) => {
+          // The push is told what the stage produced, so it can refuse a tree
+          // whose ignore rules would drop it.
+          assert.deepStrictEqual(options.require, ['omega_modules', 'package-lock.json']);
+          order.push(`push:${options.ref}`);
+          return 'abc123';
+        },
+        // The ref has to RESOLVE to what the push just wrote before anything
+        // dispatches against it.
+        waitRef: async (options) => {
+          waitedFor = options;
+          order.push(`waitRef:${options.ref}`);
+        },
+        wait: async (options) => { order.push(`wait:${options.workflow}`); },
+      },
+    });
+
+    assert.deepStrictEqual(order, [
+      // The origin gate runs on every lane; a nested brand has no origin
+      // of its own, which the real gate answers as nothing to compare.
+      `origin:${nested.brandRoot}`,
+      'defaultBranch',
+      'heal',
+      // A nested brand's git toplevel is the enclosing repo's, so there is no
+      // checkout of the brand's own repo to be behind.
+      'workflows:main',
+      `stage:${nested.brandRoot}`,
+      'push:omega-deploy',
+      'restore',
+      'waitRef:omega-deploy',
+      'wait:desktop-build.yml',
+      'dispatch',
+    ]);
+    assert.strictEqual(waitedFor.sha, 'abc123', 'it waits for the sha the push returned');
+    assert.strictEqual(result.dispatched, true);
+    assert.strictEqual(result.lane.mode, 'snapshot');
+    assert.strictEqual(result.sha, 'abc123', 'the verb prints and follows the sha this deploy pushed (#902)');
+    assert.strictEqual(result.plan.body.ref, 'omega-deploy', 'the dispatch runs the ref the snapshot landed on');
+  });
+
+  test('deployViaDispatch: a failed snapshot restores the tree and never dispatches (#872)', async () => {
+    const order = [];
+    const nested = stageBrandTree({ linked: true });
+
+    await assert.rejects(deployViaDispatch({
         workflow: 'desktop-build.yml',
-        owner: 'Omega-JS-Stack',
-        repo: 'playground-omega',
+        owner: 'acme',
+        repo: 'acme-omega',
         dir: nested.targetDir,
         token: 'tok',
         execFn: () => `${nested.scratch}\n`,
         fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
         steps: {
           ...laneSteps(order),
-          stage: async ({ dir }) => {
-            order.push(`stage:${dir}`);
-            return { staged: ['@omega.js/web'], restore: async () => order.push('restore') };
-          },
-          push: (options) => {
-            // The push is told what the stage produced, so it can refuse a tree
-            // whose ignore rules would drop it (#872).
-            assert.deepStrictEqual(options.require, ['omega_modules', 'package-lock.json']);
-            order.push(`push:${options.ref}`);
-            return 'abc123';
-          },
-          // The ref has to RESOLVE to what the push just wrote before anything
-          // dispatches against it (#902).
-          waitRef: async (options) => {
-            waitedFor = options;
-            order.push(`waitRef:${options.ref}`);
-          },
-          wait: async (options) => { order.push(`wait:${options.workflow}`); },
+          stage: async () => ({ staged: [], restore: async () => order.push('restore') }),
+          push: async () => { throw new Error('remote rejected the snapshot'); },
+          wait: async () => order.push('wait'),
         },
-      });
+      }), { message: /remote rejected the snapshot/ });
 
-      assert.deepStrictEqual(order, [
-        // The origin gate runs on every lane (#934); a nested brand has no origin
-        // of its own, which the real gate answers as nothing to compare.
-        `origin:${nested.brandRoot}`,
-        'defaultBranch',
-        'heal',
-        // A nested brand's git toplevel is the enclosing repo's, so there is no
-        // checkout of the brand's own repo to be behind (#915).
-        'workflows:main',
-        `stage:${nested.brandRoot}`,
-        'push:omega-deploy',
-        'restore',
-        'waitRef:omega-deploy',
-        'wait:desktop-build.yml',
-        'dispatch',
-      ]);
-      assert.strictEqual(waitedFor.sha, 'abc123', 'it waits for the sha the push returned');
-      assert.strictEqual(result.dispatched, true);
-      assert.strictEqual(result.lane.mode, 'snapshot');
-      assert.strictEqual(result.sha, 'abc123', 'the verb prints and follows the sha this deploy pushed (#902)');
-      assert.strictEqual(result.plan.body.ref, 'omega-deploy', 'the dispatch runs the ref the snapshot landed on');
-    } finally {
-      fs.rmSync(nested.scratch, { recursive: true, force: true });
-    }
-  });
-
-  test('deployViaDispatch: a failed snapshot restores the tree and never dispatches (#872)', async () => {
-    const fs = require('node:fs');
-    const order = [];
-    const nested = stageBrandTree({ linked: true });
-
-    try {
-      await assert.rejects(deployViaDispatch({
-          workflow: 'desktop-build.yml',
-          owner: 'acme',
-          repo: 'acme-omega',
-          dir: nested.targetDir,
-          token: 'tok',
-          execFn: () => `${nested.scratch}\n`,
-          fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
-          steps: {
-            ...laneSteps(order),
-            stage: async () => ({ staged: [], restore: async () => order.push('restore') }),
-            push: async () => { throw new Error('remote rejected the snapshot'); },
-            wait: async () => order.push('wait'),
-          },
-        }), { message: /remote rejected the snapshot/ });
-
-      assert.deepStrictEqual(order, [`origin:${nested.brandRoot}`, 'defaultBranch', 'heal', 'workflows:main', 'restore'], 'the tree goes back, and nothing else runs');
-    } finally {
-      fs.rmSync(nested.scratch, { recursive: true, force: true });
-    }
+    assert.deepStrictEqual(order, [`origin:${nested.brandRoot}`, 'defaultBranch', 'heal', 'workflows:main', 'restore'], 'the tree goes back, and nothing else runs');
   });
 
   test('deployViaDispatch: a PLAIN brand takes the same one lane, and a brand outside git only dispatches (#915)', async () => {
-    const fs = require('node:fs');
     const plain = stageBrandTree({ linked: false });
     const order = [];
     const steps = {
@@ -406,38 +363,34 @@ describe('deploy', () => {
       steps,
     };
 
-    try {
-      // The push lane is gone (#915): a registry-clean brand that owns its repo
-      // snapshots to omega-deploy like every other brand, and its own branch is
-      // never committed for it.
-      const result = await deployViaDispatch({ ...base });
-      assert.deepStrictEqual(order, [
-        // The origin gate, on every lane (#934)
-        `origin:${plain.brandRoot}`,
-        // Registry-clean: the brand's own lock ships, so the gate runs next (#938)
-        `lockfile:${plain.brandRoot}`,
-        'defaultBranch',
-        'heal',
-        'behind:main',
-        'workflows:main',
-        'push:omega-deploy',
-        'waitRef',
-        'wait',
-        'dispatch',
-      ]);
-      assert.strictEqual(result.sha, 'abc1234567890', 'every lane pushes a snapshot the follower can hold the run to (#902)');
-      assert.strictEqual(result.lane.mode, 'snapshot');
+    // The push lane is gone: a registry-clean brand that owns its repo
+    // snapshots to omega-deploy like every other brand, and its own branch is
+    // never committed for it.
+    const result = await deployViaDispatch({ ...base });
+    assert.deepStrictEqual(order, [
+      // The origin gate, on every lane
+      `origin:${plain.brandRoot}`,
+      // Registry-clean: the brand's own lock ships, so the gate runs next
+      `lockfile:${plain.brandRoot}`,
+      'defaultBranch',
+      'heal',
+      'behind:main',
+      'workflows:main',
+      'push:omega-deploy',
+      'waitRef',
+      'wait',
+      'dispatch',
+    ]);
+    assert.strictEqual(result.sha, 'abc1234567890', 'every lane pushes a snapshot the follower can hold the run to (#902)');
+    assert.strictEqual(result.lane.mode, 'snapshot');
 
-      // A brand outside git altogether: nothing to snapshot FROM, so the dispatch
-      // is the whole lane, never a raw `fatal: not a git repository`.
-      order.length = 0;
-      const loose = await deployViaDispatch({ ...base, execFn: () => { throw new Error('not a git repository'); } });
-      assert.deepStrictEqual(order, [`origin:${plain.brandRoot}`, 'wait', 'dispatch'], 'no repo: no delivery at all, and no git error; the origin gate still runs, because the dispatch still acts on the derived repo (#934)');
-      assert.strictEqual(loose.lane.mode, 'dispatch');
-      assert.strictEqual(loose.plan.body.ref, 'omega-deploy', 'and it dispatches the one branch CI builds');
-    } finally {
-      fs.rmSync(plain.scratch, { recursive: true, force: true });
-    }
+    // A brand outside git altogether: nothing to snapshot FROM, so the dispatch
+    // is the whole lane, never a raw `fatal: not a git repository`.
+    order.length = 0;
+    const loose = await deployViaDispatch({ ...base, execFn: () => { throw new Error('not a git repository'); } });
+    assert.deepStrictEqual(order, [`origin:${plain.brandRoot}`, 'wait', 'dispatch'], 'no repo: no delivery at all, and no git error; the origin gate still runs, because the dispatch still acts on the derived repo (#934)');
+    assert.strictEqual(loose.lane.mode, 'dispatch');
+    assert.strictEqual(loose.plan.body.ref, 'omega-deploy', 'and it dispatches the one branch CI builds');
   });
 
   test('deliverLane: a checkout BEHIND the default branch refuses, naming the fix (#915)', async () => {
@@ -562,43 +515,37 @@ describe('deploy', () => {
   });
 
   test('deployViaDispatch: a dry run reports the lane and touches neither git nor the network (#872)', async () => {
-    const fs = require('node:fs');
     const nested = stageBrandTree({ linked: true });
     const order = [];
     const lines = [];
 
-    try {
-      const result = await deployViaDispatch({
-        workflow: 'desktop-build.yml',
-        owner: 'acme',
-        repo: 'acme-omega',
-        dir: nested.targetDir,
-        dryRun: true,
-        execFn: () => `${nested.scratch}\n`,
-        fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
-        logger: { log: (line) => lines.push(line) },
-        steps: {
-          ...laneSteps(order),
-          stage: async () => { order.push('stage'); return { staged: [], restore: async () => {} }; },
-          push: () => order.push('snapshot'),
-        },
-      });
+    const result = await deployViaDispatch({
+      workflow: 'desktop-build.yml',
+      owner: 'acme',
+      repo: 'acme-omega',
+      dir: nested.targetDir,
+      dryRun: true,
+      execFn: () => `${nested.scratch}\n`,
+      fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
+      logger: { log: (line) => lines.push(line) },
+      steps: {
+        ...laneSteps(order),
+        stage: async () => { order.push('stage'); return { staged: [], restore: async () => {} }; },
+        push: () => order.push('snapshot'),
+      },
+    });
 
-      assert.deepStrictEqual(order, [`origin:${nested.brandRoot}`], 'a dry run runs the read-only origin gate (#934) and no other step, the gh-pages heal included (#922)');
-      assert.strictEqual(result.dispatched, false);
-      assert.strictEqual(result.lane.mode, 'snapshot');
-      assert.strictEqual(result.plan.body.ref, 'omega-deploy');
+    assert.deepStrictEqual(order, [`origin:${nested.brandRoot}`], 'a dry run runs the read-only origin gate (#934) and no other step, the gh-pages heal included (#922)');
+    assert.strictEqual(result.dispatched, false);
+    assert.strictEqual(result.lane.mode, 'snapshot');
+    assert.strictEqual(result.plan.body.ref, 'omega-deploy');
 
-      // The workflow half of the plan, read off DISK so the preview costs no
-      // network call (#915): this fixture composed none, so it says so.
-      assert.ok(lines.some((line) => line.includes('.github/workflows') && line.includes('omega-deploy')), `the dry run names the workflow plan and the branch the folder would go to (got ${JSON.stringify(lines)})`);
-    } finally {
-      fs.rmSync(nested.scratch, { recursive: true, force: true });
-    }
+    // The workflow half of the plan, read off DISK so the preview costs no
+    // network call: this fixture composed none, so it says so.
+    assert.ok(lines.some((line) => line.includes('.github/workflows') && line.includes('omega-deploy')), `the dry run names the workflow plan and the branch the folder would go to (got ${JSON.stringify(lines)})`);
   });
 
   test('resolveDeployLane: a LINKED brand outside any git repo refuses BY NAME (#872)', () => {
-    const fs = require('node:fs');
     const { resolveDeployLane } = require('../src/deploy.js');
 
     // The shape: `omega i local` in a folder nobody ran `git init` in. The lane
@@ -607,20 +554,15 @@ describe('deploy', () => {
     // `fatal: not a git repository`.
     const loose = stageBrandTree({ linked: true });
 
-    try {
-      assert.throws(() => resolveDeployLane({ dir: loose.targetDir, execFn: () => { throw new Error('fatal: not a git repository'); } }), (error) => {
-          assert.match(error.message, /a linked brand needs a git repo to snapshot from/);
-          assert.match(error.message, /git init/, 'and the two ways out');
-          assert.match(error.message, /omega i live/);
-          return true;
-        });
-    } finally {
-      fs.rmSync(loose.scratch, { recursive: true, force: true });
-    }
+    assert.throws(() => resolveDeployLane({ dir: loose.targetDir, execFn: () => { throw new Error('fatal: not a git repository'); } }), (error) => {
+        assert.match(error.message, /a linked brand needs a git repo to snapshot from/);
+        assert.match(error.message, /git init/, 'and the two ways out');
+        assert.match(error.message, /omega i live/);
+        return true;
+      });
   });
 
   test('deployViaDispatch: a LINKED brand that owns its repo checks it is current, composes, then snapshots (#872, #915)', async () => {
-    const fs = require('node:fs');
     const linked = stageBrandTree({ linked: true });
     const order = [];
     const steps = {
@@ -631,113 +573,99 @@ describe('deploy', () => {
       wait: async () => order.push('wait'),
     };
 
-    try {
-      // GitHub registers a workflow from the repo's DEFAULT branch, and the
-      // snapshot branch is not it: the composed workflow files reach that branch
-      // through the deploy's own data-api commit, and NOTHING else does (#915).
-      await deployViaDispatch({
-        workflow: 'website-build.yml',
-        owner: 'acme',
-        repo: 'acme-omega',
-        dir: linked.targetDir,
-        token: 'tok',
-        execFn: (cmd) => (cmd.includes('--show-toplevel') ? `${linked.brandRoot}\n` : 'main\n'),
-        fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
-        steps,
-      });
+    // GitHub registers a workflow from the repo's DEFAULT branch, and the
+    // snapshot branch is not it: the composed workflow files reach that branch
+    // through the deploy's own data-api commit, and NOTHING else does.
+    await deployViaDispatch({
+      workflow: 'website-build.yml',
+      owner: 'acme',
+      repo: 'acme-omega',
+      dir: linked.targetDir,
+      token: 'tok',
+      execFn: (cmd) => (cmd.includes('--show-toplevel') ? `${linked.brandRoot}\n` : 'main\n'),
+      fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
+      steps,
+    });
 
-      assert.deepStrictEqual(order, [
-        `origin:${linked.brandRoot}`,
-        'defaultBranch',
-        'heal',
-        'behind:main',
-        'workflows:main',
-        'stage',
-        'push:omega-deploy',
-        'restore',
-        'waitRef:omega-deploy@abc1234567890',
-        'wait',
-        'dispatch',
-      ]);
-    } finally {
-      fs.rmSync(linked.scratch, { recursive: true, force: true });
-    }
+    assert.deepStrictEqual(order, [
+      `origin:${linked.brandRoot}`,
+      'defaultBranch',
+      'heal',
+      'behind:main',
+      'workflows:main',
+      'stage',
+      'push:omega-deploy',
+      'restore',
+      'waitRef:omega-deploy@abc1234567890',
+      'wait',
+      'dispatch',
+    ]);
   });
 
   test('deployViaDispatch: a snapshot the BRAND ROOT already pushed is dispatched against, never pushed again (#901)', async () => {
-    const fs = require('node:fs');
     const { laneLabel } = require('../src/deploy.js');
     const nested = stageBrandTree({ linked: true });
     const order = [];
     const lines = [];
 
-    try {
-      const result = await deployViaDispatch({
-        workflow: 'desktop-build.yml',
-        owner: 'Omega-JS-Stack',
-        repo: 'playground-omega',
-        dir: nested.targetDir,
-        token: 'tok',
-        // The sha the brand-root fan-out put on this lane's ref before it
-        // spawned a single target (#901).
-        snapshot: 'abc1234567890',
-        logger: { log: (line) => lines.push(line) },
-        execFn: () => `${nested.scratch}\n`,
-        fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
-        steps: {
-          ...laneSteps(order),
-          stage: async () => { order.push('stage'); return { staged: [], restore: async () => order.push('restore') }; },
-          push: (options) => order.push(`push:${options.ref}`),
-          waitRef: async () => order.push('waitRef'),
-          wait: async (options) => order.push(`wait:${options.ref}`),
-        },
-      });
+    const result = await deployViaDispatch({
+      workflow: 'desktop-build.yml',
+      owner: 'Omega-JS-Stack',
+      repo: 'playground-omega',
+      dir: nested.targetDir,
+      token: 'tok',
+      // The sha the brand-root fan-out put on this lane's ref before it
+      // spawned a single target.
+      snapshot: 'abc1234567890',
+      logger: { log: (line) => lines.push(line) },
+      execFn: () => `${nested.scratch}\n`,
+      fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
+      steps: {
+        ...laneSteps(order),
+        stage: async () => { order.push('stage'); return { staged: [], restore: async () => order.push('restore') }; },
+        push: (options) => order.push(`push:${options.ref}`),
+        waitRef: async () => order.push('waitRef'),
+        wait: async (options) => order.push(`wait:${options.ref}`),
+      },
+    });
 
-      assert.deepStrictEqual(order, ['wait:omega-deploy', 'dispatch'], 'no compare, no stage, no second push: the wait and the dispatch stay');
-      assert.strictEqual(result.dispatched, true);
-      assert.strictEqual(result.sha, 'abc1234567890', 'the run\'s snapshot is what this verb prints and follows (#902)');
-      assert.strictEqual(result.plan.body.ref, 'omega-deploy', 'the dispatch runs the ref the root snapshot landed on');
-      assert.ok(lines.some((line) => line.includes('abc1234')), 'the run says which snapshot it is dispatching against');
+    assert.deepStrictEqual(order, ['wait:omega-deploy', 'dispatch'], 'no compare, no stage, no second push: the wait and the dispatch stay');
+    assert.strictEqual(result.dispatched, true);
+    assert.strictEqual(result.sha, 'abc1234567890', 'the run\'s snapshot is what this verb prints and follows (#902)');
+    assert.strictEqual(result.plan.body.ref, 'omega-deploy', 'the dispatch runs the ref the root snapshot landed on');
+    assert.ok(lines.some((line) => line.includes('abc1234')), 'the run says which snapshot it is dispatching against');
 
-      // The dispatch line every verb prints carries the same sha, so a fan-out
-      // log shows every target running the ONE snapshot.
-      assert.strictEqual(laneLabel(result.lane, 'abc1234567890'), 'snapshot lane, ref omega-deploy @ abc1234');
-      assert.strictEqual(laneLabel(result.lane), 'snapshot lane, ref omega-deploy', 'a verb that pushed its own snapshot prints what it always did');
-    } finally {
-      fs.rmSync(nested.scratch, { recursive: true, force: true });
-    }
+    // The dispatch line every verb prints carries the same sha, so a fan-out
+    // log shows every target running the ONE snapshot.
+    assert.strictEqual(laneLabel(result.lane, 'abc1234567890'), 'snapshot lane, ref omega-deploy @ abc1234');
+    assert.strictEqual(laneLabel(result.lane), 'snapshot lane, ref omega-deploy', 'a verb that pushed its own snapshot prints what it always did');
   });
 
   test('deployViaDispatch: a snapshot sha on a repo-less brand is an ERROR: there is nothing to skip (#901)', async () => {
-    const fs = require('node:fs');
     const plain = stageBrandTree({ linked: false });
     const order = [];
 
-    try {
-      await assert.rejects(deployViaDispatch({
-          workflow: 'website-build.yml',
-          owner: 'acme',
-          repo: 'acme-omega',
-          dir: plain.brandRoot,
-          token: 'tok',
-          snapshot: 'abc1234567890',
-          execFn: () => { throw new Error('not a git repository'); },
-          fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
-          steps: {
-            ...laneSteps(order),
-            push: () => order.push('snapshot'),
-            wait: () => order.push('wait'),
-          },
-        }), (error) => {
-          assert.match(error.message, /--snapshot/);
-          assert.match(error.message, /dispatch lane/, 'the refusal names the lane this deploy is actually on');
-          return true;
-        });
+    await assert.rejects(deployViaDispatch({
+        workflow: 'website-build.yml',
+        owner: 'acme',
+        repo: 'acme-omega',
+        dir: plain.brandRoot,
+        token: 'tok',
+        snapshot: 'abc1234567890',
+        execFn: () => { throw new Error('not a git repository'); },
+        fetchFn: async () => { order.push('dispatch'); return { status: 204 }; },
+        steps: {
+          ...laneSteps(order),
+          push: () => order.push('snapshot'),
+          wait: () => order.push('wait'),
+        },
+      }), (error) => {
+        assert.match(error.message, /--snapshot/);
+        assert.match(error.message, /dispatch lane/, 'the refusal names the lane this deploy is actually on');
+        return true;
+      });
 
-      assert.deepStrictEqual(order, [], 'the refusal is before any step');
-    } finally {
-      fs.rmSync(plain.scratch, { recursive: true, force: true });
-    }
+    assert.deepStrictEqual(order, [], 'the refusal is before any step');
   });
 
   test('deliverLane: the one lane checks, composes, packs, pushes, restores, and returns the sha (#901, #915)', async () => {
@@ -857,42 +785,36 @@ describe('deploy', () => {
       fetchFn: async () => { throw new Error('a dry run never fetches'); },
     };
 
-    try {
-      // No lock at all: the runner's `npm ci` would die, so the plan refuses now.
-      await assert.rejects(deployViaDispatch({ ...base, dir: plain.targetDir, execFn: () => `${plain.scratch}\n` }), (error) => {
-          assert.strictEqual(error.refusal, true);
-          assert.match(error.message, /has no package-lock\.json/);
-          assert.match(error.message, /omega i live/);
-          return true;
-        });
+    // No lock at all: the runner's `npm ci` would die, so the plan refuses now.
+    await assert.rejects(deployViaDispatch({ ...base, dir: plain.targetDir, execFn: () => `${plain.scratch}\n` }), (error) => {
+        assert.strictEqual(error.refusal, true);
+        assert.match(error.message, /has no package-lock\.json/);
+        assert.match(error.message, /omega i live/);
+        return true;
+      });
 
-      // The local era's link in the lock: refused by name.
-      const lockPath = path.join(plain.brandRoot, 'package-lock.json');
-      const lock = (web) => JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/@omega.js/web': web } });
-      fs.writeFileSync(lockPath, lock({ resolved: '../../packages/web', link: true }));
-      await assert.rejects(deployViaDispatch({ ...base, dir: plain.targetDir, execFn: () => `${plain.scratch}\n` }), { message: /targets\/site: @omega\.js\/web \^0\.1\.0 is locked as a link to \.\.\/\.\.\/packages\/web/ });
+    // The local era's link in the lock: refused by name.
+    const lockPath = path.join(plain.brandRoot, 'package-lock.json');
+    const lock = (web) => JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/@omega.js/web': web } });
+    fs.writeFileSync(lockPath, lock({ resolved: '../../packages/web', link: true }));
+    await assert.rejects(deployViaDispatch({ ...base, dir: plain.targetDir, execFn: () => `${plain.scratch}\n` }), { message: /targets\/site: @omega\.js\/web \^0\.1\.0 is locked as a link to \.\.\/\.\.\/packages\/web/ });
 
-      // A registry entry satisfying `^0.1.0`: the plan goes through.
-      fs.writeFileSync(lockPath, lock({ version: '0.1.4', resolved: 'https://registry.npmjs.org/@omega.js/web/-/web-0.1.4.tgz' }));
-      const result = await deployViaDispatch({ ...base, dir: plain.targetDir, execFn: () => `${plain.scratch}\n` });
-      assert.strictEqual(result.dispatched, false);
-      assert.strictEqual(result.lane.linked, false);
+    // A registry entry satisfying `^0.1.0`: the plan goes through.
+    fs.writeFileSync(lockPath, lock({ version: '0.1.4', resolved: 'https://registry.npmjs.org/@omega.js/web/-/web-0.1.4.tgz' }));
+    const result = await deployViaDispatch({ ...base, dir: plain.targetDir, execFn: () => `${plain.scratch}\n` });
+    assert.strictEqual(result.dispatched, false);
+    assert.strictEqual(result.lane.linked, false);
 
-      // Linked, no lock at all: the pack step writes that lane's lock, so no gate.
-      const linkedResult = await deployViaDispatch({ ...base, dir: linked.targetDir, execFn: () => `${linked.scratch}\n` });
-      assert.strictEqual(linkedResult.lane.linked, true);
-      assert.strictEqual(linkedResult.dispatched, false);
-    } finally {
-      fs.rmSync(plain.scratch, { recursive: true, force: true });
-      fs.rmSync(linked.scratch, { recursive: true, force: true });
-    }
+    // Linked, no lock at all: the pack step writes that lane's lock, so no gate.
+    const linkedResult = await deployViaDispatch({ ...base, dir: linked.targetDir, execFn: () => `${linked.scratch}\n` });
+    assert.strictEqual(linkedResult.lane.linked, true);
+    assert.strictEqual(linkedResult.dispatched, false);
   });
 
   // ---- #934: the origin gate
   test('deliverLane: an origin that is not the derived source repo REFUSES first, before the lockfile, a read or a push (#934)', async () => {
     const fs = require('node:fs');
     const path = require('node:path');
-    const { execFileSync } = require('node:child_process');
     const { deliverLane } = require('../src/deploy.js');
     const { assertOriginMatches } = require('../src/git-remote.js');
     const plain = stageBrandTree({ linked: false });
@@ -901,63 +823,52 @@ describe('deploy', () => {
     // A real checkout whose origin a transfer left behind: the config derives
     // Acme-Org/acme-omega, and the snapshot would be pushed there.
     fs.writeFileSync(path.join(plain.brandRoot, 'config', 'omega.json5'), '{ brand: { id: \'acme\' }, repo: { owner: \'Acme-Org\' } }');
-    execFileSync('git', ['-C', plain.brandRoot, 'init', '-q']);
-    execFileSync('git', ['-C', plain.brandRoot, 'remote', 'add', 'origin', 'https://github.com/Other-Org/acme-omega.git']);
+    withOrigin(plain.brandRoot, 'https://github.com/Other-Org/acme-omega.git');
 
-    try {
-      await assert.rejects((() => deliverLane({
-          lane: { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: false, repo: true, brandRoot: plain.brandRoot },
-          owner: 'Acme-Org',
-          repo: 'acme-omega',
-          token: 'tok',
-          steps: {
-            ...laneSteps(order),
-            // The REAL gate, recorded: the steps seam carries the order, git and
-            // the config load are real.
-            origin: (options) => {
-              order.push('origin');
-              assertOriginMatches({ dir: options.root });
-            },
-            push: () => order.push('push'),
-            waitRef: async () => order.push('waitRef'),
+    await assert.rejects((() => deliverLane({
+        lane: { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: false, repo: true, brandRoot: plain.brandRoot },
+        owner: 'Acme-Org',
+        repo: 'acme-omega',
+        token: 'tok',
+        steps: {
+          ...laneSteps(order),
+          // The REAL gate, recorded: the steps seam carries the order, git and
+          // the config load are real.
+          origin: (options) => {
+            order.push('origin');
+            assertOriginMatches({ dir: options.root });
           },
-        }))(), (error) => {
-          assert.strictEqual(error.message, 'origin is Other-Org/acme-omega but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
-          return true;
-        });
+          push: () => order.push('push'),
+          waitRef: async () => order.push('waitRef'),
+        },
+      }))(), (error) => {
+        assert.strictEqual(error.message, 'origin is Other-Org/acme-omega but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
+        return true;
+      });
 
-      assert.deepStrictEqual(order, ['origin'], 'no lockfile gate, no default-branch read, no workflow push, no snapshot');
-    } finally {
-      fs.rmSync(plain.scratch, { recursive: true, force: true });
-    }
+    assert.deepStrictEqual(order, ['origin'], 'no lockfile gate, no default-branch read, no workflow push, no snapshot');
   });
 
   test('deliverLane: the DEFAULT origin step is the real gate: a drifted checkout refuses with no step injected (#934)', async () => {
     const fs = require('node:fs');
     const path = require('node:path');
-    const { execFileSync } = require('node:child_process');
     const { deliverLane } = require('../src/deploy.js');
     const plain = stageBrandTree({ linked: false });
 
     fs.writeFileSync(path.join(plain.brandRoot, 'config', 'omega.json5'), '{ brand: { id: \'acme\' }, repo: { owner: \'Acme-Org\' } }');
-    execFileSync('git', ['-C', plain.brandRoot, 'init', '-q']);
-    execFileSync('git', ['-C', plain.brandRoot, 'remote', 'add', 'origin', 'git@github.com:Acme-Org/acme-site.git']);
+    withOrigin(plain.brandRoot, 'git@github.com:Acme-Org/acme-site.git');
 
-    try {
-      // No `steps` at all: LANE_STEPS as shipped. Were the origin step not wired
-      // to the gate, the real lockfile gate would refuse next (this fixture has
-      // no lock), with another message, and nothing here reaches the network.
-      await assert.rejects((() => deliverLane({
-          lane: { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: false, repo: true, brandRoot: plain.brandRoot },
-          owner: 'Acme-Org',
-          repo: 'acme-omega',
-          token: 'tok',
-        }))(), (error) => {
-          assert.strictEqual(error.message, 'origin is Acme-Org/acme-site but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
-          return true;
-        });
-    } finally {
-      fs.rmSync(plain.scratch, { recursive: true, force: true });
-    }
+    // No `steps` at all: LANE_STEPS as shipped. Were the origin step not wired
+    // to the gate, the real lockfile gate would refuse next (this fixture has
+    // no lock), with another message, and nothing here reaches the network.
+    await assert.rejects((() => deliverLane({
+        lane: { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: false, repo: true, brandRoot: plain.brandRoot },
+        owner: 'Acme-Org',
+        repo: 'acme-omega',
+        token: 'tok',
+      }))(), (error) => {
+        assert.strictEqual(error.message, 'origin is Acme-Org/acme-site but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
+        return true;
+      });
   });
 });

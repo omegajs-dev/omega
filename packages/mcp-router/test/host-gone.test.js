@@ -18,22 +18,18 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/devkit/test');
+const { describe, test, after, alive, endTree, mkTmp, readPid } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 
-const registry = require('../src/lib/registry.js');
+const { writeOverlay } = require('./helpers.js');
 
 const SLEEP_SERVER = path.join(__dirname, 'fixtures', 'sleep-server.js');
 const TREE_SERVER = path.join(__dirname, 'fixtures', 'tree-server.js');
 const DEEP_TREE_SERVER = path.join(__dirname, 'fixtures', 'deep-tree-server.js');
 const ROUTER = path.join(__dirname, '..', 'src', 'router.js');
-
-// The router process reads the fixture overlay; this side reads the bundled
-// layer alone, so a real user overlay cannot colour the expectations.
-const BUNDLED_ONLY = { overlayDir: path.join(os.tmpdir(), 'mcp-router-no-such-overlay') };
 
 const schema = { type: 'object', properties: {} };
 
@@ -48,15 +44,13 @@ const started = [];
  * @returns {object} The overlay dir and the marker files the fixtures write
  */
 const buildOverlay = (label) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), `mcp-router-${label}-`));
+  const root = mkTmp(`mcp-router-${label}-`);
   const overlayDir = path.join(root, 'servers');
   const pidFile = path.join(root, 'child.pid');
   const treeMarker = path.join(root, 'tree.json');
   const deepMarker = path.join(root, 'deep.json');
 
-  const entries = {
-    // Every bundled default off, by the one-key overlay the layering promises.
-    ...Object.fromEntries(Object.keys(registry.loadUpstreams(BUNDLED_ONLY)).map((name) => [name, { enabled: false }])),
+  writeOverlay(overlayDir, {
     'fixture-host': {
       enabled: true,
       command: 'node',
@@ -78,11 +72,7 @@ const buildOverlay = (label) => {
       env: { DEEP_MARKER: deepMarker },
       tools: [{ name: 'ping', description: 'Answer with pong.', inputSchema: schema }],
     },
-  };
-  for (const [name, config] of Object.entries(entries)) {
-    fs.mkdirSync(path.join(overlayDir, name), { recursive: true });
-    fs.writeFileSync(path.join(overlayDir, name, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
-  }
+  });
 
   return { overlayDir, pidFile, treeMarker, deepMarker };
 };
@@ -138,40 +128,15 @@ const startRouter = (overlayDir) => {
   return { router, request, notify };
 };
 
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/**
- * Poll a condition until it holds, or give up.
- *
- * @param {Function} condition - Called until it answers truthy
- * @param {number} timeout - How long to keep asking, in ms
- * @returns {Promise<*>} Whatever the condition last answered
- */
-const waitFor = async (condition, timeout) => {
-  const deadline = Date.now() + timeout;
-  let answer = condition();
-  while (!answer && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    answer = condition();
-  }
-  return answer;
-};
-
 /**
  * Handshake a router and spawn all three fixture upstreams through it.
  *
+ * @param {object} t - The case, whose waitFor polls the marker
  * @param {object} session - What startRouter answered
  * @param {object} markers - The marker files buildOverlay named
  * @returns {Promise<object>} The pids the fixtures reported, all running
  */
-const spawnFixtures = async ({ request, notify }, markers) => {
+const spawnFixtures = async (t, { request, notify }, markers) => {
   const initialized = await request('initialize', {
     protocolVersion: '2025-06-18',
     capabilities: {},
@@ -185,13 +150,12 @@ const spawnFixtures = async ({ request, notify }, markers) => {
     assert.strictEqual(called.result.content[0].text, 'pong', `${name} did not answer`);
   }
 
-  const child = Number(fs.readFileSync(markers.pidFile, 'utf8').trim());
+  const child = readPid(markers.pidFile);
   const tree = JSON.parse(fs.readFileSync(markers.treeMarker, 'utf8'));
-  const deep = await waitFor(
-    () => (fs.existsSync(markers.deepMarker) ? JSON.parse(fs.readFileSync(markers.deepMarker, 'utf8')) : null),
-    5000,
-  );
-  assert.ok(deep, 'the depth-2 fixture never reported its tree');
+  const deep = await t.waitFor(() => {
+    assert.ok(fs.existsSync(markers.deepMarker), 'the depth-2 fixture never reported its tree');
+    return JSON.parse(fs.readFileSync(markers.deepMarker, 'utf8'));
+  }, { timeout: 5000 });
   started.push(child, tree.grandchild, deep.mid, deep.leaf);
 
   assert.ok(alive(child), 'the upstream child is running');
@@ -204,50 +168,42 @@ const spawnFixtures = async ({ request, notify }, markers) => {
 /**
  * Assert nothing an upstream started outlived the router.
  *
+ * @param {object} t - The case, whose waitFor polls each pid
  * @param {object} pids - What spawnFixtures answered
  * @returns {Promise<void>} Resolves once every pid is gone
  */
-const assertTreesGone = async ({ child, tree, deep }) => {
-  assert.ok(await waitFor(() => !alive(child), 2000), `the child ${child} outlived the router`);
+const assertTreesGone = async (t, { child, tree, deep }) => {
+  await t.waitFor(() => assert.ok(!alive(child), `the child ${child} outlived the router`), { timeout: 2000 });
   // Nothing but the router knew these pids: a shutdown that skipped its grace,
   // or a capture that only went one level down, left them running for good.
-  assert.ok(await waitFor(() => !alive(tree.grandchild), 2000), `the grandchild ${tree.grandchild} outlived the router`);
-  assert.ok(await waitFor(() => !alive(deep.leaf), 2000), `the leaf ${deep.leaf} outlived the router`);
+  await t.waitFor(() => assert.ok(!alive(tree.grandchild), `the grandchild ${tree.grandchild} outlived the router`), { timeout: 2000 });
+  await t.waitFor(() => assert.ok(!alive(deep.leaf), `the leaf ${deep.leaf} outlived the router`), { timeout: 2000 });
 };
 
 describe('host-gone', () => {
   after(() => {
-    for (const pid of started) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // already gone — fine
-      }
-    }
+    for (const pid of started) endTree(pid, 'SIGKILL');
   });
 
-  test('ending the router stdin shuts it down and takes every tree with it', async () => {
+  test('ending the router stdin shuts it down and takes every tree with it', async (t) => {
     const markers = buildOverlay('host-gone');
     const session = startRouter(markers.overlayDir);
-    const pids = await spawnFixtures(session, markers);
+    const pids = await spawnFixtures(t, session, markers);
 
     const exited = new Promise((resolve) => session.router.once('exit', (code) => resolve(code)));
     session.router.stdin.end();
 
     // Long enough for the 2s grace the shutdown waits out, far short of a router
     // that never leaves at all.
-    const code = await Promise.race([
-      exited,
-      new Promise((resolve) => setTimeout(() => resolve('still running'), 8000)),
-    ]);
+    const code = await Promise.race([exited, delay(8000, 'still running')]);
     assert.strictEqual(code, 0, 'the router exits when the host goes away');
-    await assertTreesGone(pids);
+    await assertTreesGone(t, pids);
   });
 
-  test('a SIGTERM landing mid-shutdown joins it instead of exiting over it', async () => {
+  test('a SIGTERM landing mid-shutdown joins it instead of exiting over it', async (t) => {
     const markers = buildOverlay('host-sigterm');
     const session = startRouter(markers.overlayDir);
-    const pids = await spawnFixtures(session, markers);
+    const pids = await spawnFixtures(t, session, markers);
 
     const exited = new Promise((resolve) => session.router.once('exit', (code, signal) => resolve({ code, signal })));
     session.router.stdin.end();
@@ -256,14 +212,11 @@ describe('host-gone', () => {
     // shutdown is still waiting out its grace. A second shutdown run would find
     // every slot already emptied, await nothing, and exit(0) on top of the timers
     // that had yet to kill the trees.
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await delay(1000);
     if (session.router.exitCode === null) session.router.kill('SIGTERM');
 
-    const result = await Promise.race([
-      exited,
-      new Promise((resolve) => setTimeout(() => resolve({ code: 'still running' }), 8000)),
-    ]);
+    const result = await Promise.race([exited, delay(8000, { code: 'still running' })]);
     assert.strictEqual(result.code, 0, `the router left on its own terms (signal ${result.signal})`);
-    await assertTreesGone(pids);
+    await assertTreesGone(t, pids);
   });
 });

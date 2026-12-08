@@ -6,9 +6,9 @@
  * stubbed before dev.js loads, so nothing real can boot.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { setTimeout: delay } = require('node:timers/promises');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const childProcess = require('node:child_process');
@@ -25,7 +25,7 @@ childProcess.spawn = (command, args) => {
 };
 
 // The seam answers every `npm run start` leg itself and records it in `calls`
-const { captureConsole, calls } = require('./lib/onboard-seams.js');
+const { CONSOLE_METHODS, calls } = require('./lib/onboard-seams.js');
 
 /** The target folders a leg was started in, since `from`. */
 const legsSince = (from) => calls.slice(from).filter((call) => call.kind === 'dev').map((call) => path.basename(call.cwd));
@@ -59,7 +59,7 @@ const missingToolLine = (target, tool) => machineToolLine(
 
 /** A brand whose targets are `types`, each named for its type, declaring its framework and a `start` script. */
 function stageBrand(types = []) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-dev-zero-')));
+  const root = mkTmp('omega-dev-zero-');
   fs.mkdirSync(path.join(root, 'config'));
   fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
   brand: { id: 'empty-brand', name: 'Empty Brand', url: 'https://empty-brand.test' },
@@ -85,19 +85,16 @@ function stageBrand(types = []) {
 async function runDev(t, root, options, settleMs) {
   const cwd = process.cwd();
   const priorExitCode = process.exitCode;
-  const realExit = process.exit;
   const exits = [];
-  const capture = captureConsole();
+  const lines = captureConsole(t, CONSOLE_METHODS);
   // An exit is the run's end, so it stops here instead of ending the test process
-  process.exit = (code) => {
+  t.mock.method(process, 'exit', (code) => {
     exits.push(code ?? 0);
     throw Object.assign(new Error('process.exit'), { exited: true });
-  };
+  });
   t.after(() => {
-    process.exit = realExit;
     process.exitCode = priorExitCode;
     process.chdir(cwd);
-    capture.restore();
   });
 
   process.chdir(root);
@@ -107,14 +104,13 @@ async function runDev(t, root, options, settleMs) {
       failure = error;
       return error.exited ? 'exited' : 'threw';
     }),
-    new Promise((resolve) => setTimeout(() => resolve('running'), settleMs)),
+    delay(settleMs, 'running'),
   ]);
   const exitCode = process.exitCode;
-  capture.restore();
 
   // A thrown error is exit 1 through the CLI router; an explicit exit wins
   const code = exits.length ? exits[exits.length - 1] : (outcome === 'threw' ? 1 : exitCode);
-  const output = [capture.text(), outcome === 'threw' ? failure.message : ''].join('\n');
+  const output = [lines.join('\n'), outcome === 'threw' ? failure.message : ''].join('\n');
   return { outcome, exits, exitCode, code, failure, output };
 }
 

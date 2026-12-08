@@ -11,7 +11,7 @@
  * guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const { fieldsFor, segmentsFor, BACKEND_GROUP_KEYS } = require('../src/lib/backend-marketing.js');
@@ -24,9 +24,7 @@ const { emailProviderForRole } = require('@omega.js/config');
 const DOWN = '\x1B[B';
 
 // Tests must never see real credentials from the shell environment
-delete process.env.SENDGRID_API_KEY;
-delete process.env.OMEGA_WEBHOOK_KEY;
-delete process.env.CLOUDFLARE_TOKEN;
+after(applyEnv({ SENDGRID_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined, CLOUDFLARE_TOKEN: undefined }));
 
 const DOMAIN = 'fixture-brand.test';
 const BRAND_NAME = 'Fixture Brand';

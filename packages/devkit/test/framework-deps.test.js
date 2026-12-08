@@ -5,8 +5,7 @@
  * packages/web/test/framework-deps.test.js.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const os = require('node:os');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -14,7 +13,7 @@ const { frameworkDependencyNames, frameworkDepsPattern } = require('../src/frame
 
 // A framework package root carrying the given manifest.
 function makeFramework(manifest) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-framework-deps-'));
+  const dir = mkTmp('omega-framework-deps-');
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: '@omega.js/fake', ...manifest }));
   return dir;
 }

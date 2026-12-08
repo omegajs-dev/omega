@@ -1,12 +1,12 @@
 /**
  * omega-bin dispatcher — context detection (target framework / brand root) +
  * dispatch. Real execution, no mocks: committed fixtures for detection, an
- * os.tmpdir() scratch with a fake installed package for each dispatch case.
+ * temp-dir scratch with a fake installed package for each dispatch case.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+// The kit's `run` is `runChild` here: `run` is the dispatcher under test.
+const { describe, test, mkTmp, run: runChild, describeRun, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 const { findTarget, isBrandRoot, verbOf, isBoxVerbArgv, TARGET_SUBDIRS, MANAGER, run } = require('../src/omega-bin.js');
@@ -25,7 +25,7 @@ const DISPATCH = path.join(__dirname, 'fixtures', 'dispatch');
  * @returns {{ brandRoot: string, targetDir: string, distDir: string }}
  */
 function makeStagedBackend() {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-staged-'));
+  const scratch = mkTmp('omega-bin-staged-');
   const brandRoot = path.join(scratch, 'acme');
   const targetDir = path.join(brandRoot, 'targets', 'backend-api');
   const distDir = path.join(targetDir, 'dist');
@@ -65,7 +65,7 @@ function installManager(root, body) {
  * @returns {{ workDir: string, marker: string }}
  */
 function stageInstalledManager() {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-mgr-'));
+  const scratch = mkTmp('omega-bin-mgr-');
   fs.mkdirSync(path.join(scratch, '.git'), { recursive: true }); // bound the walk
   const workDir = path.join(scratch, 'clone');
   fs.mkdirSync(workDir);
@@ -84,7 +84,7 @@ function stageInstalledManager() {
  * @returns {{ workDir: string, invoke: (args: string[]) => object }}
  */
 function stageTargetless() {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-guard-'));
+  const scratch = mkTmp('omega-bin-guard-');
   const workDir = path.join(scratch, 'work');
   fs.mkdirSync(workDir);
   const runner = path.join(scratch, 'runner.js'); // outside workDir — it must stay empty
@@ -96,9 +96,7 @@ function stageTargetless() {
 
   return {
     workDir,
-    invoke: (args) => require('child_process').spawnSync(
-      process.execPath, [runner, ...args], { cwd: workDir, encoding: 'utf8' }
-    ),
+    invoke: (args) => runChild(process.execPath, [runner, ...args], { cwd: workDir }),
   };
 }
 
@@ -113,7 +111,7 @@ const BIN = path.join(__dirname, '..', 'src', 'omega-bin.js');
 function invokeBin({ scratch, hostName, cwd, args }) {
   const runner = path.join(scratch, 'runner.js');
   fs.writeFileSync(runner, `require(${JSON.stringify(BIN)}).run({ hostName: ${JSON.stringify(hostName)}, hostRun: () => console.log('HOST-RAN') });`);
-  return require('child_process').spawnSync(process.execPath, [runner, ...args], { cwd, encoding: 'utf8' });
+  return runChild(process.execPath, [runner, ...args], { cwd });
 }
 
 /**
@@ -122,7 +120,7 @@ function invokeBin({ scratch, hostName, cwd, args }) {
  * @returns {{ scratch: string, brandRoot: string, targetDir: string, deep: string }}
  */
 function stageBrandTarget() {
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-root-')));
+  const scratch = mkTmp('omega-bin-root-');
   const brandRoot = path.join(scratch, 'acme');
   const targetDir = path.join(brandRoot, 'targets', 'site');
   const deep = path.join(targetDir, 'src', 'pages');
@@ -142,7 +140,7 @@ function stageBrandTarget() {
  * @returns {{ root: string, marker: string }}
  */
 function stageMonorepo() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-mono-')));
+  const root = mkTmp('omega-bin-mono-');
   const marker = path.join(root, 'marker.txt');
   fs.mkdirSync(path.join(root, '.git'));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'omega', workspaces: ['packages/*'] }));
@@ -172,7 +170,7 @@ function stageMonorepo() {
 // through @omega.js/desktop — the host when it is desktop, else desktop
 // resolved from the cwd, else a refusal naming the install (#337).
 function stageBox({ hostName, installDesktop }) {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-box-'));
+  const scratch = mkTmp('omega-bin-box-');
   const workDir = path.join(scratch, 'work');
   fs.mkdirSync(workDir);
   const marker = path.join(scratch, 'marker.txt');
@@ -191,7 +189,7 @@ function stageBox({ hostName, installDesktop }) {
   return {
     workDir,
     marker,
-    invoke: (args) => require('child_process').spawnSync(process.execPath, [runner, ...args], { cwd: workDir, encoding: 'utf8' }),
+    invoke: (args) => runChild(process.execPath, [runner, ...args], { cwd: workDir }),
   };
 }
 
@@ -199,7 +197,7 @@ describe('omega-bin', () => {
   test('the dispatcher\'s frameworks are the target type rows\' frameworks: each one is a target, a package no row names is not', () => {
     // The dispatcher stays stdlib-only, so its framework list is a twin of the rows
     const { TARGET_TYPE_ROWS } = require('@omega.js/config/target-types');
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-rows-'));
+    const scratch = mkTmp('omega-bin-rows-');
     const stage = (dir, framework) => {
       const targetDir = path.join(scratch, dir);
       fs.mkdirSync(path.join(targetDir, '.git'), { recursive: true }); // bound the walk
@@ -256,7 +254,7 @@ describe('omega-bin', () => {
   });
 
   test('findTarget: no framework anywhere up the chain → null', () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-null-'));
+    const scratch = mkTmp('omega-bin-null-');
     assert.strictEqual(findTarget(scratch), null);
   });
 
@@ -312,7 +310,7 @@ describe('omega-bin', () => {
     assert.strictEqual(isBrandRoot(distDir), false, 'a staged dist/ carries a composed config but is output, not a root');
 
     // functions/ — the pre-pillar runtime cwd, same rule (both live in TARGET_SUBDIRS)
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-functions-'));
+    const scratch = mkTmp('omega-bin-functions-');
     fs.mkdirSync(path.join(scratch, 'functions', 'config'), { recursive: true });
     fs.writeFileSync(path.join(scratch, 'functions', 'config', 'omega.json5'), '{ brand: { id: "legacy" } }\n');
     assert.strictEqual(isBrandRoot(path.join(scratch, 'functions')), false);
@@ -329,7 +327,7 @@ describe('omega-bin', () => {
   test('findTarget: the walk stops at the nearest .git — a context outside the repo is never adopted', () => {
     // Outer dir = a framework target; inner repo = an unconfigured project. An
     // unbounded walk would climb out of the repo and dispatch the outer target.
-    const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-gitbound-'));
+    const outer = mkTmp('omega-bin-gitbound-');
     fs.writeFileSync(
       path.join(outer, 'package.json'),
       JSON.stringify({ name: 'outer', dependencies: { '@omega.js/web': '*' } })
@@ -351,24 +349,19 @@ describe('omega-bin', () => {
       name: '@omega.js/desktop',
       dir: repo,
     });
-
-    fs.rmSync(outer, { recursive: true, force: true });
   });
 
   // ─── run() dispatch ──────────────────────────────────────────────────────────
-  test('run(): no target context and no manager installed falls back to the HOST CLI (bootstrap case, e.g. a verb in a fresh dir)', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-boot-'));
+  test('run(): no target context and no manager installed falls back to the HOST CLI (bootstrap case, e.g. a verb in a fresh dir)', async (t) => {
+    const scratch = mkTmp('omega-bin-boot-');
     const cwd0 = process.cwd();
-    const error0 = console.error;
-    const notes = [];
+    const notes = captureConsole(t, ['error']);
     let ran = 0;
-    console.error = (...args) => { notes.push(args.join(' ')); };
     process.chdir(scratch);
     try {
       await run({ hostName: '@omega.js/web', hostRun: () => { ran += 1; } });
     } finally {
       process.chdir(cwd0);
-      console.error = error0;
     }
     assert.strictEqual(ran, 1);
     // The manager preference (#908) must not swallow this lane: with nothing
@@ -378,14 +371,12 @@ describe('omega-bin', () => {
     assert.doesNotMatch(note, /running @omega\.js\/manager/);
   });
 
-  test('run(): no target context dispatches to an INSTALLED manager, never the hoist-winner host (#908)', async () => {
+  test('run(): no target context dispatches to an INSTALLED manager, never the hoist-winner host (#908)', async (t) => {
     // The reported break: `npx omega onboard` in a fresh clone that had installed
     // only @omega.js/manager reached the BACKEND's CLI, which knows no such verb.
     const { workDir, marker } = stageInstalledManager();
     const cwd0 = process.cwd();
-    const error0 = console.error;
-    const notes = [];
-    console.error = (...args) => { notes.push(args.join(' ')); };
+    const notes = captureConsole(t, ['error']);
     process.chdir(workDir);
     try {
       await run({
@@ -395,7 +386,6 @@ describe('omega-bin', () => {
       });
     } finally {
       process.chdir(cwd0);
-      console.error = error0;
     }
 
     assert.strictEqual(fs.readFileSync(marker, 'utf8'), 'manager-dispatched');
@@ -415,9 +405,7 @@ describe('omega-bin', () => {
         + `.run({ hostName: '@omega.js/backend', hostRun: () => console.log('HOST-RAN') });`
     );
 
-    const out = require('child_process').spawnSync(
-      process.execPath, [runner, 'deploy', '--yes'], { cwd: workDir, encoding: 'utf8' }
-    );
+    const out = runChild(process.execPath, [runner, 'deploy', '--yes'], { cwd: workDir });
 
     assert.strictEqual(out.status, 1);
     assert.strictEqual(out.stdout.includes('HOST-RAN'), false);
@@ -438,7 +426,7 @@ describe('omega-bin', () => {
   });
 
   test('run(): cross-framework dispatch resolves the target\'s ./cli and calls run()', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-x-'));
+    const scratch = mkTmp('omega-bin-x-');
     const targetDir = path.join(scratch, 'targets', 'site');
     fs.mkdirSync(targetDir, { recursive: true });
     fs.writeFileSync(
@@ -472,11 +460,11 @@ describe('omega-bin', () => {
     assert.strictEqual(fs.readFileSync(marker, 'utf8'), 'dispatched');
   });
 
-  test('run(): a brand-SHAPED dir with no manager installed falls back to the HOST CLI with a note (#194)', async () => {
+  test('run(): a brand-SHAPED dir with no manager installed falls back to the HOST CLI with a note (#194)', async (t) => {
     // A verb's ensureTarget scaffolds config/omega.json5 into a STANDALONE project before
     // the framework dep lands in its package.json — brand-shaped, but no manager to
     // dispatch to. The dispatcher must not dead-end there.
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-nomgr-'));
+    const scratch = mkTmp('omega-bin-nomgr-');
     const targetDir = path.join(scratch, 'fresh-target');
     fs.mkdirSync(path.join(targetDir, 'config'), { recursive: true });
     fs.mkdirSync(path.join(targetDir, '.git'), { recursive: true }); // bound the walk inside the scratch
@@ -487,16 +475,13 @@ describe('omega-bin', () => {
     fs.writeFileSync(path.join(targetDir, 'config', 'omega.json5'), '{ brand: { id: "fresh-target" } }\n');
 
     const cwd0 = process.cwd();
-    const error0 = console.error;
-    const notes = [];
+    const notes = captureConsole(t, ['error']);
     let ran = 0;
-    console.error = (...args) => { notes.push(args.join(' ')); };
     process.chdir(targetDir);
     try {
       await run({ hostName: '@omega.js/web', hostRun: () => { ran += 1; } });
     } finally {
       process.chdir(cwd0);
-      console.error = error0;
     }
 
     assert.strictEqual(ran, 1);
@@ -506,11 +491,11 @@ describe('omega-bin', () => {
     assert.ok(note.includes(targetDir), `note names the brand-shaped dir: ${note}`);
   });
 
-  test('run(): the MANAGER host in a brand-shaped dir never says to install what it is running (#276)', async () => {
+  test('run(): the MANAGER host in a brand-shaped dir never says to install what it is running (#276)', async (t) => {
     // The fresh brand-template clone: brand-shaped, nothing installed, and the
     // host IS the manager. "Install @omega.js/manager" would name the thing
     // about to run — that wording is for framework hosts only.
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-mgrhost-'));
+    const scratch = mkTmp('omega-bin-mgrhost-');
     const cloneDir = path.join(scratch, 'clone');
     fs.mkdirSync(path.join(cloneDir, 'config'), { recursive: true });
     fs.mkdirSync(path.join(cloneDir, '.git'), { recursive: true }); // bound the walk inside the scratch
@@ -521,16 +506,13 @@ describe('omega-bin', () => {
     fs.writeFileSync(path.join(cloneDir, 'config', 'omega.json5'), '{ brand: { id: "clone" } }\n');
 
     const cwd0 = process.cwd();
-    const error0 = console.error;
-    const notes = [];
+    const notes = captureConsole(t, ['error']);
     let ran = 0;
-    console.error = (...args) => { notes.push(args.join(' ')); };
     process.chdir(cloneDir);
     try {
       await run({ hostName: '@omega.js/manager', hostRun: () => { ran += 1; } });
     } finally {
       process.chdir(cwd0);
-      console.error = error0;
     }
 
     assert.strictEqual(ran, 1);
@@ -544,7 +526,7 @@ describe('omega-bin', () => {
     // The brand fallback (#194) must not soften this branch: the target names a
     // DIFFERENT framework, so running the host's CLI would run the wrong tool.
     // Real execution in a child process — this path calls process.exit(1).
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-xfail-'));
+    const scratch = mkTmp('omega-bin-xfail-');
     const targetDir = path.join(scratch, 'site');
     fs.mkdirSync(targetDir, { recursive: true });
     fs.writeFileSync(
@@ -558,7 +540,7 @@ describe('omega-bin', () => {
         + `.run({ hostName: '@omega.js/desktop', hostRun: () => console.log('HOST-RAN') });`
     );
 
-    const out = require('child_process').spawnSync(process.execPath, [runner], { cwd: targetDir, encoding: 'utf8' });
+    const out = runChild(process.execPath, [runner], { cwd: targetDir });
     assert.strictEqual(out.status, 1);
     assert.strictEqual(out.stdout.includes('HOST-RAN'), false);
     assert.match(out.stderr, /could not resolve '@omega\.js\/web\/cli'/);
@@ -601,7 +583,7 @@ describe('omega-bin', () => {
     const { invoke } = stageTargetless();
     for (const args of [[], ['onboard'], ['new'], ['status'], ['help'], ['--help'], ['deploy', '--help'], ['version'], ['-v'], ['cwd'], ['logs']]) {
       const out = invoke(args);
-      assert.strictEqual(out.status, 0, `${args.join(' ') || '(bare)'} must still run: ${out.stderr}`);
+      assert.strictEqual(out.status, 0, `${args.join(' ') || '(bare)'} must still run: ${describeRun(out)}`);
       assert.ok(out.stdout.includes('HOST-RAN'), `${args.join(' ') || '(bare)'} reaches the host CLI`);
     }
   });
@@ -616,7 +598,7 @@ describe('omega-bin', () => {
   });
 
   test('run(): brand root dispatches to @omega.js/manager\'s ./cli', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-brand-'));
+    const scratch = mkTmp('omega-bin-brand-');
     const brandRoot = path.join(scratch, 'my-brand');
     fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
     fs.writeFileSync(path.join(brandRoot, 'package.json'), JSON.stringify({ name: 'my-brand', private: true, workspaces: ['targets/*'] }));
@@ -644,11 +626,11 @@ describe('omega-bin', () => {
   test('run(): a verb only the manager owns that needs no brand runs the manager inside a target, and exits 1 naming the install with none', () => {
     const { scratch, brandRoot, targetDir } = stageBrandTarget();
     const none = invokeBin({ scratch, hostName: '@omega.js/web', cwd: targetDir, args: ['status'] });
-    assert.ok(none.status === 1 && !none.stdout.includes('HOST-RAN') && /@omega\.js\/manager/.test(none.stderr) && /project root/.test(none.stderr), `no manager: ${none.status} ${none.stdout}${none.stderr}`);
+    assert.ok(none.status === 1 && !none.stdout.includes('HOST-RAN') && /@omega\.js\/manager/.test(none.stderr) && /project root/.test(none.stderr), `no manager: ${describeRun(none)}\n${none.stdout}`);
     installManager(brandRoot, "console.log('MANAGER-RAN');");
     for (const args of [['status'], ['status', '--json'], ['onboard', '--id=acme']]) {
       const out = invokeBin({ scratch, hostName: '@omega.js/web', cwd: targetDir, args });
-      assert.ok(out.status === 0 && out.stdout.includes('MANAGER-RAN') && !out.stdout.includes('HOST-RAN'), `${args.join(' ')} in a target: ${out.stdout}${out.stderr}`);
+      assert.ok(out.status === 0 && out.stdout.includes('MANAGER-RAN') && !out.stdout.includes('HOST-RAN'), `${args.join(' ')} in a target: ${describeRun(out)}\n${out.stdout}`);
     }
   });
 
@@ -657,7 +639,7 @@ describe('omega-bin', () => {
     for (const cwd of [targetDir, deep]) {
       for (const verb of ['test', 'build', 'dev']) {
         const out = invokeBin({ scratch, hostName: '@omega.js/web', cwd, args: [verb, '--dry-run'] });
-        assert.strictEqual(out.status, 0, `${verb} in ${cwd}: ${out.stderr}`);
+        assert.strictEqual(out.status, 0, `${verb} in ${cwd}: ${describeRun(out)}`);
         assert.ok(out.stdout.includes('HOST-RAN'), `${verb} ran the target framework's CLI in ${cwd}`);
         assert.strictEqual(out.stderr.includes('refusing'), false, out.stderr);
       }
@@ -667,21 +649,21 @@ describe('omega-bin', () => {
   test('run(): ownership reads every row a token selects: `serve` runs in a web target (dev\'s alias) and in a backend target (its own verb)', () => {
     const { scratch, targetDir } = stageBrandTarget();
     const web = invokeBin({ scratch, hostName: '@omega.js/web', cwd: targetDir, args: ['serve'] });
-    assert.strictEqual(web.status, 0, web.stderr);
+    assert.strictEqual(web.status, 0, describeRun(web));
     assert.ok(web.stdout.includes('HOST-RAN'));
 
     const backendDir = path.join(path.dirname(targetDir), 'api');
     fs.mkdirSync(backendDir);
     fs.writeFileSync(path.join(backendDir, 'package.json'), JSON.stringify({ name: 'acme-api', dependencies: { '@omega.js/backend': '*' } }));
     const backend = invokeBin({ scratch, hostName: '@omega.js/backend', cwd: backendDir, args: ['serve'] });
-    assert.strictEqual(backend.status, 0, backend.stderr);
+    assert.strictEqual(backend.status, 0, describeRun(backend));
     assert.ok(backend.stdout.includes('HOST-RAN'));
 
     const desktopDir = path.join(path.dirname(targetDir), 'app');
     fs.mkdirSync(desktopDir);
     fs.writeFileSync(path.join(desktopDir, 'package.json'), JSON.stringify({ name: 'acme-app', dependencies: { '@omega.js/desktop': '*' } }));
     const desktop = invokeBin({ scratch, hostName: '@omega.js/desktop', cwd: desktopDir, args: ['serve'] });
-    assert.strictEqual(desktop.status, 0, desktop.stderr);
+    assert.strictEqual(desktop.status, 0, describeRun(desktop));
     assert.ok(desktop.stdout.includes('HOST-RAN'), '`serve` is dev\'s alias, and desktop owns dev');
   });
 
@@ -692,13 +674,13 @@ describe('omega-bin', () => {
       fs.mkdirSync(cwd);
       fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ name: `acme-${dir}`, devDependencies: { [`@omega.js/${framework}`]: '*' } }));
       const out = invokeBin({ scratch, hostName: `@omega.js/${framework}`, cwd, args: ['dev'] });
-      assert.strictEqual(out.status, 0, `${framework}: ${out.stderr}`);
+      assert.strictEqual(out.status, 0, `${framework}: ${describeRun(out)}`);
       assert.ok(out.stdout.includes('HOST-RAN'), `${framework} ran its own dev in place`);
     }
 
     installManager(brandRoot, "console.log('MANAGER-RAN');");
     const root = invokeBin({ scratch, hostName: '@omega.js/backend', cwd: brandRoot, args: ['dev'] });
-    assert.strictEqual(root.status, 0, root.stderr);
+    assert.strictEqual(root.status, 0, describeRun(root));
     assert.ok(root.stdout.includes('MANAGER-RAN'), root.stdout);
     assert.strictEqual(root.stdout.includes('HOST-RAN'), false, 'the brand root runs the manager, never the host framework');
   });
@@ -791,14 +773,14 @@ describe('omega-bin', () => {
   test('run(): a contextless verb and a box verb run from a subfolder', () => {
     const { scratch, deep } = stageBrandTarget();
     const version = invokeBin({ scratch, hostName: '@omega.js/web', cwd: deep, args: ['version'] });
-    assert.strictEqual(version.status, 0, version.stderr);
+    assert.strictEqual(version.status, 0, describeRun(version));
     assert.ok(version.stdout.includes('HOST-RAN'), 'version ran inside the target subfolder');
 
     const { root } = stageMonorepo();
     const inside = path.join(root, 'packages', 'web', 'src');
     fs.mkdirSync(inside, { recursive: true });
     const box = invokeBin({ scratch: root, hostName: '@omega.js/desktop', cwd: inside, args: ['runner', 'status'] });
-    assert.strictEqual(box.status, 0, box.stderr);
+    assert.strictEqual(box.status, 0, describeRun(box));
     assert.ok(box.stdout.includes('HOST-RAN'), 'the box verb reached desktop from inside a package');
   });
 
@@ -817,12 +799,11 @@ describe('omega-bin', () => {
     assert.deepStrictEqual(findTarget(real), { kind: 'monorepo', dir: path.resolve(real) }, 'this checkout is one');
   });
 
-  test('run(): monorepo `test --target=` spawns each picked package\'s CLI file in its dir, in registry order', async () => {
+  test('run(): monorepo `test --target=` spawns each picked package\'s CLI file in its dir, in registry order', async (t) => {
     const { root } = stageMonorepo();
     const calls = [];
     const cwd0 = process.cwd();
-    const error0 = console.error;
-    console.error = () => {};
+    captureConsole(t, ['error']);
     process.chdir(root);
     try {
       await run({
@@ -833,7 +814,6 @@ describe('omega-bin', () => {
       });
     } finally {
       process.chdir(cwd0);
-      console.error = error0;
     }
 
     assert.deepStrictEqual(calls.map((call) => call.args), [
@@ -850,17 +830,16 @@ describe('omega-bin', () => {
     const { root, marker } = stageMonorepo();
     const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test', '--target=extension'] });
 
-    assert.strictEqual(out.status, 0, out.stderr);
+    assert.strictEqual(out.status, 0, describeRun(out));
     assert.strictEqual(out.stderr.includes('refusing'), false, out.stderr);
     assert.strictEqual(fs.readFileSync(marker, 'utf8'), '@omega.js/extension');
   });
 
-  test('run(): the monorepo test stops at the first failing package with its exit code', async () => {
+  test('run(): the monorepo test stops at the first failing package with its exit code', async (t) => {
     const { root } = stageMonorepo();
     const calls = [];
     const cwd0 = process.cwd();
-    const error0 = console.error;
-    console.error = () => {};
+    captureConsole(t, ['error']);
     process.chdir(root);
     try {
       await run({
@@ -873,7 +852,6 @@ describe('omega-bin', () => {
     } finally {
       process.exitCode = undefined;
       process.chdir(cwd0);
-      console.error = error0;
     }
     assert.strictEqual(calls.length, 1, 'extension never ran after web failed');
   });
@@ -926,7 +904,7 @@ describe('omega-bin', () => {
     const { workDir, invoke } = stageBox({ hostName: '@omega.js/desktop', installDesktop: false });
     for (const args of [['runner', 'status'], ['runner', 'install'], ['sign-windows', '--smoke'], ['--runner', 'status'], ['--sign-windows', '--smoke']]) {
       const out = invoke(args);
-      assert.strictEqual(out.status, 0, `${args.join(' ')} must run: ${out.stderr}`);
+      assert.strictEqual(out.status, 0, `${args.join(' ')} must run: ${describeRun(out)}`);
       assert.ok(out.stdout.includes('HOST-RAN'), `${args.join(' ')} reaches desktop's CLI`);
     }
     assert.deepStrictEqual(fs.readdirSync(workDir), [], 'nothing was scaffolded into the cwd');
@@ -935,7 +913,7 @@ describe('omega-bin', () => {
   test('run(): the signing-box verbs dispatch to an installed desktop when another framework won the bin link (#337)', () => {
     const { workDir, marker, invoke } = stageBox({ hostName: '@omega.js/backend', installDesktop: true });
     const out = invoke(['runner', 'status']);
-    assert.strictEqual(out.status, 0, out.stderr);
+    assert.strictEqual(out.status, 0, describeRun(out));
     assert.strictEqual(out.stdout.includes('HOST-RAN'), false, 'the backend host must not run a desktop verb');
     assert.strictEqual(fs.readFileSync(marker, 'utf8'), 'desktop-dispatched');
     assert.match(out.stderr, /signing-box verb, running @omega\.js\/desktop/);

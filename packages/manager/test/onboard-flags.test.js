@@ -29,23 +29,23 @@ function companyBrand(id) {
   recordBrand({ id, root, name: 'Acme Co', url: 'https://acme-co.test' });
 }
 
-/** Run `omega <args>` through the manager's CLI in `cwd`, the console captured. */
-async function omega(cwd, args) {
+/** Run `omega <args>` through the manager's CLI in `cwd`, the case <t>'s console captured. */
+async function omega(t, cwd, args) {
   const previous = process.cwd();
   process.chdir(cwd);
   try {
-    return await quietly(() => new Main({}).process(parseArgv(args)));
+    return await quietly(t, () => new Main({}).process(parseArgv(args)));
   } finally {
     process.chdir(previous);
   }
 }
 
 describe('onboard-flags', () => {
-  test('#1031 case 11: --company and --admins with no terminal write that company and those account admins', async () => {
+  test('#1031 case 11: --company and --admins with no terminal write that company and those account admins', async (t) => {
     companyBrand('acme-co');
     const root = folder('acme');
 
-    await omega(root, [
+    await omega(t, root, [
       'onboard', '--id=acme', '--name=Acme', '--url=https://acme.test', '--targets=web',
       '--company=acme-co', '--admins=a@x.com,b@x.com', '--no-manage', '--no-dev',
     ]);

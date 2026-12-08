@@ -5,11 +5,10 @@
  * after which no new item starts.
  */
 const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
 const { describe, test } = require('@omega.js/devkit/test');
 
 const { mapLimited } = require('@omega.js/devkit/map-limited');
-
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A worker that counts how many of its calls are in flight, keeping the peak. */
 function trackedWorker(ms) {
@@ -17,7 +16,7 @@ function trackedWorker(ms) {
   const worker = async (item) => {
     stats.inFlight++;
     stats.peak = Math.max(stats.peak, stats.inFlight);
-    await wait(ms);
+    await delay(ms);
     stats.inFlight--;
     return item;
   };
@@ -40,7 +39,7 @@ describe('map-limited', () => {
     const finished = [];
 
     const results = await mapLimited(items, 5, async (item) => {
-      await wait((6 - item) * 5);
+      await delay((6 - item) * 5);
       finished.push(item);
       return `r${item}`;
     });
@@ -63,7 +62,7 @@ describe('map-limited', () => {
     const items = [1, 2, 3, 4, 5, 6];
 
     const pending = mapLimited(items, 2, async (item) => {
-      await wait(2);
+      await delay(2);
       if (item === 3) throw new Error('worker failed on 3');
       return item;
     });
@@ -78,15 +77,15 @@ describe('map-limited', () => {
     const pending = mapLimited(items, 2, async (item) => {
       started.add(item);
       if (item === 1) {
-        await wait(5);
+        await delay(5);
         throw new Error('worker failed on 1');
       }
-      await wait(20);
+      await delay(20);
       return item;
     });
 
     await assert.rejects(pending, { message: /worker failed on 1/ });
-    await wait(60);
+    await delay(60);
 
     assert.deepStrictEqual([...started].sort((a, b) => a - b), [0, 1], 'only the two items in flight at the rejection ever started');
   });

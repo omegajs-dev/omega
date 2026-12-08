@@ -16,19 +16,14 @@
  * Nothing here spawns anything: both commands take their runner as a seam
  * (custom-target.test.js's pattern), over a real fixture brand on disk.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 
 const buildCommand = require('../src/commands/build.js');
 const cleanCommand = require('../src/commands/clean.js');
-
-function write(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, typeof content === 'string' ? content : JSON.stringify(content));
-}
 
 /**
  * A brand monorepo on disk: a web target, a backend target, an extension
@@ -37,23 +32,23 @@ function write(filePath, content) {
  * came from the fan-out, not the directory listing.
  */
 function stageBrand({ scripts = { build: 'tsc', clean: 'rm -rf dist' }, extension = false } = {}) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-build-cmd-')));
+  const root = mkTmp('mgr-build-cmd-');
 
-  write(path.join(root, 'package.json'), { name: 'fixture-brand', private: true, workspaces: ['targets/*'] });
-  write(path.join(root, 'config', 'omega.json5'), `{
+  jetpack.write(path.join(root, 'package.json'), JSON.stringify({ name: 'fixture-brand', private: true, workspaces: ['targets/*'] }));
+  jetpack.write(path.join(root, 'config', 'omega.json5'), `{
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
   targets: { web: { type: 'web' }, backend: { type: 'backend' }${extension ? ", extension: { type: 'extension' }" : ''}, api: { type: 'custom' } },
 }
 `);
 
   const verbScripts = { build: 'omega build', clean: 'omega clean' };
-  write(path.join(root, 'targets', 'web', 'package.json'), { name: 'web', private: true, devDependencies: { '@omega.js/web': '*' }, scripts: verbScripts });
-  write(path.join(root, 'targets', 'backend', 'package.json'), { name: 'backend', private: true, dependencies: { '@omega.js/backend': '*' }, scripts: verbScripts });
-  write(path.join(root, 'targets', 'api', 'package.json'), { name: 'api', private: true, scripts });
+  jetpack.write(path.join(root, 'targets', 'web', 'package.json'), JSON.stringify({ name: 'web', private: true, devDependencies: { '@omega.js/web': '*' }, scripts: verbScripts }));
+  jetpack.write(path.join(root, 'targets', 'backend', 'package.json'), JSON.stringify({ name: 'backend', private: true, dependencies: { '@omega.js/backend': '*' }, scripts: verbScripts }));
+  jetpack.write(path.join(root, 'targets', 'api', 'package.json'), JSON.stringify({ name: 'api', private: true, scripts }));
   if (extension) {
-    write(path.join(root, 'targets', 'extension', 'package.json'), {
+    jetpack.write(path.join(root, 'targets', 'extension', 'package.json'), JSON.stringify({
       name: 'extension', private: true, dependencies: { '@omega.js/extension': '*' }, scripts: { build: 'gulp build' },
-    });
+    }));
   }
 
   return root;
@@ -61,18 +56,14 @@ function stageBrand({ scripts = { build: 'tsc', clean: 'rm -rf dist' }, extensio
 
 /**
  * Run a fan-out command from the brand root with its runner stubbed, capturing
- * console output and the exit code (both restored afterwards).
+ * the case <t>'s console output and the exit code (both restored afterwards).
  */
-async function runFanout(command, root, options = {}, { fail = [] } = {}) {
+async function runFanout(t, command, root, options = {}, { fail = [] } = {}) {
   const calls = [];
-  const lines = [];
-  const originalLog = console.log;
-  const originalError = console.error;
   const cwd0 = process.cwd();
   const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
 
-  console.log = (...args) => lines.push(args.join(' '));
-  console.error = (...args) => lines.push(args.join(' '));
+  const lines = captureConsole(t, ['log', 'error']);
   process.chdir(root);
 
   try {
@@ -84,22 +75,18 @@ async function runFanout(command, root, options = {}, { fail = [] } = {}) {
     });
     return { calls, output: lines.join('\n'), code: process.exitCode };
   } finally {
-    // The fan-out tees to <brandRoot>/logs/<verb>.log (#623) — release the
-    // writers before the fixture is removed, or the tee keeps this process'
-    // stdout pointed at a deleted file.
+    // The fan-out tees to <brandRoot>/logs/<verb>.log: release the writers, or
+    // the tee keeps this process' stdout pointed at the fixture's log.
     restoreTee();
-    console.log = originalLog;
-    console.error = originalError;
     process.chdir(cwd0);
     process.exitCode = undefined;
-    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
 describe('build-clean-command', () => {
   // ─── the build fan-out ───────────────────────────────────────────────────────
-  test('omega build: every target type builds, in dependency order, custom LAST', async () => {
-    const { calls, code } = await runFanout(buildCommand, stageBrand());
+  test('omega build: every target type builds, in dependency order, custom LAST', async (t) => {
+    const { calls, code } = await runFanout(t, buildCommand, stageBrand());
 
     assert.deepStrictEqual(calls.map((call) => call.name), ['backend', 'web', 'api']);
     assert.strictEqual(code, undefined, 'all targets green → no error exit code');
@@ -111,8 +98,8 @@ describe('build-clean-command', () => {
     }
   });
 
-  test('omega build: a custom target with no build script is a LOUD skip, never a failure', async () => {
-    const { calls, output, code } = await runFanout(buildCommand, stageBrand({ scripts: { clean: 'rm -rf dist' } }));
+  test('omega build: a custom target with no build script is a LOUD skip, never a failure', async (t) => {
+    const { calls, output, code } = await runFanout(t, buildCommand, stageBrand({ scripts: { clean: 'rm -rf dist' } }));
 
     assert.deepStrictEqual(calls.map((call) => call.name), ['backend', 'web'], 'the api target ran nothing');
     assert.match(output, /api/, 'the skip names the target');
@@ -120,8 +107,8 @@ describe('build-clean-command', () => {
     assert.strictEqual(code, undefined, 'an absent script is not an error');
   });
 
-  test('omega build: a framework target runs the build script it declares, never a bin behind it', async () => {
-    const { calls } = await runFanout(buildCommand, stageBrand({ extension: true }));
+  test('omega build: a framework target runs the build script it declares, never a bin behind it', async (t) => {
+    const { calls } = await runFanout(t, buildCommand, stageBrand({ extension: true }));
 
     // The fixture extension declares `gulp build`: the target's script is the verb's one lane
     const extension = calls.find((call) => call.name === 'extension');
@@ -129,24 +116,24 @@ describe('build-clean-command', () => {
     assert.deepStrictEqual(extension.args, ['run', 'build']);
   });
 
-  test('omega build: a failing target never stops the rest — every one is reported, exit 1', async () => {
-    const { calls, code } = await runFanout(buildCommand, stageBrand(), {}, { fail: ['backend'] });
+  test('omega build: a failing target never stops the rest — every one is reported, exit 1', async (t) => {
+    const { calls, code } = await runFanout(t, buildCommand, stageBrand(), {}, { fail: ['backend'] });
 
     assert.deepStrictEqual(calls.map((call) => call.name), ['backend', 'web', 'api'], 'the fan-out kept going');
     assert.strictEqual(code, 1);
   });
 
-  test('omega build: --target= narrows to one target, by its NAME', async () => {
-    const { calls } = await runFanout(buildCommand, stageBrand(), { target: 'api' });
+  test('omega build: --target= narrows to one target, by its NAME', async (t) => {
+    const { calls } = await runFanout(t, buildCommand, stageBrand(), { target: 'api' });
 
     assert.deepStrictEqual(calls.map((call) => call.name), ['api']);
 
-    const byName = await runFanout(buildCommand, stageBrand(), { target: 'web' });
+    const byName = await runFanout(t, buildCommand, stageBrand(), { target: 'web' });
     assert.deepStrictEqual(byName.calls.map((call) => call.name), ['web'], 'the name IS the dir');
   });
 
-  test('omega build: a --target= token matching nothing STOPS the run, never a matched subset', async () => {
-    await assert.rejects((() => runFanout(buildCommand, stageBrand(), { target: 'hosting' }))(), (error) => {
+  test('omega build: a --target= token matching nothing STOPS the run, never a matched subset', async (t) => {
+    await assert.rejects((() => runFanout(t, buildCommand, stageBrand(), { target: 'hosting' }))(), (error) => {
         assert.strictEqual(error.refusal, true);
         assert.match(error.message, /Unknown --target token "hosting"/);
         assert.match(error.message, /this brand's targets are api, backend, web/, 'the error names what the brand actually has');
@@ -154,24 +141,24 @@ describe('build-clean-command', () => {
       });
 
     // A typo beside a real target never builds the matched half
-    await assert.rejects((() => runFanout(buildCommand, stageBrand(), { target: 'web,hosting' }))(), { message: /Unknown --target token "hosting"/ });
+    await assert.rejects((() => runFanout(t, buildCommand, stageBrand(), { target: 'web,hosting' }))(), { message: /Unknown --target token "hosting"/ });
   });
 
   // The retired pickers (#780): both verbs share the one fan-out, so one refusal
   // serves both — never ignored, never aliased
-  test('omega build/clean: --only and --except are REFUSED, naming --target=', async () => {
+  test('omega build/clean: --only and --except are REFUSED, naming --target=', async (t) => {
     for (const command of [buildCommand, cleanCommand]) {
-      await assert.rejects((() => runFanout(command, stageBrand(), { only: 'api' }))(), (error) => {
+      await assert.rejects((() => runFanout(t, command, stageBrand(), { only: 'api' }))(), (error) => {
           assert.strictEqual(error.refusal, true, 'a refusal prints its message alone (no stack)');
           assert.match(error.message, /--only is retired: pick targets with --target=/);
           return true;
         });
-      await assert.rejects((() => runFanout(command, stageBrand(), { except: 'api' }))(), { message: /--except is retired/ });
+      await assert.rejects((() => runFanout(t, command, stageBrand(), { except: 'api' }))(), { message: /--except is retired/ });
     }
   });
 
-  test('omega build --dry-run: nothing runs at all, every target prints its plan', async () => {
-    const { calls, output, code } = await runFanout(buildCommand, stageBrand(), { 'dry-run': true, dryRun: true });
+  test('omega build --dry-run: nothing runs at all, every target prints its plan', async (t) => {
+    const { calls, output, code } = await runFanout(t, buildCommand, stageBrand(), { 'dry-run': true, dryRun: true });
 
     assert.deepStrictEqual(calls, [], 'a dry run executes NOTHING');
     assert.match(output, /would run npm run build in targets\/backend/, 'every target reports its plan');
@@ -181,8 +168,8 @@ describe('build-clean-command', () => {
   });
 
   // ─── the clean fan-out ───────────────────────────────────────────────────────
-  test('omega clean: every target type cleans, in the same order', async () => {
-    const { calls, code } = await runFanout(cleanCommand, stageBrand());
+  test('omega clean: every target type cleans, in the same order', async (t) => {
+    const { calls, code } = await runFanout(t, cleanCommand, stageBrand());
 
     assert.deepStrictEqual(calls.map((call) => call.name), ['backend', 'web', 'api']);
     assert.deepStrictEqual(calls[0].args, ['run', 'clean'], 'a framework target runs its own script');
@@ -190,8 +177,8 @@ describe('build-clean-command', () => {
     assert.strictEqual(code, undefined);
   });
 
-  test('omega clean: a custom target with no clean script is the same loud skip', async () => {
-    const { calls, output, code } = await runFanout(cleanCommand, stageBrand({ scripts: { build: 'tsc' } }));
+  test('omega clean: a custom target with no clean script is the same loud skip', async (t) => {
+    const { calls, output, code } = await runFanout(t, cleanCommand, stageBrand({ scripts: { build: 'tsc' } }));
 
     assert.deepStrictEqual(calls.map((call) => call.name), ['backend', 'web']);
     assert.match(output, /api/);
@@ -209,10 +196,10 @@ describe('build-clean-command', () => {
     }
   });
 
-  test('outside any brand: both verbs error with exit 1 and run nothing', async () => {
+  test('outside any brand: both verbs error with exit 1 and run nothing', async (t) => {
     for (const command of [buildCommand, cleanCommand]) {
-      const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-build-cmd-nobrand-')));
-      const { calls, code } = await runFanout(command, scratch);
+      const scratch = mkTmp('mgr-build-cmd-nobrand-');
+      const { calls, code } = await runFanout(t, command, scratch);
 
       assert.deepStrictEqual(calls, []);
       assert.strictEqual(code, 1);

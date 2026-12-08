@@ -4,22 +4,17 @@
  * one report block read back by its heading.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { mkTmp, captureConsole } = require('@omega.js/devkit/test');
 
 // The machine registry is per-machine state: every staged brand records into a temp home.
 require('@omega.js/devkit/test/temp-home');
 
 const migrateCommand = require('../../src/commands/migrate.js');
 
-function write(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, typeof content === 'string' ? content : JSON.stringify(content));
-}
-
 /** A brand root carrying `source` as its config/omega.json5 and the installed manager. */
 function stageBrand(source) {
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-migrate-')));
+  const scratch = mkTmp('mgr-migrate-');
   const brand = path.join(scratch, 'brand');
   fs.mkdirSync(path.join(brand, 'config'), { recursive: true });
   fs.writeFileSync(path.join(brand, 'package.json'), JSON.stringify({ name: 'fixture-brand', private: true }));
@@ -30,22 +25,16 @@ function stageBrand(source) {
   return brand;
 }
 
-/** Run the command from `brand` with console.log captured. */
-async function runMigrate(brand, options = {}) {
+/** Run the command from `brand` with the case <t>'s console.log and console.error captured. */
+async function runMigrate(t, brand, options = {}) {
   const cwd0 = process.cwd();
-  const lines = [];
-  const originalLog = console.log;
-  const originalError = console.error;
-  console.log = (...args) => lines.push(args.join(' '));
-  console.error = (...args) => lines.push(args.join(' '));
+  const lines = captureConsole(t, ['log', 'error']);
   process.chdir(brand);
 
   try {
     await migrateCommand({ _: ['migrate'], ...options });
     return { text: lines.join('\n'), code: process.exitCode };
   } finally {
-    console.log = originalLog;
-    console.error = originalError;
     process.chdir(cwd0);
     process.exitCode = undefined;
   }
@@ -60,4 +49,4 @@ function block(text, heading) {
   return lines.slice(start + 1, end === -1 ? undefined : end).join('\n');
 }
 
-module.exports = { write, stageBrand, runMigrate, block };
+module.exports = { stageBrand, runMigrate, block };

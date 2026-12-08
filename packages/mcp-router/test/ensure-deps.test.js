@@ -55,25 +55,21 @@ describe('ensure-deps', () => {
     assert.strictEqual(path.isAbsolute(calls[0].replace(/"/g, '')), true, `expected an absolute npm, got ${calls[0]}`);
   });
 
-  test('the require chain stays builtin-only — this runs before node_modules exists', () => {
+  test('the require chain stays builtin-only: this runs before node_modules exists', (t) => {
     const original = Module._resolveFilename;
     const requested = [];
-    Module._resolveFilename = function (request, ...rest) {
+    t.mock.method(Module, '_resolveFilename', function (request, ...rest) {
       const resolved = original.call(this, request, ...rest);
       if (resolved.includes('node_modules')) requested.push(request);
       return resolved;
-    };
+    });
     const srcDir = path.join(PKG_ROOT, 'src') + path.sep;
-    try {
-      // Drop the whole src tree so every file's top-level requires run again —
-      // a cached child would hide its own imports from the probe.
-      for (const key of Object.keys(require.cache)) {
-        if (key.startsWith(srcDir)) delete require.cache[key];
-      }
-      require('../src/ensure-deps.js');
-    } finally {
-      Module._resolveFilename = original;
+    // Drop the whole src tree so every file's top-level requires run again:
+    // a cached child would hide its own imports from the probe.
+    for (const key of Object.keys(require.cache)) {
+      if (key.startsWith(srcDir)) delete require.cache[key];
     }
+    require('../src/ensure-deps.js');
     assert.deepStrictEqual(requested, [], 'ensure-deps pulled a non-builtin module');
   });
 

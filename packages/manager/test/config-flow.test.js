@@ -9,7 +9,7 @@
 // against a hand-commented fixture omega.json5.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
 const { setBrowserOpener } = require('@omega.js/devkit/flows');
 const { makeStreams } = require('@omega.js/devkit/test/prompt-streams');
@@ -41,19 +41,6 @@ const afterEachHook = () => {
   setPromptStreams(null);
   setBrowserOpener(null);
 };
-
-/** Run fn with console.log captured; returns the joined lines, colors stripped. */
-async function captureLogAsync(fn) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    await fn();
-  } finally {
-    console.log = original;
-  }
-  return stripVTControlCharacters(lines.join('\n'));
-}
 
 const CHATSY_HEADLESS_LINE = '→ Set inbound.chat.providers.chatsy.agentId in config/omega.json5, or run manage in a terminal to answer';
 const CHATSY_DRY_RUN_LINE = '→ Set inbound.chat.providers.chatsy.agentId in config/omega.json5, or run manage without --dry-run to answer';
@@ -146,15 +133,14 @@ describe('config-flow', () => {
     t.after(afterEachHook);
     setPromptStreams(makeStreams({ tty: false }));
     const context = makeContext();
-    let value;
 
-    const printed = await captureLogAsync(async () => {
-      value = await resolveConfigValue(context, {
-        path: 'inbound.chat.providers.chatsy.agentId',
-        label: 'Chatsy chat agent',
-        entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
-      });
+    const lines = captureConsole(t);
+    const value = await resolveConfigValue(context, {
+      path: 'inbound.chat.providers.chatsy.agentId',
+      label: 'Chatsy chat agent',
+      entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
     });
+    const printed = stripVTControlCharacters(lines.join('\n'));
 
     assert.strictEqual(value, null);
     assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE);
@@ -166,14 +152,13 @@ describe('config-flow', () => {
     const tty = openTtyPrompt();
     try {
       const context = makeContext({ options: { dryRun: true } });
-      let value;
-      const printed = await captureLogAsync(async () => {
-        value = await resolveConfigValue(context, {
-          path: 'inbound.chat.providers.chatsy.agentId',
-          label: 'Chatsy chat agent',
-          entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
-        });
+      const lines = captureConsole(t);
+      const value = await resolveConfigValue(context, {
+        path: 'inbound.chat.providers.chatsy.agentId',
+        label: 'Chatsy chat agent',
+        entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
       });
+      const printed = stripVTControlCharacters(lines.join('\n'));
       assert.strictEqual(value, null);
       assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE);
       assert.ok(printed.includes(CHATSY_DRY_RUN_LINE), `dry-run line missing from: ${printed}`);

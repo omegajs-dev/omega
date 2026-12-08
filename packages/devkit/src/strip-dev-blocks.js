@@ -8,10 +8,11 @@
  * markers and the cut itself live here, once.
  */
 
+const { escapeRegex } = require('./escape-regex.js');
+
 const START_MARKER = '/* @dev-only:start */';
 const END_MARKER = '/* @dev-only:end */';
 
-const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const BLOCK_PATTERN = new RegExp(`${escapeRegex(START_MARKER)}[\\s\\S]*?${escapeRegex(END_MARKER)}`, 'g');
 
 /**

@@ -284,38 +284,38 @@ describe('migrate-retired', () => {
     assert.deepStrictEqual(findRetiredKeys({ ...VALID, repo: { provider: 'github', owner: 'Acme' } }), []);
   });
 
-  test('migrate --execute: repo.org is CONVERTED to repo.owner, and no org is left', async () => {
+  test('migrate --execute: repo.org is CONVERTED to repo.owner, and no org is left', async (t) => {
     const brand = stageBrand(`{
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
   repo: { provider: 'github', org: 'Acme' },
   targets: { web: { type: 'web' } },
 }
 `);
-    const { text } = await runMigrate(brand, { execute: true });
+    const { text } = await runMigrate(t, brand, { execute: true });
 
     const parsed = JSON5.parse(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'));
     assert.deepStrictEqual(parsed.repo, { provider: 'github', owner: 'Acme' }, `the owner moved, and org is gone: ${text}`);
   });
 
-  test('migrate: an seo content item\'s org names seo.github.content[].owner, and --execute moves the value', async () => {
+  test('migrate: an seo content item\'s org names seo.github.content[].owner, and --execute moves the value', async (t) => {
     const config = { ...VALID, seo: { github: { content: [{ name: 'fixture-tool', org: 'Acme-Org' }] } } };
     const finding = findRetiredKeys(config).find((entry) => entry.path === 'seo.github.content[0].org');
     assert.ok(fired(config, 'seo.github.content[0].org', '→ seo.github.content[].owner:'), lines(config).join(' | '));
     assert.strictEqual(finding.convert('Acme-Org'), 'Acme-Org', 'the owner moves as it is');
 
     const brand = stageBrand(SEO_ITEM_ORG);
-    const report = await runMigrate(brand);
+    const report = await runMigrate(t, brand);
     assert.match(block(report.text, 'config/omega.json5'), /due\s+move seo\.github\.content\[0\]\.org → seo\.github\.content\[0\]\.owner = "Acme-Org"/, report.text);
 
-    const converted = await runMigrate(brand, { execute: true });
+    const converted = await runMigrate(t, brand, { execute: true });
     const parsed = JSON5.parse(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'));
     assert.deepStrictEqual(parsed.seo.github.content, [{ name: 'fixture-tool', owner: 'Acme-Org' }], `owner written, org gone: ${converted.text}`);
   });
 
-  test('migrate --execute: an seo item carrying both org and owner is refused, never overwritten', async () => {
+  test('migrate --execute: an seo item carrying both org and owner is refused, never overwritten', async (t) => {
     const both = SEO_ITEM_ORG.replace("org: 'Acme-Org' }", "org: 'Acme-Org', owner: 'Other-Org' }");
     const brand = stageBrand(both);
-    const { text, code } = await runMigrate(brand, { execute: true });
+    const { text, code } = await runMigrate(t, brand, { execute: true });
 
     assert.strictEqual(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'), both, 'the file is untouched');
     assert.match(block(text, 'config/omega.json5'), /refused seo\.github\.content\[0\]\.org → seo\.github\.content\[0\]\.owner/, text);
@@ -370,7 +370,7 @@ describe('migrate-retired', () => {
     assert.deepStrictEqual(findRetiredKeys({ ...VALID, brand: { ...VALID.brand, contact: { email: 'support@acme.test' } } }), []);
   });
 
-  test('migrate --execute: brand.contact.person is deleted, and the contact email it sat beside survives', async () => {
+  test('migrate --execute: brand.contact.person is deleted, and the contact email it sat beside survives', async (t) => {
     const brand = stageBrand(`{
   brand: {
     id: 'fixture-brand',
@@ -381,11 +381,11 @@ describe('migrate-retired', () => {
   targets: { web: { type: 'web' } },
 }
 `);
-    const report = await runMigrate(brand);
+    const report = await runMigrate(t, brand);
     assert.match(block(report.text, 'config/omega.json5'), /due\s+remove brand\.contact\.person → /, report.text);
     assert.strictEqual(report.code, 1, 'a due step is a loud exit');
 
-    const converted = await runMigrate(brand, { execute: true });
+    const converted = await runMigrate(t, brand, { execute: true });
     const parsed = JSON5.parse(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'));
     assert.deepStrictEqual(parsed.brand.contact, { email: 'support@fixture-brand.test' }, `the person is gone: ${converted.text}`);
     assert.strictEqual(converted.code, undefined, converted.text);

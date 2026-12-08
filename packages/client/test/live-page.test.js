@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { describe, test, before, after, mock } = require('@omega.js/devkit/test');
+const { setTimeout: delay } = require('node:timers/promises');
 require('./setup.js');
 const { createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -33,26 +34,32 @@ function failure(message, code) {
   return error;
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 // The tab-visibility seam: `document.hidden` plus the visibilitychange
 // listeners the poller arms, swapped onto the shared fake document the same
-// way triggers.test.js captures its click handler.
-function fakeVisibility() {
-  const { addEventListener, removeEventListener, hidden } = global.document;
+// way triggers.test.js captures its click handler. All of it is put back when
+// case <t> ends.
+function fakeVisibility(t) {
+  const { hidden } = global.document;
   const handlers = new Set();
 
   global.document.hidden = false;
-  global.document.addEventListener = (type, handler) => {
+  t.after(() => {
+    if (hidden === undefined) {
+      delete global.document.hidden;
+    } else {
+      global.document.hidden = hidden;
+    }
+  });
+  t.mock.method(global.document, 'addEventListener', (type, handler) => {
     if (type === 'visibilitychange') {
       handlers.add(handler);
     }
-  };
-  global.document.removeEventListener = (type, handler) => {
+  });
+  t.mock.method(global.document, 'removeEventListener', (type, handler) => {
     if (type === 'visibilitychange') {
       handlers.delete(handler);
     }
-  };
+  });
 
   // What the browser does on a tab change: flip the flag, then tell whoever asked.
   const change = (next) => {
@@ -64,15 +71,6 @@ function fakeVisibility() {
     hide: () => change(true),
     show: () => change(false),
     listeners: () => handlers.size,
-    restore: () => {
-      global.document.addEventListener = addEventListener;
-      global.document.removeEventListener = removeEventListener;
-      if (hidden === undefined) {
-        delete global.document.hidden;
-      } else {
-        global.document.hidden = hidden;
-      }
-    },
   };
 }
 
@@ -369,7 +367,7 @@ describe('live-page', () => {
       // WHICH ticks land, so the ticks are the poller's, not the wall's.
       mock.timers.enable({ apis: ['setInterval'] });
       t.after(() => mock.timers.reset());
-      const visibility = fakeVisibility();
+      const visibility = fakeVisibility(t);
 
       const answers = [];
       const fetcher = async (path) => { answers.push(path); return {}; };
@@ -393,7 +391,6 @@ describe('live-page', () => {
       assert.strictEqual(answers.length, covered + 3, 'and the cadence runs again from there');
 
       poller.stop();
-      visibility.restore();
     });
 
     test('live-page > createFeedPoller > lets go of the visibility listener when it stops', async (t) => {
@@ -403,7 +400,7 @@ describe('live-page', () => {
       // live interval holding the whole file open.
       mock.timers.enable({ apis: ['setInterval'] });
       t.after(() => mock.timers.reset());
-      const visibility = fakeVisibility();
+      const visibility = fakeVisibility(t);
       const fetcher = async () => ({});
       const poller = createFeedPoller({ feeds: { board: { path: '/board', every: 20 } }, fetcher });
 
@@ -412,8 +409,6 @@ describe('live-page', () => {
 
       poller.stop();
       assert.strictEqual(visibility.listeners(), 0, 'and a stopped one leaves nothing listening');
-
-      visibility.restore();
     });
 
     test('live-page > createFeedPoller > a stop() during the first pass keeps the timers from ever arming', async () => {
@@ -434,7 +429,7 @@ describe('live-page', () => {
       await starting;
 
       const after = answers.length;
-      await sleep(60);
+      await delay(60);
       assert.strictEqual(answers.length, after, 'no interval fires after a stop that beat the first pass');
     });
   }

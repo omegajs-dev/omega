@@ -9,9 +9,8 @@
 // the dir surviving the key, and the dry run.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -41,7 +40,7 @@ jobs:
  * state a previous manage leaves behind.
  */
 function stageBrand(dirNames) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-workflows-'));
+  const root = mkTmp('omega-workflows-');
 
   for (const name of dirNames) {
     const targetDir = path.join(root, 'targets', name);

@@ -7,7 +7,7 @@
  * (omega-manager resubmitted every run), and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/search/index.js');
@@ -15,9 +15,7 @@ const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.GOOGLE_CLIENT_ID;
-delete process.env.GOOGLE_CLIENT_SECRET;
-delete process.env.CLOUDFLARE_TOKEN;
+after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined }));
 
 const DOMAIN = 'fixture-brand.test';
 const PROPERTY_URL = `sc-domain:${DOMAIN}`;
@@ -300,7 +298,7 @@ describe('search', () => {
     assert.strictEqual(gsc.mutations().length, 0);
   });
 
-  test('search: interactive GA-association is Enter-gated, confirm stamps gaLinked, service passes', async () => {
+  test('search: interactive GA-association is Enter-gated, confirm stamps gaLinked, service passes', async (t) => {
     const gsc = fakeGsc({
       listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
       listSitemaps: [{ path: SITEMAP_URL }],
@@ -309,8 +307,7 @@ describe('search', () => {
     // pressEnterToOpen launches via prompt's openInBrowser — stub it
     const promptModule = require('@omega.js/devkit/prompt');
     const opened = [];
-    const realOpen = promptModule.openInBrowser;
-    promptModule.openInBrowser = (url) => { opened.push(url); return true; };
+    t.mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
     const tty = openTtyPrompt();
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
 
@@ -326,7 +323,6 @@ describe('search', () => {
       assert.match(opened[0], /search\.google\.com\/search-console\/settings\/associations/);
       assert.strictEqual(gsc.mutations().length, 0);
     } finally {
-      promptModule.openInBrowser = realOpen;
       tty.close();
     }
   });

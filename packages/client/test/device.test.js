@@ -5,6 +5,18 @@ const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = requi
 
 const beforeEachHook = clearStorage;
 
+// An empty localStorage for the case <t> runs (device.js reads the bare
+// identifier), put back as it was when the case ends.
+function freshLocalStorage(t) {
+  const store = {};
+  t.mock.property(global, 'localStorage', {
+    getItem: (key) => (key in store ? store[key] : null),
+    setItem: (key, value) => { store[key] = String(value); },
+    removeItem: (key) => { delete store[key]; },
+    clear: () => { Object.keys(store).forEach((key) => delete store[key]); },
+  });
+}
+
 describe('device', () => {
   before(() => createOmega());
   after(() => disposeOmega());
@@ -77,36 +89,15 @@ describe('device', () => {
   }
 
   {
-    let priorLocalStorage;
-
     let beforeHook2Run;
     const beforeHook2 = () => (beforeHook2Run ||= Promise.resolve().then(() => (async () => {
       await getOmega().initialize(TEST_CONFIG);
     })()));
 
-    // Earlier suite files remove/replace global.localStorage — install a
-    // known-good one for this test (device.js reads the bare identifier)
-    // and restore whatever was there afterwards.
-    const beforeEachHook2 = () => {
-      priorLocalStorage = global.localStorage;
-      const store = {};
-      global.localStorage = {
-        getItem: (key) => (key in store ? store[key] : null),
-        setItem: (key, value) => { store[key] = String(value); },
-        removeItem: (key) => { delete store[key]; },
-        clear: () => { Object.keys(store).forEach((key) => delete store[key]); },
-      };
-    };
-
-    const afterEachHook = () => {
-      global.localStorage = priorLocalStorage;
-    };
-
     test('Device Module — malformed stored data (wave-4 F6) > should survive a stored entry missing the session branch', async (t) => {
       await beforeHook2();
       await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
+      freshLocalStorage(t);
       // Raw JSON.parse output is unvalidated external state — an entry with a
       // stale lastActive and NO session key must not break initialize().
       global.localStorage.setItem('omega_device', JSON.stringify({
@@ -127,33 +118,15 @@ describe('device', () => {
   }
 
   {
-    let priorLocalStorage;
-
     let beforeHook3Run;
     const beforeHook3 = () => (beforeHook3Run ||= Promise.resolve().then(() => (async () => {
       await getOmega().initialize(TEST_CONFIG);
     })()));
 
-    const beforeEachHook3 = () => {
-      priorLocalStorage = global.localStorage;
-      const store = {};
-      global.localStorage = {
-        getItem: (key) => (key in store ? store[key] : null),
-        setItem: (key, value) => { store[key] = String(value); },
-        removeItem: (key) => { delete store[key]; },
-        clear: () => { Object.keys(store).forEach((key) => delete store[key]); },
-      };
-    };
-
-    const afterEachHook2 = () => {
-      global.localStorage = priorLocalStorage;
-    };
-
     test('Device Module — primitive stored data (wave-4 B3) > should treat a stored primitive as first-time data, not break boot', async (t) => {
       await beforeHook3();
       await beforeEachHook();
-      beforeEachHook3();
-      t.after(afterEachHook2);
+      freshLocalStorage(t);
       global.localStorage.setItem('omega_device', JSON.stringify(5));
 
       const DeviceModule = (await import('../src/modules/device.js')).default;

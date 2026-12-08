@@ -17,10 +17,10 @@
  * them — the behavior here is WHERE the tee opens, not what the fan-out does.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 const { withoutCI } = require('@omega.js/devkit/test/without-ci');
 
 const WALK_MARKER = 'walking the fixture brand';
@@ -65,7 +65,7 @@ const pipelineCommand = require('../src/commands/pipeline.js');
 
 /** Stage a brand monorepo — a config/omega.json5 root is all the verb needs. */
 function stageBrand() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-verb-logs-')));
+  const root = mkTmp('omega-manager-verb-logs-');
 
   fs.mkdirSync(path.join(root, 'config'), { recursive: true });
   fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
@@ -77,11 +77,6 @@ function stageBrand() {
   return root;
 }
 
-function write(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, typeof content === 'string' ? content : JSON.stringify(content));
-}
-
 /**
  * A brand the FAN-OUT verbs can walk: one framework target (a fake
  * @omega.js/web whose bin the climb finds, and whose `./ensure-target` the
@@ -91,21 +86,21 @@ function write(filePath, content) {
 function stageFanoutBrand() {
   const root = stageBrand();
 
-  write(path.join(root, 'package.json'), { name: 'fixture-brand', private: true, workspaces: ['targets/*'] });
-  write(path.join(root, 'config', 'omega.json5'), `{
+  jetpack.write(path.join(root, 'package.json'), JSON.stringify({ name: 'fixture-brand', private: true, workspaces: ['targets/*'] }));
+  jetpack.write(path.join(root, 'config', 'omega.json5'), `{
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
   targets: { web: { type: 'web' }, api: { type: 'custom' } },
 }
 `);
-  write(path.join(root, 'targets', 'web', 'package.json'), { name: 'web', private: true, devDependencies: { '@omega.js/web': '*' } });
-  write(path.join(root, 'targets', 'api', 'package.json'), {
+  jetpack.write(path.join(root, 'targets', 'web', 'package.json'), JSON.stringify({ name: 'web', private: true, devDependencies: { '@omega.js/web': '*' } }));
+  jetpack.write(path.join(root, 'targets', 'api', 'package.json'), JSON.stringify({
     name: 'api', private: true, scripts: { build: 'tsc', clean: 'rm -rf dist', deploy: 'echo publish' },
-  });
+  }));
 
   const pkgDir = path.join(root, 'node_modules', '@omega.js', 'web');
-  write(path.join(pkgDir, 'package.json'), { name: '@omega.js/web', bin: { omega: './bin.js' } });
-  write(path.join(pkgDir, 'bin.js'), '#!/usr/bin/env node\n');
-  write(path.join(pkgDir, 'ensure-target.js'), 'exports.ensureTarget = async () => ({ written: [], merged: [], changed: [] });\n');
+  jetpack.write(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@omega.js/web', bin: { omega: './bin.js' } }));
+  jetpack.write(path.join(pkgDir, 'bin.js'), '#!/usr/bin/env node\n');
+  jetpack.write(path.join(pkgDir, 'ensure-target.js'),'exports.ensureTarget = async () => ({ written: [], merged: [], changed: [] });\n');
 
   return root;
 }

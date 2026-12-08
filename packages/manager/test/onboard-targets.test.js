@@ -4,12 +4,13 @@
  * nothing already written. Removing a target stays by hand.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const {
-  folder, readConfig, pluginInstalled, captureConsole, quietly, driveWizard, pressEnterThrough, sleep, ENTER_THE_REST,
+  folder, readConfig, pluginInstalled, CONSOLE_METHODS, quietly, driveWizard, pressEnterThrough, ENTER_THE_REST,
 } = require('./lib/onboard-seams.js');
 require('@omega.js/devkit/test/temp-home');
 const { recordBrand } = require('@omega.js/config');
@@ -28,9 +29,9 @@ const TOOLS_PRESENT = toolProbe();
 
 /** At the target list, press `key` (the item's number toggles it), then Enter. */
 const toggleTargets = (tty, key) => async () => {
-  await sleep(100);
+  await delay(100);
   await tty.answer('Targets (', key);
-  await sleep(150);
+  await delay(150);
   await tty.answer('Targets (', '\r');
 };
 
@@ -47,11 +48,8 @@ describe('onboard-targets', () => {
   test('#1030 case 1: Enter at every question gives a brand whose targets hold only web', async (t) => {
     const root = folder('enter-brand');
     const tty = openTtyPrompt();
-    const capture = captureConsole();
-    t.after(() => {
-      tty.close();
-      capture.restore();
-    });
+    captureConsole(t, CONSOLE_METHODS);
+    t.after(() => tty.close());
 
     const report = await pressEnterThrough(tty, runOnboard(root, { manage: false }));
 
@@ -61,7 +59,7 @@ describe('onboard-targets', () => {
 
   test('#1030 case 2: --targets=none, or an empty pick, gives an empty targets object, a valid config and no target folder', async (t) => {
     const flagged = folder('none-brand');
-    const { report } = await quietly(() => runOnboard(flagged, { id: 'none-brand', ...FLAGS, targets: 'none' }));
+    const { report } = await quietly(t, () => runOnboard(flagged, { id: 'none-brand', ...FLAGS, targets: 'none' }));
 
     assert.strictEqual(report.valid, true);
     assert.deepStrictEqual(readConfig(flagged).targets, {});
@@ -69,11 +67,7 @@ describe('onboard-targets', () => {
 
     const picked = folder('empty-pick');
     const tty = openTtyPrompt();
-    const capture = captureConsole();
-    t.after(() => {
-      tty.close();
-      capture.restore();
-    });
+    t.after(() => tty.close());
     const run = runOnboard(picked, { id: 'empty-pick', ...FLAGS });
     const { report: pickReport } = await driveWizard(tty, run, { ...ENTER_THE_REST, 'Targets (': toggleTargets(tty, '1') });
 
@@ -82,26 +76,26 @@ describe('onboard-targets', () => {
     assert.deepStrictEqual(targetFolders(picked), []);
   });
 
-  test('#1030 case 3: a rerun on a brand with zero targets creates no target file', async () => {
+  test('#1030 case 3: a rerun on a brand with zero targets creates no target file', async (t) => {
     const root = folder('zero-brand');
-    await quietly(() => runOnboard(root, { id: 'zero-brand', ...FLAGS, targets: 'none' }));
+    await quietly(t, () => runOnboard(root, { id: 'zero-brand', ...FLAGS, targets: 'none' }));
 
-    const { report } = await quietly(() => runOnboard(root, { manage: false }));
+    const { report } = await quietly(t, () => runOnboard(root, { manage: false }));
 
     assert.deepStrictEqual(report.created.filter((file) => file.startsWith('targets/')), []);
     assert.deepStrictEqual(targetFolders(root), []);
     assert.deepStrictEqual(readConfig(root).targets, {});
   });
 
-  test('#1030 case 5: a rerun with --targets=web,backend adds backend (and the cloud block a backend needs) and changes nothing else', async () => {
+  test('#1030 case 5: a rerun with --targets=web,backend adds backend (and the cloud block a backend needs) and changes nothing else', async (t) => {
     const root = folder('site-brand');
-    await quietly(() => runOnboard(root, { id: 'site-brand', ...FLAGS, targets: 'web' }));
+    await quietly(t, () => runOnboard(root, { id: 'site-brand', ...FLAGS, targets: 'web' }));
     const configPath = path.join(root, 'config', 'omega.json5');
     const rawBefore = fs.readFileSync(configPath, 'utf8');
     const before = readConfig(root);
     const web = snapshot(path.join(root, 'targets', 'web'));
 
-    const { report } = await quietly(() => runOnboard(root, { targets: 'web,backend', manage: false, execFn: TOOLS_PRESENT }));
+    const { report } = await quietly(t, () => runOnboard(root, { targets: 'web,backend', manage: false, execFn: TOOLS_PRESENT }));
 
     const after = readConfig(root);
     assert.deepStrictEqual(after.targets, { web: { type: 'web' }, backend: { type: 'backend' } });
@@ -128,8 +122,7 @@ describe('onboard-targets', () => {
     company: { id: 'self' },
   }`);
     recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixtureco.com' });
-    const capture = captureConsole();
-    t.after(() => capture.restore());
+    captureConsole(t, CONSOLE_METHODS);
     const flags = { id: 'acme', name: 'Acme', url: 'https://acme.test', manage: false };
     const answers = { ...ENTER_THE_REST, 'Company brand id': 'fixture-co\r' };
     const prefixOf = (root) => readConfig(root).certificates?.providers?.apple?.bundleIdPrefix;
@@ -152,10 +145,9 @@ describe('onboard-targets', () => {
 
   test('#1030 case 6:a rerun in a terminal shows web checked; checking backend adds it, unchecking web removes nothing', async (t) => {
     const root = folder('checked-brand');
-    await quietly(() => runOnboard(root, { id: 'checked-brand', ...FLAGS, targets: 'web' }));
+    await quietly(t, () => runOnboard(root, { id: 'checked-brand', ...FLAGS, targets: 'web' }));
     const web = snapshot(path.join(root, 'targets', 'web'));
-    const capture = captureConsole();
-    t.after(() => capture.restore());
+    const lines = captureConsole(t, CONSOLE_METHODS);
 
     // Only backend toggled: web stays because it was shown checked
     const add = openTtyPrompt();
@@ -163,22 +155,23 @@ describe('onboard-targets', () => {
     add.close();
     assert.deepStrictEqual(Object.keys(readConfig(root).targets).sort(), ['backend', 'web']);
     assert.ok(fs.existsSync(path.join(root, 'targets', 'backend', 'package.json')));
-    assert.ok(!capture.text().includes(REMOVAL_LINE), 'nothing was unchecked');
+    assert.ok(!lines.join('\n').includes(REMOVAL_LINE), 'nothing was unchecked');
 
     const remove = openTtyPrompt();
     await driveWizard(remove, runOnboard(root, { manage: false, execFn: TOOLS_PRESENT }), { ...ENTER_THE_REST, 'Targets (': toggleTargets(remove, '1') });
     remove.close();
-    assert.ok(capture.text().includes(REMOVAL_LINE), `the removal line: ${capture.text()}`);
+    const text = lines.join('\n');
+    assert.ok(text.includes(REMOVAL_LINE), `the removal line: ${text}`);
     assert.deepStrictEqual(Object.keys(readConfig(root).targets).sort(), ['backend', 'web'], 'web is still declared');
     assert.deepStrictEqual(snapshot(path.join(root, 'targets', 'web')), web, 'and its files are untouched');
   });
 
-  test('#1032 case 7: picking a backend with Java missing prints the line once and still writes the backend target', async () => {
+  test('#1032 case 7: picking a backend with Java missing prints the line once and still writes the backend target', async (t) => {
     const root = folder('java-brand');
     const execFn = toolProbe('java');
     const line = machineToolLine(missingMachineTools([{ name: 'backend', type: 'backend' }], { platform: process.platform, execFn })[0]);
 
-    const { report, output } = await quietly(() => runOnboard(root, { id: 'java-brand', ...FLAGS, targets: 'web,backend', execFn }));
+    const { report, output } = await quietly(t, () => runOnboard(root, { id: 'java-brand', ...FLAGS, targets: 'web,backend', execFn }));
 
     assert.strictEqual(report.valid, true);
     assert.strictEqual(output.split(line).length - 1, 1, `the line prints once: ${output}`);

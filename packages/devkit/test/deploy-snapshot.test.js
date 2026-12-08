@@ -9,10 +9,9 @@
 // API the re-root calls, answered from the bare repo itself, and the remote URL,
 // rewritten to the bare repo by the injected exec).
 
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, runOk, withEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const jetpack = require('fs-jetpack');
@@ -22,11 +21,6 @@ const { gitAuthEnv, gitAuthValue, scrubToken } = require('../src/git-auth.js');
 
 const TOKEN = 'ghp_fixture_token';
 
-/** Run a real command, failing loudly with its own output. */
-function run(file, args, cwd) {
-  return execFileSync(file, args, { cwd, encoding: 'utf8' });
-}
-
 /**
  * A monorepo-shaped fixture: an enclosing repo, a brand folder nested inside
  * it, ignored files at both levels, an untracked staging folder, and the bare
@@ -34,7 +28,7 @@ function run(file, args, cwd) {
  * @returns {{ base: string, repo: string, brandRoot: string, bare: string }} The fixture.
  */
 function buildFixture() {
-  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-snapshot-')));
+  const base = mkTmp('omega-snapshot-');
   const repo = path.join(base, 'repo');
   const brandRoot = path.join(repo, 'brands', 'playground');
 
@@ -44,11 +38,11 @@ function buildFixture() {
   jetpack.write(path.join(brandRoot, '.gitignore'), 'dist/\n.omega/\n');
   jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// brand source\n');
 
-  run('git', ['init', '-q', '-b', 'main'], repo);
-  run('git', ['config', 'user.email', 'snapshot@example.com'], repo);
-  run('git', ['config', 'user.name', 'Snapshot Test'], repo);
-  run('git', ['add', '-A'], repo);
-  run('git', ['commit', '-qm', 'fixture'], repo);
+  runOk('git', ['init', '-q', '-b', 'main'], { cwd: repo });
+  runOk('git', ['config', 'user.email', 'snapshot@example.com'], { cwd: repo });
+  runOk('git', ['config', 'user.name', 'Snapshot Test'], { cwd: repo });
+  runOk('git', ['add', '-A'], { cwd: repo });
+  runOk('git', ['commit', '-qm', 'fixture'], { cwd: repo });
 
   // After the commit: the files a deploy produces and git has never seen. The
   // staged tarballs and the regenerated lockfile are untracked-not-ignored, so
@@ -59,10 +53,10 @@ function buildFixture() {
   jetpack.write(path.join(brandRoot, 'dist', 'out.js'), '// ignored by the brand\n');
 
   const bare = path.join(base, 'mirror.git');
-  run('git', ['init', '-q', '--bare', bare], base);
+  runOk('git', ['init', '-q', '--bare', bare], { cwd: base });
   // The identity the git data double commits a re-rooted copy under
-  run('git', ['config', 'user.email', 'mirror@example.com'], bare);
-  run('git', ['config', 'user.name', 'Mirror API'], bare);
+  runOk('git', ['config', 'user.email', 'mirror@example.com'], { cwd: bare });
+  runOk('git', ['config', 'user.name', 'Mirror API'], { cwd: bare });
 
   return { base, repo, brandRoot, bare };
 }
@@ -107,7 +101,7 @@ function mirrorApi(bare, { refuse = null, empty = false, lag = 0 } = {}) {
     text: async () => JSON.stringify(body),
   });
   const refused = () => answer(403, { message: `Resource not accessible by integration (${TOKEN})` });
-  const git = (args) => run('git', args, bare).trim();
+  const git = (args) => runOk('git', args, { cwd: bare }).trim();
 
   const fetchFn = async (url, init = {}) => {
     const route = String(url).replace(/^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+/, '');
@@ -157,12 +151,12 @@ function mirrorApi(bare, { refuse = null, empty = false, lag = 0 } = {}) {
 
 /** A rev resolved in the bare repo: a ref, or `<ref>^` for its parent. */
 function revOf(bare, rev) {
-  return run('git', ['rev-parse', rev], bare).trim();
+  return runOk('git', ['rev-parse', rev], { cwd: bare }).trim();
 }
 
 /** How many commits a ref's history holds. */
 function countOf(bare, ref) {
-  return run('git', ['rev-list', '--count', ref], bare).trim();
+  return runOk('git', ['rev-list', '--count', ref], { cwd: bare }).trim();
 }
 
 /** Whether any recorded push spelled a force, as a flag or a `+` refspec. */
@@ -194,7 +188,7 @@ function routesOf(api) {
 
 /** The paths a ref's tree carries, sorted. */
 function treeOf(bare, ref) {
-  return run('git', ['ls-tree', '-r', '--name-only', ref], bare).trim().split('\n').sort();
+  return runOk('git', ['ls-tree', '-r', '--name-only', ref], { cwd: bare }).trim().split('\n').sort();
 }
 
 // ─── The staged set rides by force ───
@@ -221,24 +215,17 @@ async function pushWithCompany({ base, brandRoot, bare }) {
   jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), `{ brand: { id: 'playground', name: 'Playground' }, company: { id: 'acme-co' } }`);
 
   const home = path.join(base, 'home');
-  const previousHome = process.env.OMEGA_HOME;
-  process.env.OMEGA_HOME = home;
   jetpack.write(path.join(home, 'brands.json'), JSON.stringify({ 'acme-co': { root: parentRoot, name: 'Acme Co', url: 'https://acme.test' } }));
 
-  try {
-    await pushSnapshot({
-      brandRoot,
-      owner: 'Omega-JS-Stack',
-      repo: 'playground-omega',
-      ref: 'main',
-      token: TOKEN,
-      execFn: localRemote(bare, []),
-      fetchFn: mirrorApi(bare).fetchFn,
-    });
-  } finally {
-    if (previousHome === undefined) delete process.env.OMEGA_HOME;
-    else process.env.OMEGA_HOME = previousHome;
-  }
+  await withEnv({ OMEGA_HOME: home }, () => pushSnapshot({
+    brandRoot,
+    owner: 'Omega-JS-Stack',
+    repo: 'playground-omega',
+    ref: 'main',
+    token: TOKEN,
+    execFn: localRemote(bare, []),
+    fetchFn: mirrorApi(bare).fetchFn,
+  }));
 }
 
 // ─── The composed workflows on the default branch (#915) ───
@@ -255,7 +242,7 @@ async function pushWithCompany({ base, brandRoot, bare }) {
  * @returns {string} The brand root.
  */
 function brandWithWorkflows(files) {
-  const brandRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-workflows-')));
+  const brandRoot = mkTmp('omega-workflows-');
   for (const [name, content] of Object.entries(files)) {
     jetpack.write(path.join(brandRoot, '.github', 'workflows', name), content);
   }
@@ -334,7 +321,7 @@ describe('deploy-snapshot', () => {
   test('the pushed commit\'s root IS the brand folder, ignored files absent, staged files present', async (t) => {
     const { repo, brandRoot, bare } = buildFixture();
     const calls = [];
-    const status = () => run('git', ['status', '--porcelain'], repo);
+    const status = () => runOk('git', ['status', '--porcelain'], { cwd: repo });
     const before = status();
 
     const sha = await pushSnapshot({
@@ -352,7 +339,7 @@ describe('deploy-snapshot', () => {
     });
 
     assert.match(sha, /^[0-9a-f]{40}$/, 'the pushed sha comes back');
-    assert.strictEqual(run('git', ['rev-parse', 'main'], bare).trim(), sha, 'the mirror ref points at it');
+    assert.strictEqual(runOk('git', ['rev-parse', 'main'], { cwd: bare }).trim(), sha, 'the mirror ref points at it');
 
     // The brand folder is the ROOT of the pushed tree: no brands/playground prefix
     assert.deepStrictEqual(treeOf(bare, 'main'), [
@@ -364,11 +351,11 @@ describe('deploy-snapshot', () => {
     ]);
 
     // A mirror carries no history of the repo it was cut from
-    assert.strictEqual(run('git', ['rev-list', '--count', 'main'], bare).trim(), '1');
+    assert.strictEqual(runOk('git', ['rev-list', '--count', 'main'], { cwd: bare }).trim(), '1');
 
     // Nothing local moved: no branch, no index change, no working-tree change
     assert.strictEqual(status(), before, 'the working tree is exactly as it was');
-    assert.strictEqual(run('git', ['branch', '--list'], repo).trim(), '* main', 'no snapshot branch was created');
+    assert.strictEqual(runOk('git', ['branch', '--list'], { cwd: repo }).trim(), '* main', 'no snapshot branch was created');
 
     // The token travels in the env, never in argv
     for (const call of calls) {
@@ -448,16 +435,11 @@ describe('deploy-snapshot', () => {
 
     // --no-local clones over the transport, so only reachable objects arrive
     const clone = path.join(base, 'clone');
-    run('git', ['clone', '-q', '--no-local', repo, clone], base);
-    run('git', ['config', 'user.email', 'snapshot@example.com'], clone);
-    run('git', ['config', 'user.name', 'Snapshot Test'], clone);
+    runOk('git', ['clone', '-q', '--no-local', repo, clone], { cwd: base });
+    runOk('git', ['config', 'user.email', 'snapshot@example.com'], { cwd: clone });
+    runOk('git', ['config', 'user.name', 'Snapshot Test'], { cwd: clone });
     const cloneBrand = path.join(clone, 'brands', 'playground');
-    let held = true;
-    try {
-      execFileSync('git', ['cat-file', '-e', tip], { cwd: clone, stdio: 'ignore' });
-    } catch {
-      held = false;
-    }
+    const held = run('git', ['cat-file', '-e', tip], { cwd: clone }).status === 0;
     assert.strictEqual(held, false, 'the clone already held the remote tip');
 
     const api = mirrorApi(bare);
@@ -476,9 +458,9 @@ describe('deploy-snapshot', () => {
     // The old lane's commit, built inside the mirror by hand, so the
     // developer's repo has never held it.
     const env = { ...process.env, GIT_INDEX_FILE: path.join(base, 'old-snapshot.index') };
-    const inBare = (args) => execFileSync('git', ['--git-dir', bare, '--work-tree', brandRoot, ...args], { cwd: brandRoot, encoding: 'utf8', env }).trim();
-    run('git', ['config', 'user.email', 'snapshot@example.com'], bare);
-    run('git', ['config', 'user.name', 'Snapshot Test'], bare);
+    const inBare = (args) => runOk('git', ['--git-dir', bare, '--work-tree', brandRoot, ...args], { cwd: brandRoot, env }).trim();
+    runOk('git', ['config', 'user.email', 'snapshot@example.com'], { cwd: bare });
+    runOk('git', ['config', 'user.name', 'Snapshot Test'], { cwd: bare });
     inBare(['add', '-A']);
     const old = inBare(['commit-tree', inBare(['write-tree']), '-m', 'chore(deploy): snapshot']);
     inBare(['update-ref', 'refs/heads/omega-deploy', old]);
@@ -625,14 +607,14 @@ describe('deploy-snapshot', () => {
     jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// edited after the first snapshot\n');
 
     // A concurrent deploy lands its own commit on the ref right before this push
-    run('git', ['config', 'user.email', 'other@example.com'], bare);
-    run('git', ['config', 'user.name', 'Other Deploy'], bare);
+    runOk('git', ['config', 'user.email', 'other@example.com'], { cwd: bare });
+    runOk('git', ['config', 'user.name', 'Other Deploy'], { cwd: bare });
     const real = localRemote(bare, []);
     let foreign = null;
     const racing = (file, args, options) => {
       if (args[0] === 'push') {
-        foreign = run('git', ['commit-tree', `${first}^{tree}`, '-p', first, '-m', 'foreign'], bare).trim();
-        run('git', ['update-ref', 'refs/heads/main', foreign], bare);
+        foreign = runOk('git', ['commit-tree', `${first}^{tree}`, '-p', first, '-m', 'foreign'], { cwd: bare }).trim();
+        runOk('git', ['update-ref', 'refs/heads/main', foreign], { cwd: bare });
       }
       return real(file, args, options);
     };
@@ -653,10 +635,10 @@ describe('deploy-snapshot', () => {
   test('chained pushes leave the developer\'s tree, index, branches and refs exactly as they were', async () => {
     const { repo, brandRoot, bare } = buildFixture();
     const state = () => ({
-      status: run('git', ['status', '--porcelain'], repo),
-      index: run('git', ['ls-files', '--stage'], repo),
-      branches: run('git', ['branch', '--list'], repo),
-      refs: run('git', ['for-each-ref'], repo),
+      status: runOk('git', ['status', '--porcelain'], { cwd: repo }),
+      index: runOk('git', ['ls-files', '--stage'], { cwd: repo }),
+      branches: runOk('git', ['branch', '--list'], { cwd: repo }),
+      refs: runOk('git', ['for-each-ref'], { cwd: repo }),
     });
     const before = state();
 
@@ -696,7 +678,7 @@ describe('deploy-snapshot', () => {
       brandRoot: repo, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn,
     });
 
-    assert.strictEqual(run('git', ['rev-parse', 'omega-deploy'], bare).trim(), sha, 'the snapshot branch carries it');
+    assert.strictEqual(runOk('git', ['rev-parse', 'omega-deploy'], { cwd: bare }).trim(), sha, 'the snapshot branch carries it');
     assert.deepStrictEqual(treeOf(bare, 'omega-deploy'), [
       '.gitignore',
       'brands/playground/.gitignore',
@@ -711,8 +693,8 @@ describe('deploy-snapshot', () => {
   test('the pushed tree holds the tracked brandmark and no path under .omega/, a full manager mint on disk included', async () => {
     const { repo, brandRoot, bare } = buildFixture();
     jetpack.write(path.join(brandRoot, 'assets', 'logo', 'brandmark.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
-    run('git', ['add', '-A'], repo);
-    run('git', ['commit', '-qm', 'brandmark'], repo);
+    runOk('git', ['add', '-A'], { cwd: repo });
+    runOk('git', ['commit', '-qm', 'brandmark'], { cwd: repo });
 
     // What the manager's assets service leaves in the ignored folder; none of it is a build input
     for (const relative of [
@@ -736,12 +718,12 @@ describe('deploy-snapshot', () => {
   test('a brand whose own ignore rules hide the staged tarballs and lockfile still pushes them', async () => {
     const { repo, brandRoot, bare } = buildFixture();
     jetpack.write(path.join(brandRoot, '.gitignore'), 'dist/\nomega_modules/\npackage-lock.json\n');
-    const status = () => run('git', ['status', '--porcelain'], repo);
+    const status = () => runOk('git', ['status', '--porcelain'], { cwd: repo });
     const before = status();
 
     const sha = await pushStaged(brandRoot, bare);
 
-    assert.strictEqual(run('git', ['rev-parse', 'main'], bare).trim(), sha, 'the push landed');
+    assert.strictEqual(runOk('git', ['rev-parse', 'main'], { cwd: bare }).trim(), sha, 'the push landed');
     const tree = treeOf(bare, 'main');
     assert.ok(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'the staged tarball rode');
     assert.ok(tree.includes('package-lock.json'), 'and the regenerated lockfile');
@@ -765,7 +747,7 @@ describe('deploy-snapshot', () => {
 
     const sha = await pushStaged(brandRoot, bare);
 
-    assert.strictEqual(run('git', ['rev-parse', 'main'], bare).trim(), sha, 'the push landed');
+    assert.strictEqual(runOk('git', ['rev-parse', 'main'], { cwd: bare }).trim(), sha, 'the push landed');
     const tree = treeOf(bare, 'main');
     assert.strictEqual(tree.includes('package-lock.json'), false, 'the tree simply lacks the missing path');
     assert.ok(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'and the present one still rode');
@@ -793,7 +775,7 @@ describe('deploy-snapshot', () => {
     // It rode the mirror...
     assert.ok(treeOf(bare, 'main').includes('config/company-resolved.json5'), 'the runner receives what this machine resolved');
 
-    const carried = JSON5.parse(run('git', ['show', 'main:config/company-resolved.json5'], bare));
+    const carried = JSON5.parse(runOk('git', ['show', 'main:config/company-resolved.json5'], { cwd: bare }));
     // `webhooks` rides too (#677): the runner's readers need the brand's opt-out
     // statement as much as its public facts.
     // So does the parent's Firebase block: a runner has no parent repo to load it from.
@@ -807,7 +789,7 @@ describe('deploy-snapshot', () => {
 
     // ...and the developer's tree is clean again.
     assert.strictEqual(jetpack.exists(path.join(brandRoot, 'config', 'company-resolved.json5')), false);
-    assert.strictEqual(run('git', ['status', '--porcelain'], repo).includes('company-resolved'), false);
+    assert.strictEqual(runOk('git', ['status', '--porcelain'], { cwd: repo }).includes('company-resolved'), false);
   });
 
   test('the resolved company layer rides even when an ignore rule hides it', async () => {
@@ -823,15 +805,7 @@ describe('deploy-snapshot', () => {
     const { base, brandRoot, bare } = buildFixture();
     jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), `{ brand: { id: 'playground', name: 'Playground' } }`);
 
-    const previousHome = process.env.OMEGA_HOME;
-    process.env.OMEGA_HOME = path.join(base, 'home');
-
-    try {
-      await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn });
-    } finally {
-      if (previousHome === undefined) delete process.env.OMEGA_HOME;
-      else process.env.OMEGA_HOME = previousHome;
-    }
+    await withEnv({ OMEGA_HOME: path.join(base, 'home') }, () => pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'main', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn }));
 
     assert.strictEqual(treeOf(bare, 'main').includes('config/company-resolved.json5'), false);
   });
@@ -856,8 +830,6 @@ describe('deploy-snapshot', () => {
     assert.strictEqual(github.calls.every((call) => call.method === 'GET'), true, 'the branch was READ and nothing more');
     assert.strictEqual(lines.length, 1, 'one line says so');
     assert.match(lines[0], /already carries/);
-
-    fs.rmSync(brandRoot, { recursive: true, force: true });
   });
 
   test('pushWorkflowFiles: one missing and one changed ride ONE conventional commit (#915)', async () => {
@@ -909,8 +881,6 @@ describe('deploy-snapshot', () => {
       route: '/git/refs',
       body: { ref: 'refs/heads/main', sha: 'commit-new-0000' },
     });
-
-    fs.rmSync(brandRoot, { recursive: true, force: true });
   });
 
   test('pushWorkflowFiles: a RETIRED composed file leaves in the same commit, a hand-written one stays (#932)', async () => {
@@ -944,7 +914,5 @@ describe('deploy-snapshot', () => {
       route: '/git/refs/heads/main',
       body: { sha: 'commit-new-0000' },
     });
-
-    fs.rmSync(brandRoot, { recursive: true, force: true });
   });
 });

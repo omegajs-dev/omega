@@ -7,8 +7,7 @@
  * server opened.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const net = require('node:net');
+const { describe, test, withEnv, freePort } = require('@omega.js/devkit/test');
 const WebSocket = require('ws');
 
 const { run } = require('../src/services/bookmark/index.js');
@@ -33,17 +32,6 @@ function runService(context) {
     operations: OPERATIONS.bookmark,
     options: context.options || {},
     serviceData: {},
-  });
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
   });
 }
 
@@ -147,86 +135,82 @@ describe('bookmark', () => {
 
   test('bookmark: extension ack lands the sync as success', async () => {
     const port = await freePort();
-    process.env.OMEGA_EXTENSION_PORT = String(port);
 
     // No cloud.config.projectId → no gcloud shell-out during the test
     const config = { brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.example' }, repo: { owner: 'o' } };
 
     const tty = openTtyPrompt();
     try {
-      const running = runService({ brandConfig: config, targets: [] });
+      await withEnv({ OMEGA_EXTENSION_PORT: String(port) }, async () => {
+        const running = runService({ brandConfig: config, targets: [] });
 
-      // The "extension": connect, receive the sync message, ack it
-      const received = await new Promise((resolve, reject) => {
-        const tryConnect = () => {
-          const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-          ws.on('error', () => setTimeout(tryConnect, 25)); // server not up yet
-          ws.on('message', (data) => {
-            ws.send(JSON.stringify({ success: true }));
-            resolve(JSON.parse(data.toString()));
-          });
-        };
-        tryConnect();
-        setTimeout(() => reject(new Error('sync message never arrived')), 3000);
+        // The "extension": connect, receive the sync message, ack it
+        const received = await new Promise((resolve, reject) => {
+          const tryConnect = () => {
+            const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+            ws.on('error', () => setTimeout(tryConnect, 25)); // server not up yet
+            ws.on('message', (data) => {
+              ws.send(JSON.stringify({ success: true }));
+              resolve(JSON.parse(data.toString()));
+            });
+          };
+          tryConnect();
+          setTimeout(() => reject(new Error('sync message never arrived')), 3000);
+        });
+
+        assert.strictEqual(received.type, 'OMEGA_BOOKMARK_SYNC');
+        assert.deepStrictEqual(received.brand, { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.example' });
+        assert.deepStrictEqual(Object.keys(received.links), ['Search', 'GitHub', 'Live']);
+
+        const result = await running;
+        assert.strictEqual(result.status, 'success');
+        assert.strictEqual(result.output.sync.synced, true);
       });
-
-      assert.strictEqual(received.type, 'OMEGA_BOOKMARK_SYNC');
-      assert.deepStrictEqual(received.brand, { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.example' });
-      assert.deepStrictEqual(Object.keys(received.links), ['Search', 'GitHub', 'Live']);
-
-      const result = await running;
-      assert.strictEqual(result.status, 'success');
-      assert.strictEqual(result.output.sync.synced, true);
     } finally {
       tty.close();
-      delete process.env.OMEGA_EXTENSION_PORT;
     }
   });
 
   test('bookmark: extension refusal warns with its error', async () => {
     const port = await freePort();
-    process.env.OMEGA_EXTENSION_PORT = String(port);
 
     const tty = openTtyPrompt();
     try {
-      const running = runService({ brandConfig: { brand: { id: 'x', name: 'X' } } });
+      await withEnv({ OMEGA_EXTENSION_PORT: String(port) }, async () => {
+        const running = runService({ brandConfig: { brand: { id: 'x', name: 'X' } } });
 
-      await new Promise((resolve) => {
-        const tryConnect = () => {
-          const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-          ws.on('error', () => setTimeout(tryConnect, 25));
-          ws.on('message', () => {
-            ws.send(JSON.stringify({ success: false, error: 'bookmarks API unavailable' }));
-            resolve();
-          });
-        };
-        tryConnect();
+        await new Promise((resolve) => {
+          const tryConnect = () => {
+            const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+            ws.on('error', () => setTimeout(tryConnect, 25));
+            ws.on('message', () => {
+              ws.send(JSON.stringify({ success: false, error: 'bookmarks API unavailable' }));
+              resolve();
+            });
+          };
+          tryConnect();
+        });
+
+        const result = await running;
+        assert.strictEqual(result.status, 'warned');
+        assert.strictEqual(result.output.sync.reason, 'bookmarks API unavailable');
       });
-
-      const result = await running;
-      assert.strictEqual(result.status, 'warned');
-      assert.strictEqual(result.output.sync.reason, 'bookmarks API unavailable');
     } finally {
       tty.close();
-      delete process.env.OMEGA_EXTENSION_PORT;
     }
   });
 
   test('bookmark: no extension → warned after the connect timeout', async () => {
     const port = await freePort();
-    process.env.OMEGA_EXTENSION_PORT = String(port);
-    process.env.OMEGA_EXTENSION_TIMEOUT = '150';
 
     const tty = openTtyPrompt();
     try {
-      const result = await runService({ brandConfig: { brand: { id: 'x', name: 'X' } } });
+      const result = await withEnv({ OMEGA_EXTENSION_PORT: String(port), OMEGA_EXTENSION_TIMEOUT: '150' }, () => runService({ brandConfig: { brand: { id: 'x', name: 'X' } } }));
 
       assert.strictEqual(result.status, 'warned');
       assert.strictEqual(result.output.sync.reason, 'extension not connected');
     } finally {
       tty.close();
-      delete process.env.OMEGA_EXTENSION_PORT;
-      delete process.env.OMEGA_EXTENSION_TIMEOUT;
     }
   });
 });

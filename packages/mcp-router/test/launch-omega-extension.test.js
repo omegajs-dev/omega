@@ -7,29 +7,11 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureWrites } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const { SERVER, resolveServerPath, main } = require('../src/launch-omega-extension.js');
-
-/**
- * Capture everything written to stderr while running a function.
- *
- * @param {Function} run - The body to run
- * @returns {string} What was written
- */
-function captureStderr(run) {
-  const chunks = [];
-  const write = process.stderr.write.bind(process.stderr);
-  process.stderr.write = (chunk) => { chunks.push(String(chunk)); return true; };
-  try {
-    run();
-  } finally {
-    process.stderr.write = write;
-  }
-  return chunks.join('');
-}
 
 describe('launch-omega-extension', () => {
   test('the server is the file this package ships beside the launcher', () => {
@@ -79,16 +61,15 @@ describe('launch-omega-extension', () => {
     assert.deepStrictEqual(exits, [0]);
   });
 
-  test('a missing server exits 1 without spawning', () => {
+  test('a missing server exits 1 without spawning', (t) => {
     const exits = [];
-    const said = captureStderr(() => {
-      main({
-        exists: () => false,
-        exit: (code) => exits.push(code),
-        spawn: () => assert.fail('must not spawn when the server is missing'),
-      });
+    const writes = captureWrites(t);
+    main({
+      exists: () => false,
+      exit: (code) => exits.push(code),
+      spawn: () => assert.fail('must not spawn when the server is missing'),
     });
     assert.deepStrictEqual(exits, [1]);
-    assert.match(said, /omega-extension/);
+    assert.match(writes.stderr.join(''), /omega-extension/);
   });
 });

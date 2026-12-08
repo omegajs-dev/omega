@@ -5,11 +5,11 @@
  * forwarding, filtering, and the stop-on-failure bail are asserted from what
  * actually got spawned.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv, captureConsole } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 const { stripVTControlCharacters } = require('node:util');
 
 // ─── The delivery lane's boundary (#678) ─────────────────────────────────────
@@ -204,11 +204,6 @@ exports.ensureTarget = async ({ projectDir }) => {
 `;
 }
 
-function write(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, content);
-}
-
 /**
  * Stage a brand monorepo with a web target and a backend target (LISTED so the
  * web dir sorts before backend, proving the order comes from
@@ -221,14 +216,14 @@ function write(filePath, content) {
  * @returns {{ scratch: string, brand: string }} the staged tree
  */
 function stageBrand(extra = []) {
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-deploy-cmd-')));
+  const scratch = mkTmp('mgr-deploy-cmd-');
   const brand = path.join(scratch, 'brand');
   const types = ['web', 'backend', ...extra];
 
-  write(path.join(brand, 'package.json'), JSON.stringify({
+  jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
     name: 'fixture-brand', private: true, workspaces: ['targets/*'],
   }));
-  write(path.join(brand, 'config', 'omega.json5'), `{
+  jetpack.write(path.join(brand, 'config', 'omega.json5'), `{
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
   repo: { provider: 'github', owner: 'Fixture-Org' },
   targets: { ${types.map((type) => `${type}: { type: '${type}' }`).join(', ')} },
@@ -236,16 +231,16 @@ function stageBrand(extra = []) {
 `);
 
   for (const type of types) {
-    write(path.join(brand, 'targets', type, 'package.json'), JSON.stringify({
+    jetpack.write(path.join(brand, 'targets', type, 'package.json'), JSON.stringify({
       name: type, private: true, dependencies: { [`@omega.js/${type}`]: '*' }, scripts: { deploy: 'omega deploy' },
     }));
 
     const pkgDir = path.join(brand, 'node_modules', `@omega.js/${type}`);
-    write(path.join(pkgDir, 'package.json'), JSON.stringify({
+    jetpack.write(path.join(pkgDir, 'package.json'), JSON.stringify({
       name: `@omega.js/${type}`, bin: { omega: './bin.js' },
     }));
-    write(path.join(pkgDir, 'bin.js'), fakeBinSource(type));
-    write(path.join(pkgDir, 'ensure-target.js'), fakeEnsureTargetSource(type));
+    jetpack.write(path.join(pkgDir, 'bin.js'), fakeBinSource(type));
+    jetpack.write(path.join(pkgDir, 'ensure-target.js'), fakeEnsureTargetSource(type));
 
     // The target's own `omega` on its npm-script PATH: `npm run deploy` reaches the fake bin
     const binDir = path.join(brand, 'targets', type, 'node_modules', '.bin');
@@ -300,28 +295,22 @@ async function runDeployCommand(cwd, options = {}) {
   }
 }
 
-/** Run the command as runDeployCommand does, keeping every console.log line it printed, colors stripped. */
-async function runCapturingLog(cwd, options = {}) {
-  const lines = [];
-  const originalLog = console.log;
-  console.log = (...args) => lines.push(stripVTControlCharacters(args.map(String).join(' ')));
-
-  try {
-    const code = await runDeployCommand(cwd, options);
-    // The summary is what follows its heading: earlier `⊘ <name>:` lines are the run's own notes.
-    const heading = lines.findLastIndex((line) => line.trim() === 'Deploy summary');
-    const summary = heading === -1 ? '' : lines.slice(heading + 1).join('\n');
-    return { code, lines, printed: lines.join('\n'), summary };
-  } finally {
-    console.log = originalLog;
-  }
+/** Run the command as runDeployCommand does, keeping every console.log line the case <t> printed, colors stripped. */
+async function runCapturingLog(t, cwd, options = {}) {
+  const captured = captureConsole(t);
+  const code = await runDeployCommand(cwd, options);
+  const lines = captured.map(stripVTControlCharacters);
+  // The summary is what follows its heading: earlier `⊘ <name>:` lines are the run's own notes.
+  const heading = lines.findLastIndex((line) => line.trim() === 'Deploy summary');
+  const summary = heading === -1 ? '' : lines.slice(heading + 1).join('\n');
+  return { code, lines, printed: lines.join('\n'), summary };
 }
 
 /** Add a custom target to a staged brand: its config entry and a package.json carrying `scripts`. */
 function addCustomTarget(brand, name, scripts = {}) {
   const configPath = path.join(brand, 'config', 'omega.json5');
   fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8').replace('targets: {', `targets: { ${name}: { type: 'custom' },`));
-  write(path.join(brand, 'targets', name, 'package.json'), JSON.stringify({ name, private: true, scripts }));
+  jetpack.write(path.join(brand, 'targets', name, 'package.json'), JSON.stringify({ name, private: true, scripts }));
 }
 
 // A stepped-aside summary row: its name, a colon, then a reason.
@@ -335,7 +324,7 @@ describe('deploy-command', () => {
     const configPath = path.join(brand, 'config', 'omega.json5');
     fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8').replace("targets: {", "targets: { api: { type: 'custom' },"));
     const record = "node -e \"require('fs').appendFileSync(require('path').join(process.cwd(),'..','..','calls.log'), JSON.stringify({name:'api',phase:'start',cwd:process.cwd(),argv:['deploy'].concat(process.argv.slice(1))})+'\\n')\"";
-    write(path.join(brand, 'targets', 'api', 'package.json'), JSON.stringify({ name: 'api', private: true, scripts: { deploy: record } }));
+    jetpack.write(path.join(brand, 'targets', 'api', 'package.json'), JSON.stringify({ name: 'api', private: true, scripts: { deploy: record } }));
 
     const code = await runDeployCommand(brand, { direct: false, platforms: 'mac' });
 
@@ -432,7 +421,7 @@ describe('deploy-command', () => {
     assert.strictEqual(code, 1);
   });
 
-  test('a backend that SKIPS (one line, exit 0) never stops the group, and reads green (#882)', async () => {
+  test('a backend that SKIPS (one line, exit 0) never stops the group, and reads green (#882)', async (t) => {
     const { brand } = stageBrand();
     // What the backend verb does on a shared cloud project: it prints its skip
     // line and exits 0. The gate ahead of the group stops the run on FAILURE
@@ -440,7 +429,7 @@ describe('deploy-command', () => {
     // its inherited stdout and the summary ticks the target.
     fs.writeFileSync(path.join(brand, 'SKIP-backend'), '');
 
-    const { code, printed } = await runCapturingLog(brand);
+    const { code, printed } = await runCapturingLog(t, brand);
 
     assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['backend', 'web'], 'web still deploys after the skipped backend');
     assert.strictEqual(code, undefined, 'a skip is not a failure: the run stays green');
@@ -461,11 +450,11 @@ describe('deploy-command', () => {
   });
 
   // ─── The summary: stepped aside versus never attempted ───────────────────────
-  test('a custom target with no deploy script is its own skipped row, and a passing run names no failure', async () => {
+  test('a custom target with no deploy script is its own skipped row, and a passing run names no failure', async (t) => {
     const { brand } = stageBrand();
     addCustomTarget(brand, 'factory');
 
-    const { code, printed, summary } = await runCapturingLog(brand);
+    const { code, printed, summary } = await runCapturingLog(t, brand);
 
     assert.ok(skippedRow('factory').test(summary), `the custom target reads as stepped aside, with its reason (printed: ${printed})`);
     assert.ok(printed.includes('✓ web'), `the web deploy passed (printed: ${printed})`);
@@ -473,32 +462,32 @@ describe('deploy-command', () => {
     assert.strictEqual(code, undefined, 'the run exits 0');
   });
 
-  test('a --dry-run plans a custom target\'s script: a skipped row, and no "not attempted" line', async () => {
+  test('a --dry-run plans a custom target\'s script: a skipped row, and no "not attempted" line', async (t) => {
     const { brand } = stageBrand();
     addCustomTarget(brand, 'api', { deploy: 'node -e "process.exit(0)"' });
 
-    const { printed, summary } = await runCapturingLog(brand, { 'dry-run': true, dryRun: true });
+    const { printed, summary } = await runCapturingLog(t, brand, { 'dry-run': true, dryRun: true });
 
     assert.ok(skippedRow('api').test(summary), `the planned custom target reads as stepped aside (printed: ${printed})`);
     assert.strictEqual(NOT_ATTEMPTED.test(printed), false, `a dry run stopped nothing (printed: ${printed})`);
   });
 
-  test('a failing backend counts the group it stopped as not attempted, and exits 1', async () => {
+  test('a failing backend counts the group it stopped as not attempted, and exits 1', async (t) => {
     const { brand } = stageBrand(['desktop']);
     fs.writeFileSync(path.join(brand, 'FAIL-backend'), '');
 
-    const { code, printed } = await runCapturingLog(brand);
+    const { code, printed } = await runCapturingLog(t, brand);
 
     assert.ok(/⊘ 2 targets? not attempted after the failure/.test(printed), `web and desktop never ran (printed: ${printed})`);
     assert.strictEqual(code, 1);
   });
 
-  test('--continue-on-error past a failing backend: failed, passed and skipped rows, and no "not attempted" line', async () => {
+  test('--continue-on-error past a failing backend: failed, passed and skipped rows, and no "not attempted" line', async (t) => {
     const { brand } = stageBrand();
     addCustomTarget(brand, 'factory');
     fs.writeFileSync(path.join(brand, 'FAIL-backend'), '');
 
-    const { code, printed, summary } = await runCapturingLog(brand, { 'continue-on-error': true, continueOnError: true });
+    const { code, printed, summary } = await runCapturingLog(t, brand, { 'continue-on-error': true, continueOnError: true });
 
     assert.ok(/^\s*✗ backend/m.test(summary), `the backend reads as failed (printed: ${printed})`);
     assert.ok(/^\s*✓ web/m.test(summary), `the web target reads as passed (printed: ${printed})`);
@@ -508,7 +497,7 @@ describe('deploy-command', () => {
   });
 
   test('outside any brand: errors with exit 1', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-deploy-cmd-nobrand-'));
+    const scratch = mkTmp('mgr-deploy-cmd-nobrand-');
     const code = await runDeployCommand(scratch);
     assert.strictEqual(code, 1);
   });
@@ -596,21 +585,13 @@ describe('deploy-command', () => {
     // production artifact, and an address read off this machine's ambient
     // environment (a terminal answers `development`) would push it to a repo the
     // targets never dispatch against.
-    write(path.join(brand, 'config', 'omega.production.json5'), `{
+    jetpack.write(path.join(brand, 'config', 'omega.production.json5'), `{
   repo: { provider: 'github', owner: 'Prod-Org' },
 }
 `);
 
     // The machine stating what a developer's terminal states.
-    const ambient = process.env.OMEGA_ENVIRONMENT;
-    process.env.OMEGA_ENVIRONMENT = 'development';
-
-    try {
-      await runDeployCommand(brand);
-    } finally {
-      if (ambient === undefined) delete process.env.OMEGA_ENVIRONMENT;
-      else process.env.OMEGA_ENVIRONMENT = ambient;
-    }
+    await withEnv({ OMEGA_ENVIRONMENT: 'development' }, () => runDeployCommand(brand));
 
     assert.strictEqual(pushes[0].owner, 'Prod-Org', 'the push goes to the production org');
     assert.strictEqual(composes[0].owner, 'Prod-Org', 'and the composed workflows to the same repo');

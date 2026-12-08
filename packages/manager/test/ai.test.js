@@ -5,7 +5,7 @@
 // OPTIONAL (`gates: false`) — preflight never gates a run on them.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, withEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -23,14 +23,13 @@ function cleanup() {
 }
 
 /** Stub the real browser launch — pressEnterToOpen's seam. */
-function stubBrowser() {
+function stubBrowser(t) {
   const promptModule = require('@omega.js/devkit/prompt');
-  const real = promptModule.openInBrowser;
   const opened = [];
 
-  promptModule.openInBrowser = (url) => { opened.push(url); return true; };
+  t.mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
 
-  return { opened, restore: () => { promptModule.openInBrowser = real; } };
+  return { opened };
 }
 
 // Both keys are asked only of a brand with a backend, the one target reading both
@@ -81,25 +80,19 @@ describe('ai', () => {
 
   test('ai: both keys already in the environment → nothing asked', async () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
-    for (const name of KEYS) process.env[name] = 'already-set';
 
-    try {
-      const result = await run(context(brandRoot));
-      assert.strictEqual(result.status, 'success');
-      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false, 'nothing was written');
-    } finally {
-      cleanup();
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    const result = await withEnv(Object.fromEntries(KEYS.map((name) => [name, 'already-set'])), () => run(context(brandRoot)));
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false, 'nothing was written');
   });
 
-  test('ai: PROVIDE → both keys land in the brand .env and export for this run', async () => {
+  test('ai: PROVIDE → both keys land in the brand .env and export for this run', async (t) => {
     cleanup();
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     fs.writeFileSync(path.join(brandRoot, '.env'), 'EXISTING_KEY="keep-me"\n');
 
     const tty = openTtyPrompt();
-    const browser = stubBrowser();
+    const browser = stubBrowser(t);
     try {
       const running = run(context(brandRoot));
       await tty.answer('Set up now?', '\r');                       // Provide
@@ -125,9 +118,7 @@ describe('ai', () => {
       ]);
     } finally {
       tty.close();
-      browser.restore();
       cleanup();
-      fs.rmSync(brandRoot, { recursive: true, force: true });
     }
   });
 
@@ -154,7 +145,6 @@ describe('ai', () => {
     } finally {
       tty.close();
       cleanup();
-      fs.rmSync(brandRoot, { recursive: true, force: true });
     }
   });
 
@@ -169,7 +159,6 @@ describe('ai', () => {
       assert.match(result.reason, /ai\.enabled/);
     } finally {
       tty.close();
-      fs.rmSync(brandRoot, { recursive: true, force: true });
     }
   });
 
@@ -177,13 +166,9 @@ describe('ai', () => {
     cleanup();
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
-    try {
-      const result = await run(context(brandRoot, BACKEND_BRAND, { dryRun: true }));
-      assert.strictEqual(result.status, 'skipped');
-      assert.deepStrictEqual(result.missingEnv, KEYS);
-      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    const result = await run(context(brandRoot, BACKEND_BRAND, { dryRun: true }));
+    assert.strictEqual(result.status, 'skipped');
+    assert.deepStrictEqual(result.missingEnv, KEYS);
+    assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
   });
 });

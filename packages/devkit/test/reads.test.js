@@ -7,27 +7,16 @@
  * Real files and real symlinks — the rules are filesystem facts, not shapes.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 
 const reads = require('../src/reads.js');
 
-// A fixture tree ({ 'relative/path': contents }) plus its realpath root.
+// A fixture tree ({ 'relative/path': contents }), its scope closed when the case ends.
 function fixture(t, files) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-web-reads-')));
-  t.after(() => {
-    reads.closeScope();
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-
-  for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  return root;
+  t.after(() => reads.closeScope());
+  return writeTree(files, 'omega-web-reads-');
 }
 
 const dirsOf = (targets) => targets.map((target) => target.dir).sort();

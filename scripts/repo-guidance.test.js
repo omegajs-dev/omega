@@ -11,10 +11,10 @@
  * Run: node --test scripts/repo-guidance.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, trackedFiles } = require('@omega.js/devkit/test');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const HOME = 'packages/config/src/repo.js';
@@ -40,9 +40,8 @@ const REFUSALS = {
 };
 
 function sourceFiles() {
-  return execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ':(glob)packages/*/src/**'], { cwd: ROOT, encoding: 'utf8' })
-    .split('\0')
-    .filter((file) => file && !EXEMPT_PATH.test(file.split('/src/')[1]) && fs.existsSync(path.join(ROOT, file)));
+  return trackedFiles(ROOT, [':(glob)packages/*/src/**'])
+    .filter((file) => !EXEMPT_PATH.test(file.split('/src/')[1]) && fs.existsSync(path.join(ROOT, file)));
 }
 
 describe('repo-guidance', () => {
@@ -63,7 +62,7 @@ describe('repo-guidance', () => {
   test('each of the nine refusals quotes repoMissing for its repo\'s role', () => {
     const missing = Object.entries(REFUSALS).flatMap(([file, role]) => {
       const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
-      return new RegExp(`\\brepoMissing\\(\\s*['"\`]${role}['"\`]\\s*\\)`).test(source) ? [] : [`${file} (${role})`];
+      return new RegExp(`\\brepoMissing\\(\\s*['"\`]${escapeRegex(role)}['"\`]\\s*\\)`).test(source) ? [] : [`${file} (${role})`];
     });
 
     assert.deepStrictEqual(missing, []);

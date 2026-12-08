@@ -3,10 +3,9 @@
  * recording fetch/exec fakes keyed by URL and command, and runService, which
  * drives the real service through the same injection seam runManage exposes.
  */
-const { mkdtempSync } = require('node:fs');
-const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
+const { mkTmp } = require('@omega.js/devkit/test');
 
 const { OPERATIONS } = require('../../src/config.js');
 const service = require('../../src/services/testing/index.js');
@@ -15,7 +14,7 @@ const HOMEPAGE = 'https://fixture-brand.test';
 const GIT_CMD = 'git status --porcelain -- .';
 
 function stageBrand() {
-  return mkdtempSync(join(tmpdir(), 'omega-testing-'));
+  return mkTmp('omega-testing-');
 }
 
 /**

@@ -8,14 +8,11 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { BUNDLED_SERVERS_DIR } = require('../src/lib/paths.js');
 const registry = require('../src/lib/registry.js');
-
-// The bundled layer alone: a real user overlay must not colour these results.
-const BUNDLED_ONLY = { overlayDir: path.join(os.tmpdir(), 'mcp-router-no-such-overlay') };
+const { BUNDLED_ONLY } = require('./helpers.js');
 
 const EXPECTED = ['chrome-devtools', 'chrome-devtools-electron', 'chrome-devtools-extension', 'omega-extension'];
 

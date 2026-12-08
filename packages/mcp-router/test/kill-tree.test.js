@@ -11,27 +11,23 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, before, after, waitTimedOut, SPAWN_DEADLINE } = require('@omega.js/devkit/test');
-const { spawn } = require('node:child_process');
+const {
+  describe, test, before, after, waitTimedOut, SPAWN_DEADLINE, alive, endTree, mkTmp, readPid, start,
+} = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
 const { readProcessTable } = require('@omega.js/devkit/process-tree');
-const registry = require('../src/lib/registry.js');
 const { captureTree, sameProcess } = require('../src/lib/kill-tree.js');
+const { writeOverlay } = require('./helpers.js');
 
 const TREE_SERVER = path.join(__dirname, 'fixtures', 'tree-server.js');
 const DEEP_TREE_SERVER = path.join(__dirname, 'fixtures', 'deep-tree-server.js');
 const ECHO_SERVER = path.join(__dirname, 'fixtures', 'echo-server.js');
 const ROUTER = path.join(__dirname, '..', 'src', 'router.js');
-
-// The router process reads the fixture overlay; this side reads the bundled
-// layer alone, so a real user overlay cannot colour the expectations.
-const BUNDLED_ONLY = { overlayDir: path.join(os.tmpdir(), 'mcp-router-no-such-overlay') };
 
 // The router's 2s grace plus a margin. It must stay well under the 30s after
 // which the fixtures exit on their own, or a broken force would still pass.
@@ -52,44 +48,26 @@ const callTool = async (name, args) => {
   };
 };
 
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 // A real shell with one child it reports itself, both ended once the case is done.
 const shellWithChild = async (t) => {
-  const root = spawn('sh', ['-c', 'sleep 30 & echo $!; wait'], { stdio: ['ignore', 'pipe', 'ignore'] });
-  let out = '';
-  root.stdout.on('data', (chunk) => { out += chunk; });
+  const shell = start('sh', ['-c', 'sleep 30 & echo $!; wait']);
+  const reported = () => Number(shell.stdout().trim());
   t.after(() => {
-    for (const pid of [Number(out.trim()), root.pid].filter((pid) => pid > 0)) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch (e) {
-        if (e.code !== 'ESRCH') throw e;
-      }
-    }
+    for (const pid of [reported(), shell.pid].filter((pid) => pid > 0)) endTree(pid, 'SIGKILL');
   });
-  await t.waitFor(() => assert.ok(Number(out.trim()) > 0, 'the shell never reported its child'), { timeout: SPAWN_DEADLINE });
-  return { root, child: Number(out.trim()) };
+  await t.waitFor(() => assert.ok(reported() > 0, 'the shell never reported its child'), { timeout: SPAWN_DEADLINE });
+  return { root: shell.child, child: reported() };
 };
 
 describe('kill-tree', () => {
   before(async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-tree-'));
+    const root = mkTmp('mcp-router-tree-');
     const overlayDir = path.join(root, 'servers');
     markerFile = path.join(root, 'pids.json');
     deepMarker = path.join(root, 'deep.json');
     execMarker = path.join(root, 'exec.pid');
 
-    const entries = {
-      // Every bundled default off, by the one-key overlay the layering promises.
-      ...Object.fromEntries(Object.keys(registry.loadUpstreams(BUNDLED_ONLY)).map((name) => [name, { enabled: false }])),
+    writeOverlay(overlayDir, {
       'fixture-tree': {
         enabled: true,
         command: 'node',
@@ -112,11 +90,7 @@ describe('kill-tree', () => {
         env: { EXEC_MARKER: execMarker },
         tools: [{ name: 'ping', description: 'Answer with pong.', inputSchema: schema }],
       },
-    };
-    for (const [name, config] of Object.entries(entries)) {
-      fs.mkdirSync(path.join(overlayDir, name), { recursive: true });
-      fs.writeFileSync(path.join(overlayDir, name, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
-    }
+    });
 
     client = new Client({ name: 'router-tree-e2e', version: '1.0.0' }, { capabilities: {} });
     await client.connect(new StdioClientTransport({
@@ -192,14 +166,8 @@ describe('kill-tree', () => {
     const result = await callTool('fixture-exec__ping', {});
     assert.strictEqual(result.isError, false, result.text);
 
-    const watcher = Number(fs.readFileSync(execMarker, 'utf8').trim());
-    t.after(() => {
-      try {
-        process.kill(watcher, 'SIGKILL');
-      } catch (e) {
-        if (e.code !== 'ESRCH') throw e;
-      }
-    });
+    const watcher = readPid(execMarker);
+    t.after(() => endTree(watcher, 'SIGKILL'));
 
     const disabled = await callTool('router__disable_upstream', { name: 'fixture-exec' });
     assert.strictEqual(disabled.isError, false, disabled.text);

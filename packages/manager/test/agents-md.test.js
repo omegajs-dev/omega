@@ -7,9 +7,8 @@
 // docs-sync prelude, which keeps a linked manager's docs current.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 // The brand root shape, written out: the import under Default, an empty Custom section.
@@ -21,10 +20,6 @@ const docsSync = require('../../devkit/src/preludes/docs-sync.js');
 const PKG_ROOT = path.join(__dirname, '..');
 const MONOREPO = path.join(PKG_ROOT, '..', '..');
 const MAP_IMPORT = `@${MAP_FILE.split(path.sep).join('/')}`;
-
-function tmpdir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'omega-agents-md-'));
-}
 
 function read(dir, file) {
   return fs.readFileSync(path.join(dir, file), 'utf8');
@@ -46,7 +41,7 @@ function followChain(file) {
 // tracked AGENTS.md, the REAL devkit linked in so its docs lane runs) and a
 // brand whose node_modules/@omega.js/manager symlinks into it.
 function linkFixture() {
-  const root = tmpdir();
+  const root = mkTmp('omega-agents-md-');
   const monorepo = path.join(root, 'omega');
   const manager = path.join(monorepo, 'packages', 'manager');
   fs.mkdirSync(path.join(monorepo, 'docs', 'shared'), { recursive: true });
@@ -67,7 +62,7 @@ function linkFixture() {
 // A published brand: a REAL manager package directory (no monorepo above it)
 // carrying the docs its prepare lane vendored.
 function publishedFixture() {
-  const brand = tmpdir();
+  const brand = mkTmp('omega-agents-md-');
   const manager = path.join(brand, 'node_modules', '@omega.js', 'manager');
   fs.mkdirSync(path.join(manager, 'docs'), { recursive: true });
   return { brand, manager };
@@ -100,7 +95,7 @@ describe('agents-md', () => {
 
   // ─── The workspace ensure op ─────────────────────────────────────────────────
   test('agents-md: op creates AGENTS.md and no CLAUDE.md on a fresh brand, then is a no-op', async () => {
-    const dir = tmpdir();
+    const dir = mkTmp('omega-agents-md-');
     const context = { brandRoot: dir, brand: { id: 'fixture', config: { brand: { name: 'Fixture' } } } };
 
     const first = await agentsOp(context);
@@ -113,7 +108,7 @@ describe('agents-md', () => {
 
   test('agents-md: op leaves an existing CLAUDE.md alone, content or pointer, with no warning', async () => {
     for (const content of ['# content\n', '@AGENTS.md\n']) {
-      const dir = tmpdir();
+      const dir = mkTmp('omega-agents-md-');
       fs.writeFileSync(path.join(dir, 'AGENTS.md'), BRAND_AGENTS_MD);
       fs.writeFileSync(path.join(dir, 'CLAUDE.md'), content);
 

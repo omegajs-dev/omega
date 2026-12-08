@@ -11,9 +11,8 @@
  * rebuilds anyway (#214).
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const opentype = require('opentype.js');
 
@@ -34,7 +33,7 @@ const BRANDMARK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 
 
 /** Stage a temp brand root; brandmark included unless disabled. */
 function stageBrand({ brandmark = true } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-assets-test-'));
+  const root = mkTmp('omega-assets-test-');
   fs.mkdirSync(path.join(root, 'assets', 'logo'), { recursive: true });
   if (brandmark) {
     fs.writeFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), BRANDMARK_SVG);
@@ -156,7 +155,7 @@ function fixturePsd(width, height, { textLayers = [] } = {}) {
  * `file('assets/templates')` rule every inherited file does.
  */
 function stageCompany(brandRoot, templates) {
-  const companyBrandRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-assets-company-'));
+  const companyBrandRoot = mkTmp('omega-assets-company-');
   const templatesDir = path.join(companyBrandRoot, 'company', 'assets', 'templates');
   fs.mkdirSync(templatesDir, { recursive: true });
   for (const [name, buffer] of Object.entries(templates)) {
@@ -550,34 +549,32 @@ describe('assets', () => {
     const config = brandConfig();
     config.brand.description = 'A fixture brand';
 
-    process.env.MRLOGO_API_URL = api.url;
-    process.env.LOGO_API_ID_TOKEN = 'test-token-123';
     const tty = openTtyPrompt();
     try {
-      const running = runService(root, config);
-      await tty.answer('Logo prompt', 'geometric fox\r');
-      const result = await running;
+      await withEnv({ MRLOGO_API_URL: api.url, LOGO_API_ID_TOKEN: 'test-token-123' }, async () => {
+        const running = runService(root, config);
+        await tty.answer('Logo prompt', 'geometric fox\r');
+        const result = await running;
 
-      assert.strictEqual(result.status, 'success');
+        assert.strictEqual(result.status, 'success');
 
-      // The generated SVG landed as committed brand collateral
-      assert.strictEqual(fs.readFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), 'utf8'), GENERATED_SVG);
+        // The generated SVG landed as committed brand collateral
+        assert.strictEqual(fs.readFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), 'utf8'), GENERATED_SVG);
 
-      // The request carried the token + the brand identity + the typed direction
-      const post = api.requests.find((r) => r.method === 'POST');
-      assert.strictEqual(post.authorization, 'Bearer test-token-123');
-      assert.strictEqual(post.body.brandName, 'AB');
-      assert.strictEqual(post.body.mode, 'brandmark');
-      assert.strictEqual(post.body.description, 'A fixture brand. geometric fox');
-      assert.deepStrictEqual(post.body.colors, ['#000000']);
+        // The request carried the token + the brand identity + the typed direction
+        const post = api.requests.find((r) => r.method === 'POST');
+        assert.strictEqual(post.authorization, 'Bearer test-token-123');
+        assert.strictEqual(post.body.brandName, 'AB');
+        assert.strictEqual(post.body.mode, 'brandmark');
+        assert.strictEqual(post.body.description, 'A fixture brand. geometric fox');
+        assert.deepStrictEqual(post.body.colors, ['#000000']);
 
-      // And the rest of the service derived from it in the same run
-      const colorSvg = fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg'), 'utf8');
-      assert.strictEqual(colorSvg, GENERATED_SVG);
+        // And the rest of the service derived from it in the same run
+        const colorSvg = fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg'), 'utf8');
+        assert.strictEqual(colorSvg, GENERATED_SVG);
+      });
     } finally {
       tty.close();
-      delete process.env.MRLOGO_API_URL;
-      delete process.env.LOGO_API_ID_TOKEN;
       api.server.close();
     }
   });
@@ -587,10 +584,9 @@ describe('assets', () => {
     const root = stageBrand({ brandmark: false });
 
     // No MRLOGO_SERVICE_ACCOUNT / MRLOGO_API_KEY / LOGO_API_ID_TOKEN → nothing to mint with
-    process.env.MRLOGO_API_URL = api.url;
     const tty = openTtyPrompt();
     try {
-      const result = await runService(root, brandConfig());
+      const result = await withEnv({ MRLOGO_API_URL: api.url }, () => runService(root, brandConfig()));
 
       assert.strictEqual(result.status, 'skipped');
       assert.match(result.reason, /brandmark\.svg/);
@@ -599,36 +595,33 @@ describe('assets', () => {
       assert.ok(!fs.existsSync(path.join(root, 'assets', 'logo', 'brandmark.svg')));
     } finally {
       tty.close();
-      delete process.env.MRLOGO_API_URL;
       api.server.close();
     }
   });
 
   test('brandmark: dry runs never generate; non-interactive runs GENERATE when credentialed', async () => {
     const api = await startLogoApi();
-    process.env.MRLOGO_API_URL = api.url;
-    process.env.LOGO_API_ID_TOKEN = 'test-token-123';
     try {
-      // Dry run: interactive TTY, credential present — still no attempt
-      const tty = openTtyPrompt();
-      try {
-        const dry = await runService(stageBrand({ brandmark: false }), brandConfig(), { options: { dryRun: true } });
-        assert.strictEqual(dry.status, 'skipped');
-        assert.strictEqual(api.requests.length, 0);
-      } finally {
-        tty.close();
-      }
+      await withEnv({ MRLOGO_API_URL: api.url, LOGO_API_ID_TOKEN: 'test-token-123' }, async () => {
+        // Dry run: interactive TTY, credential present: still no attempt
+        const tty = openTtyPrompt();
+        try {
+          const dry = await runService(stageBrand({ brandmark: false }), brandConfig(), { options: { dryRun: true } });
+          assert.strictEqual(dry.status, 'skipped');
+          assert.strictEqual(api.requests.length, 0);
+        } finally {
+          tty.close();
+        }
 
-      // Headless with a credential: setting it IS the consent — the brandmark
-      // mints and the whole leg runs to success. This is the pipeline story.
-      const headless = await runService(stageBrand({ brandmark: false }), brandConfig());
-      assert.strictEqual(headless.status, 'success');
-      const mint = api.requests.find((request) => request.url === '/logos');
-      assert.ok(mint, 'the logo API was called');
-      assert.strictEqual(mint.body.brandName, 'AB');
+        // Headless with a credential: setting it IS the consent; the brandmark
+        // mints and the whole leg runs to success. This is the pipeline story.
+        const headless = await runService(stageBrand({ brandmark: false }), brandConfig());
+        assert.strictEqual(headless.status, 'success');
+        const mint = api.requests.find((request) => request.url === '/logos');
+        assert.ok(mint, 'the logo API was called');
+        assert.strictEqual(mint.body.brandName, 'AB');
+      });
     } finally {
-      delete process.env.MRLOGO_API_URL;
-      delete process.env.LOGO_API_ID_TOKEN;
       api.server.close();
     }
   });
@@ -637,18 +630,14 @@ describe('assets', () => {
     const api = await startLogoApi();
     const root = stageBrand({ brandmark: false });
 
-    process.env.MRLOGO_API_URL = api.url;
-    process.env.MRLOGO_API_KEY = 'k'.repeat(43);
     try {
-      const result = await runService(root, brandConfig());
+      const result = await withEnv({ MRLOGO_API_URL: api.url, MRLOGO_API_KEY: 'k'.repeat(43) }, () => runService(root, brandConfig()));
 
       assert.strictEqual(result.status, 'success');
       const post = api.requests.find((r) => r.method === 'POST');
       assert.strictEqual(post.authorization, `Bearer ${'k'.repeat(43)}`);
       assert.strictEqual(fs.readFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), 'utf8'), GENERATED_SVG);
     } finally {
-      delete process.env.MRLOGO_API_URL;
-      delete process.env.MRLOGO_API_KEY;
       api.server.close();
     }
   });
@@ -863,9 +852,8 @@ describe('assets', () => {
       },
     };
 
-    process.env.MRLOGO_API_URL = api.url;
     try {
-      const result = await runService(root, config, { context });
+      const result = await withEnv({ MRLOGO_API_URL: api.url }, () => runService(root, config, { context }));
 
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(lookups, ['support@fixture-brand.test']);
@@ -873,7 +861,6 @@ describe('assets', () => {
       const post = api.requests.find((r) => r.method === 'POST');
       assert.strictEqual(post.authorization, 'Bearer pk-fixture-brand-key');
     } finally {
-      delete process.env.MRLOGO_API_URL;
       api.server.close();
     }
   });

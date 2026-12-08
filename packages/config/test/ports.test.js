@@ -6,11 +6,10 @@
 // 42xxx range so parallel suites/CI don't collide with real services.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, freePort } = require('@omega.js/devkit/test');
 const dgram = require('node:dgram');
 const fs = require('node:fs');
 const net = require('node:net');
-const os = require('node:os');
 const path = require('node:path');
 
 const {
@@ -49,23 +48,6 @@ function holdUdp(port, type) {
       resolve(() => new Promise((done) => socket.close(done)));
     });
   });
-}
-
-/** Pick a real free port from the OS (bind 0, read it back, release) — for
- * cases that must not collide with the fixed 42xxx numbers above. */
-function ephemeralPort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen({ port: 0, host: '0.0.0.0' }, () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-function makeTempProject() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'ports-test-'));
 }
 
 describe('ports', () => {
@@ -123,7 +105,7 @@ describe('ports', () => {
     // 127.0.0.1 probes all succeed and the port false-reads free — the
     // allocator then hands firebase a port it cannot take
     // ([#345](https://github.com/Omega-JS-Stack/omega/issues/345)).
-    const port = await ephemeralPort();
+    const port = await freePort();
     const close = await block(port, '0.0.0.0');
     try {
       assert.strictEqual(await isPortFree(port), false, 'v4-wildcard listener must read busy');
@@ -180,7 +162,7 @@ describe('ports', () => {
   });
 
   test('resolvePorts: a wanted port held on 0.0.0.0 bumps, never resolves in place', async () => {
-    const port = await ephemeralPort();
+    const port = await freePort();
     const close = await block(port, '0.0.0.0');
     try {
       const { ports, bumped } = await resolvePorts({ wanted: { a: port } });
@@ -226,7 +208,7 @@ describe('ports', () => {
 
   // ---- ports file
   test('ports file: write → read round-trips; clear removes', () => {
-    const dir = makeTempProject();
+    const dir = mkTmp('ports-test-');
     writePortsFile(dir, { hosting: 5102 });
     assert.deepStrictEqual(readPortsFile(dir), { hosting: 5102 });
     clearPortsFile(dir);
@@ -234,7 +216,7 @@ describe('ports', () => {
   });
 
   test('ports file: dead-pid file is stale → null (crash leftover ignored)', () => {
-    const dir = makeTempProject();
+    const dir = mkTmp('ports-test-');
     const file = path.join(dir, '.temp', 'ports.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     // PID 1 is init/launchd — alive but not signalable by a user process on
@@ -245,7 +227,7 @@ describe('ports', () => {
   });
 
   test('ports file: absent and malformed both read as null', () => {
-    const dir = makeTempProject();
+    const dir = mkTmp('ports-test-');
     assert.strictEqual(readPortsFile(dir), null);
     const file = path.join(dir, '.temp', 'ports.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -256,7 +238,7 @@ describe('ports', () => {
   // ---- sibling ports (the map a target hands its browser code)
   test('readSiblingPorts: merges live sibling maps, skips own target dir and dead pids, empty without brand root', () => {
     // Brand layout: <root>/config/omega.json5 + targets/{backend,website}
-    const brand = fs.mkdtempSync(path.join(os.tmpdir(), 'ports-test-brand-'));
+    const brand = mkTmp('ports-test-brand-');
     fs.mkdirSync(path.join(brand, 'config'), { recursive: true });
     fs.writeFileSync(path.join(brand, 'config', 'omega.json5'), '{}');
     const backend = path.join(brand, 'targets', 'backend');
@@ -289,7 +271,7 @@ describe('ports', () => {
     assert.deepStrictEqual(readSiblingPorts(website), {});
 
     // Standalone consumer (no brand root) → empty map, caller falls back to classics
-    assert.deepStrictEqual(readSiblingPorts(makeTempProject()), {});
+    assert.deepStrictEqual(readSiblingPorts(mkTmp('ports-test-')), {});
   });
 
   // ---- env mapping
