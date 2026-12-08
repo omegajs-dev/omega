@@ -7,9 +7,7 @@
  * own CLI with the exact argv. Real brand monorepos on disk; nothing is spawned.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { mkdtempSync, rmSync } = require('node:fs');
-const { tmpdir } = require('node:os');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -24,7 +22,7 @@ const BASE = { brand: { id: 'b', name: 'B', url: 'https://b.test' } };
  * never needs one.
  */
 function makeBrand({ web = {}, backend = {}, api = {}, projectType } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'omega-framework-bin-'));
+  const root = mkTmp('omega-framework-bin-');
   const targets = { web: { type: 'web' }, backend: { type: 'backend', ...(projectType ? { projectType } : {}) }, api: { type: 'custom' } };
   jetpack.write(join(root, 'config', 'omega.json5'), JSON.stringify({ ...BASE, targets }, null, 2));
   jetpack.write(join(root, 'package.json'), { name: 'b', workspaces: ['targets/*'] });
@@ -34,14 +32,10 @@ function makeBrand({ web = {}, backend = {}, api = {}, projectType } = {}) {
   return root;
 }
 
-/** Run fn over the brand's discovered targets by name, then remove the brand. */
+/** Run fn over the brand's discovered targets by name. */
 function withTargets(options, fn) {
   const root = makeBrand(options);
-  try {
-    fn(Object.fromEntries(discoverTargets(root).map((entry) => [entry.name, entry])));
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  fn(Object.fromEntries(discoverTargets(root).map((entry) => [entry.name, entry])));
 }
 
 describe('framework-bin', () => {

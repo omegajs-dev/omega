@@ -13,23 +13,17 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-const { execFileSync } = require('node:child_process');
+const { describe, test, before, after, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
-const registry = require('../src/lib/registry.js');
+const { writeOverlay, liveChildren } = require('./helpers.js');
 
 const HANG_SERVER = path.join(__dirname, 'fixtures', 'hang-server.js');
 const ROUTER = path.join(__dirname, '..', 'src', 'router.js');
-
-// The router process reads the fixture overlay; this side reads the bundled
-// layer alone, so a real user overlay cannot colour the expectations.
-const BUNDLED_ONLY = { overlayDir: path.join(os.tmpdir(), 'mcp-router-no-such-overlay') };
 
 const DEADLINE_MS = 1200;
 
@@ -55,25 +49,13 @@ const callTool = async (name, args) => {
 
 const starts = () => fs.readFileSync(markerFile, 'utf8').trim().split('\n').filter(Boolean).length;
 
-// No shell: `pgrep -f` would otherwise match the `sh -c` wrapper's own argv.
-const liveChildren = () => {
-  try {
-    return execFileSync('pgrep', ['-f', TAG], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
-  } catch {
-    // pgrep exits 1 when nothing matches.
-    return [];
-  }
-};
-
 describe('refresh-deadline', () => {
   before(async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-refresh-'));
+    const root = mkTmp('mcp-router-refresh-');
     const overlayDir = path.join(root, 'servers');
     markerFile = path.join(root, 'starts.log');
 
-    const entries = {
-      // Every bundled default off, by the one-key overlay the layering promises.
-      ...Object.fromEntries(Object.keys(registry.loadUpstreams(BUNDLED_ONLY)).map((name) => [name, { enabled: false }])),
+    writeOverlay(overlayDir, {
       'fixture-hang': {
         enabled: true,
         command: 'node',
@@ -81,11 +63,7 @@ describe('refresh-deadline', () => {
         env: { HANG_MARKER: markerFile },
         tools: [{ name: 'ping', description: 'Never answered.', inputSchema: schema }],
       },
-    };
-    for (const [name, config] of Object.entries(entries)) {
-      fs.mkdirSync(path.join(overlayDir, name), { recursive: true });
-      fs.writeFileSync(path.join(overlayDir, name, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
-    }
+    });
 
     client = new Client({ name: 'router-refresh-e2e', version: '1.0.0' }, { capabilities: {} });
     await client.connect(new StdioClientTransport({
@@ -119,6 +97,6 @@ describe('refresh-deadline', () => {
     // The failure path closes the transport, which ends the child's stdin and
     // waits for it to go. Nothing else would ever stop it: the fixture holds
     // its own loop open, so a leaked child lives until the router exits.
-    assert.deepStrictEqual(liveChildren(), [], 'the one-shot child was terminated');
+    assert.deepStrictEqual(liveChildren(TAG), [], 'the one-shot child was terminated');
   });
 });

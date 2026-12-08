@@ -8,7 +8,7 @@
 // from getEnvironment(), so they can never disagree with it, and exactly one is
 // true in every lane.
 
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, withEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 
 const {
@@ -25,17 +25,7 @@ const {
 // Run a thunk with OMEGA_ENVIRONMENT set to exactly `value` (absent when
 // undefined), restoring the real one afterwards. It is the ONLY input on Node,
 // so this is the whole raw-signal surface.
-function withVar(value, fn) {
-  const saved = process.env[ENVIRONMENT_VAR];
-  try {
-    if (value === undefined) delete process.env[ENVIRONMENT_VAR];
-    else process.env[ENVIRONMENT_VAR] = value;
-    return fn();
-  } finally {
-    if (saved === undefined) delete process.env[ENVIRONMENT_VAR];
-    else process.env[ENVIRONMENT_VAR] = saved;
-  }
-}
+const withVar = (value, fn) => withEnv({ [ENVIRONMENT_VAR]: value }, fn);
 
 describe('environment', () => {
   test('the vocabulary is the three names, and the variable is named once', () => {

@@ -7,10 +7,11 @@
 // timeout path belongs to a boot, not to a unit lane.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
+const { setTimeout: delay } = require('node:timers/promises');
 const { EventEmitter } = require('node:events');
 const childProcess = require('node:child_process');
 
@@ -44,11 +45,9 @@ const readyLine = (name) => `[${name.padEnd(9)}] [17:47:26] 'prepare-package': R
 
 /** A temp monorepo root, optionally carrying the log a running watch tees. */
 function stageWatchRoot(log) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-watch-log-')));
+  const root = mkTmp('omega-watch-log-');
   if (log) {
-    const logPath = path.join(root, ...local.WATCH_LOG.split(path.sep));
-    fs.mkdirSync(path.dirname(logPath), { recursive: true });
-    fs.writeFileSync(logPath, log);
+    jetpack.write(path.join(root, ...local.WATCH_LOG.split(path.sep)), log);
   }
   return root;
 }
@@ -76,7 +75,8 @@ function deadPid() {
   throw new Error('every probed pid is taken — this machine is busier than any test expects');
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// The deadline a propagation pass has to raise or clear its marker.
+const PASS_DEADLINE = 2000;
 
 describe('watch-ready', () => {
   test('#670: the roster line sets the count, and the tracker holds until every package reports', () => {
@@ -139,70 +139,52 @@ describe('watch-ready', () => {
   test('#622: a long-idle watch answers from its log at once — no boot pays for a settled watch', async () => {
     const root = stageWatchRoot(watchLog({ pid: process.pid, packages: ['backend', 'web'], reported: ['backend', 'web'] }));
 
-    try {
-      const started = Date.now();
-      assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }), 'ready');
-      assert.ok(Date.now() - started < 100, 'the verdict comes off the log already on disk, not off a poll');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    const started = Date.now();
+    assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }), 'ready');
+    assert.ok(Date.now() - started < 100, 'the verdict comes off the log already on disk, not off a poll');
   });
 
   test('#622: the gate holds while a package is still preparing, and settles when its ready line lands', async () => {
     const root = stageWatchRoot(watchLog({ pid: process.pid, packages: ['backend', 'web'], reported: ['backend'] }));
     const logPath = path.join(root, ...local.WATCH_LOG.split(path.sep));
 
-    try {
-      let outcome = null;
-      const ready = local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }).then((result) => { outcome = result; });
+    let outcome = null;
+    const ready = local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }).then((result) => { outcome = result; });
 
-      await sleep(300);
-      assert.strictEqual(outcome, null, 'web has not reported — the boot is still waiting');
+    await delay(300);
+    assert.strictEqual(outcome, null, 'web has not reported, so the boot is still waiting');
 
-      fs.appendFileSync(logPath, `${readyLine('web')}\n`);
-      await ready;
-      assert.strictEqual(outcome, 'ready');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    fs.appendFileSync(logPath, `${readyLine('web')}\n`);
+    await ready;
+    assert.strictEqual(outcome, 'ready');
   });
 
   test('#622: a propagation pass holds the gate even on a fully-reported log', async () => {
     const root = stageWatchRoot(watchLog({ pid: process.pid, packages: ['backend', 'web'], reported: ['backend', 'web'] }));
     const markerPath = path.join(root, ...local.VENDOR_PROPAGATION_LOCK.split(path.sep));
-    fs.mkdirSync(path.dirname(markerPath), { recursive: true });
-    fs.writeFileSync(markerPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+    jetpack.write(markerPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
 
-    try {
-      let outcome = null;
-      const ready = local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }).then((result) => { outcome = result; });
+    let outcome = null;
+    const ready = local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }).then((result) => { outcome = result; });
 
-      await sleep(300);
-      assert.strictEqual(outcome, null, 'the watch is idle but a pass is purging framework dists — a leg booting now requires half of one');
+    await delay(300);
+    assert.strictEqual(outcome, null, 'the watch is idle but a pass is purging framework dists: a leg booting now requires half of one');
 
-      fs.rmSync(markerPath, { force: true });
-      await ready;
-      assert.strictEqual(outcome, 'ready');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    fs.rmSync(markerPath, { force: true });
+    await ready;
+    assert.strictEqual(outcome, 'ready');
   });
 
   test('#622: a marker whose owner is gone gates nothing, and is swept', () => {
     const root = stageWatchRoot();
     const markerPath = path.join(root, ...local.VENDOR_PROPAGATION_LOCK.split(path.sep));
-    fs.mkdirSync(path.dirname(markerPath), { recursive: true });
-    fs.writeFileSync(markerPath, JSON.stringify({ pid: deadPid(), startedAt: new Date().toISOString() }));
+    jetpack.write(markerPath, JSON.stringify({ pid: deadPid(), startedAt: new Date().toISOString() }));
 
-    try {
-      assert.strictEqual(local.vendorPropagationActive(root), false, 'a watch killed mid-pass must not park every later boot');
-      assert.strictEqual(fs.existsSync(markerPath), false, 'the stale marker is cleared, not left behind');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(local.vendorPropagationActive(root), false, 'a watch killed mid-pass must not park every later boot');
+    assert.strictEqual(fs.existsSync(markerPath), false, 'the stale marker is cleared, not left behind');
   });
 
-  test('#622: a running propagation pass holds its marker for the pass\'s whole life', async () => {
+  test('#622: a running propagation pass holds its marker for the pass\'s whole life', async (t) => {
     const root = stageWatchRoot();
     const packagesDir = path.join(root, 'packages');
     fs.mkdirSync(path.join(packagesDir, 'web'), { recursive: true });
@@ -217,20 +199,13 @@ describe('watch-ready', () => {
     });
 
     try {
+      // One deadline for the whole pass: raising the marker and clearing it share it.
+      const deadline = Date.now() + PASS_DEADLINE;
       propagation.poke('devkit');
-      const deadline = Date.now() + 2000;
-      while (heldDuringPrepare === null && Date.now() < deadline) {
-        await sleep(10);
-      }
-
-      assert.strictEqual(heldDuringPrepare, true, 'the marker is up before the first dist is touched');
-      while (local.vendorPropagationActive(root) && Date.now() < deadline) {
-        await sleep(10);
-      }
-      assert.strictEqual(local.vendorPropagationActive(root), false, 'the pass clears its own marker when it lands');
+      await t.waitFor(() => assert.strictEqual(heldDuringPrepare, true, 'the marker is up before the first dist is touched'), { timeout: PASS_DEADLINE });
+      await t.waitFor(() => assert.strictEqual(local.vendorPropagationActive(root), false, 'the pass clears its own marker when it lands'), { timeout: Math.max(deadline - Date.now(), 0) });
     } finally {
       propagation.close();
-      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -239,34 +214,22 @@ describe('watch-ready', () => {
     // previous run's file: unreadable state, and never a reason to wait 120s.
     const root = stageWatchRoot(watchLog({ pid: deadPid(), packages: ['backend', 'web'], reported: [] }));
 
-    try {
-      const started = Date.now();
-      assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }), 'ready');
-      assert.ok(Date.now() - started < 100);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    const started = Date.now();
+    assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }), 'ready');
+    assert.ok(Date.now() - started < 100);
   });
 
   test('#622: no log at all — the boot goes straight through instead of waiting on a missing file', async () => {
     const root = stageWatchRoot();
 
-    try {
-      assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }), 'ready');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }), 'ready');
   });
 
   test('#622: a watch that dies mid-wait settles the gate at once — nothing is coming', async () => {
     const gone = deadPid();
     const root = stageWatchRoot(watchLog({ pid: gone, packages: ['backend', 'web'], reported: ['backend'] }));
 
-    try {
-      assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: gone }), 'exit');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(await local.awaitRunningWatchReady({ monorepoRoot: root, pid: gone }), 'exit');
   });
 
   test('#622: a relaunched log whose header names another pid settles the gate — its ready lines are not this watch\'s', async () => {
@@ -278,26 +241,22 @@ describe('watch-ready', () => {
     const root = stageWatchRoot(watchLog({ pid: process.pid, packages: ['backend', 'web'], reported: ['backend'] }) + chatter);
     const logPath = path.join(root, ...local.WATCH_LOG.split(path.sep));
 
-    try {
-      let outcome = null;
-      const ready = local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }).then((result) => { outcome = result; });
+    let outcome = null;
+    const ready = local.awaitRunningWatchReady({ monorepoRoot: root, pid: process.pid }).then((result) => { outcome = result; });
 
-      await sleep(300);
-      assert.strictEqual(outcome, null, 'web has not reported — the boot is still waiting');
+    await delay(300);
+    assert.strictEqual(outcome, null, 'web has not reported, so the boot is still waiting');
 
-      // Shorter than what was read (the shrink IS the relaunch signal), a foreign
-      // pid header, and every package reporting ready.
-      fs.writeFileSync(logPath, watchLog({ pid: deadPid(), packages: ['backend', 'web'], reported: ['backend', 'web'] }));
-      await ready;
+    // Shorter than what was read (the shrink IS the relaunch signal), a foreign
+    // pid header, and every package reporting ready.
+    fs.writeFileSync(logPath, watchLog({ pid: deadPid(), packages: ['backend', 'web'], reported: ['backend', 'web'] }));
+    await ready;
 
-      assert.strictEqual(outcome, 'exit', 'a log this watch no longer owns is unreadable state, never a ready verdict');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    assert.strictEqual(outcome, 'exit', 'a log this watch no longer owns is unreadable state, never a ready verdict');
   });
 
   test('#670: a watch child that exits before reporting settles the wait at once', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-watch-ready-'));
+    const scratch = mkTmp('omega-watch-ready-');
     const exitHooksBefore = process.listeners('exit');
     try {
       const watch = local.startMonorepoWatch({ monorepoRoot: scratch });
@@ -312,7 +271,6 @@ describe('watch-ready', () => {
       process.listeners('exit')
         .filter((hook) => !exitHooksBefore.includes(hook))
         .forEach((hook) => process.removeListener('exit', hook));
-      fs.rmSync(scratch, { recursive: true, force: true });
     }
   });
 });

@@ -3,7 +3,7 @@
  * the dev log, and the unknown-name contract.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 
 const analytics = require('../src/index.js');
 
@@ -31,19 +31,6 @@ function reset(options = {}) {
   });
 }
 
-// Capture the dev log without letting it reach the runner's stdout.
-function captureLog(run) {
-  const lines = [];
-  const real = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    run();
-  } finally {
-    console.log = real;
-  }
-  return lines;
-}
-
 describe('facade', () => {
   test('a mapped event reaches every provider through the transport', () => {
     const transport = recordingTransport();
@@ -66,33 +53,33 @@ describe('facade', () => {
     assert.deepStrictEqual(result.results.map((r) => r.outcome), ['sent', 'skipped (no mapping)', 'skipped (no mapping)']);
   });
 
-  test('a zero-provider event fires nothing and dev-logs all-skipped', () => {
+  test('a zero-provider event fires nothing and dev-logs all-skipped', (t) => {
     const transport = recordingTransport();
     reset({ transport, environment: 'development' });
 
-    let result;
-    const lines = captureLog(() => {
-      result = analytics.event('logout');
-    });
+    const lines = captureConsole(t);
+    const result = analytics.event('logout');
 
     assert.deepStrictEqual(transport.sent, [], 'logout reaches no provider');
     assert.deepStrictEqual(result.results.map((r) => r.outcome), ['skipped (no mapping)', 'skipped (no mapping)', 'skipped (no mapping)']);
     assert.deepStrictEqual(lines, ['[@omega.js/analytics:events] logout → google skipped (no mapping), meta skipped (no mapping), tiktok skipped (no mapping)']);
   });
 
-  test('the dev log prints one tagged line per fire', () => {
+  test('the dev log prints one tagged line per fire', (t) => {
     const transport = recordingTransport();
     reset({ transport, environment: 'development' });
 
-    const lines = captureLog(() => analytics.event('sign_up', { method: 'email' }));
+    const lines = captureConsole(t);
+    analytics.event('sign_up', { method: 'email' });
 
     assert.deepStrictEqual(lines, ['[@omega.js/analytics:events] sign_up → google sent, meta sent, tiktok sent']);
   });
 
-  test('production prints nothing per fire', () => {
+  test('production prints nothing per fire', (t) => {
     reset({ transport: recordingTransport() });
 
-    const lines = captureLog(() => analytics.event('sign_up', { method: 'email' }));
+    const lines = captureConsole(t);
+    analytics.event('sign_up', { method: 'email' });
 
     assert.deepStrictEqual(lines, []);
   });
@@ -112,19 +99,12 @@ describe('facade', () => {
     assert.deepStrictEqual(transport.sent, [], 'nothing is sent');
   });
 
-  test('an unknown event name is logged and skipped in production', () => {
+  test('an unknown event name is logged and skipped in production', (t) => {
     const transport = recordingTransport();
     reset({ transport });
 
-    const warnings = [];
-    const real = console.warn;
-    console.warn = (...args) => warnings.push(args.join(' '));
-    let result;
-    try {
-      result = analytics.event('sign_upp', { method: 'email' });
-    } finally {
-      console.warn = real;
-    }
+    const warnings = captureConsole(t, ['warn']);
+    const result = analytics.event('sign_upp', { method: 'email' });
 
     assert.deepStrictEqual(result.results, [], 'nothing resolves');
     assert.deepStrictEqual(transport.sent, [], 'nothing is sent');
@@ -190,13 +170,11 @@ describe('facade', () => {
     assert.strictEqual(result.results[0].descriptor.name, 'sign_up');
   });
 
-  test('a transport that could not deliver reports blocked, never throws', () => {
+  test('a transport that could not deliver reports blocked, never throws', (t) => {
     reset({ transport: recordingTransport(false), environment: 'development' });
 
-    let result;
-    const lines = captureLog(() => {
-      result = analytics.event('page_view', { page_path: '/' });
-    });
+    const lines = captureConsole(t);
+    const result = analytics.event('page_view', { page_path: '/' });
 
     assert.strictEqual(result.results[0].outcome, 'blocked (no global)');
     assert.deepStrictEqual(lines, ['[@omega.js/analytics:events] page_view → google blocked (no global), meta blocked (no global), tiktok blocked (no global)']);

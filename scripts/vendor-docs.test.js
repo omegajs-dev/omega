@@ -10,10 +10,8 @@
  * Run: node --test scripts/vendor-docs.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { spawnSync } = require('node:child_process');
+const { describe, test, mkTmp, runOk, CASE_DEADLINE, trackedFiles } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
@@ -34,18 +32,14 @@ function packedFiles(short) {
   }
 
   const cwd = path.join(ROOT, 'packages', short);
-  const destination = fs.mkdtempSync(path.join(os.tmpdir(), `omega-pack-${short}-`));
-  const pack = spawnSync('npm', ['pack', '--pack-destination', destination], { cwd, encoding: 'utf8' });
-  assert.strictEqual(pack.status, 0, `npm pack failed for ${short}:\n${pack.stdout}${pack.stderr}`);
+  const destination = mkTmp(`omega-pack-${short}-`);
+  // A pack runs the package's prepare, so it may take the whole case.
+  runOk('npm', ['pack', '--pack-destination', destination], { cwd, deadline: CASE_DEADLINE });
 
   const tarball = fs.readdirSync(destination).find((file) => file.endsWith('.tgz'));
   assert.ok(tarball, `npm pack produced no tarball for ${short}`);
 
-  const list = spawnSync('tar', ['-tzf', path.join(destination, tarball)], { encoding: 'utf8' });
-  assert.strictEqual(list.status, 0, `tar listing failed for ${short}: ${list.stderr}`);
-
-  const files = list.stdout.split('\n').filter(Boolean).map((entry) => entry.replace(/^package\//, ''));
-  fs.rmSync(destination, { recursive: true, force: true });
+  const files = runOk('tar', ['-tzf', path.join(destination, tarball)]).split('\n').filter(Boolean).map((entry) => entry.replace(/^package\//, ''));
   listings.set(short, files);
   return files;
 }
@@ -59,7 +53,7 @@ describe('vendor-docs', () => {
     assert.ok(files.includes(agents.slice(1)), `the file it imports (${agents}) ships beside it`);
     assert.strictEqual(agents.slice(1), MAP_FILE.split(path.sep).join('/'));
 
-    const sourceDocs = spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', 'docs'], { cwd: ROOT, encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+    const sourceDocs = trackedFiles(ROOT, ['docs']);
     const missing = sourceDocs.filter((file) => !files.includes(file));
     assert.deepStrictEqual(missing, [], 'every doc ships at the same path');
   });
@@ -81,8 +75,7 @@ describe('vendor-docs', () => {
 
   test('vendor-docs: everything the lane writes is generated: gitignored, never a committed file', () => {
     packedFiles(HOST_PACKAGE);
-    const status = spawnSync('git', ['status', '--porcelain', '--', `packages/${HOST_PACKAGE}/docs`], { cwd: ROOT, encoding: 'utf8' });
-    assert.strictEqual(status.status, 0, `git status failed: ${status.stderr}`);
-    assert.strictEqual(status.stdout.trim(), '', 'vendored docs must be gitignored and never a committed file');
+    const status = runOk('git', ['status', '--porcelain', '--', `packages/${HOST_PACKAGE}/docs`], { cwd: ROOT });
+    assert.strictEqual(status.trim(), '', 'vendored docs must be gitignored and never a committed file');
   });
 });

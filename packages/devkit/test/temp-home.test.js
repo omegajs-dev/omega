@@ -10,12 +10,12 @@
  * Run: node --test test/temp-home.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, runOk, describeRun } = require('@omega.js/devkit/test');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const jetpack = require('fs-jetpack');
 
 const HELPER = path.join(__dirname, '..', 'src', 'test', 'temp-home.js');
 const CONFIG = require.resolve('@omega.js/config');
@@ -35,22 +35,20 @@ function recordFrom(home, brandRoot, withHelper) {
   const env = { ...process.env, HOME: home };
   delete env.OMEGA_HOME;
 
-  const result = spawnSync(process.execPath, ['-e', script], { env, encoding: 'utf8' });
-  assert.strictEqual(result.status, 0, result.stderr);
+  const result = run(process.execPath, ['-e', script], { env });
+  assert.strictEqual(result.status, 0, describeRun(result));
   return JSON.parse(result.stderr);
 }
 
 describe('temp-home', () => {
-  test('the helper redirects the registry: the real file keeps its hash, the temp home gets the line', (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-temp-home-'));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  test('the helper redirects the registry: the real file keeps its hash, the temp home gets the line', () => {
+    const root = mkTmp('devkit-temp-home-');
 
     const home = path.join(root, 'home');
     const brandRoot = path.join(root, 'brand');
     const real = path.join(home, '.omega', 'brands.json');
     fs.mkdirSync(brandRoot, { recursive: true });
-    fs.mkdirSync(path.dirname(real), { recursive: true });
-    fs.writeFileSync(real, '{\n  "itw-creative-works": { "root": "/nowhere" }\n}\n');
+    jetpack.write(real, '{\n  "itw-creative-works": { "root": "/nowhere" }\n}\n');
     const before = hash(real);
 
     const { file: redirected, registry } = recordFrom(home, brandRoot, true);
@@ -74,9 +72,8 @@ describe('temp-home', () => {
     const env = { ...process.env };
     delete env.OMEGA_HOME;
 
-    const result = spawnSync(process.execPath, ['-e', script], { env, encoding: 'utf8' });
-    assert.strictEqual(result.status, 0, result.stderr);
-    assert.ok(result.stdout.includes('omega-test-home-'), result.stdout);
-    assert.strictEqual(fs.existsSync(result.stdout), false, `${result.stdout} is left behind`);
+    const home = runOk(process.execPath, ['-e', script], { env });
+    assert.ok(home.includes('omega-test-home-'), home);
+    assert.strictEqual(fs.existsSync(home), false, `${home} is left behind`);
   });
 });

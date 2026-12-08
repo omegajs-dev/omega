@@ -16,6 +16,7 @@ const { refuseWhenCustom, refuseWhenToolsMissing } = require('../utils/project-t
 const emulatorOrphans = require('./emulator-orphans');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 // STOP_GRACE_MS is the orphan sweep's grace too, so both grant SIGTERM the same wait.
 const { readProcessTable, descendantsOf, endProcesses, STOP_GRACE_MS } = require('@omega.js/devkit/process-tree');
 
@@ -63,9 +64,7 @@ const PORT_LOOKUP_TIMEOUT_MS = 5000;
  * @returns {boolean}
  */
 function commandNamesProject(command, projectId) {
-  const escaped = projectId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-  return new RegExp(`--project(?:_id)?[= ]${escaped}(?:\\s|$)`).test(command);
+  return new RegExp(`--project(?:_id)?[= ]${escapeRegex(projectId)}(?:\\s|$)`).test(command);
 }
 
 /**

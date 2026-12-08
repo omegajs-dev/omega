@@ -9,9 +9,8 @@
  * run that rewrites the file.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -33,7 +32,7 @@ const BUILD_SCRIPT = "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recu
  * lane; `linked` symlinks it from outside the brand = the local-link lane).
  */
 function stageBrand({ linked = false, version = '0.1.0' } = {}) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-update-test-')));
+  const root = mkTmp('omega-update-test-');
   const targetPath = path.join(root, 'targets', 'website');
 
   jetpack.write(path.join(targetPath, 'package.json'), {
@@ -169,7 +168,7 @@ describe('update', () => {
   test('a company config or .env edit triggers the build again', async () => {
     const { root, targetPath } = stageBrand();
 
-    const companyBrandRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-update-company-'));
+    const companyBrandRoot = mkTmp('omega-update-company-');
     jetpack.write(path.join(companyBrandRoot, 'company', 'config', 'omega.json5'), '{ monitoring: { providers: { sentry: { org: "fixture-co" } } } }');
     jetpack.write(path.join(companyBrandRoot, 'company', '.env'), 'COMPANY_KEY="value"\n');
     recordBrand({ id: 'fixture-co', root: companyBrandRoot, name: 'Fixture Co', url: 'https://fixture-co.test' });
@@ -277,22 +276,15 @@ describe('update', () => {
     });
     jetpack.write(path.join(root, 'node_modules', '@omega.js', 'desktop', 'package.json'), { name: '@omega.js/desktop', version: '0.1.0' });
 
-    const previous = process.env.OMEGA_NON_INTERACTIVE;
-    process.env.OMEGA_NON_INTERACTIVE = '1';
-    try {
-      await targets({
-        brandRoot: root,
-        targets: [
-          { name: 'website', path: webPath, target: 'web' },
-          { name: 'extension', path: extensionPath, target: 'extension' },
-          { name: 'desktop', path: desktopPath, target: 'desktop' },
-        ],
-        options: {},
-      });
-    } finally {
-      if (previous === undefined) delete process.env.OMEGA_NON_INTERACTIVE;
-      else process.env.OMEGA_NON_INTERACTIVE = previous;
-    }
+    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => targets({
+      brandRoot: root,
+      targets: [
+        { name: 'website', path: webPath, target: 'web' },
+        { name: 'extension', path: extensionPath, target: 'extension' },
+        { name: 'desktop', path: desktopPath, target: 'desktop' },
+      ],
+      options: {},
+    }));
 
     assert.deepStrictEqual(jetpack.read(path.join(webPath, 'dist', 'args.json'), 'json'), ['--cached-only'], 'web');
     assert.deepStrictEqual(jetpack.read(path.join(extensionPath, 'dist', 'args.json'), 'json'), ['--cached-only'], 'extension');

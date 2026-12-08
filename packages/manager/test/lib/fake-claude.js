@@ -11,8 +11,8 @@
  * of a network source that differs from the user settings' declaration all exit 1.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { writeJson } = require('@omega.js/devkit/write-json');
 
 const CLAUDE_VERSION = '2.1.284 (Claude Code)';
 const MUTATING_VERBS = ['add', 'remove', 'rm', 'install', 'i', 'uninstall', 'enable', 'disable', 'update'];
@@ -29,11 +29,6 @@ const files = (configDir) => ({
 });
 
 const readJson = (file, fallback) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback);
-
-const writeJson = (file, value) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
-};
 
 /** The name a marketplace source declares, read the way Claude Code reads it: from its manifest. */
 function marketplaceName(source) {
@@ -207,7 +202,9 @@ function run(configDir, args) {
  * @param {string[][]} [seed.failing] - commands that exit 1, each named by words it carries
  */
 function createMachine({ missing = false, marketplaces = {}, installed = {}, enabled = {}, published = '1.0.0', failing = [] } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-fake-claude-'));
+  // Required here, not at the top: this file is also the fake `claude` itself, which needs no test door
+  const { mkTmp, applyEnv } = require('@omega.js/devkit/test');
+  const root = mkTmp('omega-fake-claude-');
   const configDir = path.join(root, 'config');
   const binDir = path.join(root, 'bin');
   const f = files(configDir);
@@ -282,16 +279,8 @@ function createMachine({ missing = false, marketplaces = {}, installed = {}, ena
      * when it is missing). Returns the undo.
      */
     activate() {
-      const previous = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, PATH: process.env.PATH };
       const others = process.env.PATH.split(path.delimiter).filter((dir) => !fs.existsSync(path.join(dir, 'claude')));
-      process.env.CLAUDE_CONFIG_DIR = configDir;
-      process.env.PATH = [binDir, ...others].join(path.delimiter);
-      return () => {
-        for (const [key, value] of Object.entries(previous)) {
-          if (value === undefined) delete process.env[key];
-          else process.env[key] = value;
-        }
-      };
+      return applyEnv({ CLAUDE_CONFIG_DIR: configDir, PATH: [binDir, ...others].join(path.delimiter) });
     },
   };
 }

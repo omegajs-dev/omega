@@ -2,12 +2,9 @@
  * Loader tests for @omega.js/config — file discovery (standalone + standalone
  * backend + brand monorepo), the five-layer resolution chain, targets
  * semantics, and the raw-file hard fails (secrets, legacy targets array).
- *
- * Fixtures are built under packages/config/.temp/ (gitignored), matching the
- * devkit test convention.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, withEnv, writeTree } = require('@omega.js/devkit/test');
 const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,25 +12,8 @@ const path = require('node:path');
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
 require('@omega.js/devkit/test/temp-home');
 
-const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, getEnabledTargets, findBrandRoot, resolveBrandRoot, recordBrand, overlayPath } = require('../src/index.js');
-
-const TEMP_ROOT = path.join(__dirname, '..', '.temp');
-
-// Build a fixture tree ({ 'relative/path': contents }) and return its root.
-function makeFixture(name, files) {
-  const root = path.join(TEMP_ROOT, `${name}-${process.pid}`);
-  fs.rmSync(root, { recursive: true, force: true });
-  for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  return root;
-}
-
-function cleanup(t, root) {
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-}
+const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, getEnabledTargets, findBrandRoot, resolveBrandRoot, overlayPath } = require('../src/index.js');
+const { inHome } = require('./_machine-home.js');
 
 // ─── Brand-monorepo hierarchy ───
 
@@ -108,8 +88,8 @@ function pagesBrand(targets) {
 // typed key: the company file is the layer between framework defaults and the
 // brand file, and where the parent lives on this machine is the registry's
 // answer, never a stamp.
-function makeCompanyFixture(t, name, extra) {
-  const workspace = makeFixture(name, Object.assign({
+function makeCompanyFixture(name, extra) {
+  const workspace = writeTree(Object.assign({
     'parent/config/omega.json5': `{
       brand: { id: 'acme-co', name: 'Acme Inc', url: 'https://acme-co.test' },
       company: { id: 'self' },
@@ -126,21 +106,16 @@ function makeCompanyFixture(t, name, extra) {
       targets: { backend: { type: 'backend' }, web: { type: 'web' } },
     }`,
     'brands/acme/targets/backend/package.json': `{ "name": "acme-backend" }`,
-  }, extra));
+  }, extra), `omega-config-${name}-`);
 
   const parentRoot = path.join(workspace, 'parent');
   const companyRoot = path.join(parentRoot, 'company');
   const brandRoot = path.join(workspace, 'brands', 'acme');
+  // The fixture's own machine home, and the parent's line inHome records there.
+  const home = path.join(workspace, 'home');
+  const parent = { id: 'acme-co', root: parentRoot, name: 'Acme Inc', url: 'https://acme-co.test' };
 
-  const previous = process.env.OMEGA_HOME;
-  process.env.OMEGA_HOME = path.join(workspace, 'home');
-  t.after(() => {
-    if (previous === undefined) delete process.env.OMEGA_HOME;
-    else process.env.OMEGA_HOME = previous;
-  });
-  recordBrand({ id: 'acme-co', root: parentRoot, name: 'Acme Inc', url: 'https://acme-co.test' });
-
-  return { workspace, parentRoot, companyRoot, brandRoot };
+  return { workspace, parentRoot, companyRoot, brandRoot, home, parent };
 }
 
 // Every layer is TWO files: its omega.json5 and the omega.<environment>.json5
@@ -148,23 +123,16 @@ function makeCompanyFixture(t, name, extra) {
 // The overlay holds only the overrides, wins over its OWN base, and still
 // loses to the layer above.
 
-// Switch the RUNNING environment the way a run states it: through the vars
-// envEnvironment() reads. Returns a setter; the originals come back after.
-function useEnvironment(t) {
-  const keys = ['OMEGA_ENVIRONMENT', 'ENVIRONMENT', 'FUNCTIONS_EMULATOR', 'TERM_PROGRAM'];
-  const saved = keys.map((key) => [key, process.env[key]]);
+const ENVIRONMENT_KEYS = ['OMEGA_ENVIRONMENT', 'ENVIRONMENT', 'FUNCTIONS_EMULATOR', 'TERM_PROGRAM'];
 
-  t.after(() => {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-
-  return (environment) => {
-    for (const key of keys) delete process.env[key];
+// Run <fn> with a setter that switches the RUNNING environment the way a run
+// states it, through the vars envEnvironment() reads; each comes back after.
+function inEnvironment(fn) {
+  const current = Object.fromEntries(ENVIRONMENT_KEYS.map((key) => [key, process.env[key]]));
+  return withEnv(current, () => fn((environment) => {
+    for (const key of ENVIRONMENT_KEYS) delete process.env[key];
     process.env.ENVIRONMENT = environment;
-  };
+  }));
 }
 
 // ─── The seo sidecar: config/seo.json5 is its layer's `seo` section ───
@@ -175,15 +143,14 @@ const SIDECAR_BASE = `{ brand: { id: 'acme', name: 'Acme' }, targets: { web: { t
 
 describe('load', () => {
   // ─── Discovery ───
-  test('standalone project: config/omega.json5, JSON5 syntax (comments, trailing commas, unquoted keys)', (t) => {
-    const root = makeFixture('standalone', {
+  test('standalone project: config/omega.json5, JSON5 syntax (comments, trailing commas, unquoted keys)', () => {
+    const root = writeTree({
       'config/omega.json5': `{
       // JSON5 — strict JSON.parse would fail here
       brand: { id: 'acme', name: 'Acme' },
       targets: { desktop: { type: 'desktop', startup: { mode: 'hidden' } }, },
     }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-standalone-');
 
     assert.strictEqual(hasOmegaConfig(root), true);
 
@@ -196,15 +163,14 @@ describe('load', () => {
     assert.strictEqual(files.brand, null);
   });
 
-  test('backend target dir: a STAGED functions/config is never the local layer; the functions dir itself still resolves it (runtime view)', (t) => {
+  test('backend target dir: a STAGED functions/config is never the local layer; the functions dir itself still resolves it (runtime view)', () => {
     // src/dist pillar: functions/config/omega.json5 is compose OUTPUT. From the
     // TARGET ROOT it must not resolve (a stale stage would shadow brand edits);
     // from the FUNCTIONS dir (the deployed runtime's cwd/projectDir) it is that
     // dir's own config/omega.json5 and resolves exactly like production.
-    const root = makeFixture('backend-standalone', {
+    const root = writeTree({
       'functions/config/omega.json5': `{ brand: { id: 'acme', name: 'Acme Backend' }, targets: { backend: { type: 'backend' } } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-backend-standalone-');
 
     assert.strictEqual(resolveConfigPath(root), null);
     assert.strictEqual(hasOmegaConfig(root), false);
@@ -217,33 +183,29 @@ describe('load', () => {
     assert.strictEqual(resolveConfigPath(root), path.join(root, 'config', 'omega.json5'));
   });
 
-  test('missing config: hasOmegaConfig false (dual-read probe), loadConfig throws', (t) => {
-    const root = makeFixture('empty', { 'package.json': '{}' });
-    cleanup(t, root);
+  test('missing config: hasOmegaConfig false (dual-read probe), loadConfig throws', () => {
+    const root = writeTree({ 'package.json': '{}' }, 'omega-config-empty-');
 
     assert.strictEqual(hasOmegaConfig(root), false);
     assert.throws(() => loadConfig(root, 'web'), { message: /No omega\.json5 found/ });
   });
 
-  test('unknown target argument throws', (t) => {
-    const root = makeFixture('bad-target', {
+  test('unknown target argument throws', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-bad-target-');
 
     assert.throws(() => loadConfig(root, 'website'), { message: /Unknown target "website"/ });
   });
 
-  test('unparseable file throws with the file path in the message', (t) => {
-    const root = makeFixture('broken', { 'config/omega.json5': `{ brand: {` });
-    cleanup(t, root);
+  test('unparseable file throws with the file path in the message', () => {
+    const root = writeTree({ 'config/omega.json5': `{ brand: {` }, 'omega-config-broken-');
 
     assert.throws(() => loadConfig(root, 'web'), { message: /Failed to parse .*omega\.json5/ });
   });
 
-  test('five-layer chain: defaults < brand shared < brand target < local shared < local target', (t) => {
-    const root = makeFixture('brand-monorepo', BRAND_MONOREPO);
-    cleanup(t, root);
+  test('five-layer chain: defaults < brand shared < brand target < local shared < local target', () => {
+    const root = writeTree(BRAND_MONOREPO, 'omega-config-brand-monorepo-');
 
     const targetDir = path.join(root, 'targets', 'backend');
     const defaults = { probe: { value: 'defaults', fromDefaults: true }, theme: { id: 'classy' } };
@@ -268,9 +230,8 @@ describe('load', () => {
     assert.strictEqual(config.repo.owner, 'acme-org');
   });
 
-  test('any shared key inside a target entry overrides the shared value for that surface', (t) => {
-    const root = makeFixture('target-override', BRAND_MONOREPO);
-    cleanup(t, root);
+  test('any shared key inside a target entry overrides the shared value for that surface', () => {
+    const root = writeTree(BRAND_MONOREPO, 'omega-config-target-override-');
 
     const targetDir = path.join(root, 'targets', 'backend');
     assert.strictEqual(loadConfig(targetDir, 'backend').config.monitoring.providers.sentry.dsn, 'https://backend-override.example.com');
@@ -279,8 +240,8 @@ describe('load', () => {
     assert.strictEqual(loadConfig(root, 'web').config.monitoring.providers.sentry.dsn, 'https://brand-shared.example.com');
   });
 
-  test('the six manager-level sections resolve shared, and a targets.backend block still overrides them (#277)', (t) => {
-    const root = makeFixture('manager-sections-shared', {
+  test('the six manager-level sections resolve shared, and a targets.backend block still overrides them (#277)', () => {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme' },
       directory: { enabled: true },
@@ -294,8 +255,7 @@ describe('load', () => {
         backend: { type: 'backend', directory: { enabled: false }, marketing: { campaigns: { providers: { sendgrid: { listId: 'lst_backend' } } } } },
       },
     }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-manager-sections-shared-');
 
     // The manager reads the brand config UNFOLDED (no target), so the shared level is its home
     const brandView = loadConfig(root);
@@ -321,8 +281,7 @@ describe('load', () => {
   });
 
   test('resolved config keeps the merged targets map — enablement survives resolution', (t) => {
-    const root = makeFixture('targets-map', BRAND_MONOREPO);
-    cleanup(t, root);
+    const root = writeTree(BRAND_MONOREPO, 'omega-config-targets-map-');
 
     const { config, enabled } = loadConfig(path.join(root, 'targets', 'backend'), 'backend');
     assert.deepStrictEqual(getEnabledTargets(config).sort(), ['backend', 'web']);
@@ -332,11 +291,11 @@ describe('load', () => {
     assert.strictEqual(loadConfig(path.join(root, 'targets', 'desktop'), 'desktop').enabled, false);
   });
 
-  test('#886: a STANDALONE project is named by its file, not by the type word', (t) => {
+  test('#886: a STANDALONE project is named by its file, not by the type word', () => {
     // The deployed shape: a brand staged its `api` backend, so the upload carries
     // `api: { type: 'backend' }` and no brand root above it. The name has to come
     // back out of the file, or the entry stops being the target layer.
-    const root = makeFixture('standalone-named-target', {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       targets: {
@@ -344,8 +303,7 @@ describe('load', () => {
         web: { type: 'web' },
       },
     }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-standalone-named-target-');
 
     const api = loadConfig(root, 'backend');
     // `flavor` is a merge tracer, undeclared on purpose: the strict schema names only it
@@ -360,25 +318,23 @@ describe('load', () => {
     assert.strictEqual(loadConfig(root, 'desktop').enabled, false);
 
     // Two targets of one type have no single answer, so the type word stands
-    const twins = makeFixture('standalone-two-of-a-type', {
+    const twins = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme' },
       targets: { web: { type: 'web' }, community: { type: 'web' } },
     }`,
-    });
-    cleanup(t, twins);
+    }, 'omega-config-standalone-two-of-a-type-');
     assert.strictEqual(loadConfig(twins, 'web').name, 'web');
   });
 
-  test('#886: a target dir whose entry runs a different framework is a loud error', (t) => {
-    const root = makeFixture('targets-type-mismatch', BRAND_MONOREPO);
-    cleanup(t, root);
+  test('#886: a target dir whose entry runs a different framework is a loud error', () => {
+    const root = writeTree(BRAND_MONOREPO, 'omega-config-targets-type-mismatch-');
 
     assert.throws(() => loadConfig(path.join(root, 'targets', 'backend'), 'desktop'), { message: /targets\.backend is type backend; this project runs the desktop framework/ });
   });
 
-  test('#886: the target dir NAMES the entry, so a second web target merges its own layer', (t) => {
-    const root = makeFixture('targets-by-name', {
+  test('#886: the target dir NAMES the entry, so a second web target merges its own layer', () => {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       monitoring: { providers: { sentry: { dsn: 'https://brand-shared.example.com' } } },
@@ -395,8 +351,7 @@ describe('load', () => {
     }`,
       'targets/web/package.json': '{}',
       'targets/admin/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-targets-by-name-');
 
     const main = loadConfig(path.join(root, 'targets', 'web'), 'web');
     // `flavor` is a merge tracer, undeclared on purpose: the strict schema names only it
@@ -424,20 +379,18 @@ describe('load', () => {
     }
 
     // A standalone project is named by the framework it runs
-    const solo = makeFixture('targets-by-name-solo', {
+    const solo = writeTree({
       'config/omega.json5': `{ brand: { id: 'solo', name: 'Solo' }, targets: { web: { type: 'web', flavor: 'only' } } }`,
-    });
-    cleanup(t, solo);
+    }, 'omega-config-targets-by-name-solo-');
     assert.strictEqual(loadConfig(solo, 'web').name, 'web');
     assert.strictEqual(loadConfig(solo, 'web').config.flavor, 'only');
   });
 
-  test('an unset brand.url on a Pages-hosted web target resolves to its Pages address, from the target and brand-wide', (t) => {
-    const root = makeFixture('pages-brand', {
+  test('an unset brand.url on a Pages-hosted web target resolves to its Pages address, from the target and brand-wide', () => {
+    const root = writeTree({
       'config/omega.json5': pagesBrand(`{ web: { type: 'web' } }`),
       'targets/web/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-pages-brand-');
 
     const web = loadConfig(path.join(root, 'targets', 'web'), 'web');
     assert.deepStrictEqual(web.errors, []);
@@ -446,57 +399,53 @@ describe('load', () => {
     assert.strictEqual(loadConfig(root).config.brand.url, PAGES_ADDRESS, 'a brand-wide load resolves the same address');
   });
 
-  test('a local layer nulling brand.url switches the declared domain off, and the Pages address fills it', (t) => {
-    const root = makeFixture('pages-null-local', {
+  test('a local layer nulling brand.url switches the declared domain off, and the Pages address fills it', () => {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'dreamr', name: 'Dreamr', url: 'https://acme.test' },
       repo: { owner: 'dreamr-design' },
       targets: { web: { type: 'web' } },
     }`,
       'targets/web/config/omega.json5': `{ brand: { url: null } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-pages-null-local-');
 
     assert.strictEqual(loadConfig(path.join(root, 'targets', 'web'), 'web').config.brand.url, PAGES_ADDRESS);
   });
 
-  test('a brand with no web target derives no brand.url', (t) => {
-    const root = makeFixture('pages-no-web', {
+  test('a brand with no web target derives no brand.url', () => {
+    const root = writeTree({
       'config/omega.json5': pagesBrand(`{ backend: { type: 'backend' } }`),
       'targets/backend/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-pages-no-web-');
 
     assert.strictEqual(loadConfig(path.join(root, 'targets', 'backend'), 'backend').config.brand.url, undefined);
     assert.strictEqual(loadConfig(root).config.brand.url, undefined);
   });
 
-  test('a web target with no repo.owner leaves brand.url unset, and the load does not throw', (t) => {
-    const root = makeFixture('pages-no-owner', {
+  test('a web target with no repo.owner leaves brand.url unset, and the load does not throw', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'dreamr', name: 'Dreamr' }, targets: { web: { type: 'web' } } }`,
       'targets/web/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-pages-no-owner-');
 
     assert.strictEqual(loadConfig(path.join(root, 'targets', 'web'), 'web').config.brand.url, undefined);
     assert.strictEqual(loadConfig(root).config.brand.url, undefined);
   });
 
-  test('a second web target on the Pages brand derives its own Pages address, never a github.io subdomain', (t) => {
-    const root = makeFixture('pages-second-web', {
+  test('a second web target on the Pages brand derives its own Pages address, never a github.io subdomain', () => {
+    const root = writeTree({
       'config/omega.json5': pagesBrand(`{ web: { type: 'web' }, admin: { type: 'web' } }`),
       'targets/web/package.json': '{}',
       'targets/admin/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-pages-second-web-');
 
     const admin = loadConfig(path.join(root, 'targets', 'admin'), 'web');
     assert.strictEqual(admin.config.url, 'https://dreamr-design.github.io/dreamr-admin');
     assert.strictEqual(admin.config.brand.url, PAGES_ADDRESS, 'the filled value is the brand layer, so it is the main site');
   });
 
-  test('a brand on its own domain resolves every url as before, a repo owner notwithstanding', (t) => {
-    const root = makeFixture('pages-own-domain', {
+  test('a brand on its own domain resolves every url as before, a repo owner notwithstanding', () => {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'dreamr', name: 'Dreamr', url: 'https://acme.test' },
       repo: { owner: 'dreamr-design' },
@@ -504,10 +453,9 @@ describe('load', () => {
     }`,
       'targets/web/package.json': '{}',
       'targets/admin/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-pages-own-domain-');
 
-    const web = loadConfig(path.join(root, 'targets', 'web'), 'web');
+    const web =loadConfig(path.join(root, 'targets', 'web'), 'web');
     assert.strictEqual(web.config.brand.url, 'https://acme.test');
     assert.strictEqual(web.config.url, undefined);
 
@@ -518,8 +466,7 @@ describe('load', () => {
   });
 
   test('no target: whole files merge (targets map included) — the disperse shape; enabled is null', (t) => {
-    const root = makeFixture('no-target', BRAND_MONOREPO);
-    cleanup(t, root);
+    const root = writeTree(BRAND_MONOREPO, 'omega-config-no-target-');
 
     const { config, enabled } = loadConfig(path.join(root, 'targets', 'backend'));
     assert.strictEqual(enabled, null);
@@ -529,12 +476,12 @@ describe('load', () => {
     assert.deepStrictEqual(config.targets.web, { type: 'web' });
   });
 
-  test('backend runtime cwd (the functions/ dir) still walks up to the brand config', (t) => {
+  test('backend runtime cwd (the functions/ dir) still walks up to the brand config', () => {
     // @omega.js/backend's Manager boots with cwd = {brand}/targets/backend/functions — the target
     // root is one up, and the brand layer must still resolve from there. Under
     // the src/dist pillar the target's AUTHORED file lives at the target root; the
     // functions dir carries the STAGED compose (written by omega build).
-    const root = makeFixture('functions-cwd', {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme' },
       cloud: { provider: 'firebase', config: { projectId: 'acme-prod' } },
@@ -543,8 +490,7 @@ describe('load', () => {
       'targets/backend/config/omega.json5': `{
       targets: { backend: { type: 'backend', repo: { owner: 'acme-org' } } },
     }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-functions-cwd-');
 
     const targetRoot = path.join(root, 'targets', 'backend');
     const functionsDir = path.join(targetRoot, 'functions');
@@ -573,53 +519,48 @@ describe('load', () => {
   });
 
   test('a targets/ dir without a brand-level config is standalone — no walk-up', (t) => {
-    const root = makeFixture('no-brand-config', {
+    const root = writeTree({
       'targets/backend/config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: { backend: { type: 'backend' } } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-no-brand-config-');
 
     const { files } = loadConfig(path.join(root, 'targets', 'backend'), 'backend');
     assert.strictEqual(files.brand, null);
   });
 
   // ─── Raw-file hard fails ───
-  test('secrets throw even in a NON-requested target section', (t) => {
-    const root = makeFixture('secret-other-target', {
+  test('secrets throw even in a NON-requested target section', () => {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme' },
       targets: { backend: { type: 'backend' }, desktop: { type: 'desktop', updater: { signingSecret: 'x' } } },
     }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-secret-other-target-');
 
     assert.throws(() => loadConfig(root, 'backend'), { message: /Secret-shaped keys in .*omega\.json5 .* targets\.desktop\.updater\.signingSecret/ });
   });
 
-  test('secrets in the brand file throw when loading a target', (t) => {
-    const root = makeFixture('secret-brand', {
+  test('secrets in the brand file throw when loading a target', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, stripeSecret: 'x' }`,
       'targets/web/config/omega.json5': `{ targets: { web: { type: 'web' } } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-secret-brand-');
 
     assert.throws(() => loadConfig(path.join(root, 'targets', 'web'), 'web'), { message: /stripeSecret/ });
   });
 
-  test('legacy targets ARRAY throws loudly instead of mangling into {0: ...}', (t) => {
-    const root = makeFixture('legacy-targets', {
+  test('legacy targets ARRAY throws loudly instead of mangling into {0: ...}', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: ['web', 'backend'] }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-legacy-targets-');
 
     assert.throws(() => loadConfig(root, 'web'), { message: /legacy array form is not valid omega\.json5/ });
   });
 
   // ─── Validation pass-through ───
   test('schema findings come back as errors, never thrown — callers pick their strictness', (t) => {
-    const root = makeFixture('soft-errors', {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'Not A Slug' }, theme: { appearance: 'neon' } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-soft-errors-');
 
     const { errors } = loadConfig(root, 'web');
     assert.ok(errors.some((e) => e.includes('config.brand.name is required')));
@@ -628,14 +569,13 @@ describe('load', () => {
   });
 
   // ─── resolveBrandRoot (the upward SEARCH — moved here from the manager, cp73c) ───
-  test('resolveBrandRoot: finds the brand root from anywhere in the tree', (t) => {
-    const root = makeFixture('walk-brand', {
+  test('resolveBrandRoot: finds the brand root from anywhere in the tree', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' } }`,
       'targets/web/config/omega.json5': `{ targets: { web: { type: 'web' } } }`,
       'targets/web/src/lib/deep.js': `// depth fixture`,
       'targets/api/functions/config/omega.json5': `{ targets: { backend: { type: 'backend' } } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-walk-brand-');
 
     // From the brand root itself
     assert.strictEqual(resolveBrandRoot(root), root);
@@ -647,26 +587,24 @@ describe('load', () => {
     assert.strictEqual(resolveBrandRoot(path.join(root, 'targets', 'api', 'functions')), root);
   });
 
-  test('resolveBrandRoot: a pre-#443 apps/ brand still resolves to its TRUE root from a config-carrying target', (t) => {
+  test('resolveBrandRoot: a pre-#443 apps/ brand still resolves to its TRUE root from a config-carrying target', () => {
     // Detection, not compatibility: the walk must climb past a legacy target so
     // discovery fails loud at the real root with the targets-rename pointer.
     // Stopping at the target loaded IT as the brand, and the rename migration
     // run from that cwd reported "already on targets/" without touching apps/.
-    const root = makeFixture('walk-legacy-apps', {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' } }`,
       'apps/website/config/omega.json5': `{ targets: { web: { type: 'web' } } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-walk-legacy-apps-');
 
     assert.strictEqual(resolveBrandRoot(path.join(root, 'apps', 'website')), root);
   });
 
-  test('resolveBrandRoot: a standalone config-carrying project resolves to itself', (t) => {
-    const root = makeFixture('walk-standalone', {
+  test('resolveBrandRoot: a standalone config-carrying project resolves to itself', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'solo', name: 'Solo' }, targets: { web: { type: 'web' } } }`,
       'src/pages/index.js': `// depth fixture`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-walk-standalone-');
 
     assert.strictEqual(resolveBrandRoot(root), root);
     assert.strictEqual(resolveBrandRoot(path.join(root, 'src', 'pages')), root);
@@ -677,43 +615,39 @@ describe('load', () => {
     // carried since the src/dist pillar. The walk skipped only `functions`, so
     // a resolution from a staged dist/ stopped there and named the build output
     // as the project root ([#299](https://github.com/Omega-JS-Stack/omega/issues/299)).
-    const root = makeFixture('walk-staged-dist', {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' } }`,
       'targets/backend/config/omega.json5': `{ targets: { backend: { type: 'backend' } } }`,
       'targets/backend/dist/config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: { backend: { type: 'backend' } } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-walk-staged-dist-');
 
     assert.strictEqual(resolveBrandRoot(path.join(root, 'targets', 'backend', 'dist')), root);
 
     // Standalone: the project root, never its own staged output
-    const standalone = makeFixture('walk-staged-dist-standalone', {
+    const standalone = writeTree({
       'config/omega.json5': `{ brand: { id: 'solo', name: 'Solo' }, targets: { backend: { type: 'backend' } } }`,
       'dist/config/omega.json5': `{ brand: { id: 'solo', name: 'Solo' }, targets: { backend: { type: 'backend' } } }`,
-    });
-    cleanup(t, standalone);
+    }, 'omega-config-walk-staged-dist-standalone-');
 
     assert.strictEqual(resolveBrandRoot(path.join(standalone, 'dist')), standalone);
   });
 
-  test('resolveBrandRoot: a brand nested inside a larger workspace targets/ dir still resolves as a brand root (sandbox shape)', (t) => {
-    const workspace = makeFixture('walk-nested', {
+  test('resolveBrandRoot: a brand nested inside a larger workspace targets/ dir still resolves as a brand root (sandbox shape)', () => {
+    const workspace = writeTree({
       // No workspace-level config — targets/ here is NOT a brand's targets dir
       'targets/sandbox-brand/config/omega.json5': `{ brand: { id: 'sandbox', name: 'Sandbox' } }`,
       'targets/sandbox-brand/targets/web/config/omega.json5': `{ targets: { web: { type: 'web' } } }`,
-    });
-    cleanup(t, workspace);
+    }, 'omega-config-walk-nested-');
 
     const brandRoot = path.join(workspace, 'targets', 'sandbox-brand');
     assert.strictEqual(resolveBrandRoot(brandRoot), brandRoot);
     assert.strictEqual(resolveBrandRoot(path.join(brandRoot, 'targets', 'web')), brandRoot);
   });
 
-  test('resolveBrandRoot: null when no omega.json5 exists up the tree', (t) => {
-    const root = makeFixture('walk-nothing', {
+  test('resolveBrandRoot: null when no omega.json5 exists up the tree', () => {
+    const root = writeTree({
       'src/anything.js': `// no config anywhere`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-walk-nothing-');
 
     assert.strictEqual(resolveBrandRoot(path.join(root, 'src')), null);
   });
@@ -721,12 +655,11 @@ describe('load', () => {
   test('resolveBrandRoot: the walk stops at the nearest .git — an unconfigured repo never adopts a config above it (#73)', (t) => {
     // The outer dir carries a brand config; the inner repo carries none. An
     // unbounded walk would climb out of the repo and claim the outer brand.
-    const outer = makeFixture('walk-git-bound', {
+    const outer = writeTree({
       'config/omega.json5': `{ brand: { id: 'outer', name: 'Outer' } }`,
       'repo/.git/HEAD': `ref: refs/heads/main`,
       'repo/src/lib/deep.js': `// depth fixture`,
-    });
-    cleanup(t, outer);
+    }, 'omega-config-walk-git-bound-');
 
     assert.strictEqual(resolveBrandRoot(path.join(outer, 'repo', 'src', 'lib')), null);
     assert.strictEqual(resolveBrandRoot(path.join(outer, 'repo')), null);
@@ -739,51 +672,46 @@ describe('load', () => {
   });
 
   // ─── findBrandRoot (CLASSIFIES one target dir: its brand, or nothing) ───
-  test('findBrandRoot: a brand target, its functions/ and its dist/ answer the brand root', (t) => {
-    const root = makeFixture('classify-brand', {
+  test('findBrandRoot: a brand target, its functions/ and its dist/ answer the brand root', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' } }`,
       'targets/web/config/omega.json5': `{ targets: { web: { type: 'web' } } }`,
       'targets/api/config/omega.json5': `{ targets: { backend: { type: 'backend' } } }`,
       'targets/api/functions/config/omega.json5': `{ targets: { backend: { type: 'backend' } } }`,
       'targets/api/dist/config/omega.json5': `{ targets: { backend: { type: 'backend' } } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-classify-brand-');
 
     assert.strictEqual(findBrandRoot(path.join(root, 'targets', 'web')), root);
     assert.strictEqual(findBrandRoot(path.join(root, 'targets', 'api', 'functions')), root);
     assert.strictEqual(findBrandRoot(path.join(root, 'targets', 'api', 'dist')), root);
   });
 
-  test('findBrandRoot: null from the brand root, a folder deep inside a target, and a lone project', (t) => {
-    const root = makeFixture('classify-not-target', {
+  test('findBrandRoot: null from the brand root, a folder deep inside a target, and a lone project', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' } }`,
       'targets/web/config/omega.json5': `{ targets: { web: { type: 'web' } } }`,
       'targets/web/src/lib/deep.js': `// depth fixture`,
-    });
-    cleanup(t, root);
-    const solo = makeFixture('classify-lone', {
+    }, 'omega-config-classify-not-target-');
+    const solo = writeTree({
       'config/omega.json5': `{ brand: { id: 'solo', name: 'Solo' }, targets: { web: { type: 'web' } } }`,
-    });
-    cleanup(t, solo);
+    }, 'omega-config-classify-lone-');
 
     assert.strictEqual(findBrandRoot(root), null);
     assert.strictEqual(findBrandRoot(path.join(root, 'targets', 'web', 'src', 'lib')), null);
     assert.strictEqual(findBrandRoot(solo), null);
   });
 
-  test('findBrandRoot: null under a targets/ folder whose parent carries no config/omega.json5', (t) => {
-    const workspace = makeFixture('classify-bare-targets', {
+  test('findBrandRoot: null under a targets/ folder whose parent carries no config/omega.json5', () => {
+    const workspace = writeTree({
       'package.json': `{ "name": "workspace", "private": true }`,
       'targets/sandbox-brand/config/omega.json5': `{ brand: { id: 'sandbox', name: 'Sandbox' } }`,
-    });
-    cleanup(t, workspace);
+    }, 'omega-config-classify-bare-targets-');
 
     assert.strictEqual(findBrandRoot(path.join(workspace, 'targets', 'sandbox-brand')), null);
   });
 
-  test('composeTargetConfig: freezes the full interleave into shared, targets go presence-only', (t) => {
-    const brandRoot = makeFixture('compose-tree', COMPOSE_TREE);
-    cleanup(t, brandRoot);
+  test('composeTargetConfig: freezes the full interleave into shared, targets go presence-only', () => {
+    const brandRoot = writeTree(COMPOSE_TREE, 'omega-config-compose-tree-');
     const targetDir = path.join(brandRoot, 'targets', 'backend');
 
     const { config, files } = composeTargetConfig(path.join(targetDir, 'functions'), 'backend');
@@ -797,18 +725,16 @@ describe('load', () => {
     assert.strictEqual(files.brand, path.join(brandRoot, 'config', 'omega.json5'));
   });
 
-  test('composeTargetConfig: loading the composed file standalone resolves EXACTLY like the local walk-up (the theorem)', (t) => {
-    const brandRoot = makeFixture('compose-theorem', COMPOSE_TREE);
-    cleanup(t, brandRoot);
+  test('composeTargetConfig: loading the composed file standalone resolves EXACTLY like the local walk-up (the theorem)', () => {
+    const brandRoot = writeTree(COMPOSE_TREE, 'omega-config-compose-theorem-');
     const targetDir = path.join(brandRoot, 'targets', 'backend');
 
     const { config: composed } = composeTargetConfig(targetDir, 'backend');
 
     // Simulate the upload boundary: the composed file alone in a fresh root
-    const uploadRoot = makeFixture('compose-upload', {
+    const uploadRoot = writeTree({
       'config/omega.json5': JSON.stringify(composed, null, 2),
-    });
-    cleanup(t, uploadRoot);
+    }, 'omega-config-compose-upload-');
 
     const local = loadConfig(targetDir, 'backend', { defaults: COMPOSE_DEFAULTS });
     const viaUpload = loadConfig(uploadRoot, 'backend', { defaults: COMPOSE_DEFAULTS });
@@ -823,9 +749,8 @@ describe('load', () => {
     assert.deepStrictEqual(viaUpload.errors, local.errors);
   });
 
-  test('composeTargetConfig: target dir and its functions/ dir compose identically; no brand layer → self-contained', (t) => {
-    const brandRoot = makeFixture('compose-dirs', COMPOSE_TREE);
-    cleanup(t, brandRoot);
+  test('composeTargetConfig: target dir and its functions/ dir compose identically; no brand layer → self-contained', () => {
+    const brandRoot = writeTree(COMPOSE_TREE, 'omega-config-compose-dirs-');
     const targetDir = path.join(brandRoot, 'targets', 'backend');
 
     assert.deepStrictEqual(composeTargetConfig(targetDir, 'backend').config, composeTargetConfig(path.join(targetDir, 'functions'), 'backend').config);
@@ -845,10 +770,9 @@ describe('load', () => {
     assert.deepStrictEqual(composeTargetConfig(distDir, 'backend').config, composeTargetConfig(targetDir, 'backend').config);
     assert.strictEqual(composeTargetConfig(distDir, 'backend').files.local, path.join(targetDir, 'config', 'omega.json5'));
 
-    const solo = makeFixture('compose-solo', {
+    const solo = writeTree({
       'config/omega.json5': `{ brand: { id: 'solo', name: 'Solo' }, targets: { backend: { type: 'backend', flavor: 'solo-target' } } }`,
-    });
-    cleanup(t, solo);
+    }, 'omega-config-compose-solo-');
 
     const { config, files } = composeTargetConfig(solo, 'backend');
     assert.strictEqual(files.brand, null);
@@ -856,11 +780,10 @@ describe('load', () => {
   });
 
   test('composeTargetConfig: local file OPTIONAL inside a brand monorepo — brand-only compose matches loadConfig (src/dist pillar)', (t) => {
-    const brandRoot = makeFixture('compose-no-local', {
+    const brandRoot = writeTree({
       'config/omega.json5': COMPOSE_TREE['config/omega.json5'],
       'targets/backend/src/index.js': `// authored tree only: no local omega.json5, no functions/ yet`,
-    });
-    cleanup(t, brandRoot);
+    }, 'omega-config-compose-no-local-');
     const targetDir = path.join(brandRoot, 'targets', 'backend');
 
     const { config, files } = composeTargetConfig(targetDir, 'backend');
@@ -872,10 +795,9 @@ describe('load', () => {
 
     // The theorem holds without a local file: composed-alone ≡ local walk-up,
     // and the target dir + its (future staged) functions/ dir agree.
-    const uploadRoot = makeFixture('compose-no-local-upload', {
+    const uploadRoot = writeTree({
       'config/omega.json5': JSON.stringify(config, null, 2),
-    });
-    cleanup(t, uploadRoot);
+    }, 'omega-config-compose-no-local-upload-');
     const local = loadConfig(targetDir, 'backend', { defaults: COMPOSE_DEFAULTS });
     const viaUpload = loadConfig(uploadRoot, 'backend', { defaults: COMPOSE_DEFAULTS });
     const { targets: localTargets, ...localConfig } = local.config;
@@ -885,40 +807,36 @@ describe('load', () => {
     assert.deepStrictEqual(composeTargetConfig(targetDir, 'backend').config, composeTargetConfig(path.join(targetDir, 'functions'), 'backend').config);
 
     // Still a hard error when NOTHING exists (standalone with no file at all)
-    const empty = makeFixture('compose-empty', { 'src/index.js': `// nothing` });
-    cleanup(t, empty);
+    const empty = writeTree({ 'src/index.js': `// nothing` }, 'omega-config-compose-empty-');
     assert.throws(() => composeTargetConfig(empty, 'backend'), { message: /No omega\.json5 found/ });
   });
 
-  test('composeTargetConfig: secrets in either layer hard-fail before any merge', (t) => {
-    const brandRoot = makeFixture('compose-secrets', {
+  test('composeTargetConfig: secrets in either layer hard-fail before any merge', () => {
+    const brandRoot = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, apiSecret: 'leaked' }`,
       'targets/backend/config/omega.json5': `{ targets: { backend: { type: 'backend' } } }`,
-    });
-    cleanup(t, brandRoot);
+    }, 'omega-config-compose-secrets-');
 
     assert.throws(() => composeTargetConfig(path.join(brandRoot, 'targets', 'backend'), 'backend'), { message: /Secret-shaped keys/ });
     assert.throws(() => composeTargetConfig(brandRoot, 'nope'), { message: /Unknown target/ });
   });
 
-  test('composeTargetConfig: a backend target of the Pages brand uploads the resolved Pages address as brand.url', (t) => {
-    const root = makeFixture('compose-pages', {
+  test('composeTargetConfig: a backend target of the Pages brand uploads the resolved Pages address as brand.url', () => {
+    const root = writeTree({
       'config/omega.json5': pagesBrand(`{ web: { type: 'web' }, backend: { type: 'backend' } }`),
       'targets/backend/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-compose-pages-');
 
     const { config } = composeTargetConfig(path.join(root, 'targets', 'backend'), 'backend');
     assert.strictEqual(config.brand.url, PAGES_ADDRESS);
   });
 
-  test('hasOmegaConfig is brand-aware: a target with NO local-layer file counts when the brand has one', (t) => {
-    const brandRoot = makeFixture('probe-brand-aware', {
+  test('hasOmegaConfig is brand-aware: a target with NO local-layer file counts when the brand has one', () => {
+    const brandRoot = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: { desktop: { type: 'desktop' } } }`,
       // the target dir exists but carries NO config/omega.json5 (cp121c: optional)
       'targets/desktop/package.json': `{ "name": "acme-desktop" }`,
-    });
-    cleanup(t, brandRoot);
+    }, 'omega-config-probe-brand-aware-');
 
     const targetDir = path.join(brandRoot, 'targets', 'desktop');
     assert.strictEqual(hasOmegaConfig(targetDir), true, 'the brand file IS the config');
@@ -930,12 +848,11 @@ describe('load', () => {
   });
 
   // ─── wave-4 regression (F16): probe and load agree from a functions/ dir ───
-  test('hasOmegaConfig mirrors loadConfig\'s functions/ → target-root fallback', (t) => {
-    const root = makeFixture('probe-functions-fallback', {
+  test('hasOmegaConfig mirrors loadConfig\'s functions/ → target-root fallback', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: { backend: { type: 'backend' } } }`,
       'functions/index.js': `// runtime`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-probe-functions-fallback-');
 
     const functionsDir = path.join(root, 'functions');
     // loadConfig succeeds from the functions dir (target-root fallback)…
@@ -945,24 +862,22 @@ describe('load', () => {
     assert.strictEqual(hasOmegaConfig(functionsDir), true);
 
     // A functions dir with NO config anywhere above stays false
-    const bare = makeFixture('probe-functions-bare', { 'functions/index.js': `// runtime` });
-    cleanup(t, bare);
+    const bare = writeTree({ 'functions/index.js': `// runtime` }, 'omega-config-probe-functions-bare-');
     assert.strictEqual(hasOmegaConfig(path.join(bare, 'functions')), false);
   });
 
-  test('standalone project: an unstaged dist/ resolves the local config exactly as functions/ does', (t) => {
+  test('standalone project: an unstaged dist/ resolves the local config exactly as functions/ does', () => {
     // `omega test` resolves a backend from its STAGED dist/, but the stage is
     // written by the run — before it exists the dir is empty. The functions/ leg
     // of that fallback was hardcoded, so the same resolution from dist/ threw
     // while functions/ succeeded, and a STANDALONE project (no brand root above
     // to recover through) could not load its own local config
     // ([#299](https://github.com/Omega-JS-Stack/omega/issues/299)).
-    const root = makeFixture('probe-dist-fallback', {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: { backend: { type: 'backend', probe: { value: 'local-target' } } } }`,
       'dist/index.js': `// staged output, no config staged yet`,
       'functions/index.js': `// runtime`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-probe-dist-fallback-');
 
     const distDir = path.join(root, 'dist');
     const functionsDir = path.join(root, 'functions');
@@ -972,15 +887,11 @@ describe('load', () => {
     assert.deepStrictEqual(loadConfig(distDir, 'backend').config, loadConfig(functionsDir, 'backend').config);
 
     // A dist dir with NO config anywhere above stays false, same as functions/
-    const bare = makeFixture('probe-dist-bare', { 'dist/index.js': `// staged output` });
-    cleanup(t, bare);
+    const bare = writeTree({ 'dist/index.js': `// staged output` }, 'omega-config-probe-dist-bare-');
     assert.strictEqual(hasOmegaConfig(path.join(bare, 'dist')), false);
   });
 
-  test('company layer: defaults < company shared < company target < brand shared < brand target < local', (t) => {
-    const { workspace, companyRoot, brandRoot } = makeCompanyFixture(t, 'company-chain');
-    cleanup(t, workspace);
-
+  test('company layer: defaults < company shared < company target < brand shared < brand target < local', () => inHome(makeCompanyFixture('company-chain'), ({ companyRoot, brandRoot }) => {
     const defaults = { probe: { value: 'defaults', fromDefaults: true } };
     const { config, files } = loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend', { defaults });
 
@@ -1001,12 +912,9 @@ describe('load', () => {
     assert.strictEqual(config.company.url, 'https://acme-co.test');
 
     assert.strictEqual(files.company, path.join(companyRoot, 'config', 'omega.json5'));
-  });
+  }));
 
-  test('company layer: the brand root reads its own company.id; a brand naming none has no company layer', (t) => {
-    const { workspace, brandRoot } = makeCompanyFixture(t, 'company-brand-root');
-    cleanup(t, workspace);
-
+  test('company layer: the brand root reads its own company.id; a brand naming none has no company layer', () => inHome(makeCompanyFixture('company-brand-root'), ({ brandRoot }) => {
     assert.strictEqual(loadConfig(brandRoot).config.monitoring.providers.sentry.org, 'acme-co');
 
     fs.writeFileSync(
@@ -1018,30 +926,28 @@ describe('load', () => {
     assert.strictEqual(loadConfig(brandRoot).config.monitoring.providers?.sentry?.org, undefined);
     assert.strictEqual(loadConfig(brandRoot).files.company, null);
     assert.deepStrictEqual(loadConfig(brandRoot).config.company, { id: null, name: 'Acme', url: null, images: {}, cloud: { config: { projectId: 'acme-prod' } }, credit: false, webhooks: true });
-  });
+  }));
 
-  test('company layer: a brand root whose own file types a resolved key is refused from the root, as from a target', (t) => {
+  test('company layer: a brand root whose own file types a resolved key is refused from the root, as from a target', () => {
     for (const [key, typed] of [['name', `name: 'Typed Inc'`], ['cloud', `cloud: { config: { projectId: 'typed-prod' } }`]]) {
-      const { workspace, brandRoot } = makeCompanyFixture(t, `company-root-typed-${key}`, {
+      const fixture = makeCompanyFixture(`company-root-typed-${key}`, {
         'brands/acme/config/omega.json5': `{
         brand: { id: 'acme', name: 'Acme' },
         company: { id: 'acme-co', ${typed} },
         targets: { backend: { type: 'backend' }, web: { type: 'web' } },
       }`,
       });
-      cleanup(t, workspace);
       const refused = new RegExp(`company\\.${key}\\b.*is resolved from the company, delete it`);
 
-      assert.throws(() => loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend'), { message: refused }, `${key}: from the target`);
-      assert.throws(() => loadConfig(brandRoot, 'web'), { message: refused }, `${key}: from the root, a target named`);
-      assert.throws(() => loadConfig(brandRoot), { message: refused }, `${key}: from the root, no target`);
+      inHome(fixture, ({ brandRoot }) => {
+        assert.throws(() => loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend'), { message: refused }, `${key}: from the target`);
+        assert.throws(() => loadConfig(brandRoot, 'web'), { message: refused }, `${key}: from the root, a target named`);
+        assert.throws(() => loadConfig(brandRoot), { message: refused }, `${key}: from the root, no target`);
+      });
     }
   });
 
-  test('company layer: a target\'s staged compose output carries the resolved company, and loads', (t) => {
-    const { workspace, brandRoot } = makeCompanyFixture(t, 'company-staged');
-    cleanup(t, workspace);
-
+  test('company layer: a target\'s staged compose output carries the resolved company, and loads', () => inHome(makeCompanyFixture('company-staged'), ({ brandRoot }) => {
     const targetRoot = path.join(brandRoot, 'targets', 'backend');
     const functionsDir = path.join(targetRoot, 'functions');
     const { config: composed } = composeTargetConfig(targetRoot, 'backend');
@@ -1050,23 +956,19 @@ describe('load', () => {
 
     const { company } = loadConfig(functionsDir, 'backend').config;
     assert.deepStrictEqual({ name: company.name, url: company.url, credit: company.credit }, { name: 'Acme Inc', url: 'https://acme-co.test', credit: true });
-  });
+  }));
 
-  test('company layer: a sub-brand reads its parent\'s PRODUCTION view, whatever the ambient environment', (t) => {
-    const { workspace, brandRoot } = makeCompanyFixture(t, 'company-parent-overlay', {
-      'parent/config/omega.json5': `{
+  test('company layer: a sub-brand reads its parent\'s PRODUCTION view, whatever the ambient environment', () => inHome(makeCompanyFixture('company-parent-overlay', {
+    'parent/config/omega.json5': `{
       brand: { id: 'acme-co', name: 'Acme Inc', url: 'https://acme-co.test' },
       company: { id: 'self' },
       cloud: { config: { projectId: 'acme-co-prod' } },
     }`,
-      'parent/config/omega.development.json5': `{
+    'parent/config/omega.development.json5': `{
       brand: { url: 'https://dev.acme-co.test' },
       cloud: { config: { projectId: 'acme-co-dev' } },
     }`,
-    });
-    cleanup(t, workspace);
-
-    const setEnvironment = useEnvironment(t);
+  }), ({ brandRoot }) => inEnvironment((setEnvironment) => {
     for (const environment of ['development', 'testing', 'production']) {
       setEnvironment(environment);
       const { company } = loadConfig(brandRoot).config;
@@ -1074,62 +976,49 @@ describe('load', () => {
       assert.strictEqual(company.url, 'https://acme-co.test', environment);
       assert.deepStrictEqual(company.cloud.config, { projectId: 'acme-co-prod' }, environment);
     }
-  });
+  })));
 
-  test('company layer: secrets in the company file hard-fail before any merge', (t) => {
-    const { workspace, companyRoot, brandRoot } = makeCompanyFixture(t, 'company-secrets');
-    cleanup(t, workspace);
-
+  test('company layer: secrets in the company file hard-fail before any merge', () => inHome(makeCompanyFixture('company-secrets'), ({ companyRoot, brandRoot }) => {
     fs.writeFileSync(
       path.join(companyRoot, 'config', 'omega.json5'),
       `{ payment: { stripe: { secret: 'sk_live_x' } } }`,
     );
 
     assert.throws(() => loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend'), { message: /Secret-shaped keys/ });
-  });
+  }));
 
-  test('company layer: a standalone project resolves its company from dist/ as well as functions/', (t) => {
+  test('company layer: a standalone project resolves its company from dist/ as well as functions/', () => {
     // `omega test` loads a backend's config from its STAGED dist/, and a
     // standalone project has no brand root to resolve through, so the walk
     // normalizing only `functions/` left dist/ asking the build output which
     // company it belongs to and the layer silently vanished
     // ([#257](https://github.com/Omega-JS-Stack/omega/issues/257)).
-    const workspace = makeFixture('company-standalone-dist', {
+    const workspace = writeTree({
       'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
       'parent/company/config/omega.json5': `{ monitoring: { providers: { sentry: { org: 'acme-co' } } } }`,
       'project/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' }, targets: { backend: { type: 'backend' } } }`,
       'project/dist/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' }, targets: { backend: { type: 'backend' } } }`,
       'project/functions/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' }, targets: { backend: { type: 'backend' } } }`,
-    });
-    cleanup(t, workspace);
+    }, 'omega-config-company-standalone-dist-');
 
     const companyRoot = path.join(workspace, 'parent', 'company');
     const projectRoot = path.join(workspace, 'project');
 
-    const previous = process.env.OMEGA_HOME;
-    process.env.OMEGA_HOME = path.join(workspace, 'home');
-    t.after(() => {
-      if (previous === undefined) delete process.env.OMEGA_HOME;
-      else process.env.OMEGA_HOME = previous;
-    });
-    recordBrand({ id: 'acme-co', root: path.join(workspace, 'parent') });
-
     const companyFile = path.join(companyRoot, 'config', 'omega.json5');
 
-    // The project root and its functions/ dir already resolved it.
-    assert.strictEqual(loadConfig(projectRoot, 'backend').files.company, companyFile);
-    assert.strictEqual(loadConfig(path.join(projectRoot, 'functions'), 'backend').files.company, companyFile);
+    inHome({ home: path.join(workspace, 'home'), parent: { id: 'acme-co', root: path.join(workspace, 'parent') } }, () => {
+      // The project root and its functions/ dir already resolved it.
+      assert.strictEqual(loadConfig(projectRoot, 'backend').files.company, companyFile);
+      assert.strictEqual(loadConfig(path.join(projectRoot, 'functions'), 'backend').files.company, companyFile);
 
-    // ...and the staged dist/ now resolves the same layer.
-    const staged = loadConfig(path.join(projectRoot, 'dist'), 'backend');
-    assert.strictEqual(staged.files.company, companyFile);
-    assert.strictEqual(staged.config.monitoring.providers.sentry.org, 'acme-co');
+      // ...and the staged dist/ now resolves the same layer.
+      const staged = loadConfig(path.join(projectRoot, 'dist'), 'backend');
+      assert.strictEqual(staged.files.company, companyFile);
+      assert.strictEqual(staged.config.monitoring.providers.sentry.org, 'acme-co');
+    });
   });
 
-  test('company layer: composeTargetConfig freezes it into the upload (the walk-up dies at the deploy boundary)', (t) => {
-    const { workspace, brandRoot } = makeCompanyFixture(t, 'company-compose');
-    cleanup(t, workspace);
-
+  test('company layer: composeTargetConfig freezes it into the upload (the walk-up dies at the deploy boundary)', () => inHome(makeCompanyFixture('company-compose'), ({ brandRoot }) => {
     const targetDir = path.join(brandRoot, 'targets', 'backend');
     const { config } = composeTargetConfig(targetDir, 'backend');
 
@@ -1141,41 +1030,37 @@ describe('load', () => {
     // The resolved company facts are frozen in too: a deployed runtime has no
     // registry and no company tree to resolve them from (#677).
     assert.strictEqual(config.company.name, 'Acme Inc');
-  });
+  }));
 
   // ─── Environment overlays (#856) ───
   test('overlayPath: the ONE spelling of an overlay file, beside its own base, whether or not it exists', () => {
-    const base = path.join(TEMP_ROOT, 'nowhere', 'config', 'omega.json5');
-    assert.strictEqual(overlayPath(base, 'development'), path.join(TEMP_ROOT, 'nowhere', 'config', 'omega.development.json5'));
-    assert.strictEqual(overlayPath(base, 'production'), path.join(TEMP_ROOT, 'nowhere', 'config', 'omega.production.json5'));
+    const base = path.join(__dirname, 'nowhere', 'config', 'omega.json5');
+    assert.strictEqual(overlayPath(base, 'development'), path.join(__dirname, 'nowhere', 'config', 'omega.development.json5'));
+    assert.strictEqual(overlayPath(base, 'production'), path.join(__dirname, 'nowhere', 'config', 'omega.production.json5'));
   });
 
-  test('#856: an overlay at EVERY layer, each winning over its own base and losing to the next layer', (t) => {
-    const { workspace, brandRoot } = makeCompanyFixture(t, 'overlay-chain', {
-      'parent/company/config/omega.development.json5': `{
+  test('#856: an overlay at EVERY layer, each winning over its own base and losing to the next layer', () => inHome(makeCompanyFixture('overlay-chain', {
+    'parent/company/config/omega.development.json5': `{
       probe: { value: 'company-overlay-shared', fromCompanyOverlayShared: true },
       order: { companyBase: 'company-overlay', companyVsBrand: 'company-overlay' },
       targets: { backend: { type: 'backend', probe: { value: 'company-overlay-target', fromCompanyOverlayTarget: true } } },
     }`,
-      'brands/acme/config/omega.development.json5': `{
+    'brands/acme/config/omega.development.json5': `{
       probe: { value: 'brand-overlay', fromBrandOverlay: true },
       order: { brandBase: 'brand-overlay', brandVsLocal: 'brand-overlay' },
     }`,
-      'brands/acme/targets/backend/config/omega.json5': `{
+    'brands/acme/targets/backend/config/omega.json5': `{
       probe: { value: 'local-shared', fromLocalShared: true },
       order: { brandVsLocal: 'local-shared', localBase: 'local-base' },
     }`,
-      'brands/acme/targets/backend/config/omega.development.json5': `{
+    'brands/acme/targets/backend/config/omega.development.json5': `{
       probe: { value: 'local-overlay', fromLocalOverlay: true },
       order: { localBase: 'local-overlay' },
     }`,
-      'brands/acme/targets/backend/config/omega.production.json5': `{
+    'brands/acme/targets/backend/config/omega.production.json5': `{
       probe: { fromLocalProduction: true },
     }`,
-    });
-    cleanup(t, workspace);
-
-    const setEnvironment = useEnvironment(t);
+  }), ({ brandRoot }) => inEnvironment((setEnvironment) => {
     setEnvironment('development');
 
     const { config } = loadConfig(path.join(brandRoot, 'targets', 'backend'), 'backend');
@@ -1196,10 +1081,10 @@ describe('load', () => {
 
     // Another environment's overlay is never a layer
     assert.strictEqual(config.probe.fromLocalProduction, undefined);
-  });
+  })));
 
-  test('#856: an overlay is a PARTIAL - three keys merge, the sibling keys survive, and the MERGED result validates', (t) => {
-    const root = makeFixture('overlay-partial', {
+  test('#856: an overlay is a PARTIAL - three keys merge, the sibling keys survive, and the MERGED result validates', () => inEnvironment((setEnvironment) => {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       theme: { id: 'classy' },
@@ -1212,10 +1097,8 @@ describe('load', () => {
       payment: { providers: { stripe: { publishableKey: 'pk_test_demo' } } },
       analytics: { providers: { google: { id: 'G-DEV' } } },
     }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-overlay-partial-');
 
-    const setEnvironment = useEnvironment(t);
     setEnvironment('development');
 
     const { config, errors } = loadConfig(root, 'web');
@@ -1229,10 +1112,10 @@ describe('load', () => {
     assert.strictEqual(config.brand.name, 'Acme');
     assert.strictEqual(config.brand.url, 'https://acme.test');
     assert.strictEqual(config.payment.currency, 'USD');
-  });
+  }));
 
-  test('#856: only the RUNNING environment overlays - production never sees the development value, and an unknown name is not a layer at all', (t) => {
-    const root = makeFixture('overlay-running-only', {
+  test('#856: only the RUNNING environment overlays - production never sees the development value, and an unknown name is not a layer at all', () => inEnvironment((setEnvironment) => {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme' },
       theme: { id: 'base' },
@@ -1241,10 +1124,7 @@ describe('load', () => {
       'config/omega.development.json5': `{ theme: { id: 'development' }, probe: { fromDevelopment: true } }`,
       'config/omega.production.json5': `{ theme: { id: 'production' } }`,
       'config/omega.staging.json5': `{ theme: { id: 'staging' }, probe: { fromStaging: true } }`,
-    });
-    cleanup(t, root);
-
-    const setEnvironment = useEnvironment(t);
+    }, 'omega-config-overlay-running-only-');
 
     setEnvironment('production');
     const production = loadConfig(root, 'web').config;
@@ -1260,23 +1140,21 @@ describe('load', () => {
     // nothing reads it in either run, and there is nothing to warn about
     assert.strictEqual(production.probe?.fromStaging, undefined);
     assert.strictEqual(development.probe.fromStaging, undefined);
-  });
+  }));
 
-  test('#856: an overlay is judged by the same raw-file hard fails as the base beside it', (t) => {
-    const root = makeFixture('overlay-secrets', {
+  test('#856: an overlay is judged by the same raw-file hard fails as the base beside it', () => inEnvironment((setEnvironment) => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: { web: { type: 'web' } } }`,
       'config/omega.development.json5': `{ payment: { providers: { stripe: { secretKey: 'sk_live_x' } } } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-overlay-secrets-');
 
-    const setEnvironment = useEnvironment(t);
     setEnvironment('development');
 
     assert.throws(() => loadConfig(root, 'web'), { message: /Secret-shaped keys in .*omega\.development\.json5.*payment\.providers\.stripe\.secretKey/ });
-  });
+  }));
 
-  test('#856: a brand overlay is the BRAND layer, so a named target still derives its own url under it', (t) => {
-    const root = makeFixture('overlay-brand-url', {
+  test('#856: a brand overlay is the BRAND layer, so a named target still derives its own url under it', () => inEnvironment((setEnvironment) => {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' },
       targets: { web: { type: 'web' }, admin: { type: 'web' } },
@@ -1284,20 +1162,17 @@ describe('load', () => {
       'config/omega.development.json5': `{ brand: { url: 'https://acme.localhost' } }`,
       'targets/web/package.json': '{}',
       'targets/admin/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-overlay-brand-url-');
 
-    const setEnvironment = useEnvironment(t);
     setEnvironment('development');
 
     const admin = loadConfig(path.join(root, 'targets', 'admin'), 'web');
     assert.strictEqual(admin.config.brand.url, 'https://acme.localhost');
     assert.strictEqual(admin.config.url, 'https://admin.acme.localhost', 'the overlay is the brand layer, not an override below it');
-  });
+  }));
 
-  test('#856: the sandbox brand ships a development overlay - the Stripe publishable key is set there and nowhere else', (t) => {
+  test('#856: the sandbox brand ships a development overlay - the Stripe publishable key is set there and nowhere else', () => inEnvironment((setEnvironment) => {
     const brandRoot = path.join(__dirname, '..', '..', '..', 'brands', 'sandbox-brand');
-    const setEnvironment = useEnvironment(t);
 
     setEnvironment('development');
     const development = loadConfig(brandRoot);
@@ -1306,10 +1181,10 @@ describe('load', () => {
     setEnvironment('production');
     const production = loadConfig(brandRoot);
     assert.strictEqual(production.config.payment.providers.stripe.publishableKey, null, 'production carries the base value');
-  });
+  }));
 
-  test('#856: options.environment names the overlay, beating this machine ambient answer', (t) => {
-    const root = makeFixture('overlay-explicit', {
+  test('#856: options.environment names the overlay, beating this machine ambient answer', () => inEnvironment((setEnvironment) => {
+    const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme' },
       theme: { id: 'base' },
@@ -1317,10 +1192,8 @@ describe('load', () => {
     }`,
       'config/omega.development.json5': `{ theme: { id: 'development' }, probe: { fromDevelopment: true } }`,
       'config/omega.production.json5': `{ theme: { id: 'production' } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-overlay-explicit-');
 
-    const setEnvironment = useEnvironment(t);
     setEnvironment('development');
 
     // The LANE names the environment its artifact is for: a production build runs
@@ -1332,21 +1205,19 @@ describe('load', () => {
 
     // Unnamed, the ambient answer still decides: a dev boot changes nothing.
     assert.strictEqual(loadConfig(root, 'web').config.theme.id, 'development');
-  });
+  }));
 
-  test('#856: an unknown options.environment throws naming the three names', (t) => {
-    const root = makeFixture('overlay-unknown-environment', {
+  test('#856: an unknown options.environment throws naming the three names', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: { web: { type: 'web' } } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-overlay-unknown-environment-');
 
     assert.throws(() => loadConfig(root, 'web', { environment: 'staging' }), { message: /Unknown environment "staging".*development, testing, production/ });
     assert.throws(() => composeTargetConfig(root, 'web', { environment: 'staging' }), { message: /Unknown environment "staging".*development, testing, production/ });
   });
 
-  test('#856: composeTargetConfig freezes the overlay of the environment it is TOLD, and none when told nothing', (t) => {
+  test('#856: composeTargetConfig freezes the overlay of the environment it is TOLD, and none when told nothing', () => inEnvironment((setEnvironment) => {
     const targetDir = path.join(__dirname, '..', '..', '..', 'brands', 'sandbox-brand', 'targets', 'backend');
-    const setEnvironment = useEnvironment(t);
 
     // The composing machine answers `development`, and it is never asked: an
     // upload composed for production carries the base value.
@@ -1360,37 +1231,34 @@ describe('load', () => {
     // Told nothing, a compose is the authored layers alone: no overlay at all,
     // whatever this machine happens to answer.
     assert.strictEqual(composeTargetConfig(targetDir, 'backend').config.payment.providers.stripe.publishableKey, null);
-  });
+  }));
 
-  test('a sidecar item carrying org fails the strict check, from a target (the brand layer) and at the brand root', (t) => {
-    const root = makeFixture('sidecar-org', {
+  test('a sidecar item carrying org fails the strict check, from a target (the brand layer) and at the brand root', () => {
+    const root = writeTree({
       'config/omega.json5': SIDECAR_BASE,
       'config/seo.json5': `{ github: { content: [{ name: 'fixture-tool', org: 'Acme-Org' }] } }`,
       'targets/web/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-sidecar-org-');
 
     const line = `config.seo.github.content[0].org ${UNDECLARED}`;
     assert.deepStrictEqual(loadConfig(path.join(root, 'targets', 'web'), 'web').errors, [line]);
     assert.deepStrictEqual(loadConfig(root).errors, [line]);
   });
 
-  test('a sidecar token written as env:NAME fails the load with the secret line, naming the sidecar', (t) => {
-    const root = makeFixture('sidecar-secret', {
+  test('a sidecar token written as env:NAME fails the load with the secret line, naming the sidecar', () => {
+    const root = writeTree({
       'config/omega.json5': SIDECAR_BASE,
       'config/seo.json5': `{ github: { content: [{ name: 'fixture-tool', author: { token: 'env:X' } }] } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-sidecar-secret-');
 
     assert.throws(() => loadConfig(root), { message: /Secret-shaped keys in .*config[/\\]seo\.json5.*seo\.github\.content\[0\]\.author\.token/ });
   });
 
-  test('a sidecar content list and the base file\'s seo.enabled both land in the loaded seo section', (t) => {
-    const root = makeFixture('sidecar-merge', {
+  test('a sidecar content list and the base file\'s seo.enabled both land in the loaded seo section', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, seo: { enabled: false }, targets: { web: { type: 'web' } } }`,
       'config/seo.json5': `{ github: { content: [{ name: 'fixture-tool', owner: 'Acme-Org' }] } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-sidecar-merge-');
 
     const { config, errors } = loadConfig(root);
     assert.deepStrictEqual(errors, []);
@@ -1398,27 +1266,25 @@ describe('load', () => {
     assert.deepStrictEqual(config.seo.github.content, [{ name: 'fixture-tool', owner: 'Acme-Org' }]);
   });
 
-  test('a target\'s own config/seo.json5 is not a layer: from the target only the brand root\'s sidecar lands', (t) => {
-    const root = makeFixture('sidecar-target', {
+  test('a target\'s own config/seo.json5 is not a layer: from the target only the brand root\'s sidecar lands', () => {
+    const root = writeTree({
       'config/omega.json5': SIDECAR_BASE,
       'config/seo.json5': `{ github: { content: [{ name: 'fixture-tool', owner: 'Acme-Org' }] } }`,
       'targets/web/config/omega.json5': '{}',
       'targets/web/config/seo.json5': `{ github: { content: [{ name: 'target-tool', org: 'Acme-Org' }] } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-sidecar-target-');
 
     const { config, errors } = loadConfig(path.join(root, 'targets', 'web'), 'web');
     assert.deepStrictEqual(errors, []);
     assert.deepStrictEqual(config.seo.github.content, [{ name: 'fixture-tool', owner: 'Acme-Org' }]);
   });
 
-  test('composeTargetConfig freezes the brand root\'s sidecar into the upload', (t) => {
-    const root = makeFixture('sidecar-compose', {
+  test('composeTargetConfig freezes the brand root\'s sidecar into the upload', () => {
+    const root = writeTree({
       'config/omega.json5': SIDECAR_BASE,
       'config/seo.json5': `{ github: { content: [{ name: 'fixture-tool', owner: 'Acme-Org' }] } }`,
       'targets/web/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-sidecar-compose-');
 
     const composed = composeTargetConfig(path.join(root, 'targets', 'web'), 'web');
     assert.deepStrictEqual(composed.config.seo.github.content, [{ name: 'fixture-tool', owner: 'Acme-Org' }]);

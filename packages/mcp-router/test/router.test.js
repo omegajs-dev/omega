@@ -10,22 +10,18 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
 const registry = require('../src/lib/registry.js');
+const { BUNDLED_ONLY, writeOverlay } = require('./helpers.js');
 
 const ECHO_SERVER = path.join(__dirname, 'fixtures', 'echo-server.js');
 const ROUTER = path.join(__dirname, '..', 'src', 'router.js');
-
-// The router process reads the fixture overlay; this side reads the bundled
-// layer alone, so a real user overlay cannot colour the expectations.
-const BUNDLED_ONLY = { overlayDir: path.join(os.tmpdir(), 'mcp-router-no-such-overlay') };
 
 const schema = { type: 'object', properties: {} };
 const FIXTURE_TOOLS = [
@@ -51,11 +47,9 @@ const callMeta = async (name, args) => {
 
 describe('router', () => {
   before(async () => {
-    overlayDir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-e2e-')), 'servers');
+    overlayDir = path.join(mkTmp('mcp-router-e2e-'), 'servers');
 
-    const entries = {
-      // Every bundled default off, by the one-key overlay the layering promises.
-      ...Object.fromEntries(Object.keys(registry.loadUpstreams(BUNDLED_ONLY)).map((name) => [name, { enabled: false }])),
+    writeOverlay(overlayDir, {
       'fixture-auto': { enabled: true, command: 'node', args: [ECHO_SERVER], tools: FIXTURE_TOOLS },
       'fixture-ondemand': { enabled: true, default: 'on-demand', command: 'node', args: [ECHO_SERVER], tools: FIXTURE_TOOLS },
       'fixture-off': { enabled: false, command: 'node', args: [ECHO_SERVER], tools: FIXTURE_TOOLS },
@@ -67,11 +61,7 @@ describe('router', () => {
       // The mid-session command test rewrites it to `node` while the router is
       // live, so only a re-read of disk can make the refresh spawn succeed.
       'fixture-recommand': { enabled: true, default: 'on-demand', command: 'no-such-binary-omega', args: [ECHO_SERVER], tools: [] },
-    };
-    for (const [name, config] of Object.entries(entries)) {
-      fs.mkdirSync(path.join(overlayDir, name), { recursive: true });
-      fs.writeFileSync(path.join(overlayDir, name, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
-    }
+    });
 
     client = new Client({ name: 'router-e2e', version: '1.0.0' }, { capabilities: {} });
     await client.connect(new StdioClientTransport({

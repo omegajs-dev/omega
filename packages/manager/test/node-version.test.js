@@ -4,9 +4,7 @@
 // machine-independent — no real nvm installs are touched.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { withEnv } = require('@omega.js/devkit/test/with-env');
-const os = require('node:os');
+const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { parseNvmrcMajor, findInstalledNode, resolveTargetNode, nodeEnvFor } = require('../src/lib/node-version.js');
@@ -32,8 +30,7 @@ describe('node-version', () => {
   });
 
   test('node-version: findInstalledNode picks the highest patch of the major', () => {
-    const base = path.join(os.tmpdir(), `omega-nvm-${process.pid}-a`);
-    jetpack.remove(base);
+    const base = mkTmp('omega-nvm-');
     makeFakeNvm(base, 'v99.1.0', '#!/bin/sh\nexit 0\n');
     makeFakeNvm(base, 'v99.4.2', '#!/bin/sh\nexit 0\n');
     makeFakeNvm(base, 'v98.9.9', '#!/bin/sh\nexit 0\n');
@@ -44,15 +41,11 @@ describe('node-version', () => {
       assert.ok(found.binDir.endsWith(path.join('v99.4.2', 'bin')));
       assert.strictEqual(findInstalledNode(97), null);
     });
-    jetpack.remove(base);
   });
 
   test('node-version: resolveTargetNode — no .nvmrc, current-major match, pinned major, missing install', () => {
-    const base = path.join(os.tmpdir(), `omega-nvm-${process.pid}-b`);
-    const targetDir = path.join(os.tmpdir(), `omega-app-${process.pid}-b`);
-    jetpack.remove(base);
-    jetpack.remove(targetDir);
-    jetpack.dir(targetDir);
+    const base = mkTmp('omega-nvm-');
+    const targetDir = mkTmp('omega-app-');
     makeFakeNvm(base, 'v99.0.1', '#!/bin/sh\nexit 0\n');
 
     withEnv({ NVM_DIR: base }, () => {
@@ -80,15 +73,11 @@ describe('node-version', () => {
       const missing = resolveTargetNode(targetDir);
       assert.match(missing.error, /nvm install 97/);
     });
-    jetpack.remove(base);
-    jetpack.remove(targetDir);
   });
 
   test('runCommand: spawns under the target\'s pinned Node (shim proves the PATH override)', async () => {
-    const base = path.join(os.tmpdir(), `omega-nvm-${process.pid}-c`);
-    const targetDir = path.join(os.tmpdir(), `omega-app-${process.pid}-c`);
-    jetpack.remove(base);
-    jetpack.remove(targetDir);
+    const base = mkTmp('omega-nvm-');
+    const targetDir = mkTmp('omega-app-');
     const marker = path.join(targetDir, 'shim-ran.txt');
     // The shim writes a marker file so the test can prove IT ran (stdio is inherited).
     makeFakeNvm(base, 'v99.0.0', `#!/bin/sh\necho "shim" > "${marker}"\nexit 0\n`);
@@ -99,16 +88,11 @@ describe('node-version', () => {
       assert.strictEqual(result.success, true);
       assert.strictEqual((jetpack.read(marker) || '').trim(), 'shim');
     });
-
-    jetpack.remove(base);
-    jetpack.remove(targetDir);
   });
 
   test('runCommand: pinned-but-missing major fails fast with the nvm install hint', async () => {
-    const base = path.join(os.tmpdir(), `omega-nvm-${process.pid}-d`);
-    const targetDir = path.join(os.tmpdir(), `omega-app-${process.pid}-d`);
-    jetpack.remove(base);
-    jetpack.remove(targetDir);
+    const base = mkTmp('omega-nvm-');
+    const targetDir = mkTmp('omega-app-');
     jetpack.dir(path.join(base, 'versions', 'node'));
     jetpack.write(path.join(targetDir, '.nvmrc'), 'v97/*');
 
@@ -117,16 +101,11 @@ describe('node-version', () => {
       assert.strictEqual(result.success, false);
       assert.match(result.error, /nvm install 97/);
     });
-
-    jetpack.remove(base);
-    jetpack.remove(targetDir);
   });
 
   test('runCommand: a command that rewrites .nvmrc and fails is retried once under the new Node', async () => {
-    const base = path.join(os.tmpdir(), `omega-nvm-${process.pid}-e`);
-    const targetDir = path.join(os.tmpdir(), `omega-app-${process.pid}-e`);
-    jetpack.remove(base);
-    jetpack.remove(targetDir);
+    const base = mkTmp('omega-nvm-');
+    const targetDir = mkTmp('omega-app-');
     const marker = path.join(targetDir, 'attempts.txt');
     const nvmrc = path.join(targetDir, '.nvmrc');
     // v99's shim simulates EM setup: rewrites the pin to v98 and FAILS.
@@ -140,8 +119,5 @@ describe('node-version', () => {
       assert.strictEqual(result.success, true);
       assert.deepStrictEqual((jetpack.read(marker) || '').trim().split('\n'), ['v99', 'v98']);
     });
-
-    jetpack.remove(base);
-    jetpack.remove(targetDir);
   });
 });

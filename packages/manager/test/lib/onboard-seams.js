@@ -10,12 +10,13 @@
  */
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const util = require('node:util');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
+const { setTimeout: delay } = require('node:timers/promises');
 const JSON5 = require('json5');
+const { after, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 
 const { createMachine } = require('./fake-claude.js');
 const { activate: activateGh } = require('./fake-gh.js');
@@ -116,91 +117,53 @@ for (const [name, fake] of Object.entries(FAKES)) {
 // rides along, and every CLI's config home sits under a fresh throwaway root.
 const { scrubCredentialEnv } = require('@omega.js/devkit/test/credential-scrub');
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
-const scrubbed = scrubCredentialEnv(process.env, fs.mkdtempSync(path.join(os.tmpdir(), 'omega-onboard-homes-')));
+const scrubbed = scrubCredentialEnv(process.env, mkTmp('omega-onboard-homes-'));
 replaceEnv(scrubbed);
 
 // ─── The fake gh ─────────────────────────────────────────────────────────────
 
+// Kept for the whole process, like the env above: a hook here would start a test run in any plain node load
 const { useGh, withoutGh, ghCalls } = activateGh();
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 /** A fresh folder named `name` inside its own temp parent, its real path. */
 function folder(name) {
-  const dir = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-onboard-'))), name);
+  const dir = path.join(mkTmp('omega-onboard-'), name);
   fs.mkdirSync(dir);
   return dir;
 }
 
-/** Run git in `dir`; a failure fails the test. */
-function git(dir, ...args) {
-  const result = childProcess.spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
-  if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.error ? result.error.message : result.stderr}`);
-  return result.stdout.trim();
-}
-
-/** Make `dir` a work tree whose origin is `slug` on GitHub, so onboard skips its own git init. */
-function withOrigin(dir, slug) {
-  git(dir, 'init', '-q');
-  git(dir, 'remote', 'add', 'origin', `https://github.com/${slug}.git`);
-  return dir;
-}
-
-/** Point git at an empty global config (and no system one) for this test, so no machine's user name leaks in. */
-function emptyGitConfig(t) {
-  const previous = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM };
-  const empty = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-gitconfig-')), 'config');
+/** The env vars that point git at an empty global config (and no system one), so no machine's user name leaks in; for `withEnv`. */
+function emptyGitConfig() {
+  const empty = path.join(mkTmp('omega-gitconfig-'), 'config');
   fs.writeFileSync(empty, '');
-  process.env.GIT_CONFIG_GLOBAL = empty;
-  process.env.GIT_CONFIG_NOSYSTEM = '1';
-  t.after(() => {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
+  return { GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1' };
 }
 
 const readConfig = (root) => JSON5.parse(fs.readFileSync(path.join(root, 'config', 'omega.json5'), 'utf8'));
 
-/** Point this process at a fake `claude` that already has the plugin, so no run meets the install offer. */
+/** Point this suite at a fake `claude` that already has the plugin, so no run meets the install offer. */
 function pluginInstalled() {
   const version = require('../../package.json').version;
-  createMachine({
+  after(createMachine({
     marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
     installed: { 'omega@omega': version },
     published: version,
-  }).activate();
+  }).activate());
 }
 
 // ─── Output and prompts ──────────────────────────────────────────────────────
 
-/** Capture every console line from now on; `text()` reads them, `restore()` ends it. */
-function captureConsole() {
-  const lines = [];
-  const methods = ['log', 'info', 'warn', 'error'];
-  const originals = methods.map((method) => console[method]);
-  methods.forEach((method) => {
-    console[method] = (...args) => lines.push(args.map(String).join(' '));
-  });
-  return {
-    text: () => lines.join('\n'),
-    restore: () => methods.forEach((method, i) => { console[method] = originals[i]; }),
-  };
-}
+/** Every console method a wizard run prints through. */
+const CONSOLE_METHODS = ['log', 'info', 'warn', 'error'];
 
-/** Run onboard with the console captured; resolves `{ report, output }`. */
-async function quietly(run) {
-  const capture = captureConsole();
-  try {
-    const report = await run();
-    return { report, output: capture.text() };
-  } finally {
-    capture.restore();
-  }
+/** Run onboard with the case <t>'s console captured; resolves `{ report, output }`. */
+async function quietly(t, run) {
+  const lines = captureConsole(t, CONSOLE_METHODS);
+  const report = await run();
+  return { report, output: lines.join('\n') };
 }
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The questions a run with every identity flag still asks, each answered with Enter
 const ENTER_THE_REST = {
@@ -223,16 +186,11 @@ async function driveWizard(tty, run, answers) {
   while (!settled) {
     if (Date.now() - start > 15000) throw new Error(`the wizard stalled on an unanswered prompt; answered: ${asked.join(', ')}`);
     for (const [match, keys] of Object.entries(answers)) {
-      if (asked.includes(match)) continue;
-      try {
-        await tty.waitFor(match, 0);
-      } catch {
-        continue; // not rendered yet
-      }
+      if (asked.includes(match) || !tty.streams.getRendered().includes(match)) continue;
       asked.push(match);
       await (typeof keys === 'function' ? keys() : tty.answer(match, keys, 0));
     }
-    await sleep(10);
+    await delay(10);
   }
   return { report: await run, asked };
 }
@@ -245,7 +203,7 @@ async function pressEnterThrough(tty, run) {
   while (!settled) {
     if (Date.now() - start > 15000) throw new Error('the wizard never finished on Enter alone');
     await tty.answer('', '\r', 0);
-    await sleep(40);
+    await delay(40);
   }
   return run;
 }
@@ -257,14 +215,11 @@ module.exports = {
   ghCalls,
   folder,
   emptyGitConfig,
-  git,
-  withOrigin,
   readConfig,
   pluginInstalled,
-  captureConsole,
+  CONSOLE_METHODS,
   quietly,
   driveWizard,
   pressEnterThrough,
-  sleep,
   ENTER_THE_REST,
 };

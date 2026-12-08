@@ -10,8 +10,7 @@
  * Run: node --test scripts/scaffold-copies.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { execFileSync } = require('node:child_process');
+const { describe, test, trackedFiles } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -32,9 +31,7 @@ function sources() {
 
 // Every tracked brand-target copy, with the framework its target depends on.
 function copies() {
-  return execFileSync('git', ['ls-files', '-z', '--', `brands/*/targets/*/${DOC}`], { cwd: ROOT, encoding: 'utf8' })
-    .split('\0')
-    .filter(Boolean)
+  return trackedFiles(ROOT, [`brands/*/targets/*/${DOC}`], { untracked: false })
     .map((relative) => {
       const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, relative.slice(0, -DOC.length), 'package.json'), 'utf8'));
       const deps = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });

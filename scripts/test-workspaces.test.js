@@ -4,9 +4,8 @@
  * in one file and prints its own lines, then reads the marks and the output.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { Writable } = require('node:stream');
 
@@ -40,12 +39,11 @@ process.exitCode = Number(flag('code') || 0);
 `;
 
 /**
- * A workspace in a fresh temp folder, removed when the case ends: `packages`
+ * A workspace in a fresh temp folder, removed when the suite ends: `packages`
  * maps each package name to the flags its test passes to mark.js.
  */
-function workspace(t, packages) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-pool-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+function workspace(packages) {
+  const root = mkTmp('omega-pool-');
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'pool-fixture', private: true, workspaces: ['packages/*'] }));
   fs.writeFileSync(path.join(root, 'mark.js'), MARK);
   fs.writeFileSync(path.join(root, 'marks.txt'), '');
@@ -80,8 +78,8 @@ function summaryRows(text) {
 }
 
 describe('test-workspaces', () => {
-  test('three packages are in flight together and the summary lists them in discovery order', async (t) => {
-    const root = workspace(t, { alpha: ['--peers=3', '--last'], bravo: ['--peers=3'], charlie: ['--peers=3'] });
+  test('three packages are in flight together and the summary lists them in discovery order', async () => {
+    const root = workspace({ alpha: ['--peers=3', '--last'], bravo: ['--peers=3'], charlie: ['--peers=3'] });
     const { code, results, text, marks } = await pool(root, { serial: [], size: 3 });
 
     assert.strictEqual(code, 0, text);
@@ -93,8 +91,8 @@ describe('test-workspaces', () => {
     assert.deepStrictEqual(summaryRows(text), ['✓ packages/alpha', '✓ packages/bravo', '✓ packages/charlie'], text);
   });
 
-  test('a package in the serial list starts after every pool package ended', async (t) => {
-    const root = workspace(t, { first: [], 'pool-a': ['--peers=2'], 'pool-b': ['--peers=2'] });
+  test('a package in the serial list starts after every pool package ended', async () => {
+    const root = workspace({ first: [], 'pool-a': ['--peers=2'], 'pool-b': ['--peers=2'] });
     const { code, results, text, marks } = await pool(root, { serial: ['packages/first'], size: 3 });
 
     assert.strictEqual(code, 0, text);
@@ -104,8 +102,8 @@ describe('test-workspaces', () => {
     assert.deepStrictEqual(results.map((r) => r.name), ['packages/pool-a', 'packages/pool-b', 'packages/first']);
   });
 
-  test('a package that exits 1 is marked in the summary and fails the run, and the others still run', async (t) => {
-    const root = workspace(t, { alpha: [], bravo: ['--code=1'], charlie: [] });
+  test('a package that exits 1 is marked in the summary and fails the run, and the others still run', async () => {
+    const root = workspace({ alpha: [], bravo: ['--code=1'], charlie: [] });
     const { code, results, text, marks } = await pool(root, { serial: [], size: 3 });
 
     assert.strictEqual(code, 1, text);
@@ -114,8 +112,8 @@ describe('test-workspaces', () => {
     assert.deepStrictEqual(marks.filter((mark) => mark.startsWith('end ')).sort(), ['end alpha', 'end bravo', 'end charlie']);
   });
 
-  test('a package\'s output arrives whole though it printed while another package printed', async (t) => {
-    const root = workspace(t, { alpha: ['--peers=2'], bravo: ['--peers=2'] });
+  test('a package\'s output arrives whole though it printed while another package printed', async () => {
+    const root = workspace({ alpha: ['--peers=2'], bravo: ['--peers=2'] });
     const { code, text } = await pool(root, { serial: [], size: 2 });
 
     assert.strictEqual(code, 0, text);
@@ -125,8 +123,8 @@ describe('test-workspaces', () => {
     assert.ok(grouped.includes(JSON.stringify(lines)), text);
   });
 
-  test('a serial name that matches no package fails the run naming it, before any package runs', async (t) => {
-    const root = workspace(t, { alpha: [], bravo: [] });
+  test('a serial name that matches no package fails the run naming it, before any package runs', async () => {
+    const root = workspace({ alpha: [], bravo: [] });
     const { run } = require(SCRIPT);
     const out = new Writable({ write: (chunk, encoding, done) => done() });
 

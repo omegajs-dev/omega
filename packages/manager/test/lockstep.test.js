@@ -1,26 +1,13 @@
 // Tests for the lockstep boot check in src/lib/preflight.js: every installed
 // @omega.js package in a brand must sit on the manager's family version.
 
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 
 const { assertFamilyVersions } = require('../src/lib/preflight.js');
-
-/** Capture every console.log line emitted while fn runs. */
-function captureLog(fn) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    fn();
-  } finally {
-    console.log = original;
-  }
-  return lines.join('\n');
-}
 
 // ─── The lockstep boot check (#794) ─────────────────────────────────────────
 
@@ -34,7 +21,7 @@ const MANAGER_VERSION = require('../package.json').version;
  * lands it in a workspace tree).
  */
 function stageInstalledBrand(installs, { spec = null } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-lockstep-'));
+  const root = mkTmp('omega-lockstep-');
   const targets = [];
 
   const writePkg = (dir, contents) => {
@@ -91,7 +78,7 @@ describe('lockstep', () => {
         assert.match(error.message, /backend/, 'names the drifted target');
         assert.match(error.message, /@omega\.js\/backend 0\.0\.9/, 'names the installed version');
         assert.match(error.message, /@omega\.js\/client 0\.0\.9/, 'names every drifted package under that target');
-        assert.match(error.message, new RegExp(MANAGER_VERSION.replace(/\./g, '\\.')), 'names the manager\'s version');
+        assert.match(error.message, new RegExp(escapeRegex(MANAGER_VERSION)), 'names the manager\'s version');
         assert.strictEqual(error.refusal, true, 'a refusal prints its message alone, no stack (#706)');
         assert.match(error.message, /fix: run `omega update` at the brand root/, 'names the verb that installs, bare');
         assert.ok(!error.message.includes('--apply'), 'no retired switch in the fix');
@@ -111,16 +98,16 @@ describe('lockstep', () => {
     assert.deepStrictEqual(report.exempt.map((entry) => entry.dir), ['web']);
   });
 
-  test('lockstep boot check: a target with no install yet is skipped, not a mismatch', () => {
+  test('lockstep boot check: a target with no install yet is skipped, not a mismatch', (t) => {
     const { root, targets } = stageInstalledBrand({
       web: { target: 'web', framework: 'web' },
     });
 
-    const log = captureLog(() => {
-      const report = assertFamilyVersions({ brandRoot: root, targets });
-      assert.deepStrictEqual(report.mismatched, []);
-      assert.deepStrictEqual(report.skipped.map((entry) => entry.dir), ['web']);
-    });
+    const lines = captureConsole(t);
+    const report = assertFamilyVersions({ brandRoot: root, targets });
+    assert.deepStrictEqual(report.mismatched, []);
+    assert.deepStrictEqual(report.skipped.map((entry) => entry.dir), ['web']);
+    const log = lines.join('\n');
 
     assert.match(log, /web/, 'the skip is a line, never silence');
     assert.match(log, /@omega\.js\/web/);
@@ -155,7 +142,7 @@ describe('lockstep', () => {
   });
 
   test('lockstep boot check: the framework hoisted at the BRAND ROOT is found by the climb', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-lockstep-hoist-'));
+    const root = mkTmp('omega-lockstep-hoist-');
     const targetPath = path.join(root, 'targets', 'web');
     fs.mkdirSync(targetPath, { recursive: true });
     fs.writeFileSync(path.join(targetPath, 'package.json'), JSON.stringify({
@@ -175,7 +162,7 @@ describe('lockstep', () => {
   });
 
   test('lockstep boot check: a target-local copy WINS over the hoisted one: nearest, climbing', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-lockstep-nearest-'));
+    const root = mkTmp('omega-lockstep-nearest-');
     const targetPath = path.join(root, 'targets', 'web');
     fs.mkdirSync(targetPath, { recursive: true });
     fs.writeFileSync(path.join(targetPath, 'package.json'), JSON.stringify({

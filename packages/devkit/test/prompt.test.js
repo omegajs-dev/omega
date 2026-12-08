@@ -6,7 +6,7 @@
 // prompt has rendered (and is listening) before keystrokes are written.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, withEnv } = require('@omega.js/devkit/test');
 const prompt = require('../src/prompt');
 const { makeStreams, waitForOutput, DOWN_ARROW } = require('../src/test/prompt-streams');
 
@@ -27,12 +27,9 @@ describe('prompt', () => {
     t.after(afterEachHook);
     prompt.setPromptStreams(makeStreams({ tty: true }));
     assert.strictEqual(prompt.isInteractive(), true, 'TTY baseline');
-    process.env.OMEGA_NON_INTERACTIVE = '1';
-    try {
+    withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => {
       assert.strictEqual(prompt.isInteractive(), false);
-    } finally {
-      delete process.env.OMEGA_NON_INTERACTIVE;
-    }
+    });
     assert.strictEqual(prompt.isInteractive(), true, 'restored after env cleared');
   });
 
@@ -214,18 +211,13 @@ describe('prompt', () => {
     prompt.setPromptStreams(streams);
 
     const opened = [];
-    const realOpen = prompt.openInBrowser;
-    prompt.openInBrowser = (url) => { opened.push(url); return true; };
+    t.mock.method(prompt, 'openInBrowser', (url) => { opened.push(url); return true; });
 
-    try {
-      const pending = prompt.pressEnterToOpen('https://example.com/console', 'the console');
-      await waitForOutput(streams, 'Press Enter to open the console');
-      streams.input.write('\r');
-      assert.strictEqual(await pending, true);
-      assert.deepStrictEqual(opened, ['https://example.com/console'], 'launch happens only after Enter');
-    } finally {
-      prompt.openInBrowser = realOpen;
-    }
+    const pending = prompt.pressEnterToOpen('https://example.com/console', 'the console');
+    await waitForOutput(streams, 'Press Enter to open the console');
+    streams.input.write('\r');
+    assert.strictEqual(await pending, true);
+    assert.deepStrictEqual(opened, ['https://example.com/console'], 'launch happens only after Enter');
   });
 
   test('openCommand maps the current platform to its opener', (t) => {

@@ -4,53 +4,30 @@
  * registry, #677), precedence (shell > local > brand > company), and loading
  * tolerances (missing files, a company that is not on this machine).
  *
- * Fixtures are built under packages/config/.temp/ (gitignored), matching the
- * devkit test convention. Tests mutate process.env through dotenv, so every
- * test uses its own key prefix and clears its keys when done. A fixture that
- * names a company points OMEGA_HOME at its own temp home, so no test reads or
- * writes the developer's real registry.
+ * Tests mutate process.env through dotenv, so every test uses its own key
+ * prefix and clears its keys when done. A fixture that names a company points
+ * OMEGA_HOME at its own temp home, so no test reads or writes the developer's
+ * real registry.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
+const { describe, test, after, mkTmp, withEnv, writeTree } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
-const { loadEnv, reloadEnv, resolveEnvChain, loadEnvChain, loadEnvRoots, recordBrand, composeTargetEnv, artifactEnvValues, ENV_ENVIRONMENTS, envEnvironment } = require('../src/index.js');
+const { loadEnv, reloadEnv, resolveEnvChain, loadEnvChain, loadEnvRoots, composeTargetEnv, artifactEnvValues, ENV_ENVIRONMENTS, envEnvironment } = require('../src/index.js');
+const { inHome } = require('./_machine-home.js');
 
-const TEMP_ROOT = path.join(__dirname, '..', '.temp');
-
-// Build a fixture tree ({ 'relative/path': contents }) and return its root.
-function makeFixture(name, files) {
-  const root = path.join(TEMP_ROOT, `${name}-${process.pid}`);
-  fs.rmSync(root, { recursive: true, force: true });
-  for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  return root;
+// The env keys the case's load set go when the case ends.
+function clearKeysAfter(t, envKeys) {
+  t.after(() => envKeys.forEach((key) => delete process.env[key]));
 }
 
-function cleanup(t, root, envKeys = []) {
-  t.after(() => {
-    fs.rmSync(root, { recursive: true, force: true });
-    envKeys.forEach((key) => delete process.env[key]);
-  });
-}
-
-// A fixture's own machine home, plus the registry line the parent brand's own
-// run would have written (#677): the company layer resolves from those two.
-function useCompany(t, root, { parentRoot = path.join(root, 'parent'), id = 'acme-co', register = true } = {}) {
-  const previous = process.env.OMEGA_HOME;
-  process.env.OMEGA_HOME = path.join(root, 'home');
-  t.after(() => {
-    if (previous === undefined) delete process.env.OMEGA_HOME;
-    else process.env.OMEGA_HOME = previous;
-  });
-
-  if (register) recordBrand({ id, root: parentRoot, name: 'Acme Co', url: 'https://acme.test' });
-
-  return path.join(parentRoot, 'company');
+// A fixture whose company is on this machine: the tree, a machine home of its
+// own, and the registry line the parent brand's own run would have written,
+// which inHome records. The company layer resolves from that line.
+function companyFixture(name, files) {
+  const root = writeTree(files, `omega-config-${name}-`);
+  const parent = { id: 'acme-co', root: path.join(root, 'parent'), name: 'Acme Co', url: 'https://acme.test' };
+  return { root, home: mkTmp('omega-env-home-'), parent };
 }
 
 // ─── deliverAs delivery (#678) ───
@@ -84,18 +61,17 @@ describe('env', () => {
   after(() => { delete process.env[WEB_SOURCE_KEY]; });
 
   // ─── Full cascade ───
-  test('local in a brand with a company: shell > local .env > brand .env > company .env', (t) => {
-    const root = makeFixture('env-full', {
-      'parent/config/omega.json5': `{ brand: { id: 'acme-co', name: 'Acme Co' }, company: { id: 'self' } }`,
-      'parent/company/.env': 'ENVT1_B=company\nENVT1_C=company\nENVT1_S=company\n',
-      'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
-      'brand/.env': 'ENVT1_A=brand\nENVT1_B=brand\nENVT1_S=brand\n',
-      'brand/targets/site/.env': 'ENVT1_A=local\nENVT1_S=local\n',
-    });
-    cleanup(t, root, ['ENVT1_A', 'ENVT1_B', 'ENVT1_C', 'ENVT1_S']);
+  test('local in a brand with a company: shell > local .env > brand .env > company .env', (t) => inHome(companyFixture('env-full', {
+    'parent/config/omega.json5': `{ brand: { id: 'acme-co', name: 'Acme Co' }, company: { id: 'self' } }`,
+    'parent/company/.env': 'ENVT1_B=company\nENVT1_C=company\nENVT1_S=company\n',
+    'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
+    'brand/.env': 'ENVT1_A=brand\nENVT1_B=brand\nENVT1_S=brand\n',
+    'brand/targets/site/.env': 'ENVT1_A=local\nENVT1_S=local\n',
+  }), ({ root }) => {
+    clearKeysAfter(t, ['ENVT1_A', 'ENVT1_B', 'ENVT1_C', 'ENVT1_S']);
 
     const brandRoot = path.join(root, 'brand');
-    const companyRoot = useCompany(t, root);
+    const companyRoot = path.join(root, 'parent', 'company');
 
     process.env.ENVT1_S = 'shell';
 
@@ -112,15 +88,15 @@ describe('env', () => {
     assert.strictEqual(process.env.ENVT1_B, 'brand');    // brand beats company
     assert.strictEqual(process.env.ENVT1_C, 'company');  // company fills the gaps
     assert.strictEqual(process.env.ENVT1_S, 'shell');    // shell beats every file
-  });
+  }));
 
   test('backend functions dir: functions/.env is the local layer, brand discovered through the functions/ normalization', (t) => {
-    const root = makeFixture('env-functions', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ENVT2_X=brand\nENVT2_Y=brand\n',
       'brand/targets/backend/functions/.env': 'ENVT2_X=functions\n',
-    });
-    cleanup(t, root, ['ENVT2_X', 'ENVT2_Y']);
+    }, 'omega-config-env-functions-');
+    clearKeysAfter(t, ['ENVT2_X', 'ENVT2_Y']);
 
     const functionsDir = path.join(root, 'brand', 'targets', 'backend', 'functions');
     const { chain, loaded } = loadEnv(functionsDir);
@@ -141,12 +117,12 @@ describe('env', () => {
     // the run died on a missing secret that was sitting at the brand root —
     // exactly where the D15 cascade says to keep it
     // ([#257](https://github.com/Omega-JS-Stack/omega/issues/257)).
-    const root = makeFixture('env-dist', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ENVT2D_X=brand\nENVT2D_Y=brand\n',
       'brand/targets/backend/dist/.env': 'ENVT2D_X=dist\n',
-    });
-    cleanup(t, root, ['ENVT2D_X', 'ENVT2D_Y']);
+    }, 'omega-config-env-dist-');
+    clearKeysAfter(t, ['ENVT2D_X', 'ENVT2D_Y']);
 
     const distDir = path.join(root, 'brand', 'targets', 'backend', 'dist');
     const { chain, loaded } = loadEnv(distDir);
@@ -162,11 +138,11 @@ describe('env', () => {
 
   // ─── Partial chains ───
   test('standalone project: local .env only; a project with no .env at all loads nothing and never throws', (t) => {
-    const root = makeFixture('env-standalone', {
+    const root = writeTree({
       'proj/.env': 'ENVT3_X=local\n',
       'bare/README.md': 'no env here',
-    });
-    cleanup(t, root, ['ENVT3_X']);
+    }, 'omega-config-env-standalone-');
+    clearKeysAfter(t, ['ENVT3_X']);
 
     const withEnv = loadEnv(path.join(root, 'proj'));
     assert.strictEqual(withEnv.chain.brand, null);
@@ -178,17 +154,16 @@ describe('env', () => {
     assert.deepStrictEqual(bare.loaded, []);
   });
 
-  test('brand root as startDir (the manager shape): its own .env is the local layer, its company.id supplies the company layer', (t) => {
-    const root = makeFixture('env-brand-root', {
-      'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
-      'parent/company/.env': 'ENVT4_B=company\nENVT4_C=company\n',
-      'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
-      'brand/.env': 'ENVT4_B=brand\n',
-    });
-    cleanup(t, root, ['ENVT4_B', 'ENVT4_C']);
+  test('brand root as startDir (the manager shape): its own .env is the local layer, its company.id supplies the company layer', (t) => inHome(companyFixture('env-brand-root', {
+    'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
+    'parent/company/.env': 'ENVT4_B=company\nENVT4_C=company\n',
+    'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
+    'brand/.env': 'ENVT4_B=brand\n',
+  }), ({ root }) => {
+    clearKeysAfter(t, ['ENVT4_B', 'ENVT4_C']);
 
     const brandRoot = path.join(root, 'brand');
-    const companyRoot = useCompany(t, root);
+    const companyRoot = path.join(root, 'parent', 'company');
 
     const { chain } = loadEnv(brandRoot);
 
@@ -198,46 +173,44 @@ describe('env', () => {
 
     assert.strictEqual(process.env.ENVT4_B, 'brand');
     assert.strictEqual(process.env.ENVT4_C, 'company');
-  });
+  }));
 
   // ─── Company tolerances (#677) ───
-  test('a company that is not on this machine: no company layer, the rest loads', (t) => {
-    const root = makeFixture('env-company-missing', {
+  test('a company that is not on this machine: no company layer, the rest loads', (t) => inHome({ home: mkTmp('omega-env-home-') }, () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'ghost-env-co' } }`,
       'brand/targets/site/.env': 'ENVT5_X=local\n',
-    });
-    cleanup(t, root, ['ENVT5_X']);
-    useCompany(t, root, { register: false });
+    }, 'omega-config-env-company-missing-');
+    clearKeysAfter(t, ['ENVT5_X']);
 
     const { chain, loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'));
 
     assert.strictEqual(chain.company, null);
     assert.deepStrictEqual(loaded, [chain.local]);
     assert.strictEqual(process.env.ENVT5_X, 'local');
-  });
+  }));
 
-  test('a registry line pointing at a vanished root: no company layer, loading is silent', (t) => {
-    const root = makeFixture('env-vanished', {
-      'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
-      'brand/targets/site/.env': 'ENVT5B_X=local\n',
-    });
-    cleanup(t, root, ['ENVT5B_X']);
-    useCompany(t, root, { parentRoot: path.join(root, 'parent-gone') });
+  // The fixture holds no parent/ folder, so the registry line's root is gone.
+  test('a registry line pointing at a vanished root: no company layer, loading is silent', (t) => inHome(companyFixture('env-vanished', {
+    'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
+    'brand/targets/site/.env': 'ENVT5B_X=local\n',
+  }), ({ root }) => {
+    clearKeysAfter(t, ['ENVT5B_X']);
 
     const { chain, loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'));
 
     assert.strictEqual(chain.company, null);
     assert.deepStrictEqual(loaded, [chain.local]);
     assert.strictEqual(process.env.ENVT5B_X, 'local');
-  });
+  }));
 
   // ─── loadEnvChain directly ───
   test('loadEnvChain: explicit paths load strongest-first, nulls and missing files skip, shell still wins', (t) => {
-    const root = makeFixture('env-chain', {
+    const root = writeTree({
       'one/.env': 'ENVT6_X=one\nENVT6_S=one\n',
       'two/.env': 'ENVT6_X=two\nENVT6_Y=two\n',
-    });
-    cleanup(t, root, ['ENVT6_X', 'ENVT6_Y', 'ENVT6_S']);
+    }, 'omega-config-env-chain-');
+    clearKeysAfter(t, ['ENVT6_X', 'ENVT6_Y', 'ENVT6_S']);
 
     process.env.ENVT6_S = 'shell';
 
@@ -256,14 +229,14 @@ describe('env', () => {
 
   // ─── loadEnvRoots: the known-layers loader (the manager's walks) ───
   test('loadEnvRoots: each root contributes .env + its named overlay, strongest root first', (t) => {
-    const root = makeFixture('env-roots', {
+    const root = writeTree({
       'brand/.env': 'ENVT16_X=brand\nENVT16_Y=brand\n',
       'brand/.env.production': 'ENVT16_X=brand-production\n',
       'brand/.env.development': 'ENVT16_X=brand-development\n',
       'company/.env': 'ENVT16_X=company\nENVT16_Y=company\nENVT16_Z=company\n',
       'company/.env.production': 'ENVT16_Z=company-production\n',
-    });
-    cleanup(t, root, ['ENVT16_X', 'ENVT16_Y', 'ENVT16_Z']);
+    }, 'omega-config-env-roots-');
+    clearKeysAfter(t, ['ENVT16_X', 'ENVT16_Y', 'ENVT16_Z']);
 
     const loaded = loadEnvRoots(
       [path.join(root, 'brand'), null, path.join(root, 'company')],
@@ -283,12 +256,12 @@ describe('env', () => {
 
   // ─── resolveEnvChain is read-only ───
   test('resolveEnvChain resolves paths without touching process.env', (t) => {
-    const root = makeFixture('env-resolve-only', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ENVT7_X=brand\n',
       'brand/targets/site/.env': 'ENVT7_X=local\n',
-    });
-    cleanup(t, root, ['ENVT7_X']);
+    }, 'omega-config-env-resolve-only-');
+    clearKeysAfter(t, ['ENVT7_X']);
 
     const chain = resolveEnvChain(path.join(root, 'brand', 'targets', 'site'));
 
@@ -298,12 +271,12 @@ describe('env', () => {
 
   // ─── Empty file-layer values never claim a key (dogfood friction #20) ───
   test('empty local-layer values (KEY= / KEY="") never shadow the brand layer; shell empties still win', (t) => {
-    const root = makeFixture('env-empty', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ENVT9_A=brand-real\nENVT9_B=brand-real\nENVT9_S=brand-real\n',
       'brand/targets/site/.env': 'ENVT9_A=\nENVT9_B=""\nENVT9_S=""\nENVT9_ONLY=""\n',
-    });
-    cleanup(t, root, ['ENVT9_A', 'ENVT9_B', 'ENVT9_S', 'ENVT9_ONLY']);
+    }, 'omega-config-env-empty-');
+    clearKeysAfter(t, ['ENVT9_A', 'ENVT9_B', 'ENVT9_S', 'ENVT9_ONLY']);
 
     process.env.ENVT9_S = '';
 
@@ -316,17 +289,13 @@ describe('env', () => {
   });
 
   // ─── composeTargetEnv: the dist/.env composition (#678) ───
-  test('composeTargetEnv: the schema filters the company + brand layers by target', (t) => {
-    const root = makeFixture('env-compose-filter', {
-      'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
-      'parent/company/.env': 'ANTHROPIC_API_KEY=company-anthropic\n',
-      'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
-      'brand/.env': 'GH_TOKEN=brand-gh\nCHROME_CLIENT_ID=brand-chrome-client\nANTHROPIC_API_KEY=brand-anthropic\nACME_WEBHOOK_KEY=brand-custom\n',
-    });
-    cleanup(t, root);
-
+  test('composeTargetEnv: the schema filters the company + brand layers by target', () => inHome(companyFixture('env-compose-filter', {
+    'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
+    'parent/company/.env': 'ANTHROPIC_API_KEY=company-anthropic\n',
+    'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
+    'brand/.env': 'GH_TOKEN=brand-gh\nCHROME_CLIENT_ID=brand-chrome-client\nANTHROPIC_API_KEY=brand-anthropic\nACME_WEBHOOK_KEY=brand-custom\n',
+  }), ({ root }) => {
     const brandRoot = path.join(root, 'brand');
-    useCompany(t, root);
 
     const { values, sources } = composeTargetEnv({
       targetDir: path.join(brandRoot, 'targets', 'backend'),
@@ -344,15 +313,14 @@ describe('env', () => {
     // puts it in that target's own .env, which already passes unfiltered).
     assert.strictEqual(values.ACME_WEBHOOK_KEY, 'brand-custom', "a key the schema does not know is the consumer's own and rides down");
     assert.strictEqual(sources.ACME_WEBHOOK_KEY, 'brand');
-  });
+  }));
 
-  test('composeTargetEnv: a custom brand-root key reaches every target, from the base .env and the overlay (#835)', (t) => {
-    const root = makeFixture('env-compose-custom', {
+  test('composeTargetEnv: a custom brand-root key reaches every target, from the base .env and the overlay (#835)', () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ACME_WEBHOOK_KEY=base-custom\nACME_PARTNER_ID=base-partner\nCSC_KEY_PASSWORD=desktop-only\n',
       'brand/.env.production': 'ACME_WEBHOOK_KEY=production-custom\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-compose-custom-');
 
     for (const [target, dir] of [['backend', 'backend'], ['web', 'website'], ['desktop', 'desktop'], ['extension', 'extension']]) {
       const { values, sources } = composeTargetEnv({
@@ -377,17 +345,13 @@ describe('env', () => {
     assert.strictEqual(web.values.CSC_KEY_PASSWORD, undefined, 'a DECLARED key is still filtered by the target it names');
   });
 
-  test('composeTargetEnv: the company layer fills the gaps the brand layer leaves', (t) => {
-    const root = makeFixture('env-compose-company', {
-      'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
-      'parent/company/.env': 'ANTHROPIC_API_KEY=company-anthropic\nCHROME_CLIENT_ID=company-chrome-client\n',
-      'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
-      'brand/.env': 'GH_TOKEN=brand-gh\n',
-    });
-    cleanup(t, root);
-
+  test('composeTargetEnv: the company layer fills the gaps the brand layer leaves', () => inHome(companyFixture('env-compose-company', {
+    'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
+    'parent/company/.env': 'ANTHROPIC_API_KEY=company-anthropic\nCHROME_CLIENT_ID=company-chrome-client\n',
+    'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
+    'brand/.env': 'GH_TOKEN=brand-gh\n',
+  }), ({ root }) => {
     const brandRoot = path.join(root, 'brand');
-    useCompany(t, root);
 
     const { values, sources } = composeTargetEnv({
       targetDir: path.join(brandRoot, 'targets', 'backend'),
@@ -397,15 +361,14 @@ describe('env', () => {
     assert.strictEqual(values.ANTHROPIC_API_KEY, 'company-anthropic');
     assert.strictEqual(sources.ANTHROPIC_API_KEY, 'company');
     assert.strictEqual(values.CHROME_CLIENT_ID, undefined, 'the company layer is filtered by the same schema');
-  });
+  }));
 
-  test('composeTargetEnv: the target layer wins per key, and an empty value never claims one', (t) => {
-    const root = makeFixture('env-compose-override', {
+  test('composeTargetEnv: the target layer wins per key, and an empty value never claims one', () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'GH_TOKEN=brand-gh\nOPENAI_API_KEY=brand-openai\n',
       'brand/targets/backend/.env': 'GH_TOKEN=target-gh\nOPENAI_API_KEY=""\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-compose-override-');
 
     const { values, sources } = composeTargetEnv({
       targetDir: path.join(root, 'brand', 'targets', 'backend'),
@@ -419,12 +382,11 @@ describe('env', () => {
   });
 
   test('composeTargetEnv: the target layer passes through unfiltered — placement IS the targeting', (t) => {
-    const root = makeFixture('env-compose-passthrough', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'SOME_BESPOKE_KEY=brand-value\n',
       'brand/targets/backend/.env': 'SOME_BESPOKE_KEY=target-value\nCHROME_CLIENT_ID=target-chrome-client\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-compose-passthrough-');
 
     const { values, sources } = composeTargetEnv({
       targetDir: path.join(root, 'brand', 'targets', 'backend'),
@@ -436,12 +398,11 @@ describe('env', () => {
     assert.strictEqual(values.CHROME_CLIENT_ID, 'target-chrome-client', 'an extension-named key placed in the backend .env by hand is delivered');
   });
 
-  test('composeTargetEnv: a pattern entry composes (CONNECTIONS_<PROVIDER>_CLIENT_*)', (t) => {
-    const root = makeFixture('env-compose-pattern', {
+  test('composeTargetEnv: a pattern entry composes (CONNECTIONS_<PROVIDER>_CLIENT_*)', () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'CONNECTIONS_GOOGLE_CLIENT_ID=brand-client-id\nCONNECTIONS_GOOGLE_CLIENT_SECRET=brand-client-secret\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-compose-pattern-');
 
     const { values, sources } = composeTargetEnv({
       targetDir: path.join(root, 'brand', 'targets', 'backend'),
@@ -453,12 +414,11 @@ describe('env', () => {
     assert.strictEqual(sources.CONNECTIONS_GOOGLE_CLIENT_ID, 'brand');
   });
 
-  test('composeTargetEnv: deliverAs renames the per-target GA4 secret on delivery', (t) => {
-    const root = makeFixture('env-compose-deliver-as', {
+  test('composeTargetEnv: deliverAs renames the per-target GA4 secret on delivery', () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'GOOGLE_ANALYTICS_SECRET_BACKEND=backend-stream\nGOOGLE_ANALYTICS_SECRET_WEB=web-stream\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-compose-deliver-as-');
 
     const backend = composeTargetEnv({ targetDir: path.join(root, 'brand', 'targets', 'backend'), target: 'backend' });
 
@@ -471,12 +431,11 @@ describe('env', () => {
     assert.strictEqual(web.values.GOOGLE_ANALYTICS_SECRET, 'web-stream', 'each target gets its own stream secret');
   });
 
-  test('composeTargetEnv: a runtime-group key in the brand root never composes', (t) => {
-    const root = makeFixture('env-compose-runtime', {
+  test('composeTargetEnv: a runtime-group key in the brand root never composes', () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'CLAUDE_CODE_OAUTH_TOKEN=brand-token\nGOOGLE_ANALYTICS_SECRET=brand-secret\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-compose-runtime-');
 
     const { values } = composeTargetEnv({
       targetDir: path.join(root, 'brand', 'targets', 'backend'),
@@ -487,11 +446,10 @@ describe('env', () => {
     assert.strictEqual(values.GOOGLE_ANALYTICS_SECRET, undefined, 'the runtime name is delivered by deliverAs, never from a brand key of the same name');
   });
 
-  test('composeTargetEnv: no .env anywhere composes nothing and never throws', (t) => {
-    const root = makeFixture('env-compose-empty', {
+  test('composeTargetEnv: no .env anywhere composes nothing and never throws', () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-compose-empty-');
 
     const { values, sources } = composeTargetEnv({
       targetDir: path.join(root, 'brand', 'targets', 'backend'),
@@ -503,11 +461,11 @@ describe('env', () => {
   });
 
   test('loadEnv with a target: the brand-level GA4 secret lands under the runtime name', (t) => {
-    const root = makeFixture('env-deliver-load', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'GOOGLE_ANALYTICS_SECRET_EXTENSION=ext-stream\n',
-    });
-    cleanup(t, root, GA_KEYS);
+    }, 'omega-config-env-deliver-load-');
+    clearKeysAfter(t, GA_KEYS);
     clearGaKeys();
 
     loadEnv(path.join(root, 'brand', 'targets', 'extension'), { target: 'extension' });
@@ -517,11 +475,11 @@ describe('env', () => {
   });
 
   test('loadEnv with a target: a value already under the delivered name wins', (t) => {
-    const root = makeFixture('env-deliver-explicit', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'GOOGLE_ANALYTICS_SECRET_EXTENSION=ext-stream\n',
-    });
-    cleanup(t, root, GA_KEYS);
+    }, 'omega-config-env-deliver-explicit-');
+    clearKeysAfter(t, GA_KEYS);
     clearGaKeys();
 
     process.env.GOOGLE_ANALYTICS_SECRET = 'shell-secret';
@@ -531,11 +489,11 @@ describe('env', () => {
   });
 
   test('loadEnv without a target: nothing is renamed', (t) => {
-    const root = makeFixture('env-deliver-none', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'GOOGLE_ANALYTICS_SECRET_EXTENSION=ext-stream\n',
-    });
-    cleanup(t, root, GA_KEYS);
+    }, 'omega-config-env-deliver-none-');
+    clearKeysAfter(t, GA_KEYS);
     clearGaKeys();
 
     loadEnv(path.join(root, 'brand', 'targets', 'extension'));
@@ -544,13 +502,12 @@ describe('env', () => {
     assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET, undefined, 'no target, no rename');
   });
 
-  test('composeTargetEnv: the target layer renames too, and overrides the brand', (t) => {
-    const root = makeFixture('env-deliver-target-layer', {
+  test('composeTargetEnv: the target layer renames too, and overrides the brand', () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'GOOGLE_ANALYTICS_SECRET_BACKEND=brand-stream\n',
       'brand/targets/backend/.env': 'GOOGLE_ANALYTICS_SECRET_BACKEND=target-stream\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-deliver-target-layer-');
 
     const { values, sources } = composeTargetEnv({
       targetDir: path.join(root, 'brand', 'targets', 'backend'),
@@ -563,11 +520,11 @@ describe('env', () => {
   });
 
   test('reloadEnv: a shell-set source key keeps the delivered name, with no file declaring it', (t) => {
-    const root = makeFixture('env-deliver-reload-shell', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ENVT17_X=brand\n',
-    });
-    cleanup(t, root, [...GA_KEYS, WEB_SOURCE_KEY, 'ENVT17_X']);
+    }, 'omega-config-env-deliver-reload-shell-');
+    clearKeysAfter(t, [...GA_KEYS, WEB_SOURCE_KEY, 'ENVT17_X']);
     clearGaKeys();
 
     process.env[WEB_SOURCE_KEY] = 'shell-web-stream';
@@ -582,11 +539,11 @@ describe('env', () => {
   });
 
   test('reloadEnv: a shell-set source key still beats the file that declares the same name', (t) => {
-    const root = makeFixture('env-deliver-reload-shell-vs-file', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': `${WEB_SOURCE_KEY}=file-web-stream\n`,
-    });
-    cleanup(t, root, [...GA_KEYS, WEB_SOURCE_KEY]);
+    }, 'omega-config-env-deliver-reload-shell-vs-file-');
+    clearKeysAfter(t, [...GA_KEYS, WEB_SOURCE_KEY]);
     clearGaKeys();
 
     process.env[WEB_SOURCE_KEY] = 'shell-web-stream';
@@ -604,20 +561,10 @@ describe('env', () => {
   // `.env.<environment>` overlays the `.env` beside it, the widespread standard.
   // The environment names are exactly what envEnvironment() returns — one
   // vocabulary with the runtime's own (`development` | `testing` | `production`).
-  test('envEnvironment(): one vocabulary — the named input wins, then production, else development, and no signal is production', (t) => {
-    const saved = { OMEGA_ENVIRONMENT: process.env.OMEGA_ENVIRONMENT, OMEGA_TEST_MODE: process.env.OMEGA_TEST_MODE, ENVIRONMENT: process.env.ENVIRONMENT, FUNCTIONS_EMULATOR: process.env.FUNCTIONS_EMULATOR, TERM_PROGRAM: process.env.TERM_PROGRAM };
-    t.after(() => {
-      for (const [key, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    });
-
-    const only = (vars) => {
-      for (const key of Object.keys(saved)) delete process.env[key];
-      Object.assign(process.env, vars);
-      return envEnvironment();
-    };
+  test('envEnvironment(): one vocabulary, the named input wins, then production, else development, and no signal is production', () => {
+    // The resolver's answer with exactly <vars> among the names it reads.
+    const cleared = { OMEGA_ENVIRONMENT: undefined, OMEGA_TEST_MODE: undefined, ENVIRONMENT: undefined, FUNCTIONS_EMULATOR: undefined, TERM_PROGRAM: undefined };
+    const only = (vars) => withEnv({ ...cleared, ...vars }, envEnvironment);
 
     // The one input (#817) wins outright: the ambient answer is the PRODUCER of
     // OMEGA_ENVIRONMENT, so once a lane has named one, the sniff never contradicts it.
@@ -642,21 +589,19 @@ describe('env', () => {
     }
   });
 
-  test('loadEnv: .env.<environment> overlays the .env beside it, at every layer', (t) => {
-    const root = makeFixture('env-overlay-load', {
-      'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
-      'parent/company/.env': 'ENVO1_C=company\nENVO1_B=company\nENVO1_L=company\n',
-      'parent/company/.env.development': 'ENVO1_C=company-dev\n',
-      'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
-      'brand/.env': 'ENVO1_B=brand\nENVO1_L=brand\n',
-      'brand/.env.development': 'ENVO1_B=brand-dev\n',
-      'brand/targets/site/.env': 'ENVO1_L=local\n',
-      'brand/targets/site/.env.development': 'ENVO1_L=local-dev\n',
-    });
-    cleanup(t, root, ['ENVO1_C', 'ENVO1_B', 'ENVO1_L']);
+  test('loadEnv: .env.<environment> overlays the .env beside it, at every layer', (t) => inHome(companyFixture('env-overlay-load', {
+    'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
+    'parent/company/.env': 'ENVO1_C=company\nENVO1_B=company\nENVO1_L=company\n',
+    'parent/company/.env.development': 'ENVO1_C=company-dev\n',
+    'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
+    'brand/.env': 'ENVO1_B=brand\nENVO1_L=brand\n',
+    'brand/.env.development': 'ENVO1_B=brand-dev\n',
+    'brand/targets/site/.env': 'ENVO1_L=local\n',
+    'brand/targets/site/.env.development': 'ENVO1_L=local-dev\n',
+  }), ({ root }) => {
+    clearKeysAfter(t, ['ENVO1_C', 'ENVO1_B', 'ENVO1_L']);
 
     const brandRoot = path.join(root, 'brand');
-    useCompany(t, root);
 
     const { loaded } = loadEnv(path.join(brandRoot, 'targets', 'site'), { environment: 'development' });
 
@@ -671,16 +616,16 @@ describe('env', () => {
       path.join(root, 'parent', 'company', '.env.development'),
       path.join(root, 'parent', 'company', '.env'),
     ], 'each layer contributes its overlay first, then its base');
-  });
+  }));
 
   test('loadEnv: only the RUNNING environment overlays — another environment file is never read', (t) => {
-    const root = makeFixture('env-overlay-other', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ENVO2_K=base\n',
       'brand/.env.production': 'ENVO2_K=production\n',
       'brand/.env.testing': 'ENVO2_K=testing\n',
-    });
-    cleanup(t, root, ['ENVO2_K']);
+    }, 'omega-config-env-overlay-other-');
+    clearKeysAfter(t, ['ENVO2_K']);
 
     const { loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'), { environment: 'development' });
 
@@ -689,11 +634,11 @@ describe('env', () => {
   });
 
   test('loadEnv: no overlay file leaves the chain exactly as it was', (t) => {
-    const root = makeFixture('env-overlay-absent', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ENVO3_K=base\n',
-    });
-    cleanup(t, root, ['ENVO3_K']);
+    }, 'omega-config-env-overlay-absent-');
+    clearKeysAfter(t, ['ENVO3_K']);
 
     const { chain, loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'), { environment: 'development' });
 
@@ -706,21 +651,17 @@ describe('env', () => {
     assert.strictEqual(process.env.ENVO3_K, 'base');
   });
 
-  test('composeTargetEnv: the environment overlay overrides the base within each layer', (t) => {
-    const root = makeFixture('env-overlay-compose', {
-      'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
-      'parent/company/.env': 'GH_TOKEN=company\nOMEGA_ADMIN_KEY=company\n',
-      'parent/company/.env.testing': 'GH_TOKEN=company-testing\n',
-      'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
-      'brand/.env': 'OMEGA_ADMIN_KEY=brand\nOMEGA_WEBHOOK_KEY=brand\n',
-      'brand/.env.testing': 'OMEGA_ADMIN_KEY=brand-testing\n',
-      'brand/targets/backend/.env': 'OMEGA_WEBHOOK_KEY=target\n',
-      'brand/targets/backend/.env.testing': 'OMEGA_WEBHOOK_KEY=target-testing\n',
-    });
-    cleanup(t, root);
-
+  test('composeTargetEnv: the environment overlay overrides the base within each layer', () => inHome(companyFixture('env-overlay-compose', {
+    'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
+    'parent/company/.env': 'GH_TOKEN=company\nOMEGA_ADMIN_KEY=company\n',
+    'parent/company/.env.testing': 'GH_TOKEN=company-testing\n',
+    'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
+    'brand/.env': 'OMEGA_ADMIN_KEY=brand\nOMEGA_WEBHOOK_KEY=brand\n',
+    'brand/.env.testing': 'OMEGA_ADMIN_KEY=brand-testing\n',
+    'brand/targets/backend/.env': 'OMEGA_WEBHOOK_KEY=target\n',
+    'brand/targets/backend/.env.testing': 'OMEGA_WEBHOOK_KEY=target-testing\n',
+  }), ({ root }) => {
     const brandRoot = path.join(root, 'brand');
-    useCompany(t, root);
 
     const { values, sources } = composeTargetEnv({
       targetDir: path.join(brandRoot, 'targets', 'backend'),
@@ -733,16 +674,15 @@ describe('env', () => {
     assert.strictEqual(values.OMEGA_ADMIN_KEY, 'brand-testing', "the brand's overlay beats the brand base and the company layer");
     assert.strictEqual(values.OMEGA_WEBHOOK_KEY, 'target-testing');
     assert.strictEqual(sources.OMEGA_WEBHOOK_KEY, 'target');
-  });
+  }));
 
-  test("composeTargetEnv: another environment's overlay never rides the artifact", (t) => {
-    const root = makeFixture('env-overlay-compose-other', {
+  test("composeTargetEnv: another environment's overlay never rides the artifact", () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'OMEGA_ADMIN_KEY=base\n',
       'brand/.env.development': 'OMEGA_ADMIN_KEY=development\n',
       'brand/.env.production': 'OMEGA_ADMIN_KEY=production\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-overlay-compose-other-');
 
     const deployed = composeTargetEnv({
       targetDir: path.join(root, 'brand', 'targets', 'backend'),
@@ -760,12 +700,11 @@ describe('env', () => {
   });
 
   test('composeTargetEnv: the schema still filters an overlay — an unclaimed key never rides down', (t) => {
-    const root = makeFixture('env-overlay-compose-filter', {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'OMEGA_ADMIN_KEY=base\n',
       'brand/.env.development': 'OMEGA_ADMIN_KEY=dev\nCSC_KEY_PASSWORD=desktop-only\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-overlay-compose-filter-');
 
     const { values } = composeTargetEnv({
       targetDir: path.join(root, 'brand', 'targets', 'backend'),
@@ -777,12 +716,11 @@ describe('env', () => {
     assert.strictEqual(values.CSC_KEY_PASSWORD, undefined, 'an overlay is filtered by the schema exactly like the base');
   });
 
-  test('composeTargetEnv: the backend composes the license key for the PUBLISHER, and the artifact never carries it (#872)', (t) => {
-    const root = makeFixture('env-compose-license', {
+  test('composeTargetEnv: the backend composes the license key for the PUBLISHER, and the artifact never carries it (#872)', () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'OMEGA_LICENSE_KEY=omg_live_fixture\nOMEGA_ADMIN_KEY=admin\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-env-compose-license-');
 
     const { values } = composeTargetEnv({
       targetDir: path.join(root, 'brand', 'targets', 'backend'),

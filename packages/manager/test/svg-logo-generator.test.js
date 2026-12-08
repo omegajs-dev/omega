@@ -8,10 +8,9 @@
  * refusal proves a non-finite path is never written, and the integration
  * case renders the real font that found the bug when it is installed.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const opentype = require('opentype.js');
 
 const { renderPathData, generateWordmark } = require('../src/services/assets/lib/svg-logo-generator.js');
@@ -69,7 +68,7 @@ describe('svg-logo-generator', () => {
   });
 
   test('svg-logo-generator: the wordmark that found the bug renders clean', semiboldOptions, () => {
-    const loaded = loadFont('SourceSansPro-Semibold', os.tmpdir());
+    const loaded = loadFont('SourceSansPro-Semibold', mkTmp('omega-svg-logo-'));
     assert.ok(loaded, 'the installed font resolves');
 
     const svg = generateWordmark('Notifly', loaded.font, loaded.fontPath);

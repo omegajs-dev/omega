@@ -11,6 +11,7 @@ const { describe, test } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const fs = require('node:fs');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 const { pathToFileURL } = require('node:url');
 const vendorDevkit = require('../tools/vendor');
 
@@ -20,13 +21,10 @@ const TEMP_ROOT = path.join(__dirname, '..', '.temp');
 function makeFixture(name, { packageJSON, files }) {
   const root = path.join(TEMP_ROOT, `${name}-${process.pid}`);
   fs.rmSync(root, { recursive: true, force: true });
-  fs.mkdirSync(root, { recursive: true });
   for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
+    jetpack.write(path.join(root, relative), contents);
   }
-  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(packageJSON, null, 2));
+  jetpack.write(path.join(root, 'package.json'), JSON.stringify(packageJSON, null, 2));
   return root;
 }
 

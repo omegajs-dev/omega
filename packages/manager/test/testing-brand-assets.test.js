@@ -5,7 +5,7 @@
  * the probes instead of making them.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -60,16 +60,9 @@ describe('testing-brand-assets', () => {
     assert.deepStrictEqual(fetch.calls, [HOMEPAGE]);
   });
 
-  test('testing: dry-run with a brandmark source lists both asset probes and fetches nothing', async () => {
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
-    let fetch;
-    try {
-      ({ fetch } = await runAssetProbes({ options: { dryRun: true } }));
-    } finally {
-      console.log = originalLog;
-    }
+  test('testing: dry-run with a brandmark source lists both asset probes and fetches nothing', async (t) => {
+    const lines = captureConsole(t);
+    const { fetch } = await runAssetProbes({ options: { dryRun: true } });
 
     assert.deepStrictEqual(fetch.calls, []);
     for (const url of [FAVICON, BRANDMARK]) {

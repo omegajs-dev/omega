@@ -10,8 +10,7 @@
  * Run: node --test scripts/docs-links.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { execFileSync } = require('node:child_process');
+const { describe, test, mkTmp, trackedFiles } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -51,7 +50,7 @@ function danglingLinks(file) {
 
 describe('docs-links', () => {
   test('danglingLinks() flags a missing path and passes real paths, URLs, anchors and code', () => {
-    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'docs-links-'));
+    const dir = mkTmp('docs-links-');
     fs.writeFileSync(path.join(dir, 'there.md'), '# there\n');
     fs.writeFileSync(path.join(dir, 'page.md'), [
       '[ok](there.md#part) [web](https://example.com) [top](#title) [mail](mailto:a@b.c)',
@@ -59,12 +58,10 @@ describe('docs-links', () => {
       '```', '[fenced](nope.md)', '```',
     ].join('\n'));
     assert.deepStrictEqual(danglingLinks(path.join(dir, 'page.md')), ['missing.md']);
-    fs.rmSync(dir, { recursive: true });
   });
 
   test('no markdown file has a dangling relative link', () => {
-    const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...SCOPES], { cwd: ROOT, encoding: 'utf8' })
-      .split('\0')
+    const files = trackedFiles(ROOT, SCOPES)
       .filter((file) => file.endsWith('.md') && fs.existsSync(path.join(ROOT, file)));
     const dangling = files.flatMap((file) => danglingLinks(path.join(ROOT, file))
       .map((target) => `${file}: ${target}`));

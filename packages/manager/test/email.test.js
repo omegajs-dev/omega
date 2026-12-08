@@ -10,9 +10,8 @@
  * the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { mkdtempSync, mkdirSync, writeFileSync } = require('node:fs');
-const { tmpdir } = require('node:os');
+const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
+const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../src/config.js');
@@ -21,7 +20,7 @@ const { parseKnowledgeFile } = require('../src/services/email/lib/knowledge-file
 const service = require('../src/services/email/index.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.REPLYIFY_SERVICE_ACCOUNT;
+after(applyEnv({ REPLYIFY_SERVICE_ACCOUNT: undefined }));
 
 const BRAND_NAME = 'Fixture Brand';
 const DOMAIN = 'fixture-brand.test';
@@ -280,7 +279,7 @@ describe('email', () => {
   });
 
   test('email: config/replyify.md provides the filter and appends knowledge', async () => {
-    const brandRoot = mkdtempSync(join(tmpdir(), 'omega-replyify-'));
+    const brandRoot = mkTmp('omega-replyify-');
     mkdirSync(join(brandRoot, 'config'), { recursive: true });
     writeFileSync(
       join(brandRoot, 'config', 'replyify.md'),
@@ -420,10 +419,7 @@ describe('email', () => {
   });
 
   // ─── 2b create-on-missing (operator SA mints the brand's own agent) ──────────
-  test('email 2b: missing agentId + SA + template donor mints the brand-owned agent', async (t) => {
-    process.env.OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST = 'fixture-password-123';
-    t.after(() => delete process.env.OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST);
-
+  test('email 2b: missing agentId + SA + template donor mints the brand-owned agent', async () => {
     const docs = { 'agents/tmplAgent1': { name: 'Donor Agent', owner: 'uid_donor', filter: { query: 'to:(donor)' } } };
     const store = {
       getDoc: async (p) => structuredClone(docs[p] ?? null),
@@ -442,7 +438,7 @@ describe('email', () => {
 }
 `);
 
-    const result = await service.run({
+    const result = await withEnv({ OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: 'fixture-password-123' }, () => service.run({
       brandId: 'fixture-brand',
       brandRoot,
       brandConfig: config,
@@ -453,7 +449,7 @@ describe('email', () => {
       serviceData: {},
       replyifyDb: store,
       replyifyAuthAdmin: authAdmin,
-    });
+    }));
 
     assert.strictEqual(result.status, 'success');
     const agentId = result.state.agentId;

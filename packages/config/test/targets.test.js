@@ -2,37 +2,15 @@
  * The targets map keyed by NAME (#886): entry enumeration and its missing-type
  * throw, the name-IS-the-folder path derivation, the target-dir walk, the
  * public-url resolution, and the dev-port offset among same-type siblings.
- *
- * Fixtures are built under packages/config/.temp/ (gitignored), matching the
- * loader test convention.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
 const {
   targetEntries, targetsOfType, hasTargetOfType, targetPath, targetNameFromDir, targetUrl, targetPortOffset,
   TARGET_NAME_PATTERN, TARGET_TYPES,
 } = require('../src/index.js');
-
-const TEMP_ROOT = path.join(__dirname, '..', '.temp');
-
-// Build a fixture tree ({ 'relative/path': contents }) and return its root.
-function makeFixture(name, files) {
-  const root = path.join(TEMP_ROOT, `${name}-${process.pid}`);
-  fs.rmSync(root, { recursive: true, force: true });
-  for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  return root;
-}
-
-function cleanup(t, root) {
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-}
 
 // Ian's own example (#886): two web targets, a backend, a desktop, a custom one
 const BRAND = {
@@ -92,14 +70,13 @@ describe('targets', () => {
   });
 
   // ─── targetNameFromDir ───
-  test('targetNameFromDir: the target root names it inside a brand (functions/ and dist/ normalize up); null outside', (t) => {
-    const root = makeFixture('targets-dir-walk', {
+  test('targetNameFromDir: the target root names it inside a brand (functions/ and dist/ normalize up); null outside', () => {
+    const root = writeTree({
       'config/omega.json5': `{ brand: { id: 'acme', name: 'Acme' }, targets: { web: { type: 'web' }, admin: { type: 'web' }, backend: { type: 'backend' } } }`,
       'targets/web/package.json': '{}',
       'targets/admin/package.json': '{}',
       'targets/backend/functions/package.json': '{}',
-    });
-    cleanup(t, root);
+    }, 'omega-config-targets-dir-walk-');
 
     assert.strictEqual(targetNameFromDir(path.join(root, 'targets', 'web')), 'web');
     assert.strictEqual(targetNameFromDir(path.join(root, 'targets', 'admin')), 'admin');
@@ -107,10 +84,9 @@ describe('targets', () => {
     assert.strictEqual(targetNameFromDir(path.join(root, 'targets', 'admin', 'dist')), 'admin');
 
     // A STANDALONE project's dir name is arbitrary, so it names no target
-    const standalone = makeFixture('admin', {
+    const standalone = writeTree({
       'config/omega.json5': `{ brand: { id: 'solo', name: 'Solo' }, targets: { web: { type: 'web' } } }`,
-    });
-    cleanup(t, standalone);
+    }, 'omega-config-admin-');
     assert.strictEqual(targetNameFromDir(standalone), null);
   });
 

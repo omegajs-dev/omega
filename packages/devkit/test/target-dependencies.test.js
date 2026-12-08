@@ -7,15 +7,14 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { readProject, ensurePeerDependencies, updateManager } = require('../src/target-dependencies');
 
 function tmpTarget(manifest) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-target-deps-'));
+  const dir = mkTmp('devkit-target-deps-');
   if (manifest) fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest, null, 2));
   return dir;
 }
@@ -30,16 +29,9 @@ function installer() {
 const words = (command) => command.split(/\s+/);
 
 // Everything a call printed, through its injected sinks and the console alike.
-async function printed(run) {
-  const lines = [];
-  const sink = (...parts) => lines.push(parts.join(' '));
-  const originals = { log: console.log, warn: console.warn, error: console.error };
-  Object.assign(console, { log: sink, warn: sink, error: sink });
-  try {
-    await run(sink);
-  } finally {
-    Object.assign(console, originals);
-  }
+async function printed(t, run) {
+  const lines = captureConsole(t, ['log', 'warn', 'error']);
+  await run((...parts) => lines.push(parts.join(' ')));
   return lines.join('\n');
 }
 
@@ -117,9 +109,7 @@ describe('target-dependencies', () => {
     fs.mkdirSync(path.join(framework, 'node_modules', '@omega.js', 'desktop'), { recursive: true });
     fs.writeFileSync(path.join(framework, 'node_modules', '@omega.js', 'desktop', 'package.json'), JSON.stringify({ name: '@omega.js/desktop', version: '1.0.0' }));
     const update = installer();
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = async () => new Response(JSON.stringify({ name: '@omega.js/desktop', version: '1.1.0' }), { status: 200, headers: { 'content-type': 'application/json' } });
-    t.after(() => { globalThis.fetch = realFetch; });
+    t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ name: '@omega.js/desktop', version: '1.1.0' }), { status: 200, headers: { 'content-type': 'application/json' } }));
 
     await updateManager({ projectDir: framework, package: { name: '@omega.js/desktop' }, log: () => {}, error: () => {}, safeInstall: update.safeInstall });
 
@@ -128,11 +118,11 @@ describe('target-dependencies', () => {
     assert.ok(!words(update.calls[0]).includes('--ignore-scripts'));
   });
 
-  test('a peer one MAJOR behind installs nothing and prints the by-hand install line', async () => {
+  test('a peer one MAJOR behind installs nothing and prints the by-hand install line', async (t) => {
     const dir = tmpTarget({ name: 'consumer', devDependencies: { gulp: '4.0.0', 'some-dep': '2.0.0' } });
     const { calls, safeInstall } = installer();
 
-    const said = await printed((sink) => ensurePeerDependencies({
+    const said = await printed(t, (sink) => ensurePeerDependencies({
       projectDir: dir,
       package: { peerDependencies: { gulp: '^5.0.0', 'some-dep': '^2.1.0' } },
       log: sink,
@@ -149,12 +139,12 @@ describe('target-dependencies', () => {
     assert.ok(said.includes('npm install gulp@5.0.0'));
   });
 
-  test('a target declaring the peer as latest or file: aligns it; no version is not a 0.0.0 major gap', async () => {
+  test('a target declaring the peer as latest or file: aligns it; no version is not a 0.0.0 major gap', async (t) => {
     for (const declared of ['latest', 'file:../x']) {
       const dir = tmpTarget({ name: 'consumer', devDependencies: { gulp: declared } });
       const { calls, safeInstall } = installer();
 
-      const said = await printed((sink) => ensurePeerDependencies({
+      const said = await printed(t, (sink) => ensurePeerDependencies({
         projectDir: dir,
         package: { peerDependencies: { gulp: '^5.0.0' } },
         log: sink,

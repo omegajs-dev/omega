@@ -4,10 +4,8 @@
  * ways: the helper writes the file, openssl reads its dates and key back.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { execFileSync } = require('node:child_process');
+const { describe, test, mkTmp, runOk } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { mintCert } = require('@omega.js/devkit/test/mint-cert');
@@ -21,24 +19,15 @@ const CERT_SUITES = [
   path.join(__dirname, '..', '..', 'manager', 'test', 'certificates.test.js'),
 ];
 
-/** A temp dir for one case, removed after it. */
-function tempDir(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-mint-cert-test-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-const openssl = (...args) => execFileSync('openssl', args, { encoding: 'utf8', stdio: 'pipe' });
-
 /** The certificate's `notAfter`, read back by openssl. */
 function endDate(certPath, inform = 'DER') {
-  const line = openssl('x509', '-inform', inform, '-in', certPath, '-noout', '-enddate').trim();
+  const line = runOk('openssl', ['x509', '-inform', inform, '-in', certPath, '-noout', '-enddate']).trim();
   return new Date(line.replace(/^notAfter=/, ''));
 }
 
 describe('mint-cert', () => {
-  test('days -30: openssl reads an end date in the past, and certificateExpiry reports daysLeft < 0', (t) => {
-    const certPath = path.join(tempDir(t), 'expired.cer');
+  test('days -30: openssl reads an end date in the past, and certificateExpiry reports daysLeft < 0', () => {
+    const certPath = path.join(mkTmp('omega-mint-cert-test-'), 'expired.cer');
 
     mintCert({ certPath, days: -30 });
 
@@ -48,8 +37,8 @@ describe('mint-cert', () => {
     assert.ok(daysLeft < 0, `daysLeft was ${daysLeft}`);
   });
 
-  test('days 365: the end date is about a year ahead', (t) => {
-    const certPath = path.join(tempDir(t), 'year.cer');
+  test('days 365: the end date is about a year ahead', () => {
+    const certPath = path.join(mkTmp('omega-mint-cert-test-'), 'year.cer');
 
     mintCert({ certPath, days: 365 });
 
@@ -57,23 +46,23 @@ describe('mint-cert', () => {
     assert.ok(daysAhead > 364 && daysAhead <= 365, `the end date was ${daysAhead} days ahead`);
   });
 
-  test('an existing keyPath: the certificate carries that key (x509 -pubkey equals pkey -pubout)', (t) => {
-    const dir = tempDir(t);
+  test('an existing keyPath: the certificate carries that key (x509 -pubkey equals pkey -pubout)', () => {
+    const dir = mkTmp('omega-mint-cert-test-');
     const keyPath = path.join(dir, 'private.key');
     const certPath = path.join(dir, 'keyed.cer');
-    openssl('genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-out', keyPath);
+    runOk('openssl', ['genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048', '-out', keyPath]);
     const keyBefore = fs.readFileSync(keyPath, 'utf8');
 
     mintCert({ keyPath, certPath, days: 30 });
 
-    const fromCert = openssl('x509', '-inform', 'DER', '-in', certPath, '-noout', '-pubkey');
-    const fromKey = openssl('pkey', '-in', keyPath, '-pubout');
+    const fromCert = runOk('openssl', ['x509', '-inform', 'DER', '-in', certPath, '-noout', '-pubkey']);
+    const fromKey = runOk('openssl', ['pkey', '-in', keyPath, '-pubout']);
     assert.strictEqual(fromCert, fromKey);
     assert.strictEqual(fs.readFileSync(keyPath, 'utf8'), keyBefore, 'the existing key is left as it was');
   });
 
-  test('outform PEM: the file starts with the PEM certificate header line', (t) => {
-    const certPath = path.join(tempDir(t), 'cert.pem');
+  test('outform PEM: the file starts with the PEM certificate header line', () => {
+    const certPath = path.join(mkTmp('omega-mint-cert-test-'), 'cert.pem');
 
     mintCert({ certPath, days: 30, outform: 'PEM' });
 

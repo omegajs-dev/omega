@@ -9,9 +9,8 @@
  * Run: node --test scripts/gitignore-shape.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run } = require('@omega.js/devkit/test');
 const fs = require('fs');
-const { execFileSync } = require('child_process');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -35,11 +34,9 @@ function packageIgnores() {
 
 describe('gitignore-shape', () => {
   test('patterns() treats anchored and unanchored spellings as one pattern', () => {
-    const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'gitignore-shape-'));
-    const file = path.join(tmp, '.gitignore');
+    const file = path.join(mkTmp('gitignore-shape-'), '.gitignore');
     fs.writeFileSync(file, '# note\n/.cache/\n.temp\n!keep.me\n\n*.log\n');
     assert.deepStrictEqual(patterns(file), ['.cache', '.temp', '*.log']);
-    fs.rmSync(tmp, { recursive: true });
   });
 
   test('no package .gitignore repeats a root pattern', () => {
@@ -63,14 +60,7 @@ describe('gitignore-shape', () => {
   });
 
   test('every package build output is ignored, and a tracked fixture dist is not', () => {
-    const ignored = (file) => {
-      try {
-        execFileSync('git', ['check-ignore', '-q', '--no-index', file], { cwd: ROOT });
-        return true;
-      } catch {
-        return false;
-      }
-    };
+    const ignored = (file) => run('git', ['check-ignore', '-q', '--no-index', file], { cwd: ROOT }).status === 0;
     for (const name of fs.readdirSync(PACKAGES_DIR)) {
       assert.ok(ignored(`packages/${name}/dist/index.js`), `packages/${name}/dist is ignored`);
     }

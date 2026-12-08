@@ -5,7 +5,7 @@
  * invalid-secret failure, the de-ITW'd console URL, and dry-run parity.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/captcha/index.js');
@@ -14,8 +14,7 @@ const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 // Tests must never see real credentials from the shell environment; non-skip
 // tests set fixture values explicitly. The SITE key is config now (#893), so
 // only the secret half is ever read from the environment.
-delete process.env.RECAPTCHA_SITE_KEY;
-delete process.env.RECAPTCHA_SECRET_KEY;
+after(applyEnv({ RECAPTCHA_SITE_KEY: undefined, RECAPTCHA_SECRET_KEY: undefined }));
 
 const DOMAIN = 'fixture-brand.test';
 const SITE_KEY = '6LfixtureFixtureFixtureFixture';
@@ -150,22 +149,15 @@ describe('captcha', () => {
   // ─── Half-keyed brand (#507) ─────────────────────────────────────────────────
   // A setup-time throw is how a service fails the walk: manage.js's runService
   // catches it into { status: 'error', error } for the run summary
-  test('captcha: the secret without the config site key WARNS — the orphan half nothing else sees', async () => {
+  test('captcha: the secret without the config site key WARNS: the orphan half nothing else sees', async (t) => {
     // The playground's live-checkout 403 state: the backend enforces token
     // verification, the client has no key to mint a token with. The reverse
     // direction (secret required by the site key) is the schema's rule; THIS
     // direction is config-side, so this service — the one place that sees both
     // halves — is still the one that says it.
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+    const lines = captureConsole(t);
 
-    let result;
-    try {
-      result = await runService(brandConfig({ siteKey: null }), { recaptcha: fakeRecaptcha() });
-    } finally {
-      console.log = originalLog;
-    }
+    const result = await runService(brandConfig({ siteKey: null }), { recaptcha: fakeRecaptcha() });
 
     const said = lines.join('\n');
     assert.match(said, /RECAPTCHA_SECRET_KEY is set but captcha\.providers\.recaptcha\.siteKey is missing/);
@@ -232,22 +224,16 @@ describe('captcha', () => {
   test('captcha: the site key comes from config, and a stale env var is not read', async () => {
     // The env key is retired: a brand that still exports the old name gets the
     // config value anyway, because there is no dual-read anywhere in OMEGA.
-    process.env.RECAPTCHA_SITE_KEY = 'stale-env-value';
-
     // The deep link is built FROM the site key, so the console URL is where the
     // value the service resolved is visible
     const config = brandConfig();
     config.cloud = { provider: 'firebase', config: { projectId: 'fixture-brand-cloud' } };
 
-    try {
-      const result = await runService(config, { recaptcha: fakeRecaptcha() });
+    const result = await withEnv({ RECAPTCHA_SITE_KEY: 'stale-env-value' }, () => runService(config, { recaptcha: fakeRecaptcha() }));
 
-      assert.strictEqual(result.status, 'success');
-      assert.match(result.output.siteKey.consoleUrl, new RegExp(SITE_KEY));
-      assert.doesNotMatch(result.output.siteKey.consoleUrl, /stale-env-value/);
-    } finally {
-      delete process.env.RECAPTCHA_SITE_KEY;
-    }
+    assert.strictEqual(result.status, 'success');
+    assert.match(result.output.siteKey.consoleUrl, new RegExp(SITE_KEY));
+    assert.doesNotMatch(result.output.siteKey.consoleUrl, /stale-env-value/);
   });
 
   // ─── Console URL (de-ITW'd) ──────────────────────────────────────────────────

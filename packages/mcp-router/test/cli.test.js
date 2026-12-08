@@ -6,9 +6,8 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { run } = require('../src/cli.js');
@@ -28,7 +27,7 @@ const BUNDLED = {
  * @returns {object} `{ bundledDir, overlayDir, out, err, lines, errors }`
  */
 function harness() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-cli-'));
+  const root = mkTmp('mcp-router-cli-');
   const bundledDir = path.join(root, 'bundled');
   const overlayDir = path.join(root, 'overlay');
   for (const [name, config] of Object.entries(BUNDLED)) {

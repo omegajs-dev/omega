@@ -6,129 +6,94 @@
  * that is not a function, malformed hook path). A hook is an ES module whose
  * default export is the hook function, and an ES module loads once per
  * process, so every case writes its own hook file.
- *
- * Fixtures are built under packages/config/.temp/ (gitignored), matching the
- * env cascade tests.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const path = require('node:path');
 
-const { resolveHook, loadHook, recordBrand } = require('../src/index.js');
-
-const TEMP_ROOT = path.join(__dirname, '..', '.temp');
-
-// Build a fixture tree ({ 'relative/path': contents }) and return its root.
-function makeFixture(name, files) {
-  const root = path.join(TEMP_ROOT, `${name}-${process.pid}`);
-  fs.rmSync(root, { recursive: true, force: true });
-  for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  return root;
-}
-
-function cleanup(t, root) {
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-}
-
-// The fixture's own machine home plus the parent brand's registry line: the
-// company tree resolves from those two, the same way every consumer resolves it.
-function useCompany(t, root, id = 'acme-co') {
-  const previous = process.env.OMEGA_HOME;
-  process.env.OMEGA_HOME = path.join(root, 'home');
-  t.after(() => {
-    if (previous === undefined) delete process.env.OMEGA_HOME;
-    else process.env.OMEGA_HOME = previous;
-  });
-
-  recordBrand({ id, root: path.join(root, 'parent'), name: 'Acme Co', url: 'https://acme.test' });
-
-  return path.join(root, 'parent', 'company');
-}
+const { resolveHook, loadHook } = require('../src/index.js');
+const { inHome } = require('./_machine-home.js');
 
 // The refusal a hook of the wrong form gets, naming its file, as the regex that finds it.
-const refusal = (file) => new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} must be an ES module with one default export \\(`);
+const refusal = (file) => new RegExp(`${escapeRegex(file)} must be an ES module with one default export \\(`);
 
 describe('hooks', () => {
   // ─── Resolution ───
-  test('hooks: nested hook path resolves under the brand root', (t) => {
-    const root = makeFixture('hooks-brand', {
+  test('hooks: nested hook path resolves under the brand root', () => {
+    const root = writeTree({
       'brand/config/hooks/account/password.js': 'export default () => "brand-pw";\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-hooks-brand-');
     const brandRoot = path.join(root, 'brand');
 
     assert.strictEqual(resolveHook(brandRoot, 'account/password'), path.join(brandRoot, 'config', 'hooks', 'account', 'password.js'));
   });
 
-  test('hooks: company hook applies when the brand has none, brand wins when both exist', (t) => {
-    const root = makeFixture('hooks-precedence', {
+  test('hooks: company hook applies when the brand has none, brand wins when both exist', () => {
+    const root = writeTree({
       'parent/config/omega.json5': `{ brand: { id: 'acme-co' }, company: { id: 'self' } }`,
       'parent/company/config/hooks/account/password.js': 'export default ({ email }) => `company:${email}`;\n',
       'brand-a/config/omega.json5': `{ brand: { id: 'a' }, company: { id: 'acme-co' } }`,
       'brand-b/config/omega.json5': `{ brand: { id: 'b' }, company: { id: 'acme-co' } }`,
       'brand-b/config/hooks/account/password.js': 'export default ({ email }) => `brand:${email}`;\n',
-    });
-    cleanup(t, root);
-    const companyRoot = useCompany(t, root);
+    }, 'omega-config-hooks-precedence-');
     const brandA = path.join(root, 'brand-a');
     const brandB = path.join(root, 'brand-b');
 
-    // brand-a: no own hook, so the company's applies
-    const fromCompany = loadHook(brandA, 'account/password');
-    assert.strictEqual(fromCompany.file, path.join(companyRoot, 'config', 'hooks', 'account', 'password.js'));
-    assert.strictEqual(fromCompany.fn({ email: 'x@y.z' }), 'company:x@y.z');
+    const companyRoot = path.join(root, 'parent', 'company');
+    // The company tree resolves from the fixture's own home and the parent's line there.
+    inHome({
+      home: path.join(root, 'home'),
+      parent: { id: 'acme-co', root: path.join(root, 'parent'), name: 'Acme Co', url: 'https://acme.test' },
+    }, () => {
+      // brand-a: no own hook, so the company's applies
+      const fromCompany = loadHook(brandA, 'account/password');
+      assert.strictEqual(fromCompany.file, path.join(companyRoot, 'config', 'hooks', 'account', 'password.js'));
+      assert.strictEqual(fromCompany.fn({ email: 'x@y.z' }), 'company:x@y.z');
 
-    // brand-b: its own hook shadows the company's
-    const fromBrand = loadHook(brandB, 'account/password');
-    assert.strictEqual(fromBrand.file, path.join(brandB, 'config', 'hooks', 'account', 'password.js'));
-    assert.strictEqual(fromBrand.fn({ email: 'x@y.z' }), 'brand:x@y.z');
+      // brand-b: its own hook shadows the company's
+      const fromBrand = loadHook(brandB, 'account/password');
+      assert.strictEqual(fromBrand.file, path.join(brandB, 'config', 'hooks', 'account', 'password.js'));
+      assert.strictEqual(fromBrand.fn({ email: 'x@y.z' }), 'brand:x@y.z');
+    });
   });
 
-  test('hooks: absent everywhere returns null (callers fall through to defaults)', (t) => {
-    const root = makeFixture('hooks-absent', {
+  test('hooks: absent everywhere returns null (callers fall through to defaults)', () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'a' } }`,
-    });
-    cleanup(t, root);
+    }, 'omega-config-hooks-absent-');
 
     assert.strictEqual(resolveHook(path.join(root, 'brand'), 'account/password'), null);
     assert.strictEqual(loadHook(path.join(root, 'brand'), 'account/password'), null);
   });
 
   // ─── Loud failures ───
-  test('hooks: a module.exports hook is refused, naming the file and the ES module form', (t) => {
-    const root = makeFixture('hooks-commonjs', {
+  test('hooks: a module.exports hook is refused, naming the file and the ES module form', () => {
+    const root = writeTree({
       'brand/config/hooks/account/password.js': 'module.exports = () => "old-form-pw";\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-hooks-commonjs-');
     const file = path.join(root, 'brand', 'config', 'hooks', 'account', 'password.js');
 
     assert.throws(() => loadHook(path.join(root, 'brand'), 'account/password'), { message: refusal(file) });
   });
 
-  test('hooks: a default export that is not a function gets the same refusal', (t) => {
-    const root = makeFixture('hooks-nonfn', {
+  test('hooks: a default export that is not a function gets the same refusal', () => {
+    const root = writeTree({
       'brand/config/hooks/account/password.js': 'export default { nope: true };\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-hooks-nonfn-');
     const file = path.join(root, 'brand', 'config', 'hooks', 'account', 'password.js');
 
     assert.throws(() => loadHook(path.join(root, 'brand'), 'account/password'), { message: refusal(file) });
   });
 
-  test('hooks: a hook that fails to load surfaces the load error naming the file, never silent fallback', (t) => {
-    const root = makeFixture('hooks-broken', {
+  test('hooks: a hook that fails to load surfaces the load error naming the file, never silent fallback', () => {
+    const root = writeTree({
       'brand/config/hooks/account/password.js': 'this is not javascript {{{\n',
-    });
-    cleanup(t, root);
+    }, 'omega-config-hooks-broken-');
     const file = path.join(root, 'brand', 'config', 'hooks', 'account', 'password.js');
 
     assert.throws(() => loadHook(path.join(root, 'brand'), 'account/password'), {
-      message: new RegExp(`Hook account/password failed to load \\(${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\): `),
+      message: new RegExp(`Hook account/password failed to load \\(${escapeRegex(file)}\\): `),
     });
   });
 

@@ -28,6 +28,7 @@ const { guardStdout } = require('./guard-stdout.js');
 const { TIMEOUT_ARG } = require('./define-cases.js');
 const attachLogFile = require('../attach-log-file.js');
 const { mapLimited, poolSize } = require('../map-limited.js');
+const { escapeRegex } = require('../escape-regex.js');
 const { fileDeadline } = require('./file-deadline.js');
 
 const ISOLATIONS = ['none', 'process'];
@@ -394,7 +395,7 @@ function createRunner(config) {
         execArgv: ['--require', STDOUT_GUARD],
         ...(config.defaultTimeout !== undefined ? { argv: [`${TIMEOUT_ARG}${config.defaultTimeout}`] } : {}),
         ...(cwd ? { cwd } : {}),
-        ...(options.filter ? { testNamePatterns: [new RegExp(options.filter.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))] } : {}),
+        ...(options.filter ? { testNamePatterns: [new RegExp(escapeRegex(options.filter))] } : {}),
         signal: deadline.signal,
       });
     } finally {

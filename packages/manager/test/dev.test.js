@@ -3,11 +3,12 @@
 // tested pieces (discoverTargets, resolveTargetNode, watch-all's forwarding
 // pattern); the SELECTION is the behavior with rules worth pinning: default
 // set, --target=/--all, unknown tokens, backend-first ordering.
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv, captureConsole } = require('@omega.js/devkit/test');
+const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 const { EventEmitter } = require('node:events');
 const childProcess = require('node:child_process');
 const { withoutCI } = require('@omega.js/devkit/test/without-ci');
@@ -157,7 +158,7 @@ const named = (...pairs) => pairs.map(([name, target]) => ({ name, target }));
 
 /** Stage a brand monorepo with a single web target. */
 function stageBrand() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-dev-')));
+  const root = mkTmp('omega-manager-dev-');
 
   fs.mkdirSync(path.join(root, 'config'), { recursive: true });
   fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
@@ -189,7 +190,7 @@ async function bootDev(cwd, options = {}) {
   try {
     return await Promise.race([
       devCommand({ execFn: require('./lib/tool-probe.js').toolProbe(), ...options }), // every machine tool probe passes
-      new Promise((resolve) => setTimeout(() => resolve('running'), 250)),
+      delay(250, 'running'),
     ]);
   } finally {
     process.chdir(cwd0);
@@ -209,19 +210,6 @@ function resetRecorders() {
   Object.values(nonInteractiveAt).forEach((seen) => { seen.length = 0; });
 }
 
-/** Run fn with console.log captured; returns the joined lines. */
-async function captureLogAsync(fn) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    await fn();
-  } finally {
-    console.log = original;
-  }
-  return lines.join('\n');
-}
-
 // ─── Hoisted freshness sweep (#340) ──────────────────────────────────────────
 
 /**
@@ -230,7 +218,7 @@ async function captureLogAsync(fn) {
  * listed in `withoutStart` declares no scripts; `custom` adds a custom target.
  */
 function stageFanOutBrand({ types = ['web', 'backend'], withoutStart = [], custom = null } = {}) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-dev-')));
+  const root = mkTmp('omega-manager-dev-');
   const targets = types.map((type) => `${type}: { type: '${type}' }`);
   if (custom) targets.push(`${custom}: { type: 'custom' }`);
 
@@ -269,20 +257,14 @@ function resetSweep() {
 
 /** A monorepo-root-shaped temp dir the watch lock can live in. */
 function stageMonorepo() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-monorepo-')));
+  const root = mkTmp('omega-monorepo-');
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'omega', private: true }));
   return root;
 }
 
-/** Poll until spawned holds count children (the boot spawns them across ticks). */
-async function waitForSpawn(count) {
-  const deadline = Date.now() + 2000;
-  while (spawned.length < count) {
-    if (Date.now() > deadline) {
-      throw new Error(`only ${spawned.length} of ${count} children spawned`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+/** Wait until spawned holds count children (the boot spawns them across ticks). */
+async function waitForSpawn(t, count) {
+  await t.waitFor(() => assert.ok(spawned.length >= count, `only ${spawned.length} of ${count} children spawned`), { timeout: 2000 });
   return spawned[count - 1];
 }
 
@@ -311,8 +293,7 @@ async function exitHooksAddedBy(fn) {
  */
 function stageWatchLog(monorepo, { pid, packages, reported }) {
   const logPath = path.join(monorepo, '.temp', 'logs', 'watch-all.log');
-  fs.mkdirSync(path.dirname(logPath), { recursive: true });
-  fs.writeFileSync(logPath, `${[
+  jetpack.write(logPath, `${[
     `# omega log — ${new Date().toISOString()} — pid=${pid}`,
     `Watching ${packages.length} packages (src→dist): ${packages.join(', ')}`,
     ...reported.map((name) => `[${name}] [02:00:00] 'prepare-package': Ready for changes!`),
@@ -339,15 +320,12 @@ async function forceColorForLeg({ isTTY, inherited }) {
   const root = stageBrand();
 
   const priorTTY = process.stdout.isTTY;
-  const priorForceColor = process.env.FORCE_COLOR;
   process.stdout.isTTY = isTTY;
-  if (inherited === undefined) { delete process.env.FORCE_COLOR; } else { process.env.FORCE_COLOR = inherited; }
 
   try {
-    await bootDev(root, { target: 'web' });
+    await withEnv({ FORCE_COLOR: inherited }, () => bootDev(root, { target: 'web' }));
   } finally {
     process.stdout.isTTY = priorTTY;
-    if (priorForceColor === undefined) { delete process.env.FORCE_COLOR; } else { process.env.FORCE_COLOR = priorForceColor; }
   }
 
   return forceColorAt;
@@ -363,15 +341,12 @@ async function bootWithCaPem({ pem, inherited, brandRoot }) {
   resetRecorders();
   manageReport = { hasErrors: false, results: {}, brand: {} };
 
-  const prior = process.env.NODE_EXTRA_CA_CERTS;
   caRootPem = pem;
-  if (inherited === undefined) { delete process.env.NODE_EXTRA_CA_CERTS; } else { process.env.NODE_EXTRA_CA_CERTS = inherited; }
 
   try {
-    await bootDev(brandRoot);
+    await withEnv({ NODE_EXTRA_CA_CERTS: inherited }, () => bootDev(brandRoot));
   } finally {
     caRootPem = null;
-    if (prior === undefined) { delete process.env.NODE_EXTRA_CA_CERTS; } else { process.env.NODE_EXTRA_CA_CERTS = prior; }
   }
 
   return legEnvs;
@@ -531,38 +506,39 @@ describe('dev', () => {
     resetRecorders();
     manageReport = { hasErrors: false, results: {}, brand: {} };
     const root = stageBrand();
-    process.env.OMEGA_NON_INTERACTIVE = '1';
 
-    try {
+    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, async () => {
       await bootDev(root, { target: 'web' });
 
       assert.deepStrictEqual(nonInteractiveAt.manage, ['1']);
       assert.strictEqual(process.env.OMEGA_NON_INTERACTIVE, '1', "the caller's own switch is put back, not dropped");
       assert.deepStrictEqual(nonInteractiveAt.spawnEnv, ['1'], 'so the legs inherit what the caller asked for');
-    } finally {
-      delete process.env.OMEGA_NON_INTERACTIVE;
-    }
+    });
   });
 
   // ─── Boot lane (#228) ────────────────────────────────────────────────────────
-  test('the boot walks the LOCAL lane only, and says where the full setup lives', async () => {
+  test('the boot walks the LOCAL lane only, and says where the full setup lives', async (t) => {
     resetRecorders();
     manageReport = { hasErrors: false, results: {}, brand: {} };
     const root = stageBrand();
 
-    const log = await captureLogAsync(() => bootDev(root, { target: 'web' }));
+    const lines = captureConsole(t);
+    await bootDev(root, { target: 'web' });
+    const log = lines.join('\n');
 
     assert.deepStrictEqual(manageOptions, [{ lane: 'boot' }], 'the dev legs consume the local slice — the slow services must not hold the boot');
     assert.match(log, /npm run manage/, 'and the boot names the one command that runs the rest');
     assert.deepStrictEqual(boot, ['sweep:@omega.js/web', `manage:${root}`, 'spawn:web'], 'still manage, then the legs');
   });
 
-  test('omega dev --full boots on the whole manage walk instead of the lane', async () => {
+  test('omega dev --full boots on the whole manage walk instead of the lane', async (t) => {
     resetRecorders();
     manageReport = { hasErrors: false, results: {}, brand: {} };
     const root = stageBrand();
 
-    const log = await captureLogAsync(() => bootDev(root, { target: 'web', full: true }));
+    const lines = captureConsole(t);
+    await bootDev(root, { target: 'web', full: true });
+    const log = lines.join('\n');
 
     assert.deepStrictEqual(manageOptions, [{}], 'no lane — the full walk');
     assert.deepStrictEqual(nonInteractiveAt.manage, ['1'], 'and it is still quiet');
@@ -628,13 +604,15 @@ describe('dev', () => {
     assert.deepStrictEqual(legCommands, ['backend: npm run start'], 'one leg, the backend\'s start (its omega dev, the emulator suite)');
   });
 
-  test('a selected target with no `start` script is skipped loudly, and nothing spawns for it', async () => {
+  test('a selected target with no `start` script is skipped loudly, and nothing spawns for it', async (t) => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
     const root = stageFanOutBrand({ withoutStart: ['backend'] });
 
-    const log = await captureLogAsync(() => bootDev(root));
+    const lines = captureConsole(t);
+    await bootDev(root);
+    const log = lines.join('\n');
 
     assert.deepStrictEqual(legCommands, ['web: npm run start'], 'only the target with a start script boots');
     assert.match(log, /backend: no `start` script/, `the skip names the target and the missing script: ${log}`);
@@ -739,19 +717,20 @@ describe('dev', () => {
     assert.deepStrictEqual(boot, ['sweep:@omega.js/web'], 'with the watch down and the rebuild broken, no leg boots on that dist');
   });
 
-  test('a heal before the fan-out is announced, so the boot pause has a reason (#340)', async () => {
+  test('a heal before the fan-out is announced, so the boot pause has a reason (#340)', async (t) => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
     sweepResult = { checked: [], healed: ['@omega.js/web'], staleLinked: [], healFailed: [], failed: [] };
     const root = stageFanOutBrand();
 
-    const log = await captureLogAsync(() => bootDev(root, { target: 'web' }));
+    const lines = captureConsole(t);
+    await bootDev(root, { target: 'web' });
 
-    assert.match(log, /@omega\.js\/web/);
+    assert.match(lines.join('\n'), /@omega\.js\/web/);
   });
 
-  test('#587: a locally-linked brand boots the monorepo watch — after the manage cycle, before the legs', async () => {
+  test('#587: a locally-linked brand boots the monorepo watch, after the manage cycle, before the legs', async (t) => {
     resetRecorders();
     resetSweep();
     spawned.length = 0;
@@ -762,7 +741,7 @@ describe('dev', () => {
 
     try {
       const booting = bootDev(root);
-      const watchChild = await waitForSpawn(1);
+      const watchChild = await waitForSpawn(t, 1);
 
       // #670: a fresh watch rewrites every dist in its initial prepare pass, so
       // the legs stay down until it reports ready — a leg booting into that
@@ -786,7 +765,6 @@ describe('dev', () => {
       assert.strictEqual(spawned.length, 3, 'ONE watch child, plus the two legs');
     } finally {
       linkedMonorepo = null;
-      fs.rmSync(monorepo, { recursive: true, force: true });
     }
   });
 
@@ -816,7 +794,6 @@ describe('dev', () => {
       assert.strictEqual(killers.length, 1, 'the session ending takes the watch with it, once — no orphan, no pile-up');
     } finally {
       linkedMonorepo = null;
-      fs.rmSync(monorepo, { recursive: true, force: true });
     }
   });
 
@@ -841,11 +818,10 @@ describe('dev', () => {
     } finally {
       realLocal.releaseWatchLock(monorepo);
       linkedMonorepo = null;
-      fs.rmSync(monorepo, { recursive: true, force: true });
     }
   });
 
-  test('#622: an already-running watch mid-prepare still holds the legs — the boot reads its log', async () => {
+  test('#622: an already-running watch mid-prepare still holds the legs: the boot reads its log', async (t) => {
     resetRecorders();
     resetSweep();
     spawned.length = 0;
@@ -868,7 +844,7 @@ describe('dev', () => {
       ], 'web has not reported — no leg boots on a dist the running watch is still writing');
 
       fs.appendFileSync(logPath, `[web] [02:00:01] 'prepare-package': Ready for changes!\n`);
-      await waitForSpawn(2);
+      await waitForSpawn(t, 2);
 
       assert.deepStrictEqual(boot, [
         'sweep:@omega.js/backend,@omega.js/web',
@@ -879,7 +855,6 @@ describe('dev', () => {
     } finally {
       realLocal.releaseWatchLock(monorepo);
       linkedMonorepo = null;
-      fs.rmSync(monorepo, { recursive: true, force: true });
     }
   });
 
@@ -906,17 +881,18 @@ describe('dev', () => {
     } finally {
       realLocal.releaseWatchLock(monorepo);
       linkedMonorepo = null;
-      fs.rmSync(monorepo, { recursive: true, force: true });
     }
   });
 
-  test('#587: a registry-installed brand spawns no watch, and says so once', async () => {
+  test('#587: a registry-installed brand spawns no watch, and says so once', async (t) => {
     resetRecorders();
     resetSweep();
     manageReport = { hasErrors: false, results: {}, brand: {} };
     const root = stageFanOutBrand();
 
-    const log = await captureLogAsync(() => bootDev(root));
+    const lines = captureConsole(t);
+    await bootDev(root);
+    const log = lines.join('\n');
 
     assert.deepStrictEqual(boot, [
       'sweep:@omega.js/backend,@omega.js/web',
@@ -956,16 +932,16 @@ describe('dev', () => {
     assert.deepStrictEqual(web.push(LOADED), [LOADED], "the sibling leg still prints its own first line");
   });
 
-  test('the booted leg prints the collapsed stream — the chatter lands once, then the count', async () => {
+  test('the booted leg prints the collapsed stream: the chatter lands once, then the count', async (t) => {
     resetRecorders();
     spawned.length = 0;
     manageReport = { hasErrors: false, results: {}, brand: {} };
     const root = stageBrand();
 
-    const log = await captureLogAsync(async () => {
-      await bootDev(root, { target: 'web' });
-      spawned[0].stdout.emit('data', Buffer.from(`${LOADED}\n${LOADED}\n${LOADED}\n✔  ready\n`));
-    });
+    const lines = captureConsole(t);
+    await bootDev(root, { target: 'web' });
+    spawned[0].stdout.emit('data', Buffer.from(`${LOADED}\n${LOADED}\n${LOADED}\n✔  ready\n`));
+    const log = lines.join('\n');
 
     assert.strictEqual((log.match(/Loaded environment variables/g) || []).length, 1, 'the repeated infra line reaches the terminal exactly once');
     assert.match(log, /\(repeated 2×\)/, 'and the repeats are counted, not silently dropped');

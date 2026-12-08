@@ -10,12 +10,11 @@
  * reconciliation, and the dry-run zero-write guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const { execSync } = require('node:child_process');
-const { mkdtempSync } = require('node:fs');
 const { generateKeyPairSync, verify } = require('node:crypto');
-const { tmpdir } = require('node:os');
 const { join } = require('node:path');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const jetpack = require('fs-jetpack');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../src/config.js');
@@ -34,6 +33,14 @@ for (const key of APPLE_ENV_VARS) {
   delete process.env[key];
 }
 
+/** The Apple credentials a case runs under; the rest of APPLE_ENV_VARS cleared, so a run's own writes are put back too. */
+const appleEnv = (issuer, keyId) => ({
+  ...Object.fromEntries(APPLE_ENV_VARS.map((key) => [key, undefined])),
+  APPLE_API_ISSUER: issuer,
+  APPLE_API_KEY_ID: keyId,
+  APPLE_TEAM_ID: 'TEAMTEST12',
+});
+
 const BRAND_ID = 'fixture-brand';
 const BRAND_NAME = 'Fixture Brand';
 const PREFIX = 'com.fixture';
@@ -47,7 +54,7 @@ const FUTURE = new Date(Date.now() + 300 * 24 * 3600 * 1000).toISOString();
 // The cert derives from FIXTURE_KEY, so `openssl pkcs12 -export` accepts the
 // pair — exactly the pairing constraint the CSR-reuse behavior protects.
 
-const FIXTURE_DIR = mkdtempSync(join(tmpdir(), 'omega-certs-fixture-'));
+const FIXTURE_DIR = mkTmp('omega-certs-fixture-');
 execSync(
   `openssl req -x509 -nodes -newkey rsa:2048 -keyout "${FIXTURE_DIR}/private.key" -out "${FIXTURE_DIR}/cert.cer" -days 365 -subj "/CN=Fixture/C=US" -outform DER`,
   { stdio: 'pipe' },
@@ -90,7 +97,7 @@ function cleanCSR(csr) {
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 function stageBrand() {
-  return mkdtempSync(join(tmpdir(), 'omega-certs-brand-'));
+  return mkTmp('omega-certs-brand-');
 }
 
 function appleDirOf(root) {
@@ -298,52 +305,37 @@ describe('certificates', () => {
   });
 
   test('certificates: skips when the AuthKey .p8 is missing', async () => {
-    process.env.APPLE_API_ISSUER = 'issuer-test';
-    process.env.APPLE_API_KEY_ID = 'key-test';
-    process.env.APPLE_TEAM_ID = 'TEAMTEST12';
-    try {
+    await withEnv(appleEnv('issuer-test', 'key-test'), async () => {
       const result = await runService(brandConfig(), { root: stageBrand() });
       assert.strictEqual(result.status, 'skipped');
       assert.match(result.reason, /AuthKey_<KEYID>\.p8/);
-    } finally {
-      for (const key of APPLE_ENV_VARS) delete process.env[key];
-    }
+    });
   });
 
   test('certificates: CSC_KEY_PASSWORD is generated and persisted to the brand .env', async () => {
     const root = stageBrand();
     stageP8(root);
     jetpack.write(join(root, '.env'), 'EXISTING_VAR="keep-me"\n');
-    process.env.APPLE_API_ISSUER = 'issuer-test';
-    process.env.APPLE_API_KEY_ID = 'key-test';
-    process.env.APPLE_TEAM_ID = 'TEAMTEST12';
-    try {
+    await withEnv(appleEnv('issuer-test', 'key-test'), async () => {
       const result = await runService(brandConfig(), { root, operations: ONLY('api-key') });
 
       assert.strictEqual(result.status, 'success');
       const env = jetpack.read(join(root, '.env'));
       assert.match(env, /^EXISTING_VAR="keep-me"$/m);
       assert.match(env, /^CSC_KEY_PASSWORD="[A-Za-z0-9_-]{20,}"$/m);
-    } finally {
-      for (const key of APPLE_ENV_VARS) delete process.env[key];
-    }
+    });
   });
 
   test('certificates: dry run never writes CSC_KEY_PASSWORD to .env', async () => {
     const root = stageBrand();
     stageP8(root);
-    process.env.APPLE_API_ISSUER = 'issuer-test';
-    process.env.APPLE_API_KEY_ID = 'key-test';
-    process.env.APPLE_TEAM_ID = 'TEAMTEST12';
-    try {
+    await withEnv(appleEnv('issuer-test', 'key-test'), async () => {
       const result = await runService(brandConfig(), { root, operations: ONLY('api-key'), options: { dryRun: true } });
 
       assert.strictEqual(result.status, 'success');
       assert.strictEqual(jetpack.exists(join(root, '.env')), false);
       assert.strictEqual(process.env.CSC_KEY_PASSWORD, undefined);
-    } finally {
-      for (const key of APPLE_ENV_VARS) delete process.env[key];
-    }
+    });
   });
 
   // ─── Converged full run ──────────────────────────────────────────────────────
@@ -463,7 +455,7 @@ describe('certificates', () => {
   // (every other test in this file, which passes no companyRoot).
   test('certificates: a brand of a company signs from the COMPANY tree', async () => {
     const root = stageBrand();
-    const companyRoot = mkdtempSync(join(tmpdir(), 'omega-certs-company-'));
+    const companyRoot = mkTmp('omega-certs-company-');
     const companyDir = appleDirOf(companyRoot);
 
     // The company tree already holds the preserved CSR (a sibling brand — or
@@ -491,13 +483,8 @@ describe('certificates', () => {
 
   test('certificates: interactive p8 rescue files the download into the signing tree and lands CSC in its .env', async () => {
     const root = stageBrand();
-    const companyRoot = mkdtempSync(join(tmpdir(), 'omega-certs-company-'));
-    const downloads = mkdtempSync(join(tmpdir(), 'omega-certs-downloads-'));
-
-    process.env.APPLE_API_ISSUER = 'ISSUER-TEST';
-    process.env.APPLE_API_KEY_ID = 'TEST123AB';
-    process.env.APPLE_TEAM_ID = 'TEAMTEST12';
-    delete process.env.CSC_KEY_PASSWORD;
+    const companyRoot = mkTmp('omega-certs-company-');
+    const downloads = mkTmp('omega-certs-downloads-');
 
     const tty = openTtyPrompt();
     setBrowserOpener(async () => {
@@ -507,26 +494,25 @@ describe('certificates', () => {
     });
 
     try {
-      const run = runService(brandConfig(MANUAL_ONLY_CONFIG), {
-        root, operations: [], companyRoot, downloadsDir: downloads,
-      });
-      await tty.answer('Press Enter to open the App Store Connect API keys page', '\r');
-      const result = await run;
+      await withEnv(appleEnv('ISSUER-TEST', 'TEST123AB'), async () => {
+        const run = runService(brandConfig(MANUAL_ONLY_CONFIG), {
+          root, operations: [], companyRoot, downloadsDir: downloads,
+        });
+        await tty.answer('Press Enter to open the App Store Connect API keys page', '\r');
+        const result = await run;
 
-      assert.strictEqual(result.status, 'success');
-      // The .p8 MOVED out of Downloads into the COMPANY signing tree
-      assert.strictEqual(jetpack.read(join(appleDirOf(companyRoot), 'AuthKey_TEST123AB.p8')), 'fixture-p8-key');
-      assert.strictEqual(jetpack.exists(join(downloads, 'AuthKey_TEST123AB.p8')), false);
-      // The shared .p12 password landed in the COMPANY .env (the env chain
-      // loads it under every sibling brand's own .env)
-      assert.match(jetpack.read(join(companyRoot, '.env')) || '', /CSC_KEY_PASSWORD="/);
-      assert.strictEqual(jetpack.exists(join(root, '.env')), false);
+        assert.strictEqual(result.status, 'success');
+        // The .p8 MOVED out of Downloads into the COMPANY signing tree
+        assert.strictEqual(jetpack.read(join(appleDirOf(companyRoot), 'AuthKey_TEST123AB.p8')), 'fixture-p8-key');
+        assert.strictEqual(jetpack.exists(join(downloads, 'AuthKey_TEST123AB.p8')), false);
+        // The shared .p12 password landed in the COMPANY .env (the env chain
+        // loads it under every sibling brand's own .env)
+        assert.match(jetpack.read(join(companyRoot, '.env')) || '', /CSC_KEY_PASSWORD="/);
+        assert.strictEqual(jetpack.exists(join(root, '.env')), false);
+      });
     } finally {
       tty.close();
       setBrowserOpener(null);
-      for (const key of APPLE_ENV_VARS) {
-        delete process.env[key];
-      }
     }
   });
 
@@ -536,7 +522,7 @@ describe('certificates', () => {
   // ERROR with the fix in it (#891), never a warning that counts as synced.
   test('certificates: a valid cert pairs with the COMPANY key and is reused, with no create call', async () => {
     const root = stageBrand();
-    const companyRoot = mkdtempSync(join(tmpdir(), 'omega-certs-company-'));
+    const companyRoot = mkTmp('omega-certs-company-');
     const companyDir = appleDirOf(companyRoot);
 
     // The company tree holds the cert AND the key it was issued from: the brand
@@ -563,7 +549,7 @@ describe('certificates', () => {
     // tree, no key anywhere, the type counted as synced and the mac build shipped
     // unsigned.
     const root = stageBrand();
-    const companyRoot = mkdtempSync(join(tmpdir(), 'omega-certs-company-'));
+    const companyRoot = mkTmp('omega-certs-company-');
     jetpack.write(join(appleDirOf(companyRoot), 'certificates', 'DEVELOPER_ID_APPLICATION_G2.cer'), FIXTURE_CERT_DER);
 
     const client = fakeApple({ certificates: [certRecord('DEVELOPER_ID_APPLICATION_G2')] });
@@ -575,7 +561,7 @@ describe('certificates', () => {
     assert.deepStrictEqual(client.mutations(), [], 'no create call happens on the unpaired path');
     assert.match(result.error, /DEVELOPER_ID_APPLICATION_G2/);
     assert.match(result.error, /csr\/DEVELOPER_ID_APPLICATION_G2\/private\.key/);
-    assert.match(result.error, new RegExp(appleDirOf(companyRoot).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(result.error, new RegExp(escapeRegex(appleDirOf(companyRoot))));
     assert.match(result.error, /revoke the certificate/);
     assert.strictEqual(result.output.certificates.failed, 1);
     assert.strictEqual(jetpack.exists(join(appleDirOf(companyRoot), 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12')), false);
@@ -584,7 +570,7 @@ describe('certificates', () => {
   test('certificates: an unpaired key that is merely PRESENT does not count as paired', async () => {
     const root = stageBrand();
     // A key from a different CSR: present, and unable to sign this certificate
-    const strangerDir = mkdtempSync(join(tmpdir(), 'omega-certs-stranger-'));
+    const strangerDir = mkTmp('omega-certs-stranger-');
     execSync(`openssl req -x509 -nodes -newkey rsa:2048 -keyout "${strangerDir}/private.key" -out "${strangerDir}/cert.cer" -days 365 -subj "/CN=Stranger/C=US" -outform DER`, { stdio: 'pipe' });
     jetpack.write(join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_APPLICATION_G2.cer'), FIXTURE_CERT_DER);
     jetpack.copy(join(strangerDir, 'private.key'), join(appleDirOf(root), 'csr', 'DEVELOPER_ID_APPLICATION_G2', 'private.key'));
@@ -677,7 +663,7 @@ describe('certificates', () => {
 
   test('certificates: walkthrough stages the CSR, opens the portal, and installs the paired download', async () => {
     const root = stageBrand();
-    const downloads = mkdtempSync(join(tmpdir(), 'omega-certs-downloads-'));
+    const downloads = mkTmp('omega-certs-downloads-');
     const client = fakeApple({ certificates: [] });
     const keychain = fakeKeychain();
     const certPath = join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_INSTALLER_G2.cer');
@@ -723,7 +709,7 @@ describe('certificates', () => {
 
   test('certificates: walkthrough rejects a download of the wrong type and (s) keeps the warn contract', async () => {
     const root = stageBrand();
-    const downloads = mkdtempSync(join(tmpdir(), 'omega-certs-downloads-'));
+    const downloads = mkTmp('omega-certs-downloads-');
     const client = fakeApple({ certificates: [] });
     const certPath = join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_INSTALLER_G2.cer');
 
@@ -757,7 +743,7 @@ describe('certificates', () => {
 
   test('certificates: walkthrough rejects a cert that does not pair with the staged CSR key', async () => {
     const root = stageBrand();
-    const downloads = mkdtempSync(join(tmpdir(), 'omega-certs-downloads-'));
+    const downloads = mkTmp('omega-certs-downloads-');
     const client = fakeApple({ certificates: [] });
     const certPath = join(appleDirOf(root), 'certificates', 'DEVELOPER_ID_INSTALLER_G2.cer');
 

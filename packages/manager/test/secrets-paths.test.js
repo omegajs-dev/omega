@@ -14,10 +14,8 @@
  * built (the key is deliberately unreadable, which is what proves it was the
  * file the service opened).
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
-const { mkdtempSync } = require('node:fs');
-const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -33,7 +31,7 @@ const brandConfig = {
 };
 
 function stageBrand() {
-  return mkdtempSync(join(tmpdir(), 'omega-secrets-paths-'));
+  return mkTmp('omega-secrets-paths-');
 }
 
 function runMigrations(brandRoot) {

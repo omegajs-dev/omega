@@ -7,7 +7,7 @@
  * A source guard holds the edge service to one account id resolver.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const { join, relative } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -19,8 +19,7 @@ const {
 } = require('./lib/edge-fixture.js');
 
 // Tests must never see a real token from the shell environment
-delete process.env.CLOUDFLARE_TOKEN;
-delete process.env.SENDGRID_API_KEY;
+after(applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined }));
 
 const EDGE_DIR = join(__dirname, '..', 'src', 'services', 'edge');
 const ANSI = /\x1b\[[0-9;]*m/g;
@@ -34,19 +33,12 @@ function configWith(enabled) {
   return config;
 }
 
-/** The whole edge walk over a converged zone, console.log captured. */
-async function walk(config, rum) {
+/** The whole edge walk over a converged zone, the case <t>'s console.log captured. */
+async function walk(t, config, rum) {
   const api = fakeApi({ zones: [ZONE], responses: { ...convergedResponses(config), ...rumResponses(rum) } });
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' ').replace(ANSI, ''));
-  let result;
-  try {
-    result = await runService(config, api);
-  } finally {
-    console.log = original;
-  }
-  return { api, result, lines };
+  const captured = captureConsole(t);
+  const result = await runService(config, api);
+  return { api, result, lines: captured.map((line) => line.replace(ANSI, '')) };
 }
 
 /** The log lines the walk printed under the `web-analytics` operation. */
@@ -62,8 +54,8 @@ const readSites = (api) => api.call('GET', `${RUM_SITES}/list`);
 
 describe('edge-web-analytics', () => {
   // ─── The reconcile ───────────────────────────────────────────────────────────
-  test('web-analytics: no site for the zone and the key true creates one, auto-installed, for the zone tag', async () => {
-    const { api, result } = await walk(configWith(true), {
+  test('web-analytics: no site for the zone and the key true creates one, auto-installed, for the zone tag', async (t) => {
+    const { api, result } = await walk(t, configWith(true), {
       sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: true })],
     });
 
@@ -76,8 +68,8 @@ describe('edge-web-analytics', () => {
     assert.notStrictEqual(body.enabled, false);
   });
 
-  test('web-analytics: a site present and disabled with the key true gets one update to enabled', async () => {
-    const { api, result } = await walk(configWith(true), {
+  test('web-analytics: a site present and disabled with the key true gets one update to enabled', async (t) => {
+    const { api, result } = await walk(t, configWith(true), {
       sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: true }), rumSite({ siteTag: 'site-1', enabled: false })],
     });
 
@@ -86,8 +78,8 @@ describe('edge-web-analytics', () => {
     assert.strictEqual(api.mutations()[0].body.enabled, true);
   });
 
-  test('web-analytics: a site present and enabled with the key false gets one update to disabled', async () => {
-    const { api, result } = await walk(configWith(false), {
+  test('web-analytics: a site present and enabled with the key false gets one update to disabled', async (t) => {
+    const { api, result } = await walk(t, configWith(false), {
       sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: false }), rumSite({ siteTag: 'site-1', enabled: true })],
     });
 
@@ -96,8 +88,8 @@ describe('edge-web-analytics', () => {
     assert.strictEqual(api.mutations()[0].body.enabled, false);
   });
 
-  test('web-analytics: no site for the zone and the key false writes nothing', async () => {
-    const { api, result } = await walk(configWith(false), {
+  test('web-analytics: no site for the zone and the key false writes nothing', async (t) => {
+    const { api, result } = await walk(t, configWith(false), {
       sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: true })],
     });
 
@@ -106,8 +98,8 @@ describe('edge-web-analytics', () => {
     assert.deepStrictEqual(writes(api), []);
   });
 
-  test('web-analytics: a site already matching writes nothing and reports no change', async () => {
-    const { api, result, lines } = await walk(configWith(true), {
+  test('web-analytics: a site already matching writes nothing and reports no change', async (t) => {
+    const { api, result, lines } = await walk(t, configWith(true), {
       sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: false }), rumSite({ siteTag: 'site-1', enabled: true })],
     });
 
@@ -117,13 +109,13 @@ describe('edge-web-analytics', () => {
     assert.match(operationLog(lines), /No changes needed/);
   });
 
-  test('web-analytics: a 403 warns naming Account Settings Write and every other operation still runs', async () => {
+  test('web-analytics: a 403 warns naming Account Settings Write and every other operation still runs', async (t) => {
     const config = configWith(true);
     const isRum = (call) => call.endpoint.startsWith(RUM_SITES);
     const otherCalls = (api) => api.calls.filter((call) => !isRum(call)).map((call) => `${call.method} ${call.endpoint}`);
 
-    const baseline = await walk(config, { sites: [rumSite({ siteTag: 'site-1', enabled: true })] });
-    const { api, result } = await walk(config, { sites: [], forbidden: true });
+    const baseline = await walk(t, config, { sites: [rumSite({ siteTag: 'site-1', enabled: true })] });
+    const { api, result } = await walk(t, config, { sites: [], forbidden: true });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(result.failed, undefined, 'the 403 is a warning, never a failed operation');
@@ -133,8 +125,8 @@ describe('edge-web-analytics', () => {
     assert.deepStrictEqual(otherCalls(api), otherCalls(baseline.api), 'the walk made every call it makes when the token is allowed');
   });
 
-  test('web-analytics: the zone\'s site on the list\'s second page is found, so it is updated and never created', async () => {
-    const { api, result } = await walk(configWith(true), {
+  test('web-analytics: the zone\'s site on the list\'s second page is found, so it is updated and never created', async (t) => {
+    const { api, result } = await walk(t, configWith(true), {
       pages: [[rumSite({ ...OTHER_ZONE_SITE, enabled: true })], [rumSite({ siteTag: 'site-1', enabled: false })]],
     });
 
@@ -144,8 +136,8 @@ describe('edge-web-analytics', () => {
     assert.strictEqual(api.mutations()[0].body.enabled, true);
   });
 
-  test('web-analytics: a 403 known only by its HTTP status warns naming Account Settings Write', async () => {
-    const { api, result } = await walk(configWith(true), { sites: [], forbidden: 'status' });
+  test('web-analytics: a 403 known only by its HTTP status warns naming Account Settings Write', async (t) => {
+    const { api, result } = await walk(t, configWith(true), { sites: [], forbidden: 'status' });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(result.failed, undefined, 'the 403 is a warning, never a failed operation');
@@ -154,8 +146,8 @@ describe('edge-web-analytics', () => {
     assert.ok(api.calls.some((call) => call.endpoint.startsWith(RUM_SITES)), 'the operation reached the Web Analytics endpoint');
   });
 
-  test('web-analytics: a 500 on the update fails the operation instead of passing for converged', async () => {
-    const { api, result } = await walk(configWith(true), {
+  test('web-analytics: a 500 on the update fails the operation instead of passing for converged', async (t) => {
+    const { api, result } = await walk(t, configWith(true), {
       sites: [rumSite({ siteTag: 'site-1', enabled: false })],
       writeError: true,
     });

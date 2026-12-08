@@ -10,9 +10,7 @@
  * swallowed, and the dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { mkdtempSync } = require('node:fs');
-const { tmpdir } = require('node:os');
+const { describe, test, after, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -27,7 +25,8 @@ const service = require('../src/services/seo/index.js');
 const { activate } = require('./lib/fake-gh.js');
 
 // A run with no injected API reaches the `gh` on PATH: the fake, signed out.
-const { useGh } = activate();
+const { useGh, restore } = activate();
+after(restore);
 
 const BRAND = {
   id: 'fixture-brand',
@@ -49,7 +48,7 @@ const TEMPLATE_PATHS = [
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 function stageBrand() {
-  return mkdtempSync(join(tmpdir(), 'omega-seo-'));
+  return mkTmp('omega-seo-');
 }
 
 function contentItem(overrides = {}) {
@@ -207,20 +206,11 @@ describe('seo', () => {
   });
 
   test('#1037 seo: a headless walk with a signed-out gh skips, naming GH_TOKEN and gh auth login', async (t) => {
-    const saved = { OMEGA_NON_INTERACTIVE: process.env.OMEGA_NON_INTERACTIVE, GH_TOKEN: process.env.GH_TOKEN, GITHUB_TOKEN: process.env.GITHUB_TOKEN };
-    process.env.OMEGA_NON_INTERACTIVE = '1';
-    delete process.env.GH_TOKEN;
-    delete process.env.GITHUB_TOKEN;
-    t.after(() => {
-      for (const [key, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    });
     t.after(useGh(null));
 
     // No seoApi: the service's real setup path, with content configured
-    const result = await runService(brandConfig()).then((r) => r, (error) => ({ status: 'error', error: error.message }));
+    const result = await withEnv({ OMEGA_NON_INTERACTIVE: '1', GH_TOKEN: undefined, GITHUB_TOKEN: undefined }, () => runService(brandConfig()))
+      .then((r) => r, (error) => ({ status: 'error', error: error.message }));
 
     assert.strictEqual(result.status, 'skipped', JSON.stringify(result));
     assert.deepStrictEqual(result.missingEnv, ['GH_TOKEN']);
@@ -395,37 +385,32 @@ describe('seo', () => {
 
   // ─── Author identity ─────────────────────────────────────────────────────────
   test('seo: author token + git identity ride every call and commit', async () => {
-    process.env.FIXTURE_GH_TOKEN = 'tok-123';
-    try {
-      const item = contentItem({
-        author: { tokenEnv: 'FIXTURE_GH_TOKEN', git: { name: 'sockpuppet', email: 'sock@example.test' } },
-      });
-      const contents = templateContents(item);
-      const api = fakeSeo({
-        getRepo: { description: item.description, homepage: item.cta.platform },
-        getTree: Object.keys(contents).map((path) => ({ path, type: 'blob' })),
-        getContents: (slug, path) => (path === 'README.md'
-          ? { content: Buffer.from('# outdated').toString('base64'), sha: 'sha-readme' }
-          : { content: Buffer.from(contents[path]).toString('base64'), sha: `sha-${path}` }),
-        putContents: {},
-        getTopics: item.topics,
-        isStarred: true,
-      });
+    const item = contentItem({
+      author: { tokenEnv: 'FIXTURE_GH_TOKEN', git: { name: 'sockpuppet', email: 'sock@example.test' } },
+    });
+    const contents = templateContents(item);
+    const api = fakeSeo({
+      getRepo: { description: item.description, homepage: item.cta.platform },
+      getTree: Object.keys(contents).map((path) => ({ path, type: 'blob' })),
+      getContents: (slug, path) => (path === 'README.md'
+        ? { content: Buffer.from('# outdated').toString('base64'), sha: 'sha-readme' }
+        : { content: Buffer.from(contents[path]).toString('base64'), sha: `sha-${path}` }),
+      putContents: {},
+      getTopics: item.topics,
+      isStarred: true,
+    });
 
-      const result = await runService(brandConfig({ content: [item] }), { api });
+    const result = await withEnv({ FIXTURE_GH_TOKEN: 'tok-123' }, () => runService(brandConfig({ content: [item] }), { api }));
 
-      assert.strictEqual(result.status, 'success');
-      // Every API call carried the resolved token
-      for (const call of api.calls) {
-        assert.strictEqual(call.args[call.args.length - 1], 'tok-123');
-      }
-      // The commit carried the git identity as author AND committer
-      const body = api.of('putContents')[0].args[2];
-      assert.deepStrictEqual(body.author, { name: 'sockpuppet', email: 'sock@example.test' });
-      assert.deepStrictEqual(body.committer, { name: 'sockpuppet', email: 'sock@example.test' });
-    } finally {
-      delete process.env.FIXTURE_GH_TOKEN;
+    assert.strictEqual(result.status, 'success');
+    // Every API call carried the resolved token
+    for (const call of api.calls) {
+      assert.strictEqual(call.args[call.args.length - 1], 'tok-123');
     }
+    // The commit carried the git identity as author AND committer
+    const body = api.of('putContents')[0].args[2];
+    assert.deepStrictEqual(body.author, { name: 'sockpuppet', email: 'sock@example.test' });
+    assert.deepStrictEqual(body.committer, { name: 'sockpuppet', email: 'sock@example.test' });
   });
 
   test('seo: a tokenEnv naming an unset variable fails the item, and no API call is made for it', async () => {

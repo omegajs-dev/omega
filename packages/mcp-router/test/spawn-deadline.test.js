@@ -12,22 +12,17 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
-const registry = require('../src/lib/registry.js');
+const { writeOverlay } = require('./helpers.js');
 
 const HANG_SERVER = path.join(__dirname, 'fixtures', 'hang-server.js');
 const ROUTER = path.join(__dirname, '..', 'src', 'router.js');
-
-// The router process reads the fixture overlay; this side reads the bundled
-// layer alone, so a real user overlay cannot colour the expectations.
-const BUNDLED_ONLY = { overlayDir: path.join(os.tmpdir(), 'mcp-router-no-such-overlay') };
 
 const DEADLINE_MS = 1200;
 
@@ -50,13 +45,11 @@ const starts = () => fs.readFileSync(markerFile, 'utf8').trim().split('\n').filt
 
 describe('spawn-deadline', () => {
   before(async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-deadline-'));
+    const root = mkTmp('mcp-router-deadline-');
     const overlayDir = path.join(root, 'servers');
     markerFile = path.join(root, 'starts.log');
 
-    const entries = {
-      // Every bundled default off, by the one-key overlay the layering promises.
-      ...Object.fromEntries(Object.keys(registry.loadUpstreams(BUNDLED_ONLY)).map((name) => [name, { enabled: false }])),
+    writeOverlay(overlayDir, {
       'fixture-hang': {
         enabled: true,
         command: 'node',
@@ -64,11 +57,7 @@ describe('spawn-deadline', () => {
         env: { HANG_MARKER: markerFile },
         tools: [{ name: 'ping', description: 'Never answered.', inputSchema: schema }],
       },
-    };
-    for (const [name, config] of Object.entries(entries)) {
-      fs.mkdirSync(path.join(overlayDir, name), { recursive: true });
-      fs.writeFileSync(path.join(overlayDir, name, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
-    }
+    });
 
     client = new Client({ name: 'router-deadline-e2e', version: '1.0.0' }, { capabilities: {} });
     await client.connect(new StdioClientTransport({

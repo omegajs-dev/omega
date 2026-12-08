@@ -7,17 +7,18 @@
  * proven by bytes).
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
+const { writeJson } = require('@omega.js/devkit/write-json');
 
 const scriptsOp = require('../src/services/workspace/ensure/scripts.js');
 const { healPackageScripts, syncTargetScripts, DEPLOY_SCRIPT, START_SCRIPT, MANAGE_SCRIPT } = require('../src/lib/package-scripts.js');
 const { projectScripts, verbScripts } = require('@omega.js/devkit/verb-scripts');
 
 function tmpBrand(pkg) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-ws-scripts-'));
+  const root = mkTmp('mgr-ws-scripts-');
   if (pkg !== undefined) {
     fs.writeFileSync(path.join(root, 'package.json'), typeof pkg === 'string' ? pkg : `${JSON.stringify(pkg, null, 2)}\n`);
   }
@@ -41,8 +42,7 @@ function plantTarget(root, dir, targetPkg, frameworkName, frameworkPkg) {
   const configPath = path.join(root, 'config', 'omega.json5');
   const declared = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf8')) : { brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.test' }, targets: {} };
   declared.targets[dir] = { type: dir };
-  fs.mkdirSync(path.dirname(configPath), { recursive: true });
-  fs.writeFileSync(configPath, `${JSON.stringify(declared, null, 2)}\n`);
+  writeJson(configPath, declared);
 
   const targetPath = path.join(root, 'targets', dir);
   fs.mkdirSync(targetPath, { recursive: true });
@@ -345,8 +345,7 @@ describe('workspace-scripts', () => {
       REAL_BACKEND);
     // The installed backend's scaffold entry names its brand-owned scripts
     const door = path.join(backendPath, 'node_modules', '@omega.js', 'backend', REAL_BACKEND.exports['./ensure-target']);
-    fs.mkdirSync(path.dirname(door), { recursive: true });
-    fs.writeFileSync(door, `module.exports = require(${JSON.stringify(require.resolve('@omega.js/backend/ensure-target'))});\n`);
+    jetpack.write(door, `module.exports = require(${JSON.stringify(require.resolve('@omega.js/backend/ensure-target'))});\n`);
 
     // A custom-server backend carries projectType 'custom' (#584)
     const entries = [{ name: 'backend', dir: 'targets/backend', path: backendPath, target: 'backend', projectType: 'custom' }];

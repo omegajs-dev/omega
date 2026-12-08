@@ -5,10 +5,9 @@
 require('@omega.js/devkit/test/temp-home');
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -25,7 +24,7 @@ const SANDBOX = path.join(__dirname, '..', '..', '..', 'brands', 'sandbox-brand'
  * .claude/ at all, so the Claude settings have work too.
  */
 function stageBrand() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-workspace-dry-run-'));
+  const root = mkTmp('omega-workspace-dry-run-');
 
   for (const item of ['config/omega.json5', 'package.json', '.github']) {
     jetpack.copy(path.join(SANDBOX, item), path.join(root, item));

@@ -16,6 +16,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { escapeRegex } = require('./escape-regex.js');
 
 /**
  * The set of libraries a consumer may import by BARE specifier: every package the
@@ -39,8 +40,7 @@ function frameworkDependencyNames(frameworkRoot) {
  * @returns {RegExp} the matcher
  */
 function frameworkDepsPattern(names) {
-  const escaped = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return new RegExp(`^(${escaped.join('|')})(/|$)`);
+  return new RegExp(`^(${names.map(escapeRegex).join('|')})(/|$)`);
 }
 
 module.exports = { frameworkDependencyNames, frameworkDepsPattern };

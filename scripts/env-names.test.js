@@ -11,8 +11,7 @@
  * Run: node --test scripts/env-names.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { execFileSync } = require('node:child_process');
+const { describe, test, trackedFiles } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -41,9 +40,8 @@ const ALLOWED = new Set([]);
 // and self-referencing node_modules links are never walked.
 function scannedFiles() {
   const globs = SCOPES.map((glob) => `:(glob)${glob}`);
-  return execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...globs], { cwd: ROOT, encoding: 'utf8' })
-    .split('\0')
-    .filter((file) => file && file !== SELF)
+  return trackedFiles(ROOT, globs)
+    .filter((file) => file !== SELF)
     .filter((file) => !file.split('/').some((part) => part === 'node_modules' || part === 'dist'))
     .filter((file) => fs.existsSync(path.join(ROOT, file)));
 }

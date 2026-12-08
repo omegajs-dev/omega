@@ -13,17 +13,11 @@
 // two-hop cases are what a BRAND root and the runner's second stage need.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { stageLocalPackages } = require('../src/pack-local.js');
-
-/** A throwaway dir for one case. */
-function makeTmp() {
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-pack-local-')));
-}
 
 /** Write a package.json, the trailing newline npm writes included. */
 function writeManifest(dir, manifest) {
@@ -75,7 +69,7 @@ function buildBrand(tmp) {
 
 describe('pack-local', () => {
   test('stages the file: deps pointing OUTSIDE the dir, and restores them verbatim', async () => {
-    const tmp = makeTmp();
+    const tmp = mkTmp('omega-pack-local-');
 
     // A tiny real package OUTSIDE the staged dir...
     writePackage(path.join(tmp, 'fakepkg'), { name: '@omega.js/fakepkg', version: '1.0.0' });
@@ -103,12 +97,10 @@ describe('pack-local', () => {
     assert.strictEqual(read(path.join(dir, 'package.json')).dependencies['@omega.js/fakepkg'], 'file:../fakepkg');
     assert.strictEqual(jetpack.exists(path.join(dir, 'package-lock.json')), false, 'lockfile absent again (none existed before)');
     assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'staging dir removed');
-
-    jetpack.remove(tmp);
   });
 
   test('a dir with no outside file: deps stages nothing', async () => {
-    const tmp = makeTmp();
+    const tmp = mkTmp('omega-pack-local-');
 
     const dir = path.join(tmp, 'functions');
     writeManifest(dir, {
@@ -124,12 +116,10 @@ describe('pack-local', () => {
     assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'nothing staged');
     assert.strictEqual(jetpack.exists(path.join(dir, 'package-lock.json')), false, 'no lockfile regenerated for a no-op');
     await staging.restore(); // harmless no-op
-
-    jetpack.remove(tmp);
   });
 
   test('#331: a linked @omega.js dep of a packed package rides too, so the lock never asks the registry', async () => {
-    const tmp = makeTmp();
+    const tmp = mkTmp('omega-pack-local-');
 
     // A local @omega.js package that exists NOWHERE but this disk: the
     // registry-404 shape (client under the publish latch)
@@ -175,12 +165,10 @@ describe('pack-local', () => {
     await staging.restore();
     assert.strictEqual(read(path.join(dir, 'package.json')).overrides, undefined, 'staging overrides never survive the restore');
     assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'staging dir removed');
-
-    jetpack.remove(tmp);
   });
 
   test('#331: a failing stage restores first and throws, so nothing deploys from a half-staged folder', async () => {
-    const tmp = makeTmp();
+    const tmp = mkTmp('omega-pack-local-');
 
     writePackage(path.join(tmp, 'fakepkg'), { name: '@omega.js/fakepkg', version: '1.0.0' });
 
@@ -211,12 +199,10 @@ describe('pack-local', () => {
     assert.strictEqual(jetpack.read(path.join(dir, 'package.json')), original, 'manifest restored verbatim');
     assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'no half-staged tarballs left behind');
     assert.strictEqual(jetpack.exists(path.join(dir, 'package-lock.json')), false, 'no half-written lockfile left behind');
-
-    jetpack.remove(tmp);
   });
 
   test('a workspace root stages its members too, each spec relative to ITS manifest', async () => {
-    const tmp = makeTmp();
+    const tmp = mkTmp('omega-pack-local-');
     const { brandRoot, web } = buildBrand(tmp);
     const rootManifest = jetpack.read(path.join(brandRoot, 'package.json'));
     const memberManifest = jetpack.read(path.join(web, 'package.json'));
@@ -246,12 +232,10 @@ describe('pack-local', () => {
     assert.strictEqual(jetpack.read(path.join(web, 'package.json')), memberManifest, 'member manifest restored byte-for-byte');
     assert.strictEqual(jetpack.exists(path.join(brandRoot, 'omega_modules')), false, 'staging dir removed');
     assert.strictEqual(jetpack.exists(path.join(brandRoot, 'package-lock.json')), false, 'lockfile absent again');
-
-    jetpack.remove(tmp);
   });
 
   test('second hop: a member of an already-staged tree COPIES the tarballs and packs nothing', async () => {
-    const tmp = makeTmp();
+    const tmp = mkTmp('omega-pack-local-');
     const { brandRoot } = buildBrand(tmp);
 
     const first = await stageLocalPackages({ dir: brandRoot });
@@ -283,7 +267,5 @@ describe('pack-local', () => {
     await staging.restore();
     assert.strictEqual(read(path.join(web, 'package.json')).dependencies['@omega.js/liba'], 'file:../../omega_modules/omega.js-liba-1.0.0.tgz', 'the first hop\'s spelling is back');
     assert.strictEqual(jetpack.exists(path.join(web, 'omega_modules')), false, 'staging dir removed');
-
-    jetpack.remove(tmp);
   });
 });

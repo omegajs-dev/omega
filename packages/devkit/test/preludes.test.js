@@ -13,11 +13,9 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, runOk, describeRun, captureConsole, withOrigin } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawnSync } = require('node:child_process');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 
@@ -37,13 +35,6 @@ const CLI_ENTRIES = [
 /** A recording prelude: `{ name, verbs, run }` plus the calls it saw. */
 function spy(name, verbs, calls) {
   return { name, verbs, run: (context) => calls.push({ name, context }) };
-}
-
-/** A scratch dir, removed when the test ends. */
-function scratch(t, prefix) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return dir;
 }
 
 // ---- The origin heal: the decision
@@ -90,8 +81,8 @@ function seams({ origin, resolved }) {
 }
 
 /** A brand root that carries a `.git`, the shape the heal requires. */
-function brandRoot(t) {
-  const dir = scratch(t, 'omega-prelude-heal-');
+function brandRoot() {
+  const dir = mkTmp('omega-prelude-heal-');
   jetpack.dir(path.join(dir, '.git'));
   return dir;
 }
@@ -151,8 +142,8 @@ describe('preludes', () => {
     assert.deepStrictEqual(calls[0].context, { verb: 'build', brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config });
   });
 
-  test('the brand root defaults to the one resolved from the target dir', (t) => {
-    const dir = scratch(t, 'omega-prelude-root-');
+  test('the brand root defaults to the one resolved from the target dir', () => {
+    const dir = mkTmp('omega-prelude-root-');
     jetpack.write(path.join(dir, 'config', 'omega.json5'), '{ brand: { id: \'acme\' } }\n');
     jetpack.write(path.join(dir, 'package.json'), '{ "name": "acme" }\n');
     const calls = [];
@@ -176,8 +167,8 @@ describe('preludes', () => {
     assert.ok(PRELUDES.some((prelude) => prelude.name === originHeal.name), 'the origin heal is wired into the list');
   });
 
-  test('a prelude that stops the run prints one line and exits 1', (t) => {
-    const dir = scratch(t, 'omega-prelude-stop-');
+  test('a prelude that stops the run prints one line and exits 1', () => {
+    const dir = mkTmp('omega-prelude-stop-');
     const script = path.join(dir, 'boot.js');
     jetpack.write(script, [
       `const { runPreludes } = require(${JSON.stringify(RUNNER)});`,
@@ -185,7 +176,7 @@ describe('preludes', () => {
       'console.log(\'THE VERB RAN\');',
     ].join('\n'));
 
-    const result = spawnSync(process.execPath, [script], { encoding: 'utf8' });
+    const result = run(process.execPath, [script]);
 
     assert.strictEqual(result.status, 1, 'the boot exits 1');
     assert.doesNotMatch(result.stdout, /THE VERB RAN/, 'the verb never runs');
@@ -207,8 +198,8 @@ describe('preludes', () => {
     }
   });
 
-  test('a redirected origin is rewritten to the repo GitHub redirects to, and says so in words', (t) => {
-    const root = brandRoot(t);
+  test('a redirected origin is rewritten to the repo GitHub redirects to, and says so in words', () => {
+    const root = brandRoot();
     const { calls, lines, seams: injected } = seams({
       origin: `https://github.com/${STALE}.git\n`,
       resolved: { full_name: CURRENT },
@@ -223,8 +214,8 @@ describe('preludes', () => {
     assert.deepStrictEqual(result, { healed: true, from: STALE, to: CURRENT });
   });
 
-  test('the heal keeps the remote\'s own form: an ssh remote stays ssh', (t) => {
-    const root = brandRoot(t);
+  test('the heal keeps the remote\'s own form: an ssh remote stays ssh', () => {
+    const root = brandRoot();
     const { calls, seams: injected } = seams({
       origin: `git@github.com:${STALE}.git\n`,
       resolved: { full_name: CURRENT },
@@ -235,24 +226,24 @@ describe('preludes', () => {
     assert.strictEqual(calls.find((call) => call.includes('set-url')).at(-1), `git@github.com:${CURRENT}.git`);
   });
 
-  test('a converged origin is a silent no-op: GitHub answers the slug it was asked about', (t) => {
+  test('a converged origin is a silent no-op: GitHub answers the slug it was asked about', () => {
     const { calls, lines, seams: injected } = seams({
       origin: `https://github.com/${CURRENT}.git\n`,
       // GitHub's own comparison is case-insensitive, and so is this one.
       resolved: { full_name: 'acme-org/Acme-Omega' },
     });
 
-    const result = originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
+    const result = originHeal.run({ brandRoot: brandRoot(), config: CONFIG, ...injected });
 
     assert.deepStrictEqual(lines, [], 'nothing is printed');
     assert.deepStrictEqual(calls.filter((call) => call.includes('set-url')), [], 'the remote is left alone');
     assert.deepStrictEqual(result, { healed: false, reason: 'converged' });
   });
 
-  test('no config at all: the heal is GitHub\'s answer, config or no config', (t) => {
+  test('no config at all: the heal is GitHub\'s answer, config or no config', () => {
     // A brand root with a `.git` and no `config/omega.json5` anywhere: the lazy
     // load fails, which costs the drift check and nothing else.
-    const root = brandRoot(t);
+    const root = brandRoot();
     const { calls, lines, seams: injected } = seams({
       origin: `https://github.com/${STALE}.git\n`,
       resolved: { full_name: CURRENT },
@@ -266,27 +257,27 @@ describe('preludes', () => {
     assert.deepStrictEqual(result, { healed: true, from: STALE, to: CURRENT });
   });
 
-  test('no repo block: the heal still runs, and nothing can drift from an owner nobody typed', (t) => {
+  test('no repo block: the heal still runs, and nothing can drift from an owner nobody typed', () => {
     const { calls, lines, seams: injected } = seams({
       origin: `https://github.com/${STALE}.git\n`,
       resolved: { full_name: CURRENT },
     });
 
-    originHeal.run({ brandRoot: brandRoot(t), config: { brand: { id: 'acme' } }, ...injected });
+    originHeal.run({ brandRoot: brandRoot(), config: { brand: { id: 'acme' } }, ...injected });
 
     assert.strictEqual(calls.find((call) => call.includes('set-url')).at(-1), `https://github.com/${CURRENT}.git`);
     assert.strictEqual(lines.length, 1);
     assert.match(lines[0], /origin healed from/);
   });
 
-  test('drift: an origin GitHub serves under another owner than the derived source repo is stated, never rewritten', (t) => {
+  test('drift: an origin GitHub serves under another owner than the derived source repo is stated, never rewritten', () => {
     const { calls, lines, seams: injected } = seams({
       origin: `https://github.com/${CURRENT}.git\n`,
       resolved: { full_name: CURRENT },
     });
 
     const result = originHeal.run({
-      brandRoot: brandRoot(t),
+      brandRoot: brandRoot(),
       config: { brand: { id: 'acme' }, repo: { provider: 'github', owner: 'Other-Org' } },
       ...injected,
     });
@@ -296,7 +287,7 @@ describe('preludes', () => {
     assert.deepStrictEqual(result, { healed: false, reason: 'converged', drift: { origin: CURRENT, derived: 'Other-Org/acme-omega' } });
   });
 
-  test('drift: a RENAME is drift too, the whole slug compared, not the owner alone (#934)', (t) => {
+  test('drift: a RENAME is drift too, the whole slug compared, not the owner alone (#934)', () => {
     // GitHub redirects the old name to the new one under the SAME owner: the
     // heal follows it, and every reader still derives `<brand.id>-omega`.
     const { lines, seams: injected } = seams({
@@ -304,7 +295,7 @@ describe('preludes', () => {
       resolved: { full_name: 'Acme-Org/acme-site' },
     });
 
-    const result = originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
+    const result = originHeal.run({ brandRoot: brandRoot(), config: CONFIG, ...injected });
 
     assert.strictEqual(lines.length, 2);
     assert.match(lines[0], /origin healed from Acme-Org\/acme-omega to Acme-Org\/acme-site/);
@@ -312,14 +303,14 @@ describe('preludes', () => {
     assert.deepStrictEqual(result.drift, { origin: 'Acme-Org/acme-site', derived: CURRENT });
   });
 
-  test('a heal and a drift are two lines, the heal first', (t) => {
+  test('a heal and a drift are two lines, the heal first', () => {
     const { lines, seams: injected } = seams({
       origin: `https://github.com/${STALE}.git\n`,
       resolved: { full_name: CURRENT },
     });
 
     const result = originHeal.run({
-      brandRoot: brandRoot(t),
+      brandRoot: brandRoot(),
       config: { brand: { id: 'acme' }, repo: { provider: 'github', owner: 'Other-Org' } },
       ...injected,
     });
@@ -336,22 +327,14 @@ describe('preludes', () => {
       resolved: { full_name: CURRENT },
     });
     delete injected.log;
-    const out = [];
-    const err = [];
-    const original = { log: console.log, error: console.error };
-    console.log = (line) => out.push(line);
-    console.error = (line) => err.push(line);
+    const out = captureConsole(t, ['log']);
+    const err = captureConsole(t, ['error']);
 
-    try {
-      originHeal.run({
-        brandRoot: brandRoot(t),
-        config: { brand: { id: 'acme' }, repo: { provider: 'github', owner: 'Other-Org' } },
-        ...injected,
-      });
-    } finally {
-      console.log = original.log;
-      console.error = original.error;
-    }
+    originHeal.run({
+      brandRoot: brandRoot(),
+      config: { brand: { id: 'acme' }, repo: { provider: 'github', owner: 'Other-Org' } },
+      ...injected,
+    });
 
     assert.deepStrictEqual(out, [], 'a verb\'s stdout carries none of the prelude');
     assert.strictEqual(err.length, 2);
@@ -359,32 +342,32 @@ describe('preludes', () => {
     assert.match(err[1], /config derives Other-Org\/acme-omega/);
   });
 
-  test('a repo GitHub does not have is left alone, silently', (t) => {
+  test('a repo GitHub does not have is left alone, silently', () => {
     const { calls, lines, seams: injected } = seams({
       origin: `https://github.com/${STALE}.git\n`,
       resolved: null,
     });
 
-    originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
+    originHeal.run({ brandRoot: brandRoot(), config: CONFIG, ...injected });
 
     assert.deepStrictEqual(lines, []);
     assert.deepStrictEqual(calls.filter((call) => call.includes('set-url')), [], 'a slug that resolves to nothing is not a heal');
   });
 
-  test('offline is a no-op: a failing GitHub read never stops a verb', (t) => {
+  test('offline is a no-op: a failing GitHub read never stops a verb', () => {
     const { calls, lines, seams: injected } = seams({
       origin: `https://github.com/${STALE}.git\n`,
       resolved: new Error('gh api repos/Old-Org/acme-omega failed: network is unreachable'),
     });
 
-    originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
+    originHeal.run({ brandRoot: brandRoot(), config: CONFIG, ...injected });
 
     assert.deepStrictEqual(lines, []);
     assert.deepStrictEqual(calls.filter((call) => call.includes('set-url')), []);
   });
 
-  test('no `.git` at the brand root: no git call, so the heal can never reach an enclosing repo', (t) => {
-    const dir = scratch(t, 'omega-prelude-nogit-');
+  test('no `.git` at the brand root: no git call, so the heal can never reach an enclosing repo', () => {
+    const dir = mkTmp('omega-prelude-nogit-');
     const { calls, lines, seams: injected } = seams({ origin: `https://github.com/${STALE}.git\n` });
 
     originHeal.run({ brandRoot: dir, config: CONFIG, ...injected });
@@ -401,39 +384,37 @@ describe('preludes', () => {
     assert.deepStrictEqual(calls, []);
   });
 
-  test('a repo with no origin remote is a no-op', (t) => {
+  test('a repo with no origin remote is a no-op', () => {
     const { calls, lines, seams: injected } = seams({ origin: new Error('error: No such remote \'origin\'') });
 
-    originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
+    originHeal.run({ brandRoot: brandRoot(), config: CONFIG, ...injected });
 
     assert.deepStrictEqual(lines, []);
     assert.deepStrictEqual(calls.filter((call) => call[0] === 'resolve'), [], 'no remote, nothing to resolve');
   });
 
-  test('a non-GitHub origin is left alone', (t) => {
+  test('a non-GitHub origin is left alone', () => {
     const { calls, lines, seams: injected } = seams({ origin: `git@gitlab.com:${STALE}.git\n` });
 
-    originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
+    originHeal.run({ brandRoot: brandRoot(), config: CONFIG, ...injected });
 
     assert.deepStrictEqual(lines, []);
     assert.deepStrictEqual(calls.filter((call) => call.includes('set-url')), []);
   });
 
   // ---- Integration: one real CLI boot, one real git repo
-  test('a real CLI boot heals a redirected origin before the verb runs', (t) => {
+  test('a real CLI boot heals a redirected origin before the verb runs', () => {
     // The fixture is the sandbox brand's own config, copied into a scratch dir
     // with the `repo` block it does not declare, and git-init'd THERE: the
     // checked-in fixture lives inside this monorepo, so a `.git` and a remote of
     // its own would be a repo inside a repo and a real remote to rewrite.
-    const dir = scratch(t, 'omega-prelude-boot-');
+    const dir = mkTmp('omega-prelude-boot-');
     const config = JSON5.parse(fs.readFileSync(path.join(MONOREPO, 'brands', 'sandbox-brand', 'config', 'omega.json5'), 'utf8'));
     config.repo = { provider: 'github', owner: 'Omega-JS-Stack' };
     jetpack.write(path.join(dir, 'config', 'omega.json5'), `${JSON5.stringify(config, null, 2)}\n`);
     jetpack.write(path.join(dir, 'package.json'), '{ "name": "sandbox-brand", "private": true }\n');
 
-    const git = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim();
-    git('init', '-q', '-b', 'main');
-    git('remote', 'add', 'origin', 'https://github.com/Old-Org/sandbox-brand-omega.git');
+    withOrigin(dir, 'https://github.com/Old-Org/sandbox-brand-omega.git');
 
     // The one thing a test cannot have: GitHub following its own 301 and naming
     // where the repo lives now. The stale slug redirects to the transferred one;
@@ -450,9 +431,8 @@ describe('preludes', () => {
       '};',
     ].join('\n'));
 
-    const boot = () => spawnSync(process.execPath, [path.join(MONOREPO, 'packages', 'manager', 'src', 'cli-run.js'), 'version'], {
+    const boot = () => run(process.execPath, [path.join(MONOREPO, 'packages', 'manager', 'src', 'cli-run.js'), 'version'], {
       cwd: dir,
-      encoding: 'utf8',
       env: {
         ...process.env,
         OMEGA_SKIP_FRESHNESS: '1',       // the sibling boot step, not this one's business
@@ -463,20 +443,20 @@ describe('preludes', () => {
 
     const first = boot();
 
-    assert.strictEqual(first.status, 0, `the verb ran: ${first.stderr}`);
+    assert.strictEqual(first.status, 0, `the verb ran: ${describeRun(first)}`);
     assert.match(first.stderr, /origin healed from Old-Org\/sandbox-brand-omega to Omega-JS-Stack\/sandbox-brand-omega/);
     assert.match(first.stdout, /@omega\.js\/manager v/, 'the verb itself still ran');
     assert.doesNotMatch(first.stdout, /origin healed/, 'the heal never lands on the verb\'s stdout');
     assert.doesNotMatch(first.stderr, /config derives/, 'the config derives the repo GitHub serves it from');
-    assert.strictEqual(git('remote', 'get-url', 'origin'), 'https://github.com/Omega-JS-Stack/sandbox-brand-omega.git');
+    assert.strictEqual(runOk('git', ['-C', dir, 'remote', 'get-url', 'origin']).trim(), 'https://github.com/Omega-JS-Stack/sandbox-brand-omega.git');
 
     // A converged brand: the second boot mutates nothing and says nothing, which
     // is what makes the durable reconciler's walk report zero mutations.
     const second = boot();
 
-    assert.strictEqual(second.status, 0);
+    assert.strictEqual(second.status, 0, describeRun(second));
     assert.doesNotMatch(second.stderr, /origin healed/);
     assert.doesNotMatch(second.stderr, /config derives/);
-    assert.strictEqual(git('remote', 'get-url', 'origin'), 'https://github.com/Omega-JS-Stack/sandbox-brand-omega.git');
+    assert.strictEqual(runOk('git', ['-C', dir, 'remote', 'get-url', 'origin']).trim(), 'https://github.com/Omega-JS-Stack/sandbox-brand-omega.git');
   });
 });

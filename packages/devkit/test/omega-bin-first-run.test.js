@@ -11,11 +11,10 @@
  * checkout needs its `npm run prepare` before this case is meaningful.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, runOk, describeRun, SPAWN_DEADLINE } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 
 require('../src/test/temp-home.js');
@@ -30,8 +29,7 @@ const { stageTemplate } = require(path.join(MANAGER_PKG, 'test', 'lib', 'brand-t
 const NPM_CLI = path.join(path.dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
 
 function executable(file, body) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  jetpack.write(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 }
 
 /**
@@ -41,9 +39,9 @@ function executable(file, body) {
  * @returns {{ root: string, clone: string, fakeBin: string, npmLog: string }}
  */
 function stageTemplateCopy() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-first-run-')));
+  const root = mkTmp('omega-first-run-');
   const clone = stageTemplate(path.join(root, 'template-copy'));
-  assert.strictEqual(spawnSync('git', ['-C', clone, 'init', '-q']).status, 0, 'git init');
+  runOk('git', ['-C', clone, 'init', '-q']);
 
   fs.mkdirSync(path.join(clone, 'node_modules', '@omega.js'), { recursive: true });
   fs.symlinkSync(MANAGER_PKG, path.join(clone, 'node_modules', '@omega.js', 'manager'), 'dir');
@@ -79,16 +77,14 @@ describe('omega-bin-first-run', () => {
       npm_config_audit: 'false',
     };
 
-    const out = spawnSync(process.execPath, [NPM_CLI, 'start', '--', '--id=acme', '--targets=web', '--no-dev'], {
+    const out = run(process.execPath, [NPM_CLI, 'start', '--', '--id=acme', '--targets=web', '--no-dev'], {
       cwd: clone,
-      encoding: 'utf8',
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 180000,
+      deadline: 3 * SPAWN_DEADLINE,
     });
     const said = `${out.stdout}\n${out.stderr}`;
 
-    assert.strictEqual(out.status, 0, `npm start exited ${out.status}\n${said}`);
+    assert.strictEqual(out.status, 0, `npm start: ${describeRun(out)}\n${out.stdout}`);
     assert.doesNotMatch(said, /Unknown command/);
 
     // The template's package.json was taken over by the generated one
@@ -113,7 +109,5 @@ describe('omega-bin-first-run', () => {
     assert.strictEqual(npmCalls[0], `${clone}|install`, `the start script installed first: ${npmCalls.join(', ')}`);
     assert.ok(npmCalls.every((line) => !/\|(start|run dev)\b/.test(line)), `no dev stack through npm: ${npmCalls.join(', ')}`);
     assert.strictEqual(fs.existsSync(path.join(clone, 'logs', 'dev.log')), false, '--no-dev reached onboard: no dev stack ran');
-
-    fs.rmSync(root, { recursive: true, force: true });
   });
 });

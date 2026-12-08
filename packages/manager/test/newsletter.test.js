@@ -11,8 +11,7 @@
  * min-diff webhook patch, and the dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const net = require('node:net');
+const { describe, test, after, withEnv, applyEnv, freePort } = require('@omega.js/devkit/test');
 const WebSocket = require('ws');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
@@ -22,8 +21,7 @@ const service = require('../src/services/newsletter/index.js');
 const { emailProviderForRole } = require('@omega.js/config');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.BEEHIIV_API_KEY;
-delete process.env.OMEGA_WEBHOOK_KEY;
+after(applyEnv({ BEEHIIV_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined }));
 
 const DOMAIN = 'fixture-brand.test';
 const BRAND_NAME = 'Fixture Brand';
@@ -121,18 +119,6 @@ function runService(config, { beehiiv, options = {}, serviceData = {}, webhookKe
     options,
     serviceData,
     beehiivApi: beehiiv,
-  });
-}
-
-/** Ephemeral port for the automation server (parallel-safe). */
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
   });
 }
 
@@ -348,37 +334,37 @@ describe('newsletter', () => {
     });
 
     const port = await freePort();
-    process.env.OMEGA_EXTENSION_PORT = String(port);
     const ext = startFakeExtension(port);
 
     setBrowserOpener(async () => true); // the Enter gate always opens — never a real browser in tests
     const tty = openTtyPrompt();
     try {
-      const running = runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
-      await tty.answer('Create missing segments?', '\r');   // default: Automate via extension
-      await tty.answer('Press Enter to open the Beehiiv segments page', '\r');
-      await tty.answer('(enter)=done', '\r');               // publication selected — start the automation
-      const result = await running;
+      await withEnv({ OMEGA_EXTENSION_PORT: String(port) }, async () => {
+        const running = runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
+        await tty.answer('Create missing segments?', '\r');   // default: Automate via extension
+        await tty.answer('Press Enter to open the Beehiiv segments page', '\r');
+        await tty.answer('(enter)=done', '\r');               // publication selected: start the automation
+        const result = await running;
 
-      assert.strictEqual(result.status, 'success');
-      assert.deepStrictEqual(result.output.segments.missing, []);
-      assert.deepStrictEqual(result.output.segments.created, [BEEHIIV_SEGMENTS[0].name]);
+        assert.strictEqual(result.status, 'success');
+        assert.deepStrictEqual(result.output.segments.missing, []);
+        assert.deepStrictEqual(result.output.segments.created, [BEEHIIV_SEGMENTS[0].name]);
 
-      // The automation drove the real protocol: navigation to the segment
-      // builder, the trusted-typed name, and the save click
-      assert.strictEqual(ext.commands[0].command, 'navigate');
-      assert.strictEqual(ext.commands[0].params.url, 'https://app.beehiiv.com/segments/new');
-      const typed = ext.commands.find((c) => c.command === 'type');
-      assert.strictEqual(typed.params.text, BEEHIIV_SEGMENTS[0].name);
-      assert.ok(ext.commands.some((c) => c.command === 'evaluate' && c.params.expression.includes('save segment')));
+        // The automation drove the real protocol: navigation to the segment
+        // builder, the trusted-typed name, and the save click
+        assert.strictEqual(ext.commands[0].command, 'navigate');
+        assert.strictEqual(ext.commands[0].params.url, 'https://app.beehiiv.com/segments/new');
+        const typed = ext.commands.find((c) => c.command === 'type');
+        assert.strictEqual(typed.params.text, BEEHIIV_SEGMENTS[0].name);
+        assert.ok(ext.commands.some((c) => c.command === 'evaluate' && c.params.expression.includes('save segment')));
 
-      // Still zero Beehiiv API writes — creation happened in the browser
-      assert.deepStrictEqual(api.mutations(), []);
+        // Still zero Beehiiv API writes: creation happened in the browser
+        assert.deepStrictEqual(api.mutations(), []);
+      });
     } finally {
       tty.close();
       ext.stop();
       setBrowserOpener(null);
-      delete process.env.OMEGA_EXTENSION_PORT;
     }
   });
 

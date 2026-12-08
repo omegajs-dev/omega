@@ -5,19 +5,17 @@
  * Run: node --test scripts/agent-plugins-guard.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { execFileSync, spawnSync } = require('child_process');
+const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
-const { ROOT, readJson, project, brand, monorepo } = require('./agent-plugins-fixtures');
+const { ROOT, readJson, project, brand, monorepo, binOf } = require('./agent-plugins-fixtures');
 
 const GUARD_HOOK = path.join(ROOT, 'agent-plugins', 'claude', 'hooks', 'guard', 'run.sh');
 
 // An Edit payload carries no content; a Write carries what is about to land —
 // which is the only thing a brand-new shadow path can be judged on.
-const guard = (filePath, { content, env } = {}) => spawnSync(GUARD_HOOK, {
+const guard = (filePath, { content, env } = {}) => run(GUARD_HOOK, [], {
   input: JSON.stringify({
     hook_event_name: 'PreToolUse',
     tool_name: content === undefined ? 'Edit' : 'Write',
@@ -25,7 +23,6 @@ const guard = (filePath, { content, env } = {}) => spawnSync(GUARD_HOOK, {
       ? { file_path: filePath }
       : { file_path: filePath, content },
   }),
-  encoding: 'utf8',
   env: { ...process.env, ...(env || {}) },
 });
 
@@ -95,7 +92,6 @@ describe('agent-plugins-guard', () => {
       assert.match(result.stderr, /omega:guard/, `${rel} refusal lacks the hook name`);
       assert.match(result.stderr, names, `${rel} refusal does not name the real source to edit`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('guard: a generated header refuses the whole file', () => {
@@ -110,7 +106,6 @@ describe('agent-plugins-guard', () => {
       assert.strictEqual(result.status, 2, `${file} was let through`);
       assert.match(result.stderr, /omega:guard/);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('guard: a shadow copy is refused and names the framework file it mirrors', () => {
@@ -137,7 +132,6 @@ describe('agent-plugins-guard', () => {
       assert.match(result.stderr, /upstream-first/, `${rel} refusal does not say to file a framework issue`);
       assert.match(result.stderr, /omega:consumer-override:/, `${rel} refusal does not name the marker`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('guard: content is never guarded — a brand page named like a default is its own', () => {
@@ -146,10 +140,11 @@ describe('agent-plugins-guard', () => {
     // framework ships a default for is a page a brand is expected to write.
     for (const name of ['index.md', 'about.md', 'pricing.md', 'contact.md']) {
       const rel = `targets/web/src/pages/${name}`;
-      assert.strictEqual(guard(write(dir, rel, '# our own page\n')).status, 0, `${rel} was refused`);
-      assert.strictEqual(guard(path.join(dir, rel), { content: '# a fresh page\n' }).status, 0, `a new ${rel} was refused`);
+      const edit = guard(write(dir, rel, '# our own page\n'));
+      assert.strictEqual(edit.status, 0, `${rel} was refused: ${describeRun(edit)}`);
+      const fresh = guard(path.join(dir, rel), { content: '# a fresh page\n' });
+      assert.strictEqual(fresh.status, 0, `a new ${rel} was refused: ${describeRun(fresh)}`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('guard: the documented consumer entry files are free, and a union lane is not a shadow', () => {
@@ -166,9 +161,9 @@ describe('agent-plugins-guard', () => {
       'targets/backend/src/index.js',
     ];
     for (const rel of free) {
-      assert.strictEqual(guard(write(dir, rel, 'brand content\n')).status, 0, `${rel} was refused`);
+      const result = guard(write(dir, rel, 'brand content\n'));
+      assert.strictEqual(result.status, 0, `${rel} was refused: ${describeRun(result)}`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('guard: the marker in the first five lines passes the same file', () => {
@@ -177,12 +172,12 @@ describe('agent-plugins-guard', () => {
     assert.strictEqual(guard(write(dir, rel, 'a hand-written copy\n')).status, 2, 'the shadow was not refused to begin with');
 
     write(dir, rel, '<!-- omega:consumer-override: this brand ships its own head -->\n<head></head>\n');
-    assert.strictEqual(guard(path.join(dir, rel)).status, 0, 'the marker did not let the edit through');
+    const marked = guard(path.join(dir, rel));
+    assert.strictEqual(marked.status, 0, `the marker did not let the edit through: ${describeRun(marked)}`);
 
     // Below the first five lines it is a comment, not a marker.
     write(dir, rel, '1\n2\n3\n4\n5\n// omega:consumer-override: too late\n');
     assert.strictEqual(guard(path.join(dir, rel)).status, 2, 'a marker on line six counted');
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('guard: a NEW shadow path is judged on the content being written', () => {
@@ -194,20 +189,19 @@ describe('agent-plugins-guard', () => {
     assert.ok(refused.stderr.includes('@omega.js/web/core/_includes/core/head.html'));
 
     const allowed = guard(file, { content: '{% comment %}\n  omega:consumer-override: materialized by omega customize _includes/core/head.html\n{% endcomment %}\n' });
-    assert.strictEqual(allowed.status, 0, 'the marker in the written content did not let it through');
-    fs.rmSync(dir, { recursive: true, force: true });
+    assert.strictEqual(allowed.status, 0, `the marker in the written content did not let it through: ${describeRun(allowed)}`);
   });
 
   test('guard: OMEGA_CONSUMER_OVERRIDE=1 skips class 2 and never class 1', () => {
     const dir = guardBrand();
     const env = { OMEGA_CONSUMER_OVERRIDE: '1' };
     const shadow = write(dir, 'targets/web/src/_includes/core/head.html', 'a hand-written copy\n');
-    assert.strictEqual(guard(shadow, { env }).status, 0, 'the env flag did not skip the shadow check');
+    const flagged = guard(shadow, { env });
+    assert.strictEqual(flagged.status, 0, `the env flag did not skip the shadow check: ${describeRun(flagged)}`);
 
     for (const rel of ['node_modules/@omega.js/web/core/css/main.scss', 'targets/web/dist/index.html', 'targets/backend/database.rules.json']) {
       assert.strictEqual(guard(path.join(dir, rel), { env }).status, 2, `${rel} escaped through the env flag`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('case 15: a brand whose installed framework lacks the layout the guard reads is let through', () => {
@@ -230,13 +224,12 @@ describe('agent-plugins-guard', () => {
       'targets/backend/src/routes/general/email/post.js',
     ]) {
       const result = guard(write(dir, rel, 'a hand-written file\n'));
-      assert.strictEqual(result.status, 0, `${rel} was refused on a layout the guard cannot read: ${result.stderr}`);
+      assert.strictEqual(result.status, 0, `${rel} was refused on a layout the guard cannot read: ${describeRun(result)}`);
     }
 
     // No install at all reads the same: nothing to mirror, nothing refused
     fs.rmSync(path.join(dir, 'node_modules'), { recursive: true, force: true });
     assert.strictEqual(guard(path.join(dir, 'targets/web/src/_includes/core/head.html')).status, 0);
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('guard: plain brand files and the brand\'s own rules source are free', () => {
@@ -251,9 +244,9 @@ describe('agent-plugins-guard', () => {
       'config/omega.json5',
     ];
     for (const rel of free) {
-      assert.strictEqual(guard(write(dir, rel, 'brand content\n')).status, 0, `${rel} was refused`);
+      const result = guard(write(dir, rel, 'brand content\n'));
+      assert.strictEqual(result.status, 0, `${rel} was refused: ${describeRun(result)}`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('guard: the monorepo itself is never guarded', () => {
@@ -269,53 +262,44 @@ describe('agent-plugins-guard', () => {
       'packages/web/dist/index.js',
       'packages/web/core/_includes/core/head.html',
     ]) {
-      assert.strictEqual(guard(write(dir, rel, 'crew content\n')).status, 0, `${rel} was guarded inside the monorepo`);
+      const result = guard(write(dir, rel, 'crew content\n'));
+      assert.strictEqual(result.status, 0, `${rel} was guarded inside the monorepo: ${describeRun(result)}`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('guard: a project that is not a brand, and a missing jq, fail open', () => {
     const plain = project({ name: 'somebody-else', dependencies: { react: '^19.0.0' } });
     assert.strictEqual(guard(write(plain, 'node_modules/react/index.js', 'x\n')).status, 0);
-    fs.rmSync(plain, { recursive: true, force: true });
 
-    const nothing = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-guard-bare-'));
+    const nothing = mkTmp('omega-guard-bare-');
     fs.mkdirSync(path.join(nothing, '.git'));
-    assert.strictEqual(guard(path.join(nothing, 'dist', 'index.js')).status, 0, 'a directory with no manifest was guarded');
-    fs.rmSync(nothing, { recursive: true, force: true });
+    const bare = guard(path.join(nothing, 'dist', 'index.js'));
+    assert.strictEqual(bare.status, 0, `a directory with no manifest was guarded: ${describeRun(bare)}`);
 
     // No jq: a PATH carrying every other tool the script uses, and not that one.
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-guard-bin-'));
-    for (const tool of ['env', 'bash', 'cat', 'dirname', 'basename', 'head', 'grep']) {
-      const real = execFileSync('command', ['-v', tool], { shell: '/bin/bash', encoding: 'utf8' }).trim();
-      fs.symlinkSync(real, path.join(bin, tool));
-    }
     const dir = guardBrand();
-    const jqless = guard(path.join(dir, 'targets', 'web', 'dist', 'index.html'), { env: { PATH: bin } });
-    assert.strictEqual(jqless.status, 0, `no jq did not fail open: ${jqless.stderr}`);
-    fs.rmSync(bin, { recursive: true, force: true });
-    fs.rmSync(dir, { recursive: true, force: true });
+    const jqless = guard(path.join(dir, 'targets', 'web', 'dist', 'index.html'), { env: { PATH: binOf(['env', 'bash', 'cat', 'dirname', 'basename', 'head', 'grep']) } });
+    assert.strictEqual(jqless.status, 0, `no jq did not fail open: ${describeRun(jqless)}`);
   });
 
   test('guard: a relative file_path fails open instead of walking forever', () => {
     // No .git anywhere up the tree, which is what exposes the loop: a walk that
     // only stops at a git root never stops when `dirname` bottoms out at ".".
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-guard-rel-'));
+    const dir = mkTmp('omega-guard-rel-');
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'a-brand', dependencies: { '@omega.js/manager': '^1.0.0' } }));
     // `dirname` of a relative path bottoms out at "." and stays there, so an
     // unanchored walk never terminates. Both walks refuse a non-absolute dir.
-    const result = spawnSync('timeout', ['10', GUARD_HOOK], {
+    const result = run(GUARD_HOOK, [], {
       input: JSON.stringify({
         hook_event_name: 'PreToolUse',
         tool_name: 'Edit',
         tool_input: { file_path: 'targets/web/src/_includes/core/head.html' },
       }),
       cwd: dir,
-      encoding: 'utf8',
+      deadline: 10000,
     });
-    assert.notStrictEqual(result.status, 124, 'the hook spun forever on a relative path');
-    assert.strictEqual(result.status, 0, `a relative path did not fail open: ${result.stderr}`);
-    fs.rmSync(dir, { recursive: true, force: true });
+    assert.strictEqual(result.timedOut, false, 'the hook spun forever on a relative path');
+    assert.strictEqual(result.status, 0, `a relative path did not fail open: ${describeRun(result)}`);
   });
 
   test('guard: hooks.json wires the guard as a third PreToolUse Write|Edit command', () => {

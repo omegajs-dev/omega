@@ -22,7 +22,7 @@ const SCRIPT = `
   process.stdout.write(Buffer.from([0xff, 0x0f, 0x00, 0x01]));
 `;
 
-/** Run SCRIPT under the guard with the given env, capturing both streams raw; `assert` is the one the case hands in. */
+/** Run SCRIPT under the guard with the given env, capturing both streams raw. */
 function run(env) {
   const result = spawnSync(process.execPath, ['--require', GUARD, '-e', SCRIPT], {
     env: { ...process.env, ...env },

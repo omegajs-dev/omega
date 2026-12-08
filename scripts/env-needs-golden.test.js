@@ -10,16 +10,15 @@
  * Run: node --test scripts/env-needs-golden.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, silenceConsole } = require('@omega.js/devkit/test');
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const FIXTURE = path.join(__dirname, 'env-needs-golden.json');
 const UPDATE = process.env.UPDATE_GOLDEN === '1';
-const SCRATCH = fs.mkdtempSync(path.join(os.tmpdir(), 'env-needs-golden-'));
+const SCRATCH = mkTmp('env-needs-golden-');
 
 // The env the group's setup replaced, restored whole by its cleanup.
 let savedProcessEnv;
@@ -206,28 +205,12 @@ function refusedKeys(call) {
 }
 
 /**
- * Run a caller with its printed lines dropped: a pass line is no answer.
- * @param {Function} call - The caller.
- * @returns {*} What it returned.
- */
-function quietly(call) {
-  const saved = { log: console.log, info: console.info };
-  console.log = () => {};
-  console.info = () => {};
-  try {
-    return call();
-  } finally {
-    Object.assign(console, saved);
-  }
-}
-
-/**
  * The publishing service's keys step: the ship keys it refuses on.
  * @param {object} config - The manager's brand config.
  * @returns {string[]} Sorted key names.
  */
 function publishingKeysAnswer(config) {
-  const result = quietly(() => publishingKeys({ brandConfig: config, shipping: shipTargets(config) }));
+  const result = publishingKeys({ brandConfig: config, shipping: shipTargets(config) });
   return sortedUnique(result.status === 'error' ? result.output.keys.missing : []);
 }
 
@@ -295,7 +278,7 @@ function answersFor(brandRoot, config, targets) {
     }
     if (type === 'desktop') {
       answers[at('desktop.assertBakeRules')] = refusedKeys(() => bakeDefinitions(process.env, { config: view, mode: { build: true } }));
-      answers[at('desktop.assertShipKeys')] = quietly(() => refusedKeys(() => assertShipKeys({ config: view, env: process.env })));
+      answers[at('desktop.assertShipKeys')] = refusedKeys(() => assertShipKeys({ config: view, env: process.env }));
     }
     if (type === 'extension') {
       answers[at('extension.assertBakeRules')] = refusedKeys(() => readBakedEnv(process.env, { config: view, build: true }));
@@ -490,7 +473,6 @@ describe('env-needs-golden', () => {
     }
 
     replaceEnv(savedProcessEnv);
-    fs.rmSync(SCRATCH, { recursive: true, force: true });
   });
 
   test('the fixture records exactly the configs this file builds', { skip: UPDATE || false }, () => {
@@ -538,7 +520,9 @@ describe('env-needs-golden', () => {
   });
 
   for (const [name, build] of Object.entries(CONFIGS)) {
-    test(`${name}: every caller answers as recorded, apart from the named disagreements`, () => {
+    test(`${name}: every caller answers as recorded, apart from the named disagreements`, (t) => {
+      // A caller's printed pass line is no answer.
+      silenceConsole(t);
       recorded[name] = record(build());
 
       if (!UPDATE) {

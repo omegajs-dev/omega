@@ -67,6 +67,7 @@
     "./command-path": "./src/command-path.js",
     "./machine-tools": "./src/machine-tools.js",
     "./parse-audit": "./src/parse-audit.js",
+    "./escape-regex": "./src/escape-regex.js",
     "./strip-dev-blocks": "./src/strip-dev-blocks.js",
     "./strip-dev-blocks-plugin": "./src/strip-dev-blocks-plugin.js",
     "./empty-modules-plugin": "./src/empty-modules-plugin.js",

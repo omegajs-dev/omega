@@ -27,9 +27,7 @@
  * Real brand monorepos on disk; no script is ever spawned.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { mkdtempSync } = require('node:fs');
-const { tmpdir } = require('node:os');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -45,7 +43,7 @@ const BASE = { brand: { id: 'b', name: 'B', url: 'https://b.test' } };
  * `projectType` (omitted = the firebase default) and carrying `scripts`.
  */
 function makeBrand({ projectType, scripts = {}, files = {} } = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'omega-backend-mode-'));
+  const root = mkTmp('omega-backend-mode-');
   const backend = { type: 'backend', ...(projectType ? { projectType } : {}) };
 
   jetpack.write(join(root, 'config', 'omega.json5'), JSON.stringify({ ...BASE, targets: { web: { type: 'web' }, backend } }, null, 2));
@@ -128,10 +126,8 @@ describe('backend-custom-mode', () => {
   });
 
   // ─── The Firebase-only check ─────────────────────────────────────────────────
-  test('the testing service stops demanding a firebase.json a custom backend has no reason to carry', () => {
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+  test('the testing service stops demanding a firebase.json a custom backend has no reason to carry', (t) => {
+    const lines = captureConsole(t);
 
     const recorder = { passed: [], failed: [], notes: [] };
     const record = {
@@ -141,19 +137,15 @@ describe('backend-custom-mode', () => {
       note: (name, detail) => recorder.notes.push(`${name}: ${detail}`),
     };
 
-    try {
-      const root = makeBrand({ projectType: 'custom', files: { 'targets/backend/dist/package.json': { name: 'staged' } } });
-      checkTargetFiles(record, backendEntry(root));
-    } finally {
-      console.log = originalLog;
-    }
+    const root = makeBrand({ projectType: 'custom', files: { 'targets/backend/dist/package.json': { name: 'staged' } } });
+    checkTargetFiles(record, backendEntry(root));
 
     assert.deepStrictEqual(recorder.failed, [], 'a custom backend has no firebase.json and that is correct');
     assert.ok(recorder.passed.includes('backend: staged dist/'), 'the build output is still checked — a custom backend still stages');
     assert.ok(recorder.notes.some((note) => note.includes('firebase.json') && note.includes('custom')), `the skipped check must say WHY it did not run: ${JSON.stringify(recorder.notes)}`);
   });
 
-  test('a firebase-mode backend still fails without its firebase.json', () => {
+  test('a firebase-mode backend still fails without its firebase.json', (t) => {
     const recorder = { passed: [], failed: [], notes: [] };
     const record = {
       pass: (name) => recorder.passed.push(name),
@@ -161,15 +153,9 @@ describe('backend-custom-mode', () => {
       warn: () => {},
       note: (name, detail) => recorder.notes.push(`${name}: ${detail}`),
     };
-    const lines = [];
-    const originalLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+    const lines = captureConsole(t);
 
-    try {
-      checkTargetFiles(record, backendEntry(makeBrand()));
-    } finally {
-      console.log = originalLog;
-    }
+    checkTargetFiles(record, backendEntry(makeBrand()));
 
     assert.ok(recorder.failed.some((entry) => entry.name === 'backend: firebase.json'));
   });

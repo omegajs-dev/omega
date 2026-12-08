@@ -9,7 +9,7 @@
  * guarantee, and the honest error on missing build output.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -207,7 +207,7 @@ describe('testing', () => {
     assert.ok(report.output.results.passed.includes('backend: API health'));
   });
 
-  test('testing: a brand on a default Pages host with no project id skips the API health with the one reason, zero fetches', async () => {
+  test('testing: a brand on a default Pages host with no project id skips the API health with the one reason, zero fetches', async (t) => {
     const root = stageBrand();
     const targets = [stageBackendTarget(root, { installed: '5.9.0' })];
     const fetch = fakeFetch({});
@@ -218,14 +218,8 @@ describe('testing', () => {
     });
 
     // The dimmed checks are the report's console lines, not its result object
-    const lines = [];
-    const original = console.log;
-    console.log = (...args) => { lines.push(args.join(' ')); };
-    try {
-      await runService(config, { root, targets, fetch, exec });
-    } finally {
-      console.log = original;
-    }
+    const lines = captureConsole(t);
+    await runService(config, { root, targets, fetch, exec });
 
     assert.deepStrictEqual(fetch.calls, []);
     assert.strictEqual(lines.some((line) => line.includes(PAGES_REASON)), true, 'the skip names the default-address reason');

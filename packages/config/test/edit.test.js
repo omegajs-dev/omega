@@ -6,35 +6,14 @@
  * objects, array elements), the already-equal skip that makes reruns
  * byte-identical, the never-write-corrupt verification, and the file-level
  * writeConfigValues contract on a scaffold-shaped brand config.
- *
- * Fixtures are built under packages/config/.temp/ (gitignored), matching the
- * devkit test convention.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
 
 const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues } = require('../src/index.js');
-
-const TEMP_ROOT = path.join(__dirname, '..', '.temp');
-
-// Build a fixture tree ({ 'relative/path': contents }) and return its root.
-function makeFixture(name, files) {
-  const root = path.join(TEMP_ROOT, `${name}-${process.pid}`);
-  fs.rmSync(root, { recursive: true, force: true });
-  for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  return root;
-}
-
-function cleanup(t, root) {
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-}
 
 // A nasty hand-authored config: line + block comments, blank lines, mixed
 // quotes, trailing commas, a comment-documented null awaiting writeback.
@@ -365,9 +344,8 @@ describe('edit', () => {
   });
 
   // ─── writeConfigValues (file-level) ───
-  test('writeConfigValues edits config/omega.json5 in place and reports applied paths', (t) => {
-    const root = makeFixture('write-values', { 'config/omega.json5': NASTY });
-    cleanup(t, root);
+  test('writeConfigValues edits config/omega.json5 in place and reports applied paths', () => {
+    const root = writeTree({ 'config/omega.json5': NASTY }, 'omega-config-write-values-');
 
     const report = writeConfigValues(root, {
       'marketing.campaigns.providers.sendgrid.listId': 'sg-9',
@@ -390,23 +368,21 @@ describe('edit', () => {
     assert.strictEqual(fs.readFileSync(report.path, 'utf8'), written);
   });
 
-  test('writeConfigValues resolves the target-root location (staged functions/config is never a writeback target) and throws when no config exists', (t) => {
+  test('writeConfigValues resolves the target-root location (staged functions/config is never a writeback target) and throws when no config exists', () => {
     // src/dist pillar: a backend target's AUTHORED config is config/omega.json5 at
     // the target root; functions/config/omega.json5 is staged compose output and
     // must never be edited (the next stage would overwrite it).
-    const backend = makeFixture('write-backend', {
+    const backend = writeTree({
       'config/omega.json5': `{\n  brand: { id: 'b' },\n}\n`,
       'functions/config/omega.json5': `// staged output — never a writeback target\n{ brand: { id: 'b' } }\n`,
-    });
-    cleanup(t, backend);
+    }, 'omega-config-write-backend-');
 
     const report = writeConfigValues(backend, { 'brand.name': 'B' });
     assert.strictEqual(report.path, path.join(backend, 'config', 'omega.json5'));
     assert.strictEqual(JSON5.parse(fs.readFileSync(report.path, 'utf8')).brand.name, 'B');
     assert.ok(!fs.readFileSync(path.join(backend, 'functions', 'config', 'omega.json5'), 'utf8').includes('"B"'), 'staged file untouched');
 
-    const empty = makeFixture('write-empty', { 'README.md': 'no config here' });
-    cleanup(t, empty);
+    const empty = writeTree({ 'README.md': 'no config here' }, 'omega-config-write-empty-');
     assert.throws(() => writeConfigValues(empty, { 'brand.id': 'x' }), { message: /No omega\.json5 found/ });
   });
 
@@ -521,9 +497,8 @@ describe('edit', () => {
     assert.deepStrictEqual(parsed.targets.backend, [{ id: 'main' }, { id: 'worker' }]);
   });
 
-  test('removeConfigValues: reports what it removed, dry-run writes nothing, reruns are no-ops', (t) => {
-    const root = makeFixture('remove-values', { 'config/omega.json5': CONVERTED });
-    cleanup(t, root);
+  test('removeConfigValues: reports what it removed, dry-run writes nothing, reruns are no-ops', () => {
+    const root = writeTree({ 'config/omega.json5': CONVERTED }, 'omega-config-remove-values-');
     const configPath = path.join(root, 'config', 'omega.json5');
 
     const planned = removeConfigValues(root, ['targets.web.download', 'targets.web.extension'], { dryRun: true });
@@ -544,7 +519,7 @@ describe('edit', () => {
   });
 
   // ─── A list position in a file path: the seo sidecar's shape ───
-  test('writeConfigFileValues and removeConfigFileValues take a [N] position: the item key lands and goes, comments kept', (t) => {
+  test('writeConfigFileValues and removeConfigFileValues take a [N] position: the item key lands and goes, comments kept', () => {
     const source = `// SEO sidecar: one content item
 {
   github: {
@@ -559,8 +534,7 @@ describe('edit', () => {
   },
 }
 `;
-    const root = makeFixture('file-values-position', { 'config/seo.json5': source });
-    cleanup(t, root);
+    const root = writeTree({ 'config/seo.json5': source }, 'omega-config-file-values-position-');
     const file = path.join(root, 'config', 'seo.json5');
 
     writeConfigFileValues(file, { 'github.content[0].owner': 'Acme' });

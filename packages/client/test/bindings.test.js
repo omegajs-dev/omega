@@ -97,16 +97,14 @@ describe('bindings', () => {
       };
     }
 
-    test('Bindings on the auth.user root (#945) > should render a getter and evaluate a condition through a real User', async () => {
+    test('Bindings on the auth.user root (#945) > should render a getter and evaluate a condition through a real User', async (t) => {
       await beforeHook3();
       await beforeEachHook();
       const bindings = getOmega().bindings;
       const $plan = boundElement('auth.user.plan');
       const $paid = boundElement('@show auth.user.active === true');
       const $free = boundElement('@hide auth.user.active === true');
-      const original = document.querySelectorAll;
-
-      document.querySelectorAll = (selector) => (selector === '[data-omega-bind]' ? [$plan, $paid, $free] : []);
+      t.mock.method(document, 'querySelectorAll', (selector) => (selector === '[data-omega-bind]' ? [$plan, $paid, $free] : []));
 
       try {
         const user = new User(
@@ -126,7 +124,6 @@ describe('bindings', () => {
         assert.strictEqual($paid.hasAttribute('hidden'), true);
         assert.strictEqual($free.hasAttribute('hidden'), false);
       } finally {
-        document.querySelectorAll = original;
         bindings.clear();
       }
     });

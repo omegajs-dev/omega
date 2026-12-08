@@ -12,9 +12,7 @@
  * operation, and writes nothing when a walk passes through it.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { mkdtempSync } = require('node:fs');
-const { tmpdir } = require('node:os');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -26,7 +24,7 @@ const BRAND_ID = 'fixture-brand';
 
 /** A temp brand monorepo with one desktop target and a signing tree in place. */
 function stageBrand() {
-  const root = mkdtempSync(join(tmpdir(), 'omega-disperse-'));
+  const root = mkTmp('omega-disperse-');
   const targetPath = join(root, 'targets', 'desktop');
   jetpack.dir(targetPath);
 
@@ -83,8 +81,6 @@ describe('disperse', () => {
 
     assert.strictEqual(result.status, 'skipped');
     assert.strictEqual(result.reason, 'no operations');
-
-    jetpack.remove(brand.root);
   });
 
   test('disperse: a run through it succeeds and writes nothing into the target', async () => {
@@ -96,7 +92,5 @@ describe('disperse', () => {
     assert.strictEqual(result.output, null, 'an op-less service produces no output');
     assert.strictEqual(jetpack.exists(join(brand.root, 'targets', 'desktop', 'config')), false, 'nothing is copied into the target');
     assert.strictEqual(jetpack.read(join(brand.root, '.omega', 'certificates', 'apple', 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12')), 'p12-bytes', 'and the tree is left exactly where it is, to be read in place');
-
-    jetpack.remove(brand.root);
   });
 });

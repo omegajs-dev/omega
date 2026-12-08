@@ -6,11 +6,12 @@ const { getOmega, TEST_CONFIG, setPathPrefix, createOmega, clearStorage, dispose
 const beforeEachHook = clearStorage;
 
 // Minimal fetch stand-in: the transport boundary is the only seam, and the
-// poll's manifest is the one thing it asks for. Records every request URL.
-function fetchStub() {
+// poll's manifest is the one thing it asks for. Records every request URL, for
+// the length of case <t>.
+function fetchStub(t) {
   const calls = [];
 
-  global.fetch = async (url) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
     calls.push(url);
 
     return {
@@ -20,7 +21,7 @@ function fetchStub() {
       // so nothing here reaches the reload branch.
       json: async () => ({ timestamp: Date.now() - (1000 * 60 * 60 * 24) }),
     };
-  };
+  });
 
   return calls;
 }
@@ -36,7 +37,6 @@ describe('version-check', () => {
     let restorePrefix;
 
     const afterEachHook = () => {
-      delete global.fetch;
       restorePrefix?.();
       restorePrefix = null;
     };
@@ -45,7 +45,7 @@ describe('version-check', () => {
       await beforeEachHook();
       t.after(afterEachHook);
       restorePrefix = setPathPrefix('/workkit');
-      const calls = fetchStub();
+      const calls = fetchStub(t);
 
       const omega = getOmega();
       await omega.initialize({ ...TEST_CONFIG });
@@ -58,7 +58,7 @@ describe('version-check', () => {
     test('Version check under a URL-path mount > should leave the unprefixed poll byte-identical', async (t) => {
       await beforeEachHook();
       t.after(afterEachHook);
-      const calls = fetchStub();
+      const calls = fetchStub(t);
 
       const omega = getOmega();
       await omega.initialize({ ...TEST_CONFIG });

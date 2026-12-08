@@ -7,6 +7,7 @@
 // macOS only (osascript).
 
 const { execFileSync } = require('child_process');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const client = require('./client');
 
 const build = require('../../build.js');
@@ -21,7 +22,7 @@ async function portUp() {
 // Electron mains (dev AND stray test instances) + the npm-start chain
 // (mgr start / gulp) belonging to THIS project.
 function devProcsAlive() {
-  const escaped = process.cwd().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegex(process.cwd());
   try {
     const out = execFileSync('pgrep', ['-f', `${escaped}/node_modules/(electron/dist|\\.bin/(mgr start|gulp))`]);
     return out.toString().trim().split('\n').filter(Boolean).length;

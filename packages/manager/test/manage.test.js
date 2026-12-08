@@ -5,10 +5,10 @@
  * an unloadable brand config (secret-shaped keys).
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 
 const { recordBrand } = require('@omega.js/config');
 
@@ -30,31 +30,14 @@ let restoreClaude;
 
 // Fixture brands must never reach a real Cloudflare/Namecheap/Google account
 // via shell-exported credentials — those services must skip in every e2e run
-delete process.env.CLOUDFLARE_TOKEN;
-delete process.env.NAMECHEAP_USERNAME;
-delete process.env.NAMECHEAP_API_KEY;
-delete process.env.GOOGLE_CLIENT_ID;
-delete process.env.GOOGLE_CLIENT_SECRET;
-delete process.env.RECAPTCHA_SITE_KEY;
-delete process.env.RECAPTCHA_SECRET_KEY;
-delete process.env.META_ACCESS_TOKEN;
-delete process.env.TIKTOK_ACCESS_TOKEN;
-delete process.env.SENDGRID_API_KEY;
-delete process.env.OMEGA_WEBHOOK_KEY;
-delete process.env.BEEHIIV_API_KEY;
-delete process.env.STRIPE_SECRET_KEY;
-delete process.env.PAYPAL_CLIENT_SECRET;
-delete process.env.CHARGEBEE_API_KEY;
-delete process.env.SLAPFORM_SERVICE_ACCOUNT;
-delete process.env.CHATSY_SERVICE_ACCOUNT;
-delete process.env.REPLYIFY_SERVICE_ACCOUNT;
-delete process.env.SERVER_SERVICE_ACCOUNT;
-delete process.env.APPLE_API_ISSUER;
-delete process.env.APPLE_API_KEY_ID;
-delete process.env.APPLE_TEAM_ID;
-delete process.env.CSC_KEY_PASSWORD;
-delete process.env.APPLE_KEYCHAIN_PASSWORD;
-delete process.env.ACCOUNT_PASSWORD_SEED;
+after(applyEnv(Object.fromEntries([
+  'CLOUDFLARE_TOKEN', 'NAMECHEAP_USERNAME', 'NAMECHEAP_API_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
+  'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN', 'SENDGRID_API_KEY',
+  'OMEGA_WEBHOOK_KEY', 'BEEHIIV_API_KEY', 'STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'CHARGEBEE_API_KEY',
+  'SLAPFORM_SERVICE_ACCOUNT', 'CHATSY_SERVICE_ACCOUNT', 'REPLYIFY_SERVICE_ACCOUNT', 'SERVER_SERVICE_ACCOUNT',
+  'APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID', 'CSC_KEY_PASSWORD', 'APPLE_KEYCHAIN_PASSWORD',
+  'ACCOUNT_PASSWORD_SEED',
+].map((name) => [name, undefined]))));
 
 // ─── Fixture staging ─────────────────────────────────────────────────────────
 
@@ -84,7 +67,7 @@ fs.writeFileSync(path.join(__dirname, 'dist', 'index.html'), '<!doctype html><ti
 `;
 
 function stageBrand({ config = BRAND_CONFIG, targets = true } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-brand-'));
+  const root = mkTmp('omega-manager-brand-');
 
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({
     name: 'fixture-brand',
@@ -129,19 +112,6 @@ const FAKE_FETCH_200 = { fetch: async () => ({ status: 200, json: async () => ({
 
 // ─── Lanes (#228) ────────────────────────────────────────────────────────────
 
-/** captureLog for an async run (the walk + its printed walkthrough/summary). */
-async function captureLogAsync(fn) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    await fn();
-  } finally {
-    console.log = original;
-  }
-  return lines.join('\n');
-}
-
 describe('manage', () => {
   before(() => {
     restoreClaude = createMachine({
@@ -177,7 +147,7 @@ describe('manage', () => {
   test('resolveBrandRoot: a brand nested in a parent workspace\'s targets/ dir still resolves (sandbox-brand case)', () => {
     // {outer}/targets/my-brand/{config,targets/web}: no config above my-brand,
     // so my-brand is the brand root even though it sits under a targets/ dir
-    const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-outer-'));
+    const outer = mkTmp('omega-manager-outer-');
     const brandRoot = path.join(outer, 'targets', 'my-brand');
     fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
     fs.writeFileSync(path.join(brandRoot, 'config', 'omega.json5'), BRAND_CONFIG);
@@ -189,7 +159,7 @@ describe('manage', () => {
   });
 
   test('resolveBrandRoot: null outside any brand', () => {
-    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-empty-'));
+    const empty = mkTmp('omega-manager-empty-');
     assert.strictEqual(resolveBrandRoot(empty), null);
   });
 
@@ -284,28 +254,16 @@ describe('manage', () => {
   // environment never decides which key the walk judges.
   test('runManage: the env chain reads the brand .env.production overlay, whatever the shell says', async () => {
     const root = stageBrand();
-    const saved = { ENVIRONMENT: process.env.ENVIRONMENT, OMEGA_ENVIRONMENT: process.env.OMEGA_ENVIRONMENT };
 
     fs.writeFileSync(path.join(root, '.env'), 'FIXTURE_OVERLAY_KEY="from-the-base"\n');
     fs.writeFileSync(path.join(root, '.env.development'), 'FIXTURE_OVERLAY_KEY="from-the-development-overlay"\n');
     fs.writeFileSync(path.join(root, '.env.production'), 'FIXTURE_OVERLAY_KEY="from-the-production-overlay"\n');
 
-    try {
-      delete process.env.FIXTURE_OVERLAY_KEY;
-      delete process.env.OMEGA_ENVIRONMENT;
-      process.env.ENVIRONMENT = 'development';
-
+    await withEnv({ FIXTURE_OVERLAY_KEY: undefined, OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' }, async () => {
       await runManage(root, { ...FAKE_FETCH_200 });
 
-      assert.strictEqual(process.env.FIXTURE_OVERLAY_KEY, 'from-the-production-overlay', 'the manage lane pins production — a development shell never swaps the overlay');
-    } finally {
-      delete process.env.FIXTURE_OVERLAY_KEY;
-      for (const [key, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+      assert.strictEqual(process.env.FIXTURE_OVERLAY_KEY, 'from-the-production-overlay', 'the manage lane pins production: a development shell never swaps the overlay');
+    });
   });
 
   test('runManage: full loop — workspace, update (build), testing all pass; run output + gitignore written', async () => {
@@ -509,13 +467,12 @@ describe('manage', () => {
     assert.deepStrictEqual(Object.keys(report.results), ['workspace']);
   });
 
-  test('runManage: on a boot lane, preflight still names what MANAGE owes — without walking or failing it (#228)', async () => {
+  test('runManage: on a boot lane, preflight still names what MANAGE owes, without walking or failing it (#228)', async (t) => {
     const root = stageBrand();
 
-    let report;
-    const log = await captureLogAsync(async () => {
-      report = await runManage(root, { lane: 'boot' });
-    });
+    const lines = captureConsole(t);
+    const report = await runManage(root, { lane: 'boot' });
+    const log = lines.join('\n');
 
     // The full setup's gaps are still reported…
     assert.match(log, /⚑ Preflight/);
@@ -565,7 +522,7 @@ describe('manage', () => {
     assert.match(report.results.workspace.error, /create targets\/backend\//);
   });
 
-  test('#1032 case 8: a backend missing the Firebase CLI gets the line once, and the walk goes on', async () => {
+  test('#1032 case 8: a backend missing the Firebase CLI gets the line once, and the walk goes on', async (t) => {
     const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
     // The probe seam (options.execFn): only the Firebase CLI's probe fails
     const execFn = toolProbe('firebase');
@@ -579,16 +536,8 @@ describe('manage', () => {
     fs.mkdirSync(path.join(root, 'targets', 'backend'));
     fs.writeFileSync(path.join(root, 'targets', 'backend', 'package.json'), JSON.stringify({ name: 'fixture-backend', private: true }));
 
-    let report;
-    const lines = [];
-    const methods = ['log', 'warn', 'error'];
-    const originals = methods.map((method) => console[method]);
-    methods.forEach((method) => { console[method] = (...args) => lines.push(args.join(' ')); });
-    try {
-      report = await runManage(root, { ...FAKE_FETCH_200, execFn });
-    } finally {
-      methods.forEach((method, i) => { console[method] = originals[i]; });
-    }
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const report = await runManage(root, { ...FAKE_FETCH_200, execFn });
     const output = lines.join('\n');
 
     assert.strictEqual(output.split(line).length - 1, 1, `the line prints once: ${output}`);
@@ -597,33 +546,27 @@ describe('manage', () => {
 
   // #677: membership is a fact of the brand, so the header states it on EVERY
   // run: the id and where the company is, or that there is none.
-  test('runManage: the header always states the company: none, here, or not on this machine', async () => {
-    const lines = [];
-    const log = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+  test('runManage: the header always states the company: none, here, or not on this machine', async (t) => {
+    const lines = captureConsole(t);
     const companyLine = () => lines.filter((line) => line.includes('Company:')).pop();
 
-    try {
-      const standalone = stageBrand();
-      await runManage(standalone, { service: 'workspace' });
-      assert.match(companyLine(), /Company:\s+none$/);
+    const standalone = stageBrand();
+    await runManage(standalone, { service: 'workspace' });
+    assert.match(companyLine(), /Company:\s+none$/);
 
-      const orphan = stageBrand({
-        config: `{ brand: { id: 'fixture-brand' }, company: { id: 'nowhere-co' }, targets: { web: { type: 'web' } } }`,
-      });
-      await runManage(orphan, { service: 'workspace' });
-      assert.match(companyLine(), /Company:\s+nowhere-co \(not on this machine\)$/);
+    const orphan = stageBrand({
+      config: `{ brand: { id: 'fixture-brand' }, company: { id: 'nowhere-co' }, targets: { web: { type: 'web' } } }`,
+    });
+    await runManage(orphan, { service: 'workspace' });
+    assert.match(companyLine(), /Company:\s+nowhere-co \(not on this machine\)$/);
 
-      const parent = stageBrand();
-      recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixture-co.test' });
-      const child = stageBrand({
-        config: `{ brand: { id: 'fixture-brand' }, company: { id: 'fixture-co' }, targets: { web: { type: 'web' } } }`,
-      });
-      await runManage(child, { service: 'workspace' });
-      assert.match(companyLine(), new RegExp(`Company:\\s+fixture-co \\(${parent.replace(/\//g, '\\/')}\\)$`));
-    } finally {
-      console.log = log;
-    }
+    const parent = stageBrand();
+    recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixture-co.test' });
+    const child = stageBrand({
+      config: `{ brand: { id: 'fixture-brand' }, company: { id: 'fixture-co' }, targets: { web: { type: 'web' } } }`,
+    });
+    await runManage(child, { service: 'workspace' });
+    assert.match(companyLine(), new RegExp(`Company:\\s+fixture-co \\(${escapeRegex(parent)}\\)$`));
   });
 
   test('runManage: disabled brand is skipped whole', async () => {

@@ -6,11 +6,11 @@
  * The install and the dev stack go through the process seam and never really run.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, withEnv, captureConsole, runOk, withOrigin } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 
 const {
-  calls, folder, git, emptyGitConfig, withOrigin, readConfig, pluginInstalled, captureConsole, quietly, driveWizard, ENTER_THE_REST,
+  calls, folder, emptyGitConfig, readConfig, pluginInstalled, CONSOLE_METHODS, quietly, driveWizard, ENTER_THE_REST,
 } = require('./lib/onboard-seams.js');
 require('@omega.js/devkit/test/temp-home');
 
@@ -21,16 +21,10 @@ const { stageTemplate } = require('./lib/brand-template.js');
 
 pluginInstalled();
 
-// Node runs a test's after functions oldest first, so a test empties the global config
-// once: a second restore would run last and leave the first empty config behind.
-const emptied = new WeakSet();
-
-/** Point git at an empty global config for this test; `name` sets the work tree's own user. */
-function gitIdentity(t, dir, name) {
-  if (!emptied.has(t)) emptyGitConfig(t);
-  emptied.add(t);
-  git(dir, 'init', '-q');
-  if (name) git(dir, 'config', 'user.name', name);
+/** A work tree at <dir>; `name` sets its own user. Run it inside `withEnv(emptyGitConfig(), ...)`. */
+function gitIdentity(dir, name) {
+  runOk('git', ['-C', dir, 'init', '-q']);
+  if (name) runOk('git', ['-C', dir, 'config', 'user.name', name]);
   return dir;
 }
 
@@ -38,28 +32,28 @@ const since = (mark, kind) => calls.slice(mark).filter((call) => call.kind === k
 
 describe('onboard-first-run', () => {
   // ─── The brand id ────────────────────────────────────────────────────────────
-  test('#1023 case 5: a first run in a folder named acme-omega, with no flags and no terminal, makes the brand acme', async () => {
+  test('#1023 case 5: a first run in a folder named acme-omega, with no flags and no terminal, makes the brand acme', async (t) => {
     const root = stageTemplate(folder('acme-omega'));
 
-    const { report } = await quietly(() => runOnboard(root, { dev: false }));
+    const { report } = await quietly(t, () => runOnboard(root, { dev: false }));
 
     assert.strictEqual(report.firstRun, true);
     assert.strictEqual(readConfig(root).brand.id, 'acme');
   });
 
-  test('#1023 case 6: an origin of someone/acme-omega makes the brand acme', async () => {
-    const root = stageTemplate(withOrigin(folder('my-clone'), 'someone/acme-omega'));
+  test('#1023 case 6: an origin of someone/acme-omega makes the brand acme', async (t) => {
+    const root = stageTemplate(withOrigin(folder('my-clone'), 'https://github.com/someone/acme-omega.git'));
 
-    const { report } = await quietly(() => runOnboard(root, { dev: false }));
+    const { report } = await quietly(t, () => runOnboard(root, { dev: false }));
 
     assert.strictEqual(report.firstRun, true);
     assert.strictEqual(readConfig(root).brand.id, 'acme');
   });
 
-  test('#1023 case 7: an origin repo named my-site with the id acme prints the mismatch line and carries on', async () => {
-    const root = stageTemplate(withOrigin(folder('my-site'), 'someone/my-site'));
+  test('#1023 case 7: an origin repo named my-site with the id acme prints the mismatch line and carries on', async (t) => {
+    const root = stageTemplate(withOrigin(folder('my-site'), 'https://github.com/someone/my-site.git'));
 
-    const { report, output } = await quietly(() => runOnboard(root, { id: 'acme', dev: false }));
+    const { report, output } = await quietly(t, () => runOnboard(root, { id: 'acme', dev: false }));
 
     assert.ok(output.includes('Your repo is named my-site. OMEGA expects acme-omega. Rename it: gh repo rename acme-omega'), `the mismatch line: ${output}`);
     assert.strictEqual(report.valid, true, 'the run carried on');
@@ -67,11 +61,11 @@ describe('onboard-first-run', () => {
   });
 
   // ─── The handover ────────────────────────────────────────────────────────────
-  test('#1023 case 8: a first run writes the project, then installs, then starts the dev stack', async () => {
+  test('#1023 case 8: a first run writes the project, then installs, then starts the dev stack', async (t) => {
     const root = stageTemplate(folder('acme-omega'));
     const mark = calls.length;
 
-    const { report } = await quietly(() => runOnboard(root, { id: 'acme' }));
+    const { report } = await quietly(t, () => runOnboard(root, { id: 'acme' }));
 
     assert.strictEqual(report.firstRun, true);
     const kinds = calls.slice(mark).map((call) => call.kind);
@@ -88,11 +82,11 @@ describe('onboard-first-run', () => {
     assert.strictEqual(report.devExitCode, 0);
   });
 
-  test('#1023 case 8: --no-dev stops before the dev stack', async () => {
+  test('#1023 case 8: --no-dev stops before the dev stack', async (t) => {
     const root = stageTemplate(folder('acme-omega'));
     const mark = calls.length;
 
-    const { report } = await quietly(() => runOnboard(root, { id: 'acme', dev: false }));
+    const { report } = await quietly(t, () => runOnboard(root, { id: 'acme', dev: false }));
 
     assert.strictEqual(report.firstRun, true);
     assert.strictEqual(readConfig(root).brand.id, 'acme', 'the project is written');
@@ -100,11 +94,11 @@ describe('onboard-first-run', () => {
     assert.notStrictEqual(typeof report.devExitCode, 'number');
   });
 
-  test('#1023 case 8: a first run with zero targets starts no dev stack and prints the command that adds one', async () => {
+  test('#1023 case 8: a first run with zero targets starts no dev stack and prints the command that adds one', async (t) => {
     const root = stageTemplate(folder('acme-omega'));
     const mark = calls.length;
 
-    const { report, output } = await quietly(() => runOnboard(root, { id: 'acme', targets: 'none' }));
+    const { report, output } = await quietly(t, () => runOnboard(root, { id: 'acme', targets: 'none' }));
 
     assert.strictEqual(report.firstRun, true);
     assert.deepStrictEqual(since(mark, 'dev'), [], 'no dev stack');
@@ -115,11 +109,8 @@ describe('onboard-first-run', () => {
     const root = folder('plain-brand');
     const mark = calls.length;
     const tty = openTtyPrompt();
-    const capture = captureConsole();
-    t.after(() => {
-      tty.close();
-      capture.restore();
-    });
+    const lines = captureConsole(t, CONSOLE_METHODS);
+    t.after(() => tty.close());
 
     const run = runOnboard(root, { id: 'plain', name: 'Plain', url: 'https://plain.test', targets: 'web' });
     const { report, asked } = await driveWizard(tty, run, { ...ENTER_THE_REST, 'Run manage now?': 'n\r' });
@@ -127,7 +118,7 @@ describe('onboard-first-run', () => {
     assert.strictEqual(report.firstRun, false);
     assert.ok(asked.includes('Run manage now?'), 'manage was offered');
     assert.strictEqual(report.manageExitCode, null);
-    assert.match(capture.text(), /next steps/i);
+    assert.match(lines.join('\n'), /next steps/i);
     assert.deepStrictEqual(calls.slice(mark), [], 'no install and no dev stack outside a first run');
   });
 
@@ -135,29 +126,27 @@ describe('onboard-first-run', () => {
   test('a git user name writes no contact person, in a terminal and without one, and nothing asks for one', async (t) => {
     const flags = { name: 'Graceful', url: 'https://graceful.test', targets: 'web', manage: false };
 
-    const typed = gitIdentity(t, folder('typed'), 'Grace Hopper');
-    const tty = openTtyPrompt();
-    t.after(() => tty.close());
-    await driveWizard(tty, runOnboard(typed, { id: 'typed', ...flags }), ENTER_THE_REST);
-    await assert.rejects(tty.waitFor('Contact person', 0), { message: /Timed out/ }, 'the wizard asks for no contact person');
-    tty.close();
-    assert.deepStrictEqual(readConfig(typed).brand.contact, { email: 'support@graceful.test' });
+    await withEnv(emptyGitConfig(), async () => {
+      const typed = gitIdentity(folder('typed'), 'Grace Hopper');
+      const tty = openTtyPrompt();
+      t.after(() => tty.close());
+      await driveWizard(tty, runOnboard(typed, { id: 'typed', ...flags }), ENTER_THE_REST);
+      assert.ok(!tty.streams.getRendered().includes('Contact person'), 'the wizard asks for no contact person');
+      tty.close();
+      assert.deepStrictEqual(readConfig(typed).brand.contact, { email: 'support@graceful.test' });
 
-    const headless = gitIdentity(t, folder('headless'), 'Grace Hopper');
-    await quietly(() => runOnboard(headless, { id: 'headless', ...flags }));
-    assert.deepStrictEqual(readConfig(headless).brand.contact, { email: 'support@graceful.test' }, 'no terminal writes none either');
+      const headless = gitIdentity(folder('headless'), 'Grace Hopper');
+      await quietly(t, () => runOnboard(headless, { id: 'headless', ...flags }));
+      assert.deepStrictEqual(readConfig(headless).brand.contact, { email: 'support@graceful.test' }, 'no terminal writes none either');
+    });
   });
 
   // ─── Help ────────────────────────────────────────────────────────────────────
-  test('#1023 case 12: the "New here?" block in omega help shows the template path', async () => {
-    const capture = captureConsole();
-    try {
-      await new Main({}).process({ _: ['help'] });
-    } finally {
-      capture.restore();
-    }
+  test('#1023 case 12: the "New here?" block in omega help shows the template path', async (t) => {
+    const lines = captureConsole(t, CONSOLE_METHODS);
+    await new Main({}).process({ _: ['help'] });
 
-    const text = capture.text();
+    const text = lines.join('\n');
     const block = text.slice(text.indexOf('New here?'));
     assert.ok(text.includes('New here?'), `the block is there: ${text}`);
     assert.match(block, /brand-template/, 'it starts from the template');

@@ -1,12 +1,27 @@
 /**
  * @omega.js/devkit/test: the monorepo's test door. It passes on everything
  * `workkit-core/test` exports (Node's case functions and the kit's helpers; the
- * kit's door loads its own stdout guard) and adds `steps` and the two response
- * checks, `assertSuccess` and `assertError`. A suite takes `assert` from Node.
+ * kit's door loads its own stdout guard) and adds `steps`, the two response
+ * checks, `assertSuccess` and `assertError`, `withEnv`, `applyEnv`,
+ * `silenceConsole`, `captureConsole`, `captureWrites`, `freePort`,
+ * `describeRun`, `runOk`, `withOrigin`, `trackedFiles` and `writeTree`. A suite
+ * takes `assert` from Node.
  */
 
 const kit = require('workkit-core/test');
 const { assertSuccess, assertError } = require('./http-matchers.js');
 const { steps } = require('./steps.js');
+const { withEnv, applyEnv } = require('./with-env.js');
+const { silenceConsole } = require('./silence-console.js');
+const { captureConsole } = require('./capture-console.js');
+const { captureWrites } = require('./capture-writes.js');
+const { freePort } = require('./free-port.js');
+const { describeRun } = require('./describe-run.js');
+const { runOk } = require('./run-ok.js');
+const { withOrigin } = require('./with-origin.js');
+const { trackedFiles } = require('./tracked-files.js');
+const { writeTree } = require('./write-tree.js');
 
-module.exports = { ...kit, steps, assertSuccess, assertError };
+module.exports = {
+  ...kit, steps, assertSuccess, assertError, withEnv, applyEnv, silenceConsole, captureConsole, captureWrites, freePort, describeRun, runOk, withOrigin, trackedFiles, writeTree,
+};

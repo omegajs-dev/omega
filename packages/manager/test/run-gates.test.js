@@ -3,36 +3,9 @@
 // pass-through), needsInteractiveSkip (#32 warned step-aside shape).
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { PassThrough } = require('node:stream');
-const { setPromptStreams } = require('@omega.js/devkit/prompt');
+const { describe, test, withEnv, captureConsole } = require('@omega.js/devkit/test');
+const { withStreams } = require('@omega.js/devkit/test/prompt-streams');
 const { canPrompt, dryRunPlan, needsInteractiveSkip } = require('../src/lib/run-gates.js');
-
-/** Route prompts through a fake TTY (or non-TTY) input for one callback. */
-function withStreams(isTTY, fn) {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  input.isTTY = isTTY;
-  output.isTTY = isTTY;
-  setPromptStreams({ input, output });
-  try {
-    return fn();
-  } finally {
-    setPromptStreams(null);
-  }
-}
-
-/** Run fn with console.log captured; returns { result, text }. */
-function captureLog(fn) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    return { result: fn(), text: lines.join('\n') };
-  } finally {
-    console.log = original;
-  }
-}
 
 describe('run-gates', () => {
   test('canPrompt: true on a TTY without dryRun, false with dryRun, false off-TTY', () => {
@@ -50,25 +23,19 @@ describe('run-gates', () => {
   test('canPrompt: OMEGA_NON_INTERACTIVE=1 forces false on a TTY — the one headless switch (#228)', () => {
     withStreams(true, () => {
       assert.strictEqual(canPrompt({}), true, 'TTY baseline');
-      process.env.OMEGA_NON_INTERACTIVE = '1';
-      try {
-        assert.strictEqual(canPrompt({}), false);
-      } finally {
-        delete process.env.OMEGA_NON_INTERACTIVE;
-      }
+      withEnv({ OMEGA_NON_INTERACTIVE: '1' }, () => assert.strictEqual(canPrompt({}), false));
       assert.strictEqual(canPrompt({}), true, 'restored after env cleared');
     });
   });
 
-  test('dryRunPlan: prints the canonical line and passes the result through', () => {
+  test('dryRunPlan: prints the canonical line and passes the result through', (t) => {
     const planned = { output: { list: { planned: 'create' } } };
-    const { result, text } = captureLog(() => dryRunPlan('create list "News"', planned));
-    assert.strictEqual(result, planned);
-    assert.match(text, /⊘ Dry run — would create list "News"/);
+    const lines = captureConsole(t);
+    assert.strictEqual(dryRunPlan('create list "News"', planned), planned);
+    assert.match(lines.splice(0).join('\n'), /⊘ Dry run \S would create list "News"/);
 
-    const bare = captureLog(() => dryRunPlan('enable email routing'));
-    assert.strictEqual(bare.result, undefined);
-    assert.match(bare.text, /⊘ Dry run — would enable email routing/);
+    assert.strictEqual(dryRunPlan('enable email routing'), undefined);
+    assert.match(lines.splice(0).join('\n'), /⊘ Dry run \S would enable email routing/);
   });
 
   test('needsInteractiveSkip: warned return with the #32 marker under the operation key', () => {

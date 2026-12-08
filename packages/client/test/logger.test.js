@@ -24,22 +24,16 @@ describe('logger', () => {
 
     // Capture one console[method] call; returns its raw args.
     const captured = {};
-    const originals = {};
-    const beforeEachHook2 = () => {
+    const beforeEachHook2 = (t) => {
       ['log', 'info', 'warn', 'error', 'debug'].forEach((method) => {
-        originals[method] = console[method];
-        console[method] = (...args) => { captured[method] = args; };
+        t.mock.method(console, method, (...args) => { captured[method] = args; });
       });
-    };
-    const afterEachHook = () => {
-      Object.keys(originals).forEach((method) => { console[method] = originals[method]; });
     };
 
     test('Logger Module > prefixes exactly [@omega.js/client:<module>] with no timestamp', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
+      beforeEachHook2(t);
       createLogger('push').log('Subscribed');
       assert.strictEqual(captured.log[0], '[@omega.js/client:push]');
       assert.strictEqual(captured.log[1], 'Subscribed');
@@ -48,8 +42,7 @@ describe('logger', () => {
     test('Logger Module > carries sub-module segments verbatim', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
+      beforeEachHook2(t);
       createLogger('push:sync').log('Synced');
       assert.strictEqual(captured.log[0], '[@omega.js/client:push:sync]');
     });
@@ -57,8 +50,7 @@ describe('logger', () => {
     test('Logger Module > exposes log/info/warn/error/debug, each routed to its own console method', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
+      beforeEachHook2(t);
       const logger = createLogger('verts');
       ['log', 'info', 'warn', 'error', 'debug'].forEach((method) => {
         logger[method]('m', { a: 1 });
@@ -71,8 +63,7 @@ describe('logger', () => {
     test('Logger Module > exposes the tag itself', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
-      t.after(afterEachHook);
+      beforeEachHook2(t);
       assert.strictEqual(createLogger('device').tag, '[@omega.js/client:device]');
     });
   }

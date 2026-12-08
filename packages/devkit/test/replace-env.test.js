@@ -3,15 +3,14 @@
  * exactly the given set, and a child spawned after it sees that same set.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { spawnSync } = require('node:child_process');
+const { describe, test, run } = require('@omega.js/devkit/test');
 
 const { replaceEnv } = require('../src/test/replace-env.js');
 
 // The names a child sees in its own env, for the two this file sets.
 function childSees() {
   const script = 'process.stdout.write(JSON.stringify([process.env.OMEGA_REPLACE_KEEP, process.env.OMEGA_REPLACE_DROP]))';
-  return JSON.parse(spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' }).stdout);
+  return JSON.parse(run(process.execPath, ['-e', script]).stdout);
 }
 
 describe('replaceEnv', () => {

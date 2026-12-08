@@ -12,7 +12,7 @@
  * are plain GET reads whose ANSWERS are the whole point of that step, so they
  * come from stubs.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole, withOrigin } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -53,7 +53,7 @@ function brandConfig(extra = {}) {
  * @returns {string} The brand root.
  */
 function brandRoot(isPrivate) {
-  const root = jetpack.tmpDir({ prefix: 'omega-repo-' }).cwd();
+  const root = mkTmp('omega-repo-');
   jetpack.write(path.join(root, 'package.json'), {
     name: 'fixture-brand',
     ...(isPrivate === undefined ? {} : { private: isPrivate }),
@@ -210,18 +210,13 @@ function workflow(on, runsOn = `${'$'}{{ fromJSON('["self-hosted","windows","ev-
  * Everything the walk printed, so a case can read the warning LINE rather than
  * only the result it rides in on.
  *
+ * @param {import('node:test').TestContext} t - The case whose console is captured.
  * @param {function} body - The run.
  * @returns {Promise<{result: object, lines: string[]}>} The run's result and output.
  */
-async function captureRun(body) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(' '));
-  try {
-    return { ...(await body()), lines };
-  } finally {
-    console.log = original;
-  }
+async function captureRun(t, body) {
+  const lines = captureConsole(t);
+  return { ...(await body()), lines };
 }
 
 
@@ -242,7 +237,7 @@ async function captureRun(body) {
  * @returns {{ root: string, targets: object[] }}
  */
 function brandWithTarget({ target, brandEnv = '', extra = {} }) {
-  const root = jetpack.tmpDir({ prefix: 'omega-repo-secrets-' }).cwd();
+  const root = mkTmp('omega-repo-secrets-');
 
   jetpack.write(path.join(root, 'package.json'), { name: 'fixture-brand', private: true, workspaces: ['targets/*'] });
   jetpack.write(path.join(root, 'config', 'omega.json5'), JSON.stringify({
@@ -258,9 +253,7 @@ function brandWithTarget({ target, brandEnv = '', extra = {} }) {
 
   // A real checkout of the brand's own SOURCE repo: the origin gate the walk's
   // setup and the publisher share reads it (#934), and it agrees.
-  const { execFileSync } = require('node:child_process');
-  execFileSync('git', ['-C', root, 'init', '-q']);
-  execFileSync('git', ['-C', root, 'remote', 'add', 'origin', `https://github.com/${SOURCE}.git`]);
+  withOrigin(root, `https://github.com/${SOURCE}.git`);
 
   return { root, targets: [{ name: target, dir: `targets/${target}`, path: targetPath, target }] };
 }
@@ -288,9 +281,7 @@ describe('repo', () => {
     // name, so the owner-only compare this replaced would have walked on and
     // ensured fixture-org/fixture-brand-omega beside the repo origin points at.
     const root = brandRoot(true);
-    const { execFileSync } = require('node:child_process');
-    execFileSync('git', ['-C', root, 'init', '-q']);
-    execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/fixture-org/fixture-brand-site.git']);
+    withOrigin(root, 'https://github.com/fixture-org/fixture-brand-site.git');
 
     const execFn = ghWorld();
 
@@ -617,8 +608,8 @@ describe('repo', () => {
   // this says what ELSE could reach it. A workflow with a job on the box fires on
   // a dispatch and nothing else, so a `push` or `pull_request` trigger in one is
   // warned on by name.
-  test('runners: a push trigger in a workflow that targets a self-hosted runner warns, naming the file and the trigger (#875)', async () => {
-    const { result, lines } = await captureRun(() => runDesktop(
+  test('runners: a push trigger in a workflow that targets a self-hosted runner warns, naming the file and the trigger (#875)', async (t) => {
+    const { result, lines } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:\n  push:\n    branches: [main]') } },
     ));
@@ -634,8 +625,8 @@ describe('repo', () => {
     assert.match(warning, /self-hosted/);
   });
 
-  test('runners: a pull_request trigger is warned on too, and both are named at once (#875)', async () => {
-    const { result } = await captureRun(() => runDesktop(
+  test('runners: a pull_request trigger is warned on too, and both are named at once (#875)', async (t) => {
+    const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': workflow('  push:\n  pull_request:\n  workflow_dispatch:') } },
     ));
@@ -648,8 +639,8 @@ describe('repo', () => {
     assert.match(result.warned.at(-1).reason, /desktop-build\.yml \(push\), desktop-build\.yml \(pull_request\)/);
   });
 
-  test('runners: the dispatch-only workflows a brand actually composes warn about nothing (#875)', async () => {
-    const { result } = await captureRun(() => runDesktop(
+  test('runners: the dispatch-only workflows a brand actually composes warn about nothing (#875)', async (t) => {
+    const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:') } },
     ));
@@ -659,8 +650,8 @@ describe('repo', () => {
     assert.strictEqual(result.output.runners.strayTriggers, undefined);
   });
 
-  test('runners: a push trigger on a HOSTED-runner workflow is nobody\'s emergency (#875)', async () => {
-    const { result } = await captureRun(() => runDesktop(
+  test('runners: a push trigger on a HOSTED-runner workflow is nobody\'s emergency (#875)', async (t) => {
+    const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'web-build.yml': workflow('  push:\n  workflow_dispatch:', 'ubuntu-latest') } },
     ));
@@ -668,8 +659,8 @@ describe('repo', () => {
     assert.strictEqual(result.status, 'success');
   });
 
-  test('runners: a trigger with a trailing COMMENT is still a stray trigger (B3)', async () => {
-    const { result } = await captureRun(() => runDesktop(
+  test('runners: a trigger with a trailing COMMENT is still a stray trigger (B3)', async (t) => {
+    const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:\n  push: # only main, for now') } },
     ));
@@ -678,8 +669,8 @@ describe('repo', () => {
     assert.deepStrictEqual(result.output.runners.strayTriggers, [{ file: 'desktop-build.yml', trigger: 'push' }]);
   });
 
-  test('runners: a FLOW-style trigger is still a stray trigger (C7)', async () => {
-    const { result } = await captureRun(() => runDesktop(
+  test('runners: a FLOW-style trigger is still a stray trigger (C7)', async (t) => {
+    const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:\n  push: { branches: [main] }') } },
     ));
@@ -688,12 +679,12 @@ describe('repo', () => {
     assert.deepStrictEqual(result.output.runners.strayTriggers, [{ file: 'desktop-build.yml', trigger: 'push' }]);
   });
 
-  test('runners: the QUOTED `"on":` key reads like the bare one (C7)', async () => {
+  test('runners: the QUOTED `"on":` key reads like the bare one (C7)', async (t) => {
     // YAML 1.1 reads a bare `on` as the boolean true, so a quoted key is a
     // spelling a real workflow carries, not a curiosity.
     const quoted = workflow('  workflow_dispatch:\n  push:').replace(/^on:$/m, '"on":');
 
-    const { result } = await captureRun(() => runDesktop(
+    const { result } = await captureRun(t, () => runDesktop(
       { groups: ALLOWING },
       { workflows: { 'desktop-build.yml': quoted } },
     ));
@@ -702,8 +693,8 @@ describe('repo', () => {
     assert.deepStrictEqual(result.output.runners.strayTriggers, [{ file: 'desktop-build.yml', trigger: 'push' }]);
   });
 
-  test('runners: a stray trigger never softens the runner-group ERROR it rides with (#875)', async () => {
-    const { result } = await captureRun(() => runDesktop(
+  test('runners: a stray trigger never softens the runner-group ERROR it rides with (#875)', async (t) => {
+    const { result } = await captureRun(t, () => runDesktop(
       { groups: { runner_groups: [{ name: 'Default', allows_public_repositories: false }] } },
       { workflows: { 'desktop-build.yml': workflow('  push:') } },
     ));

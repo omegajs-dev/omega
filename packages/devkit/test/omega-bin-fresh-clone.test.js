@@ -15,11 +15,9 @@
  * needs its `npm run prepare` before this case is meaningful.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 
 const PACKAGES = path.join(__dirname, '..', '..');
 const BACKEND_BIN = path.join(PACKAGES, 'backend', 'bin', 'omega');
@@ -31,7 +29,7 @@ const MANAGER_PKG = path.join(PACKAGES, 'manager');
  * @returns {string} The clone directory.
  */
 function stageFreshClone() {
-  const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-fresh-clone-'));
+  const clone = mkTmp('omega-fresh-clone-');
   fs.mkdirSync(path.join(clone, '.git'), { recursive: true }); // bound the dispatcher's walk
   fs.writeFileSync(
     path.join(clone, 'package.json'),
@@ -51,21 +49,18 @@ describe('omega-bin-fresh-clone', () => {
     const clone = stageFreshClone();
 
     // --help keeps the run print-only: the wizard itself prompts and writes.
-    const out = spawnSync(process.execPath, [path.join(clone, 'node_modules', '.bin', 'omega'), 'onboard', '--help'], {
+    const out = run(process.execPath, [path.join(clone, 'node_modules', '.bin', 'omega'), 'onboard', '--help'], {
       cwd: clone,
-      encoding: 'utf8',
       // The local-dist freshness heal can rebuild and re-exec; a monorepo-dev
       // convenience, not part of this contract.
       env: Object.assign({}, process.env, { OMEGA_SKIP_FRESHNESS: '1' }),
     });
 
-    assert.strictEqual(out.status, 0, `the clone's omega bin exited ${out.status}\n${out.stderr}`);
+    assert.strictEqual(out.status, 0, `the clone's omega bin: ${describeRun(out)}`);
     assert.doesNotMatch(out.stderr, /Unknown command/, 'the backend CLI must never see a manager verb');
     assert.doesNotMatch(out.stdout, /Unknown command/);
     assert.match(out.stdout, /brand orchestration/, 'the manager\'s own help answered');
     assert.match(out.stdout, /omega onboard/, 'the verb the template README tells a stranger to run');
     assert.match(out.stderr, /no target context found from [\s\S]*running @omega\.js\/manager/);
-
-    fs.rmSync(clone, { recursive: true, force: true });
   });
 });

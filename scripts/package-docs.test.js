@@ -8,8 +8,7 @@
  * Run: node --test scripts/package-docs.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { execFileSync } = require('node:child_process');
+const { describe, test, run, describeRun, trackedFiles } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -17,9 +16,7 @@ const ROOT = path.join(__dirname, '..');
 const PACKAGE_DOCS = /^packages\/([^/]+)\/docs\//;
 const RETIRED_PATH = /packages\/(backend|client|desktop|extension|web)\/docs([^a-zA-Z0-9_-]|$)/;
 
-function git(args) {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-}
+const git = (args) => run('git', args, { cwd: ROOT });
 
 describe('package-docs', () => {
   test('no package but the manager has a docs/ folder on disk', () => {
@@ -29,20 +26,15 @@ describe('package-docs', () => {
   });
 
   test('no package but the manager tracks a docs/ folder', () => {
-    const tracked = git(['ls-files', '-z', '--', 'packages/*/docs/'])
-      .split('\0')
+    const tracked = trackedFiles(ROOT, ['packages/*/docs/'], { untracked: false })
       .filter((file) => PACKAGE_DOCS.test(file) && file.match(PACKAGE_DOCS)[1] !== 'manager');
     assert.deepStrictEqual(tracked, [], 'these docs belong in docs/<framework>/');
   });
 
   test('no tracked file outside CHANGELOG.md names a package docs/ path', () => {
-    let hits = '';
-    try {
-      hits = git(['grep', '-nE', RETIRED_PATH.source, '--', '.', ':(exclude)CHANGELOG.md']);
-    } catch (error) {
-      // git grep exits 1 when nothing matches, which is the passing case.
-      if (error.status !== 1) throw error;
-    }
-    assert.deepStrictEqual(hits.split('\n').filter(Boolean), [], 'point these at docs/<framework>/');
+    const hits = git(['grep', '-nE', RETIRED_PATH.source, '--', '.', ':(exclude)CHANGELOG.md']);
+    // git grep exits 1 when nothing matches, which is the passing case.
+    assert.ok(hits.status === 0 || hits.status === 1, describeRun(hits));
+    assert.deepStrictEqual(hits.stdout.split('\n').filter(Boolean), [], 'point these at docs/<framework>/');
   });
 });

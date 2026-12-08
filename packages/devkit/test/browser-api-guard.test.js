@@ -8,6 +8,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -52,10 +53,6 @@ const EXCLUDED = new Set([
 const SKIPPED_DIRS = new Set(['dist', 'vendor', 'node_modules', 'test']);
 const SHIPPED_TEST_DIRS = new Set(['packages/web/core/js/pages/test']);
 const SOURCE_FILE = /\.(?:js|mjs|cjs)$/;
-
-function escapeRegex(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 // The API's own text, without a call's `(`: `AbortSignal.timeout`, `.at`.
 function coreOf(api) {

@@ -7,9 +7,8 @@
  * Real files, real prompts over fake TTY streams — nothing mocked.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const JSON5 = require('json5');
 
@@ -25,7 +24,7 @@ const AUTHORED = `// Fixture Brand — the owner's own file, comments and all.
 `;
 
 function stageBrand(config = AUTHORED) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-workspace-company-'));
+  const root = mkTmp('omega-workspace-company-');
   fs.mkdirSync(path.join(root, 'config'));
   fs.writeFileSync(path.join(root, 'config', 'omega.json5'), config);
   return root;
@@ -80,7 +79,7 @@ describe('workspace-company', () => {
     assert.strictEqual(fs.readFileSync(path.join(unanswered, 'config', 'omega.json5'), 'utf8'), before);
 
     // A brand with no config at all is the config operation's report, not ours
-    assert.strictEqual(await companyOp(opContext(unanswered, { brandRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bare-')) })), null);
+    assert.strictEqual(await companyOp(opContext(unanswered, { brandRoot: mkTmp('omega-bare-') })), null);
   });
 
   test('company: the one answer rule — a brand id, "self", or blank', () => {

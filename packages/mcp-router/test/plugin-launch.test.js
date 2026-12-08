@@ -10,10 +10,9 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { spawn, spawnSync } = require('node:child_process');
+const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const PLUGIN_DIR = path.join(__dirname, '..', '..', '..', 'agent-plugins', 'claude');
@@ -36,15 +35,13 @@ lines.on('line', (line) => {
 lines.on('close', () => process.exit(0));
 `;
 
-const tmpdir = (label) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `plugin-launch-${label}-`)));
-
 /**
  * A brand root with @omega.js/mcp-router installed in the package's real shape, its code the stub.
  * @param {object} [options]
  * @param {boolean} [options.prepared=true] - false leaves only `package.json` and `bin/`, as a never-prepared checkout has
  */
 function brandWithRouter({ prepared = true } = {}) {
-  const brand = tmpdir('brand');
+  const brand = mkTmp('plugin-launch-brand-');
   const pkg = path.join(brand, 'node_modules', '@omega.js', 'mcp-router');
   fs.mkdirSync(path.join(pkg, 'bin'), { recursive: true });
   fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({
@@ -68,7 +65,7 @@ function brandWithRouter({ prepared = true } = {}) {
 
 /** The plugin as a machine fetches it from GitHub: the folder alone, with no install around it. */
 function fetchedPlugin() {
-  const copy = path.join(tmpdir('fetched'), 'claude');
+  const copy = path.join(mkTmp('plugin-launch-fetched-'), 'claude');
   fs.cpSync(PLUGIN_DIR, copy, { recursive: true });
   return copy;
 }
@@ -163,7 +160,7 @@ describe('plugin-launch', () => {
   });
 
   test('case 12: a fetched launcher with no router anywhere answers with an empty tool list and exits 0 when its input closes', async () => {
-    const server = launch(fetchedPlugin(), tmpdir('empty'));
+    const server = launch(fetchedPlugin(), mkTmp('plugin-launch-empty-'));
 
     const init = await server.initialize();
     assert.ok(init.result, `initialize is answered, not refused: ${JSON.stringify(init)}`);
@@ -179,15 +176,14 @@ describe('plugin-launch', () => {
     const brand = brandWithRouter({ prepared: false });
     const pkg = path.join(brand, 'node_modules', '@omega.js', 'mcp-router');
     const plugin = fetchedPlugin();
-    const result = spawnSync(process.execPath, [path.join(plugin, LAUNCHER)], {
+    const result = run(process.execPath, [path.join(plugin, LAUNCHER)], {
       cwd: brand,
       env: { ...process.env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: brand },
       input: '',
-      encoding: 'utf8',
-      timeout: 15000,
+      deadline: 15000,
     });
 
-    assert.strictEqual(result.status, 1, `exit code; stderr: ${result.stderr}`);
+    assert.strictEqual(result.status, 1, `exit code: ${describeRun(result)}`);
     assert.strictEqual(result.stderr, `[@omega.js/mcp-router:launch] ${pkg} has no dist/. Run: npm run prepare --prefix ${pkg}\n`);
     assert.strictEqual(result.stdout, '', 'nothing on the MCP wire');
   });

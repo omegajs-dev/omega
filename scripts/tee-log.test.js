@@ -6,10 +6,9 @@
  * Run: node --test scripts/tee-log.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, run } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 
 const HELPER = path.join(__dirname, 'tee-log.js');
 const { logFilePath } = require('./tee-log');
@@ -17,19 +16,21 @@ const { logFilePath } = require('./tee-log');
 const GREEN = '\u001b[32m';
 const RESET = '\u001b[0m';
 
-/** Tee inside a child process (the tee patches process-wide writers). */
-function runTeed(label, body) {
+/**
+ * Tee inside a child process (the tee patches process-wide writers), with no CI
+ * marker unless <env> sets one.
+ */
+function runTeed(label, body, env = {}) {
   const script = `
     const { teeLog } = require(${JSON.stringify(HELPER)});
     teeLog(${JSON.stringify(label)});
     ${body}
   `;
-  const run = spawnSync(process.execPath, ['-e', script], {
-    encoding: 'utf8',
-    env: { ...process.env, CI: '', GITHUB_ACTIONS: '' },
+  const teed = run(process.execPath, ['-e', script], {
+    env: { ...process.env, CI: '', GITHUB_ACTIONS: '', ...env },
   });
   const file = logFilePath(label);
-  return { run, file, contents: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null };
+  return { result: teed, file, contents: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null };
 }
 
 describe('tee-log', () => {
@@ -42,14 +43,14 @@ describe('tee-log', () => {
     const label = `probe-colors-${process.pid}`;
     t.after(() => fs.rmSync(logFilePath(label), { force: true }));
 
-    const { run, contents } = runTeed(label, `
+    const { result, contents } = runTeed(label, `
     console.log(${JSON.stringify(`${GREEN}hi${RESET}`)});
     console.error(${JSON.stringify(`${GREEN}broke${RESET}`)});
   `);
 
-    assert.strictEqual(run.status, 0);
-    assert.match(run.stdout, /\u001b\[32mhi\u001b\[0m/);
-    assert.match(run.stderr, /\u001b\[32mbroke\u001b\[0m/);
+    assert.strictEqual(result.status, 0);
+    assert.match(result.stdout, /\u001b\[32mhi\u001b\[0m/);
+    assert.match(result.stderr, /\u001b\[32mbroke\u001b\[0m/);
     assert.match(contents, /^hi$/m);
     assert.match(contents, /^broke$/m);
     assert.doesNotMatch(contents, /\u001b\[/);
@@ -70,17 +71,9 @@ describe('tee-log', () => {
     const label = `probe-ci-${process.pid}`;
     t.after(() => fs.rmSync(logFilePath(label), { force: true }));
 
-    const script = `
-    const { teeLog } = require(${JSON.stringify(HELPER)});
-    teeLog(${JSON.stringify(label)});
-    console.log('ci run');
-  `;
-    const run = spawnSync(process.execPath, ['-e', script], {
-      encoding: 'utf8',
-      env: { ...process.env, CI: 'true' },
-    });
+    const { result } = runTeed(label, `console.log('ci run');`, { CI: 'true' });
 
-    assert.match(run.stdout, /ci run/);
+    assert.match(result.stdout, /ci run/);
     assert.strictEqual(fs.existsSync(logFilePath(label)), false);
   });
 });

@@ -5,38 +5,26 @@
  * door. Never an error.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
-const os = require('node:os');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
 const { collectBareRequires, nudgeBareRequires } = require('../src/bare-requires.js');
 
 const DOOR = (name) => `omega.require('${name}')`;
 
-/** A temp dir holding the given files, relative path to contents. */
-function tree(prefix, files) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
-  for (const [rel, contents] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
-    fs.writeFileSync(path.join(dir, rel), contents);
-  }
-  return dir;
-}
-
 /** A framework root declaring fs-jetpack. */
 function framework() {
-  return tree('devkit-bare-framework-', {
+  return writeTree({
     'package.json': JSON.stringify({ name: '@omega.js/fake', dependencies: { 'fs-jetpack': '^5.1.0' } }),
-  });
+  }, 'devkit-bare-framework-');
 }
 
 /** A consumer project whose src/index.js holds `source`, its manifest declaring `dependencies`. */
 function project(source, dependencies = {}) {
-  return tree('devkit-bare-project-', {
+  return writeTree({
     'package.json': JSON.stringify({ name: 'consumer', dependencies }),
     'src/index.js': source,
-  });
+  }, 'devkit-bare-project-');
 }
 
 describe('bare-requires: the framework flag and the nudge', () => {
@@ -159,7 +147,7 @@ describe('bare-requires: the framework flag and the nudge', () => {
 
   test('the nudge never throws: an empty project warns nothing and returns no findings', async () => {
     const frameworkRoot = framework();
-    const root = tree('devkit-bare-empty-', {});
+    const root = writeTree({}, 'devkit-bare-empty-');
 
     const lines = [];
     const findings = await nudgeBareRequires({ root, srcDir: 'src', frameworkRoot, door: DOOR, warn: (line) => lines.push(line) });

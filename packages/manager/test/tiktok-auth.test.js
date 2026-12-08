@@ -9,7 +9,7 @@
  * and the one shape test drives a fake fetch.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -21,7 +21,7 @@ const { TIKTOK_PIXEL } = require('../src/services/analytics/lib/pixel-specs.js')
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
 
-delete process.env.TIKTOK_ACCESS_TOKEN;
+after(applyEnv({ TIKTOK_ACCESS_TOKEN: undefined }));
 
 const CONFIG_SOURCE = '{\n  brand: { id: "b", name: "Brand" },\n  analytics: { providers: { tiktok: { appId: "7300000000000000000" } } },\n}\n';
 
@@ -39,20 +39,14 @@ function makeContext(overrides = {}) {
   };
 }
 
-function cleanupRoot(context) {
+function clearToken() {
   delete process.env.TIKTOK_ACCESS_TOKEN;
-  fs.rmSync(context.brandRoot, { recursive: true, force: true });
 }
 
 describe('tiktok-auth', () => {
   test('tiktok-auth: a token already in the environment is converged — nothing is asked or called', async () => {
-    process.env.TIKTOK_ACCESS_TOKEN = 'already-there';
     const context = makeContext({ tiktokExchange: () => { throw new Error('must not exchange'); } });
-    try {
-      assert.strictEqual(await acquireTikTokToken(context, TIKTOK_PIXEL), true);
-    } finally {
-      cleanupRoot(context);
-    }
+    assert.strictEqual(await withEnv({ TIKTOK_ACCESS_TOKEN: 'already-there' }, () => acquireTikTokToken(context, TIKTOK_PIXEL)), true);
   });
 
   test('tiktok-auth: a headless run never prompts — it steps aside for the guidance', async () => {
@@ -62,7 +56,7 @@ describe('tiktok-auth', () => {
       assert.strictEqual(await acquireTikTokToken(context, TIKTOK_PIXEL), false);
       assert.strictEqual(process.env.TIKTOK_ACCESS_TOKEN, undefined);
     } finally {
-      cleanupRoot(context);
+      clearToken();
     }
   });
 
@@ -102,7 +96,7 @@ describe('tiktok-auth', () => {
       assert.strictEqual(process.env.TIKTOK_ACCESS_TOKEN, 'long-lived-token');
     } finally {
       tty.close();
-      cleanupRoot(context);
+      clearToken();
     }
   });
 
@@ -124,20 +118,18 @@ describe('tiktok-auth', () => {
       assert.strictEqual(fs.existsSync(path.join(context.brandRoot, '.env')), false);
     } finally {
       tty.close();
-      cleanupRoot(context);
+      clearToken();
     }
   });
 
-  test('tiktok-auth: a failed exchange warns and writes nothing — the walk continues', async () => {
+  test('tiktok-auth: a failed exchange warns and writes nothing: the walk continues', async (t) => {
     delete process.env.TIKTOK_ACCESS_TOKEN;
     const context = makeContext({
       tiktokExchange: async () => { throw new Error('TikTok API error (40002): invalid auth_code'); },
     });
 
     const tty = openTtyPrompt();
-    const lines = [];
-    const original = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
+    const lines = captureConsole(t);
     try {
       const run = acquireTikTokToken(context, TIKTOK_PIXEL, {
         gate: false,
@@ -153,9 +145,8 @@ describe('tiktok-auth', () => {
       assert.strictEqual(fs.existsSync(path.join(context.brandRoot, '.env')), false);
       assert.match(lines.join('\n'), /invalid auth_code/);
     } finally {
-      console.log = original;
       tty.close();
-      cleanupRoot(context);
+      clearToken();
     }
   });
 
@@ -176,7 +167,7 @@ describe('tiktok-auth', () => {
     assert.strictEqual(ok, false);
     // Nothing landed in config either — a headless run never prompts
     assert.doesNotMatch(readConfigSource(context.brandRoot), /appId/);
-    cleanupRoot(context);
+    clearToken();
   });
 
   test('tiktok-auth: a missing app id is ASKED for, lands in omega.json5, and the SAME pass mints the token', async () => {
@@ -215,7 +206,7 @@ describe('tiktok-auth', () => {
     } finally {
       setBrowserOpener(null);
       tty.close();
-      cleanupRoot(context);
+      clearToken();
     }
   });
 

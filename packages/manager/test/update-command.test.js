@@ -5,11 +5,12 @@
  * filtering, and the independent-targets failure model (no bail — unlike
  * deploy) are asserted from what actually got spawned.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mock, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { stripVTControlCharacters } = require('node:util');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 
 const devkitUpdate = require('@omega.js/devkit/update');
 const { VERBS } = require('@omega.js/devkit/verbs');
@@ -35,39 +36,34 @@ if (fs.existsSync(path.join(brandRoot, 'FAIL-' + ${JSON.stringify(name)}))) proc
 `;
 }
 
-function write(filePath, content) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, content);
-}
-
 /** Stage a brand monorepo with a web target + backend target and fake framework bins. */
 function stageBrand() {
-  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-update-cmd-')));
+  const scratch = mkTmp('mgr-update-cmd-');
   const brand = path.join(scratch, 'brand');
 
-  write(path.join(brand, 'package.json'), JSON.stringify({
+  jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
     name: 'fixture-brand', private: true, workspaces: ['targets/*'],
   }));
-  write(path.join(brand, 'config', 'omega.json5'), `{
+  jetpack.write(path.join(brand, 'config', 'omega.json5'), `{
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
   targets: { web: { type: 'web' }, backend: { type: 'backend' } },
 }
 `);
 
-  write(path.join(brand, 'targets', 'web', 'package.json'), JSON.stringify({
+  jetpack.write(path.join(brand, 'targets', 'web', 'package.json'), JSON.stringify({
     name: 'web', private: true, devDependencies: { '@omega.js/web': '*' },
   }));
 
-  write(path.join(brand, 'targets', 'backend', 'package.json'), JSON.stringify({
+  jetpack.write(path.join(brand, 'targets', 'backend', 'package.json'), JSON.stringify({
     name: 'backend', private: true, dependencies: { '@omega.js/backend': '*' },
   }));
 
   for (const [pkg, short] of [['@omega.js/web', 'web'], ['@omega.js/backend', 'backend']]) {
     const pkgDir = path.join(brand, 'node_modules', pkg);
-    write(path.join(pkgDir, 'package.json'), JSON.stringify({
+    jetpack.write(path.join(pkgDir, 'package.json'), JSON.stringify({
       name: pkg, bin: { omega: './bin.js' },
     }));
-    write(path.join(pkgDir, 'bin.js'), fakeBinSource(short));
+    jetpack.write(path.join(pkgDir, 'bin.js'), fakeBinSource(short));
   }
 
   return { scratch, brand };
@@ -103,7 +99,7 @@ async function runUpdateCommand(cwd, options = {}) {
  * packument (no registry) and a recording exec (no install). What comes back is
  * the exact command npm would have run.
  */
-function withOfflineUpdate(fn, {
+async function withOfflineUpdate(fn, {
   now = '2026-09-03T00:00:00Z',
   packument = {
     latest: '0.5.0',
@@ -111,21 +107,22 @@ function withOfflineUpdate(fn, {
     times: { '0.5.0': '2026-01-01T00:00:00Z', '0.4.0': '2025-12-01T00:00:00Z' },
   },
 } = {}) {
-  const original = devkitUpdate.runUpdate;
+  const real = devkitUpdate.runUpdate;
   const commands = [];
 
-  devkitUpdate.runUpdate = (options) => original({
+  const stub = mock.method(devkitUpdate, 'runUpdate', (options) => real({
     ...options,
     hasNpu: false,
     now: Date.parse(now),
     lookup: async (name) => ({ ...packument, name }),
     execFn: (command) => commands.push(command),
-  });
+  }));
 
-  return Promise.resolve(fn()).then(
-    (value) => { devkitUpdate.runUpdate = original; return { value, commands }; },
-    (error) => { devkitUpdate.runUpdate = original; throw error; },
-  );
+  try {
+    return { value: await fn(), commands };
+  } finally {
+    stub.mock.restore();
+  }
 }
 
 // ─── The by-hand steps the manager move crossed ─────────────────────────────
@@ -160,31 +157,22 @@ const REGISTRY_NOW = '2026-10-20T00:00:00Z';
 /** The staged brand with its root pinned to `pin` and the installed manager carrying `register`. */
 function stageManagerBrand({ pin = '0.54.1', register = REGISTER } = {}) {
   const { brand } = stageBrand();
-  write(path.join(brand, 'package.json'), JSON.stringify({
+  jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
     name: 'fixture-brand', private: true, workspaces: ['targets/*'],
     devDependencies: { '@omega.js/manager': pin },
   }));
   const manager = path.join(brand, 'node_modules', '@omega.js', 'manager');
-  write(path.join(manager, 'package.json'), JSON.stringify({ name: '@omega.js/manager', version: pin }));
+  jetpack.write(path.join(manager, 'package.json'), JSON.stringify({ name: '@omega.js/manager', version: pin }));
   const file = path.join(manager, 'docs', 'shared', 'breaking-changes.md');
-  write(file, register);
+  jetpack.write(file, register);
   return { brand, file };
 }
 
-/** Every console line printed while `fn` runs, ANSI stripped. */
-async function captureLines(fn) {
-  const lines = [];
-  const originals = {};
-  for (const method of ['log', 'info', 'warn', 'error']) {
-    originals[method] = console[method];
-    console[method] = (...args) => lines.push(args.map(String).join(' ').replace(/\x1B\[[0-9;]*[a-zA-Z]/g, ''));
-  }
-  try {
-    await fn();
-  } finally {
-    Object.assign(console, originals);
-  }
-  return lines.join('\n').split('\n');
+/** Every console line the case <t> prints while `fn` runs, ANSI stripped. */
+async function captureLines(t, fn) {
+  const lines = captureConsole(t, ['log', 'info', 'warn', 'error']);
+  await fn();
+  return stripVTControlCharacters(lines.join('\n')).split('\n');
 }
 
 /** The lines printed after the "Update summary" heading. */
@@ -267,7 +255,7 @@ describe('update-command', () => {
   });
 
   test('outside any brand: errors with exit 1', async () => {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-update-cmd-nobrand-'));
+    const scratch = mkTmp('mgr-update-cmd-nobrand-');
     const code = await runUpdateCommand(scratch);
     assert.strictEqual(code, 1);
   });
@@ -283,7 +271,7 @@ describe('update-command', () => {
 
   test('the brand ROOT rides the fan-out for @omega.js/manager, applied with --save-exact (#794)', async () => {
     const { brand } = stageBrand();
-    write(path.join(brand, 'package.json'), JSON.stringify({
+    jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
       name: 'fixture-brand', private: true, workspaces: ['targets/*'],
       devDependencies: { '@omega.js/manager': '0.4.0', 'some-brand-tool': '^1.0.0' },
     }));
@@ -298,7 +286,7 @@ describe('update-command', () => {
 
   test('--dry-run at the brand root installs nothing for the root pin, and forwards to every target', async () => {
     const { brand } = stageBrand();
-    write(path.join(brand, 'package.json'), JSON.stringify({
+    jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
       name: 'fixture-brand', private: true, workspaces: ['targets/*'],
       devDependencies: { '@omega.js/manager': '0.4.0' },
     }));
@@ -313,7 +301,7 @@ describe('update-command', () => {
 
   test('a picked run leaves the brand root alone — --target= names targets', async () => {
     const { brand } = stageBrand();
-    write(path.join(brand, 'package.json'), JSON.stringify({
+    jetpack.write(path.join(brand, 'package.json'), JSON.stringify({
       name: 'fixture-brand', private: true, workspaces: ['targets/*'],
       devDependencies: { '@omega.js/manager': '0.4.0' },
     }));
@@ -324,11 +312,11 @@ describe('update-command', () => {
     assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['web']);
   });
 
-  test('a root leg that moved the manager pin ends on the by-hand steps since the old version', async () => {
+  test('a root leg that moved the manager pin ends on the by-hand steps since the old version', async (t) => {
     const { brand, file } = stageManagerBrand();
 
     let commands;
-    const lines = await captureLines(async () => {
+    const lines = await captureLines(t, async () => {
       ({ commands } = await withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT }));
     });
     assert.deepStrictEqual(commands, ['npm install @omega.js/manager@0.55.0 --save-dev --save-exact'], 'the pin moved');
@@ -346,11 +334,11 @@ describe('update-command', () => {
     assert.ok(!tail.some((line) => line.includes('ultimate-jekyll-manager')), 'an undated section is never an entry');
   });
 
-  test('a moved pin with no publish time for the old version prints the one line naming the register', async () => {
+  test('a moved pin with no publish time for the old version prints the one line naming the register', async (t) => {
     const { brand, file } = stageManagerBrand();
     const packument = { ...MANAGER_PACKUMENT, time: { '0.55.0': '2026-10-01T09:00:00.000Z' } };
 
-    const lines = await captureLines(() => withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument }));
+    const lines = await captureLines(t, () => withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument }));
 
     const tail = afterSummary(lines);
     assert.ok(tail.some((line) => line.includes(`By-hand steps for every shape OMEGA changed since 0.54.1: ${file}`)), tail.join('\n'));
@@ -358,10 +346,10 @@ describe('update-command', () => {
     assert.ok(!tail.some((line) => /\s{2}2026-\d\d-\d\d: /.test(line)), 'no entry line');
   });
 
-  test('--dry-run prints no by-hand block', async () => {
+  test('--dry-run prints no by-hand block', async (t) => {
     const { brand } = stageManagerBrand();
 
-    const lines = await captureLines(() => withOfflineUpdate(
+    const lines = await captureLines(t, () => withOfflineUpdate(
       () => runUpdateCommand(brand, { 'dry-run': true, dryRun: true }),
       { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT },
     ));
@@ -370,11 +358,11 @@ describe('update-command', () => {
     assert.ok(!lines.some((line) => line.includes('Each entry\'s step is in')), lines.join('\n'));
   });
 
-  test('a run that did not move the manager pin prints no by-hand block', async () => {
+  test('a run that did not move the manager pin prints no by-hand block', async (t) => {
     const { brand } = stageManagerBrand({ pin: '0.55.0' });
 
     let commands;
-    const lines = await captureLines(async () => {
+    const lines = await captureLines(t, async () => {
       ({ commands } = await withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT }));
     });
 
@@ -382,12 +370,12 @@ describe('update-command', () => {
     assert.ok(!lines.some((line) => line.includes('By-hand steps')), lines.join('\n'));
   });
 
-  test('a moved pin with no due entry in the register prints no by-hand block', async () => {
+  test('a moved pin with no due entry in the register prints no by-hand block', async (t) => {
     const register = '# Breaking changes\n\n## 2026-09-20: an older shape\n\nAn older step.\n\n## ultimate-jekyll-manager → @omega.js/web\n\nThe legacy section.\n';
     const { brand } = stageManagerBrand({ register });
 
     let commands;
-    const lines = await captureLines(async () => {
+    const lines = await captureLines(t, async () => {
       ({ commands } = await withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT }));
     });
 

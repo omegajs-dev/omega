@@ -5,7 +5,7 @@
  * exec answering canned output; nothing here reaches GitHub.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -14,7 +14,7 @@ const { createGh, activate } = require('./lib/fake-gh.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
 
 // A runner the code does not read falls through to the `gh` on PATH: the fake, signed out.
-activate();
+after(activate().restore);
 
 const MANAGER = path.join(__dirname, '..');
 

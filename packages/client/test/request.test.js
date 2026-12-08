@@ -6,9 +6,6 @@ const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = requi
 
 const beforeEachHook = clearStorage;
 
-// Node's own fetch, kept before any case swaps or deletes the global.
-const realFetch = global.fetch;
-
 // createRequest is pure wiring (deps-injected) — testable without the singleton.
 // The real-wire proof (live emulator, real backend, real omega-properties) is
 // the root `npm run test:auth` lane.
@@ -19,9 +16,9 @@ let WAKEUP_ROUTE;
 // Minimal fetch stand-in: the only seam is the network itself (stubbing the
 // transport boundary, not our own modules). Each call records the request and
 // returns the queued response.
-function fetchStub(queue) {
+function fetchStub(t, queue) {
   const calls = [];
-  global.fetch = async (url, options) => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
     calls.push({ url, options });
     const next = queue.shift() || {};
     const headers = new Map(Object.entries(next.headers || {}));
@@ -34,7 +31,7 @@ function fetchStub(queue) {
       json: async () => next.json,
       text: async () => next.text || '',
     };
-  };
+  });
   return calls;
 }
 
@@ -51,22 +48,16 @@ describe('request', () => {
       WAKEUP_ROUTE = mod.WAKEUP_ROUTE;
     })()));
 
-    const afterEachHook = () => {
-      delete global.fetch;
-    };
-
-    test('Request Module > should require getApiUrl and getIdToken deps', async (t) => {
+    test('Request Module > should require getApiUrl and getIdToken deps', async () => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
       assert.throws(() => createRequest({}), { message: /getApiUrl and getIdToken/ });
     });
 
     test('Request Module > should default to POST when a body is present (GET with a body is a guaranteed fetch TypeError)', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      const calls = fetchStub([{ headers: { 'content-type': 'application/json' }, json: {} }]);
+      const calls = fetchStub(t, [{ headers: { 'content-type': 'application/json' }, json: {} }]);
       const request = createRequest({
         getApiUrl: () => 'https://api.example.com',
         getIdToken: () => null,
@@ -82,8 +73,7 @@ describe('request', () => {
     test('Request Module > should resolve route-relative paths through getApiUrl and attach a Bearer token', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      const calls = fetchStub([{ headers: { 'content-type': 'application/json' }, json: { token: 'abc' } }]);
+      const calls = fetchStub(t, [{ headers: { 'content-type': 'application/json' }, json: { token: 'abc' } }]);
       const request = createRequest({
         getApiUrl: () => 'https://api.example.com',
         getIdToken: () => 'id-token-123',
@@ -101,14 +91,13 @@ describe('request', () => {
     test('Request Module > a default Pages brand composes a route under its omega_api Cloud Functions address', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
       const omega = getOmega();
       await omega.initialize({
         ...TEST_CONFIG,
         brand: { ...TEST_CONFIG.brand, url: 'https://ian.github.io/site' },
         firebase: { app: { enabled: false, config: { projectId: 'omegajs-playground' } } },
       });
-      const calls = fetchStub([{ headers: { 'content-type': 'application/json' }, json: { status: 'ok' } }]);
+      const calls = fetchStub(t, [{ headers: { 'content-type': 'application/json' }, json: { status: 'ok' } }]);
 
       await omega.request('/omega/health', { auth: false });
 
@@ -118,8 +107,7 @@ describe('request', () => {
     test('Request Module > should pass absolute urls through untouched', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      const calls = fetchStub([{ text: 'ok' }]);
+      const calls = fetchStub(t, [{ text: 'ok' }]);
       const request = createRequest({
         getApiUrl: () => { throw new Error('must not be called'); },
         getIdToken: () => null,
@@ -132,8 +120,7 @@ describe('request', () => {
     test('Request Module > should skip Authorization with auth: false', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      const calls = fetchStub([{ text: 'ok' }]);
+      const calls = fetchStub(t, [{ text: 'ok' }]);
       const request = createRequest({
         getApiUrl: () => 'https://api.example.com',
         getIdToken: () => { throw new Error('must not be called'); },
@@ -146,8 +133,7 @@ describe('request', () => {
     test('Request Module > should send without Authorization when signed out (getIdToken null)', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      const calls = fetchStub([{ text: 'ok' }]);
+      const calls = fetchStub(t, [{ text: 'ok' }]);
       const request = createRequest({
         getApiUrl: () => 'https://api.example.com',
         getIdToken: () => null,
@@ -160,8 +146,7 @@ describe('request', () => {
     test('Request Module > wakeup: the ping carries the param, skips the token, and never awaits a body', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      const calls = fetchStub([{ headers: { 'content-type': 'application/json' }, json: { wakeup: true } }]);
+      const calls = fetchStub(t, [{ headers: { 'content-type': 'application/json' }, json: { wakeup: true } }]);
       let tokenAsked = false;
       const request = createRequest({
         getApiUrl: () => 'https://api.example.com',
@@ -179,14 +164,13 @@ describe('request', () => {
     test('Request Module > wakeup: the ONE route every surface pings is exported here, route-relative', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
       // Web pages, the desktop renderer's auth bridge and the extension's
       // surfaces all name this constant rather than a route of their own: a
       // wakeup never runs a route, so there is nothing to name per caller
       // ([#644](https://github.com/Omega-JS-Stack/omega/issues/644)). It stays
       // route-relative so each surface resolves it through its own getApiUrl —
       // an absolute url here would ping ONE brand's backend from every install.
-      const calls = fetchStub([{ text: 'ok' }]);
+      const calls = fetchStub(t, [{ text: 'ok' }]);
       const request = createRequest({
         getApiUrl: () => 'https://api.example.com',
         getIdToken: () => null,
@@ -202,8 +186,7 @@ describe('request', () => {
     test('Request Module > wakeup: an existing query string keeps its params', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      const calls = fetchStub([{ text: 'ok' }]);
+      const calls = fetchStub(t, [{ text: 'ok' }]);
       const request = createRequest({
         getApiUrl: () => 'https://api.example.com',
         getIdToken: () => null,
@@ -217,8 +200,7 @@ describe('request', () => {
     test('Request Module > wakeup: a dead network resolves instead of throwing', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      global.fetch = async () => { throw new Error('network down'); };
+      t.mock.method(globalThis, 'fetch', async () => { throw new Error('network down'); });
       const request = createRequest({
         getApiUrl: () => 'https://api.example.com',
         getIdToken: () => null,
@@ -227,10 +209,9 @@ describe('request', () => {
       await request('/omega/payments/intent', { wakeup: true });
     });
 
-    test('Request Module > a browser with no AbortSignal.timeout still aborts a timed-out request, on time', async (t) => {
+    test('Request Module > a browser with no AbortSignal.timeout still aborts a timed-out request, on time', async () => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
       // A real server that takes the request and never answers it.
       const received = [];
       const server = http.createServer((req) => received.push(req.url));
@@ -239,7 +220,6 @@ describe('request', () => {
 
       const original = AbortSignal.timeout;
       delete AbortSignal.timeout;
-      global.fetch = realFetch;
       try {
         const request = createRequest({ getApiUrl: () => 'unused', getIdToken: () => null });
         const started = Date.now();
@@ -257,10 +237,9 @@ describe('request', () => {
       }
     });
 
-    test('Request Module > a browser with no AbortSignal.timeout still aborts a body that never finishes, on time', async (t) => {
+    test('Request Module > a browser with no AbortSignal.timeout still aborts a body that never finishes, on time', async () => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
       // Headers at once, then a body that never ends: the fetch resolves, and
       // only the signal still armed through the body read can end the request.
       const server = http.createServer((req, res) => {
@@ -272,7 +251,6 @@ describe('request', () => {
 
       const original = AbortSignal.timeout;
       delete AbortSignal.timeout;
-      global.fetch = realFetch;
       let hang;
       try {
         const request = createRequest({ getApiUrl: () => 'unused', getIdToken: () => null });
@@ -294,8 +272,7 @@ describe('request', () => {
     test('Request Module > should throw on non-ok responses with code, message, and data attached', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      fetchStub([{
+      fetchStub(t, [{
         ok: false,
         status: 401,
         headers: { 'content-type': 'application/json' },
@@ -316,8 +293,7 @@ describe('request', () => {
     test('Request Module > should probe the session on a 401 and still reject the request (#798)', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      fetchStub([
+      fetchStub(t, [
         { ok: false, status: 401, headers: { 'content-type': 'application/json' }, json: { message: 'Unauthorized caller' } },
         { ok: false, status: 401, text: 'nope' },
         { ok: false, status: 403, text: 'forbidden' },
@@ -345,9 +321,8 @@ describe('request', () => {
     test('Request Module > should parse omega-properties and call onProperties on success AND error', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
       const properties = { code: 200, usage: { current: { credits: { monthly: 5 } }, limits: { credits: 100 } } };
-      fetchStub([
+      fetchStub(t, [
         { headers: { 'content-type': 'application/json', 'omega-properties': JSON.stringify(properties) }, json: {} },
         { ok: false, status: 429, headers: { 'omega-properties': JSON.stringify({ code: 429 }) }, text: 'limit' },
       ]);
@@ -369,8 +344,7 @@ describe('request', () => {
     test('Request Module > should return the complete shape with output: complete', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
-      fetchStub([{ status: 201, headers: { 'content-type': 'application/json' }, json: { id: 'x' } }]);
+      fetchStub(t, [{ status: 201, headers: { 'content-type': 'application/json' }, json: { id: 'x' } }]);
       const request = createRequest({
         getApiUrl: () => 'https://api.example.com',
         getIdToken: () => 'tok',
@@ -382,10 +356,9 @@ describe('request', () => {
       assert.strictEqual(complete.data.id, 'x');
     });
 
-    test('Request Module > mergeUsageIntoBindings should merge current + limits into the usage key', async (t) => {
+    test('Request Module > mergeUsageIntoBindings should merge current + limits into the usage key', async () => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
       const context = { usage: { credits: { monthly: 2, daily: 1, limit: 50 } } };
       const updates = [];
       const bindings = {
@@ -401,10 +374,9 @@ describe('request', () => {
       assert.deepStrictEqual(updates[0].usage.credits, { monthly: 6, daily: 1, limit: 100 });
     });
 
-    test('Request Module > mergeUsageIntoBindings should no-op without usage counters', async (t) => {
+    test('Request Module > mergeUsageIntoBindings should no-op without usage counters', async () => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
       const updates = [];
       const bindings = { getContext: () => ({}), update: (data) => updates.push(data) };
 
@@ -414,10 +386,9 @@ describe('request', () => {
       assert.strictEqual(updates.length, 0);
     });
 
-    test('Request Module > mergeUsageIntoBindings should keep the seeded limit when the payload omits a feature limit (wave-4 F8)', async (t) => {
+    test('Request Module > mergeUsageIntoBindings should keep the seeded limit when the payload omits a feature limit (wave-4 F8)', async () => {
       await beforeHook();
       await beforeEachHook();
-      t.after(afterEachHook);
       const context = { usage: { credits: { monthly: 2, limit: 50 } } };
       const updates = [];
       const bindings = {

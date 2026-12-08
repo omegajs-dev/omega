@@ -6,7 +6,7 @@
  * deep-link, and dry-run parity (the API has no writes at all).
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 
 const { setBrowserOpener } = require('@omega.js/devkit/flows');
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
@@ -15,8 +15,7 @@ const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.GOOGLE_CLIENT_ID;
-delete process.env.GOOGLE_CLIENT_SECRET;
+after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined }));
 
 const DOMAIN = 'fixture-brand.test';
 const ACCOUNT_ID = 'pub-0000000000000000';
@@ -43,14 +42,6 @@ function fakeAdsense({ sites = [] } = {}) {
   };
 
   return api;
-}
-
-/** Capture console.log lines around a run (the reported line is console output). */
-function captureLog() {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => { lines.push(args.join(' ')); };
-  return { lines, restore: () => { console.log = original; } };
 }
 
 function runService(config, { adsense, options = {}, brandRoot } = {}) {
@@ -164,24 +155,19 @@ describe('advertising', () => {
   // #631 — AdSense lists sites at the apex only, so the apex entry covers every
   // subdomain of it: a subdomain brand must read its parent's state, not warn
   // that it is missing.
-  test('advertising: an apex AdSense entry covers a subdomain brand (#631)', async () => {
+  test('advertising: an apex AdSense entry covers a subdomain brand (#631)', async (t) => {
     const sub = `playground.${DOMAIN}`;
     const api = fakeAdsense({ sites: [{ domain: DOMAIN, state: 'GETTING_READY', autoAdsEnabled: true }] });
 
-    const log = captureLog();
-    let result;
-    try {
-      result = await runService(brandConfig({ url: `https://${sub}` }), { adsense: api });
-    } finally {
-      log.restore();
-    }
+    const lines = captureConsole(t);
+    const result = await runService(brandConfig({ url: `https://${sub}` }), { adsense: api });
 
     assert.strictEqual(result.status, 'warned'); // the matched entry's state is reported as-is
     assert.strictEqual(result.output.sites.domain, DOMAIN); // the matched entry's domain
     assert.strictEqual(result.output.sites.state, 'GETTING_READY');
     assert.strictEqual(result.output.sites.coveredBy, DOMAIN);
     // The reported line says the match is a parent, not the brand's own domain
-    assert.ok(log.lines.some((line) => new RegExp(`${sub}.*is covered by.*${DOMAIN}`).test(line)), `expected a covered-by line, got:\n${log.lines.join('\n')}`);
+    assert.ok(lines.some((line) => new RegExp(`${sub}.*is covered by.*${DOMAIN}`).test(line)), `expected a covered-by line, got:\n${lines.join('\n')}`);
   });
 
   test('advertising: a suffix that is not a parent domain does not cover the brand (#631)', async () => {

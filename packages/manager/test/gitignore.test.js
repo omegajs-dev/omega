@@ -4,10 +4,8 @@
 // verbatim. Real files in a temp dir, no mocks.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { spawnSync } = require('node:child_process');
+const { describe, test, mkTmp, run, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { ensureGitignore, renderBrandGitignore, renderCompanyGitignore } = require('../src/lib/gitignore.js');
@@ -17,10 +15,6 @@ const DEFAULT = '# ========== Default Values ==========';
 const CUSTOM = '# ========== Custom Values ==========';
 const EM_DASH = String.fromCharCode(0x2014);
 const PRIVATE_SETTINGS = '.claude/settings.local.json';
-
-function tmpdir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'omega-gitignore-'));
-}
 
 function readGitignore(root) {
   return fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
@@ -70,19 +64,19 @@ describe('gitignore', () => {
     assert.strictEqual(entries.filter((entry) => entry === PRIVATE_SETTINGS).length, 1, 'listed once, in the Default section');
 
     // The private file names a path on one machine: git must never pick it up
-    const root = tmpdir();
-    spawnSync('git', ['init', '-q', root]);
+    const root = mkTmp('omega-gitignore-');
+    run('git', ['init', '-q', root]);
     fs.writeFileSync(path.join(root, '.gitignore'), renderBrandGitignore());
     fs.mkdirSync(path.join(root, '.claude'));
     fs.writeFileSync(path.join(root, PRIVATE_SETTINGS), '{}\n');
     fs.writeFileSync(path.join(root, '.claude', 'settings.json'), '{}\n');
 
-    assert.strictEqual(spawnSync('git', ['-C', root, 'check-ignore', '-q', PRIVATE_SETTINGS]).status, 0, 'the private file is ignored');
-    assert.strictEqual(spawnSync('git', ['-C', root, 'check-ignore', '-q', '.claude/settings.json']).status, 1, 'the committed file is not');
+    assert.strictEqual(run('git', ['-C', root, 'check-ignore', '-q', PRIVATE_SETTINGS]).status, 0, 'the private file is ignored');
+    assert.strictEqual(run('git', ['-C', root, 'check-ignore', '-q', '.claude/settings.json']).status, 1, 'the committed file is not');
   });
 
   test('case 7: a brand scaffolded before the private file heals the entry into its Default section', () => {
-    const root = tmpdir();
+    const root = mkTmp('omega-gitignore-');
     const before = `${DEFAULT}\nnode_modules/\ndist/\n.omega/\nlogs/\ntest/e2e/.logs/\n.env\n.env.*\n.DS_Store\n\n${CUSTOM}\nmine/\n`;
     fs.writeFileSync(path.join(root, '.gitignore'), before);
 
@@ -100,14 +94,14 @@ describe('gitignore', () => {
 
   // ─── ensureGitignore ─────────────────────────────────────────────────────────
   test('gitignore: a missing file is created from the template, then present', () => {
-    const root = tmpdir();
+    const root = mkTmp('omega-gitignore-');
     assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'created');
     assert.strictEqual(readGitignore(root), renderBrandGitignore());
     assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'present');
   });
 
   test('gitignore: an unmarked brand file of framework lines only converges to the template', () => {
-    const root = tmpdir();
+    const root = mkTmp('omega-gitignore-');
     fs.writeFileSync(path.join(root, '.gitignore'), UNMARKED_BRAND);
 
     assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'converged');
@@ -116,7 +110,7 @@ describe('gitignore', () => {
   });
 
   test('gitignore: an unmarked file keeps every consumer line under Custom, nothing duplicated', () => {
-    const root = tmpdir();
+    const root = mkTmp('omega-gitignore-');
     fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules/\ntest/e2e/.logs/\n\n# Omega manager state (durable IDs + per-run output)\n.omega/\n\n# my own\n*.log\n');
 
     assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'converged');
@@ -129,7 +123,7 @@ describe('gitignore', () => {
   });
 
   test('gitignore: a marked file heals its Default section and keeps the Custom section verbatim', () => {
-    const root = tmpdir();
+    const root = mkTmp('omega-gitignore-');
     fs.writeFileSync(path.join(root, '.gitignore'), `${DEFAULT}\nnode_modules/\nretired-by-the-framework/\n\n${CUSTOM}\nmy-secret-dir/\n`);
 
     assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'healed');
@@ -138,33 +132,26 @@ describe('gitignore', () => {
   });
 
   test('gitignore: a dry run returns the verdict and writes nothing', () => {
-    const root = tmpdir();
+    const root = mkTmp('omega-gitignore-');
     fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules/\n');
     assert.strictEqual(ensureGitignore(root, renderBrandGitignore(), { dryRun: true }), 'converged');
     assert.strictEqual(readGitignore(root), 'node_modules/\n');
 
-    const empty = tmpdir();
+    const empty = mkTmp('omega-gitignore-');
     assert.strictEqual(ensureGitignore(empty, renderBrandGitignore(), { dryRun: true }), 'created');
     assert.strictEqual(fs.existsSync(path.join(empty, '.gitignore')), false);
   });
 
   // ─── The workspace op: the brand root and the company root ───────────────────
-  test('gitignore op: converges the brand root and the company root, each from its own template, then is a no-op', async () => {
-    const brandRoot = tmpdir();
-    const companyRoot = path.join(tmpdir(), 'company');
+  test('gitignore op: converges the brand root and the company root, each from its own template, then is a no-op', async (t) => {
+    const brandRoot = mkTmp('omega-gitignore-');
+    const companyRoot = path.join(mkTmp('omega-gitignore-'), 'company');
     fs.mkdirSync(companyRoot);
     fs.writeFileSync(path.join(brandRoot, '.gitignore'), UNMARKED_BRAND);
     fs.writeFileSync(path.join(companyRoot, '.gitignore'), '# Secrets: the shared .env and its per-environment overlays\n.env\n.env.*\n\n.omega/\nshared-scratch/\n');
 
-    const logged = [];
-    const log = console.log;
-    console.log = (line) => logged.push(line);
-    let result;
-    try {
-      result = await gitignoreOp({ brandRoot, companyRoot });
-    } finally {
-      console.log = log;
-    }
+    const logged = captureConsole(t);
+    const result = await gitignoreOp({ brandRoot, companyRoot });
     assert.deepStrictEqual(result.output, { gitignore: { brand: 'converged', company: 'converged' } });
     assert.ok(logged.every((line) => !/undefined|Custom section kept/.test(line)), logged.join('\n'));
     assert.strictEqual(readGitignore(brandRoot), renderBrandGitignore());
@@ -174,14 +161,14 @@ describe('gitignore', () => {
   });
 
   test('gitignore op: a brand with no company heals the brand root alone', async () => {
-    const brandRoot = tmpdir();
+    const brandRoot = mkTmp('omega-gitignore-');
     const result = await gitignoreOp({ brandRoot, companyRoot: null });
     assert.deepStrictEqual(result.output, { gitignore: { brand: 'created' } });
     assert.strictEqual(readGitignore(brandRoot), renderBrandGitignore());
   });
 
   test('#971: the workspace op under --dry-run plans the heal and writes nothing', async () => {
-    const root = tmpdir();
+    const root = mkTmp('omega-gitignore-');
     fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules/\n');
 
     const result = await gitignoreOp({ brandRoot: root, options: { dryRun: true } });

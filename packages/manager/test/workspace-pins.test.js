@@ -7,9 +7,8 @@
  * rerun over an already-pinned brand changes nothing.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { buildScaffoldPlan, applyScaffoldPlan } = require('../src/lib/scaffold.js');
@@ -24,15 +23,11 @@ const ANSWERS = {
   targets: [{ name: 'web', type: 'web' }, { name: 'backend', type: 'backend' }, { name: 'desktop', type: 'desktop' }],
 };
 
-function tempDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'omega-pins-'));
-}
-
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 describe('workspace-pins', () => {
   test('pin writer: the brand root pins @omega.js/manager at the manager\'s own version, exactly', () => {
-    const root = tempDir();
+    const root = mkTmp('omega-pins-');
     applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
     const pkg = readJson(path.join(root, 'package.json'));
@@ -41,7 +36,7 @@ describe('workspace-pins', () => {
   });
 
   test('pin writer: every target pins its framework at the same version — no caret, no star', () => {
-    const root = tempDir();
+    const root = mkTmp('omega-pins-');
     applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
     // The backend's framework is a RUNTIME dep (the stage derives dist/package.json
@@ -57,7 +52,7 @@ describe('workspace-pins', () => {
   });
 
   test('pin writer: a `file:` spec already present is left untouched (the local era)', () => {
-    const root = tempDir();
+    const root = mkTmp('omega-pins-');
     const linkedRoot = '{\n  "name": "pinbrand",\n  "private": true,\n  "workspaces": ["targets/*"],\n  "devDependencies": { "@omega.js/manager": "file:../omega/packages/manager" }\n}\n';
     const linkedTarget = '{\n  "name": "pinbrand-web",\n  "devDependencies": { "@omega.js/web": "file:../../../omega/packages/web" }\n}\n';
     fs.writeFileSync(path.join(root, 'package.json'), linkedRoot);
@@ -71,7 +66,7 @@ describe('workspace-pins', () => {
   });
 
   test('pin writer: idempotent — a rerun over an already-pinned brand writes nothing', () => {
-    const root = tempDir();
+    const root = mkTmp('omega-pins-');
     applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
     const files = ['package.json', 'targets/web/package.json', 'targets/backend/package.json', 'targets/desktop/package.json'];

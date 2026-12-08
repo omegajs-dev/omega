@@ -15,23 +15,16 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
-const { execFileSync } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
+const { describe, test, before, after, mkTmp } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
-const registry = require('../src/lib/registry.js');
+const { writeOverlay, liveChildren } = require('./helpers.js');
 
 const STALL_LIST_SERVER = path.join(__dirname, 'fixtures', 'stall-list-server.js');
 const ROUTER = path.join(__dirname, '..', 'src', 'router.js');
-
-// The router process reads the fixture overlay; this side reads the bundled
-// layer alone, so a real user overlay cannot colour the expectations.
-const BUNDLED_ONLY = { overlayDir: path.join(os.tmpdir(), 'mcp-router-no-such-overlay') };
 
 const BUDGET_MS = 2000;
 
@@ -55,35 +48,19 @@ const callTool = async (name, args) => {
   };
 };
 
-// No shell: `pgrep -f` would otherwise match the `sh -c` wrapper's own argv.
-const liveChildren = () => {
-  try {
-    return execFileSync('pgrep', ['-f', TAG], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
-  } catch {
-    // pgrep exits 1 when nothing matches.
-    return [];
-  }
-};
-
 describe('refresh-timeout', () => {
   before(async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-timeout-'));
+    const root = mkTmp('mcp-router-timeout-');
     const overlayDir = path.join(root, 'servers');
 
-    const entries = {
-      // Every bundled default off, by the one-key overlay the layering promises.
-      ...Object.fromEntries(Object.keys(registry.loadUpstreams(BUNDLED_ONLY)).map((name) => [name, { enabled: false }])),
+    writeOverlay(overlayDir, {
       'fixture-stall-list': {
         enabled: true,
         command: 'node',
         args: [STALL_LIST_SERVER, TAG],
         tools: [{ name: 'ping', description: 'The stale cached entry a refresh would replace.', inputSchema: schema }],
       },
-    };
-    for (const [name, config] of Object.entries(entries)) {
-      fs.mkdirSync(path.join(overlayDir, name), { recursive: true });
-      fs.writeFileSync(path.join(overlayDir, name, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
-    }
+    });
 
     client = new Client({ name: 'router-refresh-timeout-e2e', version: '1.0.0' }, { capabilities: {} });
     await client.connect(new StdioClientTransport({
@@ -121,7 +98,7 @@ describe('refresh-timeout', () => {
     // The failure path closes the transport, which ends the child's stdin and
     // waits for it to go. Nothing else would ever stop it: the fixture's server
     // holds its own loop open, so a leaked child lives until the router exits.
-    assert.deepStrictEqual(liveChildren(), [], 'the one-shot child was terminated');
+    assert.deepStrictEqual(liveChildren(TAG), [], 'the one-shot child was terminated');
   });
 
   test('the timed-out refresh is recorded in last_error', async () => {

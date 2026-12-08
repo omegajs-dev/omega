@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mock } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { registerHooks } = require('node:module');
 const { TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -144,7 +144,7 @@ describe('sentry-idle', () => {
     const capturesOf = (error) => globalThis.__omegaSentry.captures.filter((captured) => captured === error).length;
     const hintOf = (error) => globalThis.__omegaSentry.hints.find((captured) => captured.error === error)?.hint;
 
-    let savedRemoveListener;
+    let removeListenerStub;
 
     let beforeHookRun;
     const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
@@ -154,12 +154,11 @@ describe('sentry-idle', () => {
       stubSdk();
       Omega = (await import('../src/index.js')).Omega;
 
-      savedRemoveListener = global.window.removeEventListener;
-      global.window.removeEventListener = removeListener;
+      removeListenerStub = mock.method(global.window, 'removeEventListener', removeListener);
     })()));
 
     const afterHook = () => {
-      global.window.removeEventListener = savedRemoveListener;
+      removeListenerStub.mock.restore();
     };
 
     // A fresh page per test: no buffer, no error listeners, a fresh SDK record
@@ -376,7 +375,8 @@ describe('sentry-idle', () => {
       const readyState = global.document.readyState;
 
       global.document.readyState = 'loading';
-      globalThis.setTimeout = holdLongWaits;
+      t.mock.method(globalThis, 'setTimeout', holdLongWaits);
+      // setup.js's window has no setTimeout for mock.method to wrap.
       global.window.setTimeout = holdLongWaits;
 
       try {
@@ -387,7 +387,6 @@ describe('sentry-idle', () => {
 
         assert.strictEqual(globalThis.__omegaSentry.inits.length, 1, 'the SDK started with no load event');
       } finally {
-        globalThis.setTimeout = realSetTimeout;
         delete global.window.setTimeout;
         global.document.readyState = readyState;
       }

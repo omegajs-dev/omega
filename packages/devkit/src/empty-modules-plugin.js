@@ -22,16 +22,9 @@
  * resolution error, which is what a genuine missing dependency should do.
  */
 
-const NAMESPACE = 'omega-empty-module';
+const { escapeRegex } = require('./escape-regex.js');
 
-/**
- * Regex-escape a module name so a specifier is matched literally.
- * @param {string} name - the module name
- * @returns {string}
- */
-function escape(name) {
-  return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const NAMESPACE = 'omega-empty-module';
 
 /**
  * @param {string[]} names - the specifiers to answer with an empty module
@@ -45,7 +38,7 @@ function emptyModulesPlugin(names) {
   }
 
   // `node:` prefixed specifiers name the same built-ins and must shim the same.
-  const filter = new RegExp(`^(node:)?(${names.map(escape).join('|')})$`);
+  const filter = new RegExp(`^(node:)?(${names.map(escapeRegex).join('|')})$`);
 
   return {
     name: 'omega-empty-modules',

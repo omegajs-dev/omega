@@ -6,10 +6,11 @@
 // it goes live. Only the omega keys are ever touched. Real files, no mocks.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
+const { writeJson } = require('@omega.js/devkit/write-json');
 
 const claudeSettings = require('../src/lib/claude-settings.js');
 const claudeSettingsOp = require('../src/services/workspace/ensure/claude-settings.js');
@@ -23,21 +24,17 @@ const PATH_MACHINE = createMachine({
   marketplaces: { omega: { source: 'github', repo: 'Omega-JS-Stack/omega' } },
   installed: { 'omega@omega': '999.0.0' },
 });
-PATH_MACHINE.activate();
+after(PATH_MACHINE.activate());
 
 const MONOREPO = path.join(__dirname, '..', '..', '..');
 const LOCAL_MANIFEST_PATH = path.join(MONOREPO, '.claude-plugin', 'marketplace.local.json');
 const COMMITTED = path.join('.claude', 'settings.json');
 const PRIVATE = path.join('.claude', 'settings.local.json');
 
-function tmpdir() {
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-claude-settings-')));
-}
-
 // The root manifest onboarding scaffolds: the manager is a declared dependency,
 // which is what devkit reads to tell a linked brand from a live one.
 function brandRoot() {
-  const dir = tmpdir();
+  const dir = mkTmp('omega-claude-settings-');
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'a-brand', private: true, devDependencies: { '@omega.js/manager': '1.0.0' } }));
   return dir;
 }
@@ -68,10 +65,6 @@ function goLive(dir) {
 }
 
 const read = (dir, file) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
-const write = (dir, file, value) => {
-  fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
-  fs.writeFileSync(path.join(dir, file), typeof value === 'string' ? value : `${JSON.stringify(value, null, 2)}\n`);
-};
 
 // The committed shape: the published copy from GitHub, sparse, auto-updating; on, and the local copy off.
 function assertPublishedOn(settings) {
@@ -111,14 +104,8 @@ async function opOnMachine(t, seed, options = {}) {
   const machine = createMachine(seed);
   t.after(machine.activate());
   const dir = liveBrand();
-  const lines = [];
-  const log = console.log;
-  console.log = (...parts) => lines.push(parts.join(' '));
-  try {
-    await claudeSettingsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} }, options });
-  } finally {
-    console.log = log;
-  }
+  const lines = captureConsole(t);
+  await claudeSettingsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} }, options });
   return { machine, dir, lines: lines.join('\n') };
 }
 
@@ -156,7 +143,7 @@ describe('claude-settings', () => {
   });
 
   test('case 1: a brand with no install at all still gets the committed file', () => {
-    const dir = tmpdir();
+    const dir = mkTmp('omega-claude-settings-');
 
     assert.strictEqual(ensureClaudeSettings(dir).committed, 'created');
     assertPublishedOn(read(dir, COMMITTED));
@@ -164,7 +151,7 @@ describe('claude-settings', () => {
 
   test('case 2: the old node_modules folder source is healed to GitHub, every other key kept', () => {
     const dir = liveBrand();
-    write(dir, COMMITTED, {
+    writeJson(path.join(dir, COMMITTED), {
       permissions: { allow: ['Bash(npm test)'] },
       extraKnownMarketplaces: {
         omega: { source: { source: 'directory', path: './node_modules/@omega.js/manager' } },
@@ -184,7 +171,7 @@ describe('claude-settings', () => {
 
   test('case 2: a published copy left disabled by hand is turned back on', () => {
     const dir = liveBrand();
-    write(dir, COMMITTED, { model: 'x', enabledPlugins: { 'omega@omega': false } });
+    writeJson(path.join(dir, COMMITTED), { model: 'x', enabledPlugins: { 'omega@omega': false } });
 
     assert.strictEqual(ensureClaudeSettings(dir).committed, 'healed');
     assertPublishedOn(read(dir, COMMITTED));
@@ -202,7 +189,7 @@ describe('claude-settings', () => {
 
   test('case 3: the private file keeps every key that is not the omega keys', () => {
     const dir = linkedBrand();
-    write(dir, PRIVATE, {
+    writeJson(path.join(dir, PRIVATE), {
       permissions: { allow: ['Bash(ls)'] },
       extraKnownMarketplaces: { mine: { source: { source: 'directory', path: '/somewhere' } } },
       enabledPlugins: { 'mine@mine': true },
@@ -219,7 +206,7 @@ describe('claude-settings', () => {
 
   test('case 4: a linked brand that goes live loses the omega keys, and its other keys stay', () => {
     const dir = linkedBrand();
-    write(dir, PRIVATE, { permissions: { allow: ['Bash(ls)'] }, enabledPlugins: { 'mine@mine': true } });
+    writeJson(path.join(dir, PRIVATE), { permissions: { allow: ['Bash(ls)'] }, enabledPlugins: { 'mine@mine': true } });
     ensureClaudeSettings(dir);
     goLive(dir);
 
@@ -246,7 +233,7 @@ describe('claude-settings', () => {
 
   test('case 4: a live brand whose private file has no omega keys leaves it untouched', () => {
     const dir = liveBrand();
-    write(dir, PRIVATE, '{ "permissions": { "allow": [] } }\n');
+    jetpack.write(path.join(dir, PRIVATE), '{ "permissions": { "allow": [] } }\n');
 
     assert.strictEqual(ensureClaudeSettings(dir).local, 'absent');
     assert.strictEqual(fs.readFileSync(path.join(dir, PRIVATE), 'utf8'), '{ "permissions": { "allow": [] } }\n');
@@ -255,7 +242,7 @@ describe('claude-settings', () => {
   // ─── Unreadable files ────────────────────────────────────────────────────────
   test('case 5: a committed file that is not JSON is reported invalid and never written', () => {
     const dir = liveBrand();
-    write(dir, COMMITTED, '{ not json');
+    jetpack.write(path.join(dir, COMMITTED), '{ not json');
 
     assert.strictEqual(ensureClaudeSettings(dir).committed, 'invalid');
     assert.strictEqual(fs.readFileSync(path.join(dir, COMMITTED), 'utf8'), '{ not json');
@@ -263,7 +250,7 @@ describe('claude-settings', () => {
 
   test('case 5: a private file that is not JSON is reported invalid and never written', () => {
     const dir = linkedBrand();
-    write(dir, PRIVATE, 'nope');
+    jetpack.write(path.join(dir, PRIVATE), 'nope');
 
     assert.strictEqual(ensureClaudeSettings(dir).local, 'invalid');
     assert.strictEqual(fs.readFileSync(path.join(dir, PRIVATE), 'utf8'), 'nope');
@@ -315,7 +302,7 @@ describe('claude-settings', () => {
 
   test('claude-settings: the op warns on an unreadable file', async () => {
     const dir = liveBrand();
-    write(dir, COMMITTED, 'nope');
+    jetpack.write(path.join(dir, COMMITTED), 'nope');
 
     const result = await claudeSettingsOp({ brandRoot: dir, brand: { id: 'fixture', config: {} } });
     assert.strictEqual(result.status, 'warned');

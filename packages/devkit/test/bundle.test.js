@@ -10,11 +10,12 @@
  * not a test convenience.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/devkit/test');
+const { describe, test, after, runOk, captureConsole } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
-const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const { bundle, formatBytes } = require('../src/bundle.js');
 const { START_MARKER, END_MARKER } = require('../src/strip-dev-blocks.js');
@@ -31,9 +32,7 @@ function makeFramework({ dependencies = {}, modules = {} } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: '@omega.js/fixture', dependencies }));
   for (const [rel, contents] of Object.entries(modules)) {
-    const abs = path.join(dir, 'node_modules', rel);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
+    jetpack.write(path.join(dir, 'node_modules', rel), contents);
   }
   return dir;
 }
@@ -42,9 +41,7 @@ function makeFramework({ dependencies = {}, modules = {} } = {}) {
 function makeSources(files) {
   const dir = path.join(TEMP, `sources-${counter += 1}`);
   for (const [rel, contents] of Object.entries(files)) {
-    const abs = path.join(dir, rel);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
+    jetpack.write(path.join(dir, rel), contents);
   }
   return dir;
 }
@@ -56,17 +53,10 @@ function outdirFor(name) {
 // Watch builds land asynchronously — `context.watch()` runs the startup build
 // itself and resolves before it finishes — so every watch assertion polls for
 // the output rather than reading it straight after the call.
-async function waitFor(predicate, what, timeout = 10000) {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error(`timed out after ${timeout}ms waiting for: ${what}`);
-}
+const WATCH_DEADLINE = 10000;
 
 function reads(file, text) {
-  return () => fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(text);
+  return fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(text);
 }
 
 // The working-directory snapshot esbuild's node API takes at MODULE LOAD, and
@@ -277,7 +267,7 @@ describe('bundle', () => {
       }), { message: /Could not resolve "totally-not-a-framework-dep"/ });
   });
 
-  test('watch mode rebuilds on a file change, and dispose stops it', async () => {
+  test('watch mode rebuilds on a file change, and dispose stops it', async (t) => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({ 'entry.js': 'export default "FIRST_SENTINEL";\n' });
     const entry = path.join(sources, 'entry.js');
@@ -286,21 +276,21 @@ describe('bundle', () => {
 
     const result = await bundle({ frameworkRoot, entries: [entry], outdir, format: 'esm', mode: 'watch' });
     try {
-      await waitFor(reads(outfile, 'FIRST_SENTINEL'), 'the startup build');
+      await t.waitFor(() => assert.ok(reads(outfile, 'FIRST_SENTINEL'), 'the startup build'), { timeout: WATCH_DEADLINE });
 
       fs.writeFileSync(entry, 'export default "SECOND_SENTINEL";\n');
-      await waitFor(reads(outfile, 'SECOND_SENTINEL'), 'the rebuild after the change');
+      await t.waitFor(() => assert.ok(reads(outfile, 'SECOND_SENTINEL'), 'the rebuild after the change'), { timeout: WATCH_DEADLINE });
     } finally {
       await result.dispose();
     }
 
     // Disposed: a further change writes nothing.
     fs.writeFileSync(entry, 'export default "THIRD_SENTINEL";\n');
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await delay(300);
     assert.doesNotMatch(fs.readFileSync(outfile, 'utf8'), /THIRD_SENTINEL/, 'the watcher stopped');
   });
 
-  test('a watch build is a dev build — readable, sourcemapped, dev blocks intact', async () => {
+  test('a watch build is a dev build: readable, sourcemapped, dev blocks intact', async (t) => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({
       'entry.js': `${START_MARKER}\nconsole.log("DEV_ONLY_SENTINEL");\n${END_MARKER}\nexport default "KEPT";\n`,
@@ -315,7 +305,7 @@ describe('bundle', () => {
       mode: 'watch',
     });
     try {
-      await waitFor(reads(path.join(outdir, 'entry.js'), 'DEV_ONLY_SENTINEL'), 'the startup build');
+      await t.waitFor(() => assert.ok(reads(path.join(outdir, 'entry.js'), 'DEV_ONLY_SENTINEL'), 'the startup build'), { timeout: WATCH_DEADLINE });
       assert.ok(fs.existsSync(path.join(outdir, 'entry.js.map')));
     } finally {
       await result.dispose();
@@ -357,7 +347,7 @@ describe('bundle', () => {
       }), { message: /wathc/ });
   });
 
-  test('a watch start over a BROKEN file still returns a live watcher, so fixing the file rebuilds', async () => {
+  test('a watch start over a BROKEN file still returns a live watcher, so fixing the file rebuilds', async (t) => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({ 'entry.js': 'export default "UNCLOSED;\n' });
     const entry = path.join(sources, 'entry.js');
@@ -378,40 +368,33 @@ describe('bundle', () => {
       assert.strictEqual(typeof result.dispose, 'function', 'a dispose came back');
 
       fs.writeFileSync(entry, 'export default "FIXED_SENTINEL";\n');
-      await waitFor(reads(outfile, 'FIXED_SENTINEL'), 'the rebuild after the syntax error was fixed');
+      await t.waitFor(() => assert.ok(reads(outfile, 'FIXED_SENTINEL'), 'the rebuild after the syntax error was fixed'), { timeout: WATCH_DEADLINE });
     } finally {
       await result.dispose();
     }
   });
 
-  test('starting a watch builds ONCE — one timing line, not two', async () => {
+  test('starting a watch builds ONCE: one timing line, not two', async (t) => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({ 'entry.js': 'export default "ONCE";\n' });
     const outdir = outdirFor('watch-once');
 
-    const lines = [];
-    const realLog = console.log;
-    console.log = (...args) => { lines.push(args.join(' ')); };
+    const lines = captureConsole(t);
     const timingLines = () => lines.filter((line) => line.includes(':bundle]'));
 
-    let result;
-    try {
-      result = await bundle({
-        frameworkRoot,
-        entries: [path.join(sources, 'entry.js')],
-        outdir,
-        format: 'esm',
-        mode: 'watch',
-      });
-      // The startup build is asynchronous, so wait for its line and then let the
-      // machine settle — a second startup build would land in that window.
-      await waitFor(() => timingLines().length >= 1, 'the startup timing line');
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    } finally {
-      console.log = realLog;
-    }
+    const result = await bundle({
+      frameworkRoot,
+      entries: [path.join(sources, 'entry.js')],
+      outdir,
+      format: 'esm',
+      mode: 'watch',
+    });
 
     try {
+      // The startup build is asynchronous, so wait for its line and then let the
+      // machine settle: a second startup build would land in that window.
+      await t.waitFor(() => assert.ok(timingLines().length >= 1, 'the startup timing line'), { timeout: WATCH_DEADLINE });
+      await delay(500);
       const timing = timingLines();
       assert.strictEqual(timing.length, 1, `exactly one timing line, got ${timing.length}: ${JSON.stringify(timing)}`);
     } finally {
@@ -435,7 +418,7 @@ describe('bundle', () => {
     assert.match(fs.readFileSync(outfile, 'utf8'), /OUTFILE_SENTINEL/);
   });
 
-  test('an outfile build still gets the composition — minify by mode, the strip, a timing line naming the file', async () => {
+  test('an outfile build still gets the composition: minify by mode, the strip, a timing line naming the file', async (t) => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({
       'entry.js': [
@@ -449,19 +432,13 @@ describe('bundle', () => {
     });
     const outfile = path.join(outdirFor('outfile-composition'), 'worker.js');
 
-    const lines = [];
-    const realLog = console.log;
-    console.log = (...args) => { lines.push(args.join(' ')); };
-    try {
-      await bundle({
-        frameworkRoot,
-        entries: [path.join(sources, 'entry.js')],
-        outfile,
-        format: 'iife',
-      });
-    } finally {
-      console.log = realLog;
-    }
+    const lines = captureConsole(t);
+    await bundle({
+      frameworkRoot,
+      entries: [path.join(sources, 'entry.js')],
+      outfile,
+      format: 'iife',
+    });
 
     const out = fs.readFileSync(outfile, 'utf8');
     assert.match(out, /PROD_SENTINEL/);
@@ -525,16 +502,15 @@ describe('bundle', () => {
     const script = path.join(TEMP, `dead-cwd-child-${counter}.js`);
     fs.writeFileSync(script, DEAD_CWD_CHILD);
 
-    const child = spawnSync(process.execPath, [
+    runOk(process.execPath, [
       script,
       path.join(__dirname, '..', 'src', 'bundle.js'),
       frameworkRoot,
       doomed,
       path.join(sources, 'entry.js'),
       outfile,
-    ], { encoding: 'utf8' });
+    ]);
 
-    assert.strictEqual(child.status, 0, `the build after the deletion failed: ${child.stderr}`);
     assert.match(fs.readFileSync(outfile, 'utf8'), /DEAD_CWD_SENTINEL/);
   });
 
@@ -557,10 +533,9 @@ describe('bundle', () => {
 
     // Run it the way Electron's main process runs main.bundle.js: plain Node,
     // from the file the build wrote.
-    const ran = spawnSync(process.execPath, [outfile], { encoding: 'utf8' });
-    assert.strictEqual(ran.status, 0, `the bundled ESM-only dependency threw: ${ran.stderr}`);
+    const ran = runOk(process.execPath, [outfile]);
 
-    const out = JSON.parse(ran.stdout.trim().split('\n').pop());
+    const out = JSON.parse(ran.trim().split('\n').pop());
     assert.strictEqual(out.marker, NODE_MARKER, 'the node half of the fixture was bundled');
     assert.ok(out.fileUrl && out.fileUrl.startsWith('file://'), `import.meta.url answered a file URL, got ${out.fileUrl}`);
     assert.strictEqual(out.viaRequire, true, 'createRequire(import.meta.url) produced a working require');

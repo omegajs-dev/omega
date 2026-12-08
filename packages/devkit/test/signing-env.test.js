@@ -9,11 +9,9 @@
  * the two ways a file can be there and unusable.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, runOk } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { execSync } = require('node:child_process');
-const { tmpdir } = require('node:os');
 const jetpack = require('fs-jetpack');
 
 const { deriveSigningEnv, signingPathCandidates, CERT_REL } = require('../src/signing-env.js');
@@ -24,18 +22,16 @@ const PASSWORD = 'fixture-password';
 const KEY_ID = 'FIXKEY1234';
 
 // ─── Real openssl material: a key, a self-signed cert, and a real .p12 ──────
-const FIXTURE_DIR = fs.mkdtempSync(path.join(tmpdir(), 'omega-signing-env-'));
-execSync(
-  `openssl req -x509 -nodes -newkey rsa:2048 -keyout "${FIXTURE_DIR}/private.key" -out "${FIXTURE_DIR}/cert.pem" -days 365 -subj "/CN=Fixture/C=US"`,
-  { stdio: 'pipe' },
-);
-execSync(
-  `openssl pkcs12 -export -legacy -inkey "${FIXTURE_DIR}/private.key" -in "${FIXTURE_DIR}/cert.pem" -out "${FIXTURE_DIR}/fixture.p12" -passout pass:${PASSWORD}`,
-  { stdio: 'pipe' },
-);
+const FIXTURE_DIR = mkTmp('omega-signing-env-');
+runOk('openssl', [
+  'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-keyout', `${FIXTURE_DIR}/private.key`,
+  '-out', `${FIXTURE_DIR}/cert.pem`, '-days', '365', '-subj', '/CN=Fixture/C=US',
+]);
+runOk('openssl', [
+  'pkcs12', '-export', '-legacy', '-inkey', `${FIXTURE_DIR}/private.key`, '-in', `${FIXTURE_DIR}/cert.pem`,
+  '-out', `${FIXTURE_DIR}/fixture.p12`, '-passout', `pass:${PASSWORD}`,
+]);
 const P12 = jetpack.read(path.join(FIXTURE_DIR, 'fixture.p12'), 'buffer');
-
-process.on('exit', () => fs.rmSync(FIXTURE_DIR, { recursive: true, force: true }));
 
 /**
  * A brand monorepo on disk: `<root>/config/omega.json5` (findBrandRoot needs
@@ -44,13 +40,10 @@ process.on('exit', () => fs.rmSync(FIXTURE_DIR, { recursive: true, force: true }
  * the resolver can find it.
  */
 function stage(t, { company = false, config = {} } = {}) {
-  const root = fs.mkdtempSync(path.join(tmpdir(), 'omega-brand-'));
+  const root = mkTmp('omega-brand-');
   const giveBack = takeScratchHome();
 
-  t.after(() => {
-    fs.rmSync(root, { recursive: true, force: true });
-    giveBack();
-  });
+  t.after(() => giveBack());
 
   const brandConfig = { brand: { id: 'fixture-brand' }, ...config };
   jetpack.write(path.join(root, 'config', 'omega.json5'), JSON.stringify(brandConfig));
@@ -163,9 +156,8 @@ describe('signing-env', () => {
     assert.deepStrictEqual(derived, [{ key: 'APPLE_API_KEY', value: path.join(brandTree, `AuthKey_${KEY_ID}.p8`) }]);
   });
 
-  test('signing-env: a target outside a brand derives nothing', (t) => {
-    const outside = fs.mkdtempSync(path.join(tmpdir(), 'omega-loose-'));
-    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  test('signing-env: a target outside a brand derives nothing', () => {
+    const outside = mkTmp('omega-loose-');
 
     assert.deepStrictEqual(deriveSigningEnv({ env: { CSC_KEY_PASSWORD: PASSWORD }, targetDir: outside }), { derived: [], problems: [] });
     assert.deepStrictEqual(signingPathCandidates({ env: {}, targetDir: outside }), []);

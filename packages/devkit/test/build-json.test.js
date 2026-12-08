@@ -6,8 +6,7 @@
 // it and what a window's script tag gives it too.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const os = require('node:os');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const vm = require('node:vm');
 const jetpack = require('fs-jetpack');
@@ -102,7 +101,7 @@ describe('build-json', () => {
   });
 
   test('writeBuildJs writes <webRoot>/build.js and is idempotent', () => {
-    const dir = jetpack.dir(path.join(os.tmpdir(), `omega-build-json-${process.pid}`), { empty: true }).cwd();
+    const dir = mkTmp('omega-build-json-');
     const buildJson = composeBuildJson({ config: CONFIG, pkg: PKG, mode: MODE, license: LICENSE, facts: FACTS });
 
     const file = writeBuildJs(dir, buildJson);
@@ -111,7 +110,5 @@ describe('build-json', () => {
     const first = jetpack.read(file);
     writeBuildJs(dir, buildJson);
     assert.strictEqual(jetpack.read(file), first, 'the same snapshot writes the same bytes');
-
-    jetpack.remove(dir);
   });
 });

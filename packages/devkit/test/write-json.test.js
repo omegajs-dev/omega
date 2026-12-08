@@ -5,9 +5,8 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 // acorn resolves from the monorepo root's devDependencies only; devkit declares it nowhere.
 const acorn = require('acorn');
@@ -93,9 +92,8 @@ function stringifiedWrites(file) {
 }
 
 describe('write-json', () => {
-  test('writeJson writes two-space JSON ending in exactly one newline', (t) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devkit-write-json-'));
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  test('writeJson writes two-space JSON ending in exactly one newline', () => {
+    const dir = mkTmp('devkit-write-json-');
     const file = path.join(dir, 'package.json');
 
     writeJson(file, { name: 'consumer', files: ['src/'], engines: { node: '>=24' } });

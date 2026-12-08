@@ -6,8 +6,7 @@
  * covered by the env rung sharing its code path + the free fallthrough.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const os = require('node:os');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const fs = require('node:fs');
 
@@ -37,7 +36,7 @@ describe('fontawesome-roots', () => {
   });
 
   test('OMEGA_FONTAWESOME_ROOT with svgs/ wins; every lower rung stays in the chain', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-fa-'));
+    const root = mkTmp('omega-fa-');
     fs.mkdirSync(path.join(root, 'svgs', 'solid'), { recursive: true });
     fs.mkdirSync(path.join(root, 'metadata'), { recursive: true });
     fs.writeFileSync(path.join(root, 'metadata', 'icon-families.json'), '{}');
@@ -48,29 +47,23 @@ describe('fontawesome-roots', () => {
     assert.strictEqual(fa.svgsDirs.length, proInstalled ? 3 : 2);
     assert.match(fa.svgsDirs[fa.svgsDirs.length - 1], /fontawesome-free[\/\\]svgs$/);
     assert.strictEqual(fa.aliasFile, path.join(root, 'metadata', 'icon-families.json'));
-
-    fs.rmSync(root, { recursive: true, force: true });
   });
 
   test('a brand set without metadata falls back to the next rung\'s alias file', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-fa-'));
+    const root = mkTmp('omega-fa-');
     fs.mkdirSync(path.join(root, 'svgs', 'solid'), { recursive: true });
 
     const fa = resolveFontAwesomeRoots({ OMEGA_FONTAWESOME_ROOT: root });
     assert.strictEqual(fa.source, 'env');
     assert.ok(!fa.aliasFile.startsWith(root));
     assert.match(fa.aliasFile, /metadata[\/\\]icon-families\.json$/);
-
-    fs.rmSync(root, { recursive: true, force: true });
   });
 
   test('a dir without svgs/ is a misconfiguration — ignored, chain falls through', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-fa-'));
+    const root = mkTmp('omega-fa-');
 
     const fa = resolveFontAwesomeRoots({ OMEGA_FONTAWESOME_ROOT: root });
     assert.notStrictEqual(fa.source, 'env');
     assert.ok(!fa.svgsDirs.includes(path.join(root, 'svgs')));
-
-    fs.rmSync(root, { recursive: true, force: true });
   });
 });

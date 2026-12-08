@@ -4,9 +4,8 @@
  * on demand against the playground (`omega-manager pipeline`), never here.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { evaluatePipeline, findRunRecord, resolveVerifyTargets, buildChildArgs, CORE_SERVICES, deployLeg } = require('../src/commands/pipeline.js');
@@ -186,21 +185,18 @@ describe('pipeline', () => {
       clientId: 'x',
       clientSecret: 'y',
       scopes: ['https://www.googleapis.com/auth/webmasters'],
-      tokenStorePath: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-auth-')), 'tokens.json'),
+      tokenStorePath: path.join(mkTmp('omega-auth-'), 'tokens.json'),
     });
 
-    process.env.OMEGA_NON_INTERACTIVE = '1';
-    try {
+    await withEnv({ OMEGA_NON_INTERACTIVE: '1' }, async () => {
       const started = Date.now();
       await assert.rejects(client.getAccessToken(), { message: /Google consent required \(scopes: .*webmasters\) — run the service once interactively/ });
       assert.ok(Date.now() - started < 2000, 'must fail fast, not camp on the callback server');
-    } finally {
-      delete process.env.OMEGA_NON_INTERACTIVE;
-    }
+    });
   });
 
   test('pipeline: findRunRecord returns the newest record at/after `since`, null otherwise', () => {
-    const brandRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-pipeline-'));
+    const brandRoot = mkTmp('omega-pipeline-');
     const runsDir = path.join(brandRoot, '.omega', 'runs');
     fs.mkdirSync(runsDir, { recursive: true });
 

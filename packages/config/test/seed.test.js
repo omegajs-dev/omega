@@ -3,34 +3,19 @@
  * setups branch on (friction #1: a brand target scaffolds NO local-layer config).
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
 const { resolveSeedMode } = require('../src/index.js');
 
-const TEMP_ROOT = path.join(__dirname, '..', '.temp');
-
-function makeFixture(name, files) {
-  const root = path.join(TEMP_ROOT, `${name}-${process.pid}`);
-  fs.rmSync(root, { recursive: true, force: true });
-  for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  return root;
-}
-
 describe('seed', () => {
-  test('resolveSeedMode: brand target → brand mode; standalone dir → standalone; functions/ normalizes', (t) => {
-    const root = makeFixture('seed-mode', {
+  test('resolveSeedMode: brand target → brand mode; standalone dir → standalone; functions/ normalizes', () => {
+    const root = writeTree({
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/targets/site/package.json': '{}',
       'brand/targets/backend/functions/package.json': '{}',
       'standalone/package.json': '{}',
-    });
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    }, 'omega-config-seed-mode-');
 
     const brandRoot = path.join(root, 'brand');
 

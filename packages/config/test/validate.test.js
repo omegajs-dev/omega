@@ -5,7 +5,7 @@
  * load.test.js.)
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 
 const {
@@ -32,14 +32,13 @@ const UNDECLARED = 'is not a key the schema declares. Remove it, or if it is a l
 // A brand root carrying `source` as its config/omega.json5, loaded the real way
 function loadStaged(source) {
   const fs = require('node:fs');
-  const os = require('node:os');
   const path = require('node:path');
   const { loadConfig } = require('../src/load.js');
 
   const giveBack = takeScratchHome();
 
   try {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-config-brand-'));
+    const root = mkTmp('omega-config-brand-');
     fs.mkdirSync(path.join(root, 'config'));
     fs.writeFileSync(path.join(root, 'config', 'omega.json5'), source);
     return loadConfig(root);

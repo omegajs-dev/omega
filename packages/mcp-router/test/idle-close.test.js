@@ -16,23 +16,19 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, alive, endTree, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 
-const registry = require('../src/lib/registry.js');
+const { writeOverlay } = require('./helpers.js');
 
 const SLEEP_SERVER = path.join(__dirname, 'fixtures', 'sleep-server.js');
 const STUBBORN_SERVER = path.join(__dirname, 'fixtures', 'stubborn-server.js');
 const ROUTER = path.join(__dirname, '..', 'src', 'router.js');
-
-// The router process reads the fixture overlay; this side reads the bundled
-// layer alone, so a real user overlay cannot colour the expectations.
-const BUNDLED_ONLY = { overlayDir: path.join(os.tmpdir(), 'mcp-router-no-such-overlay') };
 
 // Shorter than any call the suite makes, so "idle" is reached the moment a
 // call ends. The sweep cadence derived from it floors at 1s.
@@ -58,41 +54,13 @@ const idleRow = async (name = 'fixture-idle') => {
   return rows.find((entry) => entry.name === name);
 };
 
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-/**
- * Poll a condition until it holds, or give up.
- *
- * @param {Function} condition - Called until it answers truthy
- * @param {number} timeout - How long to keep asking, in ms
- * @returns {Promise<*>} Whatever the condition last answered
- */
-const waitFor = async (condition, timeout) => {
-  const deadline = Date.now() + timeout;
-  let answer = await condition();
-  while (!answer && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    answer = await condition();
-  }
-  return answer;
-};
-
 describe('idle-close', () => {
   before(async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-idle-'));
+    const root = mkTmp('mcp-router-idle-');
     const overlayDir = path.join(root, 'servers');
     stubbornPidFile = path.join(root, 'stubborn.pids');
 
-    const entries = {
-      // Every bundled default off, by the one-key overlay the layering promises.
-      ...Object.fromEntries(Object.keys(registry.loadUpstreams(BUNDLED_ONLY)).map((name) => [name, { enabled: false }])),
+    writeOverlay(overlayDir, {
       'fixture-idle': {
         enabled: true,
         command: 'node',
@@ -109,11 +77,7 @@ describe('idle-close', () => {
         env: { SLEEP_PID_FILE: stubbornPidFile },
         tools: [{ name: 'ping', description: 'Answer with pong.', inputSchema: schema }],
       },
-    };
-    for (const [name, config] of Object.entries(entries)) {
-      fs.mkdirSync(path.join(overlayDir, name), { recursive: true });
-      fs.writeFileSync(path.join(overlayDir, name, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
-    }
+    });
 
     client = new Client({ name: 'router-idle-e2e', version: '1.0.0' }, { capabilities: {} });
     await client.connect(new StdioClientTransport({
@@ -133,13 +97,7 @@ describe('idle-close', () => {
     // own teardown can cut the router off mid-shutdown: whatever this run
     // started, this run ends.
     if (fs.existsSync(stubbornPidFile)) {
-      for (const line of fs.readFileSync(stubbornPidFile, 'utf8').trim().split('\n').filter(Boolean)) {
-        try {
-          process.kill(Number(line), 'SIGKILL');
-        } catch {
-          // already gone — fine
-        }
-      }
+      for (const line of fs.readFileSync(stubbornPidFile, 'utf8').trim().split('\n').filter(Boolean)) endTree(Number(line), 'SIGKILL');
     }
   });
 
@@ -157,19 +115,19 @@ describe('idle-close', () => {
     firstPid = row.pid;
   });
 
-  test('an upstream nobody is using is closed under the idle limit', async () => {
+  test('an upstream nobody is using is closed under the idle limit', async (t) => {
     // Meta-tools are not upstream traffic: polling the row does not keep the
     // child alive, which is the whole point of measuring PROXIED calls.
-    const row = await waitFor(async () => {
+    const row = await t.waitFor(async () => {
       const current = await idleRow();
-      return current.spawned === false ? current : null;
-    }, SWEEP_MS * 4);
+      assert.strictEqual(current.spawned, false, `the child was still spawned ${SWEEP_MS * 4}ms after its last call`);
+      return current;
+    }, { timeout: SWEEP_MS * 4 });
 
-    assert.ok(row, `the child was still spawned ${SWEEP_MS * 4}ms after its last call`);
     assert.strictEqual(row.pid, null, 'no pid is reported for a closed upstream');
     assert.strictEqual(row.idle_ms, null, 'idle is only measured for a spawned child');
     assert.strictEqual(row.active_this_session, true, 'a closed upstream stays active for the session');
-    assert.ok(await waitFor(() => !alive(firstPid), 2000), `pid ${firstPid} outlived the idle close`);
+    await t.waitFor(() => assert.ok(!alive(firstPid), `pid ${firstPid} outlived the idle close`), { timeout: 2000 });
   });
 
   test('the next call spawns a fresh child through the unchanged lazy path', async () => {
@@ -192,7 +150,7 @@ describe('idle-close', () => {
 
     // A tick later the sweep has started closing it, with seconds of close left
     // to run.
-    await new Promise((resolve) => setTimeout(resolve, SWEEP_MS + 500));
+    await delay(SWEEP_MS + 500);
     assert.ok(alive(closingPid), `the close of ${closingPid} was already over`);
     assert.strictEqual((await idleRow('fixture-stubborn')).spawned, false, 'the slot is emptied when the close STARTS');
 

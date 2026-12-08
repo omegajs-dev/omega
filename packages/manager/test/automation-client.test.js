@@ -6,24 +6,11 @@
  * progress messages ignored, command timeout, and disconnect cleanup.
  * Every test binds an ephemeral port so parallel runs never collide.
  */
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, withEnv, freePort } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
-const net = require('node:net');
 const WebSocket = require('ws');
 
 const { AutomationClient, resolveExtensionPort, DEFAULT_PORT } = require('../src/lib/automation-client.js');
-
-/** Grab an ephemeral port the OS considers free. */
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.listen(0, () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-    srv.on('error', reject);
-  });
-}
 
 /**
  * Connect a fake extension to the client's server and answer OMEGA_AUTOMATE
@@ -46,15 +33,8 @@ function connectFakeExtension(port, respond) {
 
 describe('automation-client', () => {
   test('automation-client: resolveExtensionPort defaults to 9876 and honors OMEGA_EXTENSION_PORT', () => {
-    delete process.env.OMEGA_EXTENSION_PORT;
-    assert.strictEqual(resolveExtensionPort(), DEFAULT_PORT);
-
-    process.env.OMEGA_EXTENSION_PORT = '4242';
-    try {
-      assert.strictEqual(resolveExtensionPort(), 4242);
-    } finally {
-      delete process.env.OMEGA_EXTENSION_PORT;
-    }
+    withEnv({ OMEGA_EXTENSION_PORT: undefined }, () => assert.strictEqual(resolveExtensionPort(), DEFAULT_PORT));
+    withEnv({ OMEGA_EXTENSION_PORT: '4242' }, () => assert.strictEqual(resolveExtensionPort(), 4242));
   });
 
   test('automation-client: command resolves with the extension result', async () => {

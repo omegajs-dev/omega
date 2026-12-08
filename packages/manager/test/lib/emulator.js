@@ -19,11 +19,11 @@
  * The lanes SKIP (never fail) without the firebase CLI or a JVM, matching how
  * every other emulator-dependent lane in this repo handles a missing tool.
  */
-const { execFileSync, spawn } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const { realpathSync } = require('node:fs');
-const net = require('node:net');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
+const { mkTmp, run, freePort, endTree } = require('@omega.js/devkit/test');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
 const { endProcesses } = require('@omega.js/devkit/process-tree');
 
@@ -44,17 +44,6 @@ function missingTool() {
 
 // ─── Lifecycle ───────────────────────────────────────────────────────────────
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-}
-
 /**
  * SIGTERM a detached child's whole process GROUP, SIGKILL the group if that is
  * not enough, then destroy the pipes — whatever still holds their far end must
@@ -74,9 +63,7 @@ function signalGroup(child, hardKillAfterMs) {
     };
 
     const hard = setTimeout(() => {
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch { /* already gone */ }
+      endTree(child.pid, 'SIGKILL');
       done();
     }, hardKillAfterMs);
 
@@ -106,12 +93,8 @@ function signalGroup(child, hardKillAfterMs) {
  */
 function readProcessTable(file, args) {
   try {
-    return execFileSync(file, args, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: COLLECT_LOOKUP_TIMEOUT_MS,
-      killSignal: 'SIGKILL',
-    }).trim();
+    const result = run(file, args, { deadline: COLLECT_LOOKUP_TIMEOUT_MS });
+    return result.status === 0 ? result.stdout.trim() : '';
   } catch {
     return '';
   }
@@ -228,7 +211,7 @@ async function stopProcessGroup(child, { hardKillAfterMs = HARD_KILL_AFTER_MS, c
  */
 async function startEmulator({ projectId, prefix }) {
   const port = await freePort();
-  const dir = jetpack.tmpDir({ prefix }).cwd();
+  const dir = mkTmp(prefix);
 
   jetpack.write(join(dir, 'firebase.json'), {
     emulators: { firestore: { host: '127.0.0.1', port }, ui: { enabled: false } },

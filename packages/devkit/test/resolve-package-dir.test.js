@@ -3,14 +3,13 @@
 // real path). Real dirs and real symlinks in a throwaway tree, no mocks.
 
 const assert = require('node:assert/strict');
-const { describe, test, after } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { resolvePackageDir, resolvePackageRealDir } = require('../src/local.js');
 
-const ROOT = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-package-dir-')));
+const ROOT = mkTmp('omega-package-dir-');
 const NESTED = path.join(ROOT, 'apps', 'web', 'src');
 const CHECKOUT = path.join(ROOT, 'checkout', 'linked');
 
@@ -27,8 +26,6 @@ fs.symlinkSync(CHECKOUT, path.join(ROOT, 'node_modules', '@walk-test', 'linked')
 jetpack.dir(NESTED);
 
 describe('resolve-package-dir', () => {
-  after(() => jetpack.remove(ROOT));
-
   test('a hoisted copy is found from a nested target', () => {
     const expected = path.join(ROOT, 'node_modules', '@walk-test', 'hoisted');
     assert.strictEqual(resolvePackageDir('@walk-test/hoisted', NESTED), expected);

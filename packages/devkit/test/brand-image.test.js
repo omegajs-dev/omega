@@ -7,9 +7,8 @@
  * sharp, pixel by pixel where the shape of the image is the promise.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const sharp = require('sharp');
 
@@ -27,12 +26,7 @@ const FULL_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
 
 /** A scratch folder holding the given relative files. */
 function scratch(files = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-brand-image-'));
-  for (const [relative, contents] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
-    fs.writeFileSync(path.join(root, relative), contents);
-  }
-  return root;
+  return writeTree(files, 'omega-brand-image-');
 }
 
 /** The RGBA pixel at (x, y) of an image file, with its size. */

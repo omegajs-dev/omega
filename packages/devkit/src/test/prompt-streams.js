@@ -8,6 +8,9 @@
  * built on @omega.js/devkit/prompt (e.g. the manager's onboarding flows).
  */
 const { PassThrough } = require('node:stream');
+const { setTimeout: delay } = require('node:timers/promises');
+const { setPromptStreams } = require('../prompt.js');
+const { afterSettle } = require('./after-settle.js');
 
 // Arrow-key escape codes for driving select/checkbox prompts
 const DOWN_ARROW = '\x1B[B';
@@ -36,16 +39,33 @@ function makeStreams({ tty }) {
 
 /**
  * Poll until the collected output contains `text` (the prompt has rendered
- * and is listening) — write keystrokes only after this resolves.
+ * and is listening); write keystrokes only after this resolves. The one
+ * prompt-output waiter: a `timeoutMs` of 0 looks once and answers at once.
  */
 async function waitForOutput(streams, text, timeoutMs = 2000) {
-  const start = Date.now();
+  const deadline = Date.now() + timeoutMs;
   while (!streams.getRendered().includes(text)) {
-    if (Date.now() - start > timeoutMs) {
+    if (Date.now() >= deadline) {
       throw new Error(`Timed out waiting for output containing ${JSON.stringify(text)}. Got: ${JSON.stringify(streams.getRendered())}`);
     }
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await delay(10);
   }
 }
 
-module.exports = { makeStreams, waitForOutput, DOWN_ARROW, UP_ARROW };
+/**
+ * Route the prompts through a fresh stream pair, its TTY flag `isTTY`, for
+ * one callback, and clear the seam after a returned promise settles, or a throw.
+ * @param {boolean} isTTY - Whether the pair reads as a terminal
+ * @param {function} fn - The callback, sync or async
+ * @returns {*} What `fn` returns; a promise when it returns one
+ */
+function withStreams(isTTY, fn) {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  input.isTTY = isTTY;
+  output.isTTY = isTTY;
+  setPromptStreams({ input, output });
+  return afterSettle(fn, () => setPromptStreams(null));
+}
+
+module.exports = { makeStreams, waitForOutput, withStreams, DOWN_ARROW, UP_ARROW };

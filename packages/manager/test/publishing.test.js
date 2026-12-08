@@ -15,9 +15,8 @@
 // with the manual step instead.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mock, mkTmp, withEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
@@ -42,23 +41,22 @@ const SHIP_KEYS = [
   'EDGE_CLIENT_ID', 'EDGE_API_KEY',
 ];
 
-function cleanup() {
-  for (const name of SHIP_KEYS) delete process.env[name];
-}
+/** The env a case runs under: every ship key cleared, then `set` on top; each is put back after. */
+const shipEnv = (set = {}) => ({ ...Object.fromEntries(SHIP_KEYS.map((name) => [name, undefined])), ...set });
+const EDGE_KEYS = { EDGE_CLIENT_ID: 'edge-client', EDGE_API_KEY: 'edge-key' };
 
 /** Stub the real browser launch: pressEnterToOpen's seam and the config flow's. */
 function stubBrowser() {
   const promptModule = require('@omega.js/devkit/prompt');
-  const real = promptModule.openInBrowser;
   const opened = [];
 
-  promptModule.openInBrowser = (url) => { opened.push(url); return true; };
+  const open = mock.method(promptModule, 'openInBrowser', (url) => { opened.push(url); return true; });
   setBrowserOpener(async (url) => { opened.push(url); return true; });
 
   return {
     opened,
     restore: () => {
-      promptModule.openInBrowser = real;
+      open.mock.restore();
       setBrowserOpener(null);
       setPromptStreams(null);
     },
@@ -124,16 +122,11 @@ function snapcraftWorld(account, { missing = false } = {}) {
   return exec;
 }
 
-/** Put a `snapcraft` first on PATH that only fails, so a step that skips the seam never reaches the real store. */
-function guardRealSnapcraft() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-snap-guard-'));
+/** A PATH whose first `snapcraft` only fails, so a step that skips the seam never reaches the real store. */
+function guardedPath() {
+  const dir = mkTmp('omega-snap-guard-');
   fs.writeFileSync(path.join(dir, 'snapcraft'), '#!/bin/sh\necho "a test never runs the real snapcraft" >&2\nexit 97\n', { mode: 0o755 });
-  const saved = process.env.PATH;
-  process.env.PATH = `${dir}${path.delimiter}${saved}`;
-  return () => {
-    process.env.PATH = saved;
-    fs.rmSync(dir, { recursive: true, force: true });
-  };
+  return `${dir}${path.delimiter}${process.env.PATH}`;
 }
 
 const SNAP_ID = 'acme-app';
@@ -148,30 +141,23 @@ const snapBrand = (linux = {}) => ({ brand: { id: SNAP_ID }, targets: { desktop:
  * @param {{ brandConfig?: object }} [options]
  * @returns {Promise<{ result: object, printed: string, opened: string[] }>}
  */
-async function runSnapBrand(world, { brandConfig = snapBrand() } = {}) {
-  cleanup();
-  process.env.SNAPCRAFT_STORE_CREDENTIALS = 'snap-blob';
+async function runSnapBrand(t, world, { brandConfig = snapBrand() } = {}) {
   const brandRoot = makeBrandRoot(`{\n  brand: { id: '${SNAP_ID}' },\n}\n`);
   const tty = openTtyPrompt();
   const browser = stubBrowser();
-  const restorePath = guardRealSnapcraft();
-  const lines = [];
-  const realConsole = { log: console.log, warn: console.warn, error: console.error };
-  for (const method of Object.keys(realConsole)) console[method] = (...args) => lines.push(args.join(' '));
+  const lines = captureConsole(t, ['log', 'warn', 'error']);
 
   const asked = [];
   const prompt = { pressEnterToOpen: async (url) => { asked.push(url); return true; } };
 
   try {
-    const result = await run({ ...context(brandRoot, brandConfig, { execFn: world, prompt }), brandId: SNAP_ID });
-    return { result, printed: lines.join('\n'), opened: [...asked, ...browser.opened] };
+    return await withEnv(shipEnv({ SNAPCRAFT_STORE_CREDENTIALS: 'snap-blob', PATH: guardedPath() }), async () => {
+      const result = await run({ ...context(brandRoot, brandConfig, { execFn: world, prompt }), brandId: SNAP_ID });
+      return { result, printed: lines.join('\n'), opened: [...asked, ...browser.opened] };
+    });
   } finally {
-    Object.assign(console, realConsole);
-    restorePath();
     tty.close();
     browser.restore();
-    cleanup();
-    fs.rmSync(brandRoot, { recursive: true, force: true });
   }
 }
 
@@ -256,35 +242,24 @@ describe('publishing', () => {
 
   // ─── the gates ───────────────────────────────────────────────────────────────
   test('publishing: a brand with no desktop or extension target skips before any ask', async () => {
-    cleanup();
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  targets: { web: { type: "web" } },\n}\n');
 
-    try {
-      const result = await run(context(brandRoot, { brand: { id: 'b' }, targets: { web: { type: 'web' } } }));
-      assert.strictEqual(result.status, 'skipped');
-      assert.match(result.reason, /no desktop or extension target/);
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    const result = await withEnv(shipEnv(), () => run(context(brandRoot, { brand: { id: 'b' }, targets: { web: { type: 'web' } } })));
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no desktop or extension target/);
   });
 
   test('publishing: publishing.enabled = false skips the whole service', async () => {
-    cleanup();
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const brandConfig = { publishing: { enabled: false }, targets: { extension: { type: 'extension' } } };
 
-    try {
-      const result = await run(context(brandRoot, brandConfig));
-      assert.strictEqual(result.status, 'skipped');
-      assert.match(result.reason, /publishing\.enabled/);
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    const result = await withEnv(shipEnv(), () => run(context(brandRoot, brandConfig)));
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /publishing\.enabled/);
   });
 
   // ─── asking ──────────────────────────────────────────────────────────────────
   test('publishing: PROVIDE opens the mint page and lands the key in the brand .env', async () => {
-    cleanup();
     // A desktop brand that ships the snap and no Windows installer owes exactly
     // one credential, and the Snap Store has no listing id to collect
     const source = `{\n  brand: { id: 'b' },\n  // keep me\n  targets: {\n    desktop: { type: 'desktop', platforms: { linux: { formats: { snap: {} } }, windows: false } },\n  },\n}\n`;
@@ -298,96 +273,86 @@ describe('publishing', () => {
     const tty = openTtyPrompt();
     const browser = stubBrowser();
     try {
-      const running = run(context(brandRoot, brandConfig, { execFn: snapcraftWorld({ names: ['b'] }) }));
-      await tty.answer('Set up now?', '\r');                                     // Provide
-      await tty.answer('Press Enter to open the Snap Store credentials page', '\r');
-      await tty.answer('Paste SNAPCRAFT_STORE_CREDENTIALS', 'snap-blob\r');
-      const result = await running;
+      await withEnv(shipEnv(), async () => {
+        const running = run(context(brandRoot, brandConfig, { execFn: snapcraftWorld({ names: ['b'] }) }));
+        await tty.answer('Set up now?', '\r');                                     // Provide
+        await tty.answer('Press Enter to open the Snap Store credentials page', '\r');
+        await tty.answer('Paste SNAPCRAFT_STORE_CREDENTIALS', 'snap-blob\r');
+        const result = await running;
 
-      assert.strictEqual(result.status, 'success');
-      assert.strictEqual(process.env.SNAPCRAFT_STORE_CREDENTIALS, 'snap-blob');
-      assert.deepStrictEqual(browser.opened, ['https://snapcraft.io/account']);
+        assert.strictEqual(result.status, 'success');
+        assert.strictEqual(process.env.SNAPCRAFT_STORE_CREDENTIALS, 'snap-blob');
+        assert.deepStrictEqual(browser.opened, ['https://snapcraft.io/account']);
 
-      const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-      assert.match(env, /EXISTING_KEY="keep-me"/);
-      assert.match(env, /SNAPCRAFT_STORE_CREDENTIALS="snap-blob"/);
-      assert.strictEqual(readConfigSource(brandRoot), source, 'a key is never config');
+        const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
+        assert.match(env, /EXISTING_KEY="keep-me"/);
+        assert.match(env, /SNAPCRAFT_STORE_CREDENTIALS="snap-blob"/);
+        assert.strictEqual(readConfigSource(brandRoot), source, 'a key is never config');
+      });
     } finally {
       tty.close();
       browser.restore();
-      cleanup();
-      fs.rmSync(brandRoot, { recursive: true, force: true });
     }
   });
 
   test('publishing: the listing id is asked for and lands in CONFIG, never the .env', async () => {
-    cleanup();
     const { brandRoot, brandConfig } = edgeOnlyBrand();
-    process.env.EDGE_CLIENT_ID = 'edge-client';
-    process.env.EDGE_API_KEY = 'edge-key';
 
     const tty = openTtyPrompt();
     const browser = stubBrowser();
     try {
-      const running = run(context(brandRoot, brandConfig));
-      await tty.answer('Set up now?', '\r');                                     // Provide
-      await tty.answer('Microsoft Edge Add-ons listing id', 'edge-product-guid\r');
-      const result = await running;
+      await withEnv(shipEnv(EDGE_KEYS), async () => {
+        const running = run(context(brandRoot, brandConfig));
+        await tty.answer('Set up now?', '\r');                                     // Provide
+        await tty.answer('Microsoft Edge Add-ons listing id', 'edge-product-guid\r');
+        const result = await running;
 
-      assert.strictEqual(result.status, 'success');
-      assert.deepStrictEqual(browser.opened, ['https://partner.microsoft.com/dashboard/microsoftedge/']);
+        assert.strictEqual(result.status, 'success');
+        assert.deepStrictEqual(browser.opened, ['https://partner.microsoft.com/dashboard/microsoftedge/']);
 
-      // The id is CONFIG (#893), and the brand's own file is EDITED
-      const source = readConfigSource(brandRoot);
-      assert.match(source, /id: "edge-product-guid"/);
-      assert.match(source, /\/\/ keep me/);
-      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
+        // The id is CONFIG, and the brand's own file is EDITED
+        const source = readConfigSource(brandRoot);
+        assert.match(source, /id: "edge-product-guid"/);
+        assert.match(source, /\/\/ keep me/);
+        assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
+      });
     } finally {
       tty.close();
       browser.restore();
-      cleanup();
-      fs.rmSync(brandRoot, { recursive: true, force: true });
     }
   });
 
   test('publishing: "not yet" on a listing id writes nothing and warns with the manual step', async () => {
-    cleanup();
     const { brandRoot, brandConfig } = edgeOnlyBrand();
-    process.env.EDGE_CLIENT_ID = 'edge-client';
-    process.env.EDGE_API_KEY = 'edge-key';
 
     const tty = openTtyPrompt();
     const browser = stubBrowser();
     try {
-      const running = run(context(brandRoot, brandConfig));
-      await tty.answer('Set up now?', `${DOWN}\r`);                              // Skip for now: not yet
-      const result = await running;
+      await withEnv(shipEnv(EDGE_KEYS), async () => {
+        const running = run(context(brandRoot, brandConfig));
+        await tty.answer('Set up now?', `${DOWN}\r`);                              // Skip for now: not yet
+        const result = await running;
 
-      assert.strictEqual(result.status, 'warned');
-      assert.match(result.warned[0].reason, /targets\.extension\.listings\.edge\.id/);
-      assert.doesNotMatch(readConfigSource(brandRoot), /listings/);
+        assert.strictEqual(result.status, 'warned');
+        assert.match(result.warned[0].reason, /targets\.extension\.listings\.edge\.id/);
+        assert.doesNotMatch(readConfigSource(brandRoot), /listings/);
+      });
     } finally {
       tty.close();
       browser.restore();
-      cleanup();
-      fs.rmSync(brandRoot, { recursive: true, force: true });
     }
   });
 
   test('publishing: everything present is asked for nothing and writes nothing', async () => {
-    cleanup();
     const source = `{\n  brand: { id: 'b' },\n  targets: {\n    extension: { type: 'extension', platforms: { chrome: false, firefox: false }, listings: { edge: { id: 'already' } } },\n  },\n}\n`;
     const brandRoot = makeBrandRoot(source);
     const brandConfig = {
       brand: { id: 'b' },
       targets: { extension: { type: 'extension', platforms: { chrome: false, firefox: false }, listings: { edge: { id: 'already' } } } },
     };
-    process.env.EDGE_CLIENT_ID = 'edge-client';
-    process.env.EDGE_API_KEY = 'edge-key';
-
     const tty = openTtyPrompt();
     try {
-      const result = await run(context(brandRoot, brandConfig));
+      const result = await withEnv(shipEnv(EDGE_KEYS), () => run(context(brandRoot, brandConfig)));
 
       assert.strictEqual(result.status, 'success');
       assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false, 'nothing was written');
@@ -395,107 +360,78 @@ describe('publishing', () => {
     } finally {
       tty.close();
       setPromptStreams(null);
-      cleanup();
-      fs.rmSync(brandRoot, { recursive: true, force: true });
     }
   });
 
   // ─── the runs that cannot ask ────────────────────────────────────────────────
   test('publishing: a headless run FAILS on a missing developer key, naming the key and the walk', async () => {
-    cleanup();
     const { brandRoot, brandConfig } = edgeOnlyBrand();
 
-    try {
-      const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
+    const result = await withEnv(shipEnv(), () => run(context(brandRoot, brandConfig, { dryRun: true })));
 
-      assert.strictEqual(result.status, 'error');
-      assert.match(result.error, /EDGE_CLIENT_ID \(required by platforms\.edge\.formats\.store\)/);
-      assert.match(result.error, /EDGE_API_KEY/);
-      assert.match(result.error, /omega manage --service publishing/);
-      // Nothing was asked and nothing was written
-      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
-    } finally {
-      cleanup();
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /EDGE_CLIENT_ID \(required by platforms\.edge\.formats\.store\)/);
+    assert.match(result.error, /EDGE_API_KEY/);
+    assert.match(result.error, /omega manage --service publishing/);
+    // Nothing was asked and nothing was written
+    assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
   });
 
-  test('publishing: a headless run with the keys present WARNS on the missing listing id', async () => {
-    cleanup();
+  test('publishing: a headless run with the keys present WARNS on the missing listing id', async (t) => {
     const { brandRoot, brandConfig } = edgeOnlyBrand();
-    process.env.EDGE_CLIENT_ID = 'edge-client';
-    process.env.EDGE_API_KEY = 'edge-key';
 
-    const lines = [];
-    const realLog = console.log;
-    console.log = (...args) => lines.push(args.join(' '));
-    try {
-      const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
+    const lines = captureConsole(t);
+    const result = await withEnv(shipEnv(EDGE_KEYS), () => run(context(brandRoot, brandConfig, { dryRun: true })));
 
-      assert.strictEqual(result.status, 'warned');
-      assert.match(result.warned[0].reason, /targets\.extension\.listings\.edge\.id/);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.warned[0].reason, /targets\.extension\.listings\.edge\.id/);
 
-      const printed = lines.join('\n');
-      assert.match(printed, /Microsoft Edge Add-ons has no listing id yet/);
-      assert.match(printed, /partner\.microsoft\.com/);
-      assert.match(printed, /targets\.extension\.listings\.edge\.id/);
-    } finally {
-      console.log = realLog;
-      cleanup();
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    const printed = lines.join('\n');
+    assert.match(printed, /Microsoft Edge Add-ons has no listing id yet/);
+    assert.match(printed, /partner\.microsoft\.com/);
+    assert.match(printed, /targets\.extension\.listings\.edge\.id/);
   });
 
   test('publishing: a headless run FAILS on a desktop target\'s default formats, naming the snap\'s path', async () => {
-    cleanup();
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const brandConfig = { brand: { id: 'b' }, targets: { desktop: { type: 'desktop' } } };
 
-    try {
-      const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
+    const result = await withEnv(shipEnv(), () => run(context(brandRoot, brandConfig, { dryRun: true })));
 
-      assert.strictEqual(result.status, 'error');
-      assert.match(result.error, /SNAPCRAFT_STORE_CREDENTIALS \(required by platforms\.linux\.formats\.snap\b/);
-      assert.match(result.error, /on by default/);
-      assert.match(result.error, /WIN_EV_TOKEN_PATH/);
-      assert.match(result.error, /WIN_CSC_KEY_PASSWORD/);
-      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /SNAPCRAFT_STORE_CREDENTIALS \(required by platforms\.linux\.formats\.snap\b/);
+    assert.match(result.error, /on by default/);
+    assert.match(result.error, /WIN_EV_TOKEN_PATH/);
+    assert.match(result.error, /WIN_CSC_KEY_PASSWORD/);
+    assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
   });
 
   test('publishing: a desktop brand that turns off the snap and Windows has nothing to collect', async () => {
-    cleanup();
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const brandConfig = { brand: { id: 'b' }, targets: { desktop: { type: 'desktop', platforms: { linux: false, windows: false } } } };
 
-    try {
-      const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
+    const result = await withEnv(shipEnv(), () => run(context(brandRoot, brandConfig, { dryRun: true })));
 
-      assert.strictEqual(result.status, 'success');
-      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
-    } finally {
-      fs.rmSync(brandRoot, { recursive: true, force: true });
-    }
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
   });
 
   // ─── the snap name ───────────────────────────────────────────────────────────
-  test('publishing: a snap name the account already holds is checked and never registered again', async () => {
+  test('publishing: a snap name the account already holds is checked and never registered again', async (t) => {
     const world = snapcraftWorld({ names: [SNAP_ID] });
-    const { result } = await runSnapBrand(world);
+    const { result } = await runSnapBrand(t, world);
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(world.calls.some((words) => words[0] === 'names'), true, 'the names the account holds are read');
     assert.deepStrictEqual(registers(world), []);
   });
 
-  test('publishing: a snap name the account does not hold is registered as brand.id, once across two runs', async () => {
+  test('publishing: a snap name the account does not hold is registered as brand.id, once across two runs', async (t) => {
     // A new account holds nothing yet; an older one holds other brands' names
     for (const held of [[], ['other-app']]) {
       const world = snapcraftWorld({ names: [...held] });
-      const first = await runSnapBrand(world);
-      const second = await runSnapBrand(world);
+      const first = await runSnapBrand(t, world);
+      const second = await runSnapBrand(t, world);
 
       assert.strictEqual(first.result.status, 'success', `holding ${JSON.stringify(held)}`);
       assert.strictEqual(second.result.status, 'success', `holding ${JSON.stringify(held)}`);
@@ -504,11 +440,11 @@ describe('publishing', () => {
     }
   });
 
-  test('publishing: snapcraft missing or logged out opens the login page behind Enter, prints the manual step and fails', async () => {
+  test('publishing: snapcraft missing or logged out opens the login page behind Enter, prints the manual step and fails', async (t) => {
     const worlds = { 'logged out': snapcraftWorld(null), missing: snapcraftWorld({ names: [] }, { missing: true }) };
 
     for (const [label, world] of Object.entries(worlds)) {
-      const { result, printed, opened } = await runSnapBrand(world);
+      const { result, printed, opened } = await runSnapBrand(t, world);
 
       assert.strictEqual(result.status, 'error', label);
       assert.deepStrictEqual(opened, ['https://snapcraft.io/account'], `${label}: the Snap Store login page, once`);
@@ -517,9 +453,9 @@ describe('publishing', () => {
     }
   });
 
-  test('publishing: a brand that drops the snap with `false` runs no snapcraft and registers no name', async () => {
+  test('publishing: a brand that drops the snap with `false` runs no snapcraft and registers no name', async (t) => {
     const world = snapcraftWorld({ names: [] });
-    const { result } = await runSnapBrand(world, { brandConfig: snapBrand({ formats: { snap: false } }) });
+    const { result } = await runSnapBrand(t, world, { brandConfig: snapBrand({ formats: { snap: false } }) });
 
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(world.calls, []);

@@ -6,7 +6,7 @@
 // throwaway config folder (test/lib/fake-claude.js), never the real ~/.claude.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -231,15 +231,8 @@ describe('claude-machine', () => {
 
   test('case 11: a claude failure in the switch is a warning, never a throw', async (t) => {
     const broken = machine(t, { failing: [['marketplace', 'add']] });
-    const lines = [];
-    const saved = { log: console.log, warn: console.warn, error: console.error };
-    for (const key of Object.keys(saved)) console[key] = (...parts) => lines.push(parts.join(' '));
-    let result;
-    try {
-      result = await ensureLocalDefault({ execFn: broken.exec, monorepoRoot: MONOREPO });
-    } finally {
-      Object.assign(console, saved);
-    }
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const result = await ensureLocalDefault({ execFn: broken.exec, monorepoRoot: MONOREPO });
 
     assert.ok(ran(broken.calls(), ['marketplace', 'add']), 'the add was tried');
     assert.match(`${lines.join('\n')}\n${JSON.stringify(result)}`, /fails "marketplace add"|warn/i, 'the failure is reported, not swallowed');

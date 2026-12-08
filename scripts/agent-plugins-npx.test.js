@@ -4,33 +4,30 @@
  * Run: node --test scripts/agent-plugins-npx.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { execFileSync, spawnSync } = require('child_process');
+const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
-const { ROOT, readJson } = require('./agent-plugins-fixtures');
+const { ROOT, readJson, binOf } = require('./agent-plugins-fixtures');
 
 const NPX_HOOK = path.join(ROOT, 'agent-plugins', 'claude', 'hooks', 'npx', 'run.sh');
 
 // A Bash event carries the command and the session's working directory; the
 // hook resolves the bin from that directory up.
-const npx = (command, cwd, { env, raw } = {}) => spawnSync(NPX_HOOK, {
+const npx = (command, cwd, { env, raw } = {}) => run(NPX_HOOK, [], {
   input: raw !== undefined ? raw : JSON.stringify({
     hook_event_name: 'PreToolUse',
     tool_name: 'Bash',
     cwd,
     tool_input: { command },
   }),
-  encoding: 'utf8',
   cwd,
   env: { ...process.env, ...(env || {}) },
 });
 
 // A checkout with, or without, the one bin that proves a framework is installed.
 const npxDir = ({ bin = false, nested } = {}) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-npx-'));
+  const dir = mkTmp('omega-npx-');
   fs.mkdirSync(path.join(dir, '.git'));
   if (bin) {
     fs.mkdirSync(path.join(dir, 'node_modules', '.bin'), { recursive: true });
@@ -70,15 +67,14 @@ describe('agent-plugins-npx', () => {
       assert.match(result.stderr, /run the install first, or run the package's own bin by path/, `${command} refusal lacks the fix`);
       assert.match(result.stderr, /docs\/shared\/local-dev\.md/, `${command} refusal lacks the doc pointer`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('npx: the same forms pass once the bin is installed', () => {
     const dir = npxDir({ bin: true });
     for (const command of NPX_FORMS) {
-      assert.strictEqual(npx(command, dir).status, 0, `${command} was refused with the bin present`);
+      const result = npx(command, dir);
+      assert.strictEqual(result.status, 0, `${command} was refused with the bin present: ${describeRun(result)}`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('npx: the walk reaches the bin at the root of a nested target', () => {
@@ -87,31 +83,28 @@ describe('agent-plugins-npx', () => {
 
     const bare = npxDir({ nested: path.join('targets', 'web', 'src') });
     assert.strictEqual(npx('npx omega build', path.join(bare, 'targets', 'web', 'src')).status, 2, 'a nested dir with no bin anywhere up was allowed');
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(bare, { recursive: true, force: true });
   });
 
   test('npx: the walk stops at the git root', () => {
     // The bin sits ABOVE the checkout, which is not this project's install.
-    const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-npx-outer-'));
+    const outer = mkTmp('omega-npx-outer-');
     fs.mkdirSync(path.join(outer, 'node_modules', '.bin'), { recursive: true });
     fs.writeFileSync(path.join(outer, 'node_modules', '.bin', 'omega'), '#!/bin/sh\n');
     const inner = path.join(outer, 'checkout');
     fs.mkdirSync(path.join(inner, '.git'), { recursive: true });
     assert.strictEqual(npx('npx omega build', inner).status, 2, 'the walk climbed past the git root');
-    fs.rmSync(outer, { recursive: true, force: true });
   });
 
   test('npx: an absolute cd prefix resolves from the directory it lands in', () => {
     const installed = npxDir({ bin: true });
     const bare = npxDir();
 
-    assert.strictEqual(npx(`cd ${installed} && npx omega build`, bare).status, 0, 'the cd target with the bin was refused');
+    const landed = npx(`cd ${installed} && npx omega build`, bare);
+    assert.strictEqual(landed.status, 0, `the cd target with the bin was refused: ${describeRun(landed)}`);
     assert.strictEqual(npx(`cd ${bare} && npx omega build`, installed).status, 2, 'the cd target without the bin was allowed');
     // A relative hop cannot be resolved from here, so it fails open; the hop lands on a root, where every verb runs.
-    assert.strictEqual(npx('cd ../acme && npx omega build --target=web', bare).status, 0, 'a relative cd did not fail open');
-    fs.rmSync(installed, { recursive: true, force: true });
-    fs.rmSync(bare, { recursive: true, force: true });
+    const relative = npx('cd ../acme && npx omega build --target=web', bare);
+    assert.strictEqual(relative.status, 0, `a relative cd did not fail open: ${describeRun(relative)}`);
   });
 
   test('npx: commands that do not name the omega bins are never touched', () => {
@@ -126,27 +119,26 @@ describe('agent-plugins-npx', () => {
       '',
     ];
     for (const command of free) {
-      assert.strictEqual(npx(command, dir).status, 0, `${command || '<empty>'} was refused`);
+      const result = npx(command, dir);
+      assert.strictEqual(result.status, 0, `${command || '<empty>'} was refused: ${describeRun(result)}`);
     }
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('npx: a missing command, garbage stdin, and no jq all fail open', () => {
     const dir = npxDir();
-    assert.strictEqual(npx(undefined, dir, { raw: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {} }) }).status, 0, 'a payload with no command was refused');
-    assert.strictEqual(npx(undefined, dir, { raw: 'not json at all' }).status, 0, 'garbage stdin was refused');
-    assert.strictEqual(npx(undefined, dir, { raw: '' }).status, 0, 'empty stdin was refused');
+    const openOn = [
+      [JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {} }), 'a payload with no command'],
+      ['not json at all', 'garbage stdin'],
+      ['', 'empty stdin'],
+    ];
+    for (const [raw, what] of openOn) {
+      const result = npx(undefined, dir, { raw });
+      assert.strictEqual(result.status, 0, `${what} was refused: ${describeRun(result)}`);
+    }
 
     // No jq: a PATH carrying every other tool the script uses, and not that one.
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-npx-bin-'));
-    for (const tool of ['env', 'bash', 'cat', 'dirname']) {
-      const real = execFileSync('command', ['-v', tool], { shell: '/bin/bash', encoding: 'utf8' }).trim();
-      fs.symlinkSync(real, path.join(bin, tool));
-    }
-    const jqless = npx('npx omega deploy', dir, { env: { PATH: bin } });
-    assert.strictEqual(jqless.status, 0, `no jq did not fail open: ${jqless.stderr}`);
-    fs.rmSync(bin, { recursive: true, force: true });
-    fs.rmSync(dir, { recursive: true, force: true });
+    const jqless = npx('npx omega deploy', dir, { env: { PATH: binOf(['env', 'bash', 'cat', 'dirname']) } });
+    assert.strictEqual(jqless.status, 0, `no jq did not fail open: ${describeRun(jqless)}`);
   });
 
   test('npx: with no cwd in the payload the hook reads its own', () => {
@@ -155,7 +147,6 @@ describe('agent-plugins-npx', () => {
       raw: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'npx omega deploy' } }),
     });
     assert.strictEqual(result.status, 2, 'the hook did not fall back to its own working directory');
-    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('npx: hooks.json wires the refusal as PreToolUse on Bash', () => {

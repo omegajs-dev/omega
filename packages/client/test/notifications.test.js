@@ -11,7 +11,7 @@
  * exactly the surfaces the module treats as injected.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after } = require('@omega.js/devkit/test');
+const { describe, test, before, after, silenceConsole } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -69,7 +69,6 @@ describe('notifications', () => {
   {
     let omega;
     let notifications;
-    let quiet;
 
     let beforeHookRun;
     const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (async () => {
@@ -78,16 +77,7 @@ describe('notifications', () => {
       notifications = omega.notifications;
     })()));
 
-    const beforeEachHook2 = () => {
-      // The module narrates every step; keep the suite output readable.
-      quiet = { log: console.log, error: console.error };
-      console.log = () => {};
-      console.error = () => {};
-    };
-
     const afterEachHook = () => {
-      console.log = quiet.log;
-      console.error = quiet.error;
       removeNotification();
       unconfigureFirebase(omega);
       delete omega.loadFirebaseMessaging;
@@ -99,7 +89,7 @@ describe('notifications', () => {
     test('Notifications Module > support gate > needs Notification, a service worker, AND Firebase configured', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       // serviceWorker is a declared key on the suite's navigator.
       installNotification('default');
@@ -115,7 +105,7 @@ describe('notifications', () => {
     test('Notifications Module > support gate > isSubscribed is false without support, and tracks the permission otherwise', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       assert.strictEqual(await notifications.isSubscribed(), false);
 
@@ -133,7 +123,7 @@ describe('notifications', () => {
     test('Notifications Module > requestPermission > returns true only when the browser grants', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       configureFirebase(omega);
 
@@ -147,7 +137,7 @@ describe('notifications', () => {
     test('Notifications Module > requestPermission > returns false rather than throwing when unsupported', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       assert.strictEqual(await notifications.requestPermission(), false);
     });
@@ -161,7 +151,7 @@ describe('notifications', () => {
         test('Notifications Module > initialize > reads the VAPID key from cloud.messaging first', async (t) => {
           await beforeHook();
           await beforeEachHook();
-          beforeEachHook2();
+          silenceConsole(t);
           beforeEachHook3();
           t.after(afterEachHook);
           t.after(afterEachHook2);
@@ -179,7 +169,7 @@ describe('notifications', () => {
         test('Notifications Module > initialize > falls back to the firebase.messaging bridge shape, then to null', async (t) => {
           await beforeHook();
           await beforeEachHook();
-          beforeEachHook2();
+          silenceConsole(t);
           beforeEachHook3();
           t.after(afterEachHook);
           t.after(afterEachHook2);
@@ -197,7 +187,7 @@ describe('notifications', () => {
         test('Notifications Module > initialize > clears a stored subscription the browser no longer backs', async (t) => {
           await beforeHook();
           await beforeEachHook();
-          beforeEachHook2();
+          silenceConsole(t);
           beforeEachHook3();
           t.after(afterEachHook);
           t.after(afterEachHook2);
@@ -214,7 +204,7 @@ describe('notifications', () => {
         test('Notifications Module > initialize > leaves a granted subscription alone', async (t) => {
           await beforeHook();
           await beforeEachHook();
-          beforeEachHook2();
+          silenceConsole(t);
           beforeEachHook3();
           t.after(afterEachHook);
           t.after(afterEachHook2);
@@ -232,34 +222,29 @@ describe('notifications', () => {
         test('Notifications Module > initialize > arms the click-gated auto-request only when autoRequest is positive', async (t) => {
           await beforeHook();
           await beforeEachHook();
-          beforeEachHook2();
+          silenceConsole(t);
           beforeEachHook3();
           t.after(afterEachHook);
           t.after(afterEachHook2);
           const listeners = [];
-          const original = global.document.addEventListener;
-          global.document.addEventListener = (event, handler) => listeners.push([event, handler]);
+          t.mock.method(global.document, 'addEventListener', (event, handler) => listeners.push([event, handler]));
 
-          try {
-            omega.config = {};
-            installNotification('default');
+          omega.config = {};
+          installNotification('default');
 
-            notifications.initialize({ autoRequest: 5000 });
-            assert.deepStrictEqual(listeners.map(([event]) => event), ['click']);
+          notifications.initialize({ autoRequest: 5000 });
+          assert.deepStrictEqual(listeners.map(([event]) => event), ['click']);
 
-            notifications.initialize({});
-            notifications.initialize({ autoRequest: 0 });
-            assert.strictEqual(listeners.length, 1, 'no autoRequest means no listener');
-          } finally {
-            global.document.addEventListener = original;
-          }
+          notifications.initialize({});
+          notifications.initialize({ autoRequest: 0 });
+          assert.strictEqual(listeners.length, 1, 'no autoRequest means no listener');
         });
     }
 
     test('Notifications Module > subscribe > refuses when push is unsupported', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       await assert.rejects((() => notifications.subscribe())(), { message: /Push notifications are not supported/ });
     });
@@ -267,7 +252,7 @@ describe('notifications', () => {
     test('Notifications Module > subscribe > refuses a second concurrent request', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       configureFirebase(omega);
       installNotification('granted');
@@ -279,7 +264,7 @@ describe('notifications', () => {
     test('Notifications Module > subscribe > refuses without a messaging handle, and releases the in-progress latch', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       configureFirebase(omega);
       messagingResolves(omega, null);
@@ -295,7 +280,7 @@ describe('notifications', () => {
     test('Notifications Module > subscribe > refuses without a registered service worker', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       configureFirebase(omega);
       omega.state.serviceWorker = null;
@@ -307,7 +292,7 @@ describe('notifications', () => {
     test('Notifications Module > subscribe > refuses when the browser has already denied', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       configureFirebase(omega);
       omega.state.serviceWorker = { scope: '/' };
@@ -319,7 +304,7 @@ describe('notifications', () => {
     test('Notifications Module > subscribe > asks on first run, and refuses when the answer is not a grant', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       let asked = 0;
       configureFirebase(omega);
@@ -334,7 +319,7 @@ describe('notifications', () => {
     test('Notifications Module > unsubscribe > returns false when push is unsupported', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       assert.strictEqual(await notifications.unsubscribe(), false);
     });
@@ -342,7 +327,7 @@ describe('notifications', () => {
     test('Notifications Module > syncSubscription > clears localStorage when the permission is gone', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       const storage = omega.storage;
       storage.set('notifications', { subscribed: true, token: 'stale-token-12345678' });
@@ -355,7 +340,7 @@ describe('notifications', () => {
     test('Notifications Module > syncSubscription > does nothing when the permission is gone and nothing was stored', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       const storage = omega.storage;
       installNotification('default');
@@ -367,7 +352,7 @@ describe('notifications', () => {
     test('Notifications Module > syncSubscription > clears localStorage when the token can no longer be fetched', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       const storage = omega.storage;
       storage.set('notifications', { subscribed: true, token: 'gone-token-12345678' });
@@ -383,7 +368,7 @@ describe('notifications', () => {
     test('Notifications Module > getToken > answers null instead of throwing when unsupported or unwired', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       assert.strictEqual(await notifications.getToken(), null);
 
@@ -396,7 +381,7 @@ describe('notifications', () => {
     test('Notifications Module > onMessage > answers a no-op unsubscriber when unsupported or unwired', async (t) => {
       await beforeHook();
       await beforeEachHook();
-      beforeEachHook2();
+      silenceConsole(t);
       t.after(afterEachHook);
       const unsupported = await notifications.onMessage(() => {});
       assert.strictEqual(typeof unsupported, 'function');

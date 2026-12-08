@@ -6,8 +6,9 @@
  * bindings read from the brand environment beside the `plain_text` ones.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const jetpack = require('fs-jetpack');
 const { recordBrand } = require('@omega.js/config');
 
@@ -18,7 +19,7 @@ const { ZONE, brandConfig, fakeApi, handlerContext } = require('./lib/edge-fixtu
 const ensureWorkers = require('../src/services/edge/ensure/workers.js');
 
 // Tests must never see a real token from the shell environment
-delete process.env.CLOUDFLARE_TOKEN;
+after(applyEnv({ CLOUDFLARE_TOKEN: undefined }));
 
 const SECRET_KEY = 'WORKKIT_APP_PRIVATE_KEY';
 const BRAND_PROXY = "export default { fetch() { return new Response('brand'); } }";
@@ -61,7 +62,7 @@ function contextWith(config, api, brandWorkers = {}) {
  * brand's ONE key naming it.
  */
 function stageCompany(brandRoot, companyWorkers) {
-  const companyBrandRoot = jetpack.tmpDir({ prefix: 'omega-workers-company-' }).path();
+  const companyBrandRoot = mkTmp('omega-workers-company-');
   for (const [file, content] of Object.entries(companyWorkers)) {
     jetpack.write(join(companyBrandRoot, 'company', 'workers', file), content);
   }
@@ -120,7 +121,7 @@ describe('edge-workers', () => {
     const api = workerApi('ghost');
     const config = configWith({ name: 'ghost', script: 'missing.js' });
     const context = contextWith(config, api);
-    const brandRoot = context.brandRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const brandRoot = escapeRegex(context.brandRoot);
 
     await assert.rejects(ensureWorkers(context), { message: new RegExp(
       `Worker script not found: missing\\.js \\(looked in ${brandRoot}/workers/missing\\.js, the company tree, and .*src/services/edge/workers/missing\\.js\\)`,
@@ -129,8 +130,7 @@ describe('edge-workers', () => {
   });
 
   test('workers: secrets-ride-as-secret_text-bindings-beside-env-plain_text', async () => {
-    process.env[SECRET_KEY] = 'pem-base64';
-    try {
+    await withEnv({ [SECRET_KEY]: 'pem-base64' }, async () => {
       const api = workerApi('token-service');
       const config = configWith({
         name: 'token-service', script: 'token-service.js', env: { MODE: 'live' }, secrets: [SECRET_KEY],
@@ -148,13 +148,11 @@ describe('edge-workers', () => {
         { type: 'secret_text', name: SECRET_KEY, text: 'pem-base64' },
       ]);
       assert.strictEqual(await call.form.get('index.js').text(), TOKEN_SERVICE);
-    } finally {
-      delete process.env[SECRET_KEY];
-    }
+    });
   });
 
-  test('workers: a-listed-secret-with-no-value-rejects-naming-the-key', async () => {
-    delete process.env[SECRET_KEY];
+  test('workers: a-listed-secret-with-no-value-rejects-naming-the-key', async (t) => {
+    t.after(applyEnv({ [SECRET_KEY]: undefined }));
     const api = workerApi('token-service');
     const config = configWith({ name: 'token-service', script: 'token-service.js', secrets: [SECRET_KEY] });
 

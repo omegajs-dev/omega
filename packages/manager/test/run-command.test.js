@@ -6,11 +6,9 @@
  * driver process of its own, and the assertion is the bytes it emitted.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { execFile } = require('node:child_process');
+const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');
 
 const RUN_COMMAND = require.resolve('../src/lib/run-command.js');
 
@@ -20,7 +18,7 @@ const RUN_COMMAND = require.resolve('../src/lib/run-command.js');
  *
  * @param {string} dir - The scratch dir holding child.js (and the driver).
  * @param {string} prefix - The target label the lines carry.
- * @returns {Promise<{ stdout: string, stderr: string }>} the parent's output
+ * @returns {{ stdout: string, stderr: string }} the parent's output
  */
 function runDriver(dir, prefix) {
   const driver = path.join(dir, 'driver.js');
@@ -31,17 +29,14 @@ function runDriver(dir, prefix) {
     '',
   ].join('\n'));
 
-  return new Promise((resolve, reject) => {
-    execFile(process.execPath, [driver], { cwd: dir }, (error, stdout, stderr) => {
-      if (error) return reject(error);
-      return resolve({ stdout, stderr });
-    });
-  });
+  const result = run(process.execPath, [driver], { cwd: dir });
+  assert.strictEqual(result.status, 0, `the driver: ${describeRun(result)}`);
+  return { stdout: result.stdout, stderr: result.stderr };
 }
 
 describe('run-command', () => {
   test('prefixed mode labels every line of both streams, partial last line included (#901)', async () => {
-    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-run-command-')));
+    const dir = mkTmp('mgr-run-command-');
 
     // Two full lines on stdout, one on stderr, then a line the child never
     // terminates: a tool's last progress line must not be swallowed.
@@ -52,29 +47,21 @@ describe('run-command', () => {
       '',
     ].join('\n'));
 
-    try {
-      const { stdout, stderr } = await runDriver(dir, 'web');
+    const { stdout, stderr } = runDriver(dir, 'web');
 
-      assert.ok(stdout.includes('[web] first\n'), `stdout line one is prefixed (got: ${JSON.stringify(stdout)})`);
-      assert.ok(stdout.includes('[web] second\n'), 'stdout line two is prefixed');
-      assert.ok(stdout.includes('[web] no trailing newline\n'), 'the partial last line is flushed at exit');
-      assert.ok(stderr.includes('[web] warned\n'), `stderr lands on the parent stderr, prefixed the same way (got: ${JSON.stringify(stderr)})`);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    assert.ok(stdout.includes('[web] first\n'), `stdout line one is prefixed (got: ${JSON.stringify(stdout)})`);
+    assert.ok(stdout.includes('[web] second\n'), 'stdout line two is prefixed');
+    assert.ok(stdout.includes('[web] no trailing newline\n'), 'the partial last line is flushed at exit');
+    assert.ok(stderr.includes('[web] warned\n'), `stderr lands on the parent stderr, prefixed the same way (got: ${JSON.stringify(stderr)})`);
   });
 
   test('prefixed mode gives the child NO stdin, so a step that would prompt refuses (#901)', async () => {
-    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-run-command-tty-')));
+    const dir = mkTmp('mgr-run-command-tty-');
 
     fs.writeFileSync(path.join(dir, 'child.js'), 'process.stdout.write(`tty=${Boolean(process.stdin.isTTY)}`);\n');
 
-    try {
-      const { stdout } = await runDriver(dir, 'desktop');
+    const { stdout } = runDriver(dir, 'desktop');
 
-      assert.ok(stdout.includes('[desktop] tty=false'), 'the group child sees no terminal to ask in');
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    assert.ok(stdout.includes('[desktop] tty=false'), 'the group child sees no terminal to ask in');
   });
 });

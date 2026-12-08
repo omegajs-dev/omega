@@ -17,8 +17,7 @@
  * in this repo handles a missing tool.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const os = require('node:os');
+const { describe, test, after, mkTmp, applyEnv } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -35,7 +34,7 @@ const service = require('../src/services/directory/index.js');
 const { missingTool, startEmulator } = require('./lib/emulator.js');
 
 // Tests must never see real credentials from the shell environment
-delete process.env.DIRECTORY_SERVICE_ACCOUNT;
+after(applyEnv({ DIRECTORY_SERVICE_ACCOUNT: undefined }));
 
 const PROJECT_ID = 'demo-omega-directory';
 const BRAND_ID = 'emulator-brand';
@@ -45,8 +44,8 @@ const COMPANY_ID = 'parent-brand';
 // The parent this brand names, and the registry line the parent's own walk
 // writes (#677): `company: { id }` is the whole relationship, and the id
 // resolves through the machine registry rather than through a url.
-const BRAND_ROOT = jetpack.tmpDir({ prefix: 'omega-directory-emulator-brand-' }).cwd();
-const COMPANY_ROOT = jetpack.tmpDir({ prefix: 'omega-directory-emulator-company-' }).cwd();
+const BRAND_ROOT = mkTmp('omega-directory-emulator-brand-');
+const COMPANY_ROOT = mkTmp('omega-directory-emulator-company-');
 
 jetpack.write(path.join(COMPANY_ROOT, 'config', 'omega.json5'), JSON.stringify({
   brand: { id: COMPANY_ID, name: 'Parent Brand', url: 'https://parent-brand.test' },
@@ -162,10 +161,7 @@ describe('directory-emulator', () => {
 
   test('directory: a config price change lands in the parent doc; an unchanged config writes nothing', laneOptions, async (t) => {
     const emulator = await startEmulator({ projectId: PROJECT_ID, prefix: 'omega-directory-emulator' });
-    t.after(async () => {
-      await emulator.stop();
-      jetpack.remove(emulator.dir);
-    });
+    t.after(() => emulator.stop());
 
     const db = emulatorClient(emulator.port);
 

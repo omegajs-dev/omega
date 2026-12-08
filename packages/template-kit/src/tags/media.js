@@ -14,6 +14,7 @@
 // Libraries
 const fs = require('fs');
 const path = require('path');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const { resolveInput, parseArguments, parseOptions, stripQuotes } = require('../variable-resolver.js');
 
 // Constants (verbatim from the Ruby port)
@@ -118,7 +119,7 @@ function prefixSvgIds(svgContent, prefix) {
   let result = svgContent;
   for (const id of ids) {
     const newId = `${prefix}-${id}`;
-    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const escaped = escapeRegex(id);
 
     result = result
       .replace(new RegExp(`\\bid=(["'])${escaped}\\1`, 'g'), `id="${newId}"`)

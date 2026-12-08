@@ -5,9 +5,8 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureWrites } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { findChromeForTesting, buildArgs, byVersionDesc, main } = require('../src/launch-cft.js');
@@ -28,7 +27,7 @@ const SHAPES = {
  * @returns {string} The cache dir
  */
 function cacheFixture(versions) {
-  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-router-cft-'));
+  const cacheDir = mkTmp('mcp-router-cft-');
   for (const [version, files] of Object.entries(versions)) {
     for (const file of files) {
       const full = path.join(cacheDir, version, file);
@@ -127,22 +126,16 @@ describe('launch-cft', () => {
     assert.deepStrictEqual(exits, [3]);
   });
 
-  test('no Chrome for Testing fails loudly with the install hint and never spawns', () => {
+  test('no Chrome for Testing fails loudly with the install hint and never spawns', (t) => {
     const exits = [];
-    const said = [];
-    const write = process.stderr.write.bind(process.stderr);
-    process.stderr.write = (chunk) => { said.push(String(chunk)); return true; };
-    try {
-      main({
-        find: () => null,
-        env: {},
-        exit: (code) => exits.push(code),
-        spawn: () => assert.fail('must not spawn without an executable'),
-      });
-    } finally {
-      process.stderr.write = write;
-    }
+    const writes = captureWrites(t);
+    main({
+      find: () => null,
+      env: {},
+      exit: (code) => exits.push(code),
+      spawn: () => assert.fail('must not spawn without an executable'),
+    });
     assert.deepStrictEqual(exits, [1]);
-    assert.match(said.join(''), /npx puppeteer browsers install chrome/);
+    assert.match(writes.stderr.join(''), /npx puppeteer browsers install chrome/);
   });
 });

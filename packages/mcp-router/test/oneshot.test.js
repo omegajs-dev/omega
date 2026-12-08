@@ -16,20 +16,17 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, withEnv } = require('@omega.js/devkit/test');
 
 const BUDGET_MS = 150;
 const ONESHOT = require.resolve('../src/lib/oneshot.js');
 
 // Load a private copy under the shrunk seam, then hand back the env and the
 // module cache so nothing later in this process inherits the budget.
-const shared = { seam: process.env.MCP_ROUTER_SPAWN_TIMEOUT_MS, module: require.cache[ONESHOT] };
-process.env.MCP_ROUTER_SPAWN_TIMEOUT_MS = String(BUDGET_MS);
+const sharedModule = require.cache[ONESHOT];
 delete require.cache[ONESHOT];
-const { SPAWN_TIMEOUT_MS, connectWithDeadline, readToolsOnce } = require(ONESHOT);
-if (shared.seam === undefined) delete process.env.MCP_ROUTER_SPAWN_TIMEOUT_MS;
-else process.env.MCP_ROUTER_SPAWN_TIMEOUT_MS = shared.seam;
-if (shared.module) require.cache[ONESHOT] = shared.module;
+const { SPAWN_TIMEOUT_MS, connectWithDeadline, readToolsOnce } = withEnv({ MCP_ROUTER_SPAWN_TIMEOUT_MS: String(BUDGET_MS) }, () => require(ONESHOT));
+if (sharedModule) require.cache[ONESHOT] = sharedModule;
 else delete require.cache[ONESHOT];
 
 const TOOLS = [{ name: 'echo', description: 'Echo the text back.', inputSchema: { type: 'object', properties: {} } }];

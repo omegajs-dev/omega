@@ -4,9 +4,8 @@
  * generated one. The generated files carry no marker, so a rerun changes nothing.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 const { TEMPLATE_COMMENT, carriesTemplateMarker } = require('../src/lib/template-marker.js');
@@ -23,7 +22,6 @@ const ANSWERS = {
   targets: [{ name: 'web', type: 'web' }],
 };
 
-const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'omega-template-marker-'));
 const read = (root, file) => fs.readFileSync(path.join(root, file), 'utf8');
 
 describe('template-marker', () => {
@@ -45,7 +43,7 @@ describe('template-marker', () => {
 
   // ─── The takeover ────────────────────────────────────────────────────────────
   test('#1023 case 1: a package.json carrying the marker is replaced by the generated one', () => {
-    const root = stageTemplate(tempDir());
+    const root = stageTemplate(mkTmp('omega-template-marker-'));
 
     const result = applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
@@ -60,7 +58,7 @@ describe('template-marker', () => {
   });
 
   test('#1023 case 2: a README whose first line is the marker is replaced by the brand\'s README', () => {
-    const root = stageTemplate(tempDir());
+    const root = stageTemplate(mkTmp('omega-template-marker-'));
 
     const result = applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
@@ -71,7 +69,7 @@ describe('template-marker', () => {
   });
 
   test('#1023 case 3: a hand-written package.json and README are kept byte for byte', () => {
-    const root = tempDir();
+    const root = mkTmp('omega-template-marker-');
     const pkg = '{\n  "name": "hand-written",\n  "private": true\n}\n';
     const readme = '# Hand written\n\nMine.\n';
     fs.writeFileSync(path.join(root, 'package.json'), pkg);
@@ -87,7 +85,7 @@ describe('template-marker', () => {
   });
 
   test('#1023 case 4: a second run on the generated brand replaces nothing and creates nothing', () => {
-    const root = stageTemplate(tempDir());
+    const root = stageTemplate(mkTmp('omega-template-marker-'));
     applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
     const before = [read(root, 'package.json'), read(root, 'README.md')];
 

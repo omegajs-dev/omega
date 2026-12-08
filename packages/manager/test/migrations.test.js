@@ -13,7 +13,7 @@
  * gate: a run without it audits and mutates nothing.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mock } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -923,8 +923,7 @@ describe('migrations', () => {
   });
 
   test('#1061: users: an old record with no identity id is dropped, and the log names the user and the provider', async (t) => {
-    const printed = mock.method(console, 'log', () => {});
-    t.after(() => mock.reset());
+    const printed = captureConsole(t);
     const doc = convergedUser();
     doc.data.connections = { google: GOOGLE_RECORD(), discord: { type: 'oauth2', token: { refresh_token: 'r-3' } } };
 
@@ -936,14 +935,14 @@ describe('migrations', () => {
       google: { 'google-sub-1': GOOGLE_RECORD() },
     }, 'the record no route could address is gone, never keyed and never left one level up');
 
-    const lines = () => printed.mock.calls.map((call) => call.arguments.join(' ').replace(/\x1b\[[0-9;]*m/g, ''));
+    const lines = () => printed.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ''));
     const dropLines = () => lines().filter((line) => line.includes('uid-1') && line.includes('discord'));
 
     assert.strictEqual(dropLines().length, 1, `one log line names the user and the provider: ${lines().join(' | ')}`);
     assert.ok(dropLines()[0].includes('Dropped connections.discord'), `with --execute it says the record was dropped: ${dropLines()[0]}`);
 
     // The audit computes the same drop and says it only would
-    printed.mock.resetCalls();
+    printed.length = 0;
     const audit = convergedUser();
     audit.data.connections = { discord: { type: 'oauth2', token: { refresh_token: 'r-3' } } };
 
@@ -985,8 +984,7 @@ describe('migrations', () => {
   });
 
   test('#1061: users: the same identity reconnected before the migration keeps only the fresh record', async (t) => {
-    const printed = mock.method(console, 'log', () => {});
-    t.after(() => mock.reset());
+    const printed = captureConsole(t);
     const doc = convergedUser();
     const fresh = { type: 'oauth2', token: { refresh_token: 'fresh-1' }, identity: { id: 'google-sub-1' } };
     doc.data.connections = { google: { ...GOOGLE_RECORD(), 'google-sub-1': fresh } };
@@ -998,7 +996,7 @@ describe('migrations', () => {
       google: { 'google-sub-1': fresh },
     }, 'the reconnect wins, and none of the stale fields survive');
 
-    const lines = printed.mock.calls.map((call) => call.arguments.join(' ').replace(/\x1b\[[0-9;]*m/g, ''));
+    const lines = printed.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ''));
 
     assert.ok(lines.some((line) => line.includes('Dropped connections.google') && line.includes('uid-1')), `the stale record's drop is logged: ${lines.join(' | ')}`);
   });
