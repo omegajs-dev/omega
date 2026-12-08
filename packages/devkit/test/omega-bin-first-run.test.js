@@ -10,7 +10,8 @@
  * registry is ever reached. The manager runs from its built dist/, so a monorepo
  * checkout needs its `npm run prepare` before this case is meaningful.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -37,13 +38,12 @@ function executable(file, body) {
  * A template copy with the manager installed the way npm installs it, a fake
  * `npm` wherever a script could find one, and a fake `gh` and `claude` ahead of
  * any real one.
- * @param {Function} expect - the door's `expect`, handed in by the calling case
  * @returns {{ root: string, clone: string, fakeBin: string, npmLog: string }}
  */
-function stageTemplateCopy(expect) {
+function stageTemplateCopy() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-first-run-')));
   const clone = stageTemplate(path.join(root, 'template-copy'));
-  expect(spawnSync('git', ['-C', clone, 'init', '-q']).status, 'git init').toBe(0);
+  assert.strictEqual(spawnSync('git', ['-C', clone, 'init', '-q']).status, 0, 'git init');
 
   fs.mkdirSync(path.join(clone, 'node_modules', '@omega.js'), { recursive: true });
   fs.symlinkSync(MANAGER_PKG, path.join(clone, 'node_modules', '@omega.js', 'manager'), 'dir');
@@ -63,8 +63,8 @@ function stageTemplateCopy(expect) {
 
 describe('omega-bin-first-run', () => {
   test('first run: npm start -- --id=acme --targets=web --no-dev in a template copy ends on a generated brand (#1023 case 10)', () => {
-    expect(fs.existsSync(NPM_CLI), `npm ships beside node at ${NPM_CLI}`).toBeTruthy();
-    const { root, clone, fakeBin, npmLog } = stageTemplateCopy(expect);
+    assert.ok(fs.existsSync(NPM_CLI), `npm ships beside node at ${NPM_CLI}`);
+    const { root, clone, fakeBin, npmLog } = stageTemplateCopy();
 
     const env = {
       ...scrubCredentialEnv(process.env, root),
@@ -88,31 +88,31 @@ describe('omega-bin-first-run', () => {
     });
     const said = `${out.stdout}\n${out.stderr}`;
 
-    expect(out.status, `npm start exited ${out.status}\n${said}`).toBe(0);
-    expect(said).not.toMatch(/Unknown command/);
+    assert.strictEqual(out.status, 0, `npm start exited ${out.status}\n${said}`);
+    assert.doesNotMatch(said, /Unknown command/);
 
     // The template's package.json was taken over by the generated one
     const pkg = JSON.parse(fs.readFileSync(path.join(clone, 'package.json'), 'utf8'));
-    expect(pkg.name, '--id reached onboard').toBe('acme');
-    expect(pkg.workspaces).toStrictEqual(['targets/*']);
-    expect(pkg.devDependencies).toStrictEqual({ '@omega.js/manager': MANAGER_VERSION });
-    expect(pkg.scripts.start, 'every later npm start is the dev stack').toBe('omega dev');
-    expect(!('omega' in pkg), 'no template marker left').toBeTruthy();
+    assert.strictEqual(pkg.name, 'acme', '--id reached onboard');
+    assert.deepStrictEqual(pkg.workspaces, ['targets/*']);
+    assert.deepStrictEqual(pkg.devDependencies, { '@omega.js/manager': MANAGER_VERSION });
+    assert.strictEqual(pkg.scripts.start, 'omega dev', 'every later npm start is the dev stack');
+    assert.ok(!('omega' in pkg), 'no template marker left');
 
     // And so was its README
     const readme = fs.readFileSync(path.join(clone, 'README.md'), 'utf8');
-    expect(!readme.includes('<!-- omega:template -->'), 'the template README is gone').toBeTruthy();
+    assert.ok(!readme.includes('<!-- omega:template -->'), 'the template README is gone');
 
     const config = JSON5.parse(fs.readFileSync(path.join(clone, 'config', 'omega.json5'), 'utf8'));
-    expect(config.brand.id).toBe('acme');
-    expect(config.targets, '--targets reached onboard').toStrictEqual({ web: { type: 'web' } });
-    expect(fs.existsSync(path.join(clone, 'targets', 'web', 'package.json'))).toBeTruthy();
+    assert.strictEqual(config.brand.id, 'acme');
+    assert.deepStrictEqual(config.targets, { web: { type: 'web' } }, '--targets reached onboard');
+    assert.ok(fs.existsSync(path.join(clone, 'targets', 'web', 'package.json')));
 
     // The script's own install ran first; --no-dev stopped short of the dev stack
     const npmCalls = fs.readFileSync(npmLog, 'utf8').trim().split('\n');
-    expect(npmCalls[0], `the start script installed first: ${npmCalls.join(', ')}`).toBe(`${clone}|install`);
-    expect(npmCalls.every((line) => !/\|(start|run dev)\b/.test(line)), `no dev stack through npm: ${npmCalls.join(', ')}`).toBeTruthy();
-    expect(fs.existsSync(path.join(clone, 'logs', 'dev.log')), '--no-dev reached onboard: no dev stack ran').toBe(false);
+    assert.strictEqual(npmCalls[0], `${clone}|install`, `the start script installed first: ${npmCalls.join(', ')}`);
+    assert.ok(npmCalls.every((line) => !/\|(start|run dev)\b/.test(line)), `no dev stack through npm: ${npmCalls.join(', ')}`);
+    assert.strictEqual(fs.existsSync(path.join(clone, 'logs', 'dev.log')), false, '--no-dev reached onboard: no dev stack ran');
 
     fs.rmSync(root, { recursive: true, force: true });
   });

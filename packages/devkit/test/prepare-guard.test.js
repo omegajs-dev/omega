@@ -11,7 +11,8 @@
 // prepare-package against a scratch package, which is what overwrites
 // `scripts.prepare` on every build.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -221,9 +222,9 @@ describe('prepare-guard', () => {
       env: { npm_command: 'install', npm_config_local_prefix: consumer, INIT_CWD: consumer },
     });
 
-    expect(decision.skip).toBe(true);
-    expect(decision.reason).toBe('consumer-install');
-    expect(decision.monorepoRoot).toBe(scratch);
+    assert.strictEqual(decision.skip, true);
+    assert.strictEqual(decision.reason, 'consumer-install');
+    assert.strictEqual(decision.monorepoRoot, scratch);
   });
 
   test('an uninstalled checkout skips on any install, wherever the root is (npm reifies a linked prepare before that checkout is installed)', (t) => {
@@ -234,17 +235,17 @@ describe('prepare-guard', () => {
     // brand deploys): both skip, because there is no prepare-package to build with
     for (const installRoot of [path.join(scratch, 'brand'), path.join(root, 'brands', 'brand')]) {
       const decision = prepareDecision({ packageDir, env: { npm_command: 'ci', npm_config_local_prefix: installRoot } });
-      expect(decision.skip).toBe(true);
-      expect(decision.reason).toBe('monorepo-uninstalled');
+      assert.strictEqual(decision.skip, true);
+      assert.strictEqual(decision.reason, 'monorepo-uninstalled');
     }
 
     const { result, warnings } = captured(() => guardPrepare({ packageDir, env: { npm_command: 'ci', npm_config_local_prefix: path.join(scratch, 'brand') } }));
-    expect(result).toBe(false);
-    expect(warnings).toMatch(/not installed yet/);
+    assert.strictEqual(result, false);
+    assert.match(warnings, /not installed yet/);
 
     // The same package with the checkout installed builds for its own root
     fs.mkdirSync(path.join(root, 'node_modules'));
-    expect(prepareDecision({ packageDir, env: { npm_command: 'install', npm_config_local_prefix: root } }).skip).toBe(false);
+    assert.strictEqual(prepareDecision({ packageDir, env: { npm_command: 'install', npm_config_local_prefix: root } }).skip, false);
   });
 
   test('npm ci in a consumer skips too — it installs the tree the same way', (t) => {
@@ -256,7 +257,7 @@ describe('prepare-guard', () => {
       env: { npm_command: 'ci', npm_config_local_prefix: path.join(scratch, '..', 'brand') },
     });
 
-    expect(decision.skip).toBe(true);
+    assert.strictEqual(decision.skip, true);
   });
 
   test('INIT_CWD is the fallback when npm names no local prefix', (t) => {
@@ -268,8 +269,8 @@ describe('prepare-guard', () => {
       env: { npm_command: 'install', INIT_CWD: path.join(scratch, '..', 'brand') },
     });
 
-    expect(decision.skip).toBe(true);
-    expect(decision.reason).toBe('consumer-install');
+    assert.strictEqual(decision.skip, true);
+    assert.strictEqual(decision.reason, 'consumer-install');
   });
 
   test("the monorepo's own root install builds", (t) => {
@@ -281,8 +282,8 @@ describe('prepare-guard', () => {
       env: { npm_command: 'install', npm_config_local_prefix: scratch, INIT_CWD: scratch },
     });
 
-    expect(decision.skip).toBe(false);
-    expect(decision.reason).toBe('monorepo-install');
+    assert.strictEqual(decision.skip, false);
+    assert.strictEqual(decision.reason, 'monorepo-install');
   });
 
   test('a workspace install builds — npm runs it from the monorepo root', (t) => {
@@ -299,8 +300,8 @@ describe('prepare-guard', () => {
       },
     });
 
-    expect(decision.skip).toBe(false);
-    expect(decision.reason).toBe('monorepo-install');
+    assert.strictEqual(decision.skip, false);
+    assert.strictEqual(decision.reason, 'monorepo-install');
   });
 
   test('an install typed inside the package builds — its root is still the monorepo', (t) => {
@@ -312,7 +313,7 @@ describe('prepare-guard', () => {
       env: { npm_command: 'install', npm_config_local_prefix: scratch, INIT_CWD: packageDir },
     });
 
-    expect(decision.skip).toBe(false);
+    assert.strictEqual(decision.skip, false);
   });
 
   test('an install from a brand INSIDE the monorepo builds — it is a monorepo workflow', (t) => {
@@ -326,8 +327,8 @@ describe('prepare-guard', () => {
       env: { npm_command: 'install', npm_config_local_prefix: brand, INIT_CWD: brand },
     });
 
-    expect(decision.skip).toBe(false);
-    expect(decision.reason).toBe('monorepo-install');
+    assert.strictEqual(decision.skip, false);
+    assert.strictEqual(decision.reason, 'monorepo-install');
   });
 
   test('npm update, rebuild and dedupe in a consumer skip too — each re-runs a file:-linked prepare', (t) => {
@@ -340,8 +341,8 @@ describe('prepare-guard', () => {
         packageDir,
         env: { npm_command: command, npm_config_local_prefix: consumer, INIT_CWD: consumer },
       });
-      expect(decision.skip, command).toBe(true);
-      expect(decision.reason, command).toBe('consumer-install');
+      assert.strictEqual(decision.skip, true, command);
+      assert.strictEqual(decision.reason, 'consumer-install', command);
     }
   });
 
@@ -354,8 +355,8 @@ describe('prepare-guard', () => {
         packageDir,
         env: { npm_command: command, npm_config_local_prefix: scratch, INIT_CWD: scratch },
       });
-      expect(decision.skip, command).toBe(false);
-      expect(decision.reason, command).toBe('monorepo-install');
+      assert.strictEqual(decision.skip, false, command);
+      assert.strictEqual(decision.reason, 'monorepo-install', command);
     }
   });
 
@@ -369,8 +370,8 @@ describe('prepare-guard', () => {
         packageDir,
         env: { npm_command: command, npm_config_local_prefix: elsewhere, INIT_CWD: elsewhere },
       });
-      expect(decision.skip, command).toBe(false);
-      expect(decision.reason, command).toBe('not-install');
+      assert.strictEqual(decision.skip, false, command);
+      assert.strictEqual(decision.reason, 'not-install', command);
     }
   });
 
@@ -383,8 +384,8 @@ describe('prepare-guard', () => {
       env: { npm_command: 'run-script', npm_lifecycle_event: 'prepare', npm_config_local_prefix: scratch },
     });
 
-    expect(decision.skip).toBe(false);
-    expect(decision.reason).toBe('not-install');
+    assert.strictEqual(decision.skip, false);
+    assert.strictEqual(decision.reason, 'not-install');
   });
 
   test('a package outside any monorepo checkout builds', (t) => {
@@ -398,8 +399,8 @@ describe('prepare-guard', () => {
       env: { npm_command: 'install', npm_config_local_prefix: path.join(scratch, '..', 'brand') },
     });
 
-    expect(decision.skip).toBe(false);
-    expect(decision.reason).toBe('no-monorepo');
+    assert.strictEqual(decision.skip, false);
+    assert.strictEqual(decision.reason, 'no-monorepo');
   });
 
   test('an install that names no root builds — no evidence is not evidence of a consumer', (t) => {
@@ -408,8 +409,8 @@ describe('prepare-guard', () => {
 
     const decision = prepareDecision({ packageDir, env: { npm_command: 'install' } });
 
-    expect(decision.skip).toBe(false);
-    expect(decision.reason).toBe('no-install-root');
+    assert.strictEqual(decision.skip, false);
+    assert.strictEqual(decision.reason, 'no-install-root');
   });
 
   // ── the gate ────────────────────────────────────────────────────────────────
@@ -423,11 +424,11 @@ describe('prepare-guard', () => {
       env: { npm_command: 'install', npm_config_local_prefix: consumer },
     }));
 
-    expect(result).toBe(false);
-    expect(warnings.split('\n').length).toBe(1);
-    expect(warnings).toMatch(/@omega\.js\/widget/);
-    expect(warnings).toMatch(new RegExp(path.resolve(consumer).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-    expect(warnings).toMatch(/npm start/);
+    assert.strictEqual(result, false);
+    assert.strictEqual(warnings.split('\n').length, 1);
+    assert.match(warnings, /@omega\.js\/widget/);
+    assert.match(warnings, new RegExp(path.resolve(consumer).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.match(warnings, /npm start/);
   });
 
   test('the gate returns true and stays silent for a monorepo install', (t) => {
@@ -439,8 +440,8 @@ describe('prepare-guard', () => {
       env: { npm_command: 'install', npm_config_local_prefix: scratch },
     }));
 
-    expect(result).toBe(true);
-    expect(warnings).toBe('');
+    assert.strictEqual(result, true);
+    assert.strictEqual(warnings, '');
   });
 
   // ── real npm ────────────────────────────────────────────────────────────────
@@ -449,13 +450,13 @@ describe('prepare-guard', () => {
     const { root, packageDir, buildsLog } = writeMonorepo(path.join(scratch, 'monorepo'), { guarded: false });
     const consumer = writeConsumer(path.join(scratch, 'brand'), packageDir);
 
-    expect(npm(['install'], root).status).toBe(0);
+    assert.strictEqual(npm(['install'], root).status, 0);
     const afterMonorepoInstall = buildCount(buildsLog);
-    expect(afterMonorepoInstall >= 1, 'the monorepo install builds').toBeTruthy();
+    assert.ok(afterMonorepoInstall >= 1, 'the monorepo install builds');
 
     const install = npm(['install'], consumer);
-    expect(install.status).toBe(0);
-    expect(buildCount(buildsLog) > afterMonorepoInstall, 'npm ran the prepare inside the monorepo package').toBeTruthy();
+    assert.strictEqual(install.status, 0);
+    assert.ok(buildCount(buildsLog) > afterMonorepoInstall, 'npm ran the prepare inside the monorepo package');
   });
 
   test('WITH the guard, a consumer npm install leaves the linked package untouched', (t) => {
@@ -463,33 +464,33 @@ describe('prepare-guard', () => {
     const { root, packageDir, buildsLog } = writeMonorepo(path.join(scratch, 'monorepo'));
     const consumer = writeConsumer(path.join(scratch, 'brand'), packageDir);
 
-    expect(npm(['install'], root).status).toBe(0);
+    assert.strictEqual(npm(['install'], root).status, 0);
     const afterMonorepoInstall = buildCount(buildsLog);
-    expect(afterMonorepoInstall >= 1, 'the monorepo install still builds').toBeTruthy();
+    assert.ok(afterMonorepoInstall >= 1, 'the monorepo install still builds');
 
     const install = npm(['install'], consumer);
-    expect(install.status, install.stderr).toBe(0);
-    expect(buildCount(buildsLog), 'no rebuild inside the monorepo package').toBe(afterMonorepoInstall);
-    expect(fs.existsSync(path.join(consumer, 'node_modules', '@omega.js', 'widget')), 'the link is still installed').toBeTruthy();
+    assert.strictEqual(install.status, 0, install.stderr);
+    assert.strictEqual(buildCount(buildsLog), afterMonorepoInstall, 'no rebuild inside the monorepo package');
+    assert.ok(fs.existsSync(path.join(consumer, 'node_modules', '@omega.js', 'widget')), 'the link is still installed');
 
     // Same install with the lifecycle output shown: the notice is on the wire
     fs.rmSync(path.join(consumer, 'node_modules'), { recursive: true, force: true });
     const loud = npm(['install', '--foreground-scripts'], consumer);
-    expect(loud.status, loud.stderr).toBe(0);
-    expect(buildCount(buildsLog), 'still no rebuild').toBe(afterMonorepoInstall);
-    expect(`${loud.stdout}${loud.stderr}`).toMatch(/skipped @omega\.js\/widget's prepare/);
+    assert.strictEqual(loud.status, 0, loud.stderr);
+    assert.strictEqual(buildCount(buildsLog), afterMonorepoInstall, 'still no rebuild');
+    assert.match(`${loud.stdout}${loud.stderr}`, /skipped @omega\.js\/widget's prepare/);
   });
 
   test('WITH the guard, `npm pack` in the linked package still builds its dist', (t) => {
     const scratch = makeScratch(t);
     const { root, packageDir, buildsLog } = writeMonorepo(path.join(scratch, 'monorepo'));
 
-    expect(npm(['install'], root).status).toBe(0);
+    assert.strictEqual(npm(['install'], root).status, 0);
     const afterMonorepoInstall = buildCount(buildsLog);
 
     const pack = npm(['pack', '--dry-run'], packageDir);
-    expect(pack.status, pack.stderr).toBe(0);
-    expect(buildCount(buildsLog), 'the publish lane built').toBe(afterMonorepoInstall + 1);
+    assert.strictEqual(pack.status, 0, pack.stderr);
+    assert.strictEqual(buildCount(buildsLog), afterMonorepoInstall + 1, 'the publish lane built');
   });
 
   test('a real prepare-package build overwrites the gate (why rewire exists)', (t) => {
@@ -501,8 +502,8 @@ describe('prepare-guard', () => {
       encoding: 'utf8',
     });
 
-    expect(built.status, built.stderr).toBe(0);
-    expect(prepareScript(packageDir), 'prepare-package owns scripts.prepare').toBe(UNGUARDED_PREPARE);
+    assert.strictEqual(built.status, 0, built.stderr);
+    assert.strictEqual(prepareScript(packageDir), UNGUARDED_PREPARE, 'prepare-package owns scripts.prepare');
   });
 
   test('the after CHAIN puts the gate back on every real prepare-package build', (t) => {
@@ -514,11 +515,11 @@ describe('prepare-guard', () => {
       encoding: 'utf8',
     });
 
-    expect(built.status, built.stderr).toBe(0);
+    assert.strictEqual(built.status, 0, built.stderr);
     // Every entry of the array runs, not just the first: the gate is the LAST one
-    expect(fs.existsSync(path.join(packageDir, 'first-hook.txt')), 'the first after hook ran').toBeTruthy();
-    expect(prepareScript(packageDir)).toBe(GUARDED_PREPARE);
-    expect(fs.existsSync(path.join(packageDir, 'dist', 'index.js')), 'the build still ran').toBeTruthy();
+    assert.ok(fs.existsSync(path.join(packageDir, 'first-hook.txt')), 'the first after hook ran');
+    assert.strictEqual(prepareScript(packageDir), GUARDED_PREPARE);
+    assert.ok(fs.existsSync(path.join(packageDir, 'dist', 'index.js')), 'the build still ran');
   });
 
   test('rewire is idempotent — an already-gated manifest is left byte-identical', (t) => {
@@ -527,8 +528,8 @@ describe('prepare-guard', () => {
     const manifestPath = path.join(packageDir, 'package.json');
     const before = fs.readFileSync(manifestPath, 'utf8');
 
-    expect(rewire({ packageDir })).toBe(false);
-    expect(fs.readFileSync(manifestPath, 'utf8')).toBe(before);
+    assert.strictEqual(rewire({ packageDir }), false);
+    assert.strictEqual(fs.readFileSync(manifestPath, 'utf8'), before);
   });
 
   test('rewire never stomps a prepare it does not own', (t) => {
@@ -539,12 +540,12 @@ describe('prepare-guard', () => {
     manifest.scripts.prepare = 'node scripts/build.js';
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
-    expect(rewire({ packageDir })).toBe(false);
-    expect(prepareScript(packageDir)).toBe('node scripts/build.js');
+    assert.strictEqual(rewire({ packageDir }), false);
+    assert.strictEqual(prepareScript(packageDir), 'node scripts/build.js');
   });
 
   test('GUARDED_PREPARE is the gated one-liner the packages carry', () => {
-    expect(GUARDED_PREPARE).toBe(GATED_SCRIPT);
+    assert.strictEqual(GUARDED_PREPARE, GATED_SCRIPT);
   });
 
   test('a prepare whose after hook FAILS still leaves the gate wired (#870)', (t) => {
@@ -559,10 +560,10 @@ describe('prepare-guard', () => {
 
     const built = npm(['run', 'prepare'], packageDir);
 
-    expect(built.status, 'the hook failure is still loud').not.toBe(0);
-    expect(fs.existsSync(path.join(packageDir, 'first-hook.txt')), 'the failing hook ran').toBeTruthy();
-    expect(fs.existsSync(path.join(packageDir, 'dist', 'index.js')), 'the build itself ran').toBeTruthy();
-    expect(prepareScript(packageDir), 'the gate is back even though the chain died').toBe(GATED_SCRIPT);
+    assert.notStrictEqual(built.status, 0, 'the hook failure is still loud');
+    assert.ok(fs.existsSync(path.join(packageDir, 'first-hook.txt')), 'the failing hook ran');
+    assert.ok(fs.existsSync(path.join(packageDir, 'dist', 'index.js')), 'the build itself ran');
+    assert.strictEqual(prepareScript(packageDir), GATED_SCRIPT, 'the gate is back even though the chain died');
   });
 
   test('a prepare that ends on a string nobody owns exits NONZERO (C4)', (t) => {
@@ -587,9 +588,9 @@ describe('prepare-guard', () => {
 
     const built = npm(['run', 'prepare'], packageDir);
 
-    expect(fs.existsSync(path.join(packageDir, 'dist', 'index.js')), 'the build itself ran').toBeTruthy();
-    expect(built.status, 'an ungated prepare ended green').not.toBe(0);
-    expect(prepareScript(packageDir), 'the deliberate prepare is left alone').toBe('node scripts/build.js');
+    assert.ok(fs.existsSync(path.join(packageDir, 'dist', 'index.js')), 'the build itself ran');
+    assert.notStrictEqual(built.status, 0, 'an ungated prepare ended green');
+    assert.strictEqual(prepareScript(packageDir), 'node scripts/build.js', 'the deliberate prepare is left alone');
   });
 
   test('the freshness heal never leaves a manifest its prepare stripped (#870)', (t) => {
@@ -639,8 +640,8 @@ describe('prepare-guard', () => {
 
     const healed = local.ensureFreshLocalDist({ packageName: '@omega.js/widget', fromDir: consumer });
 
-    expect(healed.status, 'the prepare failure is still a loud stop').toBe('heal-failed');
-    expect(prepareScript(packageDir), 'the heal restored the gate its prepare stripped').toBe(GATED_SCRIPT);
+    assert.strictEqual(healed.status, 'heal-failed', 'the prepare failure is still a loud stop');
+    assert.strictEqual(prepareScript(packageDir), GATED_SCRIPT, 'the heal restored the gate its prepare stripped');
   });
 
   test('the guard and local.js answer isMonorepoRoot from the one function in monorepo-root.js', (t) => {
@@ -667,9 +668,9 @@ describe('prepare-guard', () => {
       env: { npm_command: 'install', npm_config_local_prefix: path.join(scratch, '..', 'brand') },
     });
 
-    expect(decision.monorepoRoot).toBe(scratch);
-    expect(asked, 'the guard found the root through monorepo-root.js').toContain(scratch);
-    expect(local.isMonorepoRoot, 'local.js hands out that same function').toBe(original);
+    assert.strictEqual(decision.monorepoRoot, scratch);
+    assert.ok(asked.includes(scratch), 'the guard found the root through monorepo-root.js');
+    assert.strictEqual(local.isMonorepoRoot, original, 'local.js hands out that same function');
   });
 
   test('every dist-building package carries the gate, with rewire ahead of the hook that can fail', () => {
@@ -688,13 +689,13 @@ describe('prepare-guard', () => {
       }
 
       gated.push(name);
-      expect(manifest.scripts.prepare, `${name}'s prepare is the gate`).toBe(GATED_SCRIPT);
+      assert.strictEqual(manifest.scripts.prepare, GATED_SCRIPT, `${name}'s prepare is the gate`);
       // The prepare:watch lane never runs scripts.prepare, so its only restore is
       // this hook: it goes FIRST, ahead of a vendor hook that can die (#870)
       const after = ((manifest.preparePackage || {}).hooks || {}).after || [];
-      expect(after[0], `${name} rewires before any hook that can fail`).toBe(rewireHook);
+      assert.strictEqual(after[0], rewireHook, `${name} rewires before any hook that can fail`);
     }
 
-    expect(gated).toStrictEqual(['backend', 'client', 'desktop', 'extension', 'manager', 'mcp-router', 'web']);
+    assert.deepStrictEqual(gated, ['backend', 'client', 'desktop', 'extension', 'manager', 'mcp-router', 'web']);
   });
 });

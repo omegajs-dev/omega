@@ -14,7 +14,8 @@
  * by their registered names: those names are what templates are written against.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { Liquid } = require('liquidjs');
 const filters = require('../src/filters.js');
 const { registerLiquid } = require('../src/register-liquid.js');
@@ -34,93 +35,93 @@ describe('filters', () => {
   test('omegaStripAds removes ad-unit blocks and adunit includes', () => {
     const input = 'before\n<ad-unit>\nstuff\n</ad-unit>\nafter {% include /master/modules/adunits/banner.html %} end';
     const out = filters.omegaStripAds(input);
-    expect(!out.includes('ad-unit')).toBeTruthy();
-    expect(!out.includes('adunits')).toBeTruthy();
-    expect(out.includes('before')).toBeTruthy();
-    expect(out.includes('after')).toBeTruthy();
-    expect(out.includes('end')).toBeTruthy();
+    assert.ok(!out.includes('ad-unit'));
+    assert.ok(!out.includes('adunits'));
+    assert.ok(out.includes('before'));
+    assert.ok(out.includes('after'));
+    assert.ok(out.includes('end'));
   });
 
   test('omegaJsonEscape escapes without surrounding quotes', () => {
-    expect(filters.omegaJsonEscape('say "hi"\nnow')).toBe('say \\"hi\\"\\nnow');
-    expect(filters.omegaJsonEscape('back\\slash')).toBe('back\\\\slash');
+    assert.strictEqual(filters.omegaJsonEscape('say "hi"\nnow'), 'say \\"hi\\"\\nnow');
+    assert.strictEqual(filters.omegaJsonEscape('back\\slash'), 'back\\\\slash');
   });
 
   test('omegaHash matches Ruby full-hexdigest BigInt semantics', () => {
-    expect(filters.omegaHash('hello', 1000)).toBe(994);
-    expect(filters.omegaHash('somiibo', 360)).toBe(305);
+    assert.strictEqual(filters.omegaHash('hello', 1000), 994);
+    assert.strictEqual(filters.omegaHash('somiibo', 360), 305);
     // Deterministic
-    expect(filters.omegaHash('hello', 1000)).toBe(filters.omegaHash('hello', 1000));
+    assert.strictEqual(filters.omegaHash('hello', 1000), filters.omegaHash('hello', 1000));
   });
 
   test('omegaRandom stays in [0, max)', () => {
     for (let i = 0; i < 50; i++) {
       const value = filters.omegaRandom(10);
-      expect(value >= 0 && value < 10 && Number.isInteger(value)).toBeTruthy();
+      assert.ok(value >= 0 && value < 10 && Number.isInteger(value));
     }
   });
 
   test('omegaTitleCase matches Ruby per-word capitalize', () => {
-    expect(filters.omegaTitleCase('hello WORLD')).toBe('Hello World');
-    expect(filters.omegaTitleCase('social media automation')).toBe('Social Media Automation');
+    assert.strictEqual(filters.omegaTitleCase('hello WORLD'), 'Hello World');
+    assert.strictEqual(filters.omegaTitleCase('social media automation'), 'Social Media Automation');
   });
 
   test('omegaJsonify is compact by default and pretty-prints with an indent (#830)', () => {
-    expect(filters.omegaJsonify({ a: 1, b: [2, 3] })).toBe('{"a":1,"b":[2,3]}');
-    expect(filters.omegaJsonify('hi')).toBe('"hi"');
-    expect(filters.omegaJsonify({ a: 1 }, 2)).toBe('{\n  "a": 1\n}');
-    expect(filters.omegaJsonify({ a: 1 }, 4)).toBe('{\n    "a": 1\n}');
+    assert.strictEqual(filters.omegaJsonify({ a: 1, b: [2, 3] }), '{"a":1,"b":[2,3]}');
+    assert.strictEqual(filters.omegaJsonify('hi'), '"hi"');
+    assert.strictEqual(filters.omegaJsonify({ a: 1 }, 2), '{\n  "a": 1\n}');
+    assert.strictEqual(filters.omegaJsonify({ a: 1 }, 4), '{\n    "a": 1\n}');
 
     // It took over jsonify's call sites, JSON feeds among them: an absent
     // value emits null (Ruby nil.to_json parity), never an empty slot.
-    expect(filters.omegaJsonify(null)).toBe('null');
-    expect(filters.omegaJsonify(undefined)).toBe('null');
+    assert.strictEqual(filters.omegaJsonify(null), 'null');
+    assert.strictEqual(filters.omegaJsonify(undefined), 'null');
   });
 
   test('omegaAppendParam handles bare and existing query strings', () => {
-    expect(filters.omegaAppendParam('https://x.com/img.png', 'cb', '123')).toBe('https://x.com/img.png?cb=123');
-    expect(filters.omegaAppendParam('https://x.com/img.png?w=200', 'cb', '123')).toBe('https://x.com/img.png?w=200&cb=123');
-    expect(filters.omegaAppendParam('', 'cb', '1')).toBe('');
-    expect(filters.omegaAppendParam(null, 'cb', '1')).toBe(null);
+    assert.strictEqual(filters.omegaAppendParam('https://x.com/img.png', 'cb', '123'), 'https://x.com/img.png?cb=123');
+    assert.strictEqual(filters.omegaAppendParam('https://x.com/img.png?w=200', 'cb', '123'), 'https://x.com/img.png?w=200&cb=123');
+    assert.strictEqual(filters.omegaAppendParam('', 'cb', '1'), '');
+    assert.strictEqual(filters.omegaAppendParam(null, 'cb', '1'), null);
   });
 
   test('omegaCachebreak appends a process-consistent cb param', () => {
     const a = filters.omegaCachebreak('https://x.com/a.png');
     const b = filters.omegaCachebreak('https://x.com/b.png?w=1');
-    expect(a).toMatch(/^https:\/\/x\.com\/a\.png\?cb=\d+$/);
-    expect(b).toMatch(/&cb=\d+$/);
-    expect(a.split('cb=')[1]).toBe(b.split('cb=')[1]);
-    expect(a.split('cb=')[1]).toBe(filters.CACHE_TIMESTAMP);
+    assert.match(a, /^https:\/\/x\.com\/a\.png\?cb=\d+$/);
+    assert.match(b, /&cb=\d+$/);
+    assert.strictEqual(a.split('cb=')[1], b.split('cb=')[1]);
+    assert.strictEqual(a.split('cb=')[1], filters.CACHE_TIMESTAMP);
   });
 
   test('omegaPluralize picks singular only for exactly 1', () => {
-    expect(filters.omegaPluralize(1, 'post', 'posts')).toBe('post');
-    expect(filters.omegaPluralize(5, 'post', 'posts')).toBe('posts');
-    expect(filters.omegaPluralize(0, 'post', 'posts')).toBe('posts');
-    expect(filters.omegaPluralize(2, 'box')).toBe('boxs'); // Ruby parity: naive default
+    assert.strictEqual(filters.omegaPluralize(1, 'post', 'posts'), 'post');
+    assert.strictEqual(filters.omegaPluralize(5, 'post', 'posts'), 'posts');
+    assert.strictEqual(filters.omegaPluralize(0, 'post', 'posts'), 'posts');
+    assert.strictEqual(filters.omegaPluralize(2, 'box'), 'boxs'); // Ruby parity: naive default
   });
 
   test('omegaCommaify formats integers and passes junk through', () => {
-    expect(filters.omegaCommaify(10000)).toBe('10,000');
-    expect(filters.omegaCommaify('1234567')).toBe('1,234,567');
-    expect(filters.omegaCommaify('-1234567')).toBe('-1,234,567');
-    expect(filters.omegaCommaify('1234.5678')).toBe('1,234.5678'); // divergence: Ruby gives '1,234.5,678'
-    expect(filters.omegaCommaify('not a number')).toBe('not a number');
-    expect(filters.omegaCommaify('')).toBe('');
-    expect(filters.omegaCommaify(null)).toBe(null);
-    expect(filters.omegaCommaify(123)).toBe('123');
+    assert.strictEqual(filters.omegaCommaify(10000), '10,000');
+    assert.strictEqual(filters.omegaCommaify('1234567'), '1,234,567');
+    assert.strictEqual(filters.omegaCommaify('-1234567'), '-1,234,567');
+    assert.strictEqual(filters.omegaCommaify('1234.5678'), '1,234.5678'); // divergence: Ruby gives '1,234.5,678'
+    assert.strictEqual(filters.omegaCommaify('not a number'), 'not a number');
+    assert.strictEqual(filters.omegaCommaify(''), '');
+    assert.strictEqual(filters.omegaCommaify(null), null);
+    assert.strictEqual(filters.omegaCommaify(123), '123');
   });
 
   test('createIncrementReturn accumulates per registers object', () => {
     const registers = {};
     const increment = filters.createIncrementReturn(() => registers);
-    expect(increment(1)).toBe(1);
-    expect(increment(1)).toBe(2);
-    expect(increment(5)).toBe(7);
+    assert.strictEqual(increment(1), 1);
+    assert.strictEqual(increment(1), 2);
+    assert.strictEqual(increment(5), 7);
 
     const fresh = {};
     const increment2 = filters.createIncrementReturn(() => fresh);
-    expect(increment2(1)).toBe(1);
+    assert.strictEqual(increment2(1), 1);
   });
 
   test('createLiquify renders recursively with depth + no-change guards', () => {
@@ -128,10 +129,10 @@ describe('filters', () => {
     const render = (str) => str.replace(/\{\{ *(\w+) *\}\}/g, (m, key) => scope[key] ?? m);
 
     const liquify = filters.createLiquify(render);
-    expect(liquify('x {{ a }} y')).toBe('x done y');
-    expect(liquify(null)).toBe('');
+    assert.strictEqual(liquify('x {{ a }} y'), 'x done y');
+    assert.strictEqual(liquify(null), '');
     // Unresolvable syntax stops on no-change instead of looping
-    expect(liquify('{{ missing }}')).toBe('{{ missing }}');
+    assert.strictEqual(liquify('{{ missing }}'), '{{ missing }}');
   });
 
   test('createContentFormat markdownifies only .md pages', () => {
@@ -139,17 +140,17 @@ describe('filters', () => {
     const markdown = (str) => `<p>${str}</p>`;
 
     const forMd = filters.createContentFormat(render, { markdown, getPage: () => ({ extension: '.md' }) });
-    expect(forMd('hello')).toBe('<p>hello</p>');
+    assert.strictEqual(forMd('hello'), '<p>hello</p>');
 
     const forHtml = filters.createContentFormat(render, { markdown, getPage: () => ({ extension: '.html' }) });
-    expect(forHtml('hello')).toBe('hello');
+    assert.strictEqual(forHtml('hello'), 'hello');
 
-    expect(forMd(null)).toBe('');
+    assert.strictEqual(forMd(null), '');
   });
 
   test('omega_slugify answers the client slugifier rule: apostrophes deleted, runs dashed, edges trimmed', async () => {
     // The case table lives with the one slugifier, in the client's suite.
-    expect(await render('{{ s | omega_slugify }}', { s: " Beginner's Guides & More " })).toBe('beginners-guides-more');
+    assert.strictEqual(await render('{{ s | omega_slugify }}', { s: " Beginner's Guides & More " }), 'beginners-guides-more');
   });
 
   test('omega_date_xmlschema and omega_date_rfc822 render in UTC regardless of the builder timezone', async () => {
@@ -157,77 +158,77 @@ describe('filters', () => {
     const rfc = (d) => render('{{ d | omega_date_rfc822 }}', { d });
     const date = new Date('2008-11-07T13:07:54Z');
 
-    expect(await xml(date)).toBe('2008-11-07T13:07:54+00:00');
-    expect(await rfc(date)).toBe('Fri, 07 Nov 2008 13:07:54 +0000');
+    assert.strictEqual(await xml(date), '2008-11-07T13:07:54+00:00');
+    assert.strictEqual(await rfc(date), 'Fri, 07 Nov 2008 13:07:54 +0000');
 
     // A UTC midnight must not shift a day: the dated-filename convention.
-    expect(await xml('2024-01-15T00:00:00Z')).toBe('2024-01-15T00:00:00+00:00');
-    expect(await rfc('2024-01-15T00:00:00Z')).toBe('Mon, 15 Jan 2024 00:00:00 +0000');
+    assert.strictEqual(await xml('2024-01-15T00:00:00Z'), '2024-01-15T00:00:00+00:00');
+    assert.strictEqual(await rfc('2024-01-15T00:00:00Z'), 'Mon, 15 Jan 2024 00:00:00 +0000');
   });
 
   test('an unparseable date passes through the omega_date_* filters untouched', async () => {
-    expect(await render('{{ d | omega_date_xmlschema }}', { d: 'not a date' })).toBe('not a date');
-    expect(await render('{{ d | omega_date_rfc822 }}', { d: 'not a date' })).toBe('not a date');
+    assert.strictEqual(await render('{{ d | omega_date_xmlschema }}', { d: 'not a date' }), 'not a date');
+    assert.strictEqual(await render('{{ d | omega_date_rfc822 }}', { d: 'not a date' }), 'not a date');
 
     // An invalid Date OBJECT is unparseable too, never "NaN-NaN-NaN" in a page.
     const invalid = new Date('not a date');
-    expect(await render('{{ d | omega_date_xmlschema }}', { d: invalid })).toBe('Invalid Date');
-    expect(await render('{{ d | omega_date_rfc822 }}', { d: invalid })).toBe('Invalid Date');
+    assert.strictEqual(await render('{{ d | omega_date_xmlschema }}', { d: invalid }), 'Invalid Date');
+    assert.strictEqual(await render('{{ d | omega_date_rfc822 }}', { d: invalid }), 'Invalid Date');
   });
 
   test('omega_strip_html drops tags and removes script/style/comment contents entirely', async () => {
     const strip = (s) => render('{{ s | omega_strip_html }}', { s });
 
-    expect(await strip('<b>hi</b> there')).toBe('hi there');
-    expect(await strip('a<script>var x = 1;</script>b')).toBe('ab');
-    expect(await strip('a<style>.x { color: red }</style>b')).toBe('ab');
-    expect(await strip('a<!-- secret -->b')).toBe('ab');
-    expect(await strip('<p>multi\nline</p>')).toBe('multi\nline');
+    assert.strictEqual(await strip('<b>hi</b> there'), 'hi there');
+    assert.strictEqual(await strip('a<script>var x = 1;</script>b'), 'ab');
+    assert.strictEqual(await strip('a<style>.x { color: red }</style>b'), 'ab');
+    assert.strictEqual(await strip('a<!-- secret -->b'), 'ab');
+    assert.strictEqual(await strip('<p>multi\nline</p>'), 'multi\nline');
   });
 
   test('omega_number_of_words counts whitespace-separated words', async () => {
     const count = (s) => render('{{ s | omega_number_of_words }}', { s });
 
-    expect(await count('one two three')).toBe('3');
-    expect(await count('  padded   words  ')).toBe('2');
-    expect(await count('one\ntwo\tthree four')).toBe('4');
-    expect(await count('')).toBe('0');
-    expect(await count('   ')).toBe('0');
+    assert.strictEqual(await count('one two three'), '3');
+    assert.strictEqual(await count('  padded   words  '), '2');
+    assert.strictEqual(await count('one\ntwo\tthree four'), '4');
+    assert.strictEqual(await count(''), '0');
+    assert.strictEqual(await count('   '), '0');
   });
 
   test('omega_relative_url prefixes the baseurl and always yields a rooted path', async () => {
     const rel = (url, site) => render('{{ url | omega_relative_url }}', { url }, { site });
 
-    expect(await rel('/blog', { baseurl: '/docs' })).toBe('/docs/blog');
-    expect(await rel('blog', { baseurl: '/docs' })).toBe('/docs/blog');
-    expect(await rel('/', { baseurl: '/docs' })).toBe('/docs/');
+    assert.strictEqual(await rel('/blog', { baseurl: '/docs' }), '/docs/blog');
+    assert.strictEqual(await rel('blog', { baseurl: '/docs' }), '/docs/blog');
+    assert.strictEqual(await rel('/', { baseurl: '/docs' }), '/docs/');
 
     // A trailing slash on the baseurl must not double up.
-    expect(await rel('/blog', { baseurl: '/docs/' })).toBe('/docs/blog');
+    assert.strictEqual(await rel('/blog', { baseurl: '/docs/' }), '/docs/blog');
 
     // No baseurl at all is the common case.
-    expect(await rel('blog', {})).toBe('/blog');
+    assert.strictEqual(await rel('blog', {}), '/blog');
   });
 
   test('omega_absolute_url prefixes site.url, and leaves already-absolute URLs alone', async () => {
     const site = { url: 'https://example.com/', baseurl: '/docs' };
     const abs = (url) => render('{{ url | omega_absolute_url }}', { url }, { site });
 
-    expect(await abs('/blog')).toBe('https://example.com/docs/blog');
-    expect(await abs('blog')).toBe('https://example.com/docs/blog');
-    expect(await abs('https://cdn.example.com/x.png')).toBe('https://cdn.example.com/x.png');
-    expect(await abs('http://cdn.example.com/x.png')).toBe('http://cdn.example.com/x.png');
+    assert.strictEqual(await abs('/blog'), 'https://example.com/docs/blog');
+    assert.strictEqual(await abs('blog'), 'https://example.com/docs/blog');
+    assert.strictEqual(await abs('https://cdn.example.com/x.png'), 'https://cdn.example.com/x.png');
+    assert.strictEqual(await abs('http://cdn.example.com/x.png'), 'http://cdn.example.com/x.png');
   });
 
   test('omega_markdownify passes through without a converter and renders with one', async () => {
     const markdown = (md) => `<p>${md}</p>`;
 
-    expect(await render('{{ s | omega_markdownify }}', { s: '**bold**' })).toBe('**bold**');
-    expect(await render('{{ s | omega_markdownify }}', { s: 'hi' }, { markdown })).toBe('<p>hi</p>');
+    assert.strictEqual(await render('{{ s | omega_markdownify }}', { s: '**bold**' }), '**bold**');
+    assert.strictEqual(await render('{{ s | omega_markdownify }}', { s: 'hi' }, { markdown }), '<p>hi</p>');
 
     // Absent input renders empty, never "null"/"undefined" text in the page.
-    expect(await render('{{ s | omega_markdownify }}', { s: null })).toBe('');
-    expect(await render('{{ s | omega_markdownify }}')).toBe('');
+    assert.strictEqual(await render('{{ s | omega_markdownify }}', { s: null }), '');
+    assert.strictEqual(await render('{{ s | omega_markdownify }}'), '');
   });
 
   test('omega_where supports the comparison subset, literals, and bare truthiness', async () => {
@@ -238,24 +239,24 @@ describe('filters', () => {
     ];
     const views = (expr, list = items) => render(WHERE_VIEWS, { items: list, expr });
 
-    expect(await views("item.type == 'post'")).toBe('10,25');
-    expect(await views("item.type != 'post'")).toBe('3');
-    expect(await views('item.views > 5')).toBe('10,25');
-    expect(await views('item.views >= 10')).toBe('10,25');
-    expect(await views('item.views < 10')).toBe('3');
-    expect(await views('item.views <= 10')).toBe('10,3');
-    expect(await views("item.tags contains 'b'")).toBe('10');
+    assert.strictEqual(await views("item.type == 'post'"), '10,25');
+    assert.strictEqual(await views("item.type != 'post'"), '3');
+    assert.strictEqual(await views('item.views > 5'), '10,25');
+    assert.strictEqual(await views('item.views >= 10'), '10,25');
+    assert.strictEqual(await views('item.views < 10'), '3');
+    assert.strictEqual(await views('item.views <= 10'), '10,3');
+    assert.strictEqual(await views("item.tags contains 'b'"), '10');
 
     // Bare path: truthiness. `false` and a missing key both fail.
-    expect(await views('item.draft')).toBe('10');
+    assert.strictEqual(await views('item.draft'), '10');
 
     // A path on some OTHER variable name never resolves.
-    expect(await views("other.type == 'post'")).toBe('');
+    assert.strictEqual(await views("other.type == 'post'"), '');
 
     // Absent input is an empty list, and a single item is treated as a list.
     const size = '{% assign kept = items | omega_where: "item", expr %}{{ kept | size }}';
-    expect(await render(size, { items: null, expr: 'item.draft' })).toBe('0');
-    expect(await render(size, { items: items[0], expr: 'item.draft' })).toBe('1');
+    assert.strictEqual(await render(size, { items: null, expr: 'item.draft' }), '0');
+    assert.strictEqual(await render(size, { items: items[0], expr: 'item.draft' }), '1');
   });
 
   test('omega_group_by buckets by the stringified expression value with sizes', async () => {
@@ -265,7 +266,7 @@ describe('filters', () => {
       { type: 'post', title: 'c' },
     ];
 
-    expect(await render(GROUPS, { items, expr: "item.type == 'post'" })).toBe('true:2=a,c;false:1=b;');
+    assert.strictEqual(await render(GROUPS, { items, expr: "item.type == 'post'" }), 'true:2=a,c;false:1=b;');
   });
 
   test('omega_group_by on a BARE path buckets by VALUE, one group per distinct value', async () => {
@@ -278,12 +279,12 @@ describe('filters', () => {
 
     // Groups appear in first-seen order; an absent value groups under '' so a
     // rendered group name is never the text "undefined".
-    expect(await render(GROUPS, { items, expr: 'item.type' })).toBe('post:2=a,d;page:1=b;:1=c;');
+    assert.strictEqual(await render(GROUPS, { items, expr: 'item.type' }), 'post:2=a,d;page:1=b;:1=c;');
   });
 
   test('omega_group_by keeps input order inside a group and buckets numbers by value', async () => {
     const items = [{ n: 2, title: 'a' }, { n: 1, title: 'b' }, { n: 2, title: 'c' }];
 
-    expect(await render(GROUPS, { items, expr: 'item.n' })).toBe('2:2=a,c;1:1=b;');
+    assert.strictEqual(await render(GROUPS, { items, expr: 'item.n' }), '2:2=a,c;1:1=b;');
   });
 });

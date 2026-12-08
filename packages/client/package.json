@@ -60,6 +60,6 @@
     "@omega.js/devkit": "*",
     "@omega.js/monitoring": "*",
     "prepare-package": "^2.2.0",
-    "workkit-core": "^0.111.4"
+    "workkit-core": "^0.112.0"
   }
 }

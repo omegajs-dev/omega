@@ -7,7 +7,8 @@
 // launch itself is answered by the fixture package — starting real Chrome
 // proves puppeteer, not this.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -57,8 +58,8 @@ describe('browser', () => {
     write(path.join(root, 'targets', 'web', 'package.json'), JSON.stringify({ name: 'web' }));
     write(path.join(root, 'targets', 'web', 'test', 'e2e', 'run.js'), '');
 
-    expect(puppeteerRoot(path.join(root, 'test', 'e2e'))).toBe(root);
-    expect(puppeteerRoot(path.join(root, 'targets', 'web', 'test', 'e2e')), 'a target target-root manifest is not the brand root').toBe(root);
+    assert.strictEqual(puppeteerRoot(path.join(root, 'test', 'e2e')), root);
+    assert.strictEqual(puppeteerRoot(path.join(root, 'targets', 'web', 'test', 'e2e')), root, 'a target target-root manifest is not the brand root');
   });
 
   test('with no manager declared anywhere, the NEAREST manifest answers, never the outermost', () => {
@@ -70,9 +71,9 @@ describe('browser', () => {
     // Resolution only needs a starting point node can climb FROM: the nearest
     // manifest reaches every install above it, while the outermost would skip a
     // nearer copy a nested install deliberately put there.
-    expect(puppeteerRoot(pkgDir)).toBe(pkgDir);
-    expect(puppeteerRoot(path.join(pkgDir, 'test', 'deep')), 'a dir with no manifest of its own climbs to it').toBe(pkgDir);
-    expect(puppeteerRoot(dir), 'at the outermost, the outermost IS the nearest').toBe(dir);
+    assert.strictEqual(puppeteerRoot(pkgDir), pkgDir);
+    assert.strictEqual(puppeteerRoot(path.join(pkgDir, 'test', 'deep')), pkgDir, 'a dir with no manifest of its own climbs to it');
+    assert.strictEqual(puppeteerRoot(dir), dir, 'at the outermost, the outermost IS the nearest');
   });
 
   test('a DECLARING ancestor still wins over the nearer non-declaring one', () => {
@@ -82,40 +83,40 @@ describe('browser', () => {
 
     // The brand root declares the manager; the target manifest between them does
     // not, and must not capture the walk.
-    expect(puppeteerRoot(targetDir)).toBe(root);
+    assert.strictEqual(puppeteerRoot(targetDir), root);
   });
 
   test('an unreadable manifest is walked past, never read as a brand root', () => {
     const root = stageBrand();
     write(path.join(root, 'targets', 'web', 'package.json'), '{ not json');
 
-    expect(puppeteerRoot(path.join(root, 'targets', 'web'))).toBe(root);
+    assert.strictEqual(puppeteerRoot(path.join(root, 'targets', 'web')), root);
   });
 
   test('inside this monorepo the walk stops at the nearest package (no brand above it)', () => {
     // No manifest here declares @omega.js/manager, so the fallback answers: this
     // package. Node climbs from there to the root install that hoisted puppeteer.
-    expect(puppeteerRoot(__dirname)).toBe(path.resolve(__dirname, '..'));
+    assert.strictEqual(puppeteerRoot(__dirname), path.resolve(__dirname, '..'));
   });
 
   // ---- resolvePuppeteer
   test('resolvePuppeteer loads the brand root\'s puppeteer from a lane deep inside it', () => {
     const root = stageBrand();
     const puppeteer = resolvePuppeteer(path.join(root, 'test', 'e2e'));
-    expect(typeof puppeteer.launch).toBe('function');
-    expect(puppeteer.executablePath()).toBe(process.execPath);
+    assert.strictEqual(typeof puppeteer.launch, 'function');
+    assert.strictEqual(puppeteer.executablePath(), process.execPath);
   });
 
   test('a brand root with no puppeteer installed throws, naming the root and the carrier', () => {
     const root = stageBrand({ puppeteer: 'absent' });
-    expect(() => resolvePuppeteer(root)).toThrow(new RegExp(`puppeteer is not installed at ${root}`));
-    expect(() => resolvePuppeteer(root)).toThrow(/@omega\.js\/manager carries it/);
+    assert.throws(() => resolvePuppeteer(root), { message: new RegExp(`puppeteer is not installed at ${root}`) });
+    assert.throws(() => resolvePuppeteer(root), { message: /@omega\.js\/manager carries it/ });
   });
 
   test('an installed puppeteer whose Chrome is missing throws the install line', () => {
     const root = stageBrand({ chrome: 'absent' });
-    expect(() => resolvePuppeteer(root)).toThrow(/Chrome is not installed at .*no-such-chrome/);
-    expect(() => resolvePuppeteer(root)).toThrow(/puppeteer browsers install chrome/);
+    assert.throws(() => resolvePuppeteer(root), { message: /Chrome is not installed at .*no-such-chrome/ });
+    assert.throws(() => resolvePuppeteer(root), { message: /puppeteer browsers install chrome/ });
   });
 
   // ---- launchBrowser
@@ -123,8 +124,8 @@ describe('browser', () => {
     const root = stageBrand();
     const browser = await launchBrowser({ from: path.join(root, 'test', 'e2e') });
 
-    expect(browser.launched.headless).toBe(true);
-    expect(browser.launched.args).toStrictEqual(LAUNCH_ARGS);
+    assert.strictEqual(browser.launched.headless, true);
+    assert.deepStrictEqual(browser.launched.args, LAUNCH_ARGS);
   });
 
   test('extra args append to the lane args, and other launch options pass through', async () => {
@@ -136,9 +137,9 @@ describe('browser', () => {
       headless: 'shell',
     });
 
-    expect(browser.launched.args).toStrictEqual([...LAUNCH_ARGS, '--host-resolver-rules=MAP * ~NOTFOUND']);
-    expect(browser.launched.devtools).toBe(true);
-    expect(browser.launched.headless, 'an explicit headless mode wins over the default').toBe('shell');
+    assert.deepStrictEqual(browser.launched.args, [...LAUNCH_ARGS, '--host-resolver-rules=MAP * ~NOTFOUND']);
+    assert.strictEqual(browser.launched.devtools, true);
+    assert.strictEqual(browser.launched.headless, 'shell', 'an explicit headless mode wins over the default');
   });
 
   test('an injected puppeteer skips resolution entirely (the lane owns its own driver)', async () => {
@@ -147,7 +148,7 @@ describe('browser', () => {
 
     const browser = await launchBrowser({ from: '/nowhere-at-all', puppeteer: fake });
 
-    expect(browser).toStrictEqual({ fake: true });
-    expect(calls[0].args).toStrictEqual(LAUNCH_ARGS);
+    assert.deepStrictEqual(browser, { fake: true });
+    assert.deepStrictEqual(calls[0].args, LAUNCH_ARGS);
   });
 });

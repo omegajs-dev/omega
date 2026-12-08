@@ -8,7 +8,8 @@
  * devkit, so the prelude runs the real docs lane.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -44,8 +45,8 @@ function linkedBrand() {
 
 describe('prelude-docs-sync', () => {
   test('docs-sync: it is on the boot list for every verb', () => {
-    expect(PRELUDES.includes(docsSync)).toBeTruthy();
-    expect(docsSync.verbs).toBe('all');
+    assert.ok(PRELUDES.includes(docsSync));
+    assert.strictEqual(docsSync.verbs, 'all');
   });
 
   test('docs-sync: a linked manager is synced, and a re-run writes only what changed', () => {
@@ -53,19 +54,19 @@ describe('prelude-docs-sync', () => {
     const lines = [];
     const log = (line) => lines.push(line);
 
-    expect(docsSync.run({ brandRoot: brand, log }).written.sort()).toStrictEqual(['omega.md', 'shared/config.md']);
-    expect(fs.readFileSync(path.join(manager, 'docs', 'omega.md'), 'utf8')).toBe('# the map\n');
-    expect(lines.length, 'a sync that wrote something says so in one line').toBe(1);
+    assert.deepStrictEqual(docsSync.run({ brandRoot: brand, log }).written.sort(), ['omega.md', 'shared/config.md']);
+    assert.strictEqual(fs.readFileSync(path.join(manager, 'docs', 'omega.md'), 'utf8'), '# the map\n');
+    assert.strictEqual(lines.length, 1, 'a sync that wrote something says so in one line');
 
     const untouched = path.join(manager, 'docs', 'shared', 'config.md');
     const past = new Date('2020-01-01T00:00:00Z');
     fs.utimesSync(untouched, past, past);
-    expect(docsSync.run({ brandRoot: brand, log })).toStrictEqual({ synced: true, written: [], removed: [] });
-    expect(lines.length, 'a sync with nothing to do is silent').toBe(1);
+    assert.deepStrictEqual(docsSync.run({ brandRoot: brand, log }), { synced: true, written: [], removed: [] });
+    assert.strictEqual(lines.length, 1, 'a sync with nothing to do is silent');
 
     fs.writeFileSync(path.join(monorepo, 'docs', 'omega.md'), '# the map v2\n');
-    expect(docsSync.run({ brandRoot: brand, log }).written).toStrictEqual(['omega.md']);
-    expect(fs.statSync(untouched).mtime.getTime(), 'the unchanged file is untouched').toBe(past.getTime());
+    assert.deepStrictEqual(docsSync.run({ brandRoot: brand, log }).written, ['omega.md']);
+    assert.strictEqual(fs.statSync(untouched).mtime.getTime(), past.getTime(), 'the unchanged file is untouched');
   });
 
   test('docs-sync: with no injected log, the sync line goes to stderr, never stdout', () => {
@@ -83,9 +84,9 @@ describe('prelude-docs-sync', () => {
       console.error = original.error;
     }
 
-    expect(out, 'a verb\'s stdout carries none of the prelude').toStrictEqual([]);
-    expect(err.length).toBe(1);
-    expect(err[0]).toMatch(/synced the linked manager's docs/);
+    assert.deepStrictEqual(out, [], 'a verb\'s stdout carries none of the prelude');
+    assert.strictEqual(err.length, 1);
+    assert.match(err[0], /synced the linked manager's docs/);
   });
 
   test('docs-sync: a published manager and a run outside a brand are left alone', () => {
@@ -95,9 +96,9 @@ describe('prelude-docs-sync', () => {
     fs.writeFileSync(path.join(manager, 'package.json'), JSON.stringify({ name: '@omega.js/manager' }));
     fs.writeFileSync(path.join(manager, 'docs', 'omega.md'), '# shipped\n');
 
-    expect(docsSync.run({ brandRoot: brand })).toStrictEqual({ synced: false, reason: 'published' });
-    expect(fs.readFileSync(path.join(manager, 'docs', 'omega.md'), 'utf8')).toBe('# shipped\n');
-    expect(docsSync.run({ brandRoot: null })).toStrictEqual({ synced: false, reason: 'no-brand' });
-    expect(docsSync.run({ brandRoot: tmpdir() })).toStrictEqual({ synced: false, reason: 'no-manager' });
+    assert.deepStrictEqual(docsSync.run({ brandRoot: brand }), { synced: false, reason: 'published' });
+    assert.strictEqual(fs.readFileSync(path.join(manager, 'docs', 'omega.md'), 'utf8'), '# shipped\n');
+    assert.deepStrictEqual(docsSync.run({ brandRoot: null }), { synced: false, reason: 'no-brand' });
+    assert.deepStrictEqual(docsSync.run({ brandRoot: tmpdir() }), { synced: false, reason: 'no-manager' });
   });
 });

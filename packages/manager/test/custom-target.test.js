@@ -17,8 +17,8 @@
  * target type, and the loud skip in a real run — are build-clean-command.test.js.
  * Nothing here spawns a real script.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -57,7 +57,7 @@ describe('custom-target', () => {
   // ─── config: the target type ─────────────────────────────────────────────────
   test('config: targets.<name> with type custom is a valid target key', () => {
     const { errors } = validateConfig({ ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' } } });
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
   });
 
   test('config: a second custom target is a sibling KEY, never an array (#886)', () => {
@@ -65,21 +65,21 @@ describe('custom-target', () => {
       ...BASE,
       targets: { api: { type: 'custom' }, worker: { type: 'custom' } },
     });
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
   });
 
   test('config: a target key WITHOUT a type is an error naming the key', () => {
     const { errors } = validateConfig({ ...BASE, targets: { api: {} } });
-    expect(errors.length).toBe(1);
-    expect(errors[0]).toMatch(/config\.targets\.api/);
-    expect(errors[0]).toMatch(/type/);
+    assert.strictEqual(errors.length, 1);
+    assert.match(errors[0], /config\.targets\.api/);
+    assert.match(errors[0], /type/);
   });
 
   // ─── discovery ───────────────────────────────────────────────────────────────
   test('custom-target: the declared names come off the config, and the name IS the dir', () => {
     const config = { ...BASE, targets: { web: { type: 'web' }, api: { type: 'custom' }, nightly: { type: 'custom' } } };
 
-    expect(customTargetNames(config)).toStrictEqual(['api', 'nightly']);
+    assert.deepStrictEqual(customTargetNames(config), ['api', 'nightly']);
   });
 
   test('custom-target: discoverTargets marks the dir custom instead of leaving it unmapped', () => {
@@ -88,11 +88,11 @@ describe('custom-target', () => {
       const found = discoverTargets(root);
       const api = found.find((entry) => entry.name === 'api');
 
-      expect(api.custom).toBe(true);
+      assert.strictEqual(api.custom, true);
       // `target` stays null so every existing framework-service filter
       // (`entry.target`) skips it by construction
-      expect(api.target).toBe(null);
-      expect(found.find((entry) => entry.name === 'web').custom).toBe(undefined);
+      assert.strictEqual(api.target, null);
+      assert.strictEqual(found.find((entry) => entry.name === 'web').custom, undefined);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -103,7 +103,7 @@ describe('custom-target', () => {
     const root = makeBrand({ scripts: {} });
     try {
       const entry = discoverTargets(root).find((item) => item.name === 'api');
-      expect(targetScripts(entry.path)).toStrictEqual({});
+      assert.deepStrictEqual(targetScripts(entry.path), {});
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -129,8 +129,8 @@ describe('custom-target', () => {
         options: {},
       });
 
-      expect(result.status).not.toBe('error');
-      expect(lines.join('\n')).not.toMatch(/maps to no target/);
+      assert.notStrictEqual(result.status, 'error');
+      assert.doesNotMatch(lines.join('\n'), /maps to no target/);
       // The declared custom target with no dir IS still a problem, same as a
       // framework target's — proven below
     } finally {
@@ -153,8 +153,8 @@ describe('custom-target', () => {
         options: {},
       });
 
-      expect(result.status).toBe('error');
-      expect(result.error).toMatch(/targets\/api/);
+      assert.strictEqual(result.status, 'error');
+      assert.match(result.error, /targets\/api/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -163,18 +163,18 @@ describe('custom-target', () => {
   // ─── the dev fan-out ─────────────────────────────────────────────────────────
   test('custom-target: omega dev boots the custom target beside the framework legs', () => {
     const { selected } = selectDevTargets({ available: [{ name: 'web', target: 'web' }, { name: 'backend', target: 'backend' }, { name: 'api', target: null }], custom: ['api'] });
-    expect(selected.sort()).toStrictEqual(['api', 'backend', 'web']);
+    assert.deepStrictEqual(selected.sort(), ['api', 'backend', 'web']);
   });
 
   test('custom-target: --target= still narrows to one custom leg', () => {
     const { selected } = selectDevTargets({ available: [{ name: 'web', target: 'web' }, { name: 'api', target: null }], custom: ['api'], target: 'api' });
-    expect(selected).toStrictEqual(['api']);
+    assert.deepStrictEqual(selected, ['api']);
   });
 
   test('custom-target: a custom target with no start script is not a dev leg — naming it stops the boot', () => {
     assert.throws(() => selectDevTargets({ available: [{ name: 'web', target: 'web' }], custom: [], target: 'api' }), (error) => {
-        expect(error.refusal).toBe(true);
-        expect(error.message).toMatch(/Unknown --target token "api"/);
+        assert.strictEqual(error.refusal, true);
+        assert.match(error.message, /Unknown --target token "api"/);
         return true;
       });
   });
@@ -191,7 +191,7 @@ describe('custom-target', () => {
 
     // Framework order is unchanged and custom targets deploy after them — the
     // brand's own services depend on the API being live, never the reverse
-    expect(selected.map((entry) => entry.name)).toStrictEqual(['backend', 'web', 'api']);
+    assert.deepStrictEqual(selected.map((entry) => entry.name), ['backend', 'web', 'api']);
   });
 
   test('custom-target: the fan-outs run a custom target\'s own script, bare', () => {
@@ -200,20 +200,20 @@ describe('custom-target', () => {
       const entry = discoverTargets(root).find((item) => item.name === 'api');
 
       const deploy = resolveTargetRun(entry, 'deploy', ['--snapshot=abc']);
-      expect(deploy.kind).toBe('custom');
-      expect(deploy.command).toBe('npm');
-      expect(deploy.args, 'a package script has no contract for the brand flags').toStrictEqual(['run', 'deploy']);
-      expect(deploy.label).toBe('npm run deploy');
+      assert.strictEqual(deploy.kind, 'custom');
+      assert.strictEqual(deploy.command, 'npm');
+      assert.deepStrictEqual(deploy.args, ['run', 'deploy'], 'a package script has no contract for the brand flags');
+      assert.strictEqual(deploy.label, 'npm run deploy');
 
       // An absent verb is the loud skip, never an error
       const clean = resolveTargetRun(entry, 'clean', []);
-      expect(clean.kind).toBe('skip');
-      expect(clean.detail).toMatch(/no "clean" script/);
+      assert.strictEqual(clean.kind, 'skip');
+      assert.match(clean.detail, /no "clean" script/);
 
       // A DRY RUN must never execute a custom script: it has no contract for the flag
       const dry = resolveTargetRun(entry, 'deploy', ['--dry-run'], { dryRun: true });
-      expect(dry.kind).toBe('plan');
-      expect(dry.detail).toMatch(/npm run deploy/);
+      assert.strictEqual(dry.kind, 'plan');
+      assert.match(dry.detail, /npm run deploy/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -231,9 +231,9 @@ describe('custom-target', () => {
       const entry = discoverTargets(root).find((item) => item.name === 'web');
       const scaffold = resolveTargetScaffold(entry);
 
-      expect(scaffold.kind).toBe('framework');
-      expect(scaffold.framework).toBe('@omega.js/web');
-      expect(typeof scaffold.ensureTarget).toBe('function');
+      assert.strictEqual(scaffold.kind, 'framework');
+      assert.strictEqual(scaffold.framework, '@omega.js/web');
+      assert.strictEqual(typeof scaffold.ensureTarget, 'function');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -247,8 +247,8 @@ describe('custom-target', () => {
       const entry = discoverTargets(root).find((item) => item.name === 'web');
       const scaffold = resolveTargetScaffold(entry);
 
-      expect(scaffold.kind).toBe('error');
-      expect(scaffold.detail).toMatch(/@omega\.js\/web exposes no ensure-target entry/);
+      assert.strictEqual(scaffold.kind, 'error');
+      assert.match(scaffold.detail, /@omega\.js\/web exposes no ensure-target entry/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -263,8 +263,8 @@ describe('custom-target', () => {
       const entry = discoverTargets(root).find((item) => item.name === 'web');
       const scaffold = resolveTargetScaffold(entry);
 
-      expect(scaffold.kind).toBe('error');
-      expect(scaffold.detail).toMatch(/@omega\.js\/web\/ensure-target failed to load: boom at load/);
+      assert.strictEqual(scaffold.kind, 'error');
+      assert.match(scaffold.detail, /@omega\.js\/web\/ensure-target failed to load: boom at load/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -276,8 +276,8 @@ describe('custom-target', () => {
       const entry = discoverTargets(root).find((item) => item.name === 'api');
       const scaffold = resolveTargetScaffold(entry);
 
-      expect(scaffold.kind).toBe('skip');
-      expect(scaffold.detail).toMatch(/no framework scaffold/);
+      assert.strictEqual(scaffold.kind, 'skip');
+      assert.match(scaffold.detail, /no framework scaffold/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -289,6 +289,6 @@ describe('custom-target', () => {
       target: 'api',
     });
 
-    expect(selected.map((entry) => entry.name)).toStrictEqual(['api']);
+    assert.deepStrictEqual(selected.map((entry) => entry.name), ['api']);
   });
 });

@@ -4,7 +4,8 @@
  * routing (npu vs npm). Registry lookups are FIXTURES — the suite never
  * touches the network.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -104,48 +105,48 @@ async function familyReport() {
 describe('update', () => {
   // ─── Version math ────────────────────────────────────────────────────────────
   test('classifyBump: patch / minor / major / equal', () => {
-    expect(update.classifyBump('1.2.3', '1.2.9')).toBe('patch');
-    expect(update.classifyBump('1.2.3', '1.5.0')).toBe('minor');
-    expect(update.classifyBump('1.2.3', '2.0.0')).toBe('major');
-    expect(update.classifyBump('0.1.0', '0.2.0')).toBe('minor');
-    expect(update.classifyBump('1.2.3', '1.2.3')).toBe(null);
-    expect(update.classifyBump('nonsense', '1.0.0')).toBe(null);
+    assert.strictEqual(update.classifyBump('1.2.3', '1.2.9'), 'patch');
+    assert.strictEqual(update.classifyBump('1.2.3', '1.5.0'), 'minor');
+    assert.strictEqual(update.classifyBump('1.2.3', '2.0.0'), 'major');
+    assert.strictEqual(update.classifyBump('0.1.0', '0.2.0'), 'minor');
+    assert.strictEqual(update.classifyBump('1.2.3', '1.2.3'), null);
+    assert.strictEqual(update.classifyBump('nonsense', '1.0.0'), null);
   });
 
   test('compareVersions: ordering incl. prerelease-before-release', () => {
-    expect(update.compareVersions('1.2.3', '1.10.0')).toBe(-1);
-    expect(update.compareVersions('2.0.0-beta.1', '2.0.0')).toBe(-1);
-    expect(update.compareVersions('2.0.0', '2.0.0')).toBe(0);
+    assert.strictEqual(update.compareVersions('1.2.3', '1.10.0'), -1);
+    assert.strictEqual(update.compareVersions('2.0.0-beta.1', '2.0.0'), -1);
+    assert.strictEqual(update.compareVersions('2.0.0', '2.0.0'), 0);
   });
 
   test('resolveWanted: caret / tilde / exact / star / x-range, prereleases excluded', () => {
     const versions = REGISTRY['stable-pkg'].versions;
-    expect(update.resolveWanted('^1.2.0', versions)).toBe('1.4.2');
-    expect(update.resolveWanted('~1.2.0', versions)).toBe('1.2.3');
-    expect(update.resolveWanted('1.3.0', versions)).toBe('1.3.0');
-    expect(update.resolveWanted('*', versions), 'star never picks the 2.0.0-beta.1 prerelease').toBe('1.4.2');
-    expect(update.resolveWanted('1.2.x', versions)).toBe('1.2.3');
-    expect(update.resolveWanted('1', versions)).toBe('1.4.2');
+    assert.strictEqual(update.resolveWanted('^1.2.0', versions), '1.4.2');
+    assert.strictEqual(update.resolveWanted('~1.2.0', versions), '1.2.3');
+    assert.strictEqual(update.resolveWanted('1.3.0', versions), '1.3.0');
+    assert.strictEqual(update.resolveWanted('*', versions), '1.4.2', 'star never picks the 2.0.0-beta.1 prerelease');
+    assert.strictEqual(update.resolveWanted('1.2.x', versions), '1.2.3');
+    assert.strictEqual(update.resolveWanted('1', versions), '1.4.2');
   });
 
   test('resolveWanted: 0.x caret pins the minor', () => {
     const versions = ['0.2.0', '0.2.9', '0.3.0'];
-    expect(update.resolveWanted('^0.2.0', versions)).toBe('0.2.9');
+    assert.strictEqual(update.resolveWanted('^0.2.0', versions), '0.2.9');
   });
 
   test('highestWithin: patch / minor / latest tiers', () => {
     const versions = REGISTRY['breaking-pkg'].versions;
-    expect(update.highestWithin(versions, '1.0.0', 'patch')).toBe('1.0.0');
-    expect(update.highestWithin(versions, '1.0.0', 'minor')).toBe('1.9.4');
-    expect(update.highestWithin(versions, '1.0.0', 'latest')).toBe('3.0.0');
+    assert.strictEqual(update.highestWithin(versions, '1.0.0', 'patch'), '1.0.0');
+    assert.strictEqual(update.highestWithin(versions, '1.0.0', 'minor'), '1.9.4');
+    assert.strictEqual(update.highestWithin(versions, '1.0.0', 'latest'), '3.0.0');
   });
 
   test('isRegistrySpec: file/link/git/url/shorthand specs are non-registry', () => {
     for (const spec of ['file:../../omega/packages/web', 'link:../x', 'workspace:*', 'git+https://x.test/r.git', 'github:o/r', 'https://x.test/a.tgz', 'owner/repo']) {
-      expect(update.isRegistrySpec(spec), spec).toBe(false);
+      assert.strictEqual(update.isRegistrySpec(spec), false, spec);
     }
     for (const spec of ['^1.2.3', '~0.0.1', '1.2.3', '*', 'latest']) {
-      expect(update.isRegistrySpec(spec), spec).toBe(true);
+      assert.strictEqual(update.isRegistrySpec(spec), true, spec);
     }
   });
 
@@ -166,32 +167,32 @@ describe('update', () => {
 
     const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
 
-    expect(report.project).toBe('fixture-target');
-    expect(report.locals).toStrictEqual([{ name: '@omega.js/web', group: 'prod', spec: 'file:../../omega/packages/web' }]);
+    assert.strictEqual(report.project, 'fixture-target');
+    assert.deepStrictEqual(report.locals, [{ name: '@omega.js/web', group: 'prod', spec: 'file:../../omega/packages/web' }]);
 
     const names = report.rows.map((row) => row.name);
-    expect(!names.includes('current-pkg'), 'fully-current dep does not clutter the report').toBeTruthy();
-    expect(!names.includes('@omega.js/web'), 'file: spec never reaches the registry').toBeTruthy();
+    assert.ok(!names.includes('current-pkg'), 'fully-current dep does not clutter the report');
+    assert.ok(!names.includes('@omega.js/web'), 'file: spec never reaches the registry');
 
     const stable = report.rows.find((row) => row.name === 'stable-pkg');
-    expect(stable.installed).toBe('1.2.3');
-    expect(stable.wanted).toBe('1.4.2');
-    expect(stable.latest).toBe('1.4.2');
-    expect(stable.bump).toBe('minor');
-    expect(stable.quarantined, '120-day-old release is not fresh').toBe(false);
-    expect(stable.group).toBe('prod');
+    assert.strictEqual(stable.installed, '1.2.3');
+    assert.strictEqual(stable.wanted, '1.4.2');
+    assert.strictEqual(stable.latest, '1.4.2');
+    assert.strictEqual(stable.bump, 'minor');
+    assert.strictEqual(stable.quarantined, false, '120-day-old release is not fresh');
+    assert.strictEqual(stable.group, 'prod');
 
     const fresh = report.rows.find((row) => row.name === 'fresh-pkg');
-    expect(fresh.ageDays).toBe(2);
-    expect(fresh.quarantined, '2-day-old latest is quarantined at min-age 7').toBe(true);
+    assert.strictEqual(fresh.ageDays, 2);
+    assert.strictEqual(fresh.quarantined, true, '2-day-old latest is quarantined at min-age 7');
 
     const breaking = report.rows.find((row) => row.name === 'breaking-pkg');
-    expect(breaking.bump).toBe('major');
-    expect(breaking.minorTarget).toBe('1.9.4');
-    expect(breaking.group).toBe('dev');
+    assert.strictEqual(breaking.bump, 'major');
+    assert.strictEqual(breaking.minorTarget, '1.9.4');
+    assert.strictEqual(breaking.group, 'dev');
 
     // prod rows sort before dev rows
-    expect(names.indexOf('fresh-pkg') < names.indexOf('breaking-pkg'), 'prod group first').toBeTruthy();
+    assert.ok(names.indexOf('fresh-pkg') < names.indexOf('breaking-pkg'), 'prod group first');
 
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -199,11 +200,11 @@ describe('update', () => {
   test('buildUpdateReport: quarantine clears once installed matches latest, and at min-age 0', async () => {
     const dir = stageTarget({ name: 'x', dependencies: { 'fresh-pkg': '^2.1.0' } }, { 'fresh-pkg': '2.1.0' });
     const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
-    expect(report.rows.length, 'installed latest = nothing to report').toBe(0);
+    assert.strictEqual(report.rows.length, 0, 'installed latest = nothing to report');
 
     const dir2 = stageTarget({ name: 'y', dependencies: { 'fresh-pkg': '^2.0.0' } }, { 'fresh-pkg': '2.0.5' });
     const report2 = await update.buildUpdateReport({ dir: dir2, lookup, now: NOW, minAge: 0 });
-    expect(report2.rows[0].quarantined, 'min-age 0 disables the quarantine').toBe(false);
+    assert.strictEqual(report2.rows[0].quarantined, false, 'min-age 0 disables the quarantine');
 
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(dir2, { recursive: true, force: true });
@@ -212,7 +213,7 @@ describe('update', () => {
   test('buildUpdateReport: lookup failure surfaces as a row error, not a crash', async () => {
     const dir = stageTarget({ name: 'z', dependencies: { 'missing-pkg': '^1.0.0' } });
     const report = await update.buildUpdateReport({ dir, lookup, now: NOW });
-    expect(report.rows[0].error).toBe('404 for missing-pkg');
+    assert.strictEqual(report.rows[0].error, '404 for missing-pkg');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -220,28 +221,28 @@ describe('update', () => {
     const rows = await fixtureRows();
     const selection = update.selectUpdates(rows, { minAge: 7, now: NOW });
 
-    expect(selection.updates, 'minor tier applies; breaking-pkg rides to its same-major top, never 3.0.0').toStrictEqual([
+    assert.deepStrictEqual(selection.updates, [
       { name: 'stable-pkg', group: 'prod', from: '1.2.3', to: '1.4.2', bump: 'minor' },
       { name: 'breaking-pkg', group: 'dev', from: '1.0.0', to: '1.9.4', bump: 'minor' },
-    ]);
+    ], 'minor tier applies; breaking-pkg rides to its same-major top, never 3.0.0');
 
-    expect(selection.quarantined.length).toBe(1);
-    expect(selection.quarantined[0].name).toBe('fresh-pkg');
-    expect(selection.quarantined[0].ageDays).toBe(2);
+    assert.strictEqual(selection.quarantined.length, 1);
+    assert.strictEqual(selection.quarantined[0].name, 'fresh-pkg');
+    assert.strictEqual(selection.quarantined[0].ageDays, 2);
 
-    expect(selection.majorsHeld).toStrictEqual([{ name: 'breaking-pkg', from: '1.0.0', to: '3.0.0' }]);
+    assert.deepStrictEqual(selection.majorsHeld, [{ name: 'breaking-pkg', from: '1.0.0', to: '3.0.0' }]);
   });
 
   test('selectUpdates: --major unlocks latest; --min-age 0 releases the quarantine', async () => {
     const rows = await fixtureRows();
     const withMajor = update.selectUpdates(rows, { major: true, minAge: 7, now: NOW });
     const breaking = withMajor.updates.find((entry) => entry.name === 'breaking-pkg');
-    expect(breaking).toStrictEqual({ name: 'breaking-pkg', group: 'dev', from: '1.0.0', to: '3.0.0', bump: 'major' });
-    expect(withMajor.majorsHeld.length).toBe(0);
+    assert.deepStrictEqual(breaking, { name: 'breaking-pkg', group: 'dev', from: '1.0.0', to: '3.0.0', bump: 'major' });
+    assert.strictEqual(withMajor.majorsHeld.length, 0);
 
     const forced = update.selectUpdates(rows, { minAge: 0, now: NOW });
-    expect(forced.updates.some((entry) => entry.name === 'fresh-pkg' && entry.to === '2.1.0'), 'quarantine lifted').toBeTruthy();
-    expect(forced.quarantined.length).toBe(0);
+    assert.ok(forced.updates.some((entry) => entry.name === 'fresh-pkg' && entry.to === '2.1.0'), 'quarantine lifted');
+    assert.strictEqual(forced.quarantined.length, 0);
   });
 
   // ─── Install command routing ─────────────────────────────────────────────────
@@ -250,11 +251,11 @@ describe('update', () => {
       { name: 'a', group: 'prod', from: '1.0.0', to: '1.1.0' },
       { name: 'b', group: 'dev', from: '2.0.0', to: '2.0.1' },
     ];
-    expect(update.buildInstallCommands(updates, { hasNpu: true })).toStrictEqual([
+    assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: true }), [
       { command: 'npu install a@1.1.0', group: 'prod' },
       { command: 'npu install b@2.0.1 --save-dev', group: 'dev' },
     ]);
-    expect(update.buildInstallCommands(updates, { hasNpu: false })[0].command).toStrictEqual('npm install a@1.1.0');
+    assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: false })[0].command, 'npm install a@1.1.0');
   });
 
   test('buildInstallCommands: an @omega.js dep installs --save-exact — the family pin survives its own mover (#794)', () => {
@@ -264,7 +265,7 @@ describe('update', () => {
       { name: '@omega.js/manager', group: 'dev', from: '0.4.0', to: '0.5.0' },
     ];
 
-    expect(update.buildInstallCommands(updates, { hasNpu: false })).toStrictEqual([
+    assert.deepStrictEqual(update.buildInstallCommands(updates, { hasNpu: false }), [
       { command: 'npm install a@1.1.0', group: 'prod' },
       { command: 'npm install @omega.js/web@0.5.0 --save-exact', group: 'prod' },
       { command: 'npm install @omega.js/manager@0.5.0 --save-dev --save-exact', group: 'dev' },
@@ -282,11 +283,11 @@ describe('update', () => {
       hasNpu: true,
     });
 
-    expect(calls.length, 'a dry run never installs').toBe(0);
-    expect(result.selection).toBe(null);
-    expect(logger.lines.some((line) => line.includes('stable-pkg')), 'table row printed').toBeTruthy();
-    expect(logger.lines.some((line) => line.includes('--dry-run') && line.includes('`omega update` installs')), 'dry-run hint names what a bare run does').toBeTruthy();
-    expect(!logger.lines.some((line) => line.includes('--apply')), 'no retired switch in the output').toBeTruthy();
+    assert.strictEqual(calls.length, 0, 'a dry run never installs');
+    assert.strictEqual(result.selection, null);
+    assert.ok(logger.lines.some((line) => line.includes('stable-pkg')), 'table row printed');
+    assert.ok(logger.lines.some((line) => line.includes('--dry-run') && line.includes('`omega update` installs')), 'dry-run hint names what a bare run does');
+    assert.ok(!logger.lines.some((line) => line.includes('--apply')), 'no retired switch in the output');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -304,14 +305,14 @@ describe('update', () => {
       execFn: (cmd, opts) => calls.push({ cmd, cwd: opts.cwd }),
     });
 
-    expect(calls.map((call) => call.cmd)).toStrictEqual([
+    assert.deepStrictEqual(calls.map((call) => call.cmd), [
       'npu install stable-pkg@1.4.2',
       'npu install breaking-pkg@1.9.4 --save-dev',
     ]);
-    expect(calls[0].cwd, 'installs run in the target dir').toBe(dir);
-    expect(logger.lines.some((line) => line.startsWith('WARN held fresh-pkg@2.1.0')), 'quarantine hold logged').toBeTruthy();
-    expect(logger.lines.some((line) => line.includes('--major to include')), 'major hold logged').toBeTruthy();
-    expect(result.selection.updates.length).toBe(2);
+    assert.strictEqual(calls[0].cwd, dir, 'installs run in the target dir');
+    assert.ok(logger.lines.some((line) => line.startsWith('WARN held fresh-pkg@2.1.0')), 'quarantine hold logged');
+    assert.ok(logger.lines.some((line) => line.includes('--major to include')), 'major hold logged');
+    assert.strictEqual(result.selection.updates.length, 2);
 
     // npm fallback path warns loudly
     const logger2 = collectLogger();
@@ -320,8 +321,8 @@ describe('update', () => {
       dir, logger: logger2, lookup, now: NOW, hasNpu: false,
       execFn: (cmd) => calls2.push(cmd),
     });
-    expect(calls2.every((cmd) => cmd.startsWith('npm install')), 'plain npm fallback').toBeTruthy();
-    expect(logger2.lines.some((line) => line.includes('WITHOUT the Socket supply-chain firewall')), 'loud note').toBeTruthy();
+    assert.ok(calls2.every((cmd) => cmd.startsWith('npm install')), 'plain npm fallback');
+    assert.ok(logger2.lines.some((line) => line.includes('WITHOUT the Socket supply-chain firewall')), 'loud note');
 
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -334,7 +335,7 @@ describe('update', () => {
       forceFresh: true, hasNpu: true,
       execFn: (cmd) => calls.push(cmd),
     });
-    expect(calls).toStrictEqual(['npu install fresh-pkg@2.1.0']);
+    assert.deepStrictEqual(calls, ['npu install fresh-pkg@2.1.0']);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -346,55 +347,55 @@ describe('update', () => {
     const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
     const lines = update.formatReport(report, { minAge: 7 });
 
-    expect(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED'))).toBeTruthy();
-    expect(lines.some((line) => line.includes('QUARANTINED = latest published < 7 days ago'))).toBeTruthy();
-    expect(lines.some((line) => line.includes('major = breaking'))).toBeTruthy();
-    expect(lines.some((line) => line.includes('skipped @omega.js/web (file:../x)'))).toBeTruthy();
+    assert.ok(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')));
+    assert.ok(lines.some((line) => line.includes('QUARANTINED = latest published < 7 days ago')));
+    assert.ok(lines.some((line) => line.includes('major = breaking')));
+    assert.ok(lines.some((line) => line.includes('skipped @omega.js/web (file:../x)')));
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('QUARANTINE_EXEMPT: the one allowlist holds the @omega.js family alone', () => {
-    expect(update.QUARANTINE_EXEMPT).toStrictEqual(['@omega.js/*']);
+    assert.deepStrictEqual(update.QUARANTINE_EXEMPT, ['@omega.js/*']);
   });
 
   test('isQuarantineExempt: a name under the scope matches; a look-alike scope or bare name does not', () => {
-    expect(update.isQuarantineExempt('@omega.js/web')).toBe(true);
-    expect(update.isQuarantineExempt('@omega.js/manager')).toBe(true);
-    expect(update.isQuarantineExempt('@omega.jsx/web')).toBe(false);
-    expect(update.isQuarantineExempt('omega.js')).toBe(false);
+    assert.strictEqual(update.isQuarantineExempt('@omega.js/web'), true);
+    assert.strictEqual(update.isQuarantineExempt('@omega.js/manager'), true);
+    assert.strictEqual(update.isQuarantineExempt('@omega.jsx/web'), false);
+    assert.strictEqual(update.isQuarantineExempt('omega.js'), false);
   });
 
   test('buildUpdateReport: a 1-day-old family release is never QUARANTINED', async () => {
     const report = await familyReport();
 
     const family = report.rows.find((row) => row.name === '@omega.js/web');
-    expect(family.latest).toBe('0.55.0');
-    expect(family.ageDays).toBe(1);
-    expect(family.quarantined, 'the family is exempt from the age hold').toBe(false);
+    assert.strictEqual(family.latest, '0.55.0');
+    assert.strictEqual(family.ageDays, 1);
+    assert.strictEqual(family.quarantined, false, 'the family is exempt from the age hold');
 
     const lines = update.formatReport(report, { minAge: 7 });
     const familyLines = lines.filter((line) => line.includes('@omega.js/web') && line.includes('0.55.0'));
-    expect(familyLines.length > 0, 'the family row prints').toBeTruthy();
-    expect(familyLines.every((line) => !line.includes('QUARANTINED')), 'and never as QUARANTINED').toBeTruthy();
+    assert.ok(familyLines.length > 0, 'the family row prints');
+    assert.ok(familyLines.every((line) => !line.includes('QUARANTINED')), 'and never as QUARANTINED');
   });
 
   test('selectUpdates: the 1-day-old family release installs at the default min-age', async () => {
     const { rows } = await familyReport();
     const selection = update.selectUpdates(rows, { now: NOW });
 
-    expect(selection.updates.some((entry) => entry.name === '@omega.js/web' && entry.to === '0.55.0'), 'the family moves').toBeTruthy();
-    expect(!selection.quarantined.some((entry) => entry.name === '@omega.js/web'), 'and is not held').toBeTruthy();
+    assert.ok(selection.updates.some((entry) => entry.name === '@omega.js/web' && entry.to === '0.55.0'), 'the family moves');
+    assert.ok(!selection.quarantined.some((entry) => entry.name === '@omega.js/web'), 'and is not held');
   });
 
   test('a 1-day-old third-party release in the same run is still held', async () => {
     const report = await familyReport();
 
     const thirdParty = report.rows.find((row) => row.name === 'day-old-pkg');
-    expect(thirdParty.quarantined, 'the exemption never reaches a third-party package').toBe(true);
+    assert.strictEqual(thirdParty.quarantined, true, 'the exemption never reaches a third-party package');
 
     const selection = update.selectUpdates(report.rows, { now: NOW });
-    expect(selection.quarantined.some((entry) => entry.name === 'day-old-pkg'), 'listed as held').toBeTruthy();
-    expect(!selection.updates.some((entry) => entry.name === 'day-old-pkg'), 'and not installed').toBeTruthy();
+    assert.ok(selection.quarantined.some((entry) => entry.name === 'day-old-pkg'), 'listed as held');
+    assert.ok(!selection.updates.some((entry) => entry.name === 'day-old-pkg'), 'and not installed');
   });
 
   test('formatReport: with a held row, the legend names the exempt family', async () => {
@@ -403,8 +404,8 @@ describe('update', () => {
     const report = await update.buildUpdateReport({ dir, lookup, now: NOW, minAge: 7 });
     const lines = update.formatReport(report, { minAge: 7 });
 
-    expect(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')), 'a held row').toBeTruthy();
-    expect(lines.some((line) => line.includes('@omega.js')), `the legend names the family:\n${lines.join('\n')}`).toBeTruthy();
+    assert.ok(lines.some((line) => line.includes('fresh-pkg') && line.includes('QUARANTINED')), 'a held row');
+    assert.ok(lines.some((line) => line.includes('@omega.js')), `the legend names the family:\n${lines.join('\n')}`);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

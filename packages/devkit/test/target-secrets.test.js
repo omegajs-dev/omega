@@ -12,8 +12,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 
 const { execFileSync } = require('node:child_process');
 
@@ -85,9 +85,9 @@ describe('target-secrets', () => {
       for (const environment of ['development', 'testing', 'production']) {
         process.env.OMEGA_ENVIRONMENT = environment;
 
-        expect(collectTargetSecrets({ targetDir, target: 'extension' }), `a publish run under ${environment} still publishes the production value`).toStrictEqual({
+        assert.deepStrictEqual(collectTargetSecrets({ targetDir, target: 'extension' }), {
           CHROME_CLIENT_ID: 'prod-id',
-        });
+        }, `a publish run under ${environment} still publishes the production value`);
       }
     } finally {
       for (const [key, value] of Object.entries(saved)) {
@@ -109,7 +109,7 @@ describe('target-secrets', () => {
       // DELIVERED name; the key the schema does not know is the consumer's own
       // and travels too (#835), because their workflow step is the only thing
       // that reads it and it used to fail silently.
-      expect(collectTargetSecrets({ targetDir, target: 'extension' })).toStrictEqual({
+      assert.deepStrictEqual(collectTargetSecrets({ targetDir, target: 'extension' }), {
         CHROME_CLIENT_ID: 'chrome-id',
         GOOGLE_ANALYTICS_SECRET: 'mp-secret',
         MY_CUSTOM_THING: 'custom',
@@ -119,7 +119,7 @@ describe('target-secrets', () => {
       // the target string is the only thing a framework binds. None of the
       // DECLARED keys is web's; the consumer's own key has no target of its own,
       // so it reaches every one.
-      expect(collectTargetSecrets({ targetDir, target: 'web' })).toStrictEqual({
+      assert.deepStrictEqual(collectTargetSecrets({ targetDir, target: 'web' }), {
         MY_CUSTOM_THING: 'custom',
       });
     } finally {
@@ -147,7 +147,7 @@ describe('target-secrets', () => {
     try {
       const keys = Object.keys(collectTargetSecrets({ targetDir, target: 'backend' })).sort();
 
-      expect(keys).toStrictEqual([
+      assert.deepStrictEqual(keys, [
         'ACME_WEBHOOK_KEY',
         'CONNECTIONS_GITHUB_CLIENT_ID',
         'CONNECTIONS_GITHUB_CLIENT_SECRET',
@@ -176,15 +176,15 @@ describe('target-secrets', () => {
         execFn: (file, args, options) => { gh.push({ file, args, input: (options || {}).input }); return ''; },
       });
 
-      expect(result.published).toStrictEqual(['GOOGLE_ANALYTICS_SECRET', 'OMEGA_LICENSE_KEY']);
-      expect(gh.map((call) => call.args.join(' '))).toStrictEqual([
+      assert.deepStrictEqual(result.published, ['GOOGLE_ANALYTICS_SECRET', 'OMEGA_LICENSE_KEY']);
+      assert.deepStrictEqual(gh.map((call) => call.args.join(' ')), [
         '--version', 'api user',
         'secret set GOOGLE_ANALYTICS_SECRET --repo acme/my-brand-omega',
         'secret set OMEGA_LICENSE_KEY --repo acme/my-brand-omega',
       ]);
       // Values travel on stdin, never in argv.
-      expect(gh.slice(2).map((call) => call.input)).toStrictEqual(['mp-secret', 'omg_live_fixture']);
-      expect(gh.every((call) => !call.args.join(' ').includes('omg_live_fixture'))).toBeTruthy();
+      assert.deepStrictEqual(gh.slice(2).map((call) => call.input), ['mp-secret', 'omg_live_fixture']);
+      assert.ok(gh.every((call) => !call.args.join(' ').includes('omg_live_fixture')));
     } finally {
       fs.rmSync(brand, { recursive: true, force: true });
     }
@@ -204,7 +204,7 @@ describe('target-secrets', () => {
     checkout(brand, 'git@github.com:acme/my-brand-omega.git');
     try {
       // The seam sees the composed value and its DELIVERED key.
-      expect(collectTargetSecrets({ targetDir, target: 'web', resolveValue: (value, key) => `${key}:${value}` })).toStrictEqual({ GOOGLE_ANALYTICS_SECRET: 'GOOGLE_ANALYTICS_SECRET:mp-secret', OMEGA_LICENSE_KEY: 'OMEGA_LICENSE_KEY:omg_live_fixture' });
+      assert.deepStrictEqual(collectTargetSecrets({ targetDir, target: 'web', resolveValue: (value, key) => `${key}:${value}` }), { GOOGLE_ANALYTICS_SECRET: 'GOOGLE_ANALYTICS_SECRET:mp-secret', OMEGA_LICENSE_KEY: 'OMEGA_LICENSE_KEY:omg_live_fixture' });
 
       const result = publishTargetSecrets({
         targetDir,
@@ -216,12 +216,12 @@ describe('target-secrets', () => {
       });
 
       // The dropped key never reaches gh; the kept one travels transformed.
-      expect(result.published).toStrictEqual(['OMEGA_LICENSE_KEY']);
-      expect(gh.map((call) => call.args.join(' '))).toStrictEqual([
+      assert.deepStrictEqual(result.published, ['OMEGA_LICENSE_KEY']);
+      assert.deepStrictEqual(gh.map((call) => call.args.join(' ')), [
         '--version', 'api user',
         'secret set OMEGA_LICENSE_KEY --repo acme/my-brand-omega',
       ]);
-      expect(gh.slice(2).map((call) => call.input)).toStrictEqual([Buffer.from('omg_live_fixture').toString('base64')]);
+      assert.deepStrictEqual(gh.slice(2).map((call) => call.input), [Buffer.from('omg_live_fixture').toString('base64')]);
     } finally {
       fs.rmSync(brand, { recursive: true, force: true });
     }
@@ -239,28 +239,28 @@ describe('target-secrets', () => {
 
     try {
       // 1. CI already has the repo secrets, and the runner token can't write them.
-      expect(publishTargetSecrets({ targetDir: keyed.targetDir, target: 'web', logger: loud, env: { CI: 'true' }, execFn: noExec })).toStrictEqual({ skipped: 'ci' });
+      assert.deepStrictEqual(publishTargetSecrets({ targetDir: keyed.targetDir, target: 'web', logger: loud, env: { CI: 'true' }, execFn: noExec }), { skipped: 'ci' });
 
       // 2. Nothing composed for this target.
-      expect(publishTargetSecrets({ targetDir: empty.targetDir, target: 'web', logger: loud, env: {}, execFn: noExec })).toStrictEqual({ skipped: 'no-secrets' });
+      assert.deepStrictEqual(publishTargetSecrets({ targetDir: empty.targetDir, target: 'web', logger: loud, env: {}, execFn: noExec }), { skipped: 'no-secrets' });
 
       // 3. No GitHub remote to publish to: a checkout nobody has pushed yet.
       checkout(keyed.brand);
-      expect(publishTargetSecrets({
+      assert.deepStrictEqual(publishTargetSecrets({
           targetDir: keyed.targetDir, target: 'web', logger: loud, env: {}, execFn: noExec,
-        })).toStrictEqual({ skipped: 'no-remote' });
+        }), { skipped: 'no-remote' });
 
       // 4. The brand names no repo — an inferred remote is never proof.
-      expect(publishTargetSecrets({
+      assert.deepStrictEqual(publishTargetSecrets({
           targetDir: undeclared.targetDir, target: 'web', logger: loud, env: {}, execFn: noExec,
-        })).toStrictEqual({ skipped: 'no-declared-repo' });
+        }), { skipped: 'no-declared-repo' });
 
       const heard = said.join('\n');
-      expect(heard).toMatch(/CI already has the repo secrets/);
-      expect(heard).toMatch(/no keys composed for this target/);
-      expect(heard).toMatch(/no GitHub remote/);
-      expect(heard).toMatch(/names no GitHub repo in config/);
-      expect(heard.includes('Set repo.owner and brand.id in config/omega.json5: the source repo is <brand.id>-omega under that owner.')).toBeTruthy();
+      assert.match(heard, /CI already has the repo secrets/);
+      assert.match(heard, /no keys composed for this target/);
+      assert.match(heard, /no GitHub remote/);
+      assert.match(heard, /names no GitHub repo in config/);
+      assert.ok(heard.includes('Set repo.owner and brand.id in config/omega.json5: the source repo is <brand.id>-omega under that owner.'));
     } finally {
       for (const { brand } of [empty, keyed, undeclared]) fs.rmSync(brand, { recursive: true, force: true });
     }
@@ -280,10 +280,10 @@ describe('target-secrets', () => {
           targetDir: keyed.targetDir, target: 'web', logger: quiet, env: {},
           execFn: (file, args) => { gh.push(args.join(' ')); return ''; },
         }), (error) => {
-          expect(error.message).toBe('origin is Omega-JS-Stack/omega but config derives acme/my-brand-omega: fix repo.owner in config/omega.json5 or move the repo');
+          assert.strictEqual(error.message, 'origin is Omega-JS-Stack/omega but config derives acme/my-brand-omega: fix repo.owner in config/omega.json5 or move the repo');
           return true;
         });
-      expect(gh, 'not one gh call: no auth check, no secret set').toStrictEqual([]);
+      assert.deepStrictEqual(gh, [], 'not one gh call: no auth check, no secret set');
     } finally {
       fs.rmSync(keyed.brand, { recursive: true, force: true });
     }
@@ -317,8 +317,8 @@ describe('target-secrets', () => {
         execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
       });
 
-      expect(result.published).toStrictEqual(['OMEGA_LICENSE_KEY']);
-      expect(gh.map((call) => call.args.join(' '))).toStrictEqual([
+      assert.deepStrictEqual(result.published, ['OMEGA_LICENSE_KEY']);
+      assert.deepStrictEqual(gh.map((call) => call.args.join(' ')), [
         '--version', 'api user',
         'secret set OMEGA_LICENSE_KEY --repo Omega-JS-Stack/my-brand-omega',
       ]);
@@ -358,13 +358,13 @@ describe('target-secrets', () => {
         execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
       });
 
-      expect(result.published).toStrictEqual(['GOOGLE_ANALYTICS_SECRET', 'OMEGA_LICENSE_KEY', 'OMEGA_SERVICE_ACCOUNT_JSON']);
-      expect(gh.slice(2).map((call) => call.args.join(' '))).toStrictEqual([
+      assert.deepStrictEqual(result.published, ['GOOGLE_ANALYTICS_SECRET', 'OMEGA_LICENSE_KEY', 'OMEGA_SERVICE_ACCOUNT_JSON']);
+      assert.deepStrictEqual(gh.slice(2).map((call) => call.args.join(' ')), [
         'secret set GOOGLE_ANALYTICS_SECRET --repo acme/my-brand-omega',
         'secret set OMEGA_LICENSE_KEY --repo acme/my-brand-omega',
         'secret set OMEGA_SERVICE_ACCOUNT_JSON --repo acme/my-brand-omega',
       ]);
-      expect(gh.slice(2).map((call) => call.input)).toStrictEqual([
+      assert.deepStrictEqual(gh.slice(2).map((call) => call.input), [
         'resolved:mp-secret',
         'omg_live_from_the_caller',
         '{"type":"service_account"}',
@@ -391,8 +391,8 @@ describe('target-secrets', () => {
         execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
       });
 
-      expect(result.published).toStrictEqual(['OMEGA_SERVICE_ACCOUNT_JSON']);
-      expect(gh.map((call) => call.args.join(' '))).toStrictEqual([
+      assert.deepStrictEqual(result.published, ['OMEGA_SERVICE_ACCOUNT_JSON']);
+      assert.deepStrictEqual(gh.map((call) => call.args.join(' ')), [
         '--version', 'api user',
         'secret set OMEGA_SERVICE_ACCOUNT_JSON --repo acme/my-brand-omega',
       ]);
@@ -435,10 +435,10 @@ describe('target-secrets', () => {
       });
 
       const sent = new Map(gh.slice(2).map((call) => [call.args[2], call.input]));
-      expect(result.published.includes('APPLE_API_KEY')).toBeTruthy();
-      expect(sent.get('APPLE_API_KEY'), 'the absolute path publishes as bytes').toBe(Buffer.from('authkey-bytes').toString('base64'));
-      expect(sent.get('CSC_LINK'), 'a relative path still resolves under the target').toBe(Buffer.from('p12-bytes').toString('base64'));
-      expect(sent.get('CSC_KEY_PASSWORD'), 'a value that names no file travels verbatim').toBe('pw');
+      assert.ok(result.published.includes('APPLE_API_KEY'));
+      assert.strictEqual(sent.get('APPLE_API_KEY'), Buffer.from('authkey-bytes').toString('base64'), 'the absolute path publishes as bytes');
+      assert.strictEqual(sent.get('CSC_LINK'), Buffer.from('p12-bytes').toString('base64'), 'a relative path still resolves under the target');
+      assert.strictEqual(sent.get('CSC_KEY_PASSWORD'), 'pw', 'a value that names no file travels verbatim');
     } finally {
       fs.rmSync(brand, { recursive: true, force: true });
     }
@@ -467,9 +467,9 @@ describe('target-secrets', () => {
         execFn: (file, args, options) => { gh.push({ args, input: (options || {}).input }); return ''; },
       });
 
-      expect(result.published.includes('OMEGA_SERVICE_ACCOUNT_JSON')).toBeTruthy();
+      assert.ok(result.published.includes('OMEGA_SERVICE_ACCOUNT_JSON'));
       const sent = new Map(gh.slice(2).map((call) => [call.args[2], call.input]));
-      expect(sent.get('OMEGA_SERVICE_ACCOUNT_JSON')).toBe('{"type":"service_account"}');
+      assert.strictEqual(sent.get('OMEGA_SERVICE_ACCOUNT_JSON'), '{"type":"service_account"}');
     } finally {
       fs.rmSync(brand, { recursive: true, force: true });
     }
@@ -495,7 +495,7 @@ describe('target-secrets', () => {
         });
 
         const sent = new Map(gh.slice(2).map((call) => [call.args[2], call.input]));
-        expect(sent.get(target === 'web' ? 'OMEGA_LICENSE_KEY' : 'CHROME_CLIENT_ID')).toBe(target === 'web' ? 'omg_live_fixture' : 'client-id');
+        assert.strictEqual(sent.get(target === 'web' ? 'OMEGA_LICENSE_KEY' : 'CHROME_CLIENT_ID'), target === 'web' ? 'omg_live_fixture' : 'client-id');
       } finally {
         fs.rmSync(brand, { recursive: true, force: true });
       }
@@ -524,10 +524,10 @@ describe('target-secrets', () => {
         execFn: noExec,
       });
 
-      expect(result.planned.sort()).toStrictEqual(['CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET']);
+      assert.deepStrictEqual(result.planned.sort(), ['CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET']);
       const plan = lines.find((line) => line.includes('DRY RUN'));
-      expect(plan.includes('CHROME_CLIENT_ID'), 'the plan names the keys').toBeTruthy();
-      expect(!lines.some((line) => line.includes('client-secret')), 'and never a value').toBeTruthy();
+      assert.ok(plan.includes('CHROME_CLIENT_ID'), 'the plan names the keys');
+      assert.ok(!lines.some((line) => line.includes('client-secret')), 'and never a value');
     } finally {
       fs.rmSync(brand, { recursive: true, force: true });
     }
@@ -549,9 +549,9 @@ describe('target-secrets', () => {
       ].join('\n'));
 
       assert.throws(() => publishTargetSecrets({ targetDir, target: 'desktop', logger: quiet, env: {}, dryRun: true, execFn: noExec }), (error) => {
-          expect(error.message).toMatch(/Nothing was published/);
-          expect(error.message).toMatch(/CSC_LINK/);
-          expect(error.message, 'and the fix names the walk that produces the file').toMatch(/omega manage --service certificates/);
+          assert.match(error.message, /Nothing was published/);
+          assert.match(error.message, /CSC_LINK/);
+          assert.match(error.message, /omega manage --service certificates/, 'and the fix names the walk that produces the file');
           return true;
         });
     } finally {
@@ -590,8 +590,8 @@ describe('target-secrets', () => {
       process.env.ENVIRONMENT = 'development';
 
       assert.throws(() => publishTargetSecrets({ targetDir, target: 'desktop', logger: quiet, env: {}, dryRun: true, execFn: noExec }), (error) => {
-          expect(error.message).toMatch(/Nothing was published/);
-          expect(error.message, 'the production declaration is what the publish owes').toMatch(/CSC_LINK/);
+          assert.match(error.message, /Nothing was published/);
+          assert.match(error.message, /CSC_LINK/, 'the production declaration is what the publish owes');
           return true;
         });
     } finally {
@@ -615,15 +615,15 @@ describe('target-secrets', () => {
 
     try {
       // A drifted origin refuses the plan exactly as it refuses the send (#934)
-      expect(() => publishTargetSecrets({
+      assert.throws(() => publishTargetSecrets({
           targetDir: mismatched.targetDir,
           target: 'extension',
           logger,
           env: {},
           dryRun: true,
           execFn: noExec,
-        }), 'the preview carries the refusal, naming the checkout it is standing in').toThrow(/^origin is stranger\/other but config derives acme\/my-brand-omega: /);
-      expect(!lines.some((line) => line.includes('DRY RUN')), 'no plan is printed for a publish that would not happen').toBeTruthy();
+        }), { message: /^origin is stranger\/other but config derives acme\/my-brand-omega: / }, 'the preview carries the refusal, naming the checkout it is standing in');
+      assert.ok(!lines.some((line) => line.includes('DRY RUN')), 'no plan is printed for a publish that would not happen');
 
       // A brand naming no repo at all skips the same way under a dry run
       lines.length = 0;
@@ -636,8 +636,8 @@ describe('target-secrets', () => {
         execFn: noExec,
       });
 
-      expect(undeclared).toStrictEqual({ skipped: 'no-declared-repo' });
-      expect(!lines.some((line) => line.includes('DRY RUN'))).toBeTruthy();
+      assert.deepStrictEqual(undeclared, { skipped: 'no-declared-repo' });
+      assert.ok(!lines.some((line) => line.includes('DRY RUN')));
     } finally {
       fs.rmSync(mismatched.brand, { recursive: true, force: true });
       fs.rmSync(silent.brand, { recursive: true, force: true });

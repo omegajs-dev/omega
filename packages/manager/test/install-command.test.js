@@ -6,7 +6,8 @@
  * leave the manager link the real ones leave, and their own behavior is
  * devkit's local.test.js. `claude` is a fake machine (test/lib/fake-claude.js).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -101,14 +102,14 @@ async function omega(cwd, args) {
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 /** omega-local registered through the CLI and declared for the user, on, and omega@omega off. */
-function assertLocalDefault(expect, fake) {
+function assertLocalDefault(fake) {
   const { records, settings } = fake.state();
   const local = { source: 'file', path: LOCAL_MANIFEST_PATH };
-  expect((records['omega-local'] || {}).source, `omega-local has a source record: ${JSON.stringify(fake.state())}`).toStrictEqual(local);
-  expect(((settings.extraKnownMarketplaces || {})['omega-local'] || {}).source).toStrictEqual(local);
-  expect(settings.enabledPlugins['omega@omega-local']).toBe(true);
-  expect(settings.enabledPlugins['omega@omega']).toBe(false);
-  expect(fake.mutations().some((argv) => argv.join(' ').includes(`marketplace add ${LOCAL_MANIFEST_PATH}`)), 'registered through the CLI add').toBeTruthy();
+  assert.deepStrictEqual((records['omega-local'] || {}).source, local, `omega-local has a source record: ${JSON.stringify(fake.state())}`);
+  assert.deepStrictEqual(((settings.extraKnownMarketplaces || {})['omega-local'] || {}).source, local);
+  assert.strictEqual(settings.enabledPlugins['omega@omega-local'], true);
+  assert.strictEqual(settings.enabledPlugins['omega@omega'], false);
+  assert.ok(fake.mutations().some((argv) => argv.join(' ').includes(`marketplace add ${LOCAL_MANIFEST_PATH}`)), 'registered through the CLI add');
 }
 
 describe('install-command', () => {
@@ -117,10 +118,10 @@ describe('install-command', () => {
     const root = stageBrand();
     await omega(root, ['i', 'live']);
 
-    expect(calls.length).toBe(1);
-    expect(calls[0].fn).toBe('restore');
-    expect(calls[0].dir).toBe(root);
-    expect(calls[0].dryRun).toBe(false);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].fn, 'restore');
+    assert.strictEqual(calls[0].dir, root);
+    assert.strictEqual(calls[0].dryRun, false);
   });
 
   test('omega i local at the brand root links the whole tree once, from the brand root', async (t) => {
@@ -128,10 +129,10 @@ describe('install-command', () => {
     const root = stageBrand();
     await omega(root, ['install', 'local']);
 
-    expect(calls.length).toBe(1);
-    expect(calls[0].fn).toBe('link');
-    expect(calls[0].dir).toBe(root);
-    expect(calls[0].monorepoRoot).toBe(MONOREPO);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].fn, 'link');
+    assert.strictEqual(calls[0].dir, root);
+    assert.strictEqual(calls[0].monorepoRoot, MONOREPO);
   });
 
   for (const [label, seed] of [['a machine with the published copy', PUBLISHED_INSTALLED], ['a machine with no plugin yet', {}]]) {
@@ -140,7 +141,7 @@ describe('install-command', () => {
       const root = stageBrand();
       await omega(root, ['i', 'local']);
 
-      assertLocalDefault(expect, fake);
+      assertLocalDefault(fake);
     });
   }
 
@@ -153,9 +154,9 @@ describe('install-command', () => {
     await omega(root, ['i', 'local']);
 
     const { records, settings } = fake.state();
-    expect([records.omega.source.source, records.omega.source.repo]).toStrictEqual(['github', 'Omega-JS-Stack/omega']);
-    expect(settings.extraKnownMarketplaces.omega.source.source, 'one source under the name, never two').toBe('github');
-    assertLocalDefault(expect, fake);
+    assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'Omega-JS-Stack/omega']);
+    assert.strictEqual(settings.extraKnownMarketplaces.omega.source.source, 'github', 'one source under the name, never two');
+    assertLocalDefault(fake);
   });
 
   test('omega i local then omega i live swaps the brand\'s plugin with no other step', async (t) => {
@@ -165,14 +166,14 @@ describe('install-command', () => {
     const privateFile = path.join(root, '.claude', 'settings.local.json');
 
     await omega(root, ['i', 'local']);
-    expect(readJson(committed).enabledPlugins['omega@omega'], 'the committed file names the published copy either way').toBe(true);
+    assert.strictEqual(readJson(committed).enabledPlugins['omega@omega'], true, 'the committed file names the published copy either way');
     const local = readJson(privateFile);
-    expect(local.extraKnownMarketplaces['omega-local'].source.path).toBe(LOCAL_MANIFEST_PATH);
-    expect([local.enabledPlugins['omega@omega-local'], local.enabledPlugins['omega@omega']]).toStrictEqual([true, false]);
+    assert.strictEqual(local.extraKnownMarketplaces['omega-local'].source.path, LOCAL_MANIFEST_PATH);
+    assert.deepStrictEqual([local.enabledPlugins['omega@omega-local'], local.enabledPlugins['omega@omega']], [true, false]);
 
     await omega(root, ['i', 'live']);
-    expect(fs.existsSync(privateFile), 'the live brand loads the published copy again').toBe(false);
-    expect(readJson(committed).enabledPlugins['omega@omega']).toBe(true);
+    assert.strictEqual(fs.existsSync(privateFile), false, 'the live brand loads the published copy again');
+    assert.strictEqual(readJson(committed).enabledPlugins['omega@omega'], true);
   });
 
   test('--dry-run reaches the flip as its plan-only switch, and writes no settings and changes no machine', async (t) => {
@@ -180,13 +181,13 @@ describe('install-command', () => {
     const root = stageBrand();
     const { lines } = await omega(root, ['i', 'live', '--dry-run']);
 
-    expect(calls[0].dryRun).toBe(true);
-    expect(lines).toMatch(/Would restore 1 spec\(s\)/);
-    expect(fs.existsSync(path.join(root, '.claude'))).toBe(false);
+    assert.strictEqual(calls[0].dryRun, true);
+    assert.match(lines, /Would restore 1 spec\(s\)/);
+    assert.strictEqual(fs.existsSync(path.join(root, '.claude')), false);
 
     await omega(root, ['i', 'local', '--dry-run']);
-    expect(fs.existsSync(path.join(root, '.claude'))).toBe(false);
-    expect(fake.mutations()).toStrictEqual([]);
+    assert.strictEqual(fs.existsSync(path.join(root, '.claude')), false);
+    assert.deepStrictEqual(fake.mutations(), []);
   });
 
   test('an unknown kind refuses, naming both spellings, and flips nothing', async (t) => {
@@ -194,8 +195,8 @@ describe('install-command', () => {
     const root = stageBrand();
     const { lines, exitCode } = await omega(root, ['i', 'lcoal']);
 
-    expect(calls.length).toBe(0);
-    expect(exitCode).toBe(1);
-    expect(lines).toMatch(/Unknown install kind "lcoal": `omega i` takes local \(local, l, dev, d, development\) or live/);
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(exitCode, 1);
+    assert.match(lines, /Unknown install kind "lcoal": `omega i` takes local \(local, l, dev, d, development\) or live/);
   });
 });

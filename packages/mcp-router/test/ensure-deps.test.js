@@ -5,7 +5,8 @@
  * install in the package root when they do not.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const Module = require('node:module');
 const path = require('node:path');
@@ -16,9 +17,9 @@ const { resolveBin } = require('../src/lib/env.js');
 describe('ensure-deps', () => {
   test('resolvable dependencies are a silent no-op', () => {
     const ok = ensureDeps({
-      spawnSync: () => expect.fail('must not install when dependencies resolve'),
+      spawnSync: () => assert.fail('must not install when dependencies resolve'),
     });
-    expect(ok).toBe(true);
+    assert.strictEqual(ok, true);
   });
 
   test('unresolvable dependencies trigger one npm install in the package root', () => {
@@ -30,14 +31,14 @@ describe('ensure-deps', () => {
         return { status: 0 };
       },
     });
-    expect(ok).toBe(true);
-    expect(calls.length).toBe(1);
+    assert.strictEqual(ok, true);
+    assert.strictEqual(calls.length, 1);
     // Quotes only on win32, where the spawn goes through a shell to run npm.cmd.
-    expect(calls[0].command.replace(/"/g, '')).toBe(resolveBin('npm'));
-    expect(calls[0].args).toStrictEqual(['install', '--omit=dev', '--no-fund', '--no-audit']);
-    expect(calls[0].options.cwd).toBe(PKG_ROOT);
+    assert.strictEqual(calls[0].command.replace(/"/g, ''), resolveBin('npm'));
+    assert.deepStrictEqual(calls[0].args, ['install', '--omit=dev', '--no-fund', '--no-audit']);
+    assert.strictEqual(calls[0].options.cwd, PKG_ROOT);
     // stdout stays off the MCP wire.
-    expect(calls[0].options.stdio[1]).toBe('ignore');
+    assert.strictEqual(calls[0].options.stdio[1], 'ignore');
   });
 
   test('the npm spawn is the binary beside this node, not a bare PATH lookup', () => {
@@ -51,7 +52,7 @@ describe('ensure-deps', () => {
       resolve: () => { throw new Error('Cannot find module'); },
       spawnSync: (command) => { calls.push(command); return { status: 0 }; },
     });
-    expect(path.isAbsolute(calls[0].replace(/"/g, '')), `expected an absolute npm, got ${calls[0]}`).toBe(true);
+    assert.strictEqual(path.isAbsolute(calls[0].replace(/"/g, '')), true, `expected an absolute npm, got ${calls[0]}`);
   });
 
   test('the require chain stays builtin-only — this runs before node_modules exists', () => {
@@ -73,7 +74,7 @@ describe('ensure-deps', () => {
     } finally {
       Module._resolveFilename = original;
     }
-    expect(requested, 'ensure-deps pulled a non-builtin module').toStrictEqual([]);
+    assert.deepStrictEqual(requested, [], 'ensure-deps pulled a non-builtin module');
   });
 
   test('a failed install reports false instead of crashing into the SDK import', () => {
@@ -81,6 +82,6 @@ describe('ensure-deps', () => {
       resolve: () => { throw new Error('Cannot find module'); },
       spawnSync: () => ({ status: 1 }),
     });
-    expect(ok).toBe(false);
+    assert.strictEqual(ok, false);
   });
 });

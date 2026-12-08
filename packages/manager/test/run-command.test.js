@@ -8,7 +8,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { execFile } = require('node:child_process');
 
 const RUN_COMMAND = require.resolve('../src/lib/run-command.js');
@@ -54,10 +55,10 @@ describe('run-command', () => {
     try {
       const { stdout, stderr } = await runDriver(dir, 'web');
 
-      expect(stdout.includes('[web] first\n'), `stdout line one is prefixed (got: ${JSON.stringify(stdout)})`).toBeTruthy();
-      expect(stdout.includes('[web] second\n'), 'stdout line two is prefixed').toBeTruthy();
-      expect(stdout.includes('[web] no trailing newline\n'), 'the partial last line is flushed at exit').toBeTruthy();
-      expect(stderr.includes('[web] warned\n'), `stderr lands on the parent stderr, prefixed the same way (got: ${JSON.stringify(stderr)})`).toBeTruthy();
+      assert.ok(stdout.includes('[web] first\n'), `stdout line one is prefixed (got: ${JSON.stringify(stdout)})`);
+      assert.ok(stdout.includes('[web] second\n'), 'stdout line two is prefixed');
+      assert.ok(stdout.includes('[web] no trailing newline\n'), 'the partial last line is flushed at exit');
+      assert.ok(stderr.includes('[web] warned\n'), `stderr lands on the parent stderr, prefixed the same way (got: ${JSON.stringify(stderr)})`);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -71,7 +72,7 @@ describe('run-command', () => {
     try {
       const { stdout } = await runDriver(dir, 'desktop');
 
-      expect(stdout.includes('[desktop] tty=false'), 'the group child sees no terminal to ask in').toBeTruthy();
+      assert.ok(stdout.includes('[desktop] tty=false'), 'the group child sees no terminal to ask in');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

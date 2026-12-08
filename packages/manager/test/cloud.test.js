@@ -6,7 +6,8 @@
  * manual flows (Google sign-in, VAPID), the omega.json5 cloud.config drift
  * check, and the dry-run guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -142,8 +143,8 @@ describe('cloud', () => {
     config.cloud.config.projectId = null;
 
     const result = await runService(config, { firebase: fakeFirebase() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/cloud\.config\.projectId/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /cloud\.config\.projectId/);
   });
 
   test('cloud: derives projectId from cloud.config — the ONE home (#23)', async () => {
@@ -152,26 +153,26 @@ describe('cloud', () => {
     config.cloud = { provider: 'firebase', config: { projectId: PROJECT } };
 
     const result = await runService(config, { firebase: fakeFirebase() });
-    expect(result.status, 'cloud.config.projectId names the project — no skip').not.toBe('skipped');
+    assert.notStrictEqual(result.status, 'skipped', 'cloud.config.projectId names the project — no skip');
   });
 
   test('cloud: cloud.enabled = false skips the service', async () => {
     const config = brandConfig({ cloud: { enabled: false } });
     const result = await runService(config, { firebase: fakeFirebase() });
-    expect(result.status).toBe('skipped');
+    assert.strictEqual(result.status, 'skipped');
   });
 
   test('cloud: demo-* project skips (emulator-only — no real cloud to reconcile)', async () => {
     const config = brandConfig({ cloud: { config: { projectId: 'demo-omega' } } });
     const result = await runService(config, { firebase: fakeFirebase() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/demo-\*/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /demo-\*/);
   });
 
   test('cloud: skips without GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET', async () => {
     const result = await runService(brandConfig());
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/GOOGLE_CLIENT_ID/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /GOOGLE_CLIENT_ID/);
   });
 
   test('cloud: a default Pages brand.url is no domain, so setup skips with the one reason before any client call', async () => {
@@ -182,10 +183,10 @@ describe('cloud', () => {
 
     const result = await runService(config, { firebase, cloudflare });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toBe('brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
-    expect(firebase.calls).toStrictEqual([]);
-    expect(cloudflare.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'skipped');
+    assert.strictEqual(result.reason, 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
+    assert.deepStrictEqual(firebase.calls, []);
+    assert.deepStrictEqual(cloudflare.calls, []);
   });
 
   test('cloud: shared project only runs service-account + sdk-config', async () => {
@@ -200,13 +201,13 @@ describe('cloud', () => {
       brandRoot: stagedRoot(),
     });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     // No project-level reads happened — billing/identity/hosting stayed untouched
-    expect(api.callsTo('getProjectBillingInfo').length).toBe(0);
-    expect(api.callsTo('getIdentityConfig').length).toBe(0);
-    expect(api.callsTo('listHostingSites').length).toBe(0);
-    expect(api.callsTo('listWebApps').length > 0).toBeTruthy();
-    expect(api.mutations().length).toBe(0);
+    assert.strictEqual(api.callsTo('getProjectBillingInfo').length, 0);
+    assert.strictEqual(api.callsTo('getIdentityConfig').length, 0);
+    assert.strictEqual(api.callsTo('listHostingSites').length, 0);
+    assert.ok(api.callsTo('listWebApps').length > 0);
+    assert.strictEqual(api.mutations().length, 0);
   });
 
   test('cloud: brand.url with a path/port derives a hostname-only domain — authDomain never carries them (cp268)', async () => {
@@ -222,8 +223,8 @@ describe('cloud', () => {
       brandRoot: stagedRoot(),
     });
 
-    expect(result.status).toBe('success');
-    expect(result.state.sdkConfig.authDomain).toBe(DOMAIN); // hostname only — no :8443, no /app
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.state.sdkConfig.authDomain, DOMAIN); // hostname only — no :8443, no /app
   });
 
   // ─── The flagship: converged project = zero-mutation no-op ───────────────────
@@ -244,29 +245,29 @@ describe('cloud', () => {
       brandRoot: stagedRoot(),
     });
 
-    expect(result.status).toBe('success');
-    expect(api.mutations()).toStrictEqual([]);
-    expect(cf.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.deepStrictEqual(cf.mutations(), []);
 
     // Values the later operations in this run carry forward
-    expect(result.state.serviceAccount.email).toBe(SA_EMAIL);
-    expect(result.state.sdkConfig.authDomain).toBe(DOMAIN);
-    expect(result.state.hosting.domains[0].status).toBe('verified');
+    assert.strictEqual(result.state.serviceAccount.email, SA_EMAIL);
+    assert.strictEqual(result.state.sdkConfig.authDomain, DOMAIN);
+    assert.strictEqual(result.state.hosting.domains[0].status, 'verified');
   });
 
   test('hosting: deep subdomain-project api domain comes back to DNS-only (Universal SSL limit)', async () => {
     const handler = require('../src/services/cloud/ensure/hosting.js');
 
     // Universal SSL: apex + one label ride the proxy, deeper never does
-    expect(handler.universalSslCovers(DOMAIN, DOMAIN)).toBe(true);
-    expect(handler.universalSslCovers(`api.${DOMAIN}`, DOMAIN)).toBe(true);
-    expect(handler.universalSslCovers(`api.play.${DOMAIN}`, DOMAIN)).toBe(false);
+    assert.strictEqual(handler.universalSslCovers(DOMAIN, DOMAIN), true);
+    assert.strictEqual(handler.universalSslCovers(`api.${DOMAIN}`, DOMAIN), true);
+    assert.strictEqual(handler.universalSslCovers(`api.play.${DOMAIN}`, DOMAIN), false);
 
     // Certificate-host matching: a TLS wildcard spans exactly ONE label
-    expect(handler.certHostMatches(`api.play.${DOMAIN}`, `api.play.${DOMAIN}`)).toBe(true);
-    expect(handler.certHostMatches(`*.play.${DOMAIN}`, `api.play.${DOMAIN}`)).toBe(true);
-    expect(handler.certHostMatches(`*.${DOMAIN}`, `api.play.${DOMAIN}`)).toBe(false);
-    expect(handler.certHostMatches(DOMAIN, `api.${DOMAIN}`)).toBe(false);
+    assert.strictEqual(handler.certHostMatches(`api.play.${DOMAIN}`, `api.play.${DOMAIN}`), true);
+    assert.strictEqual(handler.certHostMatches(`*.play.${DOMAIN}`, `api.play.${DOMAIN}`), true);
+    assert.strictEqual(handler.certHostMatches(`*.${DOMAIN}`, `api.play.${DOMAIN}`), false);
+    assert.strictEqual(handler.certHostMatches(DOMAIN, `api.${DOMAIN}`), false);
 
     // Live-found shape (api.playground.omegajs.dev on a free zone): verified
     // domain, CNAME proxied:true from the pre-fix run → must be PATCHed down
@@ -277,10 +278,10 @@ describe('cloud', () => {
 
     const result = await handler(deepProjectContext(verifiedDomainFirebase(), cf));
 
-    expect(result.state.hosting.domains[0].status).toBe('verified');
+    assert.strictEqual(result.state.hosting.domains[0].status, 'verified');
     const patch = cf.mutations().find((c) => c.method === 'PATCH');
-    expect(patch, 'expected the proxied CNAME to be PATCHed').toBeTruthy();
-    expect(patch.body.proxied).toBe(false);
+    assert.ok(patch, 'expected the proxied CNAME to be PATCHed');
+    assert.strictEqual(patch.body.proxied, false);
   });
 
   test('hosting: deep api domain rides the proxy when the zone has Total TLS', async () => {
@@ -295,10 +296,10 @@ describe('cloud', () => {
 
     const result = await handler(deepProjectContext(verifiedDomainFirebase(), cf));
 
-    expect(result.state.hosting.domains[0].status).toBe('verified');
+    assert.strictEqual(result.state.hosting.domains[0].status, 'verified');
     const patch = cf.mutations().find((c) => c.method === 'PATCH');
-    expect(patch, 'expected the DNS-only CNAME to be PATCHed up to proxied').toBeTruthy();
-    expect(patch.body.proxied).toBe(true);
+    assert.ok(patch, 'expected the DNS-only CNAME to be PATCHed up to proxied');
+    assert.strictEqual(patch.body.proxied, true);
   });
 
   test('hosting: deep api domain rides the proxy only once a covering cert pack is ACTIVE', async () => {
@@ -310,13 +311,13 @@ describe('cloud', () => {
     const pendingCf = fakeCf({ certPacks: [universalPack, deepPack('pending_validation')] });
     await handler(deepProjectContext(verifiedDomainFirebase(), pendingCf));
     const pendingPost = pendingCf.mutations().find((c) => c.method === 'POST');
-    expect(pendingPost.body.proxied).toBe(false);
+    assert.strictEqual(pendingPost.body.proxied, false);
 
     // Active → covered → CNAME created proxied
     const activeCf = fakeCf({ certPacks: [universalPack, deepPack('active')] });
     await handler(deepProjectContext(verifiedDomainFirebase(), activeCf));
     const activePost = activeCf.mutations().find((c) => c.method === 'POST');
-    expect(activePost.body.proxied).toBe(true);
+    assert.strictEqual(activePost.body.proxied, true);
   });
 
   test('hosting: TLS-coverage lookups failing falls back to DNS-only', async () => {
@@ -325,9 +326,9 @@ describe('cloud', () => {
 
     const result = await handler(deepProjectContext(verifiedDomainFirebase(), cf));
 
-    expect(result.state.hosting.domains[0].status).toBe('verified');
+    assert.strictEqual(result.state.hosting.domains[0].status, 'verified');
     const post = cf.mutations().find((c) => c.method === 'POST');
-    expect(post.body.proxied).toBe(false);
+    assert.strictEqual(post.body.proxied, false);
   });
 
   test('hosting: no Cloudflare client — verified domain reports without DNS writes', async () => {
@@ -335,7 +336,7 @@ describe('cloud', () => {
 
     const result = await handler(deepProjectContext(verifiedDomainFirebase(), null));
 
-    expect(result.state.hosting.domains[0].status).toBe('verified');
+    assert.strictEqual(result.state.hosting.domains[0].status, 'verified');
   });
 
   // ─── Billing (de-ITW'd) ──────────────────────────────────────────────────────
@@ -345,10 +346,10 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(brandConfig(), api));
 
-    expect(result.status).toBe('warned');
-    expect(api.mutations().length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(api.mutations().length, 0);
     // #32: the skip announces itself to the run-summary aggregate
-    expect(result.output.billing.needsInteractive.includes('billing account')).toBeTruthy();
+    assert.ok(result.output.billing.needsInteractive.includes('billing account'));
   });
 
   test('billing: an unreadable billing API says "could not check", never announces Spark (#56)', async () => {
@@ -367,12 +368,12 @@ describe('cloud', () => {
       console.log = originalLog;
     }
 
-    expect(result.status).toBe('warned');
-    expect(api.mutations().length).toBe(0);
-    expect(result.output.billing.error).toMatch(/could not check/i);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(api.mutations().length, 0);
+    assert.match(result.output.billing.error, /could not check/i);
     const printed = lines.join('\n');
-    expect(printed).toMatch(/Could not check the billing plan/);
-    expect(!printed.includes('Spark plan (free tier)'), 'never states a plan it did not read').toBeTruthy();
+    assert.match(printed, /Could not check the billing plan/);
+    assert.ok(!printed.includes('Spark plan (free tier)'), 'never states a plan it did not read');
   });
 
   test('billing: cloud.billingAccount: false = the user chose Spark — clean success, no nagging, no link', async () => {
@@ -382,9 +383,9 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(config, api));
 
-    expect(result.status).toBe(undefined); // success — an opt-out is a clean state
-    expect(api.mutations().length).toBe(0);
-    expect(result.output.billing.note.includes('opted out')).toBeTruthy();
+    assert.strictEqual(result.status, undefined); // success — an opt-out is a clean state
+    assert.strictEqual(api.mutations().length, 0);
+    assert.ok(result.output.billing.note.includes('opted out'));
   });
 
   test('billing: interactive flow lists accounts, lands the pick in omega.json5, links it', async () => {
@@ -408,10 +409,10 @@ describe('cloud', () => {
       await tty.answer('Select Billing account:', '\r');
       const result = await run;
 
-      expect(result.state.billing.enabled).toBe(true);
-      expect(api.callsTo('linkBillingAccount')[0].args).toStrictEqual([PROJECT, 'billingAccounts/FIXTURE-222']);
-      expect(config.cloud.billingAccount).toBe('billingAccounts/FIXTURE-222');
-      expect(readConfigSource(brandRoot).includes('billingAccount: "billingAccounts/FIXTURE-222"')).toBeTruthy();
+      assert.strictEqual(result.state.billing.enabled, true);
+      assert.deepStrictEqual(api.callsTo('linkBillingAccount')[0].args, [PROJECT, 'billingAccounts/FIXTURE-222']);
+      assert.strictEqual(config.cloud.billingAccount, 'billingAccounts/FIXTURE-222');
+      assert.ok(readConfigSource(brandRoot).includes('billingAccount: "billingAccounts/FIXTURE-222"'));
     } finally {
       tty.close();
     }
@@ -437,11 +438,11 @@ describe('cloud', () => {
       await tty.answer('Select Billing account:', `${DOWN}\r`);
       const result = await run;
 
-      expect(result.status).toBe(undefined); // success — an opt-out is a clean state
-      expect(result.output.billing.note.includes('opted out')).toBeTruthy();
-      expect(config.cloud.billingAccount).toBe(false);
-      expect(readConfigSource(brandRoot).includes('billingAccount: false')).toBeTruthy();
-      expect(api.mutations().length).toBe(0);
+      assert.strictEqual(result.status, undefined); // success — an opt-out is a clean state
+      assert.ok(result.output.billing.note.includes('opted out'));
+      assert.strictEqual(config.cloud.billingAccount, false);
+      assert.ok(readConfigSource(brandRoot).includes('billingAccount: false'));
+      assert.strictEqual(api.mutations().length, 0);
     } finally {
       tty.close();
     }
@@ -457,8 +458,8 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(config, api));
 
-    expect(result.state.billing.enabled).toBe(true);
-    expect(api.callsTo('linkBillingAccount')[0].args).toStrictEqual([PROJECT, 'billingAccounts/MY-OWN']);
+    assert.strictEqual(result.state.billing.enabled, true);
+    assert.deepStrictEqual(api.callsTo('linkBillingAccount')[0].args, [PROJECT, 'billingAccounts/MY-OWN']);
   });
 
   // ─── Services (diff-first — omega-manager batch-enabled every run) ───────────
@@ -474,9 +475,9 @@ describe('cloud', () => {
     await handler(handlerContext(brandConfig(), api));
 
     const batch = api.callsTo('enableServices');
-    expect(batch.length).toBe(1);
-    expect(batch[0].args[1]).toStrictEqual(['iap.googleapis.com', 'fcm.googleapis.com']);
-    expect(api.callsTo('setIamPolicy').length).toBe(0); // compute roles already present
+    assert.strictEqual(batch.length, 1);
+    assert.deepStrictEqual(batch[0].args[1], ['iap.googleapis.com', 'fcm.googleapis.com']);
+    assert.strictEqual(api.callsTo('setIamPolicy').length, 0); // compute roles already present
   });
 
   test('project-settings: drifted name is patched, matching web app untouched', async () => {
@@ -489,9 +490,9 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(brandConfig(), api));
 
-    expect(api.callsTo('updateProjectName').length).toBe(1);
-    expect(api.callsTo('updateWebAppDisplayName').length).toBe(0);
-    expect(result.state.settings.projectName).toBe('Fixture Brand');
+    assert.strictEqual(api.callsTo('updateProjectName').length, 1);
+    assert.strictEqual(api.callsTo('updateWebAppDisplayName').length, 0);
+    assert.strictEqual(result.state.settings.projectName, 'Fixture Brand');
   });
 
   // ─── Service account key lifecycle ───────────────────────────────────────────
@@ -510,13 +511,13 @@ describe('cloud', () => {
       targetDirs: [{ name: 'backend', dir: 'targets/backend', path: backendPath, target: 'backend' }],
     }));
 
-    expect(result.state.serviceAccount.email).toBe(SA_EMAIL);
-    expect(api.callsTo('createServiceAccountKey').length).toBe(1);
-    expect(api.callsTo('createServiceAccount').length).toBe(0); // account existed
-    expect(jetpack.read(path.join(brandRoot, '.omega', 'secrets', 'service-account.json'), 'json').client_email).toBe(SA_EMAIL);
+    assert.strictEqual(result.state.serviceAccount.email, SA_EMAIL);
+    assert.strictEqual(api.callsTo('createServiceAccountKey').length, 1);
+    assert.strictEqual(api.callsTo('createServiceAccount').length, 0); // account existed
+    assert.strictEqual(jetpack.read(path.join(brandRoot, '.omega', 'secrets', 'service-account.json'), 'json').client_email, SA_EMAIL);
     // No per-target copy: dist/ staging pulls from .omega/secrets at build time
-    expect(jetpack.exists(path.join(backendPath, 'functions', 'service-account.json'))).toBe(false);
-    expect(jetpack.exists(path.join(backendPath, 'service-account.json'))).toBe(false);
+    assert.strictEqual(jetpack.exists(path.join(backendPath, 'functions', 'service-account.json')), false);
+    assert.strictEqual(jetpack.exists(path.join(backendPath, 'service-account.json')), false);
   });
 
   test('service-account: a missing cloudscheduler.admin is granted on the PROJECT policy (#878)', async () => {
@@ -533,10 +534,10 @@ describe('cloud', () => {
     const result = await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot() }));
 
     const writes = api.callsTo('setIamPolicy');
-    expect(writes.length, 'the one missing role is granted in a single policy write').toBe(1);
+    assert.strictEqual(writes.length, 1, 'the one missing role is granted in a single policy write');
     const binding = writes[0].args[1].bindings.find((b) => b.role === SCHEDULER_ROLE);
-    expect(binding.members.includes(`serviceAccount:${SA_EMAIL}`), 'the deploy account carries the scheduler role').toBeTruthy();
-    expect(result.status).not.toBe('warned');
+    assert.ok(binding.members.includes(`serviceAccount:${SA_EMAIL}`), 'the deploy account carries the scheduler role');
+    assert.notStrictEqual(result.status, 'warned');
   });
 
   test('service-account: a missing actAs binding is granted on BOTH default runtime accounts (#878)', async () => {
@@ -550,13 +551,13 @@ describe('cloud', () => {
     const result = await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot() }));
 
     const writes = api.callsTo('setServiceAccountIamPolicy');
-    expect(writes.map((call) => call.args[1]), 'one write per runtime account, and no more').toStrictEqual([APPSPOT_SA, COMPUTE_SA]);
+    assert.deepStrictEqual(writes.map((call) => call.args[1]), [APPSPOT_SA, COMPUTE_SA], 'one write per runtime account, and no more');
     for (const write of writes) {
       const binding = write.args[2].bindings.find((b) => b.role === ACT_AS_ROLE);
-      expect(binding.members.includes(`serviceAccount:${SA_EMAIL}`), `${write.args[1]} carries the deploy account under ${ACT_AS_ROLE}`).toBeTruthy();
+      assert.ok(binding.members.includes(`serviceAccount:${SA_EMAIL}`), `${write.args[1]} carries the deploy account under ${ACT_AS_ROLE}`);
     }
-    expect(result.status).not.toBe('warned');
-    expect(result.state.serviceAccount.email).toBe(SA_EMAIL);
+    assert.notStrictEqual(result.status, 'warned');
+    assert.strictEqual(result.state.serviceAccount.email, SA_EMAIL);
   });
 
   test('service-account: an account that already carries actAs is not written again (#878)', async () => {
@@ -572,9 +573,9 @@ describe('cloud', () => {
     const result = await handler(handlerContext(brandConfig(), api, { brandRoot: stagedRoot() }));
 
     const writes = api.callsTo('setServiceAccountIamPolicy');
-    expect(writes.length, 'only the account that was missing it is written').toBe(1);
-    expect(writes[0].args[1]).toBe(COMPUTE_SA);
-    expect(result.status).not.toBe('warned');
+    assert.strictEqual(writes.length, 1, 'only the account that was missing it is written');
+    assert.strictEqual(writes[0].args[1], COMPUTE_SA);
+    assert.notStrictEqual(result.status, 'warned');
   });
 
   test('service-account: a dry run PLANS the actAs grant and writes nothing (#878)', async () => {
@@ -593,8 +594,8 @@ describe('cloud', () => {
       console.log = originalLog;
     }
 
-    expect(api.mutations(), 'a dry run grants nothing').toStrictEqual([]);
-    expect(lines.join('\n')).toMatch(/Dry run .{0,3} would grant roles\/iam\.serviceAccountUser on the default service accounts/);
+    assert.deepStrictEqual(api.mutations(), [], 'a dry run grants nothing');
+    assert.match(lines.join('\n'), /Dry run .{0,3} would grant roles\/iam\.serviceAccountUser on the default service accounts/);
   });
 
   test('service-account: a refused actAs grant warns LOUDLY with the by-hand command (#878)', async () => {
@@ -616,11 +617,11 @@ describe('cloud', () => {
     }
 
     // The run summary names the operation by this reason (#643)
-    expect(result.status).toBe('warned');
-    expect(result.reason).toMatch(/roles\/iam\.serviceAccountUser/);
-    expect(result.reason).toMatch(new RegExp(APPSPOT_SA.replace(/\./g, '\\.')));
-    expect(result.state.serviceAccount.email, 'the key the rest of the run needs still travels').toBe(SA_EMAIL);
-    expect(lines.join('\n')).toMatch(new RegExp(`gcloud iam service-accounts add-iam-policy-binding ${APPSPOT_SA} --project ${PROJECT} --member="serviceAccount:${SA_EMAIL}" --role="${ACT_AS_ROLE}"`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.reason, /roles\/iam\.serviceAccountUser/);
+    assert.match(result.reason, new RegExp(APPSPOT_SA.replace(/\./g, '\\.')));
+    assert.strictEqual(result.state.serviceAccount.email, SA_EMAIL, 'the key the rest of the run needs still travels');
+    assert.match(lines.join('\n'), new RegExp(`gcloud iam service-accounts add-iam-policy-binding ${APPSPOT_SA} --project ${PROJECT} --member="serviceAccount:${SA_EMAIL}" --role="${ACT_AS_ROLE}"`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   });
 
   test('service-account: a failed project number lookup is blamed on the LOOKUP, not on an account (#878)', async () => {
@@ -640,13 +641,13 @@ describe('cloud', () => {
       console.log = originalLog;
     }
 
-    expect(result.status).toBe('warned');
-    expect(result.reason).toMatch(/the project number lookup failed/);
-    expect(result.reason, 'no account is named for a failure that happened before any account was read').not.toMatch(new RegExp(APPSPOT_SA.replace(/\./g, '\\.')));
-    expect(api.callsTo('setServiceAccountIamPolicy').length, 'nothing was granted').toBe(0);
-    expect(result.state.serviceAccount.email, 'the key the rest of the run needs still travels').toBe(SA_EMAIL);
-    expect(lines.join('\n')).toMatch(/Could not resolve the project number for the deploy role grant/);
-    expect(lines.join('\n'), 'no by-hand command, because there is no account to paste into one').not.toMatch(/add-iam-policy-binding/);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.reason, /the project number lookup failed/);
+    assert.doesNotMatch(result.reason, new RegExp(APPSPOT_SA.replace(/\./g, '\\.')), 'no account is named for a failure that happened before any account was read');
+    assert.strictEqual(api.callsTo('setServiceAccountIamPolicy').length, 0, 'nothing was granted');
+    assert.strictEqual(result.state.serviceAccount.email, SA_EMAIL, 'the key the rest of the run needs still travels');
+    assert.match(lines.join('\n'), /Could not resolve the project number for the deploy role grant/);
+    assert.doesNotMatch(lines.join('\n'), /add-iam-policy-binding/, 'no by-hand command, because there is no account to paste into one');
   });
 
   // ─── Authentication (manual flows → warned, config diffs → PATCH) ────────────
@@ -665,11 +666,11 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(brandConfig(), api));
 
-    expect(result.status).toBe('warned'); // Google sign-in needs the console
+    assert.strictEqual(result.status, 'warned'); // Google sign-in needs the console
     const patches = api.callsTo('updateIdentityConfig');
-    expect(patches.length).toBe(1);
-    expect(patches[0].args[1].signIn.email.enabled).toBe(true);
-    expect(api.callsTo('initializeIdentityPlatform').length).toBe(0); // config existed
+    assert.strictEqual(patches.length, 1);
+    assert.strictEqual(patches[0].args[1].signIn.email.enabled, true);
+    assert.strictEqual(api.callsTo('initializeIdentityPlatform').length, 0); // config existed
   });
 
   test('authentication: wrong-project OAuth client is flagged, credentials not saved', async () => {
@@ -682,8 +683,8 @@ describe('cloud', () => {
     const context = handlerContext(brandConfig(), api);
     const result = await handler(context);
 
-    expect(result.status).toBe('warned');
-    expect(jetpack.exists(path.join(context.brandRoot, '.omega', 'secrets', 'google-oauth.json'))).toBe(false);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(jetpack.exists(path.join(context.brandRoot, '.omega', 'secrets', 'google-oauth.json')), false);
   });
 
   test('authentication: an unchanged google-oauth.json is NOT rewritten on the next run (#623)', async () => {
@@ -695,7 +696,7 @@ describe('cloud', () => {
     const secretsPath = path.join(context.brandRoot, '.omega', 'secrets', 'google-oauth.json');
 
     await handler(context);
-    expect(jetpack.read(secretsPath, 'json').clientSecret).toBe('fixture-secret');
+    assert.strictEqual(jetpack.read(secretsPath, 'json').clientSecret, 'fixture-secret');
 
     // Backdate so a rewrite is unmistakable (same-ms writes hide behind mtime)
     const backdated = new Date(Date.now() - 60_000);
@@ -703,7 +704,7 @@ describe('cloud', () => {
 
     await handler(context);
 
-    expect(fs.statSync(secretsPath).mtimeMs < Date.now() - 30_000, 'a converged secret is read-compared, never re-written (the #590 idiom)').toBeTruthy();
+    assert.ok(fs.statSync(secretsPath).mtimeMs < Date.now() - 30_000, 'a converged secret is read-compared, never re-written (the #590 idiom)');
   });
 
   test('authentication: a DRIFTED google-oauth.json is rewritten (#623)', async () => {
@@ -716,7 +717,7 @@ describe('cloud', () => {
 
     await handler(context);
 
-    expect(jetpack.read(secretsPath, 'json').clientSecret, 'the console is the source of truth — a stale secret is replaced').toBe('fixture-secret');
+    assert.strictEqual(jetpack.read(secretsPath, 'json').clientSecret, 'fixture-secret', 'the console is the source of truth — a stale secret is replaced');
   });
 
   test('authentication: interactive redirect-URI confirm records completion in config (#434)', async () => {
@@ -737,10 +738,10 @@ describe('cloud', () => {
       await tty.answer('Origins + redirect URIs configured in the OAuth client?', 'y\r');
       const result = await run;
 
-      expect(result.status).toBe('success');
-      expect(result.output.authentication.oauthRedirectsConfigured).toBe(true);
-      expect(readConfigSource(context.brandRoot)).toMatch(/oauthRedirectsConfigured: true/);
-      expect(opened.length, 'Enter opened the OAuth client settings').toBe(1);
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.output.authentication.oauthRedirectsConfigured, true);
+      assert.match(readConfigSource(context.brandRoot), /oauthRedirectsConfigured: true/);
+      assert.strictEqual(opened.length, 1, 'Enter opened the OAuth client settings');
     } finally {
       prompt.openInBrowser = realOpen;
       tty.close();
@@ -754,8 +755,8 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(brandConfig(), api));
 
-    expect(result.status).toBe('warned');
-    expect(api.mutations().length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(api.mutations().length, 0);
   });
 
   test('cloud-messaging: interactive paste-back validates lengths and splits the pair across its two homes (#434)', async () => {
@@ -779,11 +780,11 @@ describe('cloud', () => {
 
       // Public half → omega.json5 (it ships to every browser); private half →
       // the gitignored brand .env
-      expect(readConfigSource(context.brandRoot)).toMatch(new RegExp(`vapidKey: "${'B'.repeat(87)}"`));
-      expect(jetpack.read(path.join(context.brandRoot, '.env'))).toMatch(new RegExp(`VAPID_PRIVATE_KEY="${'p'.repeat(43)}"`));
-      expect(!readConfigSource(context.brandRoot).includes('p'.repeat(43))).toBeTruthy();
-      expect(result.status).not.toBe('warned');
-      expect(api.mutations().length).toBe(0);
+      assert.match(readConfigSource(context.brandRoot), new RegExp(`vapidKey: "${'B'.repeat(87)}"`));
+      assert.match(jetpack.read(path.join(context.brandRoot, '.env')), new RegExp(`VAPID_PRIVATE_KEY="${'p'.repeat(43)}"`));
+      assert.ok(!readConfigSource(context.brandRoot).includes('p'.repeat(43)));
+      assert.notStrictEqual(result.status, 'warned');
+      assert.strictEqual(api.mutations().length, 0);
     } finally {
       prompt.openInBrowser = realOpen;
       tty.close();
@@ -800,15 +801,15 @@ describe('cloud', () => {
     // every other SDK key is missing and must land.
     const result = await handler(handlerContext(brandConfig(), api, { brandRoot }));
 
-    expect(result.status).toBe(undefined); // drift healed — success, not warned
-    expect(result.state.sdkConfig).toStrictEqual(EXPECTED_SDK);
-    expect(result.output.sdkConfig.updated.slice().sort()).toStrictEqual(Object.keys(EXPECTED_SDK).filter((k) => EXPECTED_SDK[k] && k !== 'projectId').sort());
-    expect(api.callsTo('createWebApp').length).toBe(0);
+    assert.strictEqual(result.status, undefined); // drift healed — success, not warned
+    assert.deepStrictEqual(result.state.sdkConfig, EXPECTED_SDK);
+    assert.deepStrictEqual(result.output.sdkConfig.updated.slice().sort(), Object.keys(EXPECTED_SDK).filter((k) => EXPECTED_SDK[k] && k !== 'projectId').sort());
+    assert.strictEqual(api.callsTo('createWebApp').length, 0);
 
     const written = readConfigSource(brandRoot);
-    expect(written.includes(`apiKey: "${EXPECTED_SDK.apiKey}"`)).toBeTruthy();
-    expect(written.includes(`authDomain: "${DOMAIN}"`)).toBeTruthy(); // brand host — the build self-hosts /__/auth/* (cp268)
-    expect(written.includes('// Fixture Brand — hand-edited writeback target')).toBeTruthy();
+    assert.ok(written.includes(`apiKey: "${EXPECTED_SDK.apiKey}"`));
+    assert.ok(written.includes(`authDomain: "${DOMAIN}"`)); // brand host — the build self-hosts /__/auth/* (cp268)
+    assert.ok(written.includes('// Fixture Brand — hand-edited writeback target'));
   });
 
   test('sdk-config: dry run warns with the paste block and leaves omega.json5 untouched', async () => {
@@ -819,9 +820,9 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(brandConfig(), api, { brandRoot, options: { dryRun: true } }));
 
-    expect(result.status).toBe('warned');
-    expect(result.state.sdkConfig).toStrictEqual(EXPECTED_SDK);
-    expect(readConfigSource(brandRoot)).toBe(before);
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.state.sdkConfig, EXPECTED_SDK);
+    assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
   // ─── Hosting (one-pass converge) ─────────────────────────────────────────────
@@ -851,17 +852,17 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(brandConfig(), api, { cloudflareApi: cf }));
 
-    expect(result.status).toBe('warned');
-    expect(result.state.hosting.domains[0].status).toBe('pending');
-    expect(api.callsTo('createCustomDomain').length).toBe(1);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.state.hosting.domains[0].status, 'pending');
+    assert.strictEqual(api.callsTo('createCustomDomain').length, 1);
 
     const writes = cf.mutations();
     const txt = writes.find((w) => w.body?.type === 'TXT');
     const cname = writes.find((w) => w.body?.type === 'CNAME');
-    expect(txt.body.content).toBe(`hosting-site=${PROJECT}`);
-    expect(cname.body.content).toBe(`${PROJECT}.web.app`);
-    expect(cname.body.proxied).toBe(false); // unproxied until verified
-    expect(!writes.some((w) => w.body?.type === 'A')).toBeTruthy(); // A records skipped
+    assert.strictEqual(txt.body.content, `hosting-site=${PROJECT}`);
+    assert.strictEqual(cname.body.content, `${PROJECT}.web.app`);
+    assert.strictEqual(cname.body.proxied, false); // unproxied until verified
+    assert.ok(!writes.some((w) => w.body?.type === 'A')); // A records skipped
   });
 
   // #588: the op used to ensure an api.{sub}.{domain} per `brand.subdomains`
@@ -876,14 +877,14 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(config, api));
 
-    expect(result.status).toBe('success');
-    expect(result.state.hosting.domains).toStrictEqual([{ domain: `api.${DOMAIN}`, status: 'verified' }]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.state.hosting.domains, [{ domain: `api.${DOMAIN}`, status: 'verified' }]);
 
     // The retired key is inert: its reader is gone, not merely unused
     const stale = brandConfig();
     stale.brand.subdomains = ['admin', 'cdn'];
     const staleResult = await handler(handlerContext(stale, fakeFirebase(convergedResponses())));
-    expect(staleResult.state.hosting.domains).toStrictEqual([{ domain: `api.${DOMAIN}`, status: 'verified' }]);
+    assert.deepStrictEqual(staleResult.state.hosting.domains, [{ domain: `api.${DOMAIN}`, status: 'verified' }]);
   });
 
   test('hosting: cloud.apiSubdomain = false skips without touching anything', async () => {
@@ -893,8 +894,8 @@ describe('cloud', () => {
 
     const result = await handler(handlerContext(config, api));
 
-    expect(result).toStrictEqual({});
-    expect(api.calls.length).toBe(0);
+    assert.deepStrictEqual(result, {});
+    assert.strictEqual(api.calls.length, 0);
   });
 
   // ─── Dry run: drifted everywhere, zero mutations ─────────────────────────────
@@ -926,11 +927,11 @@ describe('cloud', () => {
       options: { dryRun: true },
     });
 
-    expect(result.status).not.toBe('error');
-    expect(api.mutations()).toStrictEqual([]);
-    expect(cf.mutations()).toStrictEqual([]);
+    assert.notStrictEqual(result.status, 'error');
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.deepStrictEqual(cf.mutations(), []);
     // No key file or secrets materialized either
-    expect(jetpack.exists(path.join(brandRoot, '.omega', 'secrets'))).toBe(false);
+    assert.strictEqual(jetpack.exists(path.join(brandRoot, '.omega', 'secrets')), false);
   });
 
   test('oauth-consent: defaults supportEmail to the AUTHORIZING user, never support@domain (#29)', async () => {
@@ -942,8 +943,8 @@ describe('cloud', () => {
 
     const result = await ensureOAuthConsent({ firebaseApi: api, brandConfig: brandConfig(), projectId: PROJECT, domain: DOMAIN });
 
-    expect(api.callsTo('createBrand')[0].args).toStrictEqual([PROJECT, 'Fixture Brand', 'owner@example.com']);
-    expect(result.state.oauthConsent.supportEmail).toBe('owner@example.com');
+    assert.deepStrictEqual(api.callsTo('createBrand')[0].args, [PROJECT, 'Fixture Brand', 'owner@example.com']);
+    assert.strictEqual(result.state.oauthConsent.supportEmail, 'owner@example.com');
   });
 
   test('oauth-consent: config supportEmail (owned Google Group) wins; no email at all warns without mutating', async () => {
@@ -957,13 +958,13 @@ describe('cloud', () => {
       projectId: PROJECT,
       domain: DOMAIN,
     });
-    expect(grp.callsTo('createBrand')[0].args).toStrictEqual([PROJECT, 'Fixture Brand', 'team@groups.example.com']);
-    expect(grp.callsTo('getAuthenticatedEmail').length, 'config wins — no lookup').toBe(0);
+    assert.deepStrictEqual(grp.callsTo('createBrand')[0].args, [PROJECT, 'Fixture Brand', 'team@groups.example.com']);
+    assert.strictEqual(grp.callsTo('getAuthenticatedEmail').length, 0, 'config wins — no lookup');
 
     const none = fakeFirebase({ listBrands: [], getAuthenticatedEmail: null });
     const result = await ensureOAuthConsent({ firebaseApi: none, brandConfig: brandConfig(), projectId: PROJECT, domain: DOMAIN });
-    expect(result.status).toBe('warned');
-    expect(none.callsTo('createBrand').length, 'never sends a doomed value').toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(none.callsTo('createBrand').length, 0, 'never sends a doomed value');
   });
 
   test('oauth-consent: an External audience is a ✓ — nothing asks, nothing polls (#667)', async () => {
@@ -973,10 +974,10 @@ describe('cloud', () => {
     try {
       const result = await ensureOAuthConsent(handlerContext(brandConfig(), api));
 
-      expect(result.state.oauthConsent.audience).toBe('External');
-      expect(result.status, 'already External — a clean run').toBe(undefined);
-      expect(api.callsTo('listBrands').length, 'one read, no poll').toBe(1);
-      expect(api.mutations()).toStrictEqual([]);
+      assert.strictEqual(result.state.oauthConsent.audience, 'External');
+      assert.strictEqual(result.status, undefined, 'already External — a clean run');
+      assert.strictEqual(api.callsTo('listBrands').length, 1, 'one read, no poll');
+      assert.deepStrictEqual(api.mutations(), []);
     } finally {
       tty.close();
     }
@@ -999,11 +1000,11 @@ describe('cloud', () => {
       await tty.answer('Press Enter to open the consent audience page', '\r');
       const result = await run;
 
-      expect(opened).toStrictEqual([AUDIENCE_URL]);
-      expect(result.state.oauthConsent.audience).toBe('External');
-      expect(result.status, 'the flip landed — nothing to warn about').toBe(undefined);
-      expect(reads, 'the initial read plus the poll re-read').toBe(2);
-      expect(api.mutations(), 'no write exists to attempt').toStrictEqual([]);
+      assert.deepStrictEqual(opened, [AUDIENCE_URL]);
+      assert.strictEqual(result.state.oauthConsent.audience, 'External');
+      assert.strictEqual(result.status, undefined, 'the flip landed — nothing to warn about');
+      assert.strictEqual(reads, 2, 'the initial read plus the poll re-read');
+      assert.deepStrictEqual(api.mutations(), [], 'no write exists to attempt');
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -1022,9 +1023,9 @@ describe('cloud', () => {
       await tty.answer('(enter)=check now, (s)=skip', 's');
       const result = await run;
 
-      expect(result.status).toBe('warned');
-      expect(result.reason).toMatch(/consent audience is Internal/);
-      expect(result.state.oauthConsent.audience).toBe('Internal');
+      assert.strictEqual(result.status, 'warned');
+      assert.match(result.reason, /consent audience is Internal/);
+      assert.strictEqual(result.state.oauthConsent.audience, 'Internal');
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -1042,18 +1043,18 @@ describe('cloud', () => {
       await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
       const result = await run;
 
-      expect(result.status, 'a deliberate opt-out is not a warning').toBe(undefined);
-      expect(result.state.oauthConsent.audience).toBe('Internal');
+      assert.strictEqual(result.status, undefined, 'a deliberate opt-out is not a warning');
+      assert.strictEqual(result.state.oauthConsent.audience, 'Internal');
       const written = readConfigSource(brandRoot);
-      expect(written.includes('consentAudience: false'), 'the opt-out lands in omega.json5').toBeTruthy();
-      expect(!written.includes('enabled: false'), 'the whole cloud service never dies with the audience step').toBeTruthy();
-      expect(written.includes('// consentAudience lands beside it'), 'the comment-preserving writeback').toBeTruthy();
+      assert.ok(written.includes('consentAudience: false'), 'the opt-out lands in omega.json5');
+      assert.ok(!written.includes('enabled: false'), 'the whole cloud service never dies with the audience step');
+      assert.ok(written.includes('// consentAudience lands beside it'), 'the comment-preserving writeback');
 
       // The next run reads the recorded `false`: no gate, no poll — either
       // would hang on this still-open TTY
       const second = await ensureOAuthConsent(handlerContext(config, api, { brandRoot }));
-      expect(second.status, 'a recorded opt-out is silent forever').toBe(undefined);
-      expect(second.state.oauthConsent.audience).toBe('Internal');
+      assert.strictEqual(second.status, undefined, 'a recorded opt-out is silent forever');
+      assert.strictEqual(second.state.oauthConsent.audience, 'Internal');
     } finally {
       tty.close();
     }
@@ -1072,11 +1073,11 @@ describe('cloud', () => {
       console.log = originalLog;
     }
 
-    expect(result.status).toBe('warned');
-    expect(result.reason).toMatch(/consent audience is Internal/);
-    expect(result.state.oauthConsent.audience).toBe('Internal');
-    expect(lines.join('\n').includes(AUDIENCE_URL), 'the console URL is printed').toBeTruthy();
-    expect(api.callsTo('listBrands').length, 'no poll without a TTY').toBe(1);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.reason, /consent audience is Internal/);
+    assert.strictEqual(result.state.oauthConsent.audience, 'Internal');
+    assert.ok(lines.join('\n').includes(AUDIENCE_URL), 'the console URL is printed');
+    assert.strictEqual(api.callsTo('listBrands').length, 1, 'no poll without a TTY');
   });
 
   test('oauth-consent: a dry run plans the stopper without asking or writing', async () => {
@@ -1084,9 +1085,9 @@ describe('cloud', () => {
 
     const result = await ensureOAuthConsent(handlerContext(brandConfig(), api, { options: { dryRun: true } }));
 
-    expect(api.mutations()).toStrictEqual([]);
-    expect(result.status, 'a dry run plans, it never warns').toBe(undefined);
-    expect(result.state.oauthConsent.audience).toBe('Internal');
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.status, undefined, 'a dry run plans, it never warns');
+    assert.strictEqual(result.state.oauthConsent.audience, 'Internal');
   });
 
   test('oauth-consent: a CREATED screen is born Internal — the audience goes through the same stopper (#667)', async () => {
@@ -1100,9 +1101,9 @@ describe('cloud', () => {
 
     const result = await ensureOAuthConsent(handlerContext(brandConfig(), api));
 
-    expect(result.status).toBe('warned');
-    expect(result.reason).toMatch(/consent audience is Internal/);
-    expect(result.state.oauthConsent.audience).toBe('Internal');
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.reason, /consent audience is Internal/);
+    assert.strictEqual(result.state.oauthConsent.audience, 'Internal');
   });
 
   test("oauth-consent: an 'already exists' create re-reads the screen and reports it", async () => {
@@ -1117,8 +1118,8 @@ describe('cloud', () => {
 
     const result = await ensureOAuthConsent(handlerContext(brandConfig(), api));
 
-    expect(result.state.oauthConsent.audience).toBe('External');
-    expect(result.state.oauthConsent.supportEmail).toBe(INTERNAL_BRAND.supportEmail);
+    assert.strictEqual(result.state.oauthConsent.audience, 'External');
+    assert.strictEqual(result.state.oauthConsent.supportEmail, INTERNAL_BRAND.supportEmail);
   });
 
   test('oauth-consent: an org-less project names the cause, never the generic could-not-create line (#667)', async () => {
@@ -1141,10 +1142,10 @@ describe('cloud', () => {
     }
 
     const printed = lines.join('\n');
-    expect(result.status).toBe('warned');
-    expect(result.reason).toMatch(/belongs to no organization/);
-    expect(printed).toMatch(/belongs to no organization/);
-    expect(!printed.includes('Could not create OAuth consent screen'), 'a known cause never gets the generic line').toBeTruthy();
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.reason, /belongs to no organization/);
+    assert.match(printed, /belongs to no organization/);
+    assert.ok(!printed.includes('Could not create OAuth consent screen'), 'a known cause never gets the generic line');
   });
 
   test('oauth-consent: the walk NAMES the console branding page — Google gives no API for it (#696)', async () => {
@@ -1168,11 +1169,11 @@ describe('cloud', () => {
     }
 
     const printed = read.lines.join('\n');
-    expect(result.status, 'naming a manual step never warns or fails the run').toBe(undefined);
-    expect(printed.includes(BRANDING_URL), `the branding page URL is named, got:\n${printed}`).toBeTruthy();
-    expect(printed, 'the one-line checklist says links + authorized domains are safe anytime').toMatch(/safe anytime/);
-    expect(printed, 'and that a logo upload starts the verification review').toMatch(/verification review/i);
-    expect(existing.mutations(), 'naming a page mutates nothing').toStrictEqual([]);
+    assert.strictEqual(result.status, undefined, 'naming a manual step never warns or fails the run');
+    assert.ok(printed.includes(BRANDING_URL), `the branding page URL is named, got:\n${printed}`);
+    assert.match(printed, /safe anytime/, 'the one-line checklist says links + authorized domains are safe anytime');
+    assert.match(printed, /verification review/i, 'and that a logo upload starts the verification review');
+    assert.deepStrictEqual(existing.mutations(), [], 'naming a page mutates nothing');
 
     // The freshly CREATED screen gets the same naming — a new project is
     // exactly where the branding page has never been touched
@@ -1188,7 +1189,7 @@ describe('cloud', () => {
       write.restore();
     }
 
-    expect(write.lines.join('\n').includes(BRANDING_URL), 'the created screen names the branding page too').toBeTruthy();
+    assert.ok(write.lines.join('\n').includes(BRANDING_URL), 'the created screen names the branding page too');
   });
 
   test('project-flow: selecting an existing project lands cloud.config.projectId in omega.json5', async () => {
@@ -1209,11 +1210,11 @@ describe('cloud', () => {
       await tty.answer('Select Firebase project:', '\r');
       const projectId = await run;
 
-      expect(projectId).toBe('fixture-brand');
-      expect(context.brandConfig.cloud.config.projectId).toBe('fixture-brand');
+      assert.strictEqual(projectId, 'fixture-brand');
+      assert.strictEqual(context.brandConfig.cloud.config.projectId, 'fixture-brand');
       const written = readConfigSource(brandRoot);
-      expect(written.includes('projectId: "fixture-brand"')).toBeTruthy();
-      expect(written.includes('// projectId lands under cloud.config')).toBeTruthy();
+      assert.ok(written.includes('projectId: "fixture-brand"'));
+      assert.ok(written.includes('// projectId lands under cloud.config'));
     } finally {
       tty.close();
     }
@@ -1240,9 +1241,9 @@ describe('cloud', () => {
       await tty.answer('Enter display name', '\r'); // accept the default (brand name)
       const projectId = await run;
 
-      expect(projectId).toBe('fixture-brand');
-      expect(created).toStrictEqual([{ projectId: 'fixture-brand', displayName: 'Fixture Brand', organizationId: '123456789' }]);
-      expect(readConfigSource(brandRoot).includes('projectId: "fixture-brand"')).toBeTruthy();
+      assert.strictEqual(projectId, 'fixture-brand');
+      assert.deepStrictEqual(created, [{ projectId: 'fixture-brand', displayName: 'Fixture Brand', organizationId: '123456789' }]);
+      assert.ok(readConfigSource(brandRoot).includes('projectId: "fixture-brand"'));
     } finally {
       tty.close();
     }
@@ -1275,9 +1276,9 @@ describe('cloud', () => {
       await tty.answer('Create the project inside a Google Cloud organization?', '\r');
       const projectId = await run;
 
-      expect(projectId).toBe('fixture-brand');
-      expect(created).toStrictEqual([{ projectId: 'fixture-brand', displayName: 'Fixture Brand', organizationId: '999888777' }]);
-      expect(readConfigSource(brandRoot).includes('organizationId: "999888777"')).toBeTruthy();
+      assert.strictEqual(projectId, 'fixture-brand');
+      assert.deepStrictEqual(created, [{ projectId: 'fixture-brand', displayName: 'Fixture Brand', organizationId: '999888777' }]);
+      assert.ok(readConfigSource(brandRoot).includes('organizationId: "999888777"'));
     } finally {
       tty.close();
     }
@@ -1310,13 +1311,13 @@ describe('cloud', () => {
       await tty.answer('Create the project inside a Google Cloud organization?', `${DOWN}\r`);
       const projectId = await run;
 
-      expect(projectId).toBe('fixture-brand');
+      assert.strictEqual(projectId, 'fixture-brand');
       // Opt-out → createProject standalone; the config-flow suite pins that the
       // landed false short-circuits every later ask (tri-state round-trip)
-      expect(created).toStrictEqual([{ projectId: 'fixture-brand', displayName: 'Fixture Brand', organizationId: null }]);
+      assert.deepStrictEqual(created, [{ projectId: 'fixture-brand', displayName: 'Fixture Brand', organizationId: null }]);
       const written = readConfigSource(brandRoot);
-      expect(written.includes('organizationId: false')).toBeTruthy();
-      expect(context.brandConfig.cloud.organizationId).toBe(false);
+      assert.ok(written.includes('organizationId: false'));
+      assert.strictEqual(context.brandConfig.cloud.organizationId, false);
     } finally {
       tty.close();
     }
@@ -1358,13 +1359,13 @@ describe('cloud', () => {
         clearInterval(nudge);
       }
 
-      expect(result.status).toBe('success');
-      expect(result.state.hosting.domains[0].status).toBe('verified');
-      expect(checks >= 4).toBeTruthy();
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.state.hosting.domains[0].status, 'verified');
+      assert.ok(checks >= 4);
 
       const writes = cf.mutations();
-      expect(writes.some((w) => w.body?.content === ACME.rdata)).toBeTruthy(); // ACME TXT written mid-poll
-      expect(writes.some((w) => w.body?.type === 'CNAME' && w.body?.proxied === true)).toBeTruthy(); // proxied after verify
+      assert.ok(writes.some((w) => w.body?.content === ACME.rdata)); // ACME TXT written mid-poll
+      assert.ok(writes.some((w) => w.body?.type === 'CNAME' && w.body?.proxied === true)); // proxied after verify
     } finally {
       tty.close();
     }

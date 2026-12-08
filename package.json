@@ -29,6 +29,6 @@
   "devDependencies": {
     "@omega.js/devkit": "*",
     "acorn": "^8.18.0",
-    "workkit-core": "^0.111.4"
+    "workkit-core": "^0.112.0"
   }
 }

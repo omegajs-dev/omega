@@ -6,7 +6,8 @@
  * holds `typeof <api>` or `'<name>' in` on its own object, or `?.` on it.
  * Static, the house pattern of packages/web/test/config-reads-guard.test.js.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -199,10 +200,10 @@ describe('browser-api-guard', () => {
     ].join('\n');
 
     const findings = unguardedUses(unguarded, 'fixture.js', NEWER_BROWSER_APIS);
-    expect(findings).toStrictEqual([{ file: 'fixture.js', line: 3, api: 'AbortSignal.timeout' }]);
-    expect(describeFinding(findings[0]).startsWith('fixture.js:3 uses AbortSignal.timeout')).toBe(true);
+    assert.deepStrictEqual(findings, [{ file: 'fixture.js', line: 3, api: 'AbortSignal.timeout' }]);
+    assert.strictEqual(describeFinding(findings[0]).startsWith('fixture.js:3 uses AbortSignal.timeout'), true);
 
-    expect(unguardedUses(guarded, 'fixture.js', NEWER_BROWSER_APIS)).toStrictEqual([]);
+    assert.deepStrictEqual(unguardedUses(guarded, 'fixture.js', NEWER_BROWSER_APIS), []);
   });
 
   test("an `in` check on some other object is no guard: 'timeout' in options still fails", () => {
@@ -215,7 +216,7 @@ describe('browser-api-guard', () => {
       '',
     ].join('\n');
 
-    expect(unguardedUses(source, 'fixture.js', NEWER_BROWSER_APIS)).toStrictEqual([
+    assert.deepStrictEqual(unguardedUses(source, 'fixture.js', NEWER_BROWSER_APIS), [
       { file: 'fixture.js', line: 3, api: 'AbortSignal.timeout' },
     ]);
   });
@@ -240,7 +241,7 @@ describe('browser-api-guard', () => {
       '',
     ].join('\n');
 
-    expect(unguardedUses(source, 'fixture.js', NEWER_BROWSER_APIS)).toStrictEqual([
+    assert.deepStrictEqual(unguardedUses(source, 'fixture.js', NEWER_BROWSER_APIS), [
       { file: 'fixture.js', line: 14, api: 'Array.prototype.at' },
     ]);
   });
@@ -259,7 +260,7 @@ describe('browser-api-guard', () => {
       '',
     ].join('\n');
 
-    expect(unguardedUses(source, 'fixture.js', NEWER_BROWSER_APIS)).toStrictEqual([
+    assert.deepStrictEqual(unguardedUses(source, 'fixture.js', NEWER_BROWSER_APIS), [
       { file: 'fixture.js', line: 2, api: 'Array.prototype.at' },
     ]);
   });
@@ -269,14 +270,14 @@ describe('browser-api-guard', () => {
     let scanned = 0;
     for (const root of BROWSER_SOURCES) {
       const abs = path.join(MONOREPO, root);
-      expect(fs.existsSync(abs), `${root} is listed as a browser source but does not exist`).toBeTruthy();
+      assert.ok(fs.existsSync(abs), `${root} is listed as a browser source but does not exist`);
       for (const file of sourceFiles(abs)) {
         scanned += 1;
         findings.push(...unguardedUses(fs.readFileSync(file, 'utf8'), path.relative(MONOREPO, file), NEWER_BROWSER_APIS));
       }
     }
 
-    expect(scanned > 0, 'the guard must actually read sources').toBeTruthy();
-    expect(findings, findings.map(describeFinding).join('\n')).toStrictEqual([]);
+    assert.ok(scanned > 0, 'the guard must actually read sources');
+    assert.deepStrictEqual(findings, [], findings.map(describeFinding).join('\n'));
   });
 });

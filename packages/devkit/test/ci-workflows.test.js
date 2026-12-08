@@ -8,7 +8,8 @@
 //
 // Each test builds a brand tree under .temp/ programmatically.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -130,34 +131,34 @@ describe('ci-workflows', () => {
     const composed = composeWorkflow(TEMPLATE, { targetPath: 'targets/extension', targetName: 'extension' });
 
     // Says where it came from and that setup owns it
-    expect(composed).toMatch(/omega setup/);
-    expect(composed).toMatch(/targets\/extension/);
+    assert.match(composed, /omega setup/);
+    assert.match(composed, /targets\/extension/);
 
     // Every `run:` step AFTER the checkout executes in the target dir — the whole
     // point of composing
-    expect(composed).toMatch(/ {6}- name: Build\n {8}working-directory: targets\/extension\n {8}run: npx omega setup && npm run build\n/);
+    assert.match(composed, / {6}- name: Build\n {8}working-directory: targets\/extension\n {8}run: npx omega setup && npm run build\n/);
 
     // …and the step that runs BEFORE the checkout is left at the repo root: the
     // target dir does not exist yet, so scoping it kills the job on step 1
-    expect(composed).toMatch(/ {6}- name: Setup git config\n {8}run: \|\n/);
+    assert.match(composed, / {6}- name: Setup git config\n {8}run: \|\n/);
 
     // No workflow-level default — it would scope those pre-checkout steps too
-    expect(composed).not.toMatch(/^defaults:/m);
+    assert.doesNotMatch(composed, /^defaults:/m);
 
     // Per-target identity: two targets' runs never cancel each other, and the
     // Actions list shows which target a run belongs to
-    expect(composed).toMatch(/^name: Build and Publish Extension \(targets\/extension\)$/m);
-    expect(composed).toMatch(/^ {2}group: extension-\$\{\{ github\.ref \}\}$/m);
+    assert.match(composed, /^name: Build and Publish Extension \(targets\/extension\)$/m);
+    assert.match(composed, /^ {2}group: extension-\$\{\{ github\.ref \}\}$/m);
 
     // The workflow's own content is carried over verbatim
-    expect(composed).toMatch(/uses: actions\/checkout@v4/);
-    expect(composed).toMatch(/run: npx omega setup && npm run build/);
-    expect(composed).toMatch(/^ {2}workflow_dispatch:$/m);
+    assert.match(composed, /uses: actions\/checkout@v4/);
+    assert.match(composed, /run: npx omega setup && npm run build/);
+    assert.match(composed, /^ {2}workflow_dispatch:$/m);
   });
 
   test('the REAL framework templates: nothing before a job\'s checkout is scoped to the target dir', () => {
     const templates = frameworkTemplates();
-    expect(templates.length > 0, 'no framework workflow templates found — the pin would be vacuous').toBeTruthy();
+    assert.ok(templates.length > 0, 'no framework workflow templates found — the pin would be vacuous');
 
     for (const template of templates) {
       const composed = composeWorkflow(template.contents, { targetPath: 'targets/extension', targetName: 'extension' });
@@ -165,7 +166,7 @@ describe('ci-workflows', () => {
 
       // A workflow-level default applies to every job, including the ones that
       // run a command before (or entirely without) a checkout
-      expect(composed, template.label).not.toMatch(/^defaults:/m);
+      assert.doesNotMatch(composed, /^defaults:/m, template.label);
 
       for (const job of jobBlocks(composed)) {
         if (!job.includes(scoped)) {
@@ -173,8 +174,8 @@ describe('ci-workflows', () => {
         }
 
         const checkout = job.indexOf('uses: actions/checkout');
-        expect(checkout, `${template.label}: a job with no checkout scopes a step to a dir it never creates`).not.toBe(-1);
-        expect(checkout < job.indexOf(scoped), `${template.label}: a step before the checkout is scoped to a dir that does not exist yet`).toBeTruthy();
+        assert.notStrictEqual(checkout, -1, `${template.label}: a job with no checkout scopes a step to a dir it never creates`);
+        assert.ok(checkout < job.indexOf(scoped), `${template.label}: a step before the checkout is scoped to a dir that does not exist yet`);
       }
     }
   });
@@ -186,32 +187,32 @@ describe('ci-workflows', () => {
   // `workflow_dispatch` at ref `omega-deploy` is the one way in (#923).
   test('the REAL framework templates: workflow_dispatch is the only dispatch trigger (#923)', () => {
     const templates = frameworkTemplates();
-    expect(templates.length > 0, 'no framework workflow templates found, so the pin would be vacuous').toBeTruthy();
+    assert.ok(templates.length > 0, 'no framework workflow templates found, so the pin would be vacuous');
 
     for (const template of templates) {
-      expect(template.contents, `${template.label}: the manual dispatch is the one way in`).toMatch(/^on:\n {2}workflow_dispatch:$/m);
-      expect(template.contents, `${template.label}: a repository_dispatch run checks out the default branch, which never carries the deploy tree`).not.toMatch(/repository_dispatch/);
+      assert.match(template.contents, /^on:\n {2}workflow_dispatch:$/m, `${template.label}: the manual dispatch is the one way in`);
+      assert.doesNotMatch(template.contents, /repository_dispatch/, `${template.label}: a repository_dispatch run checks out the default branch, which never carries the deploy tree`);
     }
   });
 
   test('the REAL extension template: the git config step stays at the root, the build step runs in the target', () => {
     const template = frameworkTemplates().find((entry) => entry.label === 'extension/publish.yml');
-    expect(template, 'the extension publish template is missing').toBeTruthy();
+    assert.ok(template, 'the extension publish template is missing');
 
     const composed = composeWorkflow(template.contents, { targetPath: 'targets/extension', targetName: 'extension' });
 
     // Step 1 of the shipped template: a `run:` before actions/checkout
-    expect(composed).toMatch(/ {6}- name: Setup git config\n {8}run: \|\n/);
+    assert.match(composed, / {6}- name: Setup git config\n {8}run: \|\n/);
 
     // Post-checkout `run:` steps carry the scope, in both YAML shapes, and the
     // install is scoped a second way, to this target's workspace alone (#898).
-    expect(composed).toMatch(/ {6}- name: Install dependencies\n {8}working-directory: targets\/extension\n {8}run: sfw npm ci --workspace \.\n/);
-    expect(composed).toMatch(/ {6}- name: Build and publish extension\n {8}working-directory: targets\/extension\n {8}run: \|\n/);
+    assert.match(composed, / {6}- name: Install dependencies\n {8}working-directory: targets\/extension\n {8}run: sfw npm ci --workspace \.\n/);
+    assert.match(composed, / {6}- name: Build and publish extension\n {8}working-directory: targets\/extension\n {8}run: \|\n/);
 
     // `uses:` steps are never scoped: checkout and friends want the repo root.
     // The version is left open here: the pin itself is one test's job (#880).
-    expect(composed).toMatch(/ {6}- name: Checkout repository\n {8}uses: actions\/checkout@\S+\n/);
-    expect(composed).toMatch(/ {6}- name: Setup Node\.js\n {8}uses: actions\/setup-node@\S+\n/);
+    assert.match(composed, / {6}- name: Checkout repository\n {8}uses: actions\/checkout@\S+\n/);
+    assert.match(composed, / {6}- name: Setup Node\.js\n {8}uses: actions\/setup-node@\S+\n/);
   });
 
   test('the REAL templates: no hashFiles() pattern is left pointing at the repo root', () => {
@@ -221,68 +222,68 @@ describe('ci-workflows', () => {
       for (const [, pattern] of composed.matchAll(/hashFiles\(\s*['"]([^'"]+)['"]/g)) {
         // hashFiles() globs from GITHUB_WORKSPACE whatever step it sits in — a
         // root-relative pattern in a composed target workflow hashes nothing
-        expect(pattern.startsWith('targets/extension/'), `${template.label}: hashFiles('${pattern}') never sees the target`).toBeTruthy();
+        assert.ok(pattern.startsWith('targets/extension/'), `${template.label}: hashFiles('${pattern}') never sees the target`);
       }
     }
   });
 
   test('the REAL web template: the cache key is target-scoped, and the cache path stays at the workspace root', () => {
     const template = frameworkTemplates().find((entry) => entry.label === 'web/build.yml');
-    expect(template, 'the web build template is missing').toBeTruthy();
+    assert.ok(template, 'the web build template is missing');
 
     const composed = composeWorkflow(template.contents, { targetPath: 'targets/web', targetName: 'web' });
 
     // The build writes its image caches under the BRAND root, which is the runner's
     // workspace, so the path lines stay the standalone ones, with no target prefix
-    expect(composed).toMatch(IMAGEMIN_CACHE);
-    expect(composed).toMatch(BRAND_IMAGE_CACHE);
+    assert.match(composed, IMAGEMIN_CACHE);
+    assert.match(composed, BRAND_IMAGE_CACHE);
 
     // `working-directory:` is a `run:` key: an action's inputs ignore it, so the
     // key's hash still has to name the target's images itself
-    expect(composed).toMatch(/hashFiles\('targets\/web\/src\/assets\/images\/\*\*'\)/);
+    assert.match(composed, /hashFiles\('targets\/web\/src\/assets\/images\/\*\*'\)/);
 
     // The publish is the framework's own verb since #883, a plain `run:` step
     // that `working-directory:` scopes like any other: no third-party action, so
     // no `publish_dir` for the table to rewrite.
-    expect(composed).not.toMatch(/peaceiris|publish_dir/);
+    assert.doesNotMatch(composed, /peaceiris|publish_dir/);
 
     // A standalone project IS the repo root: the scaffolded template is unchanged,
     // scoping belongs to composition alone
-    expect(template.contents).toMatch(IMAGEMIN_CACHE);
-    expect(template.contents).toMatch(BRAND_IMAGE_CACHE);
-    expect(template.contents).not.toMatch(/targets\//);
+    assert.match(template.contents, IMAGEMIN_CACHE);
+    assert.match(template.contents, BRAND_IMAGE_CACHE);
+    assert.doesNotMatch(template.contents, /targets\//);
   });
 
   test('the REAL desktop template: artifact paths ride the target dir, in both YAML shapes', () => {
     const template = frameworkTemplates().find((entry) => entry.label === 'desktop/build.yml');
-    expect(template, 'the desktop build template is missing').toBeTruthy();
+    assert.ok(template, 'the desktop build template is missing');
 
     const composed = composeWorkflow(template.contents, { targetPath: 'targets/desktop', targetName: 'desktop' });
 
     // upload-artifact's `path:` is a block scalar — every line is a repo-root glob
-    expect(composed).toMatch(/^ {12}targets\/desktop\/release\/\*\.exe$/m);
-    expect(composed).toMatch(/^ {12}targets\/desktop\/release\/\*\.yml$/m);
-    expect(composed).toMatch(/^ {12}targets\/desktop\/release\/\*\.blockmap$/m);
+    assert.match(composed, /^ {12}targets\/desktop\/release\/\*\.exe$/m);
+    assert.match(composed, /^ {12}targets\/desktop\/release\/\*\.yml$/m);
+    assert.match(composed, /^ {12}targets\/desktop\/release\/\*\.blockmap$/m);
 
     // download-artifact lands where the (target-scoped) signing run step looks
-    expect(composed).toMatch(/^ {10}path: targets\/desktop\/release$/m);
-    expect(composed).toMatch(/^ {10}name: windows-unsigned$/m);
+    assert.match(composed, /^ {10}path: targets\/desktop\/release$/m);
+    assert.match(composed, /^ {10}name: windows-unsigned$/m);
 
     // the unsigned upload is an in-run intermediate: kept one day, not GitHub's 90 (#939)
-    expect(composed).toMatch(/^ {10}retention-days: 1$/m);
+    assert.match(composed, /^ {10}retention-days: 1$/m);
 
     // checkout's own inputs are never rewritten — they are not paths in the tree
     // (the depth itself went shallow in #880; the point here is that composition
     // leaves it alone)
-    expect(composed).toMatch(/^ {10}fetch-depth: 1$/m);
+    assert.match(composed, /^ {10}fetch-depth: 1$/m);
   });
 
   test('the REAL extension template: a target with no path-bearing action inputs is unchanged beyond its run steps', () => {
     const template = frameworkTemplates().find((entry) => entry.label === 'extension/publish.yml');
     const composed = composeWorkflow(template.contents, { targetPath: 'targets/extension', targetName: 'extension' });
 
-    expect(composed).not.toMatch(/^ {8}(?:path|publish_dir):/m);
-    expect(composed.match(/targets\/extension/g).length).toBe(composed.match(/working-directory: targets\/extension/g).length + 3); // + the 3 header lines
+    assert.doesNotMatch(composed, /^ {8}(?:path|publish_dir):/m);
+    assert.strictEqual(composed.match(/targets\/extension/g).length, composed.match(/working-directory: targets\/extension/g).length + 3); // + the 3 header lines
   });
 
   test('the sweep is unaffected: the target copy of a REAL template still compares byte-equal', () => {
@@ -302,9 +303,9 @@ describe('ci-workflows', () => {
       logger: { ...quiet, warn: (message) => warnings.push(message) },
     });
 
-    expect(result.removed).toStrictEqual(['.github/workflows/build.yml']);
-    expect(warnings).toStrictEqual([]);
-    expect(jetpack.exists(path.join(targets.web.targetDir, '.github'))).toBe(false);
+    assert.deepStrictEqual(result.removed, ['.github/workflows/build.yml']);
+    assert.deepStrictEqual(warnings, []);
+    assert.strictEqual(jetpack.exists(path.join(targets.web.targetDir, '.github')), false);
   });
 
   test('two-target monorepo: one root workflow per target, each scoped to its own dir', () => {
@@ -323,18 +324,18 @@ describe('ci-workflows', () => {
     }
 
     const composedFiles = jetpack.list(path.join(brandRoot, '.github', 'workflows')).sort();
-    expect(composedFiles).toStrictEqual(['extension-publish.yml', 'web-build.yml']);
+    assert.deepStrictEqual(composedFiles, ['extension-publish.yml', 'web-build.yml']);
 
     const extension = jetpack.read(rootWorkflow(brandRoot, 'extension-publish.yml'));
     const web = jetpack.read(rootWorkflow(brandRoot, 'web-build.yml'));
-    expect(extension).toMatch(/working-directory: targets\/extension/);
-    expect(web).toMatch(/working-directory: targets\/web/);
-    expect(extension).toMatch(/group: extension-/);
-    expect(web).toMatch(/group: web-/);
+    assert.match(extension, /working-directory: targets\/extension/);
+    assert.match(web, /working-directory: targets\/web/);
+    assert.match(extension, /group: extension-/);
+    assert.match(web, /group: web-/);
 
     // No per-target .github/ in a monorepo — GitHub would never run it
-    expect(jetpack.exists(path.join(targets.extension.targetDir, '.github'))).toBe(false);
-    expect(jetpack.exists(path.join(targets.web.targetDir, '.github'))).toBe(false);
+    assert.strictEqual(jetpack.exists(path.join(targets.extension.targetDir, '.github')), false);
+    assert.strictEqual(jetpack.exists(path.join(targets.web.targetDir, '.github')), false);
   });
 
   test('idempotent: re-running setup updates the target\'s file and never duplicates', () => {
@@ -347,25 +348,25 @@ describe('ci-workflows', () => {
     });
 
     const first = compose();
-    expect(first.written).toStrictEqual(['.github/workflows/extension-publish.yml']);
+    assert.deepStrictEqual(first.written, ['.github/workflows/extension-publish.yml']);
 
     const contents = jetpack.read(rootWorkflow(brandRoot, 'extension-publish.yml'));
 
     // Second run: identical content is not a write, and nothing is appended twice
     const second = compose();
-    expect(second.written).toStrictEqual([]);
-    expect(second.skipped).toStrictEqual(['.github/workflows/extension-publish.yml']);
-    expect(jetpack.read(rootWorkflow(brandRoot, 'extension-publish.yml'))).toBe(contents);
-    expect(contents.match(/working-directory:/g).length).toBe(1);
-    expect(contents.match(/^name:/gm).length).toBe(1);
-    expect(jetpack.list(path.join(brandRoot, '.github', 'workflows')).length).toBe(1);
+    assert.deepStrictEqual(second.written, []);
+    assert.deepStrictEqual(second.skipped, ['.github/workflows/extension-publish.yml']);
+    assert.strictEqual(jetpack.read(rootWorkflow(brandRoot, 'extension-publish.yml')), contents);
+    assert.strictEqual(contents.match(/working-directory:/g).length, 1);
+    assert.strictEqual(contents.match(/^name:/gm).length, 1);
+    assert.strictEqual(jetpack.list(path.join(brandRoot, '.github', 'workflows')).length, 1);
 
     // A changed template updates the composed file in place
     jetpack.write(path.join(targets.extension.sourceDir, 'publish.yml'), TEMPLATE.replace('ubuntu-latest', 'ubuntu-24.04'));
     const third = compose();
-    expect(third.written).toStrictEqual(['.github/workflows/extension-publish.yml']);
-    expect(jetpack.read(rootWorkflow(brandRoot, 'extension-publish.yml'))).toMatch(/ubuntu-24\.04/);
-    expect(jetpack.list(path.join(brandRoot, '.github', 'workflows')).length).toBe(1);
+    assert.deepStrictEqual(third.written, ['.github/workflows/extension-publish.yml']);
+    assert.match(jetpack.read(rootWorkflow(brandRoot, 'extension-publish.yml')), /ubuntu-24\.04/);
+    assert.strictEqual(jetpack.list(path.join(brandRoot, '.github', 'workflows')).length, 1);
   });
 
   test('sweeps the dead per-target copy, keeps one the consumer edited', () => {
@@ -387,21 +388,21 @@ describe('ci-workflows', () => {
     const web = composeTargetWorkflows({ sourceDir: targets.web.sourceDir, targetDir: targets.web.targetDir, brandRoot, logger });
 
     // Framework-owned: deleted, and the empty .github/ goes with it
-    expect(jetpack.exists(deadCopy)).toBe(false);
-    expect(jetpack.exists(path.join(targets.extension.targetDir, '.github'))).toBe(false);
-    expect(extension.removed).toStrictEqual(['.github/workflows/publish.yml']);
+    assert.strictEqual(jetpack.exists(deadCopy), false);
+    assert.strictEqual(jetpack.exists(path.join(targets.extension.targetDir, '.github')), false);
+    assert.deepStrictEqual(extension.removed, ['.github/workflows/publish.yml']);
 
     // Consumer content is NEVER destroyed — it is reported instead
-    expect(jetpack.exists(editedCopy)).toBe('file');
-    expect(web.removed).toStrictEqual([]);
-    expect(warnings.length).toBe(1);
-    expect(warnings[0]).toMatch(/targets\/web\/\.github\/workflows\/build\.yml/);
+    assert.strictEqual(jetpack.exists(editedCopy), 'file');
+    assert.deepStrictEqual(web.removed, []);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /targets\/web\/\.github\/workflows\/build\.yml/);
     // A kept copy carries lines the current template does not ship, which is all
     // the compare can prove, so the warning never claims edits by name; it does
     // name the composed file to compare against
-    expect(warnings[0]).not.toMatch(/your own edits/);
-    expect(warnings[0]).toMatch(/differs from the current .*template/);
-    expect(warnings[0]).toMatch(/\.github\/workflows\/web-build\.yml/);
+    assert.doesNotMatch(warnings[0], /your own edits/);
+    assert.match(warnings[0], /differs from the current .*template/);
+    assert.match(warnings[0], /\.github\/workflows\/web-build\.yml/);
   });
 
   test('sweeps a copy left by a superseded template, keeps one that changed a line', () => {
@@ -432,51 +433,51 @@ describe('ci-workflows', () => {
     const web = composeTargetWorkflows({ sourceDir: targets.web.sourceDir, targetDir: targets.web.targetDir, brandRoot, logger });
 
     // The superseded copy is framework-owned: swept, empty .github/ pruned with it
-    expect(jetpack.exists(supersededCopy)).toBe(false);
-    expect(jetpack.exists(path.join(targets.extension.targetDir, '.github'))).toBe(false);
-    expect(extension.removed).toStrictEqual(['.github/workflows/publish.yml']);
+    assert.strictEqual(jetpack.exists(supersededCopy), false);
+    assert.strictEqual(jetpack.exists(path.join(targets.extension.targetDir, '.github')), false);
+    assert.deepStrictEqual(extension.removed, ['.github/workflows/publish.yml']);
 
     // The changed line is content no framework template wrote: kept and warned
-    expect(jetpack.exists(editedCopy)).toBe('file');
-    expect(web.removed).toStrictEqual([]);
-    expect(warnings.length).toBe(1);
-    expect(warnings[0]).toMatch(/targets\/web\/\.github\/workflows\/build\.yml/);
+    assert.strictEqual(jetpack.exists(editedCopy), 'file');
+    assert.deepStrictEqual(web.removed, []);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /targets\/web\/\.github\/workflows\/build\.yml/);
   });
 
   test('composedWorkflowName: the root name in a monorepo, the plain name standalone', () => {
-    expect(composedWorkflowName({
+    assert.strictEqual(composedWorkflowName({
       targetDir: '/brand/targets/extension',
       brandRoot: '/brand',
       workflow: 'publish.yml',
-    })).toBe('extension-publish.yml');
+    }), 'extension-publish.yml');
 
-    expect(composedWorkflowName({
+    assert.strictEqual(composedWorkflowName({
       targetDir: '/standalone-extension',
       brandRoot: null,
       workflow: 'publish.yml',
-    })).toBe('publish.yml');
+    }), 'publish.yml');
 
     // The TARGET DIR prefixes the name, not the framework: a `web` target and
     // desktop's `desktop` both ship a `build.yml`, and the two composed files sit
     // side by side at the brand root. Desktop's release/deploy verbs read this
     // name too (#799).
-    expect(composedWorkflowName({
+    assert.strictEqual(composedWorkflowName({
       targetDir: '/brand/targets/desktop',
       brandRoot: '/brand',
       workflow: 'build.yml',
-    })).toBe('desktop-build.yml');
+    }), 'desktop-build.yml');
 
-    expect(composedWorkflowName({
+    assert.strictEqual(composedWorkflowName({
       targetDir: '/brand/targets/web',
       brandRoot: '/brand',
       workflow: 'build.yml',
-    })).toBe('web-build.yml');
+    }), 'web-build.yml');
 
-    expect(composedWorkflowName({
+    assert.strictEqual(composedWorkflowName({
       targetDir: '/standalone-desktop-app',
       brandRoot: null,
       workflow: 'build.yml',
-    })).toBe('build.yml');
+    }), 'build.yml');
   });
 
   // P4: a caller that holds a target NAME and no path (the backend's CMS deploy
@@ -484,10 +485,10 @@ describe('ci-workflows', () => {
   // to pass the bare name as a `targetDir` with a fake `brandRoot: '.'` and rely
   // on `path.basename` handing it back. The rule is one function either way.
   test('composedWorkflowNameFor: the same name from a bare target name, and the path form is built on it', () => {
-    expect(composedWorkflowNameFor('web', 'build.yml')).toBe('web-build.yml');
-    expect(composedWorkflowNameFor('community', 'build.yml')).toBe('community-build.yml');
+    assert.strictEqual(composedWorkflowNameFor('web', 'build.yml'), 'web-build.yml');
+    assert.strictEqual(composedWorkflowNameFor('community', 'build.yml'), 'community-build.yml');
 
-    expect(composedWorkflowName({ targetDir: '/brand/targets/community', brandRoot: '/brand', workflow: 'build.yml' }), 'the path form is the name form plus a basename, never a second spelling').toBe(composedWorkflowNameFor('community', 'build.yml'));
+    assert.strictEqual(composedWorkflowName({ targetDir: '/brand/targets/community', brandRoot: '/brand', workflow: 'build.yml' }), composedWorkflowNameFor('community', 'build.yml'), 'the path form is the name form plus a basename, never a second spelling');
   });
 
   test('a transform hook renders the template before composing (site tokens)', () => {
@@ -504,8 +505,8 @@ describe('ci-workflows', () => {
     });
 
     const composed = jetpack.read(rootWorkflow(brandRoot, 'extension-publish.yml'));
-    expect(composed).toMatch(/NODE_VERSION: '22'/);
-    expect(composed.includes('[versions.node]')).toBe(false);
+    assert.match(composed, /NODE_VERSION: '22'/);
+    assert.strictEqual(composed.includes('[versions.node]'), false);
   });
 
   // ─── Reconcile: a dropped target's composed files go (#636) ──────────────────
@@ -522,8 +523,8 @@ describe('ci-workflows', () => {
     // on disk, but the brand no longer enables it
     const result = reconcileComposedWorkflows({ brandRoot, liveTargets: ['web'], logger: quiet });
 
-    expect(result.removed).toStrictEqual(['.github/workflows/extension-publish.yml']);
-    expect(jetpack.list(path.join(brandRoot, '.github', 'workflows')).sort()).toStrictEqual(['web-build.yml']);
+    assert.deepStrictEqual(result.removed, ['.github/workflows/extension-publish.yml']);
+    assert.deepStrictEqual(jetpack.list(path.join(brandRoot, '.github', 'workflows')).sort(), ['web-build.yml']);
   });
 
   test('reconcile: a human-authored workflow with a colliding name is NEVER deleted', () => {
@@ -539,21 +540,21 @@ describe('ci-workflows', () => {
 
     const result = reconcileComposedWorkflows({ brandRoot, liveTargets: [], logger: quiet });
 
-    expect(result.removed).toStrictEqual(['.github/workflows/extension-publish.yml']);
-    expect(jetpack.read(rootWorkflow(brandRoot, 'extension-smoke.yml'))).toBe(handWritten);
-    expect(jetpack.read(rootWorkflow(brandRoot, 'release.yml'))).toBe(handWritten);
+    assert.deepStrictEqual(result.removed, ['.github/workflows/extension-publish.yml']);
+    assert.strictEqual(jetpack.read(rootWorkflow(brandRoot, 'extension-smoke.yml')), handWritten);
+    assert.strictEqual(jetpack.read(rootWorkflow(brandRoot, 'release.yml')), handWritten);
   });
 
   test('reconcile: an enabled target keeps its files, and a rerun is a no-op', () => {
     const { brandRoot, targets } = stageBrand({ extension: { 'publish.yml': TEMPLATE } });
     composeTargetWorkflows({ sourceDir: targets.extension.sourceDir, targetDir: targets.extension.targetDir, brandRoot, logger: quiet });
 
-    expect(reconcileComposedWorkflows({ brandRoot, liveTargets: ['extension'], logger: quiet }).removed).toStrictEqual([]);
-    expect(jetpack.exists(rootWorkflow(brandRoot, 'extension-publish.yml'))).toBe('file');
+    assert.deepStrictEqual(reconcileComposedWorkflows({ brandRoot, liveTargets: ['extension'], logger: quiet }).removed, []);
+    assert.strictEqual(jetpack.exists(rootWorkflow(brandRoot, 'extension-publish.yml')), 'file');
 
     // Set → unset → rerun: the drop removes once, the next walk finds nothing left
-    expect(reconcileComposedWorkflows({ brandRoot, liveTargets: [], logger: quiet }).removed).toStrictEqual(['.github/workflows/extension-publish.yml']);
-    expect(reconcileComposedWorkflows({ brandRoot, liveTargets: [], logger: quiet }).removed).toStrictEqual([]);
+    assert.deepStrictEqual(reconcileComposedWorkflows({ brandRoot, liveTargets: [], logger: quiet }).removed, ['.github/workflows/extension-publish.yml']);
+    assert.deepStrictEqual(reconcileComposedWorkflows({ brandRoot, liveTargets: [], logger: quiet }).removed, []);
   });
 
   test('reconcile: a dry run names the files and deletes nothing', () => {
@@ -562,8 +563,8 @@ describe('ci-workflows', () => {
 
     const result = reconcileComposedWorkflows({ brandRoot, liveTargets: [], dryRun: true, logger: quiet });
 
-    expect(result.removed).toStrictEqual(['.github/workflows/extension-publish.yml']);
-    expect(jetpack.exists(rootWorkflow(brandRoot, 'extension-publish.yml'))).toBe('file');
+    assert.deepStrictEqual(result.removed, ['.github/workflows/extension-publish.yml']);
+    assert.strictEqual(jetpack.exists(rootWorkflow(brandRoot, 'extension-publish.yml')), 'file');
   });
 
   test('reconcile: a composed file carrying the LEGACY header is still recognised', () => {
@@ -580,15 +581,15 @@ describe('ci-workflows', () => {
 
     const result = reconcileComposedWorkflows({ brandRoot, liveTargets: ['web'], logger: quiet });
 
-    expect(result.removed).toStrictEqual(['.github/workflows/extension-publish.yml']);
-    expect(jetpack.exists(rootWorkflow(brandRoot, 'extension-publish.yml'))).toBe(false);
-    expect(jetpack.read(rootWorkflow(brandRoot, 'extension-smoke.yml'))).toBe(handWritten);
+    assert.deepStrictEqual(result.removed, ['.github/workflows/extension-publish.yml']);
+    assert.strictEqual(jetpack.exists(rootWorkflow(brandRoot, 'extension-publish.yml')), false);
+    assert.strictEqual(jetpack.read(rootWorkflow(brandRoot, 'extension-smoke.yml')), handWritten);
   });
 
   test('reconcile: a brand with no .github/workflows dir is a clean no-op', () => {
     const { brandRoot } = stageBrand({});
 
-    expect(reconcileComposedWorkflows({ brandRoot, liveTargets: [], logger: quiet })).toStrictEqual({ removed: [] });
+    assert.deepStrictEqual(reconcileComposedWorkflows({ brandRoot, liveTargets: [], logger: quiet }), { removed: [] });
   });
 
   test('the {{ installFirewall }} token renders the pinned action and its cmd shim, at the token\'s own indentation (#872)', () => {
@@ -612,7 +613,7 @@ describe('ci-workflows', () => {
     // Both steps land where the token stood, spelled as list items at its indent.
     // The shim is the Windows half: the action caches an EXTENSION-LESS `sfw` and
     // cmd.exe cannot run one, so a copy named `sfw.exe` goes beside it (#872).
-    expect(composed).toMatch(new RegExp([
+    assert.match(composed, new RegExp([
       '      - uses: actions/checkout@v4\\n',
       '(?:      #[^\\n]*\\n)*',
       '      - name: [^\\n]+\\n',
@@ -632,31 +633,31 @@ describe('ci-workflows', () => {
     ].join('')));
 
     // No token survives, and no template ever names the action itself
-    expect(composed).not.toMatch(/\{\{ installFirewall \}\}/);
-    expect(template).not.toMatch(/SocketDev/);
+    assert.doesNotMatch(composed, /\{\{ installFirewall \}\}/);
+    assert.doesNotMatch(template, /SocketDev/);
 
     // A `uses:` step is never scoped to the target: the action runs at the root
-    expect(composed).not.toMatch(/uses: SocketDev\/action@[^\n]*\n\s+working-directory:/);
+    assert.doesNotMatch(composed, /uses: SocketDev\/action@[^\n]*\n\s+working-directory:/);
     // ...while the install it wraps still is
-    expect(composed).toMatch(/working-directory: targets\/web\n\s+run: sfw npm ci/);
+    assert.match(composed, /working-directory: targets\/web\n\s+run: sfw npm ci/);
   });
 
   test('a template carrying no token is left exactly as it was (#872)', () => {
     const template = 'name: Build\n\njobs:\n  build:\n    steps:\n      - run: echo hi\n';
 
-    expect(composeWorkflow(template, { targetPath: 'targets/web', targetName: 'web' }).includes('SocketDev')).toBe(false);
+    assert.strictEqual(composeWorkflow(template, { targetPath: 'targets/web', targetName: 'web' }).includes('SocketDev'), false);
   });
 
   test('the REAL templates: every firewalled install job gets its binary from the pinned official action (#871)', () => {
     const templates = frameworkTemplates();
-    expect(templates.length, 'no framework template found').toBeTruthy();
+    assert.ok(templates.length, 'no framework template found');
 
     for (const template of templates) {
       // The npm launcher fetches the binary through GitHub's ANONYMOUS API and a
       // hosted runner's shared address exhausts that quota; the action downloads
       // with the job's own token. And no template quietly installs unfirewalled.
-      expect(template.contents, `${template.label}: installs the firewall through npm`).not.toMatch(/npm install -g sfw/);
-      expect(template.contents, `${template.label}: falls back to an unfirewalled install`).not.toMatch(/falling back to plain npm/);
+      assert.doesNotMatch(template.contents, /npm install -g sfw/, `${template.label}: installs the firewall through npm`);
+      assert.doesNotMatch(template.contents, /falling back to plain npm/, `${template.label}: falls back to an unfirewalled install`);
 
       const composed = composeWorkflow(template.contents, { targetPath: 'targets/extension', targetName: 'extension' });
       for (const job of jobBlocks(composed)) {
@@ -668,25 +669,25 @@ describe('ci-workflows', () => {
         }
 
         const action = job.search(/uses: SocketDev\/action@v\d+\.\d+\.\d+\n\s+with:\n\s+mode: firewall-free\n/);
-        expect(action, `${template.label}: a job runs sfw without installing it through the pinned action`).not.toBe(-1);
-        expect(action < install, `${template.label}: the firewall is installed after the install it wraps`).toBeTruthy();
+        assert.notStrictEqual(action, -1, `${template.label}: a job runs sfw without installing it through the pinned action`);
+        assert.ok(action < install, `${template.label}: the firewall is installed after the install it wraps`);
         // A `uses:` step is never scoped to the target: the action runs at the root
-        expect(job, `${template.label}: the action step was scoped`).not.toMatch(/uses: SocketDev\/action@[^\n]*\n\s+working-directory:/);
+        assert.doesNotMatch(job, /uses: SocketDev\/action@[^\n]*\n\s+working-directory:/, `${template.label}: the action step was scoped`);
 
         // And the Windows shim rides along on EVERY template (#872): a job that
         // forces `shell: cmd` (the desktop build does) cannot execute the
         // extension-less `sfw` the action caches on Windows. The `if` makes the
         // step a no-op on the other runners.
         const shim = job.search(new RegExp(`run: copy "\\$\\{\\{ steps\\.${FIREWALL_STEP_ID}\\.outputs\\.firewall-path-binary \\}\\}"`));
-        expect(shim, `${template.label}: the firewall is installed without the Windows cmd shim`).not.toBe(-1);
-        expect(action < shim && shim < install, `${template.label}: the shim does not sit between the action and the install it wraps`).toBeTruthy();
+        assert.notStrictEqual(shim, -1, `${template.label}: the firewall is installed without the Windows cmd shim`);
+        assert.ok(action < shim && shim < install, `${template.label}: the shim does not sit between the action and the install it wraps`);
       }
     }
   });
 
   test('the REAL templates: a framework verb runs THIS framework\'s own bin file by path, and no step runs npx ([#877](https://github.com/Omega-JS-Stack/omega/issues/877))', () => {
     const templates = frameworkTemplates();
-    expect(templates.length, 'no framework template found').toBeTruthy();
+    assert.ok(templates.length, 'no framework template found');
 
     for (const template of templates) {
       // Comments are allowed to NAME a command a human types on a laptop; steps
@@ -700,8 +701,8 @@ describe('ci-workflows', () => {
       // backend deploy ran a stranger's package with every secret in the job
       // env), and `npx --no-install omega-<framework>` needed a per-framework bin
       // that no longer exists.
-      expect(steps, `${template.label}: a step runs npx, which can reach the registry`).not.toMatch(/\bnpx\b/);
-      expect(steps, `${template.label}: names a removed per-framework bin`).not.toMatch(/\bomega-(backend|web|desktop|extension)\b/);
+      assert.doesNotMatch(steps, /\bnpx\b/, `${template.label}: a step runs npx, which can reach the registry`);
+      assert.doesNotMatch(steps, /\bomega-(backend|web|desktop|extension)\b/, `${template.label}: names a removed per-framework bin`);
 
       // What it runs instead: the framework's own bin FILE. Which package won
       // npm's shared-bin link is an install-order accident, so nothing here
@@ -709,23 +710,23 @@ describe('ci-workflows', () => {
       // npm hoists a workspace's dependencies there, out of reach of the
       // `./node_modules` a target-scoped step would see (#877, #898).
       const invocations = lines.filter((line) => line.includes('bin/omega'));
-      expect(invocations.length, `${template.label}: runs no framework verb at all`).toBeTruthy();
+      assert.ok(invocations.length, `${template.label}: runs no framework verb at all`);
 
       for (const line of invocations) {
-        expect(line.includes(frameworkBin(framework)), `${template.label}: \`${line.trim()}\` does not run ${framework}'s own bin by path (${frameworkBin(framework)})`).toBeTruthy();
+        assert.ok(line.includes(frameworkBin(framework)), `${template.label}: \`${line.trim()}\` does not run ${framework}'s own bin by path (${frameworkBin(framework)})`);
       }
     }
   });
 
   test('the REAL templates: every install names the ONE workspace token, and composition installs only this target ([#898](https://github.com/Omega-JS-Stack/omega/issues/898))', () => {
     const templates = frameworkTemplates();
-    expect(templates.length, 'no framework template found').toBeTruthy();
+    assert.ok(templates.length, 'no framework template found');
 
     for (const template of templates) {
       for (const line of installLines(template.contents)) {
         // One token, rendered from ONE devkit constant, so no template hand-types
         // a target path (a brand names its targets what it likes, #886).
-        expect(line.trim().endsWith(INSTALL_WORKSPACE_TOKEN), `${template.label}: \`${line.trim()}\` installs without the ${INSTALL_WORKSPACE_TOKEN} token`).toBeTruthy();
+        assert.ok(line.trim().endsWith(INSTALL_WORKSPACE_TOKEN), `${template.label}: \`${line.trim()}\` installs without the ${INSTALL_WORKSPACE_TOKEN} token`);
       }
 
       // Composed into a brand root, every install is scoped to the target the job
@@ -736,17 +737,17 @@ describe('ci-workflows', () => {
       // step already carries `working-directory: targets/<name>`.
       const composed = composeWorkflow(template.contents, { targetPath: 'targets/thing', targetName: 'thing' });
       for (const line of installLines(composed)) {
-        expect(line.trim().endsWith(INSTALL_WORKSPACE_FLAG), `${template.label}: composed, \`${line.trim()}\` installs the whole brand root`).toBeTruthy();
+        assert.ok(line.trim().endsWith(INSTALL_WORKSPACE_FLAG), `${template.label}: composed, \`${line.trim()}\` installs the whole brand root`);
       }
 
       // A STANDALONE target is its own repo root and declares no workspaces at
       // all, so the flag would refuse the install ("No workspaces found"). The
       // same renderer writes that copy, with the token and its space removed.
       const standalone = renderInstallWorkspace(template.contents);
-      expect(standalone, `${template.label}: a standalone copy keeps the raw token`).not.toMatch(/\{\{ installWorkspace \}\}/);
-      expect(standalone, `${template.label}: a standalone copy passes --workspace, which has no workspaces to name`).not.toMatch(/--workspace/);
+      assert.doesNotMatch(standalone, /\{\{ installWorkspace \}\}/, `${template.label}: a standalone copy keeps the raw token`);
+      assert.doesNotMatch(standalone, /--workspace/, `${template.label}: a standalone copy passes --workspace, which has no workspaces to name`);
       for (const line of installLines(standalone)) {
-        expect(line, `${template.label}: standalone, \`${line.trim()}\` is not a plain \`npm ci\``).toMatch(/npm(?:\.cmd)? ci$/);
+        assert.match(line, /npm(?:\.cmd)? ci$/, `${template.label}: standalone, \`${line.trim()}\` is not a plain \`npm ci\``);
       }
     }
   });
@@ -758,17 +759,17 @@ describe('ci-workflows', () => {
   // is how web deployed off local-era link entries while desktop refused them.
   test('the REAL templates: all four install with `npm ci`, composed as `sfw npm ci --workspace .` (#938)', () => {
     const templates = frameworkTemplates();
-    expect(templates.length, `expected the four framework templates, found ${templates.map((t) => t.label).join(', ')}`).toBe(4);
+    assert.strictEqual(templates.length, 4, `expected the four framework templates, found ${templates.map((t) => t.label).join(', ')}`);
 
     for (const template of templates) {
       const composed = composeWorkflow(template.contents, { targetPath: 'targets/thing', targetName: 'thing' });
       const lines = installLines(composed).map((line) => line.trim().replace(/^(?:- )?run: /, ''));
 
-      expect(lines.includes('sfw npm ci --workspace .'), `${template.label}: no \`sfw npm ci --workspace .\` install (got ${JSON.stringify(lines)})`).toBeTruthy();
+      assert.ok(lines.includes('sfw npm ci --workspace .'), `${template.label}: no \`sfw npm ci --workspace .\` install (got ${JSON.stringify(lines)})`);
       for (const line of lines) {
         // The cmd-shelled Windows legs spell it npm.cmd, and the self-hosted
         // signing box installs without the firewall (see deploys.md); still `ci`.
-        expect(line, `${template.label}: \`${line}\` is not \`npm ci\``).toMatch(/^(?:sfw )?npm(?:\.cmd)? ci --workspace \.$/);
+        assert.match(line, /^(?:sfw )?npm(?:\.cmd)? ci --workspace \.$/, `${template.label}: \`${line}\` is not \`npm ci\``);
       }
     }
   });
@@ -783,7 +784,7 @@ describe('ci-workflows', () => {
     const EXPECTED = { 'actions/checkout': 'v7', 'actions/setup-node': 'v7' };
     const templates = frameworkTemplates();
     // The four frameworks, and a fifth would join this pin the day it scaffolds one
-    expect(templates.length, `expected the four framework templates, found ${templates.map((t) => t.label).join(', ')}`).toBe(4);
+    assert.strictEqual(templates.length, 4, `expected the four framework templates, found ${templates.map((t) => t.label).join(', ')}`);
 
     for (const { label, contents } of templates) {
 
@@ -791,7 +792,7 @@ describe('ci-workflows', () => {
         const pinned = [...new Set([...contents.matchAll(new RegExp(`uses: ${action}@(\\S+)`, 'g'))].map(([, found]) => found))];
         // Empty means the template uses the action not at all, which is the same
         // defect from the other side: every one of the four does both.
-        expect(pinned, `${label}: ${action} is pinned to [${pinned.join(', ')}], not the one ${version} all four share`).toStrictEqual([version]);
+        assert.deepStrictEqual(pinned, [version], `${label}: ${action} is pinned to [${pinned.join(', ')}], not the one ${version} all four share`);
       }
     }
   });
@@ -800,10 +801,10 @@ describe('ci-workflows', () => {
   // verb it runs, so no template carries an env marker to let the bin through.
   test('the REAL templates: no workflow carries a root-dispatch marker', () => {
     const templates = frameworkTemplates();
-    expect(templates.length, `expected the four framework templates, found ${templates.map((t) => t.label).join(', ')}`).toBe(4);
+    assert.strictEqual(templates.length, 4, `expected the four framework templates, found ${templates.map((t) => t.label).join(', ')}`);
 
     for (const { label, contents } of templates) {
-      expect(contents.includes('OMEGA_ROOT_DISPATCH'), `${label}: the workflow still sets the root-dispatch marker`).toBe(false);
+      assert.strictEqual(contents.includes('OMEGA_ROOT_DISPATCH'), false, `${label}: the workflow still sets the root-dispatch marker`);
     }
   });
 
@@ -811,11 +812,11 @@ describe('ci-workflows', () => {
   // an em dash: neither the composer's header nor the web template may carry one.
   test('a composed workflow carries no em dash: the composer\'s header and the REAL web template', () => {
     const web = frameworkTemplates().find((entry) => entry.label === 'web/build.yml');
-    expect(web, 'the web build template is missing').toBeTruthy();
+    assert.ok(web, 'the web build template is missing');
 
     for (const [label, contents] of [['fixture', TEMPLATE], [web.label, web.contents]]) {
       const composed = composeWorkflow(contents, { targetPath: 'targets/web', targetName: 'web' });
-      expect(composed.includes('\u2014'), `${label}: the composed workflow carries an em dash`).toBe(false);
+      assert.strictEqual(composed.includes('\u2014'), false, `${label}: the composed workflow carries an em dash`);
     }
   });
 
@@ -828,6 +829,6 @@ describe('ci-workflows', () => {
 
     const result = reconcileComposedWorkflows({ brandRoot, liveTargets: ['web'], logger: quiet });
 
-    expect(result.removed).toStrictEqual(['.github/workflows/extension-publish.yml']);
+    assert.deepStrictEqual(result.removed, ['.github/workflows/extension-publish.yml']);
   });
 });

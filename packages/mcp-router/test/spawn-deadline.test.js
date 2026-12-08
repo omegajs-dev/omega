@@ -11,7 +11,8 @@
  * the shipped 30s default is untouched.
  */
 
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -88,28 +89,28 @@ describe('spawn-deadline', () => {
   test('a child that never finishes the handshake fails at the deadline', async () => {
     const result = await callTool('fixture-hang__ping', {});
 
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/Upstream "fixture-hang" failed: handshake did not finish within 1200ms/);
-    expect(result.elapsed >= DEADLINE_MS, `waited ${result.elapsed}ms, expected at least the deadline`).toBeTruthy();
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /Upstream "fixture-hang" failed: handshake did not finish within 1200ms/);
+    assert.ok(result.elapsed >= DEADLINE_MS, `waited ${result.elapsed}ms, expected at least the deadline`);
     // Generous, but far below the SDK's own 60s request timeout: what answered
     // here was the router's deadline, not the client giving up.
-    expect(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the deadline to answer`).toBeTruthy();
-    expect(starts(), 'one child was started').toBe(1);
+    assert.ok(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the deadline to answer`);
+    assert.strictEqual(starts(), 1, 'one child was started');
   });
 
   test('the failure is recorded and the next call spawns a fresh child', async () => {
     const rows = JSON.parse((await callTool('router__list_upstreams', {})).text);
     const row = rows.find((entry) => entry.name === 'fixture-hang');
-    expect(row.last_error).toMatch(/handshake did not finish within 1200ms/);
-    expect(row.spawned, 'no client is pinned to the dead child').toBe(false);
+    assert.match(row.last_error, /handshake did not finish within 1200ms/);
+    assert.strictEqual(row.spawned, false, 'no client is pinned to the dead child');
 
     const result = await callTool('fixture-hang__ping', {});
 
     // The wedge was a pending promise every later call awaited: this call would
     // never have reached a child at all, let alone a new one.
-    expect(starts(), 'the second call started its own child').toBe(2);
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/handshake did not finish within 1200ms/);
-    expect(result.elapsed >= DEADLINE_MS && result.elapsed < 15000, `waited ${result.elapsed}ms`).toBeTruthy();
+    assert.strictEqual(starts(), 2, 'the second call started its own child');
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /handshake did not finish within 1200ms/);
+    assert.ok(result.elapsed >= DEADLINE_MS && result.elapsed < 15000, `waited ${result.elapsed}ms`);
   });
 });

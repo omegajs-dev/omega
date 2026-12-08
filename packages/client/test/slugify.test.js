@@ -8,7 +8,8 @@
  * the edges. UJM deleted apostrophes, so a migrating brand's "Beginner's
  * Guides" category lives at /beginners-guides and must stay there.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { slugify } = require('../src/modules/slugify.js');
 
 // [input, slug, what the row proves]
@@ -30,7 +31,7 @@ const TABLE = [
 describe('slugify', () => {
   for (const [input, slug, proves] of TABLE) {
     test(`${JSON.stringify(input)} -> ${JSON.stringify(slug)}: ${proves}`, () => {
-      expect(slugify(input)).toBe(slug);
+      assert.strictEqual(slugify(input), slug);
     });
   }
 });

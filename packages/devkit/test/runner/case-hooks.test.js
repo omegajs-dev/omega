@@ -3,7 +3,8 @@
  * `cli.js` on a fixture under both isolation modes, so the one-process run and the
  * per-file child agree.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { runCli, tempPath, removeAll, takeFile } = require('./_fixtures/helpers.js');
 
 const MODES = ['none', 'process'];
@@ -23,12 +24,12 @@ describe('ctx.after and suite setup', () => {
     for (const isolation of MODES) {
       const { run, lines } = runRecorded('after-hooks', isolation);
 
-      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-      expect(lines.filter((l) => l.startsWith('pass:')), isolation).toStrictEqual(['pass:body', 'pass:b', 'pass:a']);
-      expect(lines.filter((l) => l.startsWith('fail:')), isolation).toStrictEqual(['fail:b', 'fail:a']);
+      assert.notStrictEqual(run.json, null, `${isolation}:\n${run.output}`);
+      assert.deepStrictEqual(lines.filter((l) => l.startsWith('pass:')), ['pass:body', 'pass:b', 'pass:a'], isolation);
+      assert.deepStrictEqual(lines.filter((l) => l.startsWith('fail:')), ['fail:b', 'fail:a'], isolation);
       const failed = byName(run.json, 'after runs on a failure');
-      expect(failed, isolation).toHaveProperty('status', 'fail');
-      expect(failed.error.message, isolation).toContain('own failure');
+      assert.strictEqual(failed.status, 'fail', isolation);
+      assert.ok(failed.error.message.includes('own failure'), isolation);
     }
   });
 
@@ -36,11 +37,12 @@ describe('ctx.after and suite setup', () => {
     for (const isolation of MODES) {
       const { run } = runRecorded('after-hooks', isolation);
 
-      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-      expect(byName(run.json, 'after runs in reverse on a pass'), isolation).toHaveProperty('status', 'pass');
+      assert.notStrictEqual(run.json, null, `${isolation}:\n${run.output}`);
+      const reversed = byName(run.json, 'after runs in reverse on a pass');
+      assert.strictEqual(reversed.status, 'pass', isolation);
       const thrown = byName(run.json, 'after throws on a pass');
-      expect(thrown, isolation).toHaveProperty('status', 'fail');
-      expect(thrown.error.message, isolation).toContain('after boom');
+      assert.strictEqual(thrown.status, 'fail', isolation);
+      assert.ok(thrown.error.message.includes('after boom'), isolation);
     }
   });
 
@@ -48,10 +50,10 @@ describe('ctx.after and suite setup', () => {
     for (const isolation of MODES) {
       const { run, lines } = runRecorded('suite-setup', isolation);
 
-      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-      expect(lines, isolation).toStrictEqual(['setup', 'first:true', 'second', 'third']);
-      expect(run.json.passed, isolation).toBe(3);
-      expect(run.status, isolation).toBe(0);
+      assert.notStrictEqual(run.json, null, `${isolation}:\n${run.output}`);
+      assert.deepStrictEqual(lines, ['setup', 'first:true', 'second', 'third'], isolation);
+      assert.strictEqual(run.json.passed, 3, isolation);
+      assert.strictEqual(run.status, 0, isolation);
     }
   });
 
@@ -59,14 +61,14 @@ describe('ctx.after and suite setup', () => {
     for (const isolation of MODES) {
       const { run, lines } = runRecorded('setup-fail', isolation);
 
-      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-      expect(run.json.tests.length, isolation).toBe(3);
+      assert.notStrictEqual(run.json, null, `${isolation}:\n${run.output}`);
+      assert.strictEqual(run.json.tests.length, 3, isolation);
       for (const test of run.json.tests) {
-        expect(test.status, `${isolation} ${test.name}`).toBe('fail');
-        expect(test.error.message, `${isolation} ${test.name}`).toContain('setup boom');
+        assert.strictEqual(test.status, 'fail', `${isolation} ${test.name}`);
+        assert.ok(test.error.message.includes('setup boom'), `${isolation} ${test.name}`);
       }
-      expect(lines, `${isolation}: no case body ran, cleanup did`).toStrictEqual(['cleanup']);
-      expect(run.status, isolation).toBe(1);
+      assert.deepStrictEqual(lines, ['cleanup'], `${isolation}: no case body ran, cleanup did`);
+      assert.strictEqual(run.status, 1, isolation);
     }
   });
 
@@ -74,12 +76,13 @@ describe('ctx.after and suite setup', () => {
     for (const isolation of MODES) {
       const { run, lines } = runRecorded('after-hang', isolation);
 
-      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
+      assert.notStrictEqual(run.json, null, `${isolation}:\n${run.output}`);
       const hung = byName(run.json, 'an after that never settles');
-      expect(hung, isolation).toHaveProperty('status', 'fail');
-      expect(hung.error.message, isolation).toContain('after hook timed out after 300ms');
-      expect(byName(run.json, 'the next case'), isolation).toHaveProperty('status', 'pass');
-      expect(lines, isolation).toStrictEqual(['body', 'older after', 'next case']);
+      assert.strictEqual(hung.status, 'fail', isolation);
+      assert.ok(hung.error.message.includes('after hook timed out after 300ms'), isolation);
+      const next = byName(run.json, 'the next case');
+      assert.strictEqual(next.status, 'pass', isolation);
+      assert.deepStrictEqual(lines, ['body', 'older after', 'next case'], isolation);
     }
   });
 
@@ -87,15 +90,16 @@ describe('ctx.after and suite setup', () => {
     for (const isolation of MODES) {
       const { run, lines } = runRecorded('setup-hang', isolation);
 
-      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
+      assert.notStrictEqual(run.json, null, `${isolation}:\n${run.output}`);
       for (const name of ['one', 'two']) {
         const test = byName(run.json, name);
-        expect(test, `${isolation} ${name}`).toHaveProperty('status', 'fail');
-        expect(test.error.message, `${isolation} ${name}`).toContain('setup timed out after 300ms');
+        assert.strictEqual(test.status, 'fail', `${isolation} ${name}`);
+        assert.ok(test.error.message.includes('setup timed out after 300ms'), `${isolation} ${name}`);
       }
-      expect(byName(run.json, 'the next suite runs'), isolation).toHaveProperty('status', 'pass');
-      expect([...lines].sort(), `${isolation}: no body ran, cleanup did`).toStrictEqual(['cleanup', 'next suite']);
-      expect(run.status, isolation).toBe(1);
+      const nextSuite = byName(run.json, 'the next suite runs');
+      assert.strictEqual(nextSuite.status, 'pass', isolation);
+      assert.deepStrictEqual([...lines].sort(), ['cleanup', 'next suite'], `${isolation}: no body ran, cleanup did`);
+      assert.strictEqual(run.status, 1, isolation);
     }
   });
 
@@ -103,11 +107,11 @@ describe('ctx.after and suite setup', () => {
     for (const isolation of MODES) {
       const { run } = runRecorded('cleanup-hang', isolation);
 
-      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-      expect(run.json.failed, `${isolation}: ${JSON.stringify(run.json.tests)}`).toBe(1);
+      assert.notStrictEqual(run.json, null, `${isolation}:\n${run.output}`);
+      assert.strictEqual(run.json.failed, 1, `${isolation}: ${JSON.stringify(run.json.tests)}`);
       const failure = run.json.tests.find((t) => t.status === 'fail');
-      expect(failure.error.message, isolation).toContain('cleanup timed out after 300ms');
-      expect(run.status, isolation).toBe(1);
+      assert.ok(failure.error.message.includes('cleanup timed out after 300ms'), isolation);
+      assert.strictEqual(run.status, 1, isolation);
     }
   });
 
@@ -115,10 +119,10 @@ describe('ctx.after and suite setup', () => {
     for (const isolation of MODES) {
       const { run, lines } = runRecorded('hooks-settle', isolation);
 
-      expect(run.json, `${isolation}:\n${run.output}`).not.toBeNull();
-      expect(run.json.tests.map((t) => `${t.name}:${t.status}`), isolation).toStrictEqual(['first:pass', 'second:pass']);
-      expect(lines, isolation).toStrictEqual(['setup', 'first', 'after', 'second', 'cleanup']);
-      expect(run.status, isolation).toBe(0);
+      assert.notStrictEqual(run.json, null, `${isolation}:\n${run.output}`);
+      assert.deepStrictEqual(run.json.tests.map((t) => `${t.name}:${t.status}`), ['first:pass', 'second:pass'], isolation);
+      assert.deepStrictEqual(lines, ['setup', 'first', 'after', 'second', 'cleanup'], isolation);
+      assert.strictEqual(run.status, 0, isolation);
     }
   });
 });

@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect, mock } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after, mock } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -92,17 +93,17 @@ describe('live-page', () => {
       await beforeHook();
       await beforeEachHook();
       const markup = loading('reading the board…');
-      expect(markup.includes('spinner-border'), 'the theme spinner').toBeTruthy();
-      expect(markup.includes('reading the board…'), 'and the sentence naming the read').toBeTruthy();
-      expect(markup.includes('aria-live="polite"'), 'announced to a screen reader').toBeTruthy();
+      assert.ok(markup.includes('spinner-border'), 'the theme spinner');
+      assert.ok(markup.includes('reading the board…'), 'and the sentence naming the read');
+      assert.ok(markup.includes('aria-live="polite"'), 'announced to a screen reader');
     });
 
     test('live-page > loading > escapes what it is handed', async () => {
       await beforeHook();
       await beforeEachHook();
       const markup = loading('<img src=x onerror=1>');
-      expect(!markup.includes('<img'), 'a message is text, never markup').toBeTruthy();
-      expect(markup.includes('&lt;img src=x onerror=1&gt;'), 'shown as the text it is').toBeTruthy();
+      assert.ok(!markup.includes('<img'), 'a message is text, never markup');
+      assert.ok(markup.includes('&lt;img src=x onerror=1&gt;'), 'shown as the text it is');
     });
 
     test('live-page > swap > writes once and leaves an unchanged section alone', async () => {
@@ -112,11 +113,11 @@ describe('live-page', () => {
       // real contract — swap compares against what IT wrote, never against the
       // DOM's own re-serialization of it.
       const host = { innerHTML: '' };
-      expect(swap(host, '<p>one</p>'), 'the first write happens').toBe(true);
-      expect(host.innerHTML, 'and lands').toBe('<p>one</p>');
-      expect(swap(host, '<p>one</p>'), 'the same markup is not written again').toBe(false);
-      expect(swap(host, '<p>two</p>'), 'different markup is').toBe(true);
-      expect(host.innerHTML, 'and replaces it').toBe('<p>two</p>');
+      assert.strictEqual(swap(host, '<p>one</p>'), true, 'the first write happens');
+      assert.strictEqual(host.innerHTML, '<p>one</p>', 'and lands');
+      assert.strictEqual(swap(host, '<p>one</p>'), false, 'the same markup is not written again');
+      assert.strictEqual(swap(host, '<p>two</p>'), true, 'different markup is');
+      assert.strictEqual(host.innerHTML, '<p>two</p>', 'and replaces it');
     });
 
     test('live-page > swap > keeps a separate last write per section', async () => {
@@ -125,14 +126,14 @@ describe('live-page', () => {
       const $a = { innerHTML: '' };
       const $b = { innerHTML: '' };
       swap($a, '<p>a</p>');
-      expect(swap($b, '<p>a</p>'), 'the same markup in another host is still new').toBe(true);
-      expect(swap($a, '<p>a</p>'), 'and the first host still knows what it holds').toBe(false);
+      assert.strictEqual(swap($b, '<p>a</p>'), true, 'the same markup in another host is still new');
+      assert.strictEqual(swap($a, '<p>a</p>'), false, 'and the first host still knows what it holds');
     });
 
     test('live-page > createFeedPoller > requires a fetcher', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(() => createFeedPoller({ feeds: {} })).toThrow(/requires a fetcher/);
+      assert.throws(() => createFeedPoller({ feeds: {} }), { message: /requires a fetcher/ });
     });
 
     test('live-page > createFeedPoller > refuses a feed the table does not declare', async () => {
@@ -140,7 +141,7 @@ describe('live-page', () => {
       await beforeEachHook();
       const { fetcher } = fetcherOf([]);
       const poller = createFeedPoller({ feeds: { board: { path: '/api/board', every: 1000 } }, fetcher });
-      await expect((() => poller.read('nonsense'))()).rejects.toThrow(/no feed named "nonsense"/);
+      await assert.rejects((() => poller.read('nonsense'))(), { message: /no feed named "nonsense"/ });
     });
 
     test('live-page > createFeedPoller > records a good read and stamps it', async () => {
@@ -151,11 +152,11 @@ describe('live-page', () => {
 
       await poller.read('board');
 
-      expect(calls, 'the declared path').toStrictEqual(['/api/board']);
-      expect(poller.state.feeds.board.ok, 'the read landed').toBe(true);
-      expect(poller.state.feeds.board.data, 'carrying the body').toStrictEqual({ issues: [1, 2] });
-      expect(poller.state.feeds.board.reason, 'with nothing to explain').toBe(null);
-      expect(poller.state.stamp.startsWith('updated '), 'and the page knows when').toBeTruthy();
+      assert.deepStrictEqual(calls, ['/api/board'], 'the declared path');
+      assert.strictEqual(poller.state.feeds.board.ok, true, 'the read landed');
+      assert.deepStrictEqual(poller.state.feeds.board.data, { issues: [1, 2] }, 'carrying the body');
+      assert.strictEqual(poller.state.feeds.board.reason, null, 'with nothing to explain');
+      assert.ok(poller.state.stamp.startsWith('updated '), 'and the page knows when');
     });
 
     test('live-page > createFeedPoller > counts a read in flight and lets go of it', async () => {
@@ -171,7 +172,7 @@ describe('live-page', () => {
 
       await poller.read('board');
 
-      expect(seen, 'one in flight, then none — the chrome spinner draws off this').toStrictEqual([1, 0]);
+      assert.deepStrictEqual(seen, [1, 0], 'one in flight, then none — the chrome spinner draws off this');
     });
 
     test('live-page > createFeedPoller > reports a failed first read with its status and reason', async () => {
@@ -182,11 +183,11 @@ describe('live-page', () => {
 
       await poller.read('board');
 
-      expect(poller.state.feeds.board.ok, 'it did not answer').toBe(false);
-      expect(poller.state.feeds.board.data, 'with no body').toBe(null);
-      expect(poller.state.feeds.board.status, 'the status off the thrown error').toBe(503);
-      expect(poller.state.feeds.board.reason, 'and the sentence to show').toBe('Request failed with status 503');
-      expect(poller.state.pending, 'a failure releases its in-flight slot too').toBe(0);
+      assert.strictEqual(poller.state.feeds.board.ok, false, 'it did not answer');
+      assert.strictEqual(poller.state.feeds.board.data, null, 'with no body');
+      assert.strictEqual(poller.state.feeds.board.status, 503, 'the status off the thrown error');
+      assert.strictEqual(poller.state.feeds.board.reason, 'Request failed with status 503', 'and the sentence to show');
+      assert.strictEqual(poller.state.pending, 0, 'a failure releases its in-flight slot too');
     });
 
     test('live-page > createFeedPoller > reports a transport failure that carries no status', async () => {
@@ -197,8 +198,8 @@ describe('live-page', () => {
 
       await poller.read('board');
 
-      expect(poller.state.feeds.board.status, 'unknown is null, never undefined on the page').toBe(null);
-      expect(poller.state.feeds.board.reason, 'the browser sentence survives').toBe('Failed to fetch');
+      assert.strictEqual(poller.state.feeds.board.status, null, 'unknown is null, never undefined on the page');
+      assert.strictEqual(poller.state.feeds.board.reason, 'Failed to fetch', 'the browser sentence survives');
     });
 
     test('live-page > createFeedPoller > keeps the last good answer when a refresh fails, marked stale', async () => {
@@ -213,9 +214,9 @@ describe('live-page', () => {
       await poller.read('board');
       await poller.read('board');
 
-      expect(poller.state.feeds.board.ok, 'the page still has a board').toBe(true);
-      expect(poller.state.feeds.board.data, 'the one it already had').toStrictEqual({ issues: [1] });
-      expect(poller.state.feeds.board.stale, 'named as stale, with why').toBe('Request failed with status 500');
+      assert.strictEqual(poller.state.feeds.board.ok, true, 'the page still has a board');
+      assert.deepStrictEqual(poller.state.feeds.board.data, { issues: [1] }, 'the one it already had');
+      assert.strictEqual(poller.state.feeds.board.stale, 'Request failed with status 500', 'named as stale, with why');
     });
 
     test('live-page > createFeedPoller > clears the stale mark when the feed answers again', async () => {
@@ -232,8 +233,8 @@ describe('live-page', () => {
       await poller.read('board');
       await poller.read('board');
 
-      expect(poller.state.feeds.board.data, 'the fresh answer replaces it').toStrictEqual({ issues: [1, 2] });
-      expect(poller.state.feeds.board.stale, 'and nothing is stale any more').toBe(undefined);
+      assert.deepStrictEqual(poller.state.feeds.board.data, { issues: [1, 2] }, 'the fresh answer replaces it');
+      assert.strictEqual(poller.state.feeds.board.stale, undefined, 'and nothing is stale any more');
     });
 
     test('live-page > createFeedPoller > does not keep a failure behind a failure — two misses in a row is the failure', async () => {
@@ -248,9 +249,9 @@ describe('live-page', () => {
       await poller.read('board');
       await poller.read('board');
 
-      expect(poller.state.feeds.board.ok, 'still down').toBe(false);
-      expect(poller.state.feeds.board.reason, 'saying the latest reason').toBe('second miss');
-      expect(poller.state.feeds.board.stale, 'a feed that never answered has nothing to hold').toBe(undefined);
+      assert.strictEqual(poller.state.feeds.board.ok, false, 'still down');
+      assert.strictEqual(poller.state.feeds.board.reason, 'second miss', 'saying the latest reason');
+      assert.strictEqual(poller.state.feeds.board.stale, undefined, 'a feed that never answered has nothing to hold');
     });
 
     test('live-page > createFeedPoller > names every feed that is not telling the truth', async () => {
@@ -273,10 +274,10 @@ describe('live-page', () => {
       });
 
       await poller.readAll(false);
-      expect(poller.staleFeeds(), 'the outright failure').toStrictEqual([{ name: 'board', reason: 'board is down' }]);
+      assert.deepStrictEqual(poller.staleFeeds(), [{ name: 'board', reason: 'board is down' }], 'the outright failure');
 
       await poller.readAll(false);
-      expect(poller.staleFeeds(), 'and a last-good answer behind a failed refresh, with the refresh reason').toStrictEqual([{ name: 'repos', reason: 'refresh missed' }]);
+      assert.deepStrictEqual(poller.staleFeeds(), [{ name: 'repos', reason: 'refresh missed' }], 'and a last-good answer behind a failed refresh, with the refresh reason');
     });
 
     test('live-page > createFeedPoller > reads every declared feed on readAll', async () => {
@@ -293,8 +294,8 @@ describe('live-page', () => {
 
       await poller.readAll(false);
 
-      expect(calls.sort(), 'both paths').toStrictEqual(['/api/board', '/api/repos']);
-      expect(Object.keys(poller.state.feeds).length, 'both results').toBe(2);
+      assert.deepStrictEqual(calls.sort(), ['/api/board', '/api/repos'], 'both paths');
+      assert.strictEqual(Object.keys(poller.state.feeds).length, 2, 'both results');
     });
 
     test('live-page > createFeedPoller > uses the fresh path only when a refresh asks and the feed offers one', async () => {
@@ -313,7 +314,7 @@ describe('live-page', () => {
       await poller.read('board', true);
       await poller.read('brief', true);
 
-      expect(calls, 'a poll is the plain path, a refresh takes the bypass, and a feed without one keeps its path').toStrictEqual(['/api/board', '/api/board?fresh=1', '/api/brief']);
+      assert.deepStrictEqual(calls, ['/api/board', '/api/board?fresh=1', '/api/brief'], 'a poll is the plain path, a refresh takes the bypass, and a feed without one keeps its path');
     });
 
     test('live-page > createFeedPoller > polls each feed on its own cadence until it is stopped', async (t) => {
@@ -339,26 +340,26 @@ describe('live-page', () => {
       });
 
       await poller.start();
-      expect(answers.slice().sort(), 'the first pass reads both once').toStrictEqual(['/fast', '/slow']);
+      assert.deepStrictEqual(answers.slice().sort(), ['/fast', '/slow'], 'the first pass reads both once');
 
       await poller.start();
-      expect(answers.length, 'starting twice does not read twice').toBe(2);
+      assert.strictEqual(answers.length, 2, 'starting twice does not read twice');
 
       // 100ms on the poller's clock: five fast cadences, and the slow feed's
       // has not come round even once
       mock.timers.tick(100);
-      expect(countOf('/fast'), 'the fast feed re-read on every one of its own cadences').toBe(6);
-      expect(countOf('/slow'), 'while the slow one has not come round yet').toBe(1);
+      assert.strictEqual(countOf('/fast'), 6, 'the fast feed re-read on every one of its own cadences');
+      assert.strictEqual(countOf('/slow'), 1, 'while the slow one has not come round yet');
 
       // 200ms in, the slow feed reads — once, on ITS cadence
       mock.timers.tick(100);
-      expect(countOf('/slow'), 'the slow feed reads when its own cadence lands').toBe(2);
-      expect(countOf('/fast'), 'and the fast one kept its own, unchanged').toBe(11);
+      assert.strictEqual(countOf('/slow'), 2, 'the slow feed reads when its own cadence lands');
+      assert.strictEqual(countOf('/fast'), 11, 'and the fast one kept its own, unchanged');
 
       poller.stop();
       const after = answers.length;
       mock.timers.tick(10000);
-      expect(answers.length, 'and a stopped poller reads nothing more').toBe(after);
+      assert.strictEqual(answers.length, after, 'and a stopped poller reads nothing more');
     });
 
     test('live-page > createFeedPoller > pauses its cadence in a hidden tab and resumes with one immediate read', async (t) => {
@@ -375,21 +376,21 @@ describe('live-page', () => {
       const poller = createFeedPoller({ feeds: { board: { path: '/board', every: 20 } }, fetcher });
 
       await poller.start();
-      expect(answers.length, 'the first pass reads once').toBe(1);
+      assert.strictEqual(answers.length, 1, 'the first pass reads once');
 
       mock.timers.tick(40);
-      expect(answers.length, 'and a visible tab keeps its cadence').toBe(3);
+      assert.strictEqual(answers.length, 3, 'and a visible tab keeps its cadence');
 
       visibility.hide();
       const covered = answers.length;
       mock.timers.tick(2000);
-      expect(answers.length, 'a covered tab reads nothing, however long it stays covered').toBe(covered);
+      assert.strictEqual(answers.length, covered, 'a covered tab reads nothing, however long it stays covered');
 
       visibility.show();
-      expect(answers.length, 'coming back reads ONCE, immediately').toBe(covered + 1);
+      assert.strictEqual(answers.length, covered + 1, 'coming back reads ONCE, immediately');
 
       mock.timers.tick(40);
-      expect(answers.length, 'and the cadence runs again from there').toBe(covered + 3);
+      assert.strictEqual(answers.length, covered + 3, 'and the cadence runs again from there');
 
       poller.stop();
       visibility.restore();
@@ -407,10 +408,10 @@ describe('live-page', () => {
       const poller = createFeedPoller({ feeds: { board: { path: '/board', every: 20 } }, fetcher });
 
       await poller.start();
-      expect(visibility.listeners(), 'a running poller watches the tab').toBe(1);
+      assert.strictEqual(visibility.listeners(), 1, 'a running poller watches the tab');
 
       poller.stop();
-      expect(visibility.listeners(), 'and a stopped one leaves nothing listening').toBe(0);
+      assert.strictEqual(visibility.listeners(), 0, 'and a stopped one leaves nothing listening');
 
       visibility.restore();
     });
@@ -434,7 +435,7 @@ describe('live-page', () => {
 
       const after = answers.length;
       await sleep(60);
-      expect(answers.length, 'no interval fires after a stop that beat the first pass').toBe(after);
+      assert.strictEqual(answers.length, after, 'no interval fires after a stop that beat the first pass');
     });
   }
 });

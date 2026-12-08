@@ -3,7 +3,8 @@
  * startServer's ready/fail scan on a plain node child. The stages themselves are the root `test:journey` lane, a real
  * outside-monorepo brand birth, and are exercised there, not here.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -81,13 +82,13 @@ describe('journey-harness', () => {
 
     try {
       const scrubbed = run.childEnv({}, { scrub: true });
-      expect(scrubbed.GH_CONFIG_DIR).toBe(path.join(logDir, 'gh'));
-      expect(scrubbed.XDG_CONFIG_HOME).toBe(path.join(logDir, 'xdg'));
-      expect(scrubbed.CLOUDSDK_CONFIG).toBe(path.join(logDir, 'gcloud'));
-      expect(scrubbed.GOOGLE_APPLICATION_CREDENTIALS).toBe(path.join(logDir, 'gcloud', 'application_default_credentials.json'));
+      assert.strictEqual(scrubbed.GH_CONFIG_DIR, path.join(logDir, 'gh'));
+      assert.strictEqual(scrubbed.XDG_CONFIG_HOME, path.join(logDir, 'xdg'));
+      assert.strictEqual(scrubbed.CLOUDSDK_CONFIG, path.join(logDir, 'gcloud'));
+      assert.strictEqual(scrubbed.GOOGLE_APPLICATION_CREDENTIALS, path.join(logDir, 'gcloud', 'application_default_credentials.json'));
 
       const plain = run.childEnv();
-      for (const key of STORED_LOGIN_VARS) expect(key in plain, key).toBe(false);
+      for (const key of STORED_LOGIN_VARS) assert.strictEqual(key in plain, false, key);
     } finally {
       for (const [key, value] of Object.entries(saved)) {
         if (value !== undefined) process.env[key] = value;
@@ -101,8 +102,8 @@ describe('journey-harness', () => {
     run.tempRoot = logDir;
 
     try {
-      expect(run.childEnv({}, { scrub: true }).OMEGA_HOME).toBe(path.join(logDir, 'omega-home'));
-      expect(run.childEnv().OMEGA_HOME).toBe(path.join(logDir, 'omega-home'));
+      assert.strictEqual(run.childEnv({}, { scrub: true }).OMEGA_HOME, path.join(logDir, 'omega-home'));
+      assert.strictEqual(run.childEnv().OMEGA_HOME, path.join(logDir, 'omega-home'));
     } finally {
       fs.rmSync(logDir, { recursive: true, force: true });
     }
@@ -110,23 +111,23 @@ describe('journey-harness', () => {
 
   test('latestRunFile picks the newest .omega/runs entry; null without one', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'journey-unit-'));
-    expect(latestRunFile(root)).toBe(null);
+    assert.strictEqual(latestRunFile(root), null);
 
     const runsDir = path.join(root, '.omega', 'runs');
     fs.mkdirSync(runsDir, { recursive: true });
-    expect(latestRunFile(root)).toBe(null); // empty dir
+    assert.strictEqual(latestRunFile(root), null); // empty dir
 
     fs.writeFileSync(path.join(runsDir, '2026-07-17T01-00-00.json'), '{}');
     fs.writeFileSync(path.join(runsDir, '2026-07-17T02-30-00.json'), '{}');
     fs.writeFileSync(path.join(runsDir, 'notes.txt'), 'ignored');
-    expect(latestRunFile(root)).toBe(path.join(runsDir, '2026-07-17T02-30-00.json'));
+    assert.strictEqual(latestRunFile(root), path.join(runsDir, '2026-07-17T02-30-00.json'));
 
     fs.rmSync(root, { recursive: true, force: true });
   });
 
   test('discoverBrandTargets returns package.json-bearing target dirs in journey order', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'journey-unit-'));
-    expect(discoverBrandTargets(root)).toStrictEqual([]); // no targets/ at all
+    assert.deepStrictEqual(discoverBrandTargets(root), []); // no targets/ at all
 
     for (const name of ['extension', 'backend', 'web', 'desktop', 'docs']) {
       fs.mkdirSync(path.join(root, 'targets', name), { recursive: true });
@@ -134,7 +135,7 @@ describe('journey-harness', () => {
     }
     fs.mkdirSync(path.join(root, 'targets', 'no-manifest')); // skipped: no package.json
 
-    expect(discoverBrandTargets(root).map((dir) => path.basename(dir))).toStrictEqual(['web', 'backend', 'desktop', 'extension', 'docs']);
+    assert.deepStrictEqual(discoverBrandTargets(root).map((dir) => path.basename(dir)), ['web', 'backend', 'desktop', 'extension', 'docs']);
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -142,16 +143,16 @@ describe('journey-harness', () => {
   // --- JourneyRun: one method per stage, no step recorder ---
   test('JourneyRun carries one method per stage plus finish, each taking no argument (the run state is its input)', () => {
     for (const name of [...STAGES, 'finish']) {
-      expect(JourneyRun.prototype[name], name).toBeTypeOf('function');
-      expect(JourneyRun.prototype[name].length, `${name} takes no argument`).toBe(0);
+      assert.strictEqual(typeof JourneyRun.prototype[name], 'function', name);
+      assert.strictEqual(JourneyRun.prototype[name].length, 0, `${name} takes no argument`);
     }
   });
 
   test('runJourney and step are gone; checkPreconditions, latestRunFile and discoverBrandTargets stay exported', () => {
-    expect('runJourney' in harness, 'runJourney export').toBe(false);
-    expect('step' in JourneyRun.prototype, 'JourneyRun.prototype.step').toBe(false);
+    assert.strictEqual('runJourney' in harness, false, 'runJourney export');
+    assert.strictEqual('step' in JourneyRun.prototype, false, 'JourneyRun.prototype.step');
     for (const name of ['checkPreconditions', 'latestRunFile', 'discoverBrandTargets']) {
-      expect(harness[name], name).toBeTypeOf('function');
+      assert.strictEqual(typeof harness[name], 'function', name);
     }
   });
 
@@ -159,9 +160,9 @@ describe('journey-harness', () => {
     const { run, logDir } = runInTempLogDir();
     try {
       for (const key of ['step', 'steps', 'stepsLog', 'status']) {
-        expect(run[key], key).toBeUndefined();
+        assert.strictEqual(run[key], undefined, key);
       }
-      expect(fs.existsSync(path.join(logDir, 'steps.log'))).toBe(false);
+      assert.strictEqual(fs.existsSync(path.join(logDir, 'steps.log')), false);
     } finally {
       fs.rmSync(logDir, { recursive: true, force: true });
     }
@@ -169,7 +170,7 @@ describe('journey-harness', () => {
 
   test('the harness source imports no steps-log', () => {
     const source = fs.readFileSync(HARNESS_PATH, 'utf8');
-    expect(/steps-log/.test(source), 'a steps-log mention').toBe(false);
+    assert.strictEqual(/steps-log/.test(source), false, 'a steps-log mention');
   });
 
   // --- startServer: ready lines resolve, a fail line rejects at once ---
@@ -183,7 +184,7 @@ describe('journey-harness', () => {
       timeout: 10000,
     });
     try {
-      await expect(server.ready).rejects.toThrow(/^dev failed on seed: Persona seeding failed: no trigger/);
+      await assert.rejects(server.ready, { message: /^dev failed on seed: Persona seeding failed: no trigger/ });
       await exitWithin(server.child, 5000);
     } finally {
       if (running(server.child)) await server.stop();
@@ -202,7 +203,7 @@ describe('journey-harness', () => {
     });
     try {
       await server.ready;
-      expect(server.matches.seeded[0]).toBe('✓ Personas seeded (91 accounts)');
+      assert.strictEqual(server.matches.seeded[0], '✓ Personas seeded (91 accounts)');
       await server.stop();
       await exitWithin(server.child, 5000);
     } finally {
@@ -217,7 +218,7 @@ describe('journey-harness', () => {
     try {
       run.complete = true;
       await run.finish();
-      expect(fs.existsSync(tempRoot)).toBe(false);
+      assert.strictEqual(fs.existsSync(tempRoot), false);
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
       fs.rmSync(logDir, { recursive: true, force: true });
@@ -228,8 +229,8 @@ describe('journey-harness', () => {
     const { run, logDir, lines, tempRoot } = runWithClonedBrand();
     try {
       await run.finish();
-      expect(fs.existsSync(path.join(run.brandRoot, 'package.json'))).toBe(true);
-      expect(lines.join('\n')).toContain(`brand kept for inspection: ${run.brandRoot}`);
+      assert.strictEqual(fs.existsSync(path.join(run.brandRoot, 'package.json')), true);
+      assert.ok(lines.join('\n').includes(`brand kept for inspection: ${run.brandRoot}`));
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
       fs.rmSync(logDir, { recursive: true, force: true });
@@ -242,7 +243,7 @@ describe('journey-harness', () => {
     try {
       run.complete = true;
       await run.finish();
-      expect(fs.existsSync(path.join(run.brandRoot, 'package.json'))).toBe(true);
+      assert.strictEqual(fs.existsSync(path.join(run.brandRoot, 'package.json')), true);
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
       fs.rmSync(logDir, { recursive: true, force: true });
@@ -261,7 +262,7 @@ describe('journey-harness', () => {
       }
 
       const detail = await run.sampleContent();
-      expect(detail).toMatch(new RegExp(`^11 posts, newest ${daysAgo(10)}`));
+      assert.match(detail, new RegExp(`^11 posts, newest ${daysAgo(10)}`));
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
       fs.rmSync(logDir, { recursive: true, force: true });
@@ -275,7 +276,7 @@ describe('journey-harness', () => {
       fs.mkdirSync(path.join(sampleRoot, '_posts'), { recursive: true });
       fs.writeFileSync(path.join(sampleRoot, '.gitignore'), '*\n');
 
-      await expect(run.sampleContent()).rejects.toThrow(/expected 11 sample posts, found 0/);
+      await assert.rejects(run.sampleContent(), { message: /expected 11 sample posts, found 0/ });
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
       fs.rmSync(logDir, { recursive: true, force: true });

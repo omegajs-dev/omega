@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { User } = require('@omega.js/account');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -19,9 +20,9 @@ describe('bindings', () => {
       await beforeHook();
       await beforeEachHook();
       const bindings = getOmega().bindings;
-      expect(typeof bindings.update === 'function').toBeTruthy();
-      expect(typeof bindings.getContext === 'function').toBeTruthy();
-      expect(typeof bindings.clear === 'function').toBeTruthy();
+      assert.strictEqual(typeof bindings.update, 'function');
+      assert.strictEqual(typeof bindings.getContext, 'function');
+      assert.strictEqual(typeof bindings.clear, 'function');
     });
 
     test('Bindings Module > should update and retrieve context', async () => {
@@ -30,8 +31,8 @@ describe('bindings', () => {
       const bindings = getOmega().bindings;
       bindings.update({ foo: 'bar', nested: { a: 1 } });
       const context = bindings.getContext();
-      expect(context.foo).toBe('bar');
-      expect(context.nested.a).toBe(1);
+      assert.strictEqual(context.foo, 'bar');
+      assert.strictEqual(context.nested.a, 1);
     });
 
     test('Bindings Module > should merge context on multiple updates', async () => {
@@ -41,8 +42,8 @@ describe('bindings', () => {
       bindings.update({ x: 1 });
       bindings.update({ y: 2 });
       const context = bindings.getContext();
-      expect(context.x).toBe(1);
-      expect(context.y).toBe(2);
+      assert.strictEqual(context.x, 1);
+      assert.strictEqual(context.y, 2);
     });
 
     test('Bindings Module > should clear context', async () => {
@@ -51,7 +52,7 @@ describe('bindings', () => {
       const bindings = getOmega().bindings;
       bindings.update({ data: 'value' });
       bindings.clear();
-      expect(bindings.getContext()).toStrictEqual({});
+      assert.deepStrictEqual(bindings.getContext(), {});
     });
   }
 
@@ -65,13 +66,13 @@ describe('bindings', () => {
       await beforeHook2();
       await beforeEachHook();
       const bindings = getOmega().bindings;
-      expect(bindings._evaluateCondition('count >= 5', { count: 5 })).toBe(true);
-      expect(bindings._evaluateCondition('count >= 5', { count: 4 })).toBe(false);
-      expect(bindings._evaluateCondition('count <= 5', { count: 5 })).toBe(true);
-      expect(bindings._evaluateCondition('count <= 5', { count: 6 })).toBe(false);
+      assert.strictEqual(bindings._evaluateCondition('count >= 5', { count: 5 }), true);
+      assert.strictEqual(bindings._evaluateCondition('count >= 5', { count: 4 }), false);
+      assert.strictEqual(bindings._evaluateCondition('count <= 5', { count: 5 }), true);
+      assert.strictEqual(bindings._evaluateCondition('count <= 5', { count: 6 }), false);
       // Plain > and < keep working
-      expect(bindings._evaluateCondition('count > 4', { count: 5 })).toBe(true);
-      expect(bindings._evaluateCondition('count < 4', { count: 5 })).toBe(false);
+      assert.strictEqual(bindings._evaluateCondition('count > 4', { count: 5 }), true);
+      assert.strictEqual(bindings._evaluateCondition('count < 4', { count: 5 }), false);
     });
   }
 
@@ -115,15 +116,15 @@ describe('bindings', () => {
 
         bindings.update({ auth: { user } });
 
-        expect($plan.textContent).toBe('pro');
-        expect($paid.hasAttribute('hidden')).toBe(false);
-        expect($free.hasAttribute('hidden')).toBe(true);
+        assert.strictEqual($plan.textContent, 'pro');
+        assert.strictEqual($paid.hasAttribute('hidden'), false);
+        assert.strictEqual($free.hasAttribute('hidden'), true);
 
         bindings.update({ auth: { user: new User() } });
 
-        expect($plan.textContent).toBe('basic');
-        expect($paid.hasAttribute('hidden')).toBe(true);
-        expect($free.hasAttribute('hidden')).toBe(false);
+        assert.strictEqual($plan.textContent, 'basic');
+        assert.strictEqual($paid.hasAttribute('hidden'), true);
+        assert.strictEqual($free.hasAttribute('hidden'), false);
       } finally {
         document.querySelectorAll = original;
         bindings.clear();

@@ -1,6 +1,6 @@
 # Testing
 
-@omega.js/client's suites run on the kit's runner (`workkit test`), one process per file. There is no browser and no jsdom: a hand-rolled setup file stands in for the browser globals the modules touch, and every suite drives the real modules from `src/` (or the built `dist/` where it pins the shipped output). The suite shape (`describe`, `test`, `before`, `after` and `expect` from the door `@omega.js/devkit/test`) and the pipeline the package sits in are in [docs/shared/testing.md](../shared/testing.md).
+@omega.js/client's suites run on the kit's runner (`workkit test`), one process per file. There is no browser and no jsdom: a hand-rolled setup file stands in for the browser globals the modules touch, and every suite drives the real modules from `src/` (or the built `dist/` where it pins the shipped output). The suite shape (`describe`, `test`, `before` and `after` from the door `@omega.js/devkit/test`, checks through `node:assert/strict` taken from Node) and the pipeline the package sits in are in [docs/shared/testing.md](../shared/testing.md).
 
 ## Running tests
 
@@ -17,7 +17,7 @@ node test/storage.test.js             # one file, run on its own
 
 | File | What it is |
 |---|---|
-| `test/*.test.js` | The suites: each registers its cases in one `describe` block, asserting through the door's `expect` |
+| `test/*.test.js` | The suites: each registers its cases in one `describe` block, asserting through `node:assert/strict` |
 | `test/setup.js` | The browser globals, set on load: every suite that touches them requires it right after the door (`require('./setup.js')`), and `test/helpers.js` requires it too. They are plain objects (`window` with `location`, `screen`, `matchMedia` and in-memory `localStorage`/`sessionStorage`; a minimal `document`; `navigator` with `clipboard` and an inert `serviceWorker`; `URL`, `URLSearchParams`, `self`). Every `addEventListener` call is recorded in `global.__omegaListeners` |
 | `test/helpers.js` | The shared harness (below). It requires `setup.js` itself, so a suite that loads it has the globals |
 
@@ -33,7 +33,8 @@ node test/storage.test.js             # one file, run on its own
 Every suite that requires the helper wires all three hooks the same way:
 
 ```js
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 

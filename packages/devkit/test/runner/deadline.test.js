@@ -5,7 +5,8 @@
  */
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { DEVKIT, cleanEnv, tempPath, takeFile, alive, endAlive } = require('./_fixtures/helpers.js');
 
 const DRIVE = path.join(__dirname, '_fixtures', 'deadline', 'drive.js');
@@ -56,10 +57,10 @@ const deadlines = (result) => result.tests.filter((t) => t.name === 'file deadli
 
 // The one `file deadline` failure of a run, after checking it is the only one.
 function theDeadline(t, run) {
-  expect(run.error, run.output).toBeNull();
+  assert.strictEqual(run.error, null, run.output);
   const found = deadlines(run.result);
-  expect(found.length, JSON.stringify(run.result.tests)).toBe(1);
-  expect(found[0].status).toBe('fail');
+  assert.strictEqual(found.length, 1, JSON.stringify(run.result.tests));
+  assert.strictEqual(found[0].status, 'fail');
   return found[0];
 }
 
@@ -68,24 +69,24 @@ describe('file deadline', () => {
     const run = drive(t, { fixture: 'deadline/linger', fileTimeout: FILE_TIMEOUT });
     const deadline = theDeadline(t, run);
 
-    expect(path.basename(deadline.file)).toBe('b-linger.test.js');
+    assert.strictEqual(path.basename(deadline.file), 'b-linger.test.js');
     const { message } = deadline.error;
-    expect(message).toContain(`file deadline ${FILE_TIMEOUT}ms`);
-    expect(message).toContain('b-linger.test.js');
-    expect(message).toContain('never exited');
-    expect(message).toContain('every case');
-    expect(run.result.failed, JSON.stringify(run.result.tests)).toBe(1);
+    assert.ok(message.includes(`file deadline ${FILE_TIMEOUT}ms`));
+    assert.ok(message.includes('b-linger.test.js'));
+    assert.ok(message.includes('never exited'));
+    assert.ok(message.includes('every case'));
+    assert.strictEqual(run.result.failed, 1, JSON.stringify(run.result.tests));
 
     const quick = run.result.tests.find((t) => t.name === 'a quick file passes and exits');
-    expect(quick, JSON.stringify(run.result.tests)).toHaveProperty('status', 'pass');
+    assert.strictEqual(quick.status, 'pass', JSON.stringify(run.result.tests));
   });
 
   test('case-2 a file whose case outwaits fileTimeout fails as file deadline, naming the case in flight', { timeout: 90000 }, (t) => {
     const run = drive(t, { fixture: 'deadline/in-flight', fileTimeout: FILE_TIMEOUT });
     const deadline = theDeadline(t, run);
 
-    expect(deadline.error.message).toContain(`file deadline ${FILE_TIMEOUT}ms`);
-    expect(deadline.error.message).toContain('waits on a reply that never comes');
+    assert.ok(deadline.error.message.includes(`file deadline ${FILE_TIMEOUT}ms`));
+    assert.ok(deadline.error.message.includes('waits on a reply that never comes'));
   });
 
   test('case-3 a detached child the file started is gone after the deadline, and the failure carries its command', { skip: (ON_WINDOWS && 'the runner sweeps no process tree on Windows') || false, timeout: 90000 }, (t) => {
@@ -93,10 +94,10 @@ describe('file deadline', () => {
     const deadline = theDeadline(t, run);
     const [sleep] = run.pids.sleep || [];
 
-    expect(sleep, run.output).toBeTruthy();
-    expect(alive(sleep), `sleep ${sleep} outlived the file`).toBe(false);
-    expect(alive(run.pids.pid[0]), 'the file process outlived its deadline').toBe(false);
-    expect(deadline.error.message).toContain('sleep 300');
+    assert.ok(sleep, run.output);
+    assert.strictEqual(alive(sleep), false, `sleep ${sleep} outlived the file`);
+    assert.strictEqual(alive(run.pids.pid[0]), false, 'the file process outlived its deadline');
+    assert.ok(deadline.error.message.includes('sleep 300'));
   });
 
   test('case-4 a file whose process ignores the terminate signal is gone once the run ends', { timeout: 90000 }, (t) => {
@@ -104,35 +105,35 @@ describe('file deadline', () => {
     theDeadline(t, run);
     const [pid] = run.pids.pid || [];
 
-    expect(pid, run.output).toBeTruthy();
-    expect(alive(pid), `the deaf file process ${pid} outlived the grace`).toBe(false);
+    assert.ok(pid, run.output);
+    assert.strictEqual(alive(pid), false, `the deaf file process ${pid} outlived the grace`);
   });
 
   test('case-5 files that exit inside fileTimeout report as before and read no process table', { timeout: 90000 }, (t) => {
     const run = drive(t, { fixture: 'pids', fileTimeout: 60000 });
-    expect(run.error, run.output).toBeNull();
-    expect(run.result.tests.map((t) => `${t.name}:${t.status}`).sort()).toStrictEqual(['records pid one:pass', 'records pid two:pass']);
-    expect(run.result.failed).toBe(0);
-    expect(run.reads, 'process table reads').toBe(0);
+    assert.strictEqual(run.error, null, run.output);
+    assert.deepStrictEqual(run.result.tests.map((t) => `${t.name}:${t.status}`).sort(), ['records pid one:pass', 'records pid two:pass']);
+    assert.strictEqual(run.result.failed, 0);
+    assert.strictEqual(run.reads, 0, 'process table reads');
 
     // The count sees the runner's reads: a file past its deadline makes one.
     const late = drive(t, { fixture: 'deadline/linger', fileTimeout: FILE_TIMEOUT });
-    expect(late.reads, late.output).toBeGreaterThanOrEqual(1);
+    assert.ok(late.reads >= (1), late.output);
   });
 
   test('case-6 createRunner refuses a fileTimeout that is not a whole number of 1 or more, naming the key', { timeout: 90000 }, () => {
     const { createRunner } = require('../../src/test/runner.js');
 
-    expect(() => createRunner({ ...BASE, isolation: 'process', fileTimeout: 60000 }), 'a valid config').not.toThrow();
+    assert.doesNotThrow(() => createRunner({ ...BASE, isolation: 'process', fileTimeout: 60000 }), 'a valid config');
     for (const fileTimeout of [0, 1.5, '60000']) {
-      expect(() => createRunner({ ...BASE, isolation: 'process', fileTimeout }), `fileTimeout ${JSON.stringify(fileTimeout)}`).toThrow('fileTimeout');
+      assert.throws(() => createRunner({ ...BASE, isolation: 'process', fileTimeout }), { message: /fileTimeout/ }, `fileTimeout ${JSON.stringify(fileTimeout)}`);
     }
   });
 
   test('case-7 createRunner refuses fileTimeout under isolation none, naming the key and the isolation', { timeout: 90000 }, () => {
     const { createRunner } = require('../../src/test/runner.js');
 
-    expect(() => createRunner({ ...BASE, isolation: 'none', fileTimeout: 60000 })).toThrow('fileTimeout');
-    expect(() => createRunner({ ...BASE, isolation: 'none', fileTimeout: 60000 })).toThrow("'none'");
+    assert.throws(() => createRunner({ ...BASE, isolation: 'none', fileTimeout: 60000 }), { message: /fileTimeout/ });
+    assert.throws(() => createRunner({ ...BASE, isolation: 'none', fileTimeout: 60000 }), { message: /'none'/ });
   });
 });

@@ -7,7 +7,8 @@
  * same document are never touched or counted as drift, and the dry-run
  * zero-mutation guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/directory/index.js');
@@ -89,68 +90,68 @@ function runService(config, { db, options = {} } = {}) {
 describe('directory', () => {
   // ─── Registry / defaults pins ────────────────────────────────────────────────
   test('directory: registered after server with the entry operation', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('server') + 1]).toBe('directory');
-    expect(OPERATIONS.directory.map((o) => o.name)).toStrictEqual(['entry']);
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('server') + 1], 'directory');
+    assert.deepStrictEqual(OPERATIONS.directory.map((o) => o.name), ['entry']);
   });
 
   test('directory: defaults are OFF — participation is never implicit', () => {
-    expect(DEFAULTS.directory).toStrictEqual({ enabled: false });
+    assert.deepStrictEqual(DEFAULTS.directory, { enabled: false });
   });
 
   // ─── Gate 1: opt-in ──────────────────────────────────────────────────────────
   test('directory: no directory config at all means no push', async () => {
     const result = await runService(brandConfig({ directory: null }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/directory\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /directory\.enabled/);
   });
 
   test('directory: directory.enabled = false skips the service', async () => {
     const result = await runService(brandConfig({ directory: { enabled: false } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/directory\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /directory\.enabled/);
   });
 
   test('directory: an empty directory block is not opt-in', async () => {
     // Presence is not consent — only `enabled: true` participates
     const result = await runService(brandConfig({ directory: {} }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/directory\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /directory\.enabled/);
   });
 
   // ─── Gate 2: a company to push into (#677) ───────────────────────────────────
   test('directory: a brand naming no company has no directory to push into', async () => {
     const result = await runService(brandConfig({ company: null }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/company/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /company/);
   });
 
   test('directory: a standalone resolution (id null) skips the same way', async () => {
     const result = await runService(brandConfig({ company: { id: null, name: 'Fixture Brand', url: BRAND.url, images: {} } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/company/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /company/);
   });
 
   test("directory: company.id 'self' still participates (the company is in its own directory)", async () => {
     const db = fakeDb({ getDoc: desiredEntry() });
     const result = await runService(brandConfig({ company: { id: 'self', name: 'Fixture Brand', url: BRAND.url, images: {} } }), { db });
-    expect(result.status).toBe('success');
-    expect(db.reads()).toStrictEqual([DOC_PATH]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.reads(), [DOC_PATH]);
   });
 
   // ─── Gate 3: demo no-op ──────────────────────────────────────────────────────
   test('directory: a demo-* brand no-ops even when it opts in (emulator-only, nothing live to reach)', async () => {
     const db = fakeDb(); // any call at all throws
     const result = await runService(brandConfig({ projectId: 'demo-fixture-brand' }), { db });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/demo-fixture-brand.*emulator-only/);
-    expect(db.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /demo-fixture-brand.*emulator-only/);
+    assert.deepStrictEqual(db.calls, []);
   });
 
   // ─── Credentials ─────────────────────────────────────────────────────────────
   test('directory: skips without DIRECTORY_SERVICE_ACCOUNT in .env', async () => {
     const result = await runService(brandConfig()); // no injected db → the creds check applies
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/DIRECTORY_SERVICE_ACCOUNT/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /DIRECTORY_SERVICE_ACCOUNT/);
   });
 
   // ─── Idempotence ─────────────────────────────────────────────────────────────
@@ -159,13 +160,13 @@ describe('directory', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(db.reads()).toStrictEqual([DOC_PATH]);
-    expect(result.output.entry.synced).toBe(true);
-    expect(result.output.entry.blocks).toStrictEqual(['sponsorships']);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.deepStrictEqual(db.reads(), [DOC_PATH]);
+    assert.strictEqual(result.output.entry.synced, true);
+    assert.deepStrictEqual(result.output.entry.blocks, ['sponsorships']);
     // no durable state — the directory doc IS the sync target
-    expect(result.state).toBe(null);
+    assert.strictEqual(result.state, null);
   });
 
   test('directory: key order differences are not drift', async () => {
@@ -183,8 +184,8 @@ describe('directory', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
   });
 
   test('directory: hub-owned fields on the same document are not drift', async () => {
@@ -195,8 +196,8 @@ describe('directory', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
   });
 
   // ─── The push ────────────────────────────────────────────────────────────────
@@ -205,9 +206,9 @@ describe('directory', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().map((c) => c.args)).toStrictEqual([[DOC_PATH, desiredEntry(), OWNED_SECTIONS]]);
-    expect(result.output.entry.created).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations().map((c) => c.args), [[DOC_PATH, desiredEntry(), OWNED_SECTIONS]]);
+    assert.strictEqual(result.output.entry.created, true);
   });
 
   test('directory: the write masks only the framework-owned sections', async () => {
@@ -217,7 +218,7 @@ describe('directory', () => {
 
     // A merge write, never a replace: everything the hub owns survives, and a
     // section dropped from config is still removed (its path stays in the mask).
-    expect(db.mutations()[0].args[2]).toStrictEqual(['brand', 'github', 'sponsorships']);
+    assert.deepStrictEqual(db.mutations()[0].args[2], ['brand', 'github', 'sponsorships']);
   });
 
   test('directory: a changed sponsorship price is drift and is pushed', async () => {
@@ -227,9 +228,9 @@ describe('directory', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().map((c) => c.args)).toStrictEqual([[DOC_PATH, desiredEntry(), OWNED_SECTIONS]]);
-    expect(result.output.entry.updated).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations().map((c) => c.args), [[DOC_PATH, desiredEntry(), OWNED_SECTIONS]]);
+    assert.strictEqual(result.output.entry.updated, true);
   });
 
   test('directory: drifted brand identity is pushed', async () => {
@@ -239,7 +240,7 @@ describe('directory', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(db.mutations().map((c) => c.args[1])).toStrictEqual([desiredEntry()]);
+    assert.deepStrictEqual(db.mutations().map((c) => c.args[1]), [desiredEntry()]);
   });
 
   test('directory: an undeclared block is omitted from the entry (and its removal is masked)', async () => {
@@ -247,12 +248,12 @@ describe('directory', () => {
 
     const result = await runService(brandConfig({ sponsorships: null }), { db });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const [path, data, mask] = db.mutations()[0].args;
-    expect(path).toBe(DOC_PATH);
-    expect(Object.keys(data)).toStrictEqual(['brand', 'github']);
-    expect(mask.includes('sponsorships'), 'the mask still names the dropped block, so the directory loses it too').toBeTruthy();
-    expect(result.output.entry.blocks).toStrictEqual([]);
+    assert.strictEqual(path, DOC_PATH);
+    assert.deepStrictEqual(Object.keys(data), ['brand', 'github']);
+    assert.ok(mask.includes('sponsorships'), 'the mask still names the dropped block, so the directory loses it too');
+    assert.deepStrictEqual(result.output.entry.blocks, []);
   });
 
   test('directory: an empty sponsorships block is not a declared block', async () => {
@@ -260,7 +261,7 @@ describe('directory', () => {
 
     await runService(brandConfig({ sponsorships: {} }), { db });
 
-    expect(Object.keys(db.mutations()[0].args[1])).toStrictEqual(['brand', 'github']);
+    assert.deepStrictEqual(Object.keys(db.mutations()[0].args[1]), ['brand', 'github']);
   });
 
   test('directory: the repo slug comes from the shared derivation, not a local one', async () => {
@@ -272,7 +273,7 @@ describe('directory', () => {
 
     await runService(config, { db });
 
-    expect(db.mutations()[0].args[1].github).toStrictEqual({
+    assert.deepStrictEqual(db.mutations()[0].args[1].github, {
       owner: 'Renamed-Org',
       name: 'fixture-brand-omega',
       slug: 'Renamed-Org/fixture-brand-omega',
@@ -286,7 +287,7 @@ describe('directory', () => {
 
     await runService(config, { db });
 
-    expect(Object.keys(db.mutations()[0].args[1])).toStrictEqual(['brand', 'sponsorships']);
+    assert.deepStrictEqual(Object.keys(db.mutations()[0].args[1]), ['brand', 'sponsorships']);
   });
 
   test('directory: a brand with no url pushes identity without one', async () => {
@@ -296,7 +297,7 @@ describe('directory', () => {
 
     await runService(config, { db });
 
-    expect(db.mutations()[0].args[1].brand).toStrictEqual({ id: BRAND.id, name: BRAND.name });
+    assert.deepStrictEqual(db.mutations()[0].args[1].brand, { id: BRAND.id, name: BRAND.name });
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
@@ -307,10 +308,10 @@ describe('directory', () => {
 
     const result = await runService(brandConfig(), { db, options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(result.output.entry.planned).toBe('update');
-    expect(result.state).toBe(null);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.strictEqual(result.output.entry.planned, 'update');
+    assert.strictEqual(result.state, null);
   });
 
   test('directory: dry run on a missing entry plans a create', async () => {
@@ -318,7 +319,7 @@ describe('directory', () => {
 
     const result = await runService(brandConfig(), { db, options: { dryRun: true } });
 
-    expect(db.mutations()).toStrictEqual([]);
-    expect(result.output.entry.planned).toBe('create');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.strictEqual(result.output.entry.planned, 'create');
   });
 });

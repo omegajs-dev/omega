@@ -5,7 +5,8 @@
  * In a terminal, or with no `gh` at all, it stays an error. The `gh` is the
  * fake on PATH (test/lib/fake-gh.js); nothing here reaches GitHub.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -53,9 +54,9 @@ describe('repo-signed-out', () => {
 
       const result = await walk();
 
-      expect(result.status, JSON.stringify(result)).toBe('skipped');
-      expect(result.missingEnv).toStrictEqual(['GH_TOKEN']);
-      expect(result.reason).toMatch(/gh auth login/);
+      assert.strictEqual(result.status, 'skipped', JSON.stringify(result));
+      assert.deepStrictEqual(result.missingEnv, ['GH_TOKEN']);
+      assert.match(result.reason, /gh auth login/);
     });
   });
 
@@ -67,8 +68,8 @@ describe('repo-signed-out', () => {
 
       const result = await walk();
 
-      expect(result.status, JSON.stringify(result)).toBe('error');
-      expect(String(result.error).includes(SIGN_IN_LINE), result.error).toBeTruthy();
+      assert.strictEqual(result.status, 'error', JSON.stringify(result));
+      assert.ok(String(result.error).includes(SIGN_IN_LINE), result.error);
     });
   });
 
@@ -78,8 +79,8 @@ describe('repo-signed-out', () => {
 
       const result = await walk();
 
-      expect(result.status, JSON.stringify(result)).toBe('error');
-      expect(String(result.error).includes(INSTALL_LINE), result.error).toBeTruthy();
+      assert.strictEqual(result.status, 'error', JSON.stringify(result));
+      assert.ok(String(result.error).includes(INSTALL_LINE), result.error);
     });
   });
 
@@ -87,8 +88,8 @@ describe('repo-signed-out', () => {
     const text = jetpack.read(JOURNEY);
     const allowed = /allowedServiceErrors:\s*\[([^\]]*)\]/.exec(text);
 
-    expect(allowed, 'the journey lane declares its allowed service errors').toBeTruthy();
+    assert.ok(allowed, 'the journey lane declares its allowed service errors');
     const names = [...allowed[1].matchAll(/['"]([^'"]+)['"]/g)].map((match) => match[1]);
-    expect(!names.includes('repo'), `allowed: ${names.join(', ')}`).toBeTruthy();
+    assert.ok(!names.includes('repo'), `allowed: ${names.join(', ')}`);
   });
 });

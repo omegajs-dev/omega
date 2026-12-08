@@ -10,7 +10,8 @@
  *
  * Run: node --test scripts/skill-claims.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -198,79 +199,79 @@ const BRAND_ROOT = path.join(BRANDS_DIR, 'playground-omega');
 describe('skill-claims', () => {
   test('checker: a missing repo path is reported', () => {
     const found = checkSkill('fixture', 'Read `docs/web/index.md` then `docs/nope/gone.md`.', FIXTURE_SURFACE);
-    expect(found).toStrictEqual(['fixture: repo path "docs/nope/gone.md" does not exist']);
+    assert.deepStrictEqual(found, ['fixture: repo path "docs/nope/gone.md" does not exist']);
   });
 
   test('checker: trailing punctuation is stripped before the path is checked', () => {
-    expect(checkSkill('fixture', 'The guide is docs/web/index.md.', FIXTURE_SURFACE)).toStrictEqual([]);
+    assert.deepStrictEqual(checkSkill('fixture', 'The guide is docs/web/index.md.', FIXTURE_SURFACE), []);
   });
 
   test('checker: an #anchor or glued ? ends the path claim', () => {
     const source = 'See docs/web/index.md#components — or is it docs/web/index.md?';
-    expect(checkSkill('fixture', source, FIXTURE_SURFACE)).toStrictEqual([]);
+    assert.deepStrictEqual(checkSkill('fixture', source, FIXTURE_SURFACE), []);
   });
 
   test('checker: placeholders and globs are not paths', () => {
     const source = 'Guides live at docs/<framework>/index.md and tests at scripts/*.test.js.';
-    expect(checkSkill('fixture', source, FIXTURE_SURFACE)).toStrictEqual([]);
+    assert.deepStrictEqual(checkSkill('fixture', source, FIXTURE_SURFACE), []);
   });
 
   test('checker: a consumer node_modules path is translated into packages/', () => {
     const source = 'Read `node_modules/@omega.js/web/README.md` and `node_modules/@omega.js/web/NOPE.md`.';
-    expect(checkSkill('fixture', source, FIXTURE_SURFACE)).toStrictEqual([
+    assert.deepStrictEqual(checkSkill('fixture', source, FIXTURE_SURFACE), [
       'fixture: consumer path "node_modules/@omega.js/web/NOPE.md" does not resolve to packages/web/NOPE.md',
     ]);
   });
 
   test('checker: an unknown omega: skill is reported, other namespaces are ignored', () => {
     const source = 'Invoke `omega:web`, then `omega:ghost`, then `workkit:scout`.';
-    expect(checkSkill('fixture', source, FIXTURE_SURFACE)).toStrictEqual([
+    assert.deepStrictEqual(checkSkill('fixture', source, FIXTURE_SURFACE), [
       'fixture: skill reference "omega:ghost" names no skill the plugin ships',
     ]);
   });
 
   test('checker: an unknown @omega.js package is reported', () => {
     const source = '`@omega.js/web` embeds `@omega.js/phantom`.';
-    expect(checkSkill('fixture', source, FIXTURE_SURFACE)).toStrictEqual([
+    assert.deepStrictEqual(checkSkill('fixture', source, FIXTURE_SURFACE), [
       'fixture: package "@omega.js/phantom" is not a package in packages/',
     ]);
   });
 
   test('checker: an undispatchable CLI verb is reported', () => {
     const source = 'Run `omega dev`, never `npx omega vanish`.';
-    expect(checkSkill('fixture', source, FIXTURE_SURFACE)).toStrictEqual([
+    assert.deepStrictEqual(checkSkill('fixture', source, FIXTURE_SURFACE), [
       'fixture: CLI verb "vanish" is not dispatchable by any framework CLI',
     ]);
   });
 
   test('checker: prose after the word omega is not a CLI verb', () => {
-    expect(checkSkill('fixture', 'The omega monorepo ships the omega plugin.', FIXTURE_SURFACE)).toStrictEqual([]);
+    assert.deepStrictEqual(checkSkill('fixture', 'The omega monorepo ships the omega plugin.', FIXTURE_SURFACE), []);
   });
 
   test('checker: a clean skill reports nothing', () => {
     const source = 'Read docs/web/index.md, invoke `omega:web`, run `omega dev` on `@omega.js/web`.';
-    expect(checkSkill('fixture', source, FIXTURE_SURFACE)).toStrictEqual([]);
+    assert.deepStrictEqual(checkSkill('fixture', source, FIXTURE_SURFACE), []);
   });
 
   // --- the live scan ---
   test('surface: the repo answers with skills, packages, and CLI verbs', () => {
     const surface = liveSurface();
-    expect(surface.skills.includes('main'), 'the hub skill is missing').toBeTruthy();
-    expect(surface.packages.has('@omega.js/web'), '@omega.js/web is missing from packages/').toBeTruthy();
-    expect(surface.verbs.has('deploy'), 'no framework CLI dispatches deploy').toBeTruthy();
+    assert.ok(surface.skills.includes('main'), 'the hub skill is missing');
+    assert.ok(surface.packages.has('@omega.js/web'), '@omega.js/web is missing from packages/');
+    assert.ok(surface.verbs.has('deploy'), 'no framework CLI dispatches deploy');
   });
 
   test('init: every npm script and brand config path the skill names exists at a brand root', () => {
     const file = path.join(SKILLS_DIR, 'init', 'SKILL.md');
-    expect(fs.existsSync(file), 'the init skill ships').toBeTruthy();
+    assert.ok(fs.existsSync(file), 'the init skill ships');
     const source = fs.readFileSync(file, 'utf8');
     const { scripts } = JSON.parse(fs.readFileSync(path.join(BRAND_ROOT, 'package.json'), 'utf8'));
 
     const named = [...source.matchAll(/`npm (?:run ([a-z][\w:-]*)|(start|test)\b)/g)].map((match) => match[1] || match[2]);
-    expect([...new Set(named)].filter((script) => !(script in scripts)), 'npm scripts a brand root lacks').toStrictEqual([]);
+    assert.deepStrictEqual([...new Set(named)].filter((script) => !(script in scripts)), [], 'npm scripts a brand root lacks');
 
     const paths = matchAll(source, /`(config\/[^`\s]+)`/g, 1).filter((token) => !isPlaceholder(token));
-    expect(paths.filter((rel) => !fs.existsSync(path.join(BRAND_ROOT, rel))), 'config paths a brand root lacks').toStrictEqual([]);
+    assert.deepStrictEqual(paths.filter((rel) => !fs.existsSync(path.join(BRAND_ROOT, rel))), [], 'config paths a brand root lacks');
   });
 
   test('skills: every claim in every SKILL.md holds against the live repo', () => {
@@ -282,6 +283,6 @@ describe('skill-claims', () => {
       violations.push(...checkSkill(skill, source, surface));
     }
 
-    expect(violations, `stale skill claims:\n  ${violations.join('\n  ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(violations, [], `stale skill claims:\n  ${violations.join('\n  ')}`);
   });
 });

@@ -8,8 +8,8 @@
  * refusal proves a non-finite path is never written, and the integration
  * case renders the real font that found the bug when it is installed.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const opentype = require('opentype.js');
@@ -38,10 +38,10 @@ describe('svg-logo-generator', () => {
     // Red: upstream's own renderer poisons this path
     const path = new opentype.Path();
     path.extend(SEMIBOLD_N_SEGMENT);
-    expect(path.toPathData(4)).toMatch(/NaN/);
+    assert.match(path.toPathData(4), /NaN/);
 
     // Green: ours rounds correctly
-    expect(renderPathData(SEMIBOLD_N_SEGMENT)).toBe('M0 0L18-26.496Z');
+    assert.strictEqual(renderPathData(SEMIBOLD_N_SEGMENT), 'M0 0L18-26.496Z');
   });
 
   test('svg-logo-generator: every command type packs like SVG path data', () => {
@@ -53,7 +53,7 @@ describe('svg-logo-generator', () => {
       { type: 'Z' },
     ]);
 
-    expect(rendered).toBe('M1.5-2L3 4C1-1 2-2 3-3Q0.1235 5 6 7Z');
+    assert.strictEqual(rendered, 'M1.5-2L3 4C1-1 2-2 3-3Q0.1235 5 6 7Z');
   });
 
   // ─── The refusal ─────────────────────────────────────────────────────────────
@@ -70,12 +70,12 @@ describe('svg-logo-generator', () => {
 
   test('svg-logo-generator: the wordmark that found the bug renders clean', semiboldOptions, () => {
     const loaded = loadFont('SourceSansPro-Semibold', os.tmpdir());
-    expect(loaded, 'the installed font resolves').toBeTruthy();
+    assert.ok(loaded, 'the installed font resolves');
 
     const svg = generateWordmark('Notifly', loaded.font, loaded.fontPath);
 
-    expect(svg).not.toMatch(/NaN|Infinity/);
+    assert.doesNotMatch(svg, /NaN|Infinity/);
     const pathData = svg.match(/<path d="([^"]+)"/)[1];
-    expect(pathData.length > 200, `wordmark path is substantial (got ${pathData.length} chars)`).toBeTruthy();
+    assert.ok(pathData.length > 200, `wordmark path is substantial (got ${pathData.length} chars)`);
   });
 });

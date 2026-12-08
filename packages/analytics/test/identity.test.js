@@ -6,7 +6,8 @@
  * package), so a normalizer that quietly changes what it feeds the hash fails
  * here instead of silently matching nobody on a live pixel.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -22,36 +23,36 @@ const TIKTOK_PHONE_HASH = 'abbf04d6f629b136344993dfb197f1fd9296f712eaf103ebc22b1
 describe('identity', () => {
   test('email normalizes to trimmed + lowercase, whatever the visitor typed', () => {
     for (const written of ['user@example.com', 'USER@Example.COM', '  User@Example.com  ', '\tuser@example.com\n']) {
-      expect(identity.normalizeEmail(written), `"${written}" normalizes`).toBe('user@example.com');
+      assert.strictEqual(identity.normalizeEmail(written), 'user@example.com', `"${written}" normalizes`);
     }
 
-    expect(identity.normalizeEmail(), 'no email normalizes to nothing').toBe('');
-    expect(identity.normalizeEmail(null), 'a null email normalizes to nothing').toBe('');
+    assert.strictEqual(identity.normalizeEmail(), '', 'no email normalizes to nothing');
+    assert.strictEqual(identity.normalizeEmail(null), '', 'a null email normalizes to nothing');
   });
 
   test('Meta takes bare digits and TikTok takes E.164 — the same number, two match keys', () => {
     for (const written of ['+14155550142', '+1 (415) 555-0142', '+1 415-555-0142', ' +1.415.555.0142 ']) {
-      expect(identity.metaPhone(written), `Meta strips everything but the digits of "${written}"`).toBe('14155550142');
-      expect(identity.tiktokPhone(written), `TikTok keeps the plus on "${written}"`).toBe('+14155550142');
+      assert.strictEqual(identity.metaPhone(written), '14155550142', `Meta strips everything but the digits of "${written}"`);
+      assert.strictEqual(identity.tiktokPhone(written), '+14155550142', `TikTok keeps the plus on "${written}"`);
     }
   });
 
   test('an absent phone normalizes to nothing on both — never a lone plus', () => {
     for (const absent of [undefined, null, '', '   ', '()- ']) {
-      expect(identity.metaPhone(absent), `Meta: ${JSON.stringify(absent)}`).toBe('');
-      expect(identity.tiktokPhone(absent), `TikTok: ${JSON.stringify(absent)} never becomes "+"`).toBe('');
+      assert.strictEqual(identity.metaPhone(absent), '', `Meta: ${JSON.stringify(absent)}`);
+      assert.strictEqual(identity.tiktokPhone(absent), '', `TikTok: ${JSON.stringify(absent)} never becomes "+"`);
     }
   });
 
   test('sha256 is the platforms\' hex digest, and nothing hashes to a shared junk key', async () => {
-    expect(await identity.sha256(identity.normalizeEmail('  USER@Example.com '))).toBe(EMAIL_HASH);
-    expect(await identity.sha256(identity.metaPhone('+1 (415) 555-0142'))).toBe(META_PHONE_HASH);
-    expect(await identity.sha256(identity.tiktokPhone('+1 (415) 555-0142'))).toBe(TIKTOK_PHONE_HASH);
+    assert.strictEqual(await identity.sha256(identity.normalizeEmail('  USER@Example.com ')), EMAIL_HASH);
+    assert.strictEqual(await identity.sha256(identity.metaPhone('+1 (415) 555-0142')), META_PHONE_HASH);
+    assert.strictEqual(await identity.sha256(identity.tiktokPhone('+1 (415) 555-0142')), TIKTOK_PHONE_HASH);
 
-    expect(META_PHONE_HASH, 'the two specs are genuinely different digests').not.toBe(TIKTOK_PHONE_HASH);
+    assert.notStrictEqual(META_PHONE_HASH, TIKTOK_PHONE_HASH, 'the two specs are genuinely different digests');
 
     for (const nothing of [undefined, null, '']) {
-      expect(await identity.sha256(nothing), 'an absent value hashes to null, not to the digest of ""').toBe(null);
+      assert.strictEqual(await identity.sha256(nothing), null, 'an absent value hashes to null, not to the digest of ""');
     }
   });
 
@@ -64,8 +65,8 @@ describe('identity', () => {
     delete globalThis.crypto;
     t.after(() => Object.defineProperty(globalThis, 'crypto', real));
 
-    expect(globalThis.crypto?.subtle, 'the page digest is genuinely gone').toBe(undefined);
-    expect(await identity.sha256('user@example.com')).toBe(EMAIL_HASH);
+    assert.strictEqual(globalThis.crypto?.subtle, undefined, 'the page digest is genuinely gone');
+    assert.strictEqual(await identity.sha256('user@example.com'), EMAIL_HASH);
   });
 
   test('a BROWSER with no crypto.subtle hashes to null — never a rejection', async () => {
@@ -86,7 +87,7 @@ describe('identity', () => {
     globalThis.process = realProcess;
     Object.defineProperty(globalThis, 'crypto', realCrypto);
 
-    expect(await digest, 'no digest anywhere identifies nobody, quietly').toBe(null);
+    assert.strictEqual(await digest, null, 'no digest anywhere identifies nobody, quietly');
   });
 
   test('the node specifier is never a literal — a browser bundle cannot resolve it', () => {
@@ -94,7 +95,7 @@ describe('identity', () => {
 
     // esbuild builds the web bundle for the browser and fails the WHOLE build on a
     // builtin it cannot resolve, so the specifier stays behind a variable.
-    expect(source, 'the fallback reads its specifier from a variable').toMatch(/require\(NODE_CRYPTO\)/);
-    expect(source, 'and never as a literal').not.toMatch(/require\(\s*['"](node:)?crypto['"]\s*\)/);
+    assert.match(source, /require\(NODE_CRYPTO\)/, 'the fallback reads its specifier from a variable');
+    assert.doesNotMatch(source, /require\(\s*['"](node:)?crypto['"]\s*\)/, 'and never as a literal');
   });
 });

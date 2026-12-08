@@ -8,7 +8,8 @@
  * `--force` override, and the missing/corrupt cache falling back to a full
  * run that rewrites the file.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -90,18 +91,18 @@ describe('update', () => {
     const { root, targetPath } = stageBrand();
 
     const first = await run(root, targetPath);
-    expect(buildCount(targetPath), 'first run builds').toBe(1);
-    expect(buildStep(first).skipped, 'first run really built').toBe(undefined);
+    assert.strictEqual(buildCount(targetPath), 1, 'first run builds');
+    assert.strictEqual(buildStep(first).skipped, undefined, 'first run really built');
 
     const second = await run(root, targetPath);
-    expect(buildCount(targetPath), 'converged rerun builds nothing').toBe(1);
-    expect({ skipped: buildStep(second).skipped, reason: buildStep(second).reason, success: buildStep(second).success }).toStrictEqual({ skipped: true, reason: 'converged', success: true });
+    assert.strictEqual(buildCount(targetPath), 1, 'converged rerun builds nothing');
+    assert.deepStrictEqual({ skipped: buildStep(second).skipped, reason: buildStep(second).reason, success: buildStep(second).success }, { skipped: true, reason: 'converged', success: true });
 
     const cache = readCacheFile(root);
-    expect(cache.version).toBe(2); // v2: the per-target map key is `targets` (#455)
-    expect(cache.targets.website.files, 'target-file fingerprint cached').toBeTruthy();
-    expect(cache.targets.website.frameworks, 'framework fingerprint cached').toBeTruthy();
-    expect(cache.targets.website.updatedAt, 'stamped').toBeTruthy();
+    assert.strictEqual(cache.version, 2); // v2: the per-target map key is `targets` (#455)
+    assert.ok(cache.targets.website.files, 'target-file fingerprint cached');
+    assert.ok(cache.targets.website.frameworks, 'framework fingerprint cached');
+    assert.ok(cache.targets.website.updatedAt, 'stamped');
   });
 
   // ─── Target files ────────────────────────────────────────────────────────────
@@ -112,7 +113,7 @@ describe('update', () => {
     jetpack.write(path.join(targetPath, 'src', 'index.md'), '# home, edited\n');
     await run(root, targetPath);
 
-    expect(buildCount(targetPath), 'a source edit is fresh input').toBe(2);
+    assert.strictEqual(buildCount(targetPath), 2, 'a source edit is fresh input');
   });
 
   test('build output, logs and machinery dirs never count as target input', async () => {
@@ -126,7 +127,7 @@ describe('update', () => {
     jetpack.write(path.join(targetPath, 'node_modules', 'left-pad', 'index.js'), '//');
     await run(root, targetPath);
 
-    expect(buildCount(targetPath), 'excluded paths leave the target converged').toBe(1);
+    assert.strictEqual(buildCount(targetPath), 1, 'excluded paths leave the target converged');
   });
 
   test('a brand-level config or .env edit triggers the build again', async () => {
@@ -135,11 +136,11 @@ describe('update', () => {
     await run(root, targetPath);
     jetpack.write(path.join(root, 'config', 'omega.json5'), `{ brand: { id: 'fixture', name: 'Fixture, renamed' } }`);
     await run(root, targetPath);
-    expect(buildCount(targetPath), 'a brand config edit is fresh input').toBe(2);
+    assert.strictEqual(buildCount(targetPath), 2, 'a brand config edit is fresh input');
 
     jetpack.write(path.join(root, '.env'), 'KEY="changed value"\n');
     await run(root, targetPath);
-    expect(buildCount(targetPath), 'a brand .env edit is fresh input').toBe(3);
+    assert.strictEqual(buildCount(targetPath), 3, 'a brand .env edit is fresh input');
   });
 
   test('#681: a brand `.env.<environment>` overlay edit triggers the build again', async () => {
@@ -153,14 +154,14 @@ describe('update', () => {
     // overlay left the target converged and the build served the old key.
     jetpack.write(path.join(root, '.env.development'), 'KEY="from the overlay"\n');
     await run(root, targetPath);
-    expect(buildCount(targetPath), 'a new brand overlay is fresh input').toBe(2);
+    assert.strictEqual(buildCount(targetPath), 2, 'a new brand overlay is fresh input');
 
     jetpack.write(path.join(root, '.env.development'), 'KEY="edited in the overlay"\n');
     await run(root, targetPath);
-    expect(buildCount(targetPath), 'a brand overlay edit is fresh input').toBe(3);
+    assert.strictEqual(buildCount(targetPath), 3, 'a brand overlay edit is fresh input');
 
     await run(root, targetPath);
-    expect(buildCount(targetPath), 'an untouched overlay leaves the target converged').toBe(3);
+    assert.strictEqual(buildCount(targetPath), 3, 'an untouched overlay leaves the target converged');
   });
 
   // #677: the company layer is part of a build's input set too, and it resolves
@@ -178,18 +179,18 @@ describe('update', () => {
 
     jetpack.write(path.join(companyBrandRoot, 'company', 'config', 'omega.json5'), '{ monitoring: { providers: { sentry: { org: "fixture-co-renamed" } } } }');
     await run(root, targetPath);
-    expect(buildCount(targetPath), 'a company config edit is fresh input').toBe(2);
+    assert.strictEqual(buildCount(targetPath), 2, 'a company config edit is fresh input');
 
     jetpack.write(path.join(companyBrandRoot, 'company', '.env'), 'COMPANY_KEY="changed value"\n');
     await run(root, targetPath);
-    expect(buildCount(targetPath), 'a company .env edit is fresh input').toBe(3);
+    assert.strictEqual(buildCount(targetPath), 3, 'a company .env edit is fresh input');
 
     jetpack.write(path.join(companyBrandRoot, 'company', '.env.development'), 'COMPANY_KEY="from the overlay"\n');
     await run(root, targetPath);
-    expect(buildCount(targetPath), 'a company overlay is fresh input').toBe(4);
+    assert.strictEqual(buildCount(targetPath), 4, 'a company overlay is fresh input');
 
     await run(root, targetPath);
-    expect(buildCount(targetPath), 'an untouched company layer leaves the target converged').toBe(4);
+    assert.strictEqual(buildCount(targetPath), 4, 'an untouched company layer leaves the target converged');
   });
 
   // ─── Frameworks ──────────────────────────────────────────────────────────────
@@ -200,7 +201,7 @@ describe('update', () => {
     jetpack.write(path.join(frameworkPath, 'package.json'), { name: '@omega.js/web', version: '0.2.0' });
     await run(root, targetPath);
 
-    expect(buildCount(targetPath), 'a new installed version is fresh input').toBe(2);
+    assert.strictEqual(buildCount(targetPath), 2, 'a new installed version is fresh input');
   });
 
   test('a locally linked framework rebuild triggers the build again', async () => {
@@ -208,12 +209,12 @@ describe('update', () => {
 
     await run(root, targetPath);
     await run(root, targetPath);
-    expect(buildCount(targetPath), 'a link with untouched dist stays converged').toBe(1);
+    assert.strictEqual(buildCount(targetPath), 1, 'a link with untouched dist stays converged');
 
     jetpack.write(path.join(frameworkPath, 'dist', 'build.js'), 'module.exports = 2; // rebuilt\n');
     await run(root, targetPath);
 
-    expect(buildCount(targetPath), "the link target's build output is fresh input").toBe(2);
+    assert.strictEqual(buildCount(targetPath), 2, "the link target's build output is fresh input");
   });
 
   // ─── Overrides ───────────────────────────────────────────────────────────────
@@ -223,8 +224,8 @@ describe('update', () => {
     await run(root, targetPath);
     const forced = await run(root, targetPath, { force: true });
 
-    expect(buildCount(targetPath), 'force ignores the cache').toBe(2);
-    expect(buildStep(forced).skipped, 'forced run really built').toBe(undefined);
+    assert.strictEqual(buildCount(targetPath), 2, 'force ignores the cache');
+    assert.strictEqual(buildStep(forced).skipped, undefined, 'forced run really built');
   });
 
   test('a corrupt cache is treated as fresh and rewritten', async () => {
@@ -234,8 +235,8 @@ describe('update', () => {
     jetpack.write(path.join(root, '.omega', 'cache', 'update.json'), '{ not json');
     await run(root, targetPath);
 
-    expect(buildCount(targetPath), 'an unreadable cache means a full run').toBe(2);
-    expect(readCacheFile(root).targets.website.files, 'and the file is rebuilt').toBeTruthy();
+    assert.strictEqual(buildCount(targetPath), 2, 'an unreadable cache means a full run');
+    assert.ok(readCacheFile(root).targets.website.files, 'and the file is rebuilt');
   });
 
   test('a dry run neither builds nor writes the cache', async () => {
@@ -243,9 +244,9 @@ describe('update', () => {
 
     const result = await run(root, targetPath, { dryRun: true });
 
-    expect(buildCount(targetPath), 'dry run builds nothing').toBe(0);
-    expect(buildStep(result).dryRun).toBe(true);
-    expect(jetpack.exists(path.join(root, '.omega', 'cache', 'update.json')), 'no cache written').toBe(false);
+    assert.strictEqual(buildCount(targetPath), 0, 'dry run builds nothing');
+    assert.strictEqual(buildStep(result).dryRun, true);
+    assert.strictEqual(jetpack.exists(path.join(root, '.omega', 'cache', 'update.json')), false, 'no cache written');
   });
 
   // ─── Translation ─────────────────────────────────────────────────────────────
@@ -293,8 +294,8 @@ describe('update', () => {
       else process.env.OMEGA_NON_INTERACTIVE = previous;
     }
 
-    expect(jetpack.read(path.join(webPath, 'dist', 'args.json'), 'json'), 'web').toStrictEqual(['--cached-only']);
-    expect(jetpack.read(path.join(extensionPath, 'dist', 'args.json'), 'json'), 'extension').toStrictEqual(['--cached-only']);
-    expect(jetpack.read(path.join(desktopPath, 'dist', 'args.json'), 'json'), 'desktop').toStrictEqual([]);
+    assert.deepStrictEqual(jetpack.read(path.join(webPath, 'dist', 'args.json'), 'json'), ['--cached-only'], 'web');
+    assert.deepStrictEqual(jetpack.read(path.join(extensionPath, 'dist', 'args.json'), 'json'), ['--cached-only'], 'extension');
+    assert.deepStrictEqual(jetpack.read(path.join(desktopPath, 'dist', 'args.json'), 'json'), [], 'desktop');
   });
 });

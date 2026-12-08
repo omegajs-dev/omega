@@ -5,7 +5,8 @@
  * the call either way.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { EventEmitter } = require('node:events');
 
 const { whileLive } = require('@omega.js/devkit/cdp-live');
@@ -25,8 +26,8 @@ describe('cdp-live', () => {
 
     const value = await whileLive(session, Promise.resolve('evaluated'), () => new Error('crashed'));
 
-    expect(value).toBe('evaluated');
-    expect(session.listenerCount(CRASHED), 'a listener left behind fires on a later crash').toBe(0);
+    assert.strictEqual(value, 'evaluated');
+    assert.strictEqual(session.listenerCount(CRASHED), 0, 'a listener left behind fires on a later crash');
   });
 
   test('a crash before work settles rejects at once with the onCrash error, and the listener is removed', async () => {
@@ -35,12 +36,12 @@ describe('cdp-live', () => {
     const crash = new Error('the page crashed under the call');
 
     const raced = whileLive(session, work.promise, () => crash);
-    expect(session.listenerCount(CRASHED), 'the race listens for the crash').toBe(1);
+    assert.strictEqual(session.listenerCount(CRASHED), 1, 'the race listens for the crash');
     session.emit(CRASHED, {});
 
     // work never settles: only the crash can end this wait.
-    await expect(raced).rejects.toBe(crash);
-    expect(session.listenerCount(CRASHED)).toBe(0);
+    await assert.rejects(raced, (error) => error === crash);
+    assert.strictEqual(session.listenerCount(CRASHED), 0);
     work.resolve('too late');
   });
 
@@ -48,7 +49,7 @@ describe('cdp-live', () => {
     const session = new EventEmitter();
     const failure = new Error('Runtime.evaluate failed');
 
-    await expect(whileLive(session, Promise.reject(failure), () => new Error('crashed'))).rejects.toBe(failure);
-    expect(session.listenerCount(CRASHED)).toBe(0);
+    await assert.rejects(whileLive(session, Promise.reject(failure), () => new Error('crashed')), (error) => error === failure);
+    assert.strictEqual(session.listenerCount(CRASHED), 0);
   });
 });

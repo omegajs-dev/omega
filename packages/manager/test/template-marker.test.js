@@ -3,7 +3,8 @@
  * except a file that carries the template marker, which it replaces with the
  * generated one. The generated files carry no marker, so a rerun changes nothing.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -28,18 +29,18 @@ const read = (root, file) => fs.readFileSync(path.join(root, file), 'utf8');
 describe('template-marker', () => {
   // ─── The marker ──────────────────────────────────────────────────────────────
   test('#1023 marker: the README marker is the hidden comment <!-- omega:template -->', () => {
-    expect(TEMPLATE_COMMENT).toBe('<!-- omega:template -->');
+    assert.strictEqual(TEMPLATE_COMMENT, '<!-- omega:template -->');
   });
 
   test('#1023 marker: a package.json carries it as "omega": { "template": true }, and a hand-written one does not', () => {
-    expect(carriesTemplateMarker('package.json', JSON.stringify(TEMPLATE_PACKAGE, null, 2))).toBe(true);
-    expect(carriesTemplateMarker('package.json', JSON.stringify({ name: 'mine', private: true }))).toBe(false);
+    assert.strictEqual(carriesTemplateMarker('package.json', JSON.stringify(TEMPLATE_PACKAGE, null, 2)), true);
+    assert.strictEqual(carriesTemplateMarker('package.json', JSON.stringify({ name: 'mine', private: true })), false);
   });
 
   test('#1023 marker: a README carries it only as its first line', () => {
-    expect(carriesTemplateMarker('README.md', TEMPLATE_README)).toBe(true);
-    expect(carriesTemplateMarker('README.md', '# My brand\n\nWritten by hand.\n')).toBe(false);
-    expect(carriesTemplateMarker('README.md', '# My brand\n\n<!-- omega:template -->\n')).toBe(false);
+    assert.strictEqual(carriesTemplateMarker('README.md', TEMPLATE_README), true);
+    assert.strictEqual(carriesTemplateMarker('README.md', '# My brand\n\nWritten by hand.\n'), false);
+    assert.strictEqual(carriesTemplateMarker('README.md', '# My brand\n\n<!-- omega:template -->\n'), false);
   });
 
   // ─── The takeover ────────────────────────────────────────────────────────────
@@ -48,14 +49,14 @@ describe('template-marker', () => {
 
     const result = applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
-    expect(result.replaced.includes('package.json'), `package.json is reported replaced: ${JSON.stringify(result.replaced)}`).toBeTruthy();
-    expect(!result.kept.includes('package.json')).toBeTruthy();
+    assert.ok(result.replaced.includes('package.json'), `package.json is reported replaced: ${JSON.stringify(result.replaced)}`);
+    assert.ok(!result.kept.includes('package.json'));
     const pkg = JSON.parse(read(root, 'package.json'));
-    expect(pkg.name).toBe('acme');
-    expect(pkg.workspaces).toStrictEqual(['targets/*']);
-    expect(pkg.devDependencies).toStrictEqual({ '@omega.js/manager': MANAGER_VERSION });
-    expect(pkg.scripts.start).toBe('omega dev');
-    expect(!('omega' in pkg), 'the generated package.json carries no marker').toBeTruthy();
+    assert.strictEqual(pkg.name, 'acme');
+    assert.deepStrictEqual(pkg.workspaces, ['targets/*']);
+    assert.deepStrictEqual(pkg.devDependencies, { '@omega.js/manager': MANAGER_VERSION });
+    assert.strictEqual(pkg.scripts.start, 'omega dev');
+    assert.ok(!('omega' in pkg), 'the generated package.json carries no marker');
   });
 
   test('#1023 case 2: a README whose first line is the marker is replaced by the brand\'s README', () => {
@@ -63,10 +64,10 @@ describe('template-marker', () => {
 
     const result = applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
-    expect(result.replaced.includes('README.md'), `README.md is reported replaced: ${JSON.stringify(result.replaced)}`).toBeTruthy();
+    assert.ok(result.replaced.includes('README.md'), `README.md is reported replaced: ${JSON.stringify(result.replaced)}`);
     const readme = read(root, 'README.md');
-    expect(readme.startsWith('# Acme'), `the brand's own README: ${readme.slice(0, 80)}`).toBeTruthy();
-    expect(!readme.includes('<!-- omega:template -->')).toBeTruthy();
+    assert.ok(readme.startsWith('# Acme'), `the brand's own README: ${readme.slice(0, 80)}`);
+    assert.ok(!readme.includes('<!-- omega:template -->'));
   });
 
   test('#1023 case 3: a hand-written package.json and README are kept byte for byte', () => {
@@ -78,11 +79,11 @@ describe('template-marker', () => {
 
     const result = applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
-    expect(result.replaced).toStrictEqual([]);
-    expect(result.kept.includes('package.json')).toBeTruthy();
-    expect(result.kept.includes('README.md')).toBeTruthy();
-    expect(read(root, 'package.json')).toBe(pkg);
-    expect(read(root, 'README.md')).toBe(readme);
+    assert.deepStrictEqual(result.replaced, []);
+    assert.ok(result.kept.includes('package.json'));
+    assert.ok(result.kept.includes('README.md'));
+    assert.strictEqual(read(root, 'package.json'), pkg);
+    assert.strictEqual(read(root, 'README.md'), readme);
   });
 
   test('#1023 case 4: a second run on the generated brand replaces nothing and creates nothing', () => {
@@ -92,8 +93,8 @@ describe('template-marker', () => {
 
     const rerun = applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
-    expect(rerun.replaced).toStrictEqual([]);
-    expect(rerun.created).toStrictEqual([]);
-    expect([read(root, 'package.json'), read(root, 'README.md')]).toStrictEqual(before);
+    assert.deepStrictEqual(rerun.replaced, []);
+    assert.deepStrictEqual(rerun.created, []);
+    assert.deepStrictEqual([read(root, 'package.json'), read(root, 'README.md')], before);
   });
 });

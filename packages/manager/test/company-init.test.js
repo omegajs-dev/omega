@@ -10,7 +10,8 @@
  * Every fixture points OMEGA_HOME at its own temp home: a test must never
  * read or write the developer's real machine registry.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -96,45 +97,45 @@ describe('company-init', () => {
 
     const { result } = captureOutput(() => runCompanyInit(root));
 
-    expect(result.brandRoot).toBe(root);
-    expect(result.companyDir).toBe(path.join(root, 'company'));
-    expect(result.created.sort()).toStrictEqual([
+    assert.strictEqual(result.brandRoot, root);
+    assert.strictEqual(result.companyDir, path.join(root, 'company'));
+    assert.deepStrictEqual(result.created.sort(), [
       '.env',
       '.gitignore',
       'README.md',
       path.join('config', 'omega.json5'),
     ].sort());
-    expect(result.kept).toStrictEqual([]);
+    assert.deepStrictEqual(result.kept, []);
     // The committed files carry no em dash. The .env is gitignored and its group
     // headers are the env schema's, so only its own header is pinned below.
     for (const relative of result.created.filter((file) => file !== '.env')) {
-      expect(fs.readFileSync(path.join(root, 'company', relative), 'utf8').includes('\u2014'), `${relative} carries no em dash`).toBe(false);
+      assert.strictEqual(fs.readFileSync(path.join(root, 'company', relative), 'utf8').includes('\u2014'), false, `${relative} carries no em dash`);
     }
 
     // The config LAYER: brand-agnostic placeholders only, no brand, no targets,
     // nothing about the parent brand the tree sits inside
     const config = JSON5.parse(fs.readFileSync(path.join(root, 'company', 'config', 'omega.json5'), 'utf8'));
-    expect(config).toStrictEqual({});
+    assert.deepStrictEqual(config, {});
 
     // The .env carries placeholders only: the same canonical shape a brand .env
     // has, and not one key set
     const env = fs.readFileSync(path.join(root, 'company', '.env'), 'utf8');
-    expect(env, 'the canonical groups render as commented placeholders').toMatch(/^# APPLE_API_ISSUER=""$/m);
-    expect(env.split('\n\n')[0].includes('\u2014'), 'the .env header carries no em dash').toBe(false);
-    expect(env.split('\n').filter((line) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(line)).length, 'not one key is set').toBe(0);
+    assert.match(env, /^# APPLE_API_ISSUER=""$/m, 'the canonical groups render as commented placeholders');
+    assert.strictEqual(env.split('\n\n')[0].includes('\u2014'), false, 'the .env header carries no em dash');
+    assert.strictEqual(env.split('\n').filter((line) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(line)).length, 0, 'not one key is set');
 
     // The unshareable half can never be committed, whatever the root file says
     const entries = fs.readFileSync(path.join(root, 'company', '.gitignore'), 'utf8')
       .split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('#'));
-    expect(entries).toStrictEqual(['.env', '.env.*', '.omega/']);
-    expect(fs.readFileSync(path.join(root, 'company', '.gitignore'), 'utf8'), 'the marked file the workspace service heals').toBe(require('../src/lib/gitignore.js').renderCompanyGitignore());
+    assert.deepStrictEqual(entries, ['.env', '.env.*', '.omega/']);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'company', '.gitignore'), 'utf8'), require('../src/lib/gitignore.js').renderCompanyGitignore(), 'the marked file the workspace service heals');
 
     // The signing tree and the shared templates have an obvious home from minute one
     for (const relative of ['.omega/certificates/apple/certificates', '.omega/certificates/apple/csr', 'assets/templates']) {
-      expect(jetpack.exists(path.join(root, 'company', relative)), `${relative} is scaffolded`).toBe('dir');
+      assert.strictEqual(jetpack.exists(path.join(root, 'company', relative)), 'dir', `${relative} is scaffolded`);
     }
 
-    expect(fs.readFileSync(path.join(root, 'company', 'README.md'), 'utf8')).toMatch(/company layer/i);
+    assert.match(fs.readFileSync(path.join(root, 'company', 'README.md'), 'utf8'), /company layer/i);
   });
 
   test('company init: refuses a brand that is not the company', (t) => {
@@ -142,13 +143,13 @@ describe('company-init', () => {
     useHome(t, dir);
 
     const standalone = stageBrand(dir, 'plain-brand');
-    expect(() => captureOutput(() => runCompanyInit(standalone))).toThrow(/Set company: \{ id: "self" \} in config\/omega\.json5 first/);
-    expect(jetpack.exists(path.join(standalone, 'company')), 'nothing was written').toBe(false);
+    assert.throws(() => captureOutput(() => runCompanyInit(standalone)), { message: /Set company: \{ id: "self" \} in config\/omega\.json5 first/ });
+    assert.strictEqual(jetpack.exists(path.join(standalone, 'company')), false, 'nothing was written');
 
     const child = stageBrand(dir, 'child-brand', 'fixture-co');
-    expect(() => captureOutput(() => runCompanyInit(child))).toThrow(/Set company: \{ id: "self" \}/);
+    assert.throws(() => captureOutput(() => runCompanyInit(child)), { message: /Set company: \{ id: "self" \}/ });
 
-    expect(() => captureOutput(() => runCompanyInit(tmpdir('omega-company-bare-')))).toThrow(/No brand found at or above/);
+    assert.throws(() => captureOutput(() => runCompanyInit(tmpdir('omega-company-bare-'))), { message: /No brand found at or above/ });
   });
 
   test('company init: a rerun fills gaps only, not one byte rewritten', (t) => {
@@ -165,10 +166,10 @@ describe('company-init', () => {
 
     const { result } = captureOutput(() => runCompanyInit(root));
 
-    expect(result.created, 'nothing was created the second time').toStrictEqual([]);
-    expect(result.kept.length, 'every scaffolded file was kept').toBe(4);
-    expect(result.dirs, 'the tree already existed').toStrictEqual([]);
-    expect(snapshot(root), 'a rerun is a byte-level (and mtime-level) no-op').toStrictEqual(before);
+    assert.deepStrictEqual(result.created, [], 'nothing was created the second time');
+    assert.strictEqual(result.kept.length, 4, 'every scaffolded file was kept');
+    assert.deepStrictEqual(result.dirs, [], 'the tree already existed');
+    assert.deepStrictEqual(snapshot(root), before, 'a rerun is a byte-level (and mtime-level) no-op');
   });
 
   test('company init: a missing piece is refilled without touching the rest', (t) => {
@@ -183,10 +184,10 @@ describe('company-init', () => {
 
     const { result } = captureOutput(() => runCompanyInit(root));
 
-    expect(result.created).toStrictEqual(['.env']);
-    expect(result.dirs).toStrictEqual(['.omega/certificates/apple/certificates', '.omega/certificates/apple/csr']);
+    assert.deepStrictEqual(result.created, ['.env']);
+    assert.deepStrictEqual(result.dirs, ['.omega/certificates/apple/certificates', '.omega/certificates/apple/csr']);
     for (const [file, state] of before) {
-      expect(snapshot(root).get(file), `${file} was left alone`).toStrictEqual(state);
+      assert.deepStrictEqual(snapshot(root).get(file), state, `${file} was left alone`);
     }
   });
 
@@ -211,9 +212,9 @@ describe('company-init', () => {
     const viaManager = loadBrand(child).config;
     const direct = loadConfig(child, undefined, { defaults: DEFAULTS }).config;
 
-    expect(viaManager.monitoring.providers.sentry.org, 'the company layer fills the gap').toBe('fixture-co');
-    expect(viaManager.brand.name, 'the brand still wins over the company default').toBe('child-brand brand');
-    expect(direct.company.name, "the child's company section carries the parent's facts").toBe('fixture-co brand');
+    assert.strictEqual(viaManager.monitoring.providers.sentry.org, 'fixture-co', 'the company layer fills the gap');
+    assert.strictEqual(viaManager.brand.name, 'child-brand brand', 'the brand still wins over the company default');
+    assert.strictEqual(direct.company.name, 'fixture-co brand', "the child's company section carries the parent's facts");
   });
 
   // ─── The verb ────────────────────────────────────────────────────────────────
@@ -228,13 +229,13 @@ describe('company-init', () => {
     t.after(() => process.chdir(cwd));
 
     await captureOutput(() => companyCommand({ _: ['company', 'init'] })).result;
-    expect(jetpack.exists(path.join(root, 'company', 'config', 'omega.json5')), '`omega company init` scaffolds the brand it runs in').toBe('file');
+    assert.strictEqual(jetpack.exists(path.join(root, 'company', 'config', 'omega.json5')), 'file', '`omega company init` scaffolds the brand it runs in');
 
     const bogus = captureOutput(() => companyCommand({ _: ['company', 'adopt'] }));
     await bogus.result;
-    expect(bogus.text).toMatch(/Unknown company command/);
-    expect(bogus.text).toMatch(/init/);
-    expect(process.exitCode, 'an unknown subcommand fails loudly').toBe(1);
+    assert.match(bogus.text, /Unknown company command/);
+    assert.match(bogus.text, /init/);
+    assert.strictEqual(process.exitCode, 1, 'an unknown subcommand fails loudly');
 
     process.exitCode = priorExitCode;
   });

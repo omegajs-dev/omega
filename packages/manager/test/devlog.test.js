@@ -5,7 +5,8 @@
  * commit-and-push (real git, local bare remote), and runDevlog's brand
  * resolution + dry-run path. No live GitHub or Ghostii calls.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -141,12 +142,12 @@ const POST = {
 describe('devlog', () => {
   // ─── Config default ──────────────────────────────────────────────────────────
   test('devlog: DEFAULTS carry the devlog block, disabled with website destination', () => {
-    expect(DEFAULTS.devlog.enabled).toBe(false);
+    assert.strictEqual(DEFAULTS.devlog.enabled, false);
     // The writer is a KEY under providers (#425); its settings live inside it
-    expect(Object.keys(DEFAULTS.devlog.providers)).toStrictEqual(['ghostii']);
-    expect(DEFAULTS.devlog.providers.ghostii.destinations).toStrictEqual(['website']);
-    expect(DEFAULTS.devlog.providers.ghostii.overrides.research).toBe(false);
-    expect(!('provider' in DEFAULTS.devlog), 'the flat provider pick is retired').toBeTruthy();
+    assert.deepStrictEqual(Object.keys(DEFAULTS.devlog.providers), ['ghostii']);
+    assert.deepStrictEqual(DEFAULTS.devlog.providers.ghostii.destinations, ['website']);
+    assert.strictEqual(DEFAULTS.devlog.providers.ghostii.overrides.research, false);
+    assert.ok(!('provider' in DEFAULTS.devlog), 'the flat provider pick is retired');
   });
 
   // ─── Project map ─────────────────────────────────────────────────────────────
@@ -158,13 +159,13 @@ describe('devlog', () => {
     ];
 
     const map = buildProjectMap(brands);
-    expect(map).toStrictEqual({
+    assert.deepStrictEqual(map, {
       'alpha-omega': { project: 'alpha brand', url: 'https://alpha.test' },
       'beta-omega': { project: 'beta brand', url: 'https://beta.test' },
     });
 
     const repos = buildBrandRepos(brands);
-    expect(repos).toStrictEqual([
+    assert.deepStrictEqual(repos, [
       { owner: 'fixture-org', repo: 'alpha-omega' },
       { owner: 'fixture-org', repo: 'beta-omega' },
     ]);
@@ -173,10 +174,10 @@ describe('devlog', () => {
   test('devlog: a brand under another owner scans THAT owner, never the first one', () => {
     const brands = [fakeBrand('acme', { owner: 'Acme-Org' })];
 
-    expect(buildProjectMap(brands)).toStrictEqual({
+    assert.deepStrictEqual(buildProjectMap(brands), {
       'acme-omega': { project: 'acme brand', url: 'https://acme.test' },
     });
-    expect(buildBrandRepos(brands)).toStrictEqual([{ owner: 'Acme-Org', repo: 'acme-omega' }]);
+    assert.deepStrictEqual(buildBrandRepos(brands), [{ owner: 'Acme-Org', repo: 'acme-omega' }]);
   });
 
   test('devlog: excludeRepos drops repos from both map and scan list; duplicates collapse', () => {
@@ -185,10 +186,10 @@ describe('devlog', () => {
     const brands = [fakeBrand('alpha'), fakeBrand('alpha'), fakeBrand('beta')];
 
     const map = buildProjectMap(brands, { excludeRepos: ['beta-omega'] });
-    expect(Object.keys(map)).toStrictEqual(['alpha-omega']);
+    assert.deepStrictEqual(Object.keys(map), ['alpha-omega']);
 
     const repos = buildBrandRepos(brands, { excludeRepos: ['beta-omega'] });
-    expect(repos).toStrictEqual([{ owner: 'fixture-org', repo: 'alpha-omega' }]);
+    assert.deepStrictEqual(repos, [{ owner: 'fixture-org', repo: 'alpha-omega' }]);
   });
 
   // ─── Collect ─────────────────────────────────────────────────────────────────
@@ -218,15 +219,15 @@ describe('devlog', () => {
     });
 
     // Only `active` produced commits; the missing brand repo skipped quietly
-    expect(repos).toStrictEqual(['fixture-org/active']);
-    expect(commits.length).toBe(1);
-    expect(commits[0].message).toBe('feat: ship the thing');
-    expect(commits[0].homepage).toBe('https://product.test');
-    expect(commits[0].sha.length).toBe(7);
+    assert.deepStrictEqual(repos, ['fixture-org/active']);
+    assert.strictEqual(commits.length, 1);
+    assert.strictEqual(commits[0].message, 'feat: ship the thing');
+    assert.strictEqual(commits[0].homepage, 'https://product.test');
+    assert.strictEqual(commits[0].sha.length, 7);
 
     // archived/stale/excluded/private never got a commits probe
     const probed = api.calls.filter((c) => c.includes('/commits'));
-    expect(probed.length).toBe(2);
+    assert.strictEqual(probed.length, 2);
   });
 
   test('devlog: collect filters merge/bot/fleet/excludeCommits and caps at 30 per repo', () => {
@@ -246,9 +247,9 @@ describe('devlog', () => {
       excludeCommits: ['projectx'],
     });
 
-    expect(commits.length).toBe(30); // newest-first cap
-    expect(commits.every((c) => c.message.startsWith('feat: change'))).toBeTruthy();
-    expect(!commits.some((c) => c.message.includes('\n'))).toBeTruthy(); // first line only
+    assert.strictEqual(commits.length, 30); // newest-first cap
+    assert.ok(commits.every((c) => c.message.startsWith('feat: change')));
+    assert.ok(!commits.some((c) => c.message.includes('\n'))); // first line only
   });
 
   test('devlog: collect repairs --paginate concatenated page arrays', () => {
@@ -258,7 +259,7 @@ describe('devlog', () => {
 
     const { commits } = collectCommits({ api, brandRepos: [{ owner: 'o', repo: 'r' }], since: SINCE() });
 
-    expect(commits.map((c) => c.message)).toStrictEqual(['feat: page one', 'feat: page two']);
+    assert.deepStrictEqual(commits.map((c) => c.message), ['feat: page one', 'feat: page two']);
   });
 
   test('devlog: generate groups the digest by repo, labels mapped projects, and grounds links in real work', async () => {
@@ -279,23 +280,23 @@ describe('devlog', () => {
     });
 
     // Digest: repo sections with project labels; unmapped repo falls back to homepage
-    expect(captured.sourceContent.includes('## alpha — part of "Alpha" (https://alpha.test)')).toBeTruthy();
-    expect(captured.sourceContent.includes('- feat: one\n- fix: two')).toBeTruthy();
-    expect(captured.sourceContent.includes('## mystery — project: mystery (https://mystery.test)')).toBeTruthy();
+    assert.ok(captured.sourceContent.includes('## alpha — part of "Alpha" (https://alpha.test)'));
+    assert.ok(captured.sourceContent.includes('- feat: one\n- fix: two'));
+    assert.ok(captured.sourceContent.includes('## mystery — project: mystery (https://mystery.test)'));
 
     // Brief: task + blocklist + voice (brand.description fallback), links grounded
-    expect(captured.description.includes('First-person devlog post for alpha brand')).toBeTruthy();
-    expect(captured.description.includes('NEVER discuss, mention, or allude to: secret plans.')).toBeTruthy();
-    expect(captured.description.includes('Voice: We build things.')).toBeTruthy();
-    expect(captured.links).toStrictEqual(['https://alpha.test', 'https://mystery.test']);
-    expect(captured.overrides).toStrictEqual(brandConfigFor('alpha').devlog.providers.ghostii.overrides);
+    assert.ok(captured.description.includes('First-person devlog post for alpha brand'));
+    assert.ok(captured.description.includes('NEVER discuss, mention, or allude to: secret plans.'));
+    assert.ok(captured.description.includes('Voice: We build things.'));
+    assert.deepStrictEqual(captured.links, ['https://alpha.test', 'https://mystery.test']);
+    assert.deepStrictEqual(captured.overrides, brandConfigFor('alpha').devlog.providers.ghostii.overrides);
 
     // blocksToPost: title from heading-1, header image extracted, body = the rest
-    expect(post.title).toBe('Auth Round Trips');
-    expect(post.slug).toBe('auth-round-trips');
-    expect(post.headerImageUrl).toBe('https://img.test/header.png');
-    expect(post.body).toBe('First paragraph.\n\nSecond paragraph.');
-    expect(post.tags).toStrictEqual(['devlog']);
+    assert.strictEqual(post.title, 'Auth Round Trips');
+    assert.strictEqual(post.slug, 'auth-round-trips');
+    assert.strictEqual(post.headerImageUrl, 'https://img.test/header.png');
+    assert.strictEqual(post.body, 'First paragraph.\n\nSecond paragraph.');
+    assert.deepStrictEqual(post.tags, ['devlog']);
   });
 
   test('devlog: generate rejects unknown providers and title-less responses', async () => {
@@ -303,19 +304,19 @@ describe('devlog', () => {
 
     const quillbot = brandConfigFor('a');
     quillbot.devlog.providers = { quillbot: {} };
-    await expect(generatePost({ brandConfig: quillbot, commits, projectMap: {}, days: 5 })).rejects.toThrow(/Unknown devlog writer: quillbot/);
+    await assert.rejects(generatePost({ brandConfig: quillbot, commits, projectMap: {}, days: 5 }), { message: /Unknown devlog writer: quillbot/ });
 
     const noWriter = brandConfigFor('a');
     noWriter.devlog.providers = {};
-    await expect(generatePost({ brandConfig: noWriter, commits, projectMap: {}, days: 5 })).rejects.toThrow(/Unknown devlog writer: null/);
+    await assert.rejects(generatePost({ brandConfig: noWriter, commits, projectMap: {}, days: 5 }), { message: /Unknown devlog writer: null/ });
 
-    await expect(generatePost({
+    await assert.rejects(generatePost({
         brandConfig: brandConfigFor('a'),
         commits,
         projectMap: {},
         days: 5,
         write: async () => ({ json: [], title: '', body: '' }),
-      })).rejects.toThrow(/missing title or body/);
+      }), { message: /missing title or body/ });
   });
 
   test('devlog: generate slugs a title with the shared slugifier, deleting its apostrophe', async () => {
@@ -327,18 +328,18 @@ describe('devlog', () => {
       write: async () => ({ json: [], title: 'Don\'t Panic', body: 'Body.' }),
     });
 
-    expect(post.slug).toBe('dont-panic');
+    assert.strictEqual(post.slug, 'dont-panic');
   });
 
   test('devlog: renderPostFile emits blueprint front matter with the brand author', () => {
     const file = renderPostFile(brandConfigFor('alpha'), POST);
 
-    expect(file.startsWith('---\nlayout: blueprint/blog/post\n'), 'plain frontmatter — no dispersal-era section markers (C2)').toBeTruthy();
-    expect(!file.includes('###'), 'marker convention retired').toBeTruthy();
-    expect(file.includes('post:\n  title: "Auth Round Trips"')).toBeTruthy();
-    expect(file.includes('  author: alpha')).toBeTruthy();
-    expect(file.includes('  tags: ["devlog"]')).toBeTruthy();
-    expect(file.endsWith('---\n\nThe body.\n')).toBeTruthy();
+    assert.ok(file.startsWith('---\nlayout: blueprint/blog/post\n'), 'plain frontmatter — no dispersal-era section markers (C2)');
+    assert.ok(!file.includes('###'), 'marker convention retired');
+    assert.ok(file.includes('post:\n  title: "Auth Round Trips"'));
+    assert.ok(file.includes('  author: alpha'));
+    assert.ok(file.includes('  tags: ["devlog"]'));
+    assert.ok(file.endsWith('---\n\nThe body.\n'));
   });
 
   test('devlog: publish writes into the website target, commits ONLY the post file, and pushes', () => {
@@ -361,15 +362,15 @@ describe('devlog', () => {
     const { postPath, url } = publishToWebsite({ brand, post: POST });
 
     const year = String(new Date().getFullYear());
-    expect(postPath.includes(path.join('targets', 'web', 'src', '_posts', year, 'devlog'))).toBeTruthy();
-    expect(postPath.endsWith('-auth-round-trips.md')).toBeTruthy();
-    expect(url).toBe('https://alpha.test/blog/auth-round-trips');
+    assert.ok(postPath.includes(path.join('targets', 'web', 'src', '_posts', year, 'devlog')));
+    assert.ok(postPath.endsWith('-auth-round-trips.md'));
+    assert.strictEqual(url, 'https://alpha.test/blog/auth-round-trips');
 
     // The commit holds exactly the post file, and it reached the remote
     const files = git('show --name-only --format= HEAD').trim().split('\n');
-    expect(files).toStrictEqual([path.relative(brandRoot, postPath).split(path.sep).join('/')]);
-    expect(git('log main --format=%s -1', bare).includes('📦 Omega: Add devlog post')).toBeTruthy();
-    expect(git('status --porcelain').includes('scratch.txt')).toBeTruthy();
+    assert.deepStrictEqual(files, [path.relative(brandRoot, postPath).split(path.sep).join('/')]);
+    assert.ok(git('log main --format=%s -1', bare).includes('📦 Omega: Add devlog post'));
+    assert.ok(git('status --porcelain').includes('scratch.txt'));
   });
 
   test('devlog: publish throws when the brand has no website target', () => {
@@ -378,15 +379,15 @@ describe('devlog', () => {
     fs.rmSync(path.join(brandRoot, 'targets'), { recursive: true });
 
     const brand = loadBrand(brandRoot);
-    expect(() => publishToWebsite({ brand, post: POST })).toThrow(/no website target under targets\//);
+    assert.throws(() => publishToWebsite({ brand, post: POST }), { message: /no website target under targets\// });
   });
 
   // ─── runDevlog resolution + dry-run ──────────────────────────────────────────
   test('devlog: brand-root runs enforce enabled + orgs and reject mismatched --brand', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-devlog-brand-'));
     const disabled = stageBrandDir(tmp, 'alpha', { config: devlogConfig('alpha', { enabled: false }) });
-    await expect(runDevlog(disabled)).rejects.toThrow(/Devlog is disabled for alpha/);
-    await expect(runDevlog(disabled, { brand: 'other' })).rejects.toThrow(/does not match this brand root/);
+    await assert.rejects(runDevlog(disabled), { message: /Devlog is disabled for alpha/ });
+    await assert.rejects(runDevlog(disabled, { brand: 'other' }), { message: /does not match this brand root/ });
 
     const noOrgs = stageBrandDir(tmp, 'beta', {
       config: `{
@@ -395,7 +396,7 @@ describe('devlog', () => {
   devlog: { enabled: true },
 }`,
     });
-    await expect(runDevlog(noOrgs)).rejects.toThrow(/No devlog.providers.ghostii.orgs configured for beta/);
+    await assert.rejects(runDevlog(noOrgs), { message: /No devlog.providers.ghostii.orgs configured for beta/ });
   });
 
   test('devlog: an empty window reports published: false without generating', async () => {
@@ -407,7 +408,7 @@ describe('devlog', () => {
       generatePost: async () => { throw new Error('must not generate'); },
     });
 
-    expect(report).toStrictEqual({ published: false, commits: 0 });
+    assert.deepStrictEqual(report, { published: false, commits: 0 });
   });
 
   // #586 — devlog talks to REAL GitHub and a real writer account, so its secrets
@@ -432,7 +433,7 @@ describe('devlog', () => {
         generatePost: async () => { throw new Error('must not generate'); },
       });
 
-      expect(process.env.DEVLOG_FIXTURE_KEY, 'the devlog lane pins production — a development shell never swaps the overlay').toBe('from-the-production-overlay');
+      assert.strictEqual(process.env.DEVLOG_FIXTURE_KEY, 'from-the-production-overlay', 'the devlog lane pins production — a development shell never swaps the overlay');
     } finally {
       delete process.env.DEVLOG_FIXTURE_KEY;
       for (const [key, value] of Object.entries(saved)) {
@@ -456,16 +457,16 @@ describe('devlog', () => {
     const report = await runDevlog(brandRoot, { dryRun: true }, {
       githubApi: api,
       generatePost: async ({ commits, projectMap }) => {
-        expect(Object.keys(projectMap).sort()).toStrictEqual(['brand-b-omega']);
-        expect(commits.length).toBe(1);
+        assert.deepStrictEqual(Object.keys(projectMap).sort(), ['brand-b-omega']);
+        assert.strictEqual(commits.length, 1);
         return { ...POST, slug: 'sharpen-the-tool' };
       },
     });
 
-    expect(report.published).toBe(false);
-    expect(report.commits).toBe(1);
-    expect(report.previewPath).toBe(path.join(brandRoot, '.omega', 'devlog', 'sharpen-the-tool.md'));
-    expect(fs.readFileSync(report.previewPath, 'utf8').includes('layout: blueprint/blog/post')).toBeTruthy();
+    assert.strictEqual(report.published, false);
+    assert.strictEqual(report.commits, 1);
+    assert.strictEqual(report.previewPath, path.join(brandRoot, '.omega', 'devlog', 'sharpen-the-tool.md'));
+    assert.ok(fs.readFileSync(report.previewPath, 'utf8').includes('layout: blueprint/blog/post'));
   });
 
   // #677: the company layer is a layer likeany other: the shared `.env` inside
@@ -498,7 +499,7 @@ describe('devlog', () => {
       generatePost: async () => { throw new Error('must not generate'); },
     });
 
-    expect(process.env.DEVLOG_COMPANY_KEY, 'the company layer fills the gap').toBe('from-the-company');
-    expect(process.env.DEVLOG_SHARED_KEY, 'the brand still wins over its company').toBe('from-the-brand');
+    assert.strictEqual(process.env.DEVLOG_COMPANY_KEY, 'from-the-company', 'the company layer fills the gap');
+    assert.strictEqual(process.env.DEVLOG_SHARED_KEY, 'from-the-brand', 'the brand still wins over its company');
   });
 });

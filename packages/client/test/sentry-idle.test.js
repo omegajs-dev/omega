@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { registerHooks } = require('node:module');
 const { TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -179,8 +180,8 @@ describe('sentry-idle', () => {
       await boot({ environment: 'production' });
       await goIdle();
 
-      expect(global.window.__OMEGA_EARLY_ERRORS, 'no early-error buffer').toBe(undefined);
-      expect(sdkAsked, 'the Sentry SDK was never imported').toBe(0);
+      assert.strictEqual(global.window.__OMEGA_EARLY_ERRORS, undefined, 'no early-error buffer');
+      assert.strictEqual(sdkAsked, 0, 'the Sentry SDK was never imported');
     });
 
     for (const environment of ['development', 'testing']) {
@@ -191,8 +192,8 @@ describe('sentry-idle', () => {
         await boot({ ...WITH_DSN, environment });
         await goIdle(rounds(10));
 
-        expect(sdkAsked, 'the Sentry SDK was never imported').toBe(0);
-        expect(sdkStarted(), 'nor started').toBe(false);
+        assert.strictEqual(sdkAsked, 0, 'the Sentry SDK was never imported');
+        assert.strictEqual(sdkStarted(), false, 'nor started');
       });
     }
 
@@ -203,15 +204,15 @@ describe('sentry-idle', () => {
       await boot(SENTRY_ON);
       await goIdle();
 
-      expect(globalThis.__omegaSentry.inits.length, 'the SDK started once').toBe(1);
+      assert.strictEqual(globalThis.__omegaSentry.inits.length, 1, 'the SDK started once');
       const options = globalThis.__omegaSentry.inits[0];
 
-      expect(options.dsn).toBe('https://key@o1.ingest.sentry.io/1');
-      expect(options.environment).toBe('production');
-      expect(options.integrations.map((integration) => integration.name).includes('BrowserTracing'), 'tracing rides').toBe(true);
+      assert.strictEqual(options.dsn, 'https://key@o1.ingest.sentry.io/1');
+      assert.strictEqual(options.environment, 'production');
+      assert.strictEqual(options.integrations.map((integration) => integration.name).includes('BrowserTracing'), true, 'tracing rides');
 
       const event = { exception: { values: [{ stacktrace: { frames: [{ filename: 'https://brand.test/assets/js/main.js' }] } }] } };
-      expect(options.beforeSend(event, {}), 'an error from our bundle is sent').toBeTruthy();
+      assert.ok(options.beforeSend(event, {}), 'an error from our bundle is sent');
     });
 
     // The web head inlines the buffer whenever a DSN is set; desktop and the extension have none
@@ -233,11 +234,11 @@ describe('sentry-idle', () => {
         omega.sentry.captureException(captured);
         dispatch('error', { error: thrown, message: thrown.message });
 
-        expect(bufferLength(), 'the early-error buffer did not grow').toBe(held);
+        assert.strictEqual(bufferLength(), held, 'the early-error buffer did not grow');
 
         await goIdle(rounds(10));
 
-        expect(sdkAsked, 'nothing was sent: the Sentry SDK was never imported').toBe(0);
+        assert.strictEqual(sdkAsked, 0, 'nothing was sent: the Sentry SDK was never imported');
       });
     }
 
@@ -247,14 +248,14 @@ describe('sentry-idle', () => {
       beforeEachHook2();
       await boot(SENTRY_ON);
 
-      expect(sdkAsked, 'initialize() neither awaited nor started the SDK import').toBe(0);
-      expect(globalThis.__omegaSentry.inits.length).toBe(0);
+      assert.strictEqual(sdkAsked, 0, 'initialize() neither awaited nor started the SDK import');
+      assert.strictEqual(globalThis.__omegaSentry.inits.length, 0);
 
       await goIdle();
 
-      expect(sdkAsked >= 1, 'the idle page imported the SDK').toBeTruthy();
-      expect(globalThis.__omegaSentry.inits.length, 'and started it once').toBe(1);
-      expect(globalThis.__omegaSentry.inits[0].dsn).toBe('https://key@o1.ingest.sentry.io/1');
+      assert.ok(sdkAsked >= 1, 'the idle page imported the SDK');
+      assert.strictEqual(globalThis.__omegaSentry.inits.length, 1, 'and started it once');
+      assert.strictEqual(globalThis.__omegaSentry.inits[0].dsn, 'https://key@o1.ingest.sentry.io/1');
     });
 
     test('Sentry: started when the page is idle, early errors replayed once > should capture an error and a rejection from before the SDK loaded exactly once each (case 9)', async () => {
@@ -263,7 +264,7 @@ describe('sentry-idle', () => {
       beforeEachHook2();
       await boot(SENTRY_ON);
 
-      expect(Array.isArray(global.window.__OMEGA_EARLY_ERRORS), 'a page with no inline buffer gets the client\'s').toBeTruthy();
+      assert.ok(Array.isArray(global.window.__OMEGA_EARLY_ERRORS), 'a page with no inline buffer gets the client\'s');
 
       const thrown = new Error('thrown before the SDK');
       const rejected = new Error('rejected before the SDK');
@@ -272,13 +273,13 @@ describe('sentry-idle', () => {
 
       await goIdle();
 
-      expect(globalThis.__omegaSentry.inits.length, 'the SDK loaded').toBe(1);
-      expect(capturesOf(thrown), 'the early error is captured once').toBe(1);
-      expect(capturesOf(rejected), 'the early rejection is captured once').toBe(1);
+      assert.strictEqual(globalThis.__omegaSentry.inits.length, 1, 'the SDK loaded');
+      assert.strictEqual(capturesOf(thrown), 1, 'the early error is captured once');
+      assert.strictEqual(capturesOf(rejected), 1, 'the early rejection is captured once');
 
       // Replayed as the SDK's own global handlers would have caught them: unhandled
-      expect(hintOf(thrown)?.mechanism).toStrictEqual({ handled: false, type: 'auto.browser.global_handlers.onerror' });
-      expect(hintOf(rejected)?.mechanism).toStrictEqual({ handled: false, type: 'auto.browser.global_handlers.onunhandledrejection' });
+      assert.deepStrictEqual(hintOf(thrown)?.mechanism, { handled: false, type: 'auto.browser.global_handlers.onerror' });
+      assert.deepStrictEqual(hintOf(rejected)?.mechanism, { handled: false, type: 'auto.browser.global_handlers.onunhandledrejection' });
     });
 
     test('Sentry: started when the page is idle, early errors replayed once > should replay the page\'s inline buffer once and add no second one (case 9)', async () => {
@@ -294,16 +295,16 @@ describe('sentry-idle', () => {
 
       await boot(SENTRY_ON);
 
-      expect(global.window.__OMEGA_EARLY_ERRORS, 'the client keeps the page\'s buffer').toBe(buffer);
-      expect(listeners('error').length, 'and adds no second listener set').toBe(1);
+      assert.strictEqual(global.window.__OMEGA_EARLY_ERRORS, buffer, 'the client keeps the page\'s buffer');
+      assert.strictEqual(listeners('error').length, 1, 'and adds no second listener set');
 
       const rejected = new Error('rejected before the SDK');
       dispatch('unhandledrejection', { reason: rejected });
 
       await goIdle();
 
-      expect(capturesOf(thrown), 'the head\'s early error is captured once').toBe(1);
-      expect(capturesOf(rejected), 'the early rejection is captured once').toBe(1);
+      assert.strictEqual(capturesOf(thrown), 1, 'the head\'s early error is captured once');
+      assert.strictEqual(capturesOf(rejected), 1, 'the early rejection is captured once');
     });
 
     test('Sentry: started when the page is idle, early errors replayed once > should stop buffering once the SDK has loaded, so a later error never rides the buffer (case 9)', async () => {
@@ -316,18 +317,18 @@ describe('sentry-idle', () => {
       dispatch('error', { error: early, message: early.message });
 
       await goIdle();
-      expect(capturesOf(early), 'the early error is replayed once').toBe(1);
+      assert.strictEqual(capturesOf(early), 1, 'the early error is replayed once');
 
-      expect(listeners('error').length, 'the buffer\'s error listener is removed').toBe(0);
-      expect(listeners('unhandledrejection').length, 'and its rejection listener').toBe(0);
+      assert.strictEqual(listeners('error').length, 0, 'the buffer\'s error listener is removed');
+      assert.strictEqual(listeners('unhandledrejection').length, 0, 'and its rejection listener');
 
       const late = new Error('thrown after the SDK');
       dispatch('error', { error: late, message: late.message });
       await pause(20);
 
-      expect(buffered(late), 'a live error is not pushed to the buffer').toBe(false);
-      expect(capturesOf(late), 'and the buffer path captures it zero times').toBe(0);
-      expect(capturesOf(early), 'nor is the early one replayed again').toBe(1);
+      assert.strictEqual(buffered(late), false, 'a live error is not pushed to the buffer');
+      assert.strictEqual(capturesOf(late), 0, 'and the buffer path captures it zero times');
+      assert.strictEqual(capturesOf(early), 1, 'nor is the early one replayed again');
     });
 
     test('Sentry: started when the page is idle, early errors replayed once > should stop and empty the buffer when the SDK import fails', async () => {
@@ -339,21 +340,21 @@ describe('sentry-idle', () => {
 
       const early = new Error('thrown before the SDK');
       dispatch('error', { error: early, message: early.message });
-      expect(buffer.length, 'the buffer held the early error').toBe(1);
+      assert.strictEqual(buffer.length, 1, 'the buffer held the early error');
 
       sdkBroken = true;
       const stopped = () => listeners('error').length === 0 && listeners('unhandledrejection').length === 0;
       await goIdle(stopped);
 
-      expect(sdkAsked >= 1, 'the idle page asked for the SDK').toBeTruthy();
-      expect(sdkStarted(), 'and it never started').toBe(false);
-      expect(stopped(), 'the buffer\'s listeners are removed').toBeTruthy();
-      expect(buffer.length, 'and its array emptied').toBe(0);
+      assert.ok(sdkAsked >= 1, 'the idle page asked for the SDK');
+      assert.strictEqual(sdkStarted(), false, 'and it never started');
+      assert.ok(stopped(), 'the buffer\'s listeners are removed');
+      assert.strictEqual(buffer.length, 0, 'and its array emptied');
 
       omega.sentry.captureException(new Error('captured after the failure'));
 
-      expect(buffer.length, 'a later capture no longer pushes to it').toBe(0);
-      expect((global.window.__OMEGA_EARLY_ERRORS || []).length, 'nor to any buffer on the window').toBe(0);
+      assert.strictEqual(buffer.length, 0, 'a later capture no longer pushes to it');
+      assert.strictEqual((global.window.__OMEGA_EARLY_ERRORS || []).length, 0, 'nor to any buffer on the window');
     });
 
     test('Sentry: started when the page is idle, early errors replayed once > should start the SDK after a ceiling on a page whose load never fires', async (t) => {
@@ -380,11 +381,11 @@ describe('sentry-idle', () => {
 
       try {
         await boot(SENTRY_ON);
-        expect(sdkStarted(), 'nothing starts at boot').toBe(false);
+        assert.strictEqual(sdkStarted(), false, 'nothing starts at boot');
 
         await runIdle(sdkStarted, () => held.splice(0).forEach((fire) => fire()));
 
-        expect(globalThis.__omegaSentry.inits.length, 'the SDK started with no load event').toBe(1);
+        assert.strictEqual(globalThis.__omegaSentry.inits.length, 1, 'the SDK started with no load event');
       } finally {
         globalThis.setTimeout = realSetTimeout;
         delete global.window.setTimeout;

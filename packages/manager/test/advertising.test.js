@@ -5,7 +5,8 @@
  * converged read, the per-state warn ladder, the missing-site console
  * deep-link, and dry-run parity (the API has no writes at all).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { setBrowserOpener } = require('@omega.js/devkit/flows');
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
@@ -70,10 +71,10 @@ describe('advertising', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('advertising: skips without Google credentials in .env', async () => {
     const result = await runService(brandConfig()); // no injected api → the creds check applies
-    expect(result.status).toBe('skipped');
+    assert.strictEqual(result.status, 'skipped');
     // The shared setup contract's loud headless skip (#608): names both keys and the fix
-    expect(result.reason).toMatch(/GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET/);
-    expect(result.missingEnv).toStrictEqual(['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']);
+    assert.match(result.reason, /GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET/);
+    assert.deepStrictEqual(result.missingEnv, ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']);
   });
 
   // #527 — the adsense block has ONE switch, and it is the client id: `enabled`
@@ -87,14 +88,14 @@ describe('advertising', () => {
     const api = fakeAdsense({ sites: [{ domain: DOMAIN, state: 'READY', autoAdsEnabled: true }] });
     const result = await runService(config, { adsense: api });
 
-    expect(result.status).toBe('success');
-    expect(api.calls[0]).toStrictEqual({ method: 'listSites', accountId: ACCOUNT_ID });
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.calls[0], { method: 'listSites', accountId: ACCOUNT_ID });
   });
 
   test('advertising: skips without brand.url', async () => {
     const result = await runService(brandConfig({ url: '' }), { adsense: fakeAdsense() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/brand\.url/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /brand\.url/);
   });
 
   test('advertising: a default Pages brand.url is no domain, so the service skips with the one reason before any API call', async () => {
@@ -102,21 +103,21 @@ describe('advertising', () => {
 
     const result = await runService(brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }), { adsense: api });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toBe('brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
-    expect(api.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'skipped');
+    assert.strictEqual(result.reason, 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
+    assert.deepStrictEqual(api.calls, []);
   });
 
   test('advertising: skips without a client id — and the default carries no company account', async () => {
     const result = await runService(brandConfig({ client: null }), { adsense: fakeAdsense() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/advertising\.providers\.adsense\.client/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /advertising\.providers\.adsense\.client/);
 
     // omega-manager defaulted this to the company's shared pub- account — the
     // manager defaults layer must not seed the provider entry AT ALL (wave-5
     // F10: defaults merge under every brand, so a seeded section would defeat
     // the presence gate below)
-    expect(DEFAULTS.advertising?.providers?.adsense).toBe(undefined);
+    assert.strictEqual(DEFAULTS.advertising?.providers?.adsense, undefined);
   });
 
   test('advertising: NO provider entry = deliberate absence — skips before any account resolution (wave-5 F10)', async () => {
@@ -127,16 +128,16 @@ describe('advertising', () => {
     const authored = brandConfig();
     delete authored.advertising; // the brand never opted in
     const config = deepMerge(structuredClone(DEFAULTS), authored);
-    expect(config.advertising?.providers?.adsense).toBe(undefined);
+    assert.strictEqual(config.advertising?.providers?.adsense, undefined);
 
     const api = fakeAdsense();
     const result = await runService(config, { adsense: api });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/no advertising\.providers\.adsense/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no advertising\.providers\.adsense/);
     // The account-selection flow must never run — it lands a shared account
     // into the brand config, which is exactly the writeback this gate prevents.
-    expect(api.calls.length).toBe(0);
+    assert.strictEqual(api.calls.length, 0);
   });
 
   // ─── Site present ────────────────────────────────────────────────────────────
@@ -145,10 +146,10 @@ describe('advertising', () => {
 
     const result = await runService(brandConfig(), { adsense: api });
 
-    expect(result.status).toBe('success');
-    expect(result.output.sites).toStrictEqual({ domain: DOMAIN, state: 'READY', autoAdsEnabled: true });
-    expect(api.calls.length).toBe(1);
-    expect(api.calls[0]).toStrictEqual({ method: 'listSites', accountId: ACCOUNT_ID });
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.sites, { domain: DOMAIN, state: 'READY', autoAdsEnabled: true });
+    assert.strictEqual(api.calls.length, 1);
+    assert.deepStrictEqual(api.calls[0], { method: 'listSites', accountId: ACCOUNT_ID });
   });
 
   test('advertising: a www-prefixed AdSense entry matches the bare domain', async () => {
@@ -156,8 +157,8 @@ describe('advertising', () => {
 
     const result = await runService(brandConfig(), { adsense: api });
 
-    expect(result.status).toBe('success');
-    expect(result.output.sites.domain).toBe(`www.${DOMAIN}`);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.sites.domain, `www.${DOMAIN}`);
   });
 
   // #631 — AdSense lists sites at the apex only, so the apex entry covers every
@@ -175,12 +176,12 @@ describe('advertising', () => {
       log.restore();
     }
 
-    expect(result.status).toBe('warned'); // the matched entry's state is reported as-is
-    expect(result.output.sites.domain).toBe(DOMAIN); // the matched entry's domain
-    expect(result.output.sites.state).toBe('GETTING_READY');
-    expect(result.output.sites.coveredBy).toBe(DOMAIN);
+    assert.strictEqual(result.status, 'warned'); // the matched entry's state is reported as-is
+    assert.strictEqual(result.output.sites.domain, DOMAIN); // the matched entry's domain
+    assert.strictEqual(result.output.sites.state, 'GETTING_READY');
+    assert.strictEqual(result.output.sites.coveredBy, DOMAIN);
     // The reported line says the match is a parent, not the brand's own domain
-    expect(log.lines.some((line) => new RegExp(`${sub}.*is covered by.*${DOMAIN}`).test(line)), `expected a covered-by line, got:\n${log.lines.join('\n')}`).toBeTruthy();
+    assert.ok(log.lines.some((line) => new RegExp(`${sub}.*is covered by.*${DOMAIN}`).test(line)), `expected a covered-by line, got:\n${log.lines.join('\n')}`);
   });
 
   test('advertising: a suffix that is not a parent domain does not cover the brand (#631)', async () => {
@@ -194,9 +195,9 @@ describe('advertising', () => {
 
     const result = await runService(brandConfig({ url: `https://${sub}` }), { adsense: api });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.sites.domain).toBe(sub);
-    expect(result.output.sites.state).toBe(null);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.sites.domain, sub);
+    assert.strictEqual(result.output.sites.state, null);
   });
 
   test('advertising: non-READY approval states are warned, not failed', async () => {
@@ -205,9 +206,9 @@ describe('advertising', () => {
 
       const result = await runService(brandConfig(), { adsense: api });
 
-      expect(result.status, `state ${state} should warn`).toBe('warned');
-      expect(result.output.sites.state).toBe(state);
-      expect(api.calls.length).toBe(1);
+      assert.strictEqual(result.status, 'warned', `state ${state} should warn`);
+      assert.strictEqual(result.output.sites.state, state);
+      assert.strictEqual(api.calls.length, 1);
     }
   });
 
@@ -216,8 +217,8 @@ describe('advertising', () => {
 
     const result = await runService(brandConfig(), { adsense: api });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.sites.state).toBe('SOME_FUTURE_STATE');
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.sites.state, 'SOME_FUTURE_STATE');
   });
 
   // ─── Site missing ────────────────────────────────────────────────────────────
@@ -226,23 +227,23 @@ describe('advertising', () => {
 
     const result = await runService(brandConfig(), { adsense: api });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.sites).toStrictEqual({ domain: DOMAIN, state: null, addUrl: SITES_URL });
-    expect(api.calls.length).toBe(1);
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.output.sites, { domain: DOMAIN, state: null, addUrl: SITES_URL });
+    assert.strictEqual(api.calls.length, 1);
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
   test('advertising: dry-run behaves identically — the API has no writes at all', async () => {
     const ready = fakeAdsense({ sites: [{ domain: DOMAIN, state: 'READY', autoAdsEnabled: true }] });
     const readyResult = await runService(brandConfig(), { adsense: ready, options: { dryRun: true } });
-    expect(readyResult.status).toBe('success');
-    expect(ready.calls.length).toBe(1);
+    assert.strictEqual(readyResult.status, 'success');
+    assert.strictEqual(ready.calls.length, 1);
 
     const missing = fakeAdsense();
     const missingResult = await runService(brandConfig(), { adsense: missing, options: { dryRun: true } });
-    expect(missingResult.status).toBe('warned');
-    expect(missingResult.output.sites.addUrl).toBe(SITES_URL);
-    expect(missing.calls.length).toBe(1);
+    assert.strictEqual(missingResult.status, 'warned');
+    assert.strictEqual(missingResult.output.sites.addUrl, SITES_URL);
+    assert.strictEqual(missing.calls.length, 1);
   });
 
   // ─── Interactive account selection (config-landing flow) ─────────────────────
@@ -272,11 +273,11 @@ describe('advertising', () => {
       await tty.answer('Select AdSense account:', '\r');
       const result = await run;
 
-      expect(result.status).toBe('success'); // READY site via the landed account
-      expect(api.calls.at(-1)).toStrictEqual({ method: 'listSites', accountId: ACCOUNT_ID });
+      assert.strictEqual(result.status, 'success'); // READY site via the landed account
+      assert.deepStrictEqual(api.calls.at(-1), { method: 'listSites', accountId: ACCOUNT_ID });
       const written = readConfigSource(brandRoot);
-      expect(written.includes(`client: "${CLIENT}"`)).toBeTruthy(); // ca-pub-… form, the schema's embed-ready value
-      expect(written.includes('// client lands here')).toBeTruthy();
+      assert.ok(written.includes(`client: "${CLIENT}"`)); // ca-pub-… form, the schema's embed-ready value
+      assert.ok(written.includes('// client lands here'));
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -301,14 +302,14 @@ describe('advertising', () => {
       await tty.answer('Set up now?', '\x1B[B\x1B[B\r');
       const result = await run;
 
-      expect(result.status).toBe('skipped');
+      assert.strictEqual(result.status, 'skipped');
       const written = readConfigSource(brandRoot);
       // Since #527 there is no `enabled` gate to land it on: Disable opts the
       // PROVIDER out (the chatsy/slapform shape), which the deliberate-absence
       // skip already honors on the next run.
-      expect(written.includes('adsense: false'), 'Disable opts the provider entry out').toBeTruthy();
-      expect(!written.includes('enabled: false'), 'the deleted gate is never resurrected by a writeback').toBeTruthy();
-      expect(!written.includes('client: false'), 'client (schema string) never receives a boolean').toBeTruthy();
+      assert.ok(written.includes('adsense: false'), 'Disable opts the provider entry out');
+      assert.ok(!written.includes('enabled: false'), 'the deleted gate is never resurrected by a writeback');
+      assert.ok(!written.includes('client: false'), 'client (schema string) never receives a boolean');
     } finally {
       tty.close();
     }
@@ -331,10 +332,10 @@ describe('advertising', () => {
       await tty.answer('Press Enter to open the AdSense sites page', '\r');
       const result = await run;
 
-      expect(result.status).toBe('success');
-      expect(result.output.sites.state).toBe('READY');
-      expect(opened).toStrictEqual([SITES_URL]);
-      expect(listCalls).toBe(2); // initial read + the poll's first re-check
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.output.sites.state, 'READY');
+      assert.deepStrictEqual(opened, [SITES_URL]);
+      assert.strictEqual(listCalls, 2); // initial read + the poll's first re-check
     } finally {
       tty.close();
       setBrowserOpener(null);

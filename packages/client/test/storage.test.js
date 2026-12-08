@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -19,7 +20,7 @@ describe('storage', () => {
       await beforeEachHook();
       const storage = getOmega().storage;
       storage.set('testKey', 'testValue');
-      expect(storage.get('testKey')).toBe('testValue');
+      assert.strictEqual(storage.get('testKey'), 'testValue');
     });
 
     test('Storage Module > should handle nested dot-notation paths', async () => {
@@ -27,14 +28,14 @@ describe('storage', () => {
       await beforeEachHook();
       const storage = getOmega().storage;
       storage.set('user.profile.name', 'John Doe');
-      expect(storage.get('user.profile.name')).toBe('John Doe');
+      assert.strictEqual(storage.get('user.profile.name'), 'John Doe');
     });
 
     test('Storage Module > should return default when key missing', async () => {
       await beforeHook();
       await beforeEachHook();
       const storage = getOmega().storage;
-      expect(storage.get('nonexistent', 'fallback')).toBe('fallback');
+      assert.strictEqual(storage.get('nonexistent', 'fallback'), 'fallback');
     });
 
     test('Storage Module > should return entire storage when no path given', async () => {
@@ -43,8 +44,8 @@ describe('storage', () => {
       const storage = getOmega().storage;
       storage.set('a', 1);
       const all = storage.get();
-      expect(typeof all).toBe('object');
-      expect(all.a).toBe(1);
+      assert.strictEqual(typeof all, 'object');
+      assert.strictEqual(all.a, 1);
     });
 
     test('Storage Module > should remove a key', async () => {
@@ -52,9 +53,9 @@ describe('storage', () => {
       await beforeEachHook();
       const storage = getOmega().storage;
       storage.set('removeMe', 'value');
-      expect(storage.get('removeMe')).toBe('value');
+      assert.strictEqual(storage.get('removeMe'), 'value');
       storage.remove('removeMe');
-      expect(storage.get('removeMe')).toBe(undefined);
+      assert.strictEqual(storage.get('removeMe'), undefined);
     });
 
     test('Storage Module > should clear all storage', async () => {
@@ -65,7 +66,7 @@ describe('storage', () => {
       storage.set('key2', 'b');
       storage.clear();
       const all = storage.get();
-      expect(all).toStrictEqual({});
+      assert.deepStrictEqual(all, {});
     });
 
     test('Storage Module > should work with session storage', async () => {
@@ -73,7 +74,7 @@ describe('storage', () => {
       await beforeEachHook();
       const session = getOmega().storage.session;
       session.set('sessionKey', 'sessionValue');
-      expect(session.get('sessionKey')).toBe('sessionValue');
+      assert.strictEqual(session.get('sessionKey'), 'sessionValue');
     });
 
     test('Storage Module > should remove session storage key', async () => {
@@ -82,7 +83,7 @@ describe('storage', () => {
       const session = getOmega().storage.session;
       session.set('temp', 'data');
       session.remove('temp');
-      expect(session.get('temp')).toBe(undefined);
+      assert.strictEqual(session.get('temp'), undefined);
     });
 
     test('Storage Module > should clear session storage', async () => {
@@ -92,7 +93,7 @@ describe('storage', () => {
       session.set('a', 1);
       session.set('b', 2);
       session.clear();
-      expect(session.get()).toStrictEqual({});
+      assert.deepStrictEqual(session.get(), {});
     });
   }
 });

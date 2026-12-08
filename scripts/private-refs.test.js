@@ -7,7 +7,8 @@
  *
  * Run: node --test scripts/private-refs.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -43,7 +44,7 @@ function fixtureTree() {
 describe('private-refs', () => {
   test('PRIVATE_REFERENCE: every whitespace form is a hit', () => {
     for (const [name, contents] of Object.entries(WHITESPACE_FORMS)) {
-      expect(contents, `${name} is invisible to the export`).toMatch(PRIVATE_REFERENCE);
+      assert.match(contents, PRIVATE_REFERENCE, `${name} is invisible to the export`);
     }
   });
 
@@ -53,8 +54,8 @@ describe('private-refs', () => {
 
     const { hits, files } = scanTree(dir);
 
-    expect(hits.sort()).toStrictEqual(['from-newline.mjs:1', 'spaced-import.cjs:1', 'spaced-require.js:1']);
-    expect(files).toBe(4);
+    assert.deepStrictEqual(hits.sort(), ['from-newline.mjs:1', 'spaced-import.cjs:1', 'spaced-require.js:1']);
+    assert.strictEqual(files, 4);
   });
 
   test('CLI (the CI step): a tree with raw private references exits 1 naming each; a clean tree exits 0', (t) => {
@@ -62,15 +63,15 @@ describe('private-refs', () => {
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
     const dirty = spawnSync(process.execPath, [SCRIPT, dir], { encoding: 'utf8' });
-    expect(dirty.status, dirty.stdout + dirty.stderr).toBe(1);
+    assert.strictEqual(dirty.status, 1, dirty.stdout + dirty.stderr);
     for (const name of Object.keys(WHITESPACE_FORMS)) {
-      expect(dirty.stderr).toMatch(new RegExp(`raw private ref: ${name.replace('.', '\\.')}:1`));
+      assert.match(dirty.stderr, new RegExp(`raw private ref: ${name.replace('.', '\\.')}:1`));
     }
 
     for (const name of Object.keys(WHITESPACE_FORMS)) {
       fs.rmSync(path.join(dir, name));
     }
     const clean = spawnSync(process.execPath, [SCRIPT, dir], { encoding: 'utf8' });
-    expect(clean.status, clean.stdout + clean.stderr).toBe(0);
+    assert.strictEqual(clean.status, 0, clean.stdout + clean.stderr);
   });
 });

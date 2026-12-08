@@ -3,7 +3,8 @@
 // section the framework rewrites on every manage and a Custom section kept
 // verbatim. Real files in a temp dir, no mocks.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -56,17 +57,17 @@ describe('gitignore', () => {
   // ─── The templates ───────────────────────────────────────────────────────────
   test('gitignore: the brand template is the marked file: every framework entry under Default, Custom empty', () => {
     const contents = renderBrandGitignore();
-    expect(contents.split('\n')[0]).toBe(DEFAULT);
-    expect(contents.endsWith(`\n\n${CUSTOM}\n`), 'the Custom section is only its marker line').toBeTruthy();
+    assert.strictEqual(contents.split('\n')[0], DEFAULT);
+    assert.ok(contents.endsWith(`\n\n${CUSTOM}\n`), 'the Custom section is only its marker line');
     const { entries, custom } = halves(contents);
-    expect(entries.filter((entry) => entry !== PRIVATE_SETTINGS)).toStrictEqual(['node_modules/', 'dist/', '.omega/', 'logs/', 'test/e2e/.logs/', '.env', '.env.*', '.DS_Store']);
-    expect(custom).toBe('');
-    expect(contents.includes(EM_DASH), 'no em dash').toBe(false);
+    assert.deepStrictEqual(entries.filter((entry) => entry !== PRIVATE_SETTINGS), ['node_modules/', 'dist/', '.omega/', 'logs/', 'test/e2e/.logs/', '.env', '.env.*', '.DS_Store']);
+    assert.strictEqual(custom, '');
+    assert.strictEqual(contents.includes(EM_DASH), false, 'no em dash');
   });
 
   test('case 7: a scaffolded brand\'s .gitignore lists .claude/settings.local.json, and git ignores the file', () => {
     const { entries } = halves(renderBrandGitignore());
-    expect(entries.filter((entry) => entry === PRIVATE_SETTINGS).length, 'listed once, in the Default section').toBe(1);
+    assert.strictEqual(entries.filter((entry) => entry === PRIVATE_SETTINGS).length, 1, 'listed once, in the Default section');
 
     // The private file names a path on one machine: git must never pick it up
     const root = tmpdir();
@@ -76,8 +77,8 @@ describe('gitignore', () => {
     fs.writeFileSync(path.join(root, PRIVATE_SETTINGS), '{}\n');
     fs.writeFileSync(path.join(root, '.claude', 'settings.json'), '{}\n');
 
-    expect(spawnSync('git', ['-C', root, 'check-ignore', '-q', PRIVATE_SETTINGS]).status, 'the private file is ignored').toBe(0);
-    expect(spawnSync('git', ['-C', root, 'check-ignore', '-q', '.claude/settings.json']).status, 'the committed file is not').toBe(1);
+    assert.strictEqual(spawnSync('git', ['-C', root, 'check-ignore', '-q', PRIVATE_SETTINGS]).status, 0, 'the private file is ignored');
+    assert.strictEqual(spawnSync('git', ['-C', root, 'check-ignore', '-q', '.claude/settings.json']).status, 1, 'the committed file is not');
   });
 
   test('case 7: a brand scaffolded before the private file heals the entry into its Default section', () => {
@@ -85,66 +86,66 @@ describe('gitignore', () => {
     const before = `${DEFAULT}\nnode_modules/\ndist/\n.omega/\nlogs/\ntest/e2e/.logs/\n.env\n.env.*\n.DS_Store\n\n${CUSTOM}\nmine/\n`;
     fs.writeFileSync(path.join(root, '.gitignore'), before);
 
-    expect(ensureGitignore(root, renderBrandGitignore())).toBe('healed');
+    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'healed');
     const { entries, custom } = halves(readGitignore(root));
-    expect(entries.includes(PRIVATE_SETTINGS)).toBeTruthy();
-    expect(custom).toBe('mine/\n');
+    assert.ok(entries.includes(PRIVATE_SETTINGS));
+    assert.strictEqual(custom, 'mine/\n');
   });
 
   test('gitignore: the company template is the marked file with the unshareable half', () => {
     const contents = renderCompanyGitignore();
-    expect(contents.split('\n')[0]).toBe(DEFAULT);
-    expect(halves(contents)).toStrictEqual({ entries: ['.env', '.env.*', '.omega/'], custom: '' });
+    assert.strictEqual(contents.split('\n')[0], DEFAULT);
+    assert.deepStrictEqual(halves(contents), { entries: ['.env', '.env.*', '.omega/'], custom: '' });
   });
 
   // ─── ensureGitignore ─────────────────────────────────────────────────────────
   test('gitignore: a missing file is created from the template, then present', () => {
     const root = tmpdir();
-    expect(ensureGitignore(root, renderBrandGitignore())).toBe('created');
-    expect(readGitignore(root)).toBe(renderBrandGitignore());
-    expect(ensureGitignore(root, renderBrandGitignore())).toBe('present');
+    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'created');
+    assert.strictEqual(readGitignore(root), renderBrandGitignore());
+    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'present');
   });
 
   test('gitignore: an unmarked brand file of framework lines only converges to the template', () => {
     const root = tmpdir();
     fs.writeFileSync(path.join(root, '.gitignore'), UNMARKED_BRAND);
 
-    expect(ensureGitignore(root, renderBrandGitignore())).toBe('converged');
-    expect(readGitignore(root), 'every old header and entry was the framework\'s').toBe(renderBrandGitignore());
-    expect(ensureGitignore(root, renderBrandGitignore()), 'a second run writes nothing').toBe('present');
+    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'converged');
+    assert.strictEqual(readGitignore(root), renderBrandGitignore(), 'every old header and entry was the framework\'s');
+    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'present', 'a second run writes nothing');
   });
 
   test('gitignore: an unmarked file keeps every consumer line under Custom, nothing duplicated', () => {
     const root = tmpdir();
     fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules/\ntest/e2e/.logs/\n\n# Omega manager state (durable IDs + per-run output)\n.omega/\n\n# my own\n*.log\n');
 
-    expect(ensureGitignore(root, renderBrandGitignore())).toBe('converged');
+    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'converged');
     const contents = readGitignore(root);
-    expect(contents).toBe(`${renderBrandGitignore()}# my own\n*.log\n`);
+    assert.strictEqual(contents, `${renderBrandGitignore()}# my own\n*.log\n`);
     for (const entry of ['node_modules/', 'test/e2e/.logs/']) {
-      expect(contents.split('\n').filter((line) => line === entry).length, entry).toBe(1);
+      assert.strictEqual(contents.split('\n').filter((line) => line === entry).length, 1, entry);
     }
-    expect(ensureGitignore(root, renderBrandGitignore())).toBe('present');
+    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'present');
   });
 
   test('gitignore: a marked file heals its Default section and keeps the Custom section verbatim', () => {
     const root = tmpdir();
     fs.writeFileSync(path.join(root, '.gitignore'), `${DEFAULT}\nnode_modules/\nretired-by-the-framework/\n\n${CUSTOM}\nmy-secret-dir/\n`);
 
-    expect(ensureGitignore(root, renderBrandGitignore())).toBe('healed');
-    expect(readGitignore(root)).toBe(`${renderBrandGitignore()}my-secret-dir/\n`);
-    expect(ensureGitignore(root, renderBrandGitignore())).toBe('present');
+    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'healed');
+    assert.strictEqual(readGitignore(root), `${renderBrandGitignore()}my-secret-dir/\n`);
+    assert.strictEqual(ensureGitignore(root, renderBrandGitignore()), 'present');
   });
 
   test('gitignore: a dry run returns the verdict and writes nothing', () => {
     const root = tmpdir();
     fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules/\n');
-    expect(ensureGitignore(root, renderBrandGitignore(), { dryRun: true })).toBe('converged');
-    expect(readGitignore(root)).toBe('node_modules/\n');
+    assert.strictEqual(ensureGitignore(root, renderBrandGitignore(), { dryRun: true }), 'converged');
+    assert.strictEqual(readGitignore(root), 'node_modules/\n');
 
     const empty = tmpdir();
-    expect(ensureGitignore(empty, renderBrandGitignore(), { dryRun: true })).toBe('created');
-    expect(fs.existsSync(path.join(empty, '.gitignore'))).toBe(false);
+    assert.strictEqual(ensureGitignore(empty, renderBrandGitignore(), { dryRun: true }), 'created');
+    assert.strictEqual(fs.existsSync(path.join(empty, '.gitignore')), false);
   });
 
   // ─── The workspace op: the brand root and the company root ───────────────────
@@ -164,19 +165,19 @@ describe('gitignore', () => {
     } finally {
       console.log = log;
     }
-    expect(result.output).toStrictEqual({ gitignore: { brand: 'converged', company: 'converged' } });
-    expect(logged.every((line) => !/undefined|Custom section kept/.test(line)), logged.join('\n')).toBeTruthy();
-    expect(readGitignore(brandRoot)).toBe(renderBrandGitignore());
-    expect(readGitignore(companyRoot)).toBe(`${renderCompanyGitignore()}shared-scratch/\n`);
+    assert.deepStrictEqual(result.output, { gitignore: { brand: 'converged', company: 'converged' } });
+    assert.ok(logged.every((line) => !/undefined|Custom section kept/.test(line)), logged.join('\n'));
+    assert.strictEqual(readGitignore(brandRoot), renderBrandGitignore());
+    assert.strictEqual(readGitignore(companyRoot), `${renderCompanyGitignore()}shared-scratch/\n`);
 
-    expect(await gitignoreOp({ brandRoot, companyRoot }), 'a second run writes nothing').toBe(null);
+    assert.strictEqual(await gitignoreOp({ brandRoot, companyRoot }), null, 'a second run writes nothing');
   });
 
   test('gitignore op: a brand with no company heals the brand root alone', async () => {
     const brandRoot = tmpdir();
     const result = await gitignoreOp({ brandRoot, companyRoot: null });
-    expect(result.output).toStrictEqual({ gitignore: { brand: 'created' } });
-    expect(readGitignore(brandRoot)).toBe(renderBrandGitignore());
+    assert.deepStrictEqual(result.output, { gitignore: { brand: 'created' } });
+    assert.strictEqual(readGitignore(brandRoot), renderBrandGitignore());
   });
 
   test('#971: the workspace op under --dry-run plans the heal and writes nothing', async () => {
@@ -185,7 +186,7 @@ describe('gitignore', () => {
 
     const result = await gitignoreOp({ brandRoot: root, options: { dryRun: true } });
 
-    expect(readGitignore(root)).toBe('node_modules/\n');
-    expect(result.output).toStrictEqual({ gitignore: { brand: 'planned' } });
+    assert.strictEqual(readGitignore(root), 'node_modules/\n');
+    assert.deepStrictEqual(result.output, { gitignore: { brand: 'planned' } });
   });
 });

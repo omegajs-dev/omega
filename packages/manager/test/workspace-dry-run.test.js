@@ -4,7 +4,8 @@
 
 require('@omega.js/devkit/test/temp-home');
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -80,17 +81,17 @@ describe('workspace-dry-run', () => {
 
     const result = await runService('workspace', loadBrand(root), { dryRun: true });
 
-    expect(treeHash(root)).toStrictEqual(before);
-    expect(machine.mutations(), 'the machine is never changed by a dry run').toStrictEqual([]);
-    expect(result.status, `the walk reached every op: ${result.error}`).not.toBe('error');
+    assert.deepStrictEqual(treeHash(root), before);
+    assert.deepStrictEqual(machine.mutations(), [], 'the machine is never changed by a dry run');
+    assert.notStrictEqual(result.status, 'error', `the walk reached every op: ${result.error}`);
 
     // Each op had real work, so an identical tree means it was skipped
     const { output } = result;
-    expect(output.defaults.planned.length > 0).toBeTruthy();
-    expect(output.gitignore.brand).toBe('planned');
-    expect([output.link, output.agents]).toStrictEqual(['planned', 'planned']);
-    expect(JSON.stringify(output.claudeSettings)).toMatch(/planned/);
-    expect(output.scripts).toBe('planned');
-    expect(output.envOrder.brand).toBe('planned');
+    assert.ok(output.defaults.planned.length > 0);
+    assert.strictEqual(output.gitignore.brand, 'planned');
+    assert.deepStrictEqual([output.link, output.agents], ['planned', 'planned']);
+    assert.match(JSON.stringify(output.claudeSettings), /planned/);
+    assert.strictEqual(output.scripts, 'planned');
+    assert.strictEqual(output.envOrder.brand, 'planned');
   });
 });

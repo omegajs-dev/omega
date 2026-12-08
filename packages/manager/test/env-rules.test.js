@@ -19,7 +19,8 @@
 // a configured one, and a manage run that refuses to reconcile a brand over a
 // key nobody has pasted yet is a hostage note.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -152,7 +153,7 @@ describe('env-rules', () => {
     // The flagship rule, on the shape brands actually carry: the id lives at
     // targets.<t>.analytics.providers.google.id, so a brand-ROOT evaluation
     // (what this op did before #627's review) found nothing to warn about.
-    expect(keys.sort()).toStrictEqual([
+    assert.deepStrictEqual(keys.sort(), [
       'GOOGLE_ANALYTICS_SECRET_BACKEND',
       'GOOGLE_ANALYTICS_SECRET_WEB',
       'RECAPTCHA_SECRET_KEY',
@@ -161,10 +162,10 @@ describe('env-rules', () => {
     const said = lines.join('\n');
     // The BRAND-level key name — what a human sets in the brand .env — and the
     // path that requires it.
-    expect(said).toMatch(/GOOGLE_ANALYTICS_SECRET_WEB/);
-    expect(said).toMatch(/analytics\.providers\.google\.id/);
-    expect(said).toMatch(/RECAPTCHA_SECRET_KEY/);
-    expect(said).toMatch(/captcha\.providers\.recaptcha\.siteKey/);
+    assert.match(said, /GOOGLE_ANALYTICS_SECRET_WEB/);
+    assert.match(said, /analytics\.providers\.google\.id/);
+    assert.match(said, /RECAPTCHA_SECRET_KEY/);
+    assert.match(said, /captcha\.providers\.recaptcha\.siteKey/);
   });
 
   test('env-rules op: a target the brand does not enable owes nothing', async () => {
@@ -177,7 +178,7 @@ describe('env-rules', () => {
       targets: { web: { type: 'web' }, backend: { type: 'backend' } },
     }, { env: { RECAPTCHA_SECRET_KEY: 'fixture-secret', ...GA_KEYS } });
 
-    expect(keys.sort()).toStrictEqual(['GOOGLE_ANALYTICS_SECRET_BACKEND', 'GOOGLE_ANALYTICS_SECRET_WEB']);
+    assert.deepStrictEqual(keys.sort(), ['GOOGLE_ANALYTICS_SECRET_BACKEND', 'GOOGLE_ANALYTICS_SECRET_WEB']);
   });
 
   test('env-rules op: each target\'s own secret is judged on its own', async () => {
@@ -185,7 +186,7 @@ describe('env-rules', () => {
       env: { RECAPTCHA_SECRET_KEY: 'fixture-secret', ...GA_KEYS, GOOGLE_ANALYTICS_SECRET_WEB: 'web-secret' },
     });
 
-    expect(keys).toStrictEqual(['GOOGLE_ANALYTICS_SECRET_BACKEND']);
+    assert.deepStrictEqual(keys, ['GOOGLE_ANALYTICS_SECRET_BACKEND']);
   });
 
   // The target is addressed by NAME and typed by its `type` (#886): the schema's
@@ -197,8 +198,8 @@ describe('env-rules', () => {
       targets: { site: { type: 'web', analytics: { providers: { google: { id: 'G-SITE' } } } } },
     }, { env: { RECAPTCHA_SECRET_KEY: 'fixture-secret', ...GA_KEYS } });
 
-    expect(keys, 'the key is the TYPE\'s, the target is found by it').toStrictEqual(['GOOGLE_ANALYTICS_SECRET_WEB']);
-    expect(lines.join('\n')).toMatch(/analytics\.providers\.google\.id/);
+    assert.deepStrictEqual(keys, ['GOOGLE_ANALYTICS_SECRET_WEB'], 'the key is the TYPE\'s, the target is found by it');
+    assert.match(lines.join('\n'), /analytics\.providers\.google\.id/);
   });
 
   test('env-rules op: a target-less entry is judged against the brand config', async () => {
@@ -210,7 +211,7 @@ describe('env-rules', () => {
       targets: { web: { type: 'web' } },
     }, { env: { SENTRY_AUTH_TOKEN: null, ...GA_KEYS } });
 
-    expect(keys).toStrictEqual(['SENTRY_AUTH_TOKEN']);
+    assert.deepStrictEqual(keys, ['SENTRY_AUTH_TOKEN']);
   });
 
   test('env-rules op: a target-less entry sees the PER-TARGET value too (#683)', async () => {
@@ -229,7 +230,7 @@ describe('env-rules', () => {
       },
     }, { env: { SENTRY_AUTH_TOKEN: null, ...GA_KEYS } });
 
-    expect(keys).toStrictEqual(['SENTRY_AUTH_TOKEN']);
+    assert.deepStrictEqual(keys, ['SENTRY_AUTH_TOKEN']);
   });
 
   test('env-rules op: a key the cascade already serves is not a violation', async () => {
@@ -238,7 +239,7 @@ describe('env-rules', () => {
       { env: { RECAPTCHA_SECRET_KEY: 'fixture-secret' } },
     );
 
-    expect(result.output.envRules.violations).toStrictEqual([]);
+    assert.deepStrictEqual(result.output.envRules.violations, []);
   });
 
   test('env-rules op: an unconfigured brand owes nothing — the rule is one-directional', async () => {
@@ -246,24 +247,24 @@ describe('env-rules', () => {
       env: { RECAPTCHA_SECRET_KEY: null, ...GA_KEYS },
     });
 
-    expect(result.output.envRules.violations).toStrictEqual([]);
-    expect(lines.join('\n'), 'the clean state still says so').toMatch(/✓/);
+    assert.deepStrictEqual(result.output.envRules.violations, []);
+    assert.match(lines.join('\n'), /✓/, 'the clean state still says so');
   });
 
   test('env-rules op: a signing tree ANSWERS CSC_LINK and APPLE_API_KEY, so neither is owed (#910)', async () => {
     const { keys } = await runOp(APPLE_BRAND, { env: { ...GA_KEYS, ...APPLE_ENV }, stage: stageSigningTree });
 
-    expect(keys, `the derivation answers both: ${keys.join(', ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(keys, [], `the derivation answers both: ${keys.join(', ')}`);
   });
 
   test('env-rules op: with no signing tree, both derived keys are still owed (#910)', async () => {
     const { keys, lines } = await runOp(APPLE_BRAND, { env: { ...GA_KEYS, ...APPLE_ENV } });
 
-    expect(keys.sort()).toStrictEqual(['APPLE_API_KEY', 'CSC_LINK']);
-    expect(lines.join('\n')).toMatch(/certificates\.providers\.apple/);
+    assert.deepStrictEqual(keys.sort(), ['APPLE_API_KEY', 'CSC_LINK']);
+    assert.match(lines.join('\n'), /certificates\.providers\.apple/);
   });
 
   test('env-rules: the op runs in the workspace service', () => {
-    expect(OPERATIONS.workspace.some((operation) => operation.name === 'env-rules'), 'the workspace service walks it').toBeTruthy();
+    assert.ok(OPERATIONS.workspace.some((operation) => operation.name === 'env-rules'), 'the workspace service walks it');
   });
 });

@@ -7,7 +7,8 @@
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test, expect, until, mkTmp } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp, SPAWN_DEADLINE } = require('@omega.js/devkit/test');
 const { readProcessTable, descendantsOf, endProcesses } = require('../src/process-tree.js');
 const { tempPath, takeFile, alive, endAlive } = require('./runner/_fixtures/helpers.js');
 
@@ -31,7 +32,7 @@ async function startChild(t, kind) {
   const ready = path.join(mkTmp('end-processes-'), 'ready');
   const child = spawn(process.execPath, ['-e', CHILD, ready, kind], { stdio: 'ignore' });
   t.after(() => endAlive([child.pid]));
-  expect(await until(() => fs.existsSync(ready)), `the ${kind} child never wrote its ready file`).toBe(true);
+  await t.waitFor(() => assert.ok(fs.existsSync(ready), `the ${kind} child never wrote its ready file`), { timeout: SPAWN_DEADLINE });
   return child;
 }
 
@@ -86,16 +87,16 @@ describe('process tree', () => {
       takeFile(out);
     });
 
-    expect(await until(() => allLevels(out), PATIENCE), 'all three levels recorded their pids').toBeTruthy();
+    await t.waitFor(() => assert.ok(allLevels(out), 'all three levels recorded their pids'), { timeout: PATIENCE });
     const levels = allLevels(out);
-    expect(levels[3]).toBe(top.pid);
+    assert.strictEqual(levels[3], top.pid);
 
     const below = descendantsOf(readProcessTable(), top.pid).map(pidOf).filter((pid) => pid !== top.pid);
-    expect(below.sort((x, y) => x - y)).toStrictEqual([levels[2], levels[1]].sort((x, y) => x - y));
+    assert.deepStrictEqual(below.sort((x, y) => x - y), [levels[2], levels[1]].sort((x, y) => x - y));
 
     await endProcesses([levels[3], levels[2], levels[1]], { grace: 200 });
     for (const level of [3, 2, 1]) {
-      expect(alive(levels[level]), `level ${level} (pid ${levels[level]}) still alive`).toBe(false);
+      assert.strictEqual(alive(levels[level]), false, `level ${level} (pid ${levels[level]}) still alive`);
     }
   });
 
@@ -106,9 +107,9 @@ describe('process tree', () => {
 
     const answer = await endProcesses([first.pid, second.pid], { grace: GRACE, kill });
 
-    expect(answer).toEqual({ forced: [], spared: [], left: [] });
-    expect(calls.filter(([, signal]) => signal === 'SIGKILL'), 'no force was sent').toEqual([]);
-    expect(await until(() => ended(first) && ended(second)), 'both children exited on the ask').toBe(true);
+    assert.deepStrictEqual(answer, { forced: [], spared: [], left: [] });
+    assert.deepStrictEqual(calls.filter(([, signal]) => signal === 'SIGKILL'), [], 'no force was sent');
+    await t.waitFor(() => assert.ok(ended(first) && ended(second), 'both children exited on the ask'), { timeout: SPAWN_DEADLINE });
   });
 
   test('endProcesses forces a process that ignores the ask and lists it in forced', { skip: POSIX_ONLY }, async (t) => {
@@ -117,10 +118,10 @@ describe('process tree', () => {
 
     const answer = await endProcesses([deaf.pid, polite.pid], { grace: GRACE });
 
-    expect(answer.forced).toEqual([deaf.pid]);
-    expect(answer.left).toEqual([]);
-    expect(await until(() => ended(deaf)), 'the deaf child is gone').toBe(true);
-    expect(deaf.signalCode, 'the deaf child ended on the force').toBe('SIGKILL');
+    assert.deepStrictEqual(answer.forced, [deaf.pid]);
+    assert.deepStrictEqual(answer.left, []);
+    await t.waitFor(() => assert.ok(ended(deaf), 'the deaf child is gone'), { timeout: SPAWN_DEADLINE });
+    assert.strictEqual(deaf.signalCode, 'SIGKILL', 'the deaf child ended on the force');
   });
 
   test('endProcesses never forces a survivor mayForce refuses and lists it in spared', { skip: POSIX_ONLY }, async (t) => {
@@ -129,10 +130,10 @@ describe('process tree', () => {
 
     const answer = await endProcesses([refused.pid, allowed.pid], { grace: GRACE, mayForce: (pid) => pid !== refused.pid });
 
-    expect(answer.spared).toEqual([refused.pid]);
-    expect(answer.forced).toEqual([allowed.pid]);
-    expect(await until(() => ended(allowed)), 'the allowed survivor is gone').toBe(true);
-    expect(ended(refused), 'the refused survivor is still running').toBe(false);
+    assert.deepStrictEqual(answer.spared, [refused.pid]);
+    assert.deepStrictEqual(answer.forced, [allowed.pid]);
+    await t.waitFor(() => assert.ok(ended(allowed), 'the allowed survivor is gone'), { timeout: SPAWN_DEADLINE });
+    assert.strictEqual(ended(refused), false, 'the refused survivor is still running');
   });
 
   test('endProcesses sends every signal through its kill option, the ask before the force', { skip: POSIX_ONLY }, async (t) => {
@@ -142,8 +143,8 @@ describe('process tree', () => {
 
     await endProcesses([child.pid], { grace: GRACE, kill });
 
-    expect(signals(child.pid)).toEqual(['SIGTERM', 'SIGKILL']);
-    expect(ended(child), 'no signal reached the child outside the kill option').toBe(false);
+    assert.deepStrictEqual(signals(child.pid), ['SIGTERM', 'SIGKILL']);
+    assert.strictEqual(ended(child), false, 'no signal reached the child outside the kill option');
   });
 
   test('endProcesses takes the survivors of each grace from its alive option', async () => {
@@ -158,9 +159,9 @@ describe('process tree', () => {
 
     const answer = await endProcesses(NO_PROCESS, { grace: GRACE, kill, alive: (pids) => pids.filter((pid) => standing.has(pid)) });
 
-    expect(sorted(forcedIds), 'the force went to the survivors of the first grace').toEqual(sorted([forcedOnly, stubborn]));
-    expect(sorted(answer.forced)).toEqual(sorted([forcedOnly, stubborn]));
-    expect(answer.left, 'left is the survivors of the second grace').toEqual([stubborn]);
+    assert.deepStrictEqual(sorted(forcedIds), sorted([forcedOnly, stubborn]), 'the force went to the survivors of the first grace');
+    assert.deepStrictEqual(sorted(answer.forced), sorted([forcedOnly, stubborn]));
+    assert.deepStrictEqual(answer.left, [stubborn], 'left is the survivors of the second grace');
   });
 
   test('endProcesses lists a survivor of the force in left', async () => {
@@ -168,7 +169,7 @@ describe('process tree', () => {
 
     const answer = await endProcesses([pid], { grace: GRACE, kill: () => {}, alive: (pids) => pids });
 
-    expect(answer.forced).toEqual([pid]);
-    expect(answer.left).toEqual([pid]);
+    assert.deepStrictEqual(answer.forced, [pid]);
+    assert.deepStrictEqual(answer.left, [pid]);
   });
 });

@@ -5,7 +5,8 @@
  * no target exits 1. The manage cycle, the freshness sweep and every spawn are
  * stubbed before dev.js loads, so nothing real can boot.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -123,32 +124,32 @@ describe('dev-zero-targets', () => {
     const from = calls.length;
     const run = await runDev(t, stageBrand(), {}, 5000);
 
-    expect(run.outcome, 'dev ends instead of holding the terminal').not.toBe('running');
-    expect(run.outcome, run.failure && run.failure.stack).not.toBe('threw');
-    expect(run.output.includes(ZERO_TARGET_LINE), `the zero-target line: ${run.output}`).toBeTruthy();
-    expect(run.exits.every((code) => code === 0), `exits clean: ${JSON.stringify(run.exits)}`).toBeTruthy();
-    expect(run.exitCode === undefined || run.exitCode === 0, `exit code ${run.exitCode}`).toBeTruthy();
-    expect(spawned, 'nothing spawned').toStrictEqual([]);
-    expect(legsSince(from), 'no leg started').toStrictEqual([]);
+    assert.notStrictEqual(run.outcome, 'running', 'dev ends instead of holding the terminal');
+    assert.notStrictEqual(run.outcome, 'threw', run.failure && run.failure.stack);
+    assert.ok(run.output.includes(ZERO_TARGET_LINE), `the zero-target line: ${run.output}`);
+    assert.ok(run.exits.every((code) => code === 0), `exits clean: ${JSON.stringify(run.exits)}`);
+    assert.ok(run.exitCode === undefined || run.exitCode === 0, `exit code ${run.exitCode}`);
+    assert.deepStrictEqual(spawned, [], 'nothing spawned');
+    assert.deepStrictEqual(legsSince(from), [], 'no leg started');
   });
 
   test('#1032 case 5: on a web and backend brand with Java missing, the backend is skipped with the line and the web leg still starts', async (t) => {
     const from = calls.length;
     const run = await runDev(t, stageBrand(['web', 'backend']), { execFn: toolProbe('java') }, 500);
 
-    expect(run.outcome, `the web leg holds the terminal: ${run.output}`).toBe('running');
-    expect(legsSince(from), 'only the web leg started').toStrictEqual(['web']);
-    expect(run.output.includes(missingToolLine('backend', 'java')), `the skip names the tool, the target and the install command: ${run.output}`).toBeTruthy();
-    expect(run.code, `the exit code is not 1: ${JSON.stringify(run.exits)} / ${run.exitCode}`).not.toBe(1);
+    assert.strictEqual(run.outcome, 'running', `the web leg holds the terminal: ${run.output}`);
+    assert.deepStrictEqual(legsSince(from), ['web'], 'only the web leg started');
+    assert.ok(run.output.includes(missingToolLine('backend', 'java')), `the skip names the tool, the target and the install command: ${run.output}`);
+    assert.notStrictEqual(run.code, 1, `the exit code is not 1: ${JSON.stringify(run.exits)} / ${run.exitCode}`);
   });
 
   test('#1032 case 6: when the only picked target misses a tool, dev prints the line and exits 1', async (t) => {
     const from = calls.length;
     const run = await runDev(t, stageBrand(['backend']), { execFn: toolProbe('java') }, 5000);
 
-    expect(run.outcome, 'nothing is left to boot, so dev ends').not.toBe('running');
-    expect(run.output.includes(missingToolLine('backend', 'java')), `the line: ${run.output}`).toBeTruthy();
-    expect(run.code, `exits 1: ${JSON.stringify(run.exits)} / ${run.exitCode}`).toBe(1);
-    expect(legsSince(from), 'no leg started').toStrictEqual([]);
+    assert.notStrictEqual(run.outcome, 'running', 'nothing is left to boot, so dev ends');
+    assert.ok(run.output.includes(missingToolLine('backend', 'java')), `the line: ${run.output}`);
+    assert.strictEqual(run.code, 1, `exits 1: ${JSON.stringify(run.exits)} / ${run.exitCode}`);
+    assert.deepStrictEqual(legsSince(from), [], 'no leg started');
   });
 });

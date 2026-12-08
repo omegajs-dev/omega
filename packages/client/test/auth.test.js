@@ -1,6 +1,6 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
-const assert = require('node:assert');
+const assert = require('node:assert/strict');
 const { registerHooks } = require('node:module');
 const { User } = require('@omega.js/account');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -55,28 +55,28 @@ describe('auth', () => {
       await beforeHook();
       await beforeEachHook();
       const auth = getOmega().auth;
-      expect(typeof auth.listen === 'function').toBeTruthy();
-      expect(typeof auth.reload === 'function').toBeTruthy();
-      expect(typeof auth.signInWithEmailAndPassword === 'function').toBeTruthy();
-      expect(typeof auth.signOut === 'function').toBeTruthy();
+      assert.strictEqual(typeof auth.listen, 'function');
+      assert.strictEqual(typeof auth.reload, 'function');
+      assert.strictEqual(typeof auth.signInWithEmailAndPassword, 'function');
+      assert.strictEqual(typeof auth.signOut, 'function');
     });
 
     test('Auth Module > should carry no retired readers: auth.user is the one account surface', async () => {
       await beforeHook();
       await beforeEachHook();
       const auth = getOmega().auth;
-      expect(auth.getUser).toBe(undefined);
-      expect(auth.isAuthenticated).toBe(undefined);
-      expect(auth.resolveSubscription).toBe(undefined);
+      assert.strictEqual(auth.getUser, undefined);
+      assert.strictEqual(auth.isAuthenticated, undefined);
+      assert.strictEqual(auth.resolveSubscription, undefined);
     });
 
     test('Auth Module > should hold a signed-out User before any listen', async () => {
       await beforeHook();
       await beforeEachHook();
       const user = getOmega().auth.user;
-      expect(user instanceof User, 'auth.user is a User, never null').toBeTruthy();
-      expect(user.authenticated).toBe(false);
-      expect(user.plan).toBe('basic');
+      assert.ok(user instanceof User, 'auth.user is a User, never null');
+      assert.strictEqual(user.authenticated, false);
+      assert.strictEqual(user.plan, 'basic');
     });
 
     test('Auth Module > should call back { user, denied } with a signed-out User when Firebase is disabled', async () => {
@@ -85,11 +85,11 @@ describe('auth', () => {
       return new Promise((resolve, reject) => {
       getOmega().auth.listen((state) => {
         try {
-          expect(Object.keys(state)).toStrictEqual(['user', 'denied']);
-          expect(state.denied).toBe(false);
-          expect(state.user instanceof User).toBeTruthy();
-          expect(state.user.authenticated).toBe(false);
-          expect(state.user.plan).toBe('basic');
+          assert.deepStrictEqual(Object.keys(state), ['user', 'denied']);
+          assert.strictEqual(state.denied, false);
+          assert.ok(state.user instanceof User);
+          assert.strictEqual(state.user.authenticated, false);
+          assert.strictEqual(state.user.plan, 'basic');
           resolve();
         } catch (error) {
           reject(error);
@@ -125,16 +125,16 @@ describe('auth', () => {
       auth._handleAuthStateChange(IDENTITY);
       await flush();
 
-      expect(states.length).toBe(1);
+      assert.strictEqual(states.length, 1);
       const { user, denied } = states[0];
-      expect(user instanceof User).toBeTruthy();
-      expect(denied).toBe(false);
-      expect(user.plan).toBe('pro');
-      expect(user.active).toBe(true);
-      expect(user.uid).toBe('user-1');
-      expect(user.profile.displayName).toBe('Test User');
-      expect(user.profile.emailVerified).toBe(true);
-      expect(auth.user, 'auth.user is the very instance the callback received').toBe(user);
+      assert.ok(user instanceof User);
+      assert.strictEqual(denied, false);
+      assert.strictEqual(user.plan, 'pro');
+      assert.strictEqual(user.active, true);
+      assert.strictEqual(user.uid, 'user-1');
+      assert.strictEqual(user.profile.displayName, 'Test User');
+      assert.strictEqual(user.profile.emailVerified, true);
+      assert.strictEqual(auth.user, user, 'auth.user is the very instance the callback received');
     });
 
     test('Auth Module: the User state (#945) > should hand the bindings the live User under auth.user, getters working', async () => {
@@ -148,18 +148,18 @@ describe('auth', () => {
       auth._handleAuthStateChange(IDENTITY);
       await flush();
 
-      expect(bindingsUpdates.length).toBe(1);
-      expect(Object.keys(bindingsUpdates[0].auth)).toStrictEqual(['user']);
-      expect(bindingsUpdates[0].auth.user).toBe(auth.user);
-      expect(bindingsUpdates[0].auth.user.plan).toBe('pro');
-      expect(bindingsUpdates[0].auth.user.email).toBe('user@test.com');
+      assert.strictEqual(bindingsUpdates.length, 1);
+      assert.deepStrictEqual(Object.keys(bindingsUpdates[0].auth), ['user']);
+      assert.strictEqual(bindingsUpdates[0].auth.user, auth.user);
+      assert.strictEqual(bindingsUpdates[0].auth.user.plan, 'pro');
+      assert.strictEqual(bindingsUpdates[0].auth.user.email, 'user@test.com');
 
       // Storage serializes the User to its stored document, so the persisted
       // identity sits under the document's `auth` branch (what sentry reads)
       const stored = JSON.parse(JSON.stringify(storageWrites[0][1]));
-      expect(stored.user.auth.uid).toBe('user-1');
-      expect(stored.user.auth.email).toBe('user@test.com');
-      expect(stored.denied).toBe(false);
+      assert.strictEqual(stored.user.auth.uid, 'user-1');
+      assert.strictEqual(stored.user.auth.email, 'user@test.com');
+      assert.strictEqual(stored.denied, false);
     });
 
     test('Auth Module: the User state (#945) > should carry a brand\'s own key of the stored document onto auth.user', async () => {
@@ -173,10 +173,10 @@ describe('auth', () => {
       auth._handleAuthStateChange(IDENTITY);
       await flush();
 
-      expect(states.length).toBe(1);
-      expect(auth.user.notes).toStrictEqual({ created: 3 });
-      expect(states[0].user.notes.created).toBe(3);
-      expect(auth.user.plan, 'the framework keys still resolve beside it').toBe('pro');
+      assert.strictEqual(states.length, 1);
+      assert.deepStrictEqual(auth.user.notes, { created: 3 });
+      assert.strictEqual(states[0].user.notes.created, 3);
+      assert.strictEqual(auth.user.plan, 'pro', 'the framework keys still resolve beside it');
     });
 
     test('Auth Module: the User state (#945) > should enrich a missing displayName and photoURL from the provider entries', async () => {
@@ -191,14 +191,14 @@ describe('auth', () => {
         providerData: [{ displayName: 'Provider Name', photoURL: 'https://example.com/p.png' }],
       });
 
-      expect(identity).toStrictEqual({
+      assert.deepStrictEqual(identity, {
         uid: 'user-1',
         email: 'user@test.com',
         displayName: 'Provider Name',
         photoURL: 'https://example.com/p.png',
         emailVerified: false,
       });
-      expect(auth._identity(null)).toBe(null);
+      assert.strictEqual(auth._identity(null), null);
     });
   }
 
@@ -223,26 +223,26 @@ describe('auth', () => {
       omega.firebaseAuth.currentUser = USER;
       auth._handleAuthStateChange(USER);
       await flush();
-      expect(states.length).toBe(0);
+      assert.strictEqual(states.length, 0);
 
       // Signed-out state change — no fetch, so it delivers immediately
       omega.firebaseAuth.currentUser = null;
       auth._handleAuthStateChange(null);
       await flush();
-      expect(states.length).toBe(1);
-      expect(states[0].user.authenticated).toBe(false);
+      assert.strictEqual(states.length, 1);
+      assert.strictEqual(states[0].user.authenticated, false);
 
       // The stale fetch finally resolves — its emission must be dropped
       resolveAccountFetch(PREMIUM_DOC);
       await flush();
 
-      expect(states.length).toBe(1);
-      expect(states[states.length - 1].user.authenticated).toBe(false);
-      expect(auth.user.authenticated, 'the dropped emission never replaced auth.user').toBe(false);
-      expect(bindingsUpdates.length).toBe(1);
-      expect(bindingsUpdates[0].auth.user.authenticated).toBe(false);
-      expect(storageWrites.length).toBe(1);
-      expect(storageWrites[0][1].user.authenticated).toBe(false);
+      assert.strictEqual(states.length, 1);
+      assert.strictEqual(states[states.length - 1].user.authenticated, false);
+      assert.strictEqual(auth.user.authenticated, false, 'the dropped emission never replaced auth.user');
+      assert.strictEqual(bindingsUpdates.length, 1);
+      assert.strictEqual(bindingsUpdates[0].auth.user.authenticated, false);
+      assert.strictEqual(storageWrites.length, 1);
+      assert.strictEqual(storageWrites[0][1].user.authenticated, false);
     });
 
     test('Auth Module — auth state emission ordering (#196) > should still deliver a signed-in emission when no newer state supersedes it', async () => {
@@ -257,14 +257,14 @@ describe('auth', () => {
       omega.firebaseAuth.currentUser = USER;
       auth._handleAuthStateChange(USER);
       await flush();
-      expect(states.length).toBe(0);
+      assert.strictEqual(states.length, 0);
 
       resolveAccountFetch(PREMIUM_DOC);
       await flush();
 
-      expect(states.length).toBe(1);
-      expect(states[0].user.uid).toBe('user-1');
-      expect(states[0].user.plan).toBe('premium');
+      assert.strictEqual(states.length, 1);
+      assert.strictEqual(states[0].user.uid, 'user-1');
+      assert.strictEqual(states[0].user.plan, 'premium');
     });
 
     test('Auth Module — auth state emission ordering (#196) > should settle a once listener with the NEWEST state when its first build is superseded', async () => {
@@ -280,7 +280,7 @@ describe('auth', () => {
       omega.firebaseAuth.currentUser = USER;
       auth._handleAuthStateChange(USER);
       await flush();
-      expect(states.length).toBe(0);
+      assert.strictEqual(states.length, 0);
 
       // A signed-out change supersedes the build: it is the first state to land,
       // so it settles the once listener (checkout boot and the extension auth
@@ -292,8 +292,8 @@ describe('auth', () => {
       resolveAccountFetch(PREMIUM_DOC);
       await flush();
 
-      expect(states.length, 'the once listener must still fire, exactly once').toBe(1);
-      expect(states[0].user.authenticated, 'and with the NEWEST state, not the stale one').toBe(false);
+      assert.strictEqual(states.length, 1, 'the once listener must still fire, exactly once');
+      assert.strictEqual(states[0].user.authenticated, false, 'and with the NEWEST state, not the stale one');
     });
   }
 
@@ -322,17 +322,17 @@ describe('auth', () => {
       auth._handleAuthStateChange(USER);
       await flush();
 
-      expect(fetches, 'one account fetch per auth state change, however many listen').toBe(1);
-      expect(first.length).toBe(1);
-      expect(second.length).toBe(1);
-      expect(once.length).toBe(1);
-      expect(first[0].user.plan).toBe('pro');
-      expect(second[0].user, 'both persistent listeners hold the same User').toBe(first[0].user);
-      expect(once[0].user, 'the once listener holds it too').toBe(first[0].user);
-      expect(auth.user, 'and it is auth.user').toBe(first[0].user);
-      expect(bindingsUpdates.length, 'the bindings update once').toBe(1);
-      expect(bindingsUpdates[0].auth.user).toBe(auth.user);
-      expect(storageWrites.length, 'the storage writes once').toBe(1);
+      assert.strictEqual(fetches, 1, 'one account fetch per auth state change, however many listen');
+      assert.strictEqual(first.length, 1);
+      assert.strictEqual(second.length, 1);
+      assert.strictEqual(once.length, 1);
+      assert.strictEqual(first[0].user.plan, 'pro');
+      assert.strictEqual(second[0].user, first[0].user, 'both persistent listeners hold the same User');
+      assert.strictEqual(once[0].user, first[0].user, 'the once listener holds it too');
+      assert.strictEqual(auth.user, first[0].user, 'and it is auth.user');
+      assert.strictEqual(bindingsUpdates.length, 1, 'the bindings update once');
+      assert.strictEqual(bindingsUpdates[0].auth.user, auth.user);
+      assert.strictEqual(storageWrites.length, 1, 'the storage writes once');
     });
 
     test('Auth Module: one state build per change (#945) > should catch a late persistent listener up with the landed state, once and asynchronously', async () => {
@@ -348,14 +348,14 @@ describe('auth', () => {
 
       const late = [];
       auth.listen((state) => late.push(state));
-      expect(late.length, 'the catch-up never runs inside listen()').toBe(0);
+      assert.strictEqual(late.length, 0, 'the catch-up never runs inside listen()');
 
       await flush();
 
-      expect(late.length, 'the late listener hears the landed state once').toBe(1);
-      expect(late[0]).toBe(auth.state);
-      expect(late[0].user).toBe(auth.user);
-      expect(fetches, 'catching up builds nothing new').toBe(1);
+      assert.strictEqual(late.length, 1, 'the late listener hears the landed state once');
+      assert.strictEqual(late[0], auth.state);
+      assert.strictEqual(late[0].user, auth.user);
+      assert.strictEqual(fetches, 1, 'catching up builds nothing new');
     });
 
     test('Auth Module: one state build per change (#945) > should settle a once listener with the first landed state, and a later one with the newest', async () => {
@@ -372,8 +372,8 @@ describe('auth', () => {
       auth._handleAuthStateChange(USER);
       await flush();
 
-      expect(early.length).toBe(1);
-      expect(early[0].user.uid).toBe('user-1');
+      assert.strictEqual(early.length, 1);
+      assert.strictEqual(early[0].user.uid, 'user-1');
 
       // A second state lands; a once listener registered after it gets that one
       omega.firebaseAuth.currentUser = null;
@@ -384,10 +384,10 @@ describe('auth', () => {
       auth.listen({ once: true }, (state) => later.push(state));
       await flush();
 
-      expect(early.length, 'the early once listener never fires again').toBe(1);
-      expect(later.length).toBe(1);
-      expect(later[0], 'the newest landed state').toBe(auth.state);
-      expect(later[0].user.authenticated).toBe(false);
+      assert.strictEqual(early.length, 1, 'the early once listener never fires again');
+      assert.strictEqual(later.length, 1);
+      assert.strictEqual(later[0], auth.state, 'the newest landed state');
+      assert.strictEqual(later[0].user.authenticated, false);
     });
   }
 
@@ -409,23 +409,23 @@ describe('auth', () => {
       auth._handleAuthStateChange(USER);
       await flush();
 
-      expect(states.length).toBe(1);
-      expect(states[0].user.plan).toBe('basic');
+      assert.strictEqual(states.length, 1);
+      assert.strictEqual(states[0].user.plan, 'basic');
 
       // The webhook landed the purchase
       auth._getAccountData = async () => PRO_DOC;
       const state = await auth.reload();
 
-      expect(state.user.plan).toBe('pro');
-      expect(state.denied).toBe(false);
-      expect(state, 'reload resolves with the landed state').toBe(auth.state);
-      expect(auth.user, 'auth.user is the rebuilt instance').toBe(state.user);
-      expect(states.length, 'every persistent listener hears the reload once more').toBe(2);
-      expect(states[1]).toBe(state);
-      expect(bindingsUpdates.length).toBe(2);
-      expect(bindingsUpdates[1].auth.user, 'the bindings read the rebuilt User').toBe(state.user);
-      expect(storageWrites.length).toBe(2);
-      expect(storageWrites[1][1], 'the storage holds the rebuilt state').toBe(state);
+      assert.strictEqual(state.user.plan, 'pro');
+      assert.strictEqual(state.denied, false);
+      assert.strictEqual(state, auth.state, 'reload resolves with the landed state');
+      assert.strictEqual(auth.user, state.user, 'auth.user is the rebuilt instance');
+      assert.strictEqual(states.length, 2, 'every persistent listener hears the reload once more');
+      assert.strictEqual(states[1], state);
+      assert.strictEqual(bindingsUpdates.length, 2);
+      assert.strictEqual(bindingsUpdates[1].auth.user, state.user, 'the bindings read the rebuilt User');
+      assert.strictEqual(storageWrites.length, 2);
+      assert.strictEqual(storageWrites[1][1], state, 'the storage holds the rebuilt state');
     });
 
     test('Auth Module: reload() re-reads the account (#945) > should land a signed-out User when no Firebase user is signed in', async () => {
@@ -438,11 +438,11 @@ describe('auth', () => {
 
       const state = await auth.reload();
 
-      expect(state.user instanceof User).toBeTruthy();
-      expect(state.user.authenticated).toBe(false);
-      expect(auth.user).toBe(state.user);
-      expect(fetches, 'a signed-out reload fetches nothing').toBe(0);
-      expect(states.length).toBe(1);
+      assert.ok(state.user instanceof User);
+      assert.strictEqual(state.user.authenticated, false);
+      assert.strictEqual(auth.user, state.user);
+      assert.strictEqual(fetches, 0, 'a signed-out reload fetches nothing');
+      assert.strictEqual(states.length, 1);
     });
 
     test('Auth Module: reload() re-reads the account (#945) > should resolve with the newer landed state when a state change supersedes it mid-fetch', async () => {
@@ -457,7 +457,7 @@ describe('auth', () => {
       omega.firebaseAuth.currentUser = USER;
       const reloading = auth.reload();
       await flush();
-      expect(states.length).toBe(0);
+      assert.strictEqual(states.length, 0);
 
       // A sign-out lands while the reload is still fetching
       omega.firebaseAuth.currentUser = null;
@@ -467,11 +467,11 @@ describe('auth', () => {
       resolveAccountFetch(PRO_DOC);
       const state = await reloading;
 
-      expect(state.user.authenticated, 'the reload resolves with the newer state').toBe(false);
-      expect(state).toBe(auth.state);
-      expect(states.length, 'the stale reload is never delivered').toBe(1);
-      expect(states[0]).toBe(state);
-      expect(auth.user.authenticated, 'and it never replaced auth.user').toBe(false);
+      assert.strictEqual(state.user.authenticated, false, 'the reload resolves with the newer state');
+      assert.strictEqual(state, auth.state);
+      assert.strictEqual(states.length, 1, 'the stale reload is never delivered');
+      assert.strictEqual(states[0], state);
+      assert.strictEqual(auth.user.authenticated, false, 'and it never replaced auth.user');
     });
 
     test('Auth Module: reload() re-reads the account (#945) > should follow a superseding build that is itself still fetching', async () => {
@@ -489,21 +489,21 @@ describe('auth', () => {
       // A newer signed-in change starts its own fetch before the reload's returns
       auth._handleAuthStateChange(USER);
       await flush();
-      expect(fetches.length).toBe(2);
+      assert.strictEqual(fetches.length, 2);
 
       let settled = false;
       reloading.then(() => { settled = true; });
 
       fetches[0]({});
       await flush();
-      expect(settled, 'the superseded reload waits for the newer build').toBe(false);
+      assert.strictEqual(settled, false, 'the superseded reload waits for the newer build');
 
       fetches[1](PRO_DOC);
       const state = await reloading;
 
-      expect(state.user.plan, 'and resolves with what that build landed').toBe('pro');
-      expect(states.length).toBe(1);
-      expect(states[0]).toBe(state);
+      assert.strictEqual(state.user.plan, 'pro', 'and resolves with what that build landed');
+      assert.strictEqual(states.length, 1);
+      assert.strictEqual(states[0], state);
     });
   }
 
@@ -532,17 +532,17 @@ describe('auth', () => {
       reloading.then(() => { settled = true; });
       await flush();
 
-      expect(settled, 'reload() waits on the restore').toBe(false);
-      expect(states.length, 'no state lands while the restore is pending').toBe(0);
-      expect(auth.state, 'auth.state is untouched').toBe(before);
+      assert.strictEqual(settled, false, 'reload() waits on the restore');
+      assert.strictEqual(states.length, 0, 'no state lands while the restore is pending');
+      assert.strictEqual(auth.state, before, 'auth.state is untouched');
 
       omega.firebaseAuth.currentUser = USER;
       finishRestore();
       const state = await reloading;
 
-      expect(state.user.uid).toBe('user-1');
-      expect(state.user.authenticated).toBe(true);
-      expect(fetches, 'the restored user\'s account is fetched once').toBe(1);
+      assert.strictEqual(state.user.uid, 'user-1');
+      assert.strictEqual(state.user.authenticated, true);
+      assert.strictEqual(fetches, 1, 'the restored user\'s account is fetched once');
     });
 
     test('Auth Module: reload() waits for the session restore > should resolve signed out and fetch nothing with no Firebase auth', async () => {
@@ -555,9 +555,9 @@ describe('auth', () => {
 
       const state = await auth.reload();
 
-      expect(state.user instanceof User).toBeTruthy();
-      expect(state.user.authenticated).toBe(false);
-      expect(fetches).toBe(0);
+      assert.ok(state.user instanceof User);
+      assert.strictEqual(state.user.authenticated, false);
+      assert.strictEqual(fetches, 0);
     });
 
     test('Auth Module: reload() waits for the session restore > should resolve with the current user once the restore has already settled', async () => {
@@ -570,9 +570,9 @@ describe('auth', () => {
 
       const state = await auth.reload();
 
-      expect(state.user.uid).toBe('user-1');
-      expect(state.user.authenticated).toBe(true);
-      expect(fetches).toBe(1);
+      assert.strictEqual(state.user.uid, 'user-1');
+      assert.strictEqual(state.user.authenticated, true);
+      assert.strictEqual(fetches, 1);
     });
   }
 
@@ -662,7 +662,7 @@ describe('auth', () => {
 
       const document = await auth._getAccountData('user-1');
 
-      expect(document, 'a missing doc is pending, not a failure: the User resolves it to the empty shape').toStrictEqual({});
+      assert.deepStrictEqual(document, {}, 'a missing doc is pending, not a failure: the User resolves it to the empty shape');
     });
 
     test('Auth Module — pending vs denied account reads (#700) > should return the raw stored document, leaving resolution to the User', async () => {
@@ -672,7 +672,7 @@ describe('auth', () => {
 
       firestoreReturns(async () => ({ exists: () => true, data: () => PREMIUM_DOC }));
 
-      expect(await auth._getAccountData('user-1')).toBe(PREMIUM_DOC);
+      assert.strictEqual(await auth._getAccountData('user-1'), PREMIUM_DOC);
     });
 
     test('Auth Module — pending vs denied account reads (#700) > should rethrow a permission-denied read so the caller can tell it from pending', async () => {
@@ -683,7 +683,7 @@ describe('auth', () => {
       firestoreReturns(async () => { throw denied(); });
 
       await assert.rejects(auth._getAccountData('user-1'), { code: 'permission-denied' });
-      expect(captured.length, 'and it still reaches monitoring').toBe(1);
+      assert.strictEqual(captured.length, 1, 'and it still reaches monitoring');
     });
 
     test('Auth Module — pending vs denied account reads (#700) > should deliver denied on a permission-denied read, with a signed-in User still built', async () => {
@@ -700,12 +700,12 @@ describe('auth', () => {
       auth._handleAuthStateChange(USER);
       await flush();
 
-      expect(states.length).toBe(1);
-      expect(states[0].denied).toBe(true);
-      expect(states[0].user instanceof User).toBeTruthy();
-      expect(states[0].user.authenticated).toBe(true);
-      expect(states[0].user.uid, 'the identity still lands, so nothing downstream null-checks').toBe('user-1');
-      expect(states[0].user.plan).toBe('basic');
+      assert.strictEqual(states.length, 1);
+      assert.strictEqual(states[0].denied, true);
+      assert.ok(states[0].user instanceof User);
+      assert.strictEqual(states[0].user.authenticated, true);
+      assert.strictEqual(states[0].user.uid, 'user-1', 'the identity still lands, so nothing downstream null-checks');
+      assert.strictEqual(states[0].user.plan, 'basic');
     });
 
     test('Auth Module — pending vs denied account reads (#700) > should degrade a non-permission failure to the empty account with denied false', async () => {
@@ -722,10 +722,10 @@ describe('auth', () => {
       auth._handleAuthStateChange(USER);
       await flush();
 
-      expect(states.length).toBe(1);
-      expect(states[0].denied, 'a transient failure is not a denial').toBe(false);
-      expect(states[0].user.uid).toBe('user-1');
-      expect(captured.length).toBe(1);
+      assert.strictEqual(states.length, 1);
+      assert.strictEqual(states[0].denied, false, 'a transient failure is not a denial');
+      assert.strictEqual(states[0].user.uid, 'user-1');
+      assert.strictEqual(captured.length, 1);
     });
   }
 });

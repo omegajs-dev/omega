@@ -6,7 +6,8 @@
  *
  * Real files, real prompts over fake TTY streams — nothing mocked.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -48,11 +49,11 @@ describe('workspace-company', () => {
     await tty.answer('Company brand id', 'itw-creative-works\r');
     const result = await run;
 
-    expect(result.output.company).toStrictEqual({ id: 'itw-creative-works' });
-    expect(readConfig(root).company).toStrictEqual({ id: 'itw-creative-works' });
+    assert.deepStrictEqual(result.output.company, { id: 'itw-creative-works' });
+    assert.deepStrictEqual(readConfig(root).company, { id: 'itw-creative-works' });
 
     const file = fs.readFileSync(path.join(root, 'config', 'omega.json5'), 'utf8');
-    expect(file, 'the comment-preserving editor wrote it').toMatch(/^\/\/ Fixture Brand — the owner's own file/);
+    assert.match(file, /^\/\/ Fixture Brand — the owner's own file/, 'the comment-preserving editor wrote it');
   });
 
   test('company op: a blank answer is the standalone brand — nothing written', async (t) => {
@@ -64,29 +65,29 @@ describe('workspace-company', () => {
     const run = companyOp(opContext(root));
     await tty.answer('Company brand id', '\r');
 
-    expect(await run).toBe(null);
-    expect(fs.readFileSync(path.join(root, 'config', 'omega.json5'), 'utf8')).toBe(before);
+    assert.strictEqual(await run, null);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'config', 'omega.json5'), 'utf8'), before);
   });
 
   test('company op: an authored key is never re-asked, and a headless run never asks at all', async () => {
     const answered = stageBrand(AUTHORED.replace('  brand:', "  company: { id: 'self' },\n  brand:"));
-    expect(await companyOp(opContext(answered)), 'answered: nothing to do').toBe(null);
+    assert.strictEqual(await companyOp(opContext(answered)), null, 'answered: nothing to do');
 
     // No TTY here (and none in CI): the question is pending, the walk goes on
     const unanswered = stageBrand();
     const before = fs.readFileSync(path.join(unanswered, 'config', 'omega.json5'), 'utf8');
-    expect(await companyOp(opContext(unanswered))).toBe(null);
-    expect(fs.readFileSync(path.join(unanswered, 'config', 'omega.json5'), 'utf8')).toBe(before);
+    assert.strictEqual(await companyOp(opContext(unanswered)), null);
+    assert.strictEqual(fs.readFileSync(path.join(unanswered, 'config', 'omega.json5'), 'utf8'), before);
 
     // A brand with no config at all is the config operation's report, not ours
-    expect(await companyOp(opContext(unanswered, { brandRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bare-')) }))).toBe(null);
+    assert.strictEqual(await companyOp(opContext(unanswered, { brandRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bare-')) })), null);
   });
 
   test('company: the one answer rule — a brand id, "self", or blank', () => {
-    expect(validateCompanyId('itw-creative-works')).toBe(true);
-    expect(validateCompanyId('self')).toBe(true);
-    expect(validateCompanyId('  '), 'blank is the standalone brand').toBe(true);
-    expect(validateCompanyId('Itw Creative Works')).toMatch(/Must be a brand id/);
-    expect(validateCompanyId('9lives')).toMatch(/"self", or blank/);
+    assert.strictEqual(validateCompanyId('itw-creative-works'), true);
+    assert.strictEqual(validateCompanyId('self'), true);
+    assert.strictEqual(validateCompanyId('  '), true, 'blank is the standalone brand');
+    assert.match(validateCompanyId('Itw Creative Works'), /Must be a brand id/);
+    assert.match(validateCompanyId('9lives'), /"self", or blank/);
   });
 });

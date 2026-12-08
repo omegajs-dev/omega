@@ -7,8 +7,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const { withoutCI } = require('@omega.js/devkit/test/without-ci');
 
 const {
@@ -63,11 +63,11 @@ describe('translate', () => {
       send: fakeSend(calls),
     });
 
-    expect(result).toStrictEqual(['Hello world·XX', ' padded·XX ', 'Third·XX']);
-    expect(calls.length).toBe(1);
-    expect(calls[0].system.includes('MiniCo'), 'brand lands in the system prompt').toBeTruthy();
-    expect(calls[0].user.includes('Spanish'), 'language name lands in the user message').toBeTruthy();
-    expect(usage).toStrictEqual({ input: 10, output: 20 });
+    assert.deepStrictEqual(result, ['Hello world·XX', ' padded·XX ', 'Third·XX']);
+    assert.strictEqual(calls.length, 1);
+    assert.ok(calls[0].system.includes('MiniCo'), 'brand lands in the system prompt');
+    assert.ok(calls[0].user.includes('Spanish'), 'language name lands in the user message');
+    assert.deepStrictEqual(usage, { input: 10, output: 20 });
   });
 
   test('translateStrings: batches of 25 with the sentinel appended to each', async () => {
@@ -75,11 +75,11 @@ describe('translate', () => {
     const strings = Array.from({ length: BATCH_SIZE * 2 + 3 }, (_, i) => `s${i}`);
     const { result } = await translateStrings({ strings, language: 'fr', languageName: 'French', send: fakeSend(calls) });
 
-    expect(result.length).toBe(strings.length);
-    expect(calls.length).toBe(3);
+    assert.strictEqual(result.length, strings.length);
+    assert.strictEqual(calls.length, 3);
     for (const call of calls) {
       const payload = JSON.parse(call.user.slice(call.user.indexOf('\n\n') + 2));
-      expect(payload[payload.length - 1], 'every batch carries the sentinel last').toBe(CONTROL);
+      assert.strictEqual(payload[payload.length - 1], CONTROL, 'every batch carries the sentinel last');
     }
   });
 
@@ -101,9 +101,9 @@ describe('translate', () => {
 
     const { result, usage } = await translateStrings({ strings, language: 'es', languageName: 'Spanish', send });
 
-    expect(peak, `${CONCURRENCY} batches were in flight at once, not ${peak}`).toBe(CONCURRENCY);
-    expect(result, 'completion order never reorders the result').toStrictEqual(strings.map((s) => `${s}·XX`));
-    expect(usage.input, 'every batch is still counted').toBe(CONCURRENCY * 2);
+    assert.strictEqual(peak, CONCURRENCY, `${CONCURRENCY} batches were in flight at once, not ${peak}`);
+    assert.deepStrictEqual(result, strings.map((s) => `${s}·XX`), 'completion order never reorders the result');
+    assert.strictEqual(usage.input, CONCURRENCY * 2, 'every batch is still counted');
   });
 
   test('translateStrings: length mismatch retries, then succeeds', async () => {
@@ -118,8 +118,8 @@ describe('translate', () => {
     };
 
     const { result } = await translateStrings({ strings: ['a', 'b'], language: 'es', languageName: 'Spanish', send });
-    expect(result.length).toBe(2);
-    expect(attempts).toBe(2);
+    assert.strictEqual(result.length, 2);
+    assert.strictEqual(attempts, 2);
   });
 
   test('#523: a batch the provider keeps collapsing is re-asked in halves, not lost', async () => {
@@ -143,10 +143,10 @@ describe('translate', () => {
     const strings = Array.from({ length: BATCH_SIZE }, (_, i) => (i === 10 || i === 11 ? TWINS[i - 10] : `s${i}`));
     const { result, usage } = await translateStrings({ strings, language: 'es', languageName: 'Spanish', send });
 
-    expect(result, 'every string comes back, in its own position').toStrictEqual(strings);
-    expect(payloadSizes[0], 'the full batch was asked first').toBe(BATCH_SIZE + 1);
-    expect(payloadSizes.length > 3, `the collapsing batch was split, not just retried: ${payloadSizes.join(', ')}`).toBeTruthy();
-    expect(usage.input > 0 && usage.output > 0, 'every call the split made is counted').toBeTruthy();
+    assert.deepStrictEqual(result, strings, 'every string comes back, in its own position');
+    assert.strictEqual(payloadSizes[0], BATCH_SIZE + 1, 'the full batch was asked first');
+    assert.ok(payloadSizes.length > 3, `the collapsing batch was split, not just retried: ${payloadSizes.join(', ')}`);
+    assert.ok(usage.input > 0 && usage.output > 0, 'every call the split made is counted');
   });
 
   test('#523: a single string the provider will not return whole still fails loudly', async () => {
@@ -158,7 +158,7 @@ describe('translate', () => {
       return { text: JSON.stringify(payload.slice(1)), usage: {} };
     };
 
-    await expect(translateStrings({ strings: ['a', 'b'], language: 'es', languageName: 'Spanish', send })).rejects.toThrow(/length mismatch/);
+    await assert.rejects(translateStrings({ strings: ['a', 'b'], language: 'es', languageName: 'Spanish', send }), { message: /length mismatch/ });
   });
 
   test('#529: a repeated string is translated once and fanned back to every occurrence', async () => {
@@ -179,11 +179,11 @@ describe('translate', () => {
 
     const { result } = await translateStrings({ strings, language: 'es', languageName: 'Spanish', send: fakeSend(calls) });
 
-    expect(result, 'every occurrence lands translated, in its own position').toStrictEqual(strings.map((s) => `${s}·XX`));
-    expect(calls.length).toBe(1);
+    assert.deepStrictEqual(result, strings.map((s) => `${s}·XX`), 'every occurrence lands translated, in its own position');
+    assert.strictEqual(calls.length, 1);
 
     const payload = JSON.parse(calls[0].user.slice(calls[0].user.indexOf('\n\n') + 2));
-    expect(payload, 'each unique string is sent exactly once').toStrictEqual(['Ship the docs with the diff', 'A post about shipping docs', 'Read more', CONTROL]);
+    assert.deepStrictEqual(payload, ['Ship the docs with the diff', 'A post about shipping docs', 'Read more', CONTROL], 'each unique string is sent exactly once');
   });
 
   test('#529: dedupe is what fills a batch, so uniques past the batch size still split', async () => {
@@ -195,9 +195,9 @@ describe('translate', () => {
 
     const { result } = await translateStrings({ strings, language: 'es', languageName: 'Spanish', send: fakeSend(calls) });
 
-    expect(result.length, 'every occurrence comes back').toBe(strings.length);
-    expect(result.slice(0, unique.length), 'both halves got the same translations').toStrictEqual(result.slice(unique.length));
-    expect(calls.length, `${unique.length} uniques is two batches, not ${Math.ceil(strings.length / BATCH_SIZE)}`).toBe(2);
+    assert.strictEqual(result.length, strings.length, 'every occurrence comes back');
+    assert.deepStrictEqual(result.slice(0, unique.length), result.slice(unique.length), 'both halves got the same translations');
+    assert.strictEqual(calls.length, 2, `${unique.length} uniques is two batches, not ${Math.ceil(strings.length / BATCH_SIZE)}`);
   });
 
   test('translateStrings: altered control sentinel exhausts retries and throws', async () => {
@@ -208,8 +208,8 @@ describe('translate', () => {
       return { text: JSON.stringify(payload.map(() => 'CORRUPTED')), usage: {} };
     };
 
-    await expect(translateStrings({ strings: ['a'], language: 'es', languageName: 'Spanish', send })).rejects.toThrow(/control sentinel/);
-    expect(attempts, 'initial + 2 retries').toBe(3);
+    await assert.rejects(translateStrings({ strings: ['a'], language: 'es', languageName: 'Spanish', send }), { message: /control sentinel/ });
+    assert.strictEqual(attempts, 3, 'initial + 2 retries');
   });
 
   test('translateStrings: markdown fences around the JSON are stripped', async () => {
@@ -219,7 +219,7 @@ describe('translate', () => {
     };
 
     const { result } = await translateStrings({ strings: ['x'], language: 'es', languageName: 'Spanish', send });
-    expect(result).toStrictEqual(['x']);
+    assert.deepStrictEqual(result, ['x']);
   });
 
   test('translateStrings: empty input short-circuits without calling the provider', async () => {
@@ -229,24 +229,24 @@ describe('translate', () => {
       languageName: 'Spanish',
       send: async () => { throw new Error('must not be called'); },
     });
-    expect(result).toStrictEqual([]);
+    assert.deepStrictEqual(result, []);
   });
 
   test('preserveWhitespace keeps the original edges', () => {
-    expect(preserveWhitespace('  hi ', 'hola')).toBe('  hola ');
-    expect(preserveWhitespace('hi', ' hola ')).toBe('hola');
+    assert.strictEqual(preserveWhitespace('  hi ', 'hola'), '  hola ');
+    assert.strictEqual(preserveWhitespace('hi', ' hola '), 'hola');
   });
 
   // ── providers ──────────────────────────────────────────────────────────────
   test('resolveProvider: defaults, overrides, unknown name', () => {
     const claude = resolveProvider({});
-    expect(claude.name).toBe('claude');
-    expect(claude.model).toBe(DEFAULT_MODELS.claude);
+    assert.strictEqual(claude.name, 'claude');
+    assert.strictEqual(claude.model, DEFAULT_MODELS.claude);
 
     const custom = resolveProvider({ provider: 'chatgpt', model: 'gpt-x' });
-    expect(custom.model).toBe('gpt-x');
+    assert.strictEqual(custom.model, 'gpt-x');
 
-    expect(() => resolveProvider({ provider: 'gemini' })).toThrow(/Unknown translation provider/);
+    assert.throws(() => resolveProvider({ provider: 'gemini' }), { message: /Unknown translation provider/ });
   });
 
   test('chatgpt provider: requires OPENAI_API_KEY, parses the Responses shape', async () => {
@@ -254,14 +254,14 @@ describe('translate', () => {
     delete process.env.OPENAI_API_KEY;
 
     try {
-      await expect(resolveProvider({ provider: 'chatgpt' }).send({ system: 's', user: 'u' })).rejects.toThrow(/OPENAI_API_KEY/);
+      await assert.rejects(resolveProvider({ provider: 'chatgpt' }).send({ system: 's', user: 'u' }), { message: /OPENAI_API_KEY/ });
 
       process.env.OPENAI_API_KEY = 'test-key';
       const provider = resolveProvider({
         provider: 'chatgpt',
         fetchFn: async (url, init) => {
-          expect(url.includes('api.openai.com')).toBeTruthy();
-          expect(JSON.parse(init.body).model).toBe(DEFAULT_MODELS.chatgpt);
+          assert.ok(url.includes('api.openai.com'));
+          assert.strictEqual(JSON.parse(init.body).model, DEFAULT_MODELS.chatgpt);
           return {
             ok: true,
             json: async () => ({
@@ -276,8 +276,8 @@ describe('translate', () => {
       });
 
       const { text, usage } = await provider.send({ system: 's', user: 'u' });
-      expect(text).toBe('["hola"]');
-      expect(usage).toStrictEqual({ input: 5, output: 7 });
+      assert.strictEqual(text, '["hola"]');
+      assert.deepStrictEqual(usage, { input: 5, output: 7 });
     } finally {
       if (saved === undefined) {
         delete process.env.OPENAI_API_KEY;
@@ -295,15 +295,15 @@ describe('translate', () => {
     saveCache(root, 'es', 'pages/home', map, ['Hello']);
 
     const loaded = loadCache(root, 'es', 'pages/home');
-    expect(loaded, 'stale entry pruned').toStrictEqual({ [hashKey('Hello')]: 'Hola' });
+    assert.deepStrictEqual(loaded, { [hashKey('Hello')]: 'Hola' }, 'stale entry pruned');
 
     // Corrupt file → {}
     fs.writeFileSync(path.join(root, 'es', 'pages', 'home.json'), 'not json');
-    expect(loadCache(root, 'es', 'pages/home')).toStrictEqual({});
+    assert.deepStrictEqual(loadCache(root, 'es', 'pages/home'), {});
 
     // Empty map removes the file
     saveCache(root, 'es', 'pages/home', {}, []);
-    expect(!fs.existsSync(path.join(root, 'es', 'pages', 'home.json'))).toBeTruthy();
+    assert.ok(!fs.existsSync(path.join(root, 'es', 'pages', 'home.json')));
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -323,8 +323,8 @@ describe('translate', () => {
         send: refuseSend,
       });
 
-      expect(translated).toStrictEqual({ greet: 'Hola', leave: 'Adiós' });
-      expect(cold).toStrictEqual([]);
+      assert.deepStrictEqual(translated, { greet: 'Hola', leave: 'Adiós' });
+      assert.deepStrictEqual(cold, []);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -345,10 +345,10 @@ describe('translate', () => {
         send: refuseSend,
       });
 
-      expect(translated).toStrictEqual({ greet: 'Hola', tip: 'Click to open' });
-      expect(cold).toStrictEqual(['tip']);
+      assert.deepStrictEqual(translated, { greet: 'Hola', tip: 'Click to open' });
+      assert.deepStrictEqual(cold, ['tip']);
       // The source text is a fallback for this build, never a translation to commit
-      expect(loadCache(root, 'es', 'messages')).toStrictEqual({ [hashKey('Hello')]: 'Hola' });
+      assert.deepStrictEqual(loadCache(root, 'es', 'messages'), { [hashKey('Hello')]: 'Hola' });
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -369,12 +369,12 @@ describe('translate', () => {
         send: fakeSend(calls),
       });
 
-      expect(calls.length).toBe(1);
+      assert.strictEqual(calls.length, 1);
       const payload = JSON.parse(calls[0].user.slice(calls[0].user.indexOf('\n\n') + 2));
-      expect(payload, 'only the cold string rides the call').toStrictEqual(['Click to open', CONTROL]);
-      expect(translated).toStrictEqual({ greet: 'Hola', tip: 'Click to open·XX' });
-      expect(cold).toStrictEqual([]);
-      expect(loadCache(root, 'es', 'messages')).toStrictEqual({ [hashKey('Hello')]: 'Hola', [hashKey('Click to open')]: 'Click to open·XX' });
+      assert.deepStrictEqual(payload, ['Click to open', CONTROL], 'only the cold string rides the call');
+      assert.deepStrictEqual(translated, { greet: 'Hola', tip: 'Click to open·XX' });
+      assert.deepStrictEqual(cold, []);
+      assert.deepStrictEqual(loadCache(root, 'es', 'messages'), { [hashKey('Hello')]: 'Hola', [hashKey('Click to open')]: 'Click to open·XX' });
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -395,10 +395,10 @@ describe('translate', () => {
       });
 
       const sent = calls.flatMap((call) => JSON.parse(call.user.slice(call.user.indexOf('\n\n') + 2)));
-      expect(sent.filter((text) => text === 'Staged').length, 'the shared text is sent once').toBe(1);
-      expect(translated).toStrictEqual({ appName: 'Staged·XX', appNameShort: 'Staged·XX' });
-      expect(cold).toStrictEqual([]);
-      expect(loadCache(root, 'es', 'messages'), 'one saved entry').toStrictEqual({ [hashKey('Staged')]: 'Staged·XX' });
+      assert.strictEqual(sent.filter((text) => text === 'Staged').length, 1, 'the shared text is sent once');
+      assert.deepStrictEqual(translated, { appName: 'Staged·XX', appNameShort: 'Staged·XX' });
+      assert.deepStrictEqual(cold, []);
+      assert.deepStrictEqual(loadCache(root, 'es', 'messages'), { [hashKey('Staged')]: 'Staged·XX' }, 'one saved entry');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -406,50 +406,50 @@ describe('translate', () => {
 
   // ── languages + settings ───────────────────────────────────────────────────
   test('language SSOT: names, RTL, unknown-code rejection', () => {
-    expect(languageName('es')).toBe('Spanish');
-    expect(languageName('xx')).toBe('xx');
-    expect(isRTL('ar') && !isRTL('es')).toBeTruthy();
-    expect(Object.keys(LANGUAGE_NAMES).length >= 30).toBeTruthy();
-    expect(() => assertKnownLanguages(['es', 'klingon'])).toThrow(/klingon/);
+    assert.strictEqual(languageName('es'), 'Spanish');
+    assert.strictEqual(languageName('xx'), 'xx');
+    assert.ok(isRTL('ar') && !isRTL('es'));
+    assert.ok(Object.keys(LANGUAGE_NAMES).length >= 30);
+    assert.throws(() => assertKnownLanguages(['es', 'klingon']), { message: /klingon/ });
   });
 
   test('ogLocale: Open Graph language_TERRITORY form for every supported code', () => {
-    expect(ogLocale('en')).toBe('en_US');
-    expect(ogLocale('es')).toBe('es_ES');
-    expect(ogLocale('ar')).toBe('ar_AR');
-    expect(ogLocale('no'), 'Norwegian carries the bokmal territory').toBe('nb_NO');
+    assert.strictEqual(ogLocale('en'), 'en_US');
+    assert.strictEqual(ogLocale('es'), 'es_ES');
+    assert.strictEqual(ogLocale('ar'), 'ar_AR');
+    assert.strictEqual(ogLocale('no'), 'nb_NO', 'Norwegian carries the bokmal territory');
 
     // Every target language is mapped, and every locale is language_TERRITORY
     for (const code of Object.keys(LANGUAGE_NAMES)) {
-      expect(ogLocale(code), `${code} has a locale`).toMatch(/^[a-z]{2}_[A-Z]{2}$/);
+      assert.match(ogLocale(code), /^[a-z]{2}_[A-Z]{2}$/, `${code} has a locale`);
     }
-    expect(Object.keys(LANGUAGE_LOCALES).length, 'the map is the language set plus en').toBe(Object.keys(LANGUAGE_NAMES).length + 1);
+    assert.strictEqual(Object.keys(LANGUAGE_LOCALES).length, Object.keys(LANGUAGE_NAMES).length + 1, 'the map is the language set plus en');
 
     // Unmapped source language falls back to the bare code
-    expect(ogLocale('xx')).toBe('xx');
+    assert.strictEqual(ogLocale('xx'), 'xx');
   });
 
   test('resolveTranslationSettings: defaults + gating', () => {
     const off = resolveTranslationSettings({});
-    expect(off.enabled).toBe(false);
-    expect(off.provider).toBe('claude');
-    expect(off.default).toBe('en');
+    assert.strictEqual(off.enabled, false);
+    assert.strictEqual(off.provider, 'claude');
+    assert.strictEqual(off.default, 'en');
 
     // The engine is a KEY under translation.providers (#425) — presence picks it
     const on = resolveTranslationSettings({ translation: { languages: ['es'], providers: { chatgpt: {} }, model: 'm' } });
-    expect(on.enabled).toBe(true);
-    expect(on.languages).toStrictEqual(['es']);
-    expect(on.provider).toBe('chatgpt');
-    expect(on.model).toBe('m');
+    assert.strictEqual(on.enabled, true);
+    assert.deepStrictEqual(on.languages, ['es']);
+    assert.strictEqual(on.provider, 'chatgpt');
+    assert.strictEqual(on.model, 'm');
 
     // An empty providers block is no pick at all, so the claude default stands
     const empty = resolveTranslationSettings({ translation: { languages: ['es'], providers: {} } });
-    expect(empty.provider).toBe('claude');
+    assert.strictEqual(empty.provider, 'claude');
 
     const disabled = resolveTranslationSettings({ translation: { enabled: false, languages: ['es'] } });
-    expect(disabled.enabled).toBe(false);
+    assert.strictEqual(disabled.enabled, false);
 
-    expect(() => resolveTranslationSettings({ translation: { languages: ['nope'] } })).toThrow(/nope/);
+    assert.throws(() => resolveTranslationSettings({ translation: { languages: ['nope'] } }), { message: /nope/ });
   });
 
   test('claude provider fails loud when the Agent SDK is not installed', async () => {
@@ -469,9 +469,9 @@ describe('translate', () => {
 
     try {
       await assert.rejects(resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' }), (e) => {
-          expect(e.message, 'the error names the package').toMatch(/@anthropic-ai\/claude-agent-sdk/);
-          expect(e.message, 'the error carries the install command').toMatch(/npm install @anthropic-ai\/claude-agent-sdk/);
-          expect(e.message, 'the error says why it is not bundled').toMatch(/opt-in and the SDK is heavy/);
+          assert.match(e.message, /@anthropic-ai\/claude-agent-sdk/, 'the error names the package');
+          assert.match(e.message, /npm install @anthropic-ai\/claude-agent-sdk/, 'the error carries the install command');
+          assert.match(e.message, /opt-in and the SDK is heavy/, 'the error says why it is not bundled');
           return true;
         });
     } finally {
@@ -493,7 +493,7 @@ describe('translate', () => {
     };
 
     try {
-      await expect(resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' })).rejects.toThrow(/failed \(error_during_execution\).*Session limit/s);
+      await assert.rejects(resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' }), { message: /failed \(error_during_execution\).*Session limit/s });
     } finally {
       delete require.cache[sdkPath];
     }
@@ -513,7 +513,7 @@ describe('translate', () => {
 
     process.env.OMEGA_TRANSLATE_TIMEOUT_MS = '80';
     try {
-      await expect(resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' })).rejects.toThrow(/exceeded .*stalled SDK call/);
+      await assert.rejects(resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' }), { message: /exceeded .*stalled SDK call/ });
     } finally {
       delete process.env.OMEGA_TRANSLATE_TIMEOUT_MS;
       delete require.cache[sdkPath];
@@ -541,9 +541,9 @@ describe('translate', () => {
     process.env.ANTHROPIC_API_KEY = 'sk-would-bill-api-credits';
     try {
       await resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' });
-      expect(seen.env, 'the provider passes an explicit env to the SDK').toBeTruthy();
-      expect(seen.env.ANTHROPIC_API_KEY, 'the API key never reaches the SDK').toBe(undefined);
-      expect(Object.keys(seen.env).length > 0, 'the rest of the environment passes through').toBeTruthy();
+      assert.ok(seen.env, 'the provider passes an explicit env to the SDK');
+      assert.strictEqual(seen.env.ANTHROPIC_API_KEY, undefined, 'the API key never reaches the SDK');
+      assert.ok(Object.keys(seen.env).length > 0, 'the rest of the environment passes through');
     } finally {
       delete process.env.ANTHROPIC_API_KEY;
       delete require.cache[sdkPath];

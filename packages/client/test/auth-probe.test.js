@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { registerHooks } = require('node:module');
 const { createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -105,9 +106,9 @@ describe('auth-probe', () => {
       beforeEachHook2();
       const { auth, calls } = createHarness({ refresh: () => { throw authError('auth/user-token-expired'); } });
 
-      expect(await auth.probeSession()).toBe('gone');
-      expect(calls.signOut, 'the onAuthStateChanged emission is what drives the policy listener').toBe(1);
-      expect(calls.getIdToken[0].force, 'the probe is a FORCED refresh, since a cached token proves nothing').toBe(true);
+      assert.strictEqual(await auth.probeSession(), 'gone');
+      assert.strictEqual(calls.signOut, 1, 'the onAuthStateChanged emission is what drives the policy listener');
+      assert.strictEqual(calls.getIdToken[0].force, true, 'the probe is a FORCED refresh, since a cached token proves nothing');
     });
 
     test('Auth Module: the session probe (#798) > should sign out on every other non-network auth error', async () => {
@@ -117,8 +118,8 @@ describe('auth-probe', () => {
       for (const code of ['auth/user-disabled', 'auth/invalid-refresh-token']) {
         const { auth, calls } = createHarness({ refresh: () => { throw authError(code); } });
 
-        expect(await auth.probeSession(), code).toBe('gone');
-        expect(calls.signOut, code).toBe(1);
+        assert.strictEqual(await auth.probeSession(), 'gone', code);
+        assert.strictEqual(calls.signOut, 1, code);
       }
     });
 
@@ -128,9 +129,9 @@ describe('auth-probe', () => {
       beforeEachHook2();
       const { auth, calls, omega } = createHarness({ refresh: () => { throw authError('auth/network-request-failed'); } });
 
-      expect(await auth.probeSession()).toBe('unknown');
-      expect(calls.signOut).toBe(0);
-      expect(omega.firebaseAuth.currentUser, 'the user survives the "Backend starting" window').toBe(USER);
+      assert.strictEqual(await auth.probeSession(), 'unknown');
+      assert.strictEqual(calls.signOut, 0);
+      assert.strictEqual(omega.firebaseAuth.currentUser, USER, 'the user survives the "Backend starting" window');
     });
 
     test('Auth Module: the session probe (#798) > should KEEP the user on auth/too-many-requests, a throttle and not a verdict on the session', async () => {
@@ -139,9 +140,9 @@ describe('auth-probe', () => {
       beforeEachHook2();
       const { auth, calls, omega } = createHarness({ refresh: () => { throw authError('auth/too-many-requests'); } });
 
-      expect(await auth.probeSession()).toBe('unknown');
-      expect(calls.signOut).toBe(0);
-      expect(omega.firebaseAuth.currentUser, 'a rate limit clears on its own; the session did not die').toBe(USER);
+      assert.strictEqual(await auth.probeSession(), 'unknown');
+      assert.strictEqual(calls.signOut, 0);
+      assert.strictEqual(omega.firebaseAuth.currentUser, USER, 'a rate limit clears on its own; the session did not die');
     });
 
     test('Auth Module: the session probe (#798) > should KEEP the user on auth/internal-error, which is the Auth server failing and not answering', async () => {
@@ -150,9 +151,9 @@ describe('auth-probe', () => {
       beforeEachHook2();
       const { auth, calls, omega } = createHarness({ refresh: () => { throw authError('auth/internal-error'); } });
 
-      expect(await auth.probeSession()).toBe('unknown');
-      expect(calls.signOut).toBe(0);
-      expect(omega.firebaseAuth.currentUser, 'a server-side failure is no verdict on this session').toBe(USER);
+      assert.strictEqual(await auth.probeSession(), 'unknown');
+      assert.strictEqual(calls.signOut, 0);
+      assert.strictEqual(omega.firebaseAuth.currentUser, USER, 'a server-side failure is no verdict on this session');
     });
 
     test('Auth Module: the session probe (#798) > should keep the user on an error carrying no auth code', async () => {
@@ -161,8 +162,8 @@ describe('auth-probe', () => {
       beforeEachHook2();
       const { auth, calls } = createHarness({ refresh: () => { throw new Error('something else broke'); } });
 
-      expect(await auth.probeSession()).toBe('unknown');
-      expect(calls.signOut).toBe(0);
+      assert.strictEqual(await auth.probeSession(), 'unknown');
+      assert.strictEqual(calls.signOut, 0);
     });
 
     test('Auth Module: the session probe (#798) > should report the session alive when the refresh succeeds', async () => {
@@ -171,9 +172,9 @@ describe('auth-probe', () => {
       beforeEachHook2();
       const { auth, calls } = createHarness({ refresh: () => 'fresh-id-token' });
 
-      expect(await auth.probeSession()).toBe('alive');
-      expect(calls.signOut).toBe(0);
-      expect(calls.getIdToken.length).toBe(1);
+      assert.strictEqual(await auth.probeSession(), 'alive');
+      assert.strictEqual(calls.signOut, 0);
+      assert.strictEqual(calls.getIdToken.length, 1);
     });
 
     test('Auth Module: the session probe (#798) > should coalesce concurrent probes into ONE refresh', async () => {
@@ -190,16 +191,16 @@ describe('auth-probe', () => {
       settleRefresh('fresh-id-token');
       const results = await Promise.all([first, second]);
 
-      expect(calls.getIdToken.length, 'one probe in flight per Auth instance').toBe(1);
-      expect(results, 'every caller during it gets the same answer').toStrictEqual(['alive', 'alive']);
+      assert.strictEqual(calls.getIdToken.length, 1, 'one probe in flight per Auth instance');
+      assert.deepStrictEqual(results, ['alive', 'alive'], 'every caller during it gets the same answer');
 
       // And the slot is cleared, so the NEXT moment of doubt probes again
       const third = auth.probeSession();
       await flush();
       settleRefresh('fresh-id-token');
 
-      expect(await third).toBe('alive');
-      expect(calls.getIdToken.length).toBe(2);
+      assert.strictEqual(await third, 'alive');
+      assert.strictEqual(calls.getIdToken.length, 2);
     });
 
     test('Auth Module: the session probe (#798) > should no-op on a signed-out client', async () => {
@@ -208,9 +209,9 @@ describe('auth-probe', () => {
       beforeEachHook2();
       const { auth, calls } = createHarness({ user: null, refresh: () => { throw new Error('must not be called'); } });
 
-      expect(await auth.probeSession()).toBe('signed-out');
-      expect(calls.getIdToken.length).toBe(0);
-      expect(calls.signOut).toBe(0);
+      assert.strictEqual(await auth.probeSession(), 'signed-out');
+      assert.strictEqual(calls.getIdToken.length, 0);
+      assert.strictEqual(calls.signOut, 0);
     });
   }
 });

@@ -10,7 +10,8 @@
  * Fixtures are built under packages/config/.temp/ (gitignored), matching the
  * devkit test convention.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
@@ -109,8 +110,8 @@ describe('edit', () => {
   test('replace an existing leaf: only the value span changes, every other byte survives', () => {
     const result = applyConfigEdits(NASTY, { 'marketing.campaigns.providers.sendgrid.listId': 'sg-list-123' });
 
-    expect(result).toBe(NASTY.replace('listId: null, // resolved', 'listId: "sg-list-123", // resolved'));
-    expect(JSON5.parse(result).marketing.campaigns.providers.sendgrid.listId).toBe('sg-list-123');
+    assert.strictEqual(result, NASTY.replace('listId: null, // resolved', 'listId: "sg-list-123", // resolved'));
+    assert.strictEqual(JSON5.parse(result).marketing.campaigns.providers.sendgrid.listId, 'sg-list-123');
   });
 
   test('already-equal edits are skipped: output is byte-identical (quote style untouched)', () => {
@@ -121,33 +122,33 @@ describe('edit', () => {
       'payment.products[1].stripe.productId': null,
     });
 
-    expect(result).toBe(NASTY);
+    assert.strictEqual(result, NASTY);
   });
 
   test('array-element leaf replace via a [N] position', () => {
     const result = applyConfigEdits(NASTY, { 'payment.products[1].stripe.productId': 'prod_ABC' });
 
-    expect(result).toBe(NASTY.replace("stripe: { productId: null }", 'stripe: { productId: "prod_ABC" }'));
+    assert.strictEqual(result, NASTY.replace("stripe: { productId: null }", 'stripe: { productId: "prod_ABC" }'));
   });
 
   test('[key=value] matcher self-locates the array element: replace and insert', () => {
     // Replace inside the matched element — identical result to the index path
     const replaced = applyConfigEdits(NASTY, { 'payment.products[id=plus].stripe.productId': 'prod_ABC' });
-    expect(replaced).toBe(applyConfigEdits(NASTY, { 'payment.products[1].stripe.productId': 'prod_ABC' }));
+    assert.strictEqual(replaced, applyConfigEdits(NASTY, { 'payment.products[1].stripe.productId': 'prod_ABC' }));
 
     // Insert a missing branch into the matched element (free has no `paypal` key)
     const inserted = applyConfigEdits(NASTY, { 'payment.products[id=plus].paypal.productId': 'PP-1' });
     const parsed = JSON5.parse(inserted);
-    expect(parsed.payment.products[1].paypal.productId).toBe('PP-1');
-    expect(inserted.includes("name: 'Plus', // display name")).toBeTruthy();
+    assert.strictEqual(parsed.payment.products[1].paypal.productId, 'PP-1');
+    assert.ok(inserted.includes("name: 'Plus', // display name"));
 
     // Already-equal through a matcher is skipped byte-identically
-    expect(applyConfigEdits(inserted, { 'payment.products[id=plus].paypal.productId': 'PP-1' })).toBe(inserted);
+    assert.strictEqual(applyConfigEdits(inserted, { 'payment.products[id=plus].paypal.productId': 'PP-1' }), inserted);
   });
 
   test('[key=value] matcher with no matching element throws; matcher below a missing branch throws', () => {
-    expect(() => applyConfigEdits(NASTY, { 'payment.products[id=ghost].stripe.productId': 'x' })).toThrow(/no array element with id=ghost/);
-    expect(() => applyConfigEdits(NASTY, { 'connections.providers[id=google].clientId': 'x' })).toThrow(/matcher cannot create array elements/);
+    assert.throws(() => applyConfigEdits(NASTY, { 'payment.products[id=ghost].stripe.productId': 'x' }), { message: /no array element with id=ghost/ });
+    assert.throws(() => applyConfigEdits(NASTY, { 'connections.providers[id=google].clientId': 'x' }), { message: /matcher cannot create array elements/ });
   });
 
   test('replacing a leaf with an object serializes a house-style block at the right indent', () => {
@@ -157,7 +158,7 @@ describe('edit', () => {
 `;
     const result = applyConfigEdits(source, { cloud: { apiKey: 'k', projectId: 'p' } });
 
-    expect(result).toBe(`{
+    assert.strictEqual(result, `{
   cloud: {
     apiKey: "k",
     projectId: "p",
@@ -170,18 +171,18 @@ describe('edit', () => {
   test('insert a missing leaf into a multi-line object: lands before the closing brace', () => {
     const result = applyConfigEdits(NASTY, { 'marketing.campaigns.providers.sendgrid.listName': 'Fixture Brand' });
 
-    expect(result).toMatch(/listId: null, \/\/ resolved by the campaigns service\n          listName: "Fixture Brand",\n        \},/);
-    expect(JSON5.parse(result).marketing.campaigns.providers.sendgrid.listName).toBe('Fixture Brand');
+    assert.match(result, /listId: null, \/\/ resolved by the campaigns service\n          listName: "Fixture Brand",\n        \},/);
+    assert.strictEqual(JSON5.parse(result).marketing.campaigns.providers.sendgrid.listName, 'Fixture Brand');
   });
 
   test('insert a whole missing branch: nested block, one property, correct depth', () => {
     const result = applyConfigEdits(NASTY, { 'marketing.newsletter.providers.beehiiv.publicationId': 'pub-1' });
 
-    expect(result).toMatch(/    newsletter: \{\n      providers: \{\n        beehiiv: \{\n          publicationId: "pub-1",\n        \},\n      \},\n    \},\n  \},/);
-    expect(JSON5.parse(result).marketing.newsletter.providers.beehiiv.publicationId).toBe('pub-1');
+    assert.match(result, /    newsletter: \{\n      providers: \{\n        beehiiv: \{\n          publicationId: "pub-1",\n        \},\n      \},\n    \},\n  \},/);
+    assert.strictEqual(JSON5.parse(result).marketing.newsletter.providers.beehiiv.publicationId, 'pub-1');
     // The sibling campaigns block (and its comments) survives untouched
-    expect(result.includes('listId: null, // resolved by the campaigns service')).toBeTruthy();
-    expect(result.includes('/* marketing — ids resolve at manage time */')).toBeTruthy();
+    assert.ok(result.includes('listId: null, // resolved by the campaigns service'));
+    assert.ok(result.includes('/* marketing — ids resolve at manage time */'));
   });
 
   test('insert at the root: goes before the final brace, previous last entry gains its comma', () => {
@@ -192,7 +193,7 @@ describe('edit', () => {
 `;
     const result = applyConfigEdits(source, { 'monitoring.providers.sentry.dsn': 'https://x@sentry.test/1' });
 
-    expect(result).toBe(`{
+    assert.strictEqual(result, `{
   brand: { id: 'a' },
   theme: { id: 'classy' },
   monitoring: {
@@ -209,7 +210,7 @@ describe('edit', () => {
   test('insert into an empty single-line object: {} becomes a block at the right depth', () => {
     const result = applyConfigEdits(NASTY, { 'targets.web.distribute': false });
 
-    expect(result).toMatch(/    web: \{\n      distribute: false,\n    \},\n    backend: \{\}, \/\/ enabled, defaults/);
+    assert.match(result, /    web: \{\n      distribute: false,\n    \},\n    backend: \{\}, \/\/ enabled, defaults/);
   });
 
   test('insert into a single-line object with entries stays single-line', () => {
@@ -219,7 +220,7 @@ describe('edit', () => {
 `;
     const result = applyConfigEdits(source, { 'connections.github': 'gh-id' });
 
-    expect(result).toBe(`{
+    assert.strictEqual(result, `{
   connections: { google: 'client-id', github: "gh-id" },
 }
 `);
@@ -232,8 +233,8 @@ describe('edit', () => {
 `;
     const result = applyConfigEdits(source, { 'chatsy.agentId': 'agent-9' });
 
-    expect(JSON5.parse(result).chatsy.agentId).toBe('agent-9');
-    expect(result.includes('/* dashboard-created */')).toBeTruthy();
+    assert.strictEqual(JSON5.parse(result).chatsy.agentId, 'agent-9');
+    assert.ok(result.includes('/* dashboard-created */'));
   });
 
   test('insert into a multi-line comment-only object lands after the comment', () => {
@@ -245,7 +246,7 @@ describe('edit', () => {
 `;
     const result = applyConfigEdits(source, { 'payment.enabled': true });
 
-    expect(result).toBe(`{
+    assert.strictEqual(result, `{
   payment: {
     // providers land here at onboarding
     enabled: true,
@@ -271,7 +272,7 @@ describe('edit', () => {
       },
     );
 
-    expect(result).toBe(`{
+    assert.strictEqual(result, `{
   brand: { id: 'a' },
   // Marketing automation: the campaigns + newsletter roles and the prune
   // switch.
@@ -284,7 +285,7 @@ describe('edit', () => {
   },
 }
 `);
-    expect(JSON5.parse(result).marketing.prune.enabled).toBe(true);
+    assert.strictEqual(JSON5.parse(result).marketing.prune.enabled, true);
   });
 
   test('a comment lands at the key its dot-path names, wherever inside the insert that is', () => {
@@ -298,7 +299,7 @@ describe('edit', () => {
       { comments: { 'marketing.prune': 'The prune switch.' } },
     );
 
-    expect(result).toBe(`{
+    assert.strictEqual(result, `{
   brand: { id: 'a' },
   marketing: {
     // The prune switch.
@@ -317,20 +318,20 @@ describe('edit', () => {
       { comments: { 'marketing.campaigns.enabled': 'Role-level switch for email marketing.' } },
     );
 
-    expect(result).toBe(NASTY.replace('enabled: true,', 'enabled: false,'));
-    expect(!result.includes('// Role-level switch'), 'an authored key keeps its own documentation').toBeTruthy();
+    assert.strictEqual(result, NASTY.replace('enabled: true,', 'enabled: false,'));
+    assert.ok(!result.includes('// Role-level switch'), 'an authored key keeps its own documentation');
   });
 
   test('an insert with no comment for its path is unchanged by the comments option', () => {
     const withOption = applyConfigEdits(NASTY, { 'brand.tagline': 'Test' }, { comments: { 'something.else': 'x' } });
 
-    expect(withOption).toBe(applyConfigEdits(NASTY, { 'brand.tagline': 'Test' }));
+    assert.strictEqual(withOption, applyConfigEdits(NASTY, { 'brand.tagline': 'Test' }));
   });
 
   test('string values escape safely via JSON.stringify', () => {
     const result = applyConfigEdits(NASTY, { 'brand.tagline': `It's "quoted"\nand multiline` });
 
-    expect(JSON5.parse(result).brand.tagline).toBe(`It's "quoted"\nand multiline`);
+    assert.strictEqual(JSON5.parse(result).brand.tagline, `It's "quoted"\nand multiline`);
   });
 
   test('duplicate keys: the last occurrence (the one JSON5 keeps) is the one edited', () => {
@@ -341,8 +342,8 @@ describe('edit', () => {
 `;
     const result = applyConfigEdits(source, { 'theme.id': 'bootstrap' });
 
-    expect(result.includes("theme: { id: 'old' }")).toBeTruthy();
-    expect(JSON5.parse(result).theme.id).toBe('bootstrap');
+    assert.ok(result.includes("theme: { id: 'old' }"));
+    assert.strictEqual(JSON5.parse(result).theme.id, 'bootstrap');
   });
 
   // ─── Errors: never write nonsense ───
@@ -352,15 +353,15 @@ describe('edit', () => {
   payment: { products: [{ id: 'a' }] },
 }
 `;
-    expect(() => applyConfigEdits(source, { 'marketing.campaigns.providers.sendgrid.listId': 'x' })).toThrow(/'marketing' is not an object/);
-    expect(() => applyConfigEdits(source, { 'payment.products[3].id': 'x' })).toThrow(/index 3 is out of range/);
-    expect(() => applyConfigEdits(source, { 'payment.products.first.id': 'x' })).toThrow(/expected a \[0\] position or \[key=value\] matcher/);
+    assert.throws(() => applyConfigEdits(source, { 'marketing.campaigns.providers.sendgrid.listId': 'x' }), { message: /'marketing' is not an object/ });
+    assert.throws(() => applyConfigEdits(source, { 'payment.products[3].id': 'x' }), { message: /index 3 is out of range/ });
+    assert.throws(() => applyConfigEdits(source, { 'payment.products.first.id': 'x' }), { message: /expected a \[0\] position or \[key=value\] matcher/ });
     // The old dotted spelling of a position is a plain key now, never an index
-    expect(() => applyConfigEdits(source, { 'payment.products.1.id': 'x' })).toThrow(/expected a \[0\] position or \[key=value\] matcher, got '1'/);
+    assert.throws(() => applyConfigEdits(source, { 'payment.products.1.id': 'x' }), { message: /expected a \[0\] position or \[key=value\] matcher, got '1'/ });
   });
 
   test('unparseable input throws before any editing', () => {
-    expect(() => applyConfigEdits('{ brand: }', { 'brand.id': 'x' })).toThrow(/JSON5/i);
+    assert.throws(() => applyConfigEdits('{ brand: }', { 'brand.id': 'x' }), { message: /JSON5/i });
   });
 
   // ─── writeConfigValues (file-level) ───
@@ -374,19 +375,19 @@ describe('edit', () => {
       'brand.id': 'fixture-brand', // already equal — must not count as applied
     });
 
-    expect(report.path).toBe(path.join(root, 'config', 'omega.json5'));
-    expect(report.changed).toBe(true);
-    expect(report.applied.sort()).toStrictEqual(['marketing.campaigns.providers.sendgrid.listId', 'marketing.newsletter.providers.beehiiv.publicationId']);
+    assert.strictEqual(report.path, path.join(root, 'config', 'omega.json5'));
+    assert.strictEqual(report.changed, true);
+    assert.deepStrictEqual(report.applied.sort(), ['marketing.campaigns.providers.sendgrid.listId', 'marketing.newsletter.providers.beehiiv.publicationId']);
 
     const written = fs.readFileSync(report.path, 'utf8');
-    expect(JSON5.parse(written).marketing.campaigns.providers.sendgrid.listId).toBe('sg-9');
-    expect(written.includes('// Fixture Brand — hand-edited')).toBeTruthy();
+    assert.strictEqual(JSON5.parse(written).marketing.campaigns.providers.sendgrid.listId, 'sg-9');
+    assert.ok(written.includes('// Fixture Brand — hand-edited'));
 
     // Rerun with the same values: nothing applied, file byte-identical
     const rerun = writeConfigValues(root, { 'marketing.campaigns.providers.sendgrid.listId': 'sg-9', 'marketing.newsletter.providers.beehiiv.publicationId': 'pub-9' });
-    expect(rerun.changed).toBe(false);
-    expect(rerun.applied).toStrictEqual([]);
-    expect(fs.readFileSync(report.path, 'utf8')).toBe(written);
+    assert.strictEqual(rerun.changed, false);
+    assert.deepStrictEqual(rerun.applied, []);
+    assert.strictEqual(fs.readFileSync(report.path, 'utf8'), written);
   });
 
   test('writeConfigValues resolves the target-root location (staged functions/config is never a writeback target) and throws when no config exists', (t) => {
@@ -400,13 +401,13 @@ describe('edit', () => {
     cleanup(t, backend);
 
     const report = writeConfigValues(backend, { 'brand.name': 'B' });
-    expect(report.path).toBe(path.join(backend, 'config', 'omega.json5'));
-    expect(JSON5.parse(fs.readFileSync(report.path, 'utf8')).brand.name).toBe('B');
-    expect(!fs.readFileSync(path.join(backend, 'functions', 'config', 'omega.json5'), 'utf8').includes('"B"'), 'staged file untouched').toBeTruthy();
+    assert.strictEqual(report.path, path.join(backend, 'config', 'omega.json5'));
+    assert.strictEqual(JSON5.parse(fs.readFileSync(report.path, 'utf8')).brand.name, 'B');
+    assert.ok(!fs.readFileSync(path.join(backend, 'functions', 'config', 'omega.json5'), 'utf8').includes('"B"'), 'staged file untouched');
 
     const empty = makeFixture('write-empty', { 'README.md': 'no config here' });
     cleanup(t, empty);
-    expect(() => writeConfigValues(empty, { 'brand.id': 'x' })).toThrow(/No omega\.json5 found/);
+    assert.throws(() => writeConfigValues(empty, { 'brand.id': 'x' }), { message: /No omega\.json5 found/ });
   });
 
   // ─── The real thing: a scaffold-shaped config takes the full cp59 write set ───
@@ -451,58 +452,58 @@ describe('edit', () => {
     });
 
     const parsed = JSON5.parse(result);
-    expect(parsed.marketing.campaigns.providers.sendgrid.listId).toBe('sg-list-1');
-    expect(parsed.marketing.newsletter.providers.beehiiv.publicationId).toBe('pub-1');
-    expect(parsed.cloud.config).toStrictEqual({ apiKey: 'AIza-test', authDomain: 'acme.com', projectId: 'acme-app', appId: '1:123:web:abc' });
+    assert.strictEqual(parsed.marketing.campaigns.providers.sendgrid.listId, 'sg-list-1');
+    assert.strictEqual(parsed.marketing.newsletter.providers.beehiiv.publicationId, 'pub-1');
+    assert.deepStrictEqual(parsed.cloud.config, { apiKey: 'AIza-test', authDomain: 'acme.com', projectId: 'acme-app', appId: '1:123:web:abc' });
 
     for (const line of commentLines) {
-      expect(result.includes(line), `comment lost: ${line}`).toBeTruthy();
+      assert.ok(result.includes(line), `comment lost: ${line}`);
     }
 
     // Second application of the same set is a no-op
-    expect(applyConfigEdits(result, {
+    assert.strictEqual(applyConfigEdits(result, {
       'marketing.campaigns.providers.sendgrid.listId': 'sg-list-1',
       'marketing.newsletter.providers.beehiiv.publicationId': 'pub-1',
       'cloud.config.apiKey': 'AIza-test',
       'cloud.config.authDomain': 'acme.com',
       'cloud.config.projectId': 'acme-app',
       'cloud.config.appId': '1:123:web:abc',
-    })).toBe(result);
+    }), result);
   });
 
   test('remove: the key, its subtree, its comma and its own comment go — every other byte survives', () => {
     const result = applyConfigRemovals(CONVERTED, ['targets.web.download', 'targets.web.extension']);
     const parsed = JSON5.parse(result);
 
-    expect(parsed.targets.web.download).toBe(undefined);
-    expect(parsed.targets.web.extension).toBe(undefined);
-    expect(parsed.targets.web.redirects).toStrictEqual([]);
-    expect(parsed.targets.backend).toStrictEqual({});
-    expect(parsed.brand.id).toBe('fixture-brand');
+    assert.strictEqual(parsed.targets.web.download, undefined);
+    assert.strictEqual(parsed.targets.web.extension, undefined);
+    assert.deepStrictEqual(parsed.targets.web.redirects, []);
+    assert.deepStrictEqual(parsed.targets.backend, {});
+    assert.strictEqual(parsed.brand.id, 'fixture-brand');
 
     // The removed keys' documenting comments go with them; nothing else moves.
-    expect(!result.includes('The download page map'), 'the removed key kept its comment').toBeTruthy();
-    expect(!result.includes('Store listings for the /extension page'), 'the removed key kept its comment').toBeTruthy();
-    expect(result.includes('// Fixture Brand — converted from UJM, comments carried across')).toBeTruthy();
-    expect(result.includes('redirects: [], // keep me')).toBeTruthy();
-    expect(result.includes('backend: {}, // enabled, defaults')).toBeTruthy();
-    expect(!/^\s*mac:/m.test(result), 'the subtree survived the removal').toBeTruthy();
-    expect(!/\n[ \t]*\n[ \t]*\n/.test(result), 'the removal left blank lines stacked up').toBeTruthy();
+    assert.ok(!result.includes('The download page map'), 'the removed key kept its comment');
+    assert.ok(!result.includes('Store listings for the /extension page'), 'the removed key kept its comment');
+    assert.ok(result.includes('// Fixture Brand — converted from UJM, comments carried across'));
+    assert.ok(result.includes('redirects: [], // keep me'));
+    assert.ok(result.includes('backend: {}, // enabled, defaults'));
+    assert.ok(!/^\s*mac:/m.test(result), 'the subtree survived the removal');
+    assert.ok(!/\n[ \t]*\n[ \t]*\n/.test(result), 'the removal left blank lines stacked up');
   });
 
   test('remove: an absent path is a no-op — reruns are byte-identical', () => {
     const once = applyConfigRemovals(CONVERTED, ['targets.web.download', 'targets.web.extension']);
     const twice = applyConfigRemovals(once, ['targets.web.download', 'targets.web.extension', 'targets.web.nothing']);
 
-    expect(twice).toBe(once);
-    expect(applyConfigRemovals(CONVERTED, [])).toBe(CONVERTED);
+    assert.strictEqual(twice, once);
+    assert.strictEqual(applyConfigRemovals(CONVERTED, []), CONVERTED);
   });
 
   test('remove: a single-line object loses the property inline', () => {
     const source = `{\n  targets: { web: { extension: { chrome: 'x' }, redirects: [] } },\n}\n`;
     const result = applyConfigRemovals(source, ['targets.web.extension']);
 
-    expect(result).toBe(`{\n  targets: { web: { redirects: [] } },\n}\n`);
+    assert.strictEqual(result, `{\n  targets: { web: { redirects: [] } },\n}\n`);
   });
 
   test('remove: a name-matched retired key at any depth, including inside an instance array', () => {
@@ -517,7 +518,7 @@ describe('edit', () => {
 `;
     const parsed = JSON5.parse(applyConfigRemovals(source, ['targets.backend[0].web_manager']));
 
-    expect(parsed.targets.backend).toStrictEqual([{ id: 'main' }, { id: 'worker' }]);
+    assert.deepStrictEqual(parsed.targets.backend, [{ id: 'main' }, { id: 'worker' }]);
   });
 
   test('removeConfigValues: reports what it removed, dry-run writes nothing, reruns are no-ops', (t) => {
@@ -526,20 +527,20 @@ describe('edit', () => {
     const configPath = path.join(root, 'config', 'omega.json5');
 
     const planned = removeConfigValues(root, ['targets.web.download', 'targets.web.extension'], { dryRun: true });
-    expect(planned.removed).toStrictEqual(['targets.web.download', 'targets.web.extension']);
-    expect(planned.changed).toBe(true);
-    expect(fs.readFileSync(configPath, 'utf8'), 'dry run wrote to the file').toBe(CONVERTED);
+    assert.deepStrictEqual(planned.removed, ['targets.web.download', 'targets.web.extension']);
+    assert.strictEqual(planned.changed, true);
+    assert.strictEqual(fs.readFileSync(configPath, 'utf8'), CONVERTED, 'dry run wrote to the file');
 
     const report = removeConfigValues(root, ['targets.web.download', 'targets.web.extension']);
-    expect(report.path).toBe(configPath);
-    expect(report.removed).toStrictEqual(['targets.web.download', 'targets.web.extension']);
+    assert.strictEqual(report.path, configPath);
+    assert.deepStrictEqual(report.removed, ['targets.web.download', 'targets.web.extension']);
     const written = fs.readFileSync(configPath, 'utf8');
-    expect(JSON5.parse(written).targets.web.download).toBe(undefined);
+    assert.strictEqual(JSON5.parse(written).targets.web.download, undefined);
 
     const rerun = removeConfigValues(root, ['targets.web.download', 'targets.web.extension']);
-    expect(rerun.removed).toStrictEqual([]);
-    expect(rerun.changed).toBe(false);
-    expect(fs.readFileSync(configPath, 'utf8'), 'the rerun rewrote the file').toBe(written);
+    assert.deepStrictEqual(rerun.removed, []);
+    assert.strictEqual(rerun.changed, false);
+    assert.strictEqual(fs.readFileSync(configPath, 'utf8'), written, 'the rerun rewrote the file');
   });
 
   // ─── A list position in a file path: the seo sidecar's shape ───
@@ -566,12 +567,12 @@ describe('edit', () => {
     removeConfigFileValues(file, ['github.content[0].org']);
 
     const written = fs.readFileSync(file, 'utf8');
-    expect(JSON5.parse(written)).toStrictEqual({
+    assert.deepStrictEqual(JSON5.parse(written), {
       github: { content: [{ name: 'fixture-tool', owner: 'Acme', title: 'Fixture Tool' }] },
     });
 
     // Every other byte stays: less the one line each edit touched, the files match
     const without = (text, key) => text.split('\n').filter((line) => !line.includes(`${key}:`)).join('\n');
-    expect(without(written, 'owner')).toBe(without(source, 'org'));
+    assert.strictEqual(without(written, 'owner'), without(source, 'org'));
   });
 });

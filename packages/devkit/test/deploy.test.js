@@ -4,8 +4,8 @@
  * layering, the dispatch plan shape (dry-run = the plan, nothing sent),
  * success/failure against an injected fetch, and the no-token error.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
 require('../src/test/temp-home.js');
@@ -66,11 +66,11 @@ function laneSteps(order) {
 
 describe('deploy', () => {
   test('parseRemoteUrl: ssh, https, and .git-less forms', () => {
-    expect(parseRemoteUrl('git@github.com:Omega-JS-Stack/omega.git')).toStrictEqual({ owner: 'Omega-JS-Stack', repo: 'omega' });
-    expect(parseRemoteUrl('https://github.com/acme/site.git')).toStrictEqual({ owner: 'acme', repo: 'site' });
-    expect(parseRemoteUrl('https://github.com/acme/site')).toStrictEqual({ owner: 'acme', repo: 'site' });
-    expect(parseRemoteUrl('https://gitlab.com/acme/site.git'), 'non-GitHub remotes are not silently accepted').toBe(null);
-    expect(parseRemoteUrl('')).toBe(null);
+    assert.deepStrictEqual(parseRemoteUrl('git@github.com:Omega-JS-Stack/omega.git'), { owner: 'Omega-JS-Stack', repo: 'omega' });
+    assert.deepStrictEqual(parseRemoteUrl('https://github.com/acme/site.git'), { owner: 'acme', repo: 'site' });
+    assert.deepStrictEqual(parseRemoteUrl('https://github.com/acme/site'), { owner: 'acme', repo: 'site' });
+    assert.strictEqual(parseRemoteUrl('https://gitlab.com/acme/site.git'), null, 'non-GitHub remotes are not silently accepted');
+    assert.strictEqual(parseRemoteUrl(''), null);
   });
 
   test('resolveRepo: reads the origin remote via the injected exec', () => {
@@ -82,23 +82,23 @@ describe('deploy', () => {
         return 'git@github.com:acme/site.git\n';
       },
     });
-    expect(repo).toStrictEqual({ owner: 'acme', repo: 'site' });
-    expect(calls[0].cmd).toBe('git config --get remote.origin.url');
-    expect(calls[0].cwd).toBe('/tmp/x');
+    assert.deepStrictEqual(repo, { owner: 'acme', repo: 'site' });
+    assert.strictEqual(calls[0].cmd, 'git config --get remote.origin.url');
+    assert.strictEqual(calls[0].cwd, '/tmp/x');
 
-    expect(() => resolveRepo({ execFn: () => 'https://example.com/not-github.git' })).toThrow(/Cannot parse a GitHub repo/);
+    assert.throws(() => resolveRepo({ execFn: () => 'https://example.com/not-github.git' }), { message: /Cannot parse a GitHub repo/ });
   });
 
   test('dispatchRepo: the CONFIG names the SOURCE repo a dispatch addresses, never a remote (#799/#883)', () => {
-    expect(dispatchRepo({ brand: { id: 'acme' }, repo: { owner: 'Acme-Org' } })).toStrictEqual({ owner: 'Acme-Org', repo: 'acme-omega' });
+    assert.deepStrictEqual(dispatchRepo({ brand: { id: 'acme' }, repo: { owner: 'Acme-Org' } }), { owner: 'Acme-Org', repo: 'acme-omega' });
 
     // The workflows live on the SOURCE repo whatever a target publishes to, so a
     // web target's own website repo never becomes the dispatch address (#883).
-    expect(dispatchRepo({ brand: { id: 'acme' }, repo: { owner: 'Acme-Org' }, targets: { web: { type: 'web' } } })).toStrictEqual({ owner: 'Acme-Org', repo: 'acme-omega' });
+    assert.deepStrictEqual(dispatchRepo({ brand: { id: 'acme' }, repo: { owner: 'Acme-Org' }, targets: { web: { type: 'web' } } }), { owner: 'Acme-Org', repo: 'acme-omega' });
 
     // Half an address addresses nothing: throw instead of POSTing to `undefined/acme`.
-    expect(() => dispatchRepo({ brand: { id: 'acme' } })).toThrow(/brand repo to dispatch on/);
-    expect(() => dispatchRepo({})).toThrow(/brand repo to dispatch on/);
+    assert.throws(() => dispatchRepo({ brand: { id: 'acme' } }), { message: /brand repo to dispatch on/ });
+    assert.throws(() => dispatchRepo({}), { message: /brand repo to dispatch on/ });
 
     // The lead says what failed; the shared line says how to fix it.
     assert.throws(() => dispatchRepo({ brand: { id: 'acme' } }), (error) => error.message.includes('Set repo.owner and brand.id in config/omega.json5: the source repo is <brand.id>-omega under that owner.'));
@@ -121,15 +121,15 @@ describe('deploy', () => {
 
       // A target inside a brand: its CI lives at the BRAND ROOT under the
       // per-target name the scaffold composed (#265).
-      expect(dispatchTarget({ projectRoot: targetDir, config, workflow: 'publish.yml' })).toStrictEqual({ owner: 'Acme-Org', repo: 'acme-omega', workflow: 'extension-publish.yml' });
+      assert.deepStrictEqual(dispatchTarget({ projectRoot: targetDir, config, workflow: 'publish.yml' }), { owner: 'Acme-Org', repo: 'acme-omega', workflow: 'extension-publish.yml' });
 
       // Standalone: the framework's own file name, unchanged.
       const standalone = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-dispatch-standalone-')));
       try {
-        expect(dispatchTarget({ projectRoot: standalone, config, workflow: 'build.yml' })).toStrictEqual({ owner: 'Acme-Org', repo: 'acme-omega', workflow: 'build.yml' });
+        assert.deepStrictEqual(dispatchTarget({ projectRoot: standalone, config, workflow: 'build.yml' }), { owner: 'Acme-Org', repo: 'acme-omega', workflow: 'build.yml' });
 
         // Half an address addresses nothing: the repo rule is dispatchRepo's.
-        expect(() => dispatchTarget({ projectRoot: standalone, config: { brand: { id: 'acme' } }, workflow: 'build.yml' })).toThrow(/brand repo to dispatch on/);
+        assert.throws(() => dispatchTarget({ projectRoot: standalone, config: { brand: { id: 'acme' } }, workflow: 'build.yml' }), { message: /brand repo to dispatch on/ });
       } finally {
         fs.rmSync(standalone, { recursive: true, force: true });
       }
@@ -139,23 +139,23 @@ describe('deploy', () => {
   });
 
   test('resolveToken: GH_TOKEN → GITHUB_TOKEN → gh auth token → null', () => {
-    expect(resolveToken({ env: { GH_TOKEN: 'a', GITHUB_TOKEN: 'b' }, execFn: () => { throw new Error('no'); } })).toBe('a');
-    expect(resolveToken({ env: { GITHUB_TOKEN: 'b' }, execFn: () => { throw new Error('no'); } })).toBe('b');
-    expect(resolveToken({ env: {}, execFn: () => 'gh-tok\n' })).toBe('gh-tok');
-    expect(resolveToken({ env: {}, execFn: () => { throw new Error('gh not installed'); } })).toBe(null);
+    assert.strictEqual(resolveToken({ env: { GH_TOKEN: 'a', GITHUB_TOKEN: 'b' }, execFn: () => { throw new Error('no'); } }), 'a');
+    assert.strictEqual(resolveToken({ env: { GITHUB_TOKEN: 'b' }, execFn: () => { throw new Error('no'); } }), 'b');
+    assert.strictEqual(resolveToken({ env: {}, execFn: () => 'gh-tok\n' }), 'gh-tok');
+    assert.strictEqual(resolveToken({ env: {}, execFn: () => { throw new Error('gh not installed'); } }), null);
   });
 
   test('buildDispatch: plan shape + inputs only when present', () => {
     const plan = buildDispatch({ owner: 'acme', repo: 'site', workflow: 'build.yml' });
-    expect(plan.method).toBe('POST');
-    expect(plan.url).toBe('https://api.github.com/repos/acme/site/actions/workflows/build.yml/dispatches');
-    expect(plan.body, 'no inputs key when none given').toStrictEqual({ ref: 'main' });
-    expect(plan.runsUrl).toBe('https://github.com/acme/site/actions/workflows/build.yml');
+    assert.strictEqual(plan.method, 'POST');
+    assert.strictEqual(plan.url, 'https://api.github.com/repos/acme/site/actions/workflows/build.yml/dispatches');
+    assert.deepStrictEqual(plan.body, { ref: 'main' }, 'no inputs key when none given');
+    assert.strictEqual(plan.runsUrl, 'https://github.com/acme/site/actions/workflows/build.yml');
 
     const withInputs = buildDispatch({ owner: 'a', repo: 'r', workflow: 'w.yml', ref: 'develop', inputs: { platforms: 'all' } });
-    expect(withInputs.body).toStrictEqual({ ref: 'develop', inputs: { platforms: 'all' } });
+    assert.deepStrictEqual(withInputs.body, { ref: 'develop', inputs: { platforms: 'all' } });
 
-    expect(() => buildDispatch({ owner: 'a', repo: 'r' })).toThrow(/missing workflow/);
+    assert.throws(() => buildDispatch({ owner: 'a', repo: 'r' }), { message: /missing workflow/ });
   });
 
   test('dispatchWorkflow: 204 succeeds, non-204 throws with body, no token throws guidance', async () => {
@@ -169,14 +169,14 @@ describe('deploy', () => {
         return { status: 204 };
       },
     });
-    expect(ok).toBe(plan);
-    expect(sent[0].url).toBe(plan.url);
-    expect(sent[0].init.headers.Authorization).toBe('Bearer tok');
-    expect(JSON.parse(sent[0].init.body)).toStrictEqual({ ref: 'main' });
+    assert.strictEqual(ok, plan);
+    assert.strictEqual(sent[0].url, plan.url);
+    assert.strictEqual(sent[0].init.headers.Authorization, 'Bearer tok');
+    assert.deepStrictEqual(JSON.parse(sent[0].init.body), { ref: 'main' });
 
-    await expect(dispatchWorkflow(plan, { token: 'tok', fetchFn: async () => ({ status: 404, text: async () => 'Not Found' }) })).rejects.toThrow(/workflow_dispatch failed \(404\): Not Found/);
+    await assert.rejects(dispatchWorkflow(plan, { token: 'tok', fetchFn: async () => ({ status: 404, text: async () => 'Not Found' }) }), { message: /workflow_dispatch failed \(404\): Not Found/ });
 
-    await expect(dispatchWorkflow(plan, { token: null })).rejects.toThrow(/No GitHub token/);
+    await assert.rejects(dispatchWorkflow(plan, { token: null }), { message: /No GitHub token/ });
   });
 
   test('deployViaDispatch: dry-run builds the plan and sends NOTHING', async () => {
@@ -187,9 +187,9 @@ describe('deploy', () => {
       execFn: () => 'git@github.com:acme/site.git',
       fetchFn: async () => { fetched++; return { status: 204 }; },
     });
-    expect(result.dispatched).toBe(false);
-    expect(fetched, 'dry-run must not touch the network').toBe(0);
-    expect(result.plan.url).toBe('https://api.github.com/repos/acme/site/actions/workflows/build.yml/dispatches');
+    assert.strictEqual(result.dispatched, false);
+    assert.strictEqual(fetched, 0, 'dry-run must not touch the network');
+    assert.strictEqual(result.plan.url, 'https://api.github.com/repos/acme/site/actions/workflows/build.yml/dispatches');
   });
 
   test('deployViaDispatch: explicit owner/repo skips git; live path dispatches', async () => {
@@ -202,8 +202,8 @@ describe('deploy', () => {
       fetchFn: async (url) => { sent.push(url); return { status: 204 }; },
       execFn: () => { throw new Error('git must not be called when owner/repo are explicit'); },
     });
-    expect(result.dispatched).toBe(true);
-    expect(sent.length).toBe(1);
+    assert.strictEqual(result.dispatched, true);
+    assert.strictEqual(sent.length, 1);
   });
 
   // ---- findLocalSpecs (what makes a tree LINKED, and so a snapshot lane, #872)
@@ -224,15 +224,15 @@ describe('deploy', () => {
       }));
 
       const offenders = findLocalSpecs({ dir: targetDir });
-      expect(offenders.length, 'exactly the file: spec is an offender').toBe(1);
-      expect(offenders[0]).toMatch(/@omega\.js\/web: file:/);
+      assert.strictEqual(offenders.length, 1, 'exactly the file: spec is an offender');
+      assert.match(offenders[0], /@omega\.js\/web: file:/);
 
       // Registry-clean tree: an empty list, which is the push lane
       fs.writeFileSync(path.join(targetDir, 'package.json'), JSON.stringify({
         name: 'site',
         dependencies: { '@omega.js/web': '^0.1.0', '@omega.js/client': '^0.1.0' },
       }));
-      expect(findLocalSpecs({ dir: targetDir })).toStrictEqual([]);
+      assert.deepStrictEqual(findLocalSpecs({ dir: targetDir }), []);
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -249,7 +249,7 @@ describe('deploy', () => {
     const nested = stageBrandTree({ linked: false });
     try {
       const lane = resolveDeployLane({ dir: nested.targetDir, execFn: () => `${nested.scratch}\n` });
-      expect({ mode: lane.mode, ref: lane.ref, nested: lane.nested, linked: lane.linked, brandRoot: lane.brandRoot }).toStrictEqual({ mode: 'snapshot', ref: 'omega-deploy', nested: true, linked: false, brandRoot: nested.brandRoot });
+      assert.deepStrictEqual({ mode: lane.mode, ref: lane.ref, nested: lane.nested, linked: lane.linked, brandRoot: lane.brandRoot }, { mode: 'snapshot', ref: 'omega-deploy', nested: true, linked: false, brandRoot: nested.brandRoot });
     } finally {
       fs.rmSync(nested.scratch, { recursive: true, force: true });
     }
@@ -258,7 +258,7 @@ describe('deploy', () => {
     const linked = stageBrandTree({ linked: true });
     try {
       const lane = resolveDeployLane({ dir: linked.targetDir, execFn: (cmd) => (cmd.includes('--show-toplevel') ? `${linked.brandRoot}\n` : 'feature\n') });
-      expect({ mode: lane.mode, ref: lane.ref, nested: lane.nested, linked: lane.linked }).toStrictEqual({ mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: true });
+      assert.deepStrictEqual({ mode: lane.mode, ref: lane.ref, nested: lane.nested, linked: lane.linked }, { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: true });
     } finally {
       fs.rmSync(linked.scratch, { recursive: true, force: true });
     }
@@ -272,7 +272,7 @@ describe('deploy', () => {
         dir: plain.brandRoot,
         execFn: (cmd) => (cmd.includes('--show-toplevel') ? `${plain.brandRoot}\n` : 'release/2\n'),
       });
-      expect({ mode: lane.mode, ref: lane.ref, nested: lane.nested, linked: lane.linked }).toStrictEqual({ mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: false });
+      assert.deepStrictEqual({ mode: lane.mode, ref: lane.ref, nested: lane.nested, linked: lane.linked }, { mode: 'snapshot', ref: 'omega-deploy', nested: false, linked: false });
     } finally {
       fs.rmSync(plain.scratch, { recursive: true, force: true });
     }
@@ -285,7 +285,7 @@ describe('deploy', () => {
         dir: loose.brandRoot,
         execFn: () => { throw new Error('not a git repository'); },
       });
-      expect({ mode: lane.mode, ref: lane.ref, nested: lane.nested, repo: lane.repo }).toStrictEqual({ mode: 'dispatch', ref: 'omega-deploy', nested: false, repo: false });
+      assert.deepStrictEqual({ mode: lane.mode, ref: lane.ref, nested: lane.nested, repo: lane.repo }, { mode: 'dispatch', ref: 'omega-deploy', nested: false, repo: false });
     } finally {
       fs.rmSync(loose.scratch, { recursive: true, force: true });
     }
@@ -315,7 +315,7 @@ describe('deploy', () => {
           push: (options) => {
             // The push is told what the stage produced, so it can refuse a tree
             // whose ignore rules would drop it (#872).
-            expect(options.require).toStrictEqual(['omega_modules', 'package-lock.json']);
+            assert.deepStrictEqual(options.require, ['omega_modules', 'package-lock.json']);
             order.push(`push:${options.ref}`);
             return 'abc123';
           },
@@ -329,7 +329,7 @@ describe('deploy', () => {
         },
       });
 
-      expect(order).toStrictEqual([
+      assert.deepStrictEqual(order, [
         // The origin gate runs on every lane (#934); a nested brand has no origin
         // of its own, which the real gate answers as nothing to compare.
         `origin:${nested.brandRoot}`,
@@ -345,11 +345,11 @@ describe('deploy', () => {
         'wait:desktop-build.yml',
         'dispatch',
       ]);
-      expect(waitedFor.sha, 'it waits for the sha the push returned').toBe('abc123');
-      expect(result.dispatched).toBe(true);
-      expect(result.lane.mode).toBe('snapshot');
-      expect(result.sha, 'the verb prints and follows the sha this deploy pushed (#902)').toBe('abc123');
-      expect(result.plan.body.ref, 'the dispatch runs the ref the snapshot landed on').toBe('omega-deploy');
+      assert.strictEqual(waitedFor.sha, 'abc123', 'it waits for the sha the push returned');
+      assert.strictEqual(result.dispatched, true);
+      assert.strictEqual(result.lane.mode, 'snapshot');
+      assert.strictEqual(result.sha, 'abc123', 'the verb prints and follows the sha this deploy pushed (#902)');
+      assert.strictEqual(result.plan.body.ref, 'omega-deploy', 'the dispatch runs the ref the snapshot landed on');
     } finally {
       fs.rmSync(nested.scratch, { recursive: true, force: true });
     }
@@ -361,7 +361,7 @@ describe('deploy', () => {
     const nested = stageBrandTree({ linked: true });
 
     try {
-      await expect(deployViaDispatch({
+      await assert.rejects(deployViaDispatch({
           workflow: 'desktop-build.yml',
           owner: 'acme',
           repo: 'acme-omega',
@@ -375,9 +375,9 @@ describe('deploy', () => {
             push: async () => { throw new Error('remote rejected the snapshot'); },
             wait: async () => order.push('wait'),
           },
-        })).rejects.toThrow(/remote rejected the snapshot/);
+        }), { message: /remote rejected the snapshot/ });
 
-      expect(order, 'the tree goes back, and nothing else runs').toStrictEqual([`origin:${nested.brandRoot}`, 'defaultBranch', 'heal', 'workflows:main', 'restore']);
+      assert.deepStrictEqual(order, [`origin:${nested.brandRoot}`, 'defaultBranch', 'heal', 'workflows:main', 'restore'], 'the tree goes back, and nothing else runs');
     } finally {
       fs.rmSync(nested.scratch, { recursive: true, force: true });
     }
@@ -411,7 +411,7 @@ describe('deploy', () => {
       // snapshots to omega-deploy like every other brand, and its own branch is
       // never committed for it.
       const result = await deployViaDispatch({ ...base });
-      expect(order).toStrictEqual([
+      assert.deepStrictEqual(order, [
         // The origin gate, on every lane (#934)
         `origin:${plain.brandRoot}`,
         // Registry-clean: the brand's own lock ships, so the gate runs next (#938)
@@ -425,16 +425,16 @@ describe('deploy', () => {
         'wait',
         'dispatch',
       ]);
-      expect(result.sha, 'every lane pushes a snapshot the follower can hold the run to (#902)').toBe('abc1234567890');
-      expect(result.lane.mode).toBe('snapshot');
+      assert.strictEqual(result.sha, 'abc1234567890', 'every lane pushes a snapshot the follower can hold the run to (#902)');
+      assert.strictEqual(result.lane.mode, 'snapshot');
 
       // A brand outside git altogether: nothing to snapshot FROM, so the dispatch
       // is the whole lane, never a raw `fatal: not a git repository`.
       order.length = 0;
       const loose = await deployViaDispatch({ ...base, execFn: () => { throw new Error('not a git repository'); } });
-      expect(order, 'no repo: no delivery at all, and no git error; the origin gate still runs, because the dispatch still acts on the derived repo (#934)').toStrictEqual([`origin:${plain.brandRoot}`, 'wait', 'dispatch']);
-      expect(loose.lane.mode).toBe('dispatch');
-      expect(loose.plan.body.ref, 'and it dispatches the one branch CI builds').toBe('omega-deploy');
+      assert.deepStrictEqual(order, [`origin:${plain.brandRoot}`, 'wait', 'dispatch'], 'no repo: no delivery at all, and no git error; the origin gate still runs, because the dispatch still acts on the derived repo (#934)');
+      assert.strictEqual(loose.lane.mode, 'dispatch');
+      assert.strictEqual(loose.plan.body.ref, 'omega-deploy', 'and it dispatches the one branch CI builds');
     } finally {
       fs.rmSync(plain.scratch, { recursive: true, force: true });
     }
@@ -466,13 +466,13 @@ describe('deploy', () => {
           push: () => order.push('push'),
         },
       }))(), (error) => {
-        expect(error.message).toMatch(/behind origin\/main/);
-        expect(error.message, 'it says what would be lost').toMatch(/pushes it as its snapshot over omega-deploy/);
-        expect(error.message, 'and the fix').toMatch(/git pull/);
+        assert.match(error.message, /behind origin\/main/);
+        assert.match(error.message, /pushes it as its snapshot over omega-deploy/, 'it says what would be lost');
+        assert.match(error.message, /git pull/, 'and the fix');
         return true;
       });
 
-    expect(order, 'the refusal is before the workflow push and before the snapshot').toStrictEqual([]);
+    assert.deepStrictEqual(order, [], 'the refusal is before the workflow push and before the snapshot');
   });
 
   test('assertNotBehind: a fetch that fails for any reason but a missing remote or ref REFUSES (#915)', () => {
@@ -485,8 +485,8 @@ describe('deploy', () => {
     // A token that cannot read the repo would otherwise deploy as "nothing to be
     // behind", pushing a stale checkout as the snapshot over everything the branch carries.
     assert.throws(() => assertNotBehind({ cwd: '/brand', branch: 'main', execFn: fetchFailing('fatal: Authentication failed for \'https://github.com/acme/acme-omega.git/\'\n') }), (error) => {
-        expect(error.message, 'git\'s own words ride the refusal').toMatch(/Authentication failed/);
-        expect(error.message).toMatch(/origin\/main/);
+        assert.match(error.message, /Authentication failed/, 'git\'s own words ride the refusal');
+        assert.match(error.message, /origin\/main/);
         return true;
       });
 
@@ -505,8 +505,8 @@ describe('deploy', () => {
       execFn: fetchFailing('fatal: \'origin\' does not appear to be a git repository\n'),
     });
 
-    expect(lines.length, 'both proceed, each saying so once').toBe(2);
-    expect(lines[0]).toMatch(/nothing to be behind/);
+    assert.strictEqual(lines.length, 2, 'both proceed, each saying so once');
+    assert.match(lines[0], /nothing to be behind/);
   });
 
   test('deliverLane: a NESTED brand skips the behind check: its git toplevel is someone else\'s repo (#915)', async () => {
@@ -527,7 +527,7 @@ describe('deploy', () => {
       },
     });
 
-    expect(order, 'no behind check ran').toStrictEqual(['origin:/brand', 'lockfile:/brand', 'defaultBranch', 'heal', 'workflows:main', 'waitRef']);
+    assert.deepStrictEqual(order, ['origin:/brand', 'lockfile:/brand', 'defaultBranch', 'heal', 'workflows:main', 'waitRef'], 'no behind check ran');
   });
 
   test('deliverLane: a gh-pages default is HEALED before anything is written to it (#922)', async () => {
@@ -557,8 +557,8 @@ describe('deploy', () => {
       },
     });
 
-    expect(order).toStrictEqual(['defaultBranch', 'heal:gh-pages', 'workflows:main', 'waitRef']);
-    expect(composed, 'the compose commit goes to the healed branch, never to gh-pages').toStrictEqual(['main']);
+    assert.deepStrictEqual(order, ['defaultBranch', 'heal:gh-pages', 'workflows:main', 'waitRef']);
+    assert.deepStrictEqual(composed, ['main'], 'the compose commit goes to the healed branch, never to gh-pages');
   });
 
   test('deployViaDispatch: a dry run reports the lane and touches neither git nor the network (#872)', async () => {
@@ -584,14 +584,14 @@ describe('deploy', () => {
         },
       });
 
-      expect(order, 'a dry run runs the read-only origin gate (#934) and no other step, the gh-pages heal included (#922)').toStrictEqual([`origin:${nested.brandRoot}`]);
-      expect(result.dispatched).toBe(false);
-      expect(result.lane.mode).toBe('snapshot');
-      expect(result.plan.body.ref).toBe('omega-deploy');
+      assert.deepStrictEqual(order, [`origin:${nested.brandRoot}`], 'a dry run runs the read-only origin gate (#934) and no other step, the gh-pages heal included (#922)');
+      assert.strictEqual(result.dispatched, false);
+      assert.strictEqual(result.lane.mode, 'snapshot');
+      assert.strictEqual(result.plan.body.ref, 'omega-deploy');
 
       // The workflow half of the plan, read off DISK so the preview costs no
       // network call (#915): this fixture composed none, so it says so.
-      expect(lines.some((line) => line.includes('.github/workflows') && line.includes('omega-deploy')), `the dry run names the workflow plan and the branch the folder would go to (got ${JSON.stringify(lines)})`).toBeTruthy();
+      assert.ok(lines.some((line) => line.includes('.github/workflows') && line.includes('omega-deploy')), `the dry run names the workflow plan and the branch the folder would go to (got ${JSON.stringify(lines)})`);
     } finally {
       fs.rmSync(nested.scratch, { recursive: true, force: true });
     }
@@ -609,9 +609,9 @@ describe('deploy', () => {
 
     try {
       assert.throws(() => resolveDeployLane({ dir: loose.targetDir, execFn: () => { throw new Error('fatal: not a git repository'); } }), (error) => {
-          expect(error.message).toMatch(/a linked brand needs a git repo to snapshot from/);
-          expect(error.message, 'and the two ways out').toMatch(/git init/);
-          expect(error.message).toMatch(/omega i live/);
+          assert.match(error.message, /a linked brand needs a git repo to snapshot from/);
+          assert.match(error.message, /git init/, 'and the two ways out');
+          assert.match(error.message, /omega i live/);
           return true;
         });
     } finally {
@@ -646,7 +646,7 @@ describe('deploy', () => {
         steps,
       });
 
-      expect(order).toStrictEqual([
+      assert.deepStrictEqual(order, [
         `origin:${linked.brandRoot}`,
         'defaultBranch',
         'heal',
@@ -693,16 +693,16 @@ describe('deploy', () => {
         },
       });
 
-      expect(order, 'no compare, no stage, no second push: the wait and the dispatch stay').toStrictEqual(['wait:omega-deploy', 'dispatch']);
-      expect(result.dispatched).toBe(true);
-      expect(result.sha, 'the run\'s snapshot is what this verb prints and follows (#902)').toBe('abc1234567890');
-      expect(result.plan.body.ref, 'the dispatch runs the ref the root snapshot landed on').toBe('omega-deploy');
-      expect(lines.some((line) => line.includes('abc1234')), 'the run says which snapshot it is dispatching against').toBeTruthy();
+      assert.deepStrictEqual(order, ['wait:omega-deploy', 'dispatch'], 'no compare, no stage, no second push: the wait and the dispatch stay');
+      assert.strictEqual(result.dispatched, true);
+      assert.strictEqual(result.sha, 'abc1234567890', 'the run\'s snapshot is what this verb prints and follows (#902)');
+      assert.strictEqual(result.plan.body.ref, 'omega-deploy', 'the dispatch runs the ref the root snapshot landed on');
+      assert.ok(lines.some((line) => line.includes('abc1234')), 'the run says which snapshot it is dispatching against');
 
       // The dispatch line every verb prints carries the same sha, so a fan-out
       // log shows every target running the ONE snapshot.
-      expect(laneLabel(result.lane, 'abc1234567890')).toBe('snapshot lane, ref omega-deploy @ abc1234');
-      expect(laneLabel(result.lane), 'a verb that pushed its own snapshot prints what it always did').toBe('snapshot lane, ref omega-deploy');
+      assert.strictEqual(laneLabel(result.lane, 'abc1234567890'), 'snapshot lane, ref omega-deploy @ abc1234');
+      assert.strictEqual(laneLabel(result.lane), 'snapshot lane, ref omega-deploy', 'a verb that pushed its own snapshot prints what it always did');
     } finally {
       fs.rmSync(nested.scratch, { recursive: true, force: true });
     }
@@ -729,12 +729,12 @@ describe('deploy', () => {
             wait: () => order.push('wait'),
           },
         }), (error) => {
-          expect(error.message).toMatch(/--snapshot/);
-          expect(error.message, 'the refusal names the lane this deploy is actually on').toMatch(/dispatch lane/);
+          assert.match(error.message, /--snapshot/);
+          assert.match(error.message, /dispatch lane/, 'the refusal names the lane this deploy is actually on');
           return true;
         });
 
-      expect(order, 'the refusal is before any step').toStrictEqual([]);
+      assert.deepStrictEqual(order, [], 'the refusal is before any step');
     } finally {
       fs.rmSync(plain.scratch, { recursive: true, force: true });
     }
@@ -760,7 +760,7 @@ describe('deploy', () => {
       },
       stage: async ({ dir }) => { order.push(`stage:${dir}`); return { staged: ['@omega.js/web'], restore: async () => order.push('restore') }; },
       push: (options) => {
-        expect(options.require, 'the push force-adds the staged tarballs and the lockfile').toStrictEqual(['omega_modules', 'package-lock.json']);
+        assert.deepStrictEqual(options.require, ['omega_modules', 'package-lock.json'], 'the push force-adds the staged tarballs and the lockfile');
         order.push(`push:${options.owner}/${options.repo}#${options.ref}`);
         return 'abc1234567890';
       },
@@ -782,7 +782,7 @@ describe('deploy', () => {
       steps,
     });
 
-    expect(order).toStrictEqual([
+    assert.deepStrictEqual(order, [
       'defaultBranch:acme/acme-omega',
       'heal:main',
       'behind:/brand@main',
@@ -792,10 +792,10 @@ describe('deploy', () => {
       'restore',
       'waitRef:acme/acme-omega#omega-deploy',
     ]);
-    expect(composed[0].brandRoot, 'the composed workflows are read from the brand folder').toBe('/brand');
-    expect(waited[0].sha, 'it waits for the very sha the push returned').toBe('abc1234567890');
-    expect(result.sha, 'the sha every target of the run dispatches against').toBe('abc1234567890');
-    expect(lines.some((line) => line.includes('Snapshotting /brand')), 'the delivery says what it is sending where').toBeTruthy();
+    assert.strictEqual(composed[0].brandRoot, '/brand', 'the composed workflows are read from the brand folder');
+    assert.strictEqual(waited[0].sha, 'abc1234567890', 'it waits for the very sha the push returned');
+    assert.strictEqual(result.sha, 'abc1234567890', 'the sha every target of the run dispatches against');
+    assert.ok(lines.some((line) => line.includes('Snapshotting /brand')), 'the delivery says what it is sending where');
   });
 
   test('deliverLane: a brand outside git delivers NOTHING (#915)', async () => {
@@ -816,8 +816,8 @@ describe('deploy', () => {
     };
 
     const result = await deliverLane({ lane, logger: { log: () => {} }, steps });
-    expect(order, 'no index to snapshot from: the origin gate alone (the dispatch still acts on the derived repo, #934), and no git error').toStrictEqual(['origin']);
-    expect(result.sha, 'and no snapshot for anyone to dispatch against').toBe(null);
+    assert.deepStrictEqual(order, ['origin'], 'no index to snapshot from: the origin gate alone (the dispatch still acts on the derived repo, #934), and no git error');
+    assert.strictEqual(result.sha, null, 'and no snapshot for anyone to dispatch against');
   });
 
   // ---- #938: the registry lane's lockfile gate
@@ -826,7 +826,7 @@ describe('deploy', () => {
     const order = [];
     const lane = { mode: 'snapshot', ref: 'omega-deploy', nested: true, linked: false, repo: true, brandRoot: '/brand' };
 
-    await expect((() => deliverLane({
+    await assert.rejects((() => deliverLane({
         lane,
         owner: 'acme',
         repo: 'acme-omega',
@@ -839,9 +839,9 @@ describe('deploy', () => {
           },
           push: () => order.push('push'),
         },
-      }))()).rejects.toThrow(/omega i live/);
+      }))(), { message: /omega i live/ });
 
-    expect(order, 'no default-branch read, no heal, no workflow push, no snapshot').toStrictEqual(['origin:/brand', 'lockfile:/brand']);
+    assert.deepStrictEqual(order, ['origin:/brand', 'lockfile:/brand'], 'no default-branch read, no heal, no workflow push, no snapshot');
   });
 
   test('deployViaDispatch: a DRY RUN on the registry lane runs the real lockfile gate, and a linked one does not (#938)', async () => {
@@ -860,9 +860,9 @@ describe('deploy', () => {
     try {
       // No lock at all: the runner's `npm ci` would die, so the plan refuses now.
       await assert.rejects(deployViaDispatch({ ...base, dir: plain.targetDir, execFn: () => `${plain.scratch}\n` }), (error) => {
-          expect(error.refusal).toBe(true);
-          expect(error.message).toMatch(/has no package-lock\.json/);
-          expect(error.message).toMatch(/omega i live/);
+          assert.strictEqual(error.refusal, true);
+          assert.match(error.message, /has no package-lock\.json/);
+          assert.match(error.message, /omega i live/);
           return true;
         });
 
@@ -870,18 +870,18 @@ describe('deploy', () => {
       const lockPath = path.join(plain.brandRoot, 'package-lock.json');
       const lock = (web) => JSON.stringify({ lockfileVersion: 3, packages: { '': {}, 'node_modules/@omega.js/web': web } });
       fs.writeFileSync(lockPath, lock({ resolved: '../../packages/web', link: true }));
-      await expect(deployViaDispatch({ ...base, dir: plain.targetDir, execFn: () => `${plain.scratch}\n` })).rejects.toThrow(/targets\/site: @omega\.js\/web \^0\.1\.0 is locked as a link to \.\.\/\.\.\/packages\/web/);
+      await assert.rejects(deployViaDispatch({ ...base, dir: plain.targetDir, execFn: () => `${plain.scratch}\n` }), { message: /targets\/site: @omega\.js\/web \^0\.1\.0 is locked as a link to \.\.\/\.\.\/packages\/web/ });
 
       // A registry entry satisfying `^0.1.0`: the plan goes through.
       fs.writeFileSync(lockPath, lock({ version: '0.1.4', resolved: 'https://registry.npmjs.org/@omega.js/web/-/web-0.1.4.tgz' }));
       const result = await deployViaDispatch({ ...base, dir: plain.targetDir, execFn: () => `${plain.scratch}\n` });
-      expect(result.dispatched).toBe(false);
-      expect(result.lane.linked).toBe(false);
+      assert.strictEqual(result.dispatched, false);
+      assert.strictEqual(result.lane.linked, false);
 
       // Linked, no lock at all: the pack step writes that lane's lock, so no gate.
       const linkedResult = await deployViaDispatch({ ...base, dir: linked.targetDir, execFn: () => `${linked.scratch}\n` });
-      expect(linkedResult.lane.linked).toBe(true);
-      expect(linkedResult.dispatched).toBe(false);
+      assert.strictEqual(linkedResult.lane.linked, true);
+      assert.strictEqual(linkedResult.dispatched, false);
     } finally {
       fs.rmSync(plain.scratch, { recursive: true, force: true });
       fs.rmSync(linked.scratch, { recursive: true, force: true });
@@ -922,11 +922,11 @@ describe('deploy', () => {
             waitRef: async () => order.push('waitRef'),
           },
         }))(), (error) => {
-          expect(error.message).toBe('origin is Other-Org/acme-omega but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
+          assert.strictEqual(error.message, 'origin is Other-Org/acme-omega but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
           return true;
         });
 
-      expect(order, 'no lockfile gate, no default-branch read, no workflow push, no snapshot').toStrictEqual(['origin']);
+      assert.deepStrictEqual(order, ['origin'], 'no lockfile gate, no default-branch read, no workflow push, no snapshot');
     } finally {
       fs.rmSync(plain.scratch, { recursive: true, force: true });
     }
@@ -953,7 +953,7 @@ describe('deploy', () => {
           repo: 'acme-omega',
           token: 'tok',
         }))(), (error) => {
-          expect(error.message).toBe('origin is Acme-Org/acme-site but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
+          assert.strictEqual(error.message, 'origin is Acme-Org/acme-site but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
           return true;
         });
     } finally {

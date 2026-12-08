@@ -9,7 +9,8 @@
  * no-API manual-guidance ops (radar/disputes warned until confirmed), and
  * the dry-run zero-mutation guarantee on a fully drifted account.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/payment/index.js');
@@ -375,34 +376,34 @@ function coinbaseFlowContext(brandRoot) {
 describe('payment', () => {
   // ─── Defaults pins ───────────────────────────────────────────────────────────
   test('payment: manager defaults — enabled, null public keys, radar rules, NO company organizationId', () => {
-    expect(DEFAULTS.payment.enabled).toBe(true);
-    expect(DEFAULTS.payment.providers.stripe.publishableKey).toBe(null);
-    expect(DEFAULTS.payment.providers.stripe.updateAccountInfo).toBe(true);
-    expect(DEFAULTS.payment.providers.stripe.radar.length).toBe(9);
-    expect(DEFAULTS.payment.providers.paypal.clientId).toBe(null);
-    expect(DEFAULTS.payment.providers.chargebee.site).toBe(null);
+    assert.strictEqual(DEFAULTS.payment.enabled, true);
+    assert.strictEqual(DEFAULTS.payment.providers.stripe.publishableKey, null);
+    assert.strictEqual(DEFAULTS.payment.providers.stripe.updateAccountInfo, true);
+    assert.strictEqual(DEFAULTS.payment.providers.stripe.radar.length, 9);
+    assert.strictEqual(DEFAULTS.payment.providers.paypal.clientId, null);
+    assert.strictEqual(DEFAULTS.payment.providers.chargebee.site, null);
     // #642: the coinbase provider is real again (Coinbase Commerce, crypto,
     // one-time purchases), so the default advertises one that exists — and it is
     // OFF, because its whole credential is a secret the manager cannot detect.
     // #636 deleted the stub for the opposite reason: back then nothing read it.
-    expect(DEFAULTS.payment.providers.coinbase.enabled).toBe(false);
-    expect(DEFAULTS.payment.products).toStrictEqual([]);
+    assert.strictEqual(DEFAULTS.payment.providers.coinbase.enabled, false);
+    assert.deepStrictEqual(DEFAULTS.payment.products, []);
     // De-ITW pins: no company Stripe org ID; product images come from
     // brand.images.brandmark, not a hardcoded company CDN
-    expect(!('organizationId' in DEFAULTS.payment.providers.stripe)).toBeTruthy();
+    assert.ok(!('organizationId' in DEFAULTS.payment.providers.stripe));
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('payment: payment.enabled = false skips the service', async () => {
     const result = await runService(brandConfig({ payment: { enabled: false } }), { stripe: fakeStripe() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/payment\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /payment\.enabled/);
   });
 
   test('payment: skips without brand.url', async () => {
     const result = await runService(brandConfig({ url: '' }), { stripe: fakeStripe() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/brand\.url/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /brand\.url/);
   });
 
   test('payment: skips when no product has prices (free/archived only)', async () => {
@@ -411,16 +412,16 @@ describe('payment', () => {
       { id: 'old', name: 'Old', type: 'subscription', archived: true, prices: { monthly: 3 } },
     ];
     const result = await runService(brandConfig({ products }), { stripe: fakeStripe() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/no paid products/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no paid products/);
   });
 
   test('payment: skips without any provider credentials, naming all three', async () => {
     const result = await runService(brandConfig()); // no injected apis, env scrubbed
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/STRIPE_SECRET_KEY/);
-    expect(result.reason).toMatch(/PAYPAL_CLIENT_SECRET/);
-    expect(result.reason).toMatch(/CHARGEBEE_API_KEY/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /STRIPE_SECRET_KEY/);
+    assert.match(result.reason, /PAYPAL_CLIENT_SECRET/);
+    assert.match(result.reason, /CHARGEBEE_API_KEY/);
   });
 
   test('payment: --provider filter narrows to that provider and ignores the others’ clients', async () => {
@@ -430,15 +431,15 @@ describe('payment', () => {
 
     const result = await runService(config, { stripe, paypal, options: { provider: 'paypal' } });
 
-    expect(result.status).toBe('success');
-    expect(stripe.calls.length).toBe(0); // filtered out — never touched, not even getAccount
-    expect(paypal.calls.length > 0).toBeTruthy();
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(stripe.calls.length, 0); // filtered out — never touched, not even getAccount
+    assert.ok(paypal.calls.length > 0);
   });
 
   test('payment: unknown --provider skips with guidance', async () => {
     const result = await runService(brandConfig(), { stripe: fakeStripe(), options: { provider: 'venmo' } });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/unknown --provider "venmo"/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /unknown --provider "venmo"/);
   });
 
   test('payment: --provider=coinbase asks for the key and then says it reconciles nothing (#642)', async () => {
@@ -448,9 +449,9 @@ describe('payment', () => {
     // configured perfectly well. Non-interactive here, so no gate opens.
     const result = await runService(brandConfig(), { stripe: fakeStripe(), options: { provider: 'coinbase' } });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/coinbase has nothing to reconcile/);
-    expect(result.reason, 'a configured brand is never told it is unconfigured').not.toMatch(/not configured/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /coinbase has nothing to reconcile/);
+    assert.doesNotMatch(result.reason, /not configured/, 'a configured brand is never told it is unconfigured');
   });
 
   test('payment: providers.stripe = false disables Stripe even with credentials present', async () => {
@@ -463,9 +464,9 @@ describe('payment', () => {
 
     const result = await runService(config, { stripe, paypal });
 
-    expect(result.status).toBe('success');
-    expect(stripe.calls.length).toBe(0);
-    expect(paypal.calls.length > 0).toBeTruthy();
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(stripe.calls.length, 0);
+    assert.ok(paypal.calls.length > 0);
   });
 
   // ─── The flagship: converged account = zero mutations ────────────────────────
@@ -480,19 +481,19 @@ describe('payment', () => {
       confirmed: true,
     });
 
-    expect(result.status).toBe('success');
-    expect(stripe.mutations()).toStrictEqual([]);
-    expect(paypal.mutations()).toStrictEqual([]);
-    expect(chargebee.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(stripe.mutations(), []);
+    assert.deepStrictEqual(paypal.mutations(), []);
+    assert.deepStrictEqual(chargebee.mutations(), []);
 
     // Setup resolves the account ID fresh and carries it to the deep-links
-    expect(result.state.stripeAccountId).toBe('acct_1');
+    assert.strictEqual(result.state.stripeAccountId, 'acct_1');
 
     // Free + archived products were never reconciled anywhere
     const stripeProductIds = stripe.callsTo('getProduct').map((c) => c.args[0]);
-    expect(stripeProductIds.sort()).toStrictEqual(['prod_credits', 'prod_plus']);
+    assert.deepStrictEqual(stripeProductIds.sort(), ['prod_credits', 'prod_plus']);
     const chargebeeItemIds = chargebee.callsTo('getItem').map((c) => c.args[0]);
-    expect(chargebeeItemIds.sort()).toStrictEqual([`${BRAND_ID}-credits`, `${BRAND_ID}-plus`]);
+    assert.deepStrictEqual(chargebeeItemIds.sort(), [`${BRAND_ID}-credits`, `${BRAND_ID}-plus`]);
   });
 
   // ─── Stripe ──────────────────────────────────────────────────────────────────
@@ -502,10 +503,10 @@ describe('payment', () => {
 
     const result = await runService(config, { stripe, confirmed: 'disputes' });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.stripeRadar.rules).toBe(9);
-    expect(result.output.stripeRadar.radarUrl).toBe('https://dashboard.stripe.com/acct_1/radar/rules');
-    expect(stripe.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.stripeRadar.rules, 9);
+    assert.strictEqual(result.output.stripeRadar.radarUrl, 'https://dashboard.stripe.com/acct_1/radar/rules');
+    assert.deepStrictEqual(stripe.mutations(), []);
   });
 
   test('stripe-disputes: warned with settings deep-link until confirmed', async () => {
@@ -514,9 +515,9 @@ describe('payment', () => {
 
     const result = await runService(config, { stripe, confirmed: 'radar' });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.stripeDisputes.disputesUrl).toBe('https://dashboard.stripe.com/acct_1/settings/disputes');
-    expect(stripe.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.stripeDisputes.disputesUrl, 'https://dashboard.stripe.com/acct_1/settings/disputes');
+    assert.deepStrictEqual(stripe.mutations(), []);
   });
 
   test('stripe-radar + disputes: Enter-gated opens + interactive confirms stamp both flags, service passes', async () => {
@@ -541,17 +542,17 @@ describe('payment', () => {
       await tty.answer('Enhanced Dispute Protection activated in the Dashboard?', 'y\r');
       const result = await run;
 
-      expect(result.status).toBe('success');
+      assert.strictEqual(result.status, 'success');
       // Both confirms stamp their home in omega.json5 (#434) — nothing else
       // can re-check them, so the next run believes the file
       const written = readConfigSource(brandRoot);
-      expect(written).toMatch(/radarConfirmed: true/);
-      expect(written).toMatch(/disputesConfirmed: true/);
-      expect(opened).toStrictEqual([
+      assert.match(written, /radarConfirmed: true/);
+      assert.match(written, /disputesConfirmed: true/);
+      assert.deepStrictEqual(opened, [
         'https://dashboard.stripe.com/acct_1/radar/rules',
         'https://dashboard.stripe.com/acct_1/settings/disputes',
       ]);
-      expect(stripe.mutations()).toStrictEqual([]);
+      assert.deepStrictEqual(stripe.mutations(), []);
     } finally {
       promptModule.openInBrowser = realOpen;
       tty.close();
@@ -574,8 +575,8 @@ describe('payment', () => {
       await tty.answer('Radar rules added in the Dashboard?', 'n\r');
       const result = await run;
 
-      expect(result.status).toBe('warned');
-      expect(!readConfigSource(brandRoot).includes('radarConfirmed')).toBeTruthy();
+      assert.strictEqual(result.status, 'warned');
+      assert.ok(!readConfigSource(brandRoot).includes('radarConfirmed'));
     } finally {
       promptModule.openInBrowser = realOpen;
       tty.close();
@@ -594,8 +595,8 @@ describe('payment', () => {
         stripe, confirmed: 'disputes', options: { dryRun: true }, brandRoot,
       });
 
-      expect(result.status).toBe('warned');
-      expect(!readConfigSource(brandRoot).includes('radarConfirmed')).toBeTruthy();
+      assert.strictEqual(result.status, 'warned');
+      assert.ok(!readConfigSource(brandRoot).includes('radarConfirmed'));
     } finally {
       tty.close();
     }
@@ -613,7 +614,7 @@ describe('payment', () => {
 
     await runService(config, { stripe, confirmed: true });
 
-    expect(stripe.callsTo('updateAccount').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(stripe.callsTo('updateAccount').map((c) => c.args), [
       ['acct_1', { business_profile: { name: BRAND_NAME } }],
     ]);
   });
@@ -635,7 +636,7 @@ describe('payment', () => {
       stripe, confirmed: true, brandRoot,
     });
 
-    expect(stripe.callsTo('createProduct').map((c) => c.args)).toStrictEqual([[{
+    assert.deepStrictEqual(stripe.callsTo('createProduct').map((c) => c.args), [[{
       name: `${BRAND_NAME} - Plus`,
       brandId: BRAND_ID,
       productId: 'plus',
@@ -643,13 +644,13 @@ describe('payment', () => {
       images: [BRANDMARK],
       url: BRAND_URL,
     }]]);
-    expect(stripe.callsTo('createRecurringPrice').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [
       ['prod_new', 10, 'monthly'],
       ['prod_new', 100, 'annually'],
     ]);
     const written = readConfigSource(brandRoot);
-    expect(written.includes(`{ id: 'plus', stripe: { productId: "prod_new" } }, // Plus`)).toBeTruthy();
-    expect(written.includes('// Payment fixture — comments must survive product-id writeback')).toBeTruthy();
+    assert.ok(written.includes(`{ id: 'plus', stripe: { productId: "prod_new" } }, // Plus`));
+    assert.ok(written.includes('// Payment fixture — comments must survive product-id writeback'));
   });
 
   test('stripe-products: an unconfigured id self-heals by metadata match — no create', async () => {
@@ -664,9 +665,9 @@ describe('payment', () => {
     const brandRoot = makeBrandRoot(writebackSource(config));
     await runService(config, { stripe, confirmed: true, brandRoot });
 
-    expect(stripe.callsTo('createProduct').length).toBe(0);
-    expect(stripe.callsTo('getProduct').length).toBe(0); // list objects are full — no refetch
-    expect(readConfigSource(brandRoot).includes(`{ id: 'plus', stripe: { productId: "prod_plus" } }, // Plus`)).toBeTruthy();
+    assert.strictEqual(stripe.callsTo('createProduct').length, 0);
+    assert.strictEqual(stripe.callsTo('getProduct').length, 0); // list objects are full — no refetch
+    assert.ok(readConfigSource(brandRoot).includes(`{ id: 'plus', stripe: { productId: "prod_plus" } }, // Plus`));
   });
 
   test('stripe-products: a self-healed id is also written back into omega.json5', async () => {
@@ -682,7 +683,7 @@ describe('payment', () => {
       stripe: fakeStripe(responses), confirmed: true, brandRoot,
     });
 
-    expect(readConfigSource(brandRoot).includes(`{ id: 'plus', stripe: { productId: "prod_plus" } }, // Plus`)).toBeTruthy();
+    assert.ok(readConfigSource(brandRoot).includes(`{ id: 'plus', stripe: { productId: "prod_plus" } }, // Plus`));
   });
 
   test('stripe-products: price drift → stale actives archived, correct price created', async () => {
@@ -700,8 +701,8 @@ describe('payment', () => {
 
     await runService(config, { stripe, confirmed: true });
 
-    expect(stripe.callsTo('archivePrice').map((c) => c.args)).toStrictEqual([['price_m_old']]);
-    expect(stripe.callsTo('createRecurringPrice').map((c) => c.args)).toStrictEqual([['prod_plus', 10, 'monthly']]);
+    assert.deepStrictEqual(stripe.callsTo('archivePrice').map((c) => c.args), [['price_m_old']]);
+    assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [['prod_plus', 10, 'monthly']]);
   });
 
   test('stripe-webhook: missing → created with exact URL + events', async () => {
@@ -713,7 +714,7 @@ describe('payment', () => {
 
     await runService(config, { stripe, confirmed: true });
 
-    expect(stripe.callsTo('createWebhookEndpoint').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args), [
       [STRIPE_WEBHOOK_URL, STRIPE_EVENTS],
     ]);
   });
@@ -729,7 +730,7 @@ describe('payment', () => {
 
     await runService(config, { stripe, confirmed: true });
 
-    expect(stripe.callsTo('createWebhookEndpoint').map((c) => c.args[0])).toStrictEqual([
+    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args[0]), [
       `https://us-central1-dreamr-app.cloudfunctions.net/omega_api/omega/payments/webhook?provider=stripe&key=${WEBHOOK_KEY}`,
     ]);
   });
@@ -747,8 +748,8 @@ describe('payment', () => {
 
     const result = await runService(config, { stripe, confirmed: true });
 
-    expect(stripe.callsTo('updateAccount')).toStrictEqual([]);
-    expect(result.output.stripeAccount.reason).toBe('brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
+    assert.deepStrictEqual(stripe.callsTo('updateAccount'), []);
+    assert.strictEqual(result.output.stripeAccount.reason, 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
   });
 
   test('stripe-webhook: event drift → single enabled_events update', async () => {
@@ -762,7 +763,7 @@ describe('payment', () => {
 
     await runService(config, { stripe, confirmed: true });
 
-    expect(stripe.callsTo('updateWebhookEndpoint').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(stripe.callsTo('updateWebhookEndpoint').map((c) => c.args), [
       ['we_1', { enabled_events: STRIPE_EVENTS }],
     ]);
   });
@@ -778,7 +779,7 @@ describe('payment', () => {
 
     await runService(config, { stripe, confirmed: true });
 
-    expect(stripe.callsTo('updateWebhookEndpoint').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(stripe.callsTo('updateWebhookEndpoint').map((c) => c.args), [
       ['we_1', { disabled: false }],
     ]);
   });
@@ -803,15 +804,15 @@ describe('payment', () => {
       log.restore();
     }
 
-    expect(stripe.callsTo('deleteWebhookEndpoint').map((c) => c.args)).toStrictEqual([['we_legacy']]);
-    expect(stripe.callsTo('updateWebhookEndpoint')).toStrictEqual([]);
-    expect(stripe.callsTo('createWebhookEndpoint')).toStrictEqual([]);
+    assert.deepStrictEqual(stripe.callsTo('deleteWebhookEndpoint').map((c) => c.args), [['we_legacy']]);
+    assert.deepStrictEqual(stripe.callsTo('updateWebhookEndpoint'), []);
+    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint'), []);
 
     // One loud line naming the URL — with the key redacted, never the secret
     const loud = log.lines.filter((line) => line.includes('Deleted stale webhook'));
-    expect(loud.length).toBe(1);
-    expect(loud[0].includes(`https://api.${DOMAIN}/omega/payments/webhook?processor=stripe&key=***`)).toBeTruthy();
-    expect(!log.lines.some((line) => line.includes(WEBHOOK_KEY))).toBeTruthy();
+    assert.strictEqual(loud.length, 1);
+    assert.ok(loud[0].includes(`https://api.${DOMAIN}/omega/payments/webhook?processor=stripe&key=***`));
+    assert.ok(!log.lines.some((line) => line.includes(WEBHOOK_KEY)));
   });
 
   test('stripe-webhook: converged host → a second run still makes no webhook calls', async () => {
@@ -821,7 +822,7 @@ describe('payment', () => {
     await runService(config, { stripe, confirmed: true });
     await runService(config, { stripe, confirmed: true });
 
-    expect(stripe.mutations()).toStrictEqual([]);
+    assert.deepStrictEqual(stripe.mutations(), []);
   });
 
   test('stripe-webhook: dry run on a legacy twin reads only', async () => {
@@ -837,7 +838,7 @@ describe('payment', () => {
 
     await runService(config, { stripe, options: { dryRun: true }, confirmed: true });
 
-    expect(stripe.mutations()).toStrictEqual([]);
+    assert.deepStrictEqual(stripe.mutations(), []);
   });
 
   test('payment: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped (#635)', async () => {
@@ -854,9 +855,9 @@ describe('payment', () => {
 
     // OMEGA mints its own key, so the run never steps aside for it
     const minted = process.env.OMEGA_WEBHOOK_KEY;
-    expect(minted).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    assert.match(minted, /^[A-Za-z0-9_-]{43}$/);
     // ...and the freshly minted key is what the webhook URL is built from
-    expect(stripe.callsTo('createWebhookEndpoint').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(stripe.callsTo('createWebhookEndpoint').map((c) => c.args), [
       [`https://api.${DOMAIN}/omega/payments/webhook?provider=stripe&key=${minted}`, STRIPE_EVENTS],
     ]);
   });
@@ -869,9 +870,9 @@ describe('payment', () => {
       stripe, confirmed: true,
     });
 
-    expect(result.status).toBe('success');
-    expect(stripe.callsTo('listWebhookEndpoints').length).toBe(0);
-    expect(stripe.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(stripe.callsTo('listWebhookEndpoints').length, 0);
+    assert.deepStrictEqual(stripe.mutations(), []);
   });
 
   // ─── PayPal ──────────────────────────────────────────────────────────────────
@@ -881,8 +882,8 @@ describe('payment', () => {
 
     const result = await runService(config, { paypal, options: { provider: 'paypal' } });
 
-    expect(result.status).toBe('success');
-    expect(result.output.paypalAccount).toStrictEqual({ authenticated: true, environment: 'live', appId: 'APP-1' });
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.paypalAccount, { authenticated: true, environment: 'live', appId: 'APP-1' });
   });
 
   test('paypal-account: auth failure → warned, then the webhook operation fails the service', async () => {
@@ -896,9 +897,9 @@ describe('payment', () => {
 
     const result = await runService(config, { paypal, options: { provider: 'paypal' } });
 
-    expect(result.status).toBe('error');
-    expect(result.output.paypalAccount.authenticated).toBe(false);
-    expect(paypal.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'error');
+    assert.strictEqual(result.output.paypalAccount.authenticated, false);
+    assert.deepStrictEqual(paypal.mutations(), []);
   });
 
   test('paypal-products: missing everywhere → exact product + plan create payloads + config writeback', async () => {
@@ -916,20 +917,20 @@ describe('payment', () => {
     const brandRoot = makeBrandRoot(writebackSource(config));
     const result = await runService(config, { paypal, options: { provider: 'paypal' }, brandRoot });
 
-    expect(paypal.callsTo('createProduct').map((c) => c.args)).toStrictEqual([[{
+    assert.deepStrictEqual(paypal.callsTo('createProduct').map((c) => c.args), [[{
       name: `${BRAND_NAME} - Plus`,
       description: BRAND_DESC,
       type: 'SERVICE',
       imageUrl: BRANDMARK,
       homeUrl: BRAND_URL,
     }]]);
-    expect(paypal.callsTo('createPlan').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
       [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', amount: 10, trialDays: 14 }],
       [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly, no trial)`, interval: 'monthly', amount: 10, trialDays: 0 }],
       [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Annually)`, interval: 'annually', amount: 100, trialDays: 14 }],
       [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Annually, no trial)`, interval: 'annually', amount: 100, trialDays: 0 }],
     ]);
-    expect(readConfigSource(brandRoot).includes(`{ id: 'plus', paypal: { productId: "PROD-NEW" } }, // Plus`)).toBeTruthy();
+    assert.ok(readConfigSource(brandRoot).includes(`{ id: 'plus', paypal: { productId: "PROD-NEW" } }, // Plus`));
   });
 
   test('paypal-products: an unconfigured id self-heals by exact name match — no create', async () => {
@@ -944,9 +945,9 @@ describe('payment', () => {
     const brandRoot = makeBrandRoot(writebackSource(config));
     const result = await runService(config, { paypal, options: { provider: 'paypal' }, brandRoot });
 
-    expect(paypal.callsTo('createProduct').length).toBe(0);
-    expect(paypal.callsTo('getProduct').length).toBe(1); // list is summarized — full fetch before diffing
-    expect(readConfigSource(brandRoot).includes(`{ id: 'plus', paypal: { productId: "PROD-PLUS" } }, // Plus`)).toBeTruthy();
+    assert.strictEqual(paypal.callsTo('createProduct').length, 0);
+    assert.strictEqual(paypal.callsTo('getProduct').length, 1); // list is summarized — full fetch before diffing
+    assert.ok(readConfigSource(brandRoot).includes(`{ id: 'plus', paypal: { productId: "PROD-PLUS" } }, // Plus`));
   });
 
   test('paypal-products: plan drift → stale + duplicate deactivated, correct plan created', async () => {
@@ -967,8 +968,8 @@ describe('payment', () => {
 
     await runService(config, { paypal, options: { provider: 'paypal' } });
 
-    expect(paypal.callsTo('deactivatePlan').map((c) => c.args).sort()).toStrictEqual([['P-M-STALE'], ['P-Y-DUP']]);
-    expect(paypal.callsTo('createPlan').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(paypal.callsTo('deactivatePlan').map((c) => c.args).sort(), [['P-M-STALE'], ['P-Y-DUP']]);
+    assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
       [{ productId: 'PROD-PLUS', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', amount: 10, trialDays: 14 }],
     ]);
   });
@@ -989,11 +990,11 @@ describe('payment', () => {
     const config = brandConfig({ products });
     await runService(config, { paypal, options: { provider: 'paypal' }, brandRoot: makeBrandRoot(writebackSource(config)) });
 
-    expect(paypal.callsTo('createPlan').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
       [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', amount: 10, trialDays: 14 }],
       [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly, no trial)`, interval: 'monthly', amount: 10, trialDays: 0 }],
     ]);
-    expect(paypal.callsTo('deactivatePlan')).toStrictEqual([]);
+    assert.deepStrictEqual(paypal.callsTo('deactivatePlan'), []);
   });
 
   test('paypal-products: converged twins rerun — nothing created, nothing deactivated (#761)', async () => {
@@ -1007,8 +1008,8 @@ describe('payment', () => {
 
     const result = await runService(config, { paypal, options: { provider: 'paypal' } });
 
-    expect(result.status).toBe('success');
-    expect(paypal.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(paypal.mutations(), []);
   });
 
   test('paypal-products: a stale plan on a trial product is deactivated and BOTH twins created (#761)', async () => {
@@ -1026,8 +1027,8 @@ describe('payment', () => {
 
     await runService(config, { paypal, options: { provider: 'paypal' } });
 
-    expect(paypal.callsTo('deactivatePlan').map((c) => c.args)).toStrictEqual([['P-M-OLD']]);
-    expect(paypal.callsTo('createPlan').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(paypal.callsTo('deactivatePlan').map((c) => c.args), [['P-M-OLD']]);
+    assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
       [{ productId: 'PROD-PLUS', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', amount: 10, trialDays: 14 }],
       [{ productId: 'PROD-PLUS', name: `${BRAND_NAME} - Plus (Monthly, no trial)`, interval: 'monthly', amount: 10, trialDays: 0 }],
     ]);
@@ -1047,7 +1048,7 @@ describe('payment', () => {
 
     await runService(config, { paypal, options: { provider: 'paypal' } });
 
-    expect(paypal.callsTo('deactivatePlan').map((c) => c.args)).toStrictEqual([['P-LEGACY']]);
+    assert.deepStrictEqual(paypal.callsTo('deactivatePlan').map((c) => c.args), [['P-LEGACY']]);
   });
 
   // #348 — `hidden: true` is a PRESENTATION flag the web pricing composer
@@ -1068,17 +1069,17 @@ describe('payment', () => {
     const paypalRoot = makeBrandRoot(writebackSource(paypalConfig));
     await runService(paypalConfig, { paypal, options: { provider: 'paypal' }, brandRoot: paypalRoot });
 
-    expect(paypal.callsTo('createProduct').map((c) => c.args)).toStrictEqual([[{
+    assert.deepStrictEqual(paypal.callsTo('createProduct').map((c) => c.args), [[{
       name: `${BRAND_NAME} - Proof Press`,
       description: BRAND_DESC,
       type: 'SERVICE',
       imageUrl: BRANDMARK,
       homeUrl: BRAND_URL,
     }]]);
-    expect(paypal.callsTo('createPlan').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
       [{ productId: 'PROD-QA', name: `${BRAND_NAME} - Proof Press (Monthly)`, interval: 'monthly', amount: 5, trialDays: 0 }],
     ]);
-    expect(readConfigSource(paypalRoot).includes(`{ id: 'proof-press', paypal: { productId: "PROD-QA" } }, // Proof Press`)).toBeTruthy();
+    assert.ok(readConfigSource(paypalRoot).includes(`{ id: 'proof-press', paypal: { productId: "PROD-QA" } }, // Proof Press`));
 
     const stripeResponses = stripeConverged();
     stripeResponses.listAllProducts = [];
@@ -1092,7 +1093,7 @@ describe('payment', () => {
       stripe, options: { provider: 'stripe' }, confirmed: true, brandRoot: stripeRoot,
     });
 
-    expect(stripe.callsTo('createProduct').map((c) => c.args)).toStrictEqual([[{
+    assert.deepStrictEqual(stripe.callsTo('createProduct').map((c) => c.args), [[{
       name: `${BRAND_NAME} - Proof Press`,
       brandId: BRAND_ID,
       productId: 'proof-press',
@@ -1100,8 +1101,8 @@ describe('payment', () => {
       images: [BRANDMARK],
       url: BRAND_URL,
     }]]);
-    expect(stripe.callsTo('createRecurringPrice').map((c) => c.args)).toStrictEqual([['prod_qa', 5, 'monthly']]);
-    expect(readConfigSource(stripeRoot).includes(`{ id: 'proof-press', stripe: { productId: "prod_qa" } }, // Proof Press`)).toBeTruthy();
+    assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [['prod_qa', 5, 'monthly']]);
+    assert.ok(readConfigSource(stripeRoot).includes(`{ id: 'proof-press', stripe: { productId: "prod_qa" } }, // Proof Press`));
   });
 
   test('paypal-products: sandbox mode closes with the sandbox-buyer reminder (#348)', async () => {
@@ -1118,14 +1119,14 @@ describe('payment', () => {
       log.restore();
     }
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const reminder = log.lines.find((line) => line.includes(BUYER_REMINDER));
-    expect(reminder, 'sandbox run printed no buyer reminder').toBeTruthy();
-    expect(reminder.includes('proof-press'), 'the reminder names the QA fixture product').toBeTruthy();
+    assert.ok(reminder, 'sandbox run printed no buyer reminder');
+    assert.ok(reminder.includes('proof-press'), 'the reminder names the QA fixture product');
     const pointer = log.lines.find((line) => line.includes('https://developer.paypal.com/dashboard/accounts'));
-    expect(pointer, 'the reminder points at the Developer Dashboard sandbox accounts page').toBeTruthy();
-    expect(pointer.includes('@omega.js/manager/docs/backend/paypal-sandbox-qa.md'), 'the reminder points at the runbook').toBeTruthy();
-    expect(paypal.mutations()).toStrictEqual([]); // a reminder, never a mutation
+    assert.ok(pointer, 'the reminder points at the Developer Dashboard sandbox accounts page');
+    assert.ok(pointer.includes('@omega.js/manager/docs/backend/paypal-sandbox-qa.md'), 'the reminder points at the runbook');
+    assert.deepStrictEqual(paypal.mutations(), []); // a reminder, never a mutation
   });
 
   test('paypal-products: live mode prints no buyer reminder (#348)', async () => {
@@ -1139,7 +1140,7 @@ describe('payment', () => {
       log.restore();
     }
 
-    expect(!log.lines.some((line) => line.includes(BUYER_REMINDER))).toBeTruthy();
+    assert.ok(!log.lines.some((line) => line.includes(BUYER_REMINDER)));
   });
 
   test('paypal-products: unconfigured PayPal prints no buyer reminder (#348)', async () => {
@@ -1153,8 +1154,8 @@ describe('payment', () => {
       log.restore();
     }
 
-    expect(log.lines.some((line) => line.includes('PayPal not configured'))).toBeTruthy();
-    expect(!log.lines.some((line) => line.includes(BUYER_REMINDER))).toBeTruthy();
+    assert.ok(log.lines.some((line) => line.includes('PayPal not configured')));
+    assert.ok(!log.lines.some((line) => line.includes(BUYER_REMINDER)));
   });
 
   test('paypal-webhook: missing → created with exact URL + events', async () => {
@@ -1166,7 +1167,7 @@ describe('payment', () => {
 
     await runService(config, { paypal, options: { provider: 'paypal' } });
 
-    expect(paypal.callsTo('createWebhook').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(paypal.callsTo('createWebhook').map((c) => c.args), [
       [PAYPAL_WEBHOOK_URL, PAYPAL_EVENTS],
     ]);
   });
@@ -1182,7 +1183,7 @@ describe('payment', () => {
 
     await runService(config, { paypal, options: { provider: 'paypal' } });
 
-    expect(paypal.callsTo('updateWebhook').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(paypal.callsTo('updateWebhook').map((c) => c.args), [
       ['WH-1', [{ op: 'replace', path: '/event_types', value: PAYPAL_EVENTS.map((name) => ({ name })) }]],
     ]);
   });
@@ -1202,9 +1203,9 @@ describe('payment', () => {
 
     await runService(config, { paypal, options: { provider: 'paypal' } });
 
-    expect(paypal.callsTo('deleteWebhook').map((c) => c.args)).toStrictEqual([['WH-LEGACY']]);
-    expect(paypal.callsTo('updateWebhook')).toStrictEqual([]);
-    expect(paypal.callsTo('createWebhook')).toStrictEqual([]);
+    assert.deepStrictEqual(paypal.callsTo('deleteWebhook').map((c) => c.args), [['WH-LEGACY']]);
+    assert.deepStrictEqual(paypal.callsTo('updateWebhook'), []);
+    assert.deepStrictEqual(paypal.callsTo('createWebhook'), []);
   });
 
   // ─── Chargebee ───────────────────────────────────────────────────────────────
@@ -1227,12 +1228,12 @@ describe('payment', () => {
 
     await runService(brandConfig({ products }), { chargebee, options: { provider: 'chargebee' } });
 
-    expect(chargebee.callsTo('createItemFamily').map((c) => c.args)).toStrictEqual([[{
+    assert.deepStrictEqual(chargebee.callsTo('createItemFamily').map((c) => c.args), [[{
       id: BRAND_ID,
       name: BRAND_NAME,
       description: BRAND_DESC,
     }]]);
-    expect(chargebee.callsTo('createItem').map((c) => c.args)).toStrictEqual([[{
+    assert.deepStrictEqual(chargebee.callsTo('createItem').map((c) => c.args), [[{
       id: `${BRAND_ID}-plus`,
       name: `${BRAND_NAME} - Plus`,
       externalName: 'Plus',
@@ -1242,7 +1243,7 @@ describe('payment', () => {
       redirectUrl: BRAND_URL,
       metadata: { brandId: BRAND_ID, productId: 'plus' },
     }]]);
-    expect(chargebee.callsTo('createItemPrice').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(chargebee.callsTo('createItemPrice').map((c) => c.args), [
       [{
         id: `${BRAND_ID}-plus-monthly`, itemId: `${BRAND_ID}-plus`,
         name: `${BRAND_NAME} - Plus (Monthly)`, externalName: `${BRAND_NAME} - Plus (Monthly)`,
@@ -1272,7 +1273,7 @@ describe('payment', () => {
 
     await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
-    expect(chargebee.callsTo('updateItemPrice').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(chargebee.callsTo('updateItemPrice').map((c) => c.args), [
       [`${BRAND_ID}-plus-monthly`, { price: 1000 }],
     ]);
   });
@@ -1287,8 +1288,8 @@ describe('payment', () => {
 
     await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
-    expect(chargebee.callsTo('getPlan').map((c) => c.args)).toStrictEqual([['old-plan']]);
-    expect(chargebee.mutations()).toStrictEqual([]);
+    assert.deepStrictEqual(chargebee.callsTo('getPlan').map((c) => c.args), [['old-plan']]);
+    assert.deepStrictEqual(chargebee.mutations(), []);
   });
 
   test('chargebee-webhook: missing → created with &brand= URL, name, and 15 events', async () => {
@@ -1300,7 +1301,7 @@ describe('payment', () => {
 
     await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
-    expect(chargebee.callsTo('createWebhook').map((c) => c.args)).toStrictEqual([[{
+    assert.deepStrictEqual(chargebee.callsTo('createWebhook').map((c) => c.args), [[{
       url: CHARGEBEE_WEBHOOK_URL,
       name: `${BRAND_NAME} Backend`,
       eventTypes: CHARGEBEE_EVENTS,
@@ -1316,7 +1317,7 @@ describe('payment', () => {
 
     await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
-    expect(chargebee.callsTo('updateWebhook').map((c) => c.args)).toStrictEqual([
+    assert.deepStrictEqual(chargebee.callsTo('updateWebhook').map((c) => c.args), [
       ['cbwh_1', { status: 'active' }],
     ]);
   });
@@ -1334,9 +1335,9 @@ describe('payment', () => {
 
     await runService(config, { chargebee, options: { provider: 'chargebee' } });
 
-    expect(chargebee.callsTo('deleteWebhook').map((c) => c.args)).toStrictEqual([['cbwh_legacy']]);
-    expect(chargebee.callsTo('updateWebhook')).toStrictEqual([]);
-    expect(chargebee.callsTo('createWebhook')).toStrictEqual([]);
+    assert.deepStrictEqual(chargebee.callsTo('deleteWebhook').map((c) => c.args), [['cbwh_legacy']]);
+    assert.deepStrictEqual(chargebee.callsTo('updateWebhook'), []);
+    assert.deepStrictEqual(chargebee.callsTo('createWebhook'), []);
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
@@ -1370,12 +1371,12 @@ describe('payment', () => {
 
     const result = await runService(config, { stripe, paypal, chargebee, options: { dryRun: true }, brandRoot });
 
-    expect(result.status).toBe('warned'); // radar + disputes guidance still warns
-    expect(stripe.mutations()).toStrictEqual([]);
-    expect(paypal.mutations()).toStrictEqual([]);
-    expect(chargebee.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'warned'); // radar + disputes guidance still warns
+    assert.deepStrictEqual(stripe.mutations(), []);
+    assert.deepStrictEqual(paypal.mutations(), []);
+    assert.deepStrictEqual(chargebee.mutations(), []);
     // Dry-run lands no product ID in omega.json5 either
-    expect(!readConfigSource(brandRoot).includes('productId')).toBeTruthy();
+    assert.ok(!readConfigSource(brandRoot).includes('productId'));
   });
 
   test('provider-setup: stripe flow lands the publishable key in config and the secret in .env + process.env', async () => {
@@ -1400,17 +1401,17 @@ describe('payment', () => {
       await tty.answer('Paste STRIPE_SECRET_KEY:', 'sk_test_fixture456\r');
       const landed = await run;
 
-      expect(landed).toBe(true);
+      assert.strictEqual(landed, true);
       // ONE open, and only after Enter — never auto-opened
-      expect(opened).toStrictEqual(['https://dashboard.stripe.com/apikeys']);
+      assert.deepStrictEqual(opened, ['https://dashboard.stripe.com/apikeys']);
       // Public half → omega.json5 (comment preserved), in-memory patched
       const written = readConfigSource(brandRoot);
-      expect(written.includes('publishableKey: "pk_test_fixture123"')).toBeTruthy();
-      expect(written.includes('// publishableKey lands here')).toBeTruthy();
-      expect(context.brandConfig.payment.providers.stripe.publishableKey).toBe('pk_test_fixture123');
+      assert.ok(written.includes('publishableKey: "pk_test_fixture123"'));
+      assert.ok(written.includes('// publishableKey lands here'));
+      assert.strictEqual(context.brandConfig.payment.providers.stripe.publishableKey, 'pk_test_fixture123');
       // Secret half → brand .env + the current process
-      expect(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('STRIPE_SECRET_KEY="sk_test_fixture456"')).toBeTruthy();
-      expect(process.env.STRIPE_SECRET_KEY).toBe('sk_test_fixture456');
+      assert.ok(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('STRIPE_SECRET_KEY="sk_test_fixture456"'));
+      assert.strictEqual(process.env.STRIPE_SECRET_KEY, 'sk_test_fixture456');
     } finally {
       tty.close();
       promptModule.openInBrowser = realOpen;
@@ -1432,9 +1433,9 @@ describe('payment', () => {
       await tty.answer('Set up now?', '\x1B[B\x1B[B\r'); // Disable (stop prompting)
       const landed = await run;
 
-      expect(landed).toBe(false);
-      expect(context.brandConfig.payment.providers.stripe).toBe(false);
-      expect(readConfigSource(brandRoot).includes('stripe: false, // publishableKey lands here')).toBeTruthy();
+      assert.strictEqual(landed, false);
+      assert.strictEqual(context.brandConfig.payment.providers.stripe, false);
+      assert.ok(readConfigSource(brandRoot).includes('stripe: false, // publishableKey lands here'));
     } finally {
       tty.close();
     }
@@ -1462,14 +1463,14 @@ describe('payment', () => {
       await tty.answer('Paste COINBASE_COMMERCE_API_KEY:', 'cb_fixture_key_789\r');
       const landed = await run;
 
-      expect(landed).toBe(true);
-      expect(opened.length, 'ONE Enter-gated open, the page that mints the key').toBe(1);
-      expect(opened[0]).toMatch(/commerce\.coinbase\.com/);
+      assert.strictEqual(landed, true);
+      assert.strictEqual(opened.length, 1, 'ONE Enter-gated open, the page that mints the key');
+      assert.match(opened[0], /commerce\.coinbase\.com/);
       // The secret lands in the brand .env and this run's process
-      expect(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('COINBASE_COMMERCE_API_KEY="cb_fixture_key_789"')).toBeTruthy();
-      expect(process.env.COINBASE_COMMERCE_API_KEY).toBe('cb_fixture_key_789');
+      assert.ok(readFileSync(joinPath(brandRoot, '.env'), 'utf8').includes('COINBASE_COMMERCE_API_KEY="cb_fixture_key_789"'));
+      assert.strictEqual(process.env.COINBASE_COMMERCE_API_KEY, 'cb_fixture_key_789');
       // And NOTHING was written to omega.json5 — there is no public half to land
-      expect(readConfigSource(brandRoot)).toBe(COINBASE_FLOW_CONFIG);
+      assert.strictEqual(readConfigSource(brandRoot), COINBASE_FLOW_CONFIG);
     } finally {
       tty.close();
       promptModule.openInBrowser = realOpen;
@@ -1496,11 +1497,11 @@ describe('payment', () => {
       await tty.answer('Set up now?', '\x1B[B\x1B[B\r'); // Disable (stop prompting)
       const landed = await run;
 
-      expect(landed).toBe(false);
-      expect(context.brandConfig.payment.providers.coinbase.enabled).toBe(false);
-      expect(readConfigSource(brandRoot).includes('enabled: false'), 'the switch is off in omega.json5').toBeTruthy();
+      assert.strictEqual(landed, false);
+      assert.strictEqual(context.brandConfig.payment.providers.coinbase.enabled, false);
+      assert.ok(readConfigSource(brandRoot).includes('enabled: false'), 'the switch is off in omega.json5');
       // Disable steps aside BEFORE the secret ask, so no brand .env is even created
-      expect(existsSync(joinPath(brandRoot, '.env')), 'and no key was asked for').toBe(false);
+      assert.strictEqual(existsSync(joinPath(brandRoot, '.env')), false, 'and no key was asked for');
     } finally {
       tty.close();
       if (saved === undefined) {
@@ -1518,15 +1519,15 @@ describe('payment', () => {
     const { missingEnvKeys } = require('@omega.js/config');
     const input = serviceInputs('payment').find((entry) => entry.name === 'COINBASE_COMMERCE_API_KEY');
 
-    expect(input, 'the key is one of the payment service\'s inputs, or the setup contract cannot ask for it').toBeTruthy();
-    expect(input.gates, 'an optional input: a missing crypto key never gates the payment service').toBe(false);
-    expect(input.disablePath, 'Disable lands on the switch the schema declares').toBe('payment.providers.coinbase.enabled');
+    assert.ok(input, 'the key is one of the payment service\'s inputs, or the setup contract cannot ask for it');
+    assert.strictEqual(input.gates, false, 'an optional input: a missing crypto key never gates the payment service');
+    assert.strictEqual(input.disablePath, 'payment.providers.coinbase.enabled', 'Disable lands on the switch the schema declares');
 
     const asked = (providers) => missingEnvKeys({ payment: { providers }, targets: { backend: { type: 'backend' } } }, {}, { verb: 'manage' })
       .some((row) => row.key === 'COINBASE_COMMERCE_API_KEY' && row.service === 'payment');
-    for (const providers of [{}, { coinbase: {} }, { coinbase: { enabled: false } }, { coinbase: false }]) expect(asked(providers), `not asked when crypto is off: ${JSON.stringify(providers)}`).toBe(false);
+    for (const providers of [{}, { coinbase: {} }, { coinbase: { enabled: false } }, { coinbase: false }]) assert.strictEqual(asked(providers), false, `not asked when crypto is off: ${JSON.stringify(providers)}`);
 
-    expect(asked({ coinbase: { enabled: true } }), 'asked when it is on').toBe(true);
+    assert.strictEqual(asked({ coinbase: { enabled: true } }), true, 'asked when it is on');
   });
 
   test('provider-setup: non-interactive returns false without touching anything', async () => {
@@ -1535,20 +1536,20 @@ describe('payment', () => {
 
     const landed = await providerSetupFlow(context, 'stripe');
 
-    expect(landed).toBe(false);
-    expect(readConfigSource(brandRoot)).toBe(PROVIDER_FLOW_CONFIG);
+    assert.strictEqual(landed, false);
+    assert.strictEqual(readConfigSource(brandRoot), PROVIDER_FLOW_CONFIG);
   });
 
   test('absoluteBrandImage: relative brand.images join brand.url; full URLs pass through; unresolvable → null', () => {
     const { absoluteBrandImage } = require('../src/lib/brand.js');
 
     const relative = { brand: { url: 'https://playground.omegajs.dev/', images: { brandmark: '/assets/images/brand/brandmark.png' } } };
-    expect(absoluteBrandImage(relative, 'brandmark'), 'relative path joins brand.url (trailing slash collapsed)').toBe('https://playground.omegajs.dev/assets/images/brand/brandmark.png');
+    assert.strictEqual(absoluteBrandImage(relative, 'brandmark'), 'https://playground.omegajs.dev/assets/images/brand/brandmark.png', 'relative path joins brand.url (trailing slash collapsed)');
 
     const absolute = { brand: { url: 'https://x.dev', images: { brandmark: 'https://cdn.example.com/mark.png' } } };
-    expect(absoluteBrandImage(absolute, 'brandmark'), 'full URL passes through').toBe('https://cdn.example.com/mark.png');
+    assert.strictEqual(absoluteBrandImage(absolute, 'brandmark'), 'https://cdn.example.com/mark.png', 'full URL passes through');
 
-    expect(absoluteBrandImage({ brand: { url: 'https://x.dev', images: {} } }, 'brandmark'), 'missing image → null').toBe(null);
-    expect(absoluteBrandImage({ brand: { images: { brandmark: '/mark.png' } } }, 'brandmark'), 'relative path without brand.url is unresolvable → null').toBe(null);
+    assert.strictEqual(absoluteBrandImage({ brand: { url: 'https://x.dev', images: {} } }, 'brandmark'), null, 'missing image → null');
+    assert.strictEqual(absoluteBrandImage({ brand: { images: { brandmark: '/mark.png' } } }, 'brandmark'), null, 'relative path without brand.url is unresolvable → null');
   });
 });

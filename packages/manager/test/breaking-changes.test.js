@@ -3,7 +3,8 @@
  * publish day, how an entry's title reads, the lines of the by-hand block, and
  * where a brand's installed register lives. Pure functions over fixture text.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -36,7 +37,7 @@ The legacy section.
 describe('breaking-changes', () => {
   // ─── dueEntries ──────────────────────────────────────────────────────────────
   test('dueEntries: entries dated on or after the publish day, newest first', () => {
-    expect(dueEntries(REGISTER, '2026-09-30T18:00:00.000Z')).toStrictEqual([
+    assert.deepStrictEqual(dueEntries(REGISTER, '2026-09-30T18:00:00.000Z'), [
       { date: '2026-10-01', title: 'the update quarantine exempts the family' },
       { date: '2026-09-30', title: 'the backend and the router have exports maps' },
     ]);
@@ -44,13 +45,13 @@ describe('breaking-changes', () => {
 
   test('dueEntries: a heading with no date is skipped', () => {
     const entries = dueEntries(REGISTER, '2020-01-01T00:00:00.000Z');
-    expect(entries.map((entry) => entry.date)).toStrictEqual(['2026-10-01', '2026-09-30', '2026-09-20']);
-    expect(!entries.some((entry) => entry.title.includes('ultimate-jekyll-manager')), 'the legacy section is never an entry').toBeTruthy();
+    assert.deepStrictEqual(entries.map((entry) => entry.date), ['2026-10-01', '2026-09-30', '2026-09-20']);
+    assert.ok(!entries.some((entry) => entry.title.includes('ultimate-jekyll-manager')), 'the legacy section is never an entry');
   });
 
   test('dueEntries: the title drops the trailing issue link', () => {
     const text = '## 2026-09-30: the backend and the router have exports maps ([#1009](https://github.com/Omega-JS-Stack/omega/issues/1009))\n';
-    expect(dueEntries(text, '2026-09-30T00:00:00.000Z')).toStrictEqual([
+    assert.deepStrictEqual(dueEntries(text, '2026-09-30T00:00:00.000Z'), [
       { date: '2026-09-30', title: 'the backend and the router have exports maps' },
     ]);
   });
@@ -66,7 +67,7 @@ describe('breaking-changes', () => {
       file: '/brand/node_modules/@omega.js/manager/docs/shared/breaking-changes.md',
     });
 
-    expect(lines).toStrictEqual([
+    assert.deepStrictEqual(lines, [
       'By-hand steps since 0.54.1 (2):',
       '  2026-10-01: the update quarantine exempts the family',
       '  2026-09-30: the backend and the router have exports maps',
@@ -82,7 +83,7 @@ describe('breaking-changes', () => {
     fs.writeFileSync(path.join(manager, 'package.json'), JSON.stringify({ name: '@omega.js/manager', version: '0.55.0' }));
     fs.writeFileSync(path.join(manager, 'docs', 'shared', 'breaking-changes.md'), REGISTER);
 
-    expect(registerPath(brand)).toBe(path.join(manager, 'docs', 'shared', 'breaking-changes.md'));
+    assert.strictEqual(registerPath(brand), path.join(manager, 'docs', 'shared', 'breaking-changes.md'));
     fs.rmSync(brand, { recursive: true, force: true });
   });
 });

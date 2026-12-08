@@ -6,7 +6,8 @@
  * target together. The local era's `file:` specs are never touched, and a
  * rerun over an already-pinned brand changes nothing.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -35,8 +36,8 @@ describe('workspace-pins', () => {
     applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
     const pkg = readJson(path.join(root, 'package.json'));
-    expect(pkg.devDependencies).toStrictEqual({ '@omega.js/manager': MANAGER_VERSION });
-    expect(pkg.devDependencies['@omega.js/manager'], 'a version, never a range').toMatch(/^\d+\.\d+\.\d+/);
+    assert.deepStrictEqual(pkg.devDependencies, { '@omega.js/manager': MANAGER_VERSION });
+    assert.match(pkg.devDependencies['@omega.js/manager'], /^\d+\.\d+\.\d+/, 'a version, never a range');
   });
 
   test('pin writer: every target pins its framework at the same version — no caret, no star', () => {
@@ -45,13 +46,13 @@ describe('workspace-pins', () => {
 
     // The backend's framework is a RUNTIME dep (the stage derives dist/package.json
     // from it); every other target declares its framework as a devDependency
-    expect(readJson(path.join(root, 'targets', 'web', 'package.json')).devDependencies).toStrictEqual({ '@omega.js/web': MANAGER_VERSION });
-    expect(readJson(path.join(root, 'targets', 'desktop', 'package.json')).devDependencies).toStrictEqual({ '@omega.js/desktop': MANAGER_VERSION });
-    expect(readJson(path.join(root, 'targets', 'backend', 'package.json')).dependencies).toStrictEqual({ '@omega.js/backend': MANAGER_VERSION });
+    assert.deepStrictEqual(readJson(path.join(root, 'targets', 'web', 'package.json')).devDependencies, { '@omega.js/web': MANAGER_VERSION });
+    assert.deepStrictEqual(readJson(path.join(root, 'targets', 'desktop', 'package.json')).devDependencies, { '@omega.js/desktop': MANAGER_VERSION });
+    assert.deepStrictEqual(readJson(path.join(root, 'targets', 'backend', 'package.json')).dependencies, { '@omega.js/backend': MANAGER_VERSION });
 
     for (const file of ['package.json', 'targets/web/package.json', 'targets/backend/package.json', 'targets/desktop/package.json']) {
       const raw = fs.readFileSync(path.join(root, file), 'utf8');
-      expect(!/"@omega\.js\/[^"]+": "[\^~*]/.test(raw), `${file} carries a range instead of a pin`).toBeTruthy();
+      assert.ok(!/"@omega\.js\/[^"]+": "[\^~*]/.test(raw), `${file} carries a range instead of a pin`);
     }
   });
 
@@ -65,8 +66,8 @@ describe('workspace-pins', () => {
 
     applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
-    expect(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).toBe(linkedRoot);
-    expect(fs.readFileSync(path.join(root, 'targets', 'web', 'package.json'), 'utf8')).toBe(linkedTarget);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'package.json'), 'utf8'), linkedRoot);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'targets', 'web', 'package.json'), 'utf8'), linkedTarget);
   });
 
   test('pin writer: idempotent — a rerun over an already-pinned brand writes nothing', () => {
@@ -78,9 +79,9 @@ describe('workspace-pins', () => {
 
     const rerun = applyScaffoldPlan(root, buildScaffoldPlan(ANSWERS));
 
-    expect(rerun.created.length, 'nothing is rewritten on a converged brand').toBe(0);
+    assert.strictEqual(rerun.created.length, 0, 'nothing is rewritten on a converged brand');
     files.forEach((file, i) => {
-      expect(fs.readFileSync(path.join(root, file), 'utf8'), `${file} changed on a rerun`).toBe(before[i]);
+      assert.strictEqual(fs.readFileSync(path.join(root, file), 'utf8'), before[i], `${file} changed on a rerun`);
     });
   });
 });

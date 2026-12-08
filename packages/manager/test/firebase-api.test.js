@@ -7,7 +7,8 @@
  * Every test drives the real class with a stubbed `request` (the one seam
  * that would touch the network).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { FirebaseAPI } = require('../src/services/cloud/lib/firebase-api.js');
 
@@ -30,20 +31,20 @@ describe('firebase-api', () => {
 
     const result = await api.waitForOperation(OP_NAME, 'https://api.test/v1');
 
-    expect(result).toStrictEqual({ name: 'built' });
+    assert.deepStrictEqual(result, { name: 'built' });
   });
 
   test('waitForOperation: an operation that reports an error throws it', async () => {
     const api = stubbedApi(() => ({ done: true, error: { message: 'domain already claimed' } }));
 
-    await expect(api.waitForOperation(OP_NAME, 'https://api.test/v1')).rejects.toThrow(/Operation failed: domain already claimed/);
+    await assert.rejects(api.waitForOperation(OP_NAME, 'https://api.test/v1'), { message: /Operation failed: domain already claimed/ });
   });
 
   test('waitForOperation: a spent poll budget is a timeout by default', async () => {
     const api = stubbedApi(() => ({ done: false }));
 
-    await expect(api.waitForOperation(OP_NAME, 'https://api.test/v1', { maxAttempts: 2, delayMs: 0 })).rejects.toThrow(/Operation timed out/);
-    expect(api.calls.length).toBe(2);
+    await assert.rejects(api.waitForOperation(OP_NAME, 'https://api.test/v1', { maxAttempts: 2, delayMs: 0 }), { message: /Operation timed out/ });
+    assert.strictEqual(api.calls.length, 2);
   });
 
   test('waitForOperation: pendingOk reports still-running instead of throwing (#56)', async () => {
@@ -55,14 +56,14 @@ describe('firebase-api', () => {
       pendingOk: true,
     });
 
-    expect(result).toStrictEqual({ pending: true, operationName: OP_NAME });
-    expect(api.calls.length).toBe(2);
+    assert.deepStrictEqual(result, { pending: true, operationName: OP_NAME });
+    assert.strictEqual(api.calls.length, 2);
   });
 
   test('waitForOperation: pendingOk still throws on a terminal operation error', async () => {
     const api = stubbedApi(() => ({ done: true, error: { message: 'invalid domain' } }));
 
-    await expect(api.waitForOperation(OP_NAME, 'https://api.test/v1', { pendingOk: true })).rejects.toThrow(/Operation failed: invalid domain/);
+    await assert.rejects(api.waitForOperation(OP_NAME, 'https://api.test/v1', { pendingOk: true }), { message: /Operation failed: invalid domain/ });
   });
 
   test('createCustomDomain: a claim pending DNS verification resolves as pending, not a timeout (#56)', async () => {
@@ -73,8 +74,8 @@ describe('firebase-api', () => {
 
     const result = await api.createCustomDomain('fixture-proj', 'fixture-proj', 'api.fixture.test');
 
-    expect(result.pending, 'pending-OK, so the ensure step keeps going').toBe(true);
-    expect(api.calls.length > 1, 'the operation was polled before concluding pending').toBeTruthy();
+    assert.strictEqual(result.pending, true, 'pending-OK, so the ensure step keeps going');
+    assert.ok(api.calls.length > 1, 'the operation was polled before concluding pending');
   });
 
   test('createCustomDomain: a claim that completes carries no pending flag', async () => {
@@ -84,7 +85,7 @@ describe('firebase-api', () => {
 
     const result = await api.createCustomDomain('fixture-proj', 'fixture-proj', 'api.fixture.test');
 
-    expect(result.pending).toBe(undefined);
+    assert.strictEqual(result.pending, undefined);
   });
 
   test('undeleteCustomDomain: a restored claim pending verification is pending too (#56)', async () => {
@@ -94,7 +95,7 @@ describe('firebase-api', () => {
 
     const result = await api.undeleteCustomDomain('fixture-proj', 'fixture-proj', 'api.fixture.test');
 
-    expect(result.pending).toBe(true);
+    assert.strictEqual(result.pending, true);
   });
 
   test('enableFirestorePITR: a done-on-arrival operation is never polled (#164)', async () => {
@@ -119,8 +120,8 @@ describe('firebase-api', () => {
 
     const result = await api.enableFirestorePITR('fixture-proj');
 
-    expect(result.done).toBe(true);
-    expect(api.calls.length, 'the PATCH is the only request — nothing polls a purged operation').toBe(1);
+    assert.strictEqual(result.done, true);
+    assert.strictEqual(api.calls.length, 1, 'the PATCH is the only request — nothing polls a purged operation');
   });
 
   test('enableFirestorePITR: a done-on-arrival operation carrying an error still throws it', async () => {
@@ -130,7 +131,7 @@ describe('firebase-api', () => {
       error: { message: 'update rejected' },
     }));
 
-    await expect(api.enableFirestorePITR('fixture-proj')).rejects.toThrow(/Operation failed: update rejected/);
-    expect(api.calls.length, 'the failure comes from the PATCH response itself, never a poll').toBe(1);
+    await assert.rejects(api.enableFirestorePITR('fixture-proj'), { message: /Operation failed: update rejected/ });
+    assert.strictEqual(api.calls.length, 1, 'the failure comes from the PATCH response itself, never a poll');
   });
 });

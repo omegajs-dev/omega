@@ -1,42 +1,48 @@
 /**
- * The two response matchers, in the kit's `expect.extend` form: a response is
- * the `{ success, status, ... }` object a backend call answers. The door adds
- * them to the kit's `expect`.
+ * The two response checks the door adds, plain functions on `node:assert/strict`:
+ * a response is the `{ success, status, ... }` object a backend call answers. A
+ * failure names what was wanted and shows the response, under the message when
+ * one is given, always the last argument.
  *
- *   expect(res).toBeSuccess();
- *   expect(res).toBeError(403);
+ *   assertSuccess(res);
+ *   assertError(res, 403, 'a guest is refused');
  */
 
+const assert = require('node:assert/strict');
 const { inspect } = require('node:util');
 
 /**
- * The response answered with success.
- * @param {*} actual - The response.
- * @returns {{ pass: boolean, message: () => string }}
+ * Fail with what was wanted and the response, under `message` when given.
+ * @param {string} wanted - What the check wanted.
+ * @param {*} response - The response it got.
+ * @param {string} [message] - The case's own message.
  */
-function toBeSuccess(actual) {
-  const not = this.isNot ? 'not ' : '';
-  return {
-    pass: actual != null && Boolean(actual.success),
-    message: () => `expected response ${not}to be a success (got: ${inspect(actual)})`,
-  };
+function refuse(wanted, response, message) {
+  const why = `expected ${wanted} (got: ${inspect(response)})`;
+  assert.fail(message === undefined ? why : `${message}\n${why}`);
+}
+
+/**
+ * The response answered with success.
+ * @param {*} response - The response.
+ * @param {string} [message] - What the check is for.
+ */
+function assertSuccess(response, message) {
+  if (response != null && response.success) return;
+  refuse('response to be a success', response, message);
 }
 
 /**
  * The response answered with a failure, with `status` when one is given.
- * @param {*} actual - The response.
+ * @param {*} response - The response.
  * @param {number} [status] - The status the failure must carry.
- * @returns {{ pass: boolean, message: () => string }}
+ * @param {string} [message] - What the check is for.
  */
-function toBeError(actual, status) {
-  const not = this.isNot ? 'not ' : '';
-  const failed = actual != null && !actual.success;
-  const statusOk = status === undefined || (failed && actual.status === status);
+function assertError(response, status, message) {
+  const failed = response != null && !response.success;
+  if (failed && (status === undefined || response.status === status)) return;
   const wanted = status === undefined ? '' : ` with status ${status}`;
-  return {
-    pass: failed && statusOk,
-    message: () => `expected response ${not}to be an error${wanted} (got: ${inspect(actual)})`,
-  };
+  refuse(`response to be an error${wanted}`, response, message);
 }
 
-module.exports = { toBeSuccess, toBeError };
+module.exports = { assertSuccess, assertError };

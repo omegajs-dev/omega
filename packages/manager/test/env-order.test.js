@@ -4,7 +4,8 @@
 // (the scaffold stubs, writeEnvValue, the workspace env-order op) converges
 // through it without losing a value.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -28,9 +29,9 @@ function effective(content) {
 }
 
 /** [Default section, Custom section] of a marked file. */
-function sections(expect, content) {
+function sections(content) {
   const at = content.indexOf(CUSTOM_MARKER);
-  expect(at, 'the file carries the Custom marker').not.toBe(-1);
+  assert.notStrictEqual(at, -1, 'the file carries the Custom marker');
   return [content.slice(0, at), content.slice(at + CUSTOM_MARKER.length + 1)];
 }
 
@@ -90,32 +91,32 @@ describe('env-order', () => {
     const content = renderEnvTemplate({ OMEGA_ADMIN_KEY: 'abc123' });
     const lines = content.split('\n');
 
-    expect(lines[0]).toBe(DEFAULT_MARKER);
-    expect(content.endsWith(`\n\n${CUSTOM_MARKER}\n`), 'nothing under the Custom marker').toBeTruthy();
+    assert.strictEqual(lines[0], DEFAULT_MARKER);
+    assert.ok(content.endsWith(`\n\n${CUSTOM_MARKER}\n`), 'nothing under the Custom marker');
 
     // Groups in schema order, a set value rendered quoted, absent keys as placeholders
     const order = ['OMEGA_LICENSE_KEY', 'OMEGA_ADMIN_KEY', 'GH_TOKEN', 'CLOUDFLARE_TOKEN', 'SENDGRID_API_KEY', 'ACCOUNT_PASSWORD_SEED']
       .map((key) => lines.findIndex((line) => line.replace(/^# /, '').startsWith(`${key}=`)));
-    expect([...order].sort((a, b) => a - b)).toStrictEqual(order);
-    expect(content).toMatch(/^OMEGA_ADMIN_KEY="abc123"$/m);
-    expect(content).toMatch(/^# OMEGA_WEBHOOK_KEY=""$/m);
-    expect(content).toMatch(/^# ── Cloudflare /m);
-    expect(content).not.toMatch(/Other keys/);
+    assert.deepStrictEqual([...order].sort((a, b) => a - b), order);
+    assert.match(content, /^OMEGA_ADMIN_KEY="abc123"$/m);
+    assert.match(content, /^# OMEGA_WEBHOOK_KEY=""$/m);
+    assert.match(content, /^# ── Cloudflare /m);
+    assert.doesNotMatch(content, /Other keys/);
   });
 
   test('env-order: every key the backend composer knows has a template placeholder (#502)', () => {
     const content = renderEnvTemplate();
 
     const missing = envKeysForTarget('backend').filter((key) => !new RegExp(`^(# )?${key}=`, 'm').test(content));
-    expect(missing, `backend composition keys with no template line: ${missing.join(', ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(missing, [], `backend composition keys with no template line: ${missing.join(', ')}`);
   });
 
   test('env-order: an unmarked file converges with every value kept, known keys in Default, the rest in Custom', () => {
     const { content, changed, skipped } = convergeEnv(UNMARKED);
 
-    expect(skipped).toBe(undefined);
-    expect(changed).toBe(true);
-    expect(effective(content)).toStrictEqual({
+    assert.strictEqual(skipped, undefined);
+    assert.strictEqual(changed, true);
+    assert.deepStrictEqual(effective(content), {
       SENDGRID_API_KEY: 'sg-1',
       CLOUDFLARE_TOKEN: 'cf-raw-1',
       GH_TOKEN: 'gh-2',
@@ -125,15 +126,15 @@ describe('env-order', () => {
       OAUTH2_GOOGLE_CLIENT_ID: 'legacy-oauth',
     });
 
-    const [defaults, custom] = sections(expect, content);
-    expect(content.split('\n')[0]).toBe(DEFAULT_MARKER);
+    const [defaults, custom] = sections(content);
+    assert.strictEqual(content.split('\n')[0], DEFAULT_MARKER);
     for (const line of ['SENDGRID_API_KEY="sg-1"', 'CLOUDFLARE_TOKEN="cf-raw-1"', 'GH_TOKEN="gh-2"', 'GOOGLE_CLIENT_ID="single-quoted"', 'OMEGA_ADMIN_KEY="admin-fake"']) {
-      expect(defaults.split('\n').includes(line), `${line} sits in Default`).toBeTruthy();
+      assert.ok(defaults.split('\n').includes(line), `${line} sits in Default`);
     }
     // Every consumer comment and every key the template does not know land under
     // Custom in file order, paragraphs kept; the framework's old header, group
     // headers and group notes (stale wordings included) stay behind
-    expect(custom).toBe([
+    assert.strictEqual(custom, [
       '# Keep this file out of screenshots.',
       '',
       '# A standalone note between groups',
@@ -150,11 +151,11 @@ describe('env-order', () => {
     ].join('\n'));
 
     // Default is the template's: stale group text regenerated, an empty known key back to its placeholder
-    expect(content).not.toMatch(/sendgrid \+ beehiiv services|Other keys|brand secrets|disperse composes/);
-    expect(defaults).toMatch(/^# SENTRY_AUTH_TOKEN=""$/m);
-    expect(defaults, 'a bare placeholder converges to the quoted one').toMatch(/^# STRIPE_SECRET_KEY=""$/m);
+    assert.doesNotMatch(content, /sendgrid \+ beehiiv services|Other keys|brand secrets|disperse composes/);
+    assert.match(defaults, /^# SENTRY_AUTH_TOKEN=""$/m);
+    assert.match(defaults, /^# STRIPE_SECRET_KEY=""$/m, 'a bare placeholder converges to the quoted one');
     // A hand comment over a known key and an empty unknown key hold no value, so both drop
-    expect(content).not.toMatch(/hand note|STALE_EMPTY/);
+    assert.doesNotMatch(content, /hand note|STALE_EMPTY/);
   });
 
   test('env-order: every header the company stub ever generated stays out of Custom on the first converge', () => {
@@ -164,15 +165,15 @@ describe('env-order', () => {
       [`# Acme ${EM_DASH} brand secrets (gitignored; loaded before every omega run).`],
     ]) {
       const { content } = convergeEnv(`${header.join('\n')}\n\n# ours\nCOMPANY_OWN="c"\n`);
-      expect(sections(expect, content)[1], header[0]).toBe('# ours\nCOMPANY_OWN="c"\n');
+      assert.strictEqual(sections(content)[1], '# ours\nCOMPANY_OWN="c"\n', header[0]);
     }
   });
 
   test('env-order: a converged file re-runs byte-identical', () => {
     const first = convergeEnv(UNMARKED).content;
     const second = convergeEnv(first);
-    expect(second.changed).toBe(false);
-    expect(second.content).toBe(first);
+    assert.strictEqual(second.changed, false);
+    assert.strictEqual(second.content, first);
   });
 
   test('env-order: the Custom section of a marked file is kept verbatim', () => {
@@ -180,35 +181,35 @@ describe('env-order', () => {
     const marked = `${renderEnvTemplate()}${custom}`;
 
     const result = convergeEnv(marked);
-    expect(sections(expect, result.content)[1]).toBe(custom.replace('raw-kept', '"raw-kept"'));
-    expect(convergeEnv(result.content).changed).toBe(false);
+    assert.strictEqual(sections(result.content)[1], custom.replace('raw-kept', '"raw-kept"'));
+    assert.strictEqual(convergeEnv(result.content).changed, false);
   });
 
   test('env-order: a multi-line value converges whole, its value kept', () => {
     const multiLine = 'PRIVATE_KEY="-----BEGIN KEY-----\nabc\n-----END KEY-----"\nGH_TOKEN="gh"\n';
     const result = convergeEnv(multiLine);
-    expect(result.skipped).toBe(undefined);
-    expect(effective(result.content)).toStrictEqual(effective(multiLine));
-    expect(convergeEnv(result.content).changed).toBe(false);
+    assert.strictEqual(result.skipped, undefined);
+    assert.deepStrictEqual(effective(result.content), effective(multiLine));
+    assert.strictEqual(convergeEnv(result.content).changed, false);
   });
 
   test('env-order: a value ending in a backslash before its quote leaves the next line its own unit', () => {
     for (const [content, neighbour] of [['MINE="x\\"\nOMEGA_ADMIN_KEY=raw\nOTHER="c"\n', 'OMEGA_ADMIN_KEY'], ['GH_TOKEN="x\\"\nOPENAI_API_KEY="y"\nMINE="1"\n', 'OPENAI_API_KEY']]) {
       const read = dotenv.parse(content);
       const result = convergeEnv(content);
-      expect(result.skipped).toBe(undefined);
-      expect(dotenv.parse(result.content)).toStrictEqual(read);
-      expect(result.content, 'the neighbour is quoted on its own line').toMatch(new RegExp(`^${neighbour}="${read[neighbour]}"$`, 'm'));
-      expect(result.content.match(new RegExp(`^#?\\s*${neighbour}=`, 'gm')).length, 'no placeholder beside the set line').toBe(1);
+      assert.strictEqual(result.skipped, undefined);
+      assert.deepStrictEqual(dotenv.parse(result.content), read);
+      assert.match(result.content, new RegExp(`^${neighbour}="${read[neighbour]}"$`, 'm'), 'the neighbour is quoted on its own line');
+      assert.strictEqual(result.content.match(new RegExp(`^#?\\s*${neighbour}=`, 'gm')).length, 1, 'no placeholder beside the set line');
     }
   });
 
   test('env-order: a converge that would change a value declines untouched (a dotenv colon line)', () => {
     const exotic = 'GH_TOKEN: colon-form\nSENDGRID_API_KEY="sg"\n';
     const result = convergeEnv(exotic);
-    expect(result.skipped).toMatch(/would change an effective value/);
-    expect(result.changed).toBe(false);
-    expect(result.content).toBe(exotic);
+    assert.match(result.skipped, /would change an effective value/);
+    assert.strictEqual(result.changed, false);
+    assert.strictEqual(result.content, exotic);
   });
 
   // ─── The scaffold stubs ──────────────────────────────────────────────────────
@@ -220,13 +221,13 @@ describe('env-order', () => {
     const companyEnv = buildCompanyScaffoldPlan('Acme Co').find((file) => file.path === '.env').contents;
 
     for (const stub of [brandEnv, companyEnv]) {
-      expect(stub.split('\n')[0]).toBe(DEFAULT_MARKER);
-      expect(sections(expect, stub)[1]).toBe('');
-      expect(convergeEnv(stub).changed).toBe(false);
+      assert.strictEqual(stub.split('\n')[0], DEFAULT_MARKER);
+      assert.strictEqual(sections(stub)[1], '');
+      assert.strictEqual(convergeEnv(stub).changed, false);
     }
     // The brand stub's minted keys sit in Default; the company stub sets nothing
-    expect(sections(expect, brandEnv)[0]).toMatch(/^OMEGA_ADMIN_KEY="[A-Za-z0-9_-]{43}"$/m);
-    expect(effective(companyEnv)).toStrictEqual({});
+    assert.match(sections(brandEnv)[0], /^OMEGA_ADMIN_KEY="[A-Za-z0-9_-]{43}"$/m);
+    assert.deepStrictEqual(effective(companyEnv), {});
   });
 
   // ─── writeEnvValue ───────────────────────────────────────────────────────────
@@ -238,14 +239,14 @@ describe('env-order', () => {
 
       writeEnvValue(root, 'OMEGA_WEBHOOK_KEY', 'minted-fake');
       const env = fs.readFileSync(envPath, 'utf8');
-      const [defaults, custom] = sections(expect, env);
-      expect(defaults).toMatch(/^OMEGA_WEBHOOK_KEY="minted-fake"$/m);
-      expect(env).not.toMatch(/^# OMEGA_WEBHOOK_KEY=/m);
-      expect(custom).toBe('MINE="keep-me"\n');
+      const [defaults, custom] = sections(env);
+      assert.match(defaults, /^OMEGA_WEBHOOK_KEY="minted-fake"$/m);
+      assert.doesNotMatch(env, /^# OMEGA_WEBHOOK_KEY=/m);
+      assert.strictEqual(custom, 'MINE="keep-me"\n');
 
       // A second write replaces the value in place
       writeEnvValue(root, 'OMEGA_WEBHOOK_KEY', 'rotated-fake');
-      expect(fs.readFileSync(envPath, 'utf8')).toBe(env.replace('minted-fake', 'rotated-fake'));
+      assert.strictEqual(fs.readFileSync(envPath, 'utf8'), env.replace('minted-fake', 'rotated-fake'));
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -256,9 +257,9 @@ describe('env-order', () => {
     try {
       writeEnvValue(root, 'FIXTURE_SECRET', 'fresh-fake');
       const env = fs.readFileSync(path.join(root, '.env'), 'utf8');
-      expect(env.split('\n')[0]).toBe(DEFAULT_MARKER);
-      expect(sections(expect, env)[1]).toBe('FIXTURE_SECRET="fresh-fake"\n');
-      expect(convergeEnv(env).changed).toBe(false);
+      assert.strictEqual(env.split('\n')[0], DEFAULT_MARKER);
+      assert.strictEqual(sections(env)[1], 'FIXTURE_SECRET="fresh-fake"\n');
+      assert.strictEqual(convergeEnv(env).changed, false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -274,19 +275,19 @@ describe('env-order', () => {
       fs.writeFileSync(path.join(companyRoot, '.env'), 'CSC_KEY_PASSWORD="pw"\nCOMPANY_OWN="c"\n');
 
       const result = await envOrderOp({ brandRoot, companyRoot, options: {} });
-      expect(result.output.envOrder).toStrictEqual({ brand: 'converged', company: 'converged' });
+      assert.deepStrictEqual(result.output.envOrder, { brand: 'converged', company: 'converged' });
 
       const brandEnv = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-      expect(sections(expect, brandEnv)[0]).toMatch(/^SENDGRID_API_KEY="sg"$/m);
-      expect(sections(expect, brandEnv)[1]).toBe('BRAND_OWN="b"\n');
+      assert.match(sections(brandEnv)[0], /^SENDGRID_API_KEY="sg"$/m);
+      assert.strictEqual(sections(brandEnv)[1], 'BRAND_OWN="b"\n');
 
       const companyEnv = fs.readFileSync(path.join(companyRoot, '.env'), 'utf8');
-      expect(sections(expect, companyEnv)[0]).toMatch(/^CSC_KEY_PASSWORD="pw"$/m);
-      expect(sections(expect, companyEnv)[1]).toBe('COMPANY_OWN="c"\n');
+      assert.match(sections(companyEnv)[0], /^CSC_KEY_PASSWORD="pw"$/m);
+      assert.strictEqual(sections(companyEnv)[1], 'COMPANY_OWN="c"\n');
 
       const rerun = await envOrderOp({ brandRoot, companyRoot, options: {} });
-      expect(rerun.output.envOrder).toStrictEqual({ brand: 'current', company: 'current' });
-      expect(fs.readFileSync(path.join(brandRoot, '.env'), 'utf8')).toBe(brandEnv);
+      assert.deepStrictEqual(rerun.output.envOrder, { brand: 'current', company: 'current' });
+      assert.strictEqual(fs.readFileSync(path.join(brandRoot, '.env'), 'utf8'), brandEnv);
     } finally {
       fs.rmSync(brandRoot, { recursive: true, force: true });
       fs.rmSync(companyRoot, { recursive: true, force: true });
@@ -301,18 +302,18 @@ describe('env-order', () => {
       fs.writeFileSync(envPath, before);
 
       const result = await envOrderOp({ brandRoot, options: { dryRun: true } });
-      expect(result.output.envOrder).toStrictEqual({ brand: 'planned' });
-      expect(fs.readFileSync(envPath, 'utf8')).toBe(before);
+      assert.deepStrictEqual(result.output.envOrder, { brand: 'planned' });
+      assert.strictEqual(fs.readFileSync(envPath, 'utf8'), before);
 
       const exotic = 'GH_TOKEN: colon-form\n';
       fs.writeFileSync(envPath, exotic);
       const declined = await envOrderOp({ brandRoot, options: {} });
-      expect(declined.output.envOrder).toStrictEqual({ brand: 'skipped' });
-      expect(fs.readFileSync(envPath, 'utf8')).toBe(exotic);
+      assert.deepStrictEqual(declined.output.envOrder, { brand: 'skipped' });
+      assert.strictEqual(fs.readFileSync(envPath, 'utf8'), exotic);
 
       fs.rmSync(envPath);
       const missing = await envOrderOp({ brandRoot, options: {} });
-      expect(missing.output.envOrder).toStrictEqual({ brand: 'missing' });
+      assert.deepStrictEqual(missing.output.envOrder, { brand: 'missing' });
     } finally {
       fs.rmSync(brandRoot, { recursive: true, force: true });
     }

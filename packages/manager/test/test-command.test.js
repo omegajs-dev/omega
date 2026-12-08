@@ -4,8 +4,8 @@
  * every invocation (cwd + argv) to a log, so routing, forwarding, and exit
  * aggregation are asserted from what actually got spawned.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -188,15 +188,15 @@ describe('test-command', () => {
     const code = await runTestCommand(brand, []);
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
-    expect(new Set(calls.map((c) => c.name))).toStrictEqual(new Set(['web', 'backend']));
+    assert.strictEqual(calls.length, 2);
+    assert.deepStrictEqual(new Set(calls.map((c) => c.name)), new Set(['web', 'backend']));
     for (const call of calls) {
-      expect(call.argv, 'bare per-target: only the test command, no ids').toStrictEqual(['test']);
+      assert.deepStrictEqual(call.argv, ['test'], 'bare per-target: only the test command, no ids');
     }
     const byName = Object.fromEntries(calls.map((c) => [c.name, c]));
-    expect(byName.web.cwd).toBe(path.join(brand, 'targets', 'web'));
-    expect(byName.backend.cwd).toBe(path.join(brand, 'targets', 'backend'));
-    expect(code, 'all targets green → no error exit code').toBe(undefined);
+    assert.strictEqual(byName.web.cwd, path.join(brand, 'targets', 'web'));
+    assert.strictEqual(byName.backend.cwd, path.join(brand, 'targets', 'backend'));
+    assert.strictEqual(code, undefined, 'all targets green → no error exit code');
   });
 
   test('per-framework id routes ONLY to the owning target, id forwarded verbatim', async () => {
@@ -204,9 +204,9 @@ describe('test-command', () => {
     await runTestCommand(brand, ['web:pages/']);
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(1);
-    expect(calls[0].name).toBe('web');
-    expect(calls[0].argv).toStrictEqual(['test', 'web:pages/']);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].name, 'web');
+    assert.deepStrictEqual(calls[0].argv, ['test', 'web:pages/']);
   });
 
   test('universal framework: forwards to every target', async () => {
@@ -214,9 +214,9 @@ describe('test-command', () => {
     await runTestCommand(brand, ['framework:']);
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
+    assert.strictEqual(calls.length, 2);
     for (const call of calls) {
-      expect(call.argv).toStrictEqual(['test', 'framework:']);
+      assert.deepStrictEqual(call.argv, ['test', 'framework:']);
     }
   });
 
@@ -225,16 +225,16 @@ describe('test-command', () => {
     await runTestCommand(brand, ['backend:routes/x', 'checkout']);
 
     const byName = Object.fromEntries(readCalls(brand).map((c) => [c.name, c]));
-    expect(byName.backend.argv).toStrictEqual(['test', 'checkout', 'backend:routes/x']);
-    expect(byName.web.argv).toStrictEqual(['test', 'checkout']);
+    assert.deepStrictEqual(byName.backend.argv, ['test', 'checkout', 'backend:routes/x']);
+    assert.deepStrictEqual(byName.web.argv, ['test', 'checkout']);
   });
 
   test('id with no matching target: warns, runs nothing, exits clean (target-level filter parity)', async () => {
     const { brand } = stageBrand();
     const code = await runTestCommand(brand, ['desktop:']);
 
-    expect(readCalls(brand)).toStrictEqual([]);
-    expect(code).toBe(undefined);
+    assert.deepStrictEqual(readCalls(brand), []);
+    assert.strictEqual(code, undefined);
   });
 
   test('only-invalid targets fall back to bare-everywhere (scope.js parity)', async () => {
@@ -242,9 +242,9 @@ describe('test-command', () => {
     await runTestCommand(brand, ['framwork:oops']);
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
+    assert.strictEqual(calls.length, 2);
     for (const call of calls) {
-      expect(call.argv).toStrictEqual(['test']);
+      assert.deepStrictEqual(call.argv, ['test']);
     }
   });
 
@@ -253,8 +253,8 @@ describe('test-command', () => {
     fs.writeFileSync(path.join(brand, 'FAIL-backend'), '');
     const code = await runTestCommand(brand, []);
 
-    expect(readCalls(brand).length, 'web still ran after the backend failure').toBe(2);
-    expect(code).toBe(1);
+    assert.strictEqual(readCalls(brand).length, 2, 'web still ran after the backend failure');
+    assert.strictEqual(code, 1);
   });
 
   test('#814: a PATH whose framework has no target in this brand fails the run', async () => {
@@ -264,12 +264,12 @@ describe('test-command', () => {
     const { brand } = stageBrand();
     const code = await runTestCommand(brand, ['desktop:renderer/typo']);
 
-    expect(readCalls(brand), 'no target could be asked').toStrictEqual([]);
-    expect(code).toBe(1);
+    assert.deepStrictEqual(readCalls(brand), [], 'no target could be asked');
+    assert.strictEqual(code, 1);
 
     const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
-    expect(log, 'the warning still says which scope missed').toMatch(/No target matches the requested scope/);
-    expect(log).toMatch(/\[@omega\.js\/manager:test\] No test file matches "desktop:renderer\/typo"\./);
+    assert.match(log, /No target matches the requested scope/, 'the warning still says which scope missed');
+    assert.match(log, /\[@omega\.js\/manager:test\] No test file matches "desktop:renderer\/typo"\./);
   });
 
   test('#814: the fan-out signal rides every forwarded run', async () => {
@@ -279,11 +279,11 @@ describe('test-command', () => {
     await runTestCommand(brand, ['checkout']);
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
+    assert.strictEqual(calls.length, 2);
     for (const call of calls) {
-      expect(call.fanout, call.name).toBe('1');
+      assert.strictEqual(call.fanout, '1', call.name);
     }
-    expect(process.env.OMEGA_TEST_FANOUT, 'the signal does not outlive the run').toBe(undefined);
+    assert.strictEqual(process.env.OMEGA_TEST_FANOUT, undefined, 'the signal does not outlive the run');
   });
 
   test('#814: a target that answers no-match is a no-op when another target matched', async () => {
@@ -291,8 +291,8 @@ describe('test-command', () => {
     fs.writeFileSync(path.join(brand, 'NOMATCH-web'), '');
     const code = await runTestCommand(brand, ['checkout']);
 
-    expect(readCalls(brand).length, 'both targets were still asked').toBe(2);
-    expect(code, 'the backend carried the path, so the run is green').toBe(undefined);
+    assert.strictEqual(readCalls(brand).length, 2, 'both targets were still asked');
+    assert.strictEqual(code, undefined, 'the backend carried the path, so the run is green');
   });
 
   test('#814: when EVERY target misses, the brand run fails and names the target', async () => {
@@ -301,10 +301,10 @@ describe('test-command', () => {
     fs.writeFileSync(path.join(brand, 'NOMATCH-backend'), '');
     const code = await runTestCommand(brand, ['checkout']);
 
-    expect(code, 'a path no target carries is a typo, not a quiet green').toBe(1);
+    assert.strictEqual(code, 1, 'a path no target carries is a typo, not a quiet green');
 
     const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
-    expect(log).toMatch(/\[@omega\.js\/manager:test\] No test file matches "checkout"\./);
+    assert.match(log, /\[@omega\.js\/manager:test\] No test file matches "checkout"\./);
   });
 
   test('#814: a miss beside a real failure still fails the run', async () => {
@@ -313,19 +313,19 @@ describe('test-command', () => {
     fs.writeFileSync(path.join(brand, 'FAIL-backend'), '');
     const code = await runTestCommand(brand, ['checkout']);
 
-    expect(code).toBe(1);
+    assert.strictEqual(code, 1);
   });
 
   test('outside any brand: errors with exit 1', async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-test-cmd-nobrand-'));
     const code = await runTestCommand(scratch, []);
-    expect(code).toBe(1);
+    assert.strictEqual(code, 1);
   });
 
   test('cli routes `test` through ALIASES to the command file', () => {
     const Main = require('../src/cli.js');
-    expect(Object.prototype.hasOwnProperty.call(Main.config.aliases, 'test')).toBeTruthy();
-    expect(fs.existsSync(path.join(Main.config.commandsDir, 'test.js'))).toBeTruthy();
+    assert.ok(Object.prototype.hasOwnProperty.call(Main.config.aliases, 'test'));
+    assert.ok(fs.existsSync(path.join(Main.config.commandsDir, 'test.js')));
   });
 
   test('custom-server backend: a bare run takes its own `test` script, forwarding nothing', async () => {
@@ -334,10 +334,10 @@ describe('test-command', () => {
     await runTestCommand(brand, []);
 
     const calls = readCalls(brand);
-    expect(calls.map((c) => c.name).sort(), 'the backend ran its script, the web target its own').toStrictEqual(['backend-script', 'web']);
+    assert.deepStrictEqual(calls.map((c) => c.name).sort(), ['backend-script', 'web'], 'the backend ran its script, the web target its own');
     const script = calls.find((c) => c.name === 'backend-script');
-    expect(script.cwd).toBe(path.join(brand, 'targets', 'backend'));
-    expect(script.argv, 'a bare run forwards no scope ids and no flags').toStrictEqual([]);
+    assert.strictEqual(script.cwd, path.join(brand, 'targets', 'backend'));
+    assert.deepStrictEqual(script.argv, [], 'a bare run forwards no scope ids and no flags');
   });
 
   test('custom-server backend: a brand-owned test script runs bare', async () => {
@@ -345,12 +345,12 @@ describe('test-command', () => {
 
     // A scope is the frameworks' vocabulary: a scoped run never addresses the brand's script
     await runTestCommand(brand, ['backend:']);
-    expect(readCalls(brand), 'nothing ran: the scoped id means nothing to a package script').toStrictEqual([]);
+    assert.deepStrictEqual(readCalls(brand), [], 'nothing ran: the scoped id means nothing to a package script');
 
     // A bare run reaches it, and a mode flag never does
     await runTestCommand(brand, [], { extended: true });
     const script = readCalls(brand).find((c) => c.name === 'backend-script');
-    expect(script.argv, 'the brand\'s script hears no scope and no flags').toStrictEqual([]);
+    assert.deepStrictEqual(script.argv, [], 'the brand\'s script hears no scope and no flags');
   });
 
   test('custom-server backend with no `test` script: skipped loudly on a bare run, never failed', async () => {
@@ -358,15 +358,15 @@ describe('test-command', () => {
 
     const code = await runTestCommand(brand, []);
 
-    expect(readCalls(brand).map((c) => c.name), 'only the web target ran').toStrictEqual(['web']);
-    expect(code, 'an absent script is a brand that has not wired it, not a failure').toBe(undefined);
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['web'], 'only the web target ran');
+    assert.strictEqual(code, undefined, 'an absent script is a brand that has not wired it, not a failure');
   });
 
   // ─── The --target picker (#775) ──────────────────────────────────────────────
   test('--target narrows a bare run to the named targets', async () => {
     const { brand } = stageBrand();
     await runTestCommand(brand, [], { target: 'web' });
-    expect(readCalls(brand).map((c) => c.name)).toStrictEqual(['web']);
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['web']);
   });
 
   test('--target narrows a framework: run the same way it narrows a bare one', async () => {
@@ -374,8 +374,8 @@ describe('test-command', () => {
     await runTestCommand(brand, ['framework:'], { target: 'backend' });
 
     const calls = readCalls(brand);
-    expect(calls.map((c) => c.name)).toStrictEqual(['backend']);
-    expect(calls[0].argv, 'the scope still forwards verbatim').toStrictEqual(['test', 'framework:']);
+    assert.deepStrictEqual(calls.map((c) => c.name), ['backend']);
+    assert.deepStrictEqual(calls[0].argv, ['test', 'framework:'], 'the scope still forwards verbatim');
   });
 
   test('--target composes with a full: run, keeping both sources on the picked target', async () => {
@@ -383,28 +383,28 @@ describe('test-command', () => {
     await runTestCommand(brand, ['full:auth'], { target: 'web,web' });
 
     const calls = readCalls(brand);
-    expect(calls.map((c) => c.name), 'a target named twice still runs once').toStrictEqual(['web']);
-    expect(calls[0].argv).toStrictEqual(['test', 'full:auth']);
+    assert.deepStrictEqual(calls.map((c) => c.name), ['web'], 'a target named twice still runs once');
+    assert.deepStrictEqual(calls[0].argv, ['test', 'full:auth']);
   });
 
   test('a framework scope whose owner --target excludes REFUSES, and nothing ran', async () => {
     const { brand } = stageBrand();
 
     await assert.rejects((() => runTestCommand(brand, ['web:pages/'], { target: 'backend' }))(), (error) => {
-        expect(error.refusal, 'a refusal prints its message alone (no stack)').toBe(true);
-        expect(error.message).toMatch(/refusing --target=backend beside the "web:pages\/" scope/);
-        expect(error.message).toMatch(/targets\/web owns that framework/);
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone (no stack)');
+        assert.match(error.message, /refusing --target=backend beside the "web:pages\/" scope/);
+        assert.match(error.message, /targets\/web owns that framework/);
         return true;
       });
 
-    expect(readCalls(brand)).toStrictEqual([]);
+    assert.deepStrictEqual(readCalls(brand), []);
   });
 
   test('a framework scope whose owner --target includes runs normally', async () => {
     const { brand } = stageBrand();
     await runTestCommand(brand, ['web:pages/'], { target: 'web' });
 
-    expect(readCalls(brand).map((c) => c.name)).toStrictEqual(['web']);
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['web']);
   });
 
   // The retired pickers (#780) — the same refusal every other brand-root verb
@@ -413,30 +413,30 @@ describe('test-command', () => {
     const { brand } = stageBrand();
 
     await assert.rejects((() => runTestCommand(brand, [], { only: 'web' }))(), (error) => {
-        expect(error.refusal, 'a refusal prints its message alone (no stack)').toBe(true);
-        expect(error.message).toMatch(/--only is retired: pick targets with --target=/);
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone (no stack)');
+        assert.match(error.message, /--only is retired: pick targets with --target=/);
         return true;
       });
-    await expect((() => runTestCommand(brand, [], { except: 'backend' }))()).rejects.toThrow(/--except is retired/);
+    await assert.rejects((() => runTestCommand(brand, [], { except: 'backend' }))(), { message: /--except is retired/ });
 
-    expect(readCalls(brand)).toStrictEqual([]);
+    assert.deepStrictEqual(readCalls(brand), []);
   });
 
   test('an unknown --target token STOPS the run — never a matched subset, never test-everything', async () => {
     const { brand } = stageBrand();
 
     await assert.rejects((() => runTestCommand(brand, [], { target: 'mobile' }))(), (error) => {
-        expect(error.refusal, 'a refusal prints its message alone (no stack)').toBe(true);
-        expect(error.message).toMatch(/Unknown --target token "mobile"/);
-        expect(error.message, 'the error names what the brand actually has').toMatch(/this brand's targets are backend, web/);
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone (no stack)');
+        assert.match(error.message, /Unknown --target token "mobile"/);
+        assert.match(error.message, /this brand's targets are backend, web/, 'the error names what the brand actually has');
         return true;
       });
 
     // A typo beside a real target never tests the matched half — a green exit
     // must never stand for a target that was silently dropped
-    await expect((() => runTestCommand(brand, [], { target: 'web,mobile' }))()).rejects.toThrow(/Unknown --target token "mobile"/);
+    await assert.rejects((() => runTestCommand(brand, [], { target: 'web,mobile' }))(), { message: /Unknown --target token "mobile"/ });
 
-    expect(readCalls(brand)).toStrictEqual([]);
+    assert.deepStrictEqual(readCalls(brand), []);
   });
 
   // ─── Mode flags fan out (#775) ───────────────────────────────────────────────
@@ -445,9 +445,9 @@ describe('test-command', () => {
     await runTestCommand(brand, [], { extended: true });
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
+    assert.strictEqual(calls.length, 2);
     for (const call of calls) {
-      expect(call.argv).toStrictEqual(['test', '--extended']);
+      assert.deepStrictEqual(call.argv, ['test', '--extended']);
     }
   });
 
@@ -456,8 +456,8 @@ describe('test-command', () => {
     await runTestCommand(brand, ['backend:payments'], { extended: true });
 
     const calls = readCalls(brand);
-    expect(calls.map((c) => c.name)).toStrictEqual(['backend']);
-    expect(calls[0].argv).toStrictEqual(['test', '--extended', 'backend:payments']);
+    assert.deepStrictEqual(calls.map((c) => c.name), ['backend']);
+    assert.deepStrictEqual(calls[0].argv, ['test', '--extended', 'backend:payments']);
   });
 
   test('--lane reaches only the frameworks that DECLARE it; the rest are a clean skip', async () => {
@@ -465,9 +465,9 @@ describe('test-command', () => {
     const code = await runTestCommand(brand, [], { lane: 'stripe-live' });
 
     const calls = readCalls(brand);
-    expect(calls.map((c) => c.name)).toStrictEqual(['backend']);
-    expect(calls[0].argv).toStrictEqual(['test', '--lane=stripe-live']);
-    expect(code, 'a target with no such lane is not a failure').toBe(undefined);
+    assert.deepStrictEqual(calls.map((c) => c.name), ['backend']);
+    assert.deepStrictEqual(calls[0].argv, ['test', '--lane=stripe-live']);
+    assert.strictEqual(code, undefined, 'a target with no such lane is not a failure');
   });
 
   test('every test flag the root does not own reaches the target after --: --layer, --filter, --offline, an unknown one', async () => {
@@ -477,25 +477,25 @@ describe('test-command', () => {
     const code = await runTestCommand(brand, positionals.slice(1), flags);
 
     const extension = readCalls(brand).find((call) => call.name === 'extension');
-    expect(extension, 'the extension target ran').toBeTruthy();
-    expect(extension.argv[0]).toBe('test');
-    expect([...extension.argv.slice(1)].sort(), 'a layer pick from the root is never silently the full run').toStrictEqual(['--filter=x', '--key=X', '--layer=background', '--offline']);
-    expect(code).toBe(undefined);
+    assert.ok(extension, 'the extension target ran');
+    assert.strictEqual(extension.argv[0], 'test');
+    assert.deepStrictEqual([...extension.argv.slice(1)].sort(), ['--filter=x', '--key=X', '--layer=background', '--offline'], 'a layer pick from the root is never silently the full run');
+    assert.strictEqual(code, undefined);
   });
 
   test('a --lane no framework declares runs nothing and still exits clean', async () => {
     const { brand } = stageBrand({ lanes: { '@omega.js/backend': ['stripe-live'] } });
     const code = await runTestCommand(brand, [], { lane: 'nonexistent' });
 
-    expect(readCalls(brand)).toStrictEqual([]);
-    expect(code).toBe(undefined);
+    assert.deepStrictEqual(readCalls(brand), []);
+    assert.strictEqual(code, undefined);
   });
 
   test('a --lane run reaches a custom-server backend only when its framework declares the lane', async () => {
     const { brand } = stageBrand({ backend: { projectType: 'custom' }, backendScripts: { test: RECORDING_SCRIPT } });
     await runTestCommand(brand, [], { lane: 'stripe-live' });
 
-    expect(readCalls(brand), 'the backend framework declares no stripe-live lane here').toStrictEqual([]);
+    assert.deepStrictEqual(readCalls(brand), [], 'the backend framework declares no stripe-live lane here');
   });
 
   // ─── The brand's own e2e lane: suite files in test/e2e/ ───────────────────────
@@ -504,76 +504,76 @@ describe('test-command', () => {
     const code = await runTestCommand(brand, []);
 
     const calls = readCalls(brand);
-    expect(calls.map((c) => c.name), 'after every target').toStrictEqual(['backend', 'web', 'brand-e2e']);
-    expect(calls[2].pid, 'in this process, not a spawned child').toBe(process.pid);
-    expect(code).toBe(undefined);
+    assert.deepStrictEqual(calls.map((c) => c.name), ['backend', 'web', 'brand-e2e'], 'after every target');
+    assert.strictEqual(calls[2].pid, process.pid, 'in this process, not a spawned child');
+    assert.strictEqual(code, undefined);
 
     const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
-    expect(log, 'the runner reports through the walk\'s own tee').toMatch(/Results\s+2 passing/);
-    expect(log).toMatch(/Total: 2 tests in \d+ms/);
+    assert.match(log, /Results\s+2 passing/, 'the runner reports through the walk\'s own tee');
+    assert.match(log, /Total: 2 tests in \d+ms/);
   });
 
   test('the walk\'s summary carries a test/e2e row beside the targets', async () => {
     const green = stageBrand({ brandE2e: 'suite' }).brand;
     await runTestCommand(green, []);
-    expect(summaryRow(green, 'test/e2e'), 'a green suite').toMatch(/^✓ /);
+    assert.match(summaryRow(green, 'test/e2e'), /^✓ /, 'a green suite');
 
     const red = stageBrand({ brandE2e: 'failing' }).brand;
     await runTestCommand(red, []);
-    expect(summaryRow(red, 'test/e2e'), 'a failing suite').toMatch(/^✗ /);
+    assert.match(summaryRow(red, 'test/e2e'), /^✗ /, 'a failing suite');
   });
 
   test('a failing case in the test/e2e/ suite fails the whole run', async () => {
     const { brand } = stageBrand({ brandE2e: 'failing' });
     const code = await runTestCommand(brand, []);
 
-    expect(readCalls(brand).map((c) => c.name), 'the targets still ran first').toStrictEqual(['backend', 'web', 'brand-e2e']);
-    expect(code).toBe(1);
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['backend', 'web', 'brand-e2e'], 'the targets still ran first');
+    assert.strictEqual(code, 1);
     const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
-    expect(log).toMatch(/1 failing/);
+    assert.match(log, /1 failing/);
   });
 
   test('a scoped, picked or laned run never runs the test/e2e/ suite', async () => {
     const scoped = stageBrand({ brandE2e: 'suite' }).brand;
     await runTestCommand(scoped, ['framework:']);
-    expect(readCalls(scoped).some((c) => c.name === 'brand-e2e')).toBe(false);
+    assert.strictEqual(readCalls(scoped).some((c) => c.name === 'brand-e2e'), false);
 
     const picked = stageBrand({ brandE2e: 'suite' }).brand;
     await runTestCommand(picked, [], { target: 'web' });
-    expect(readCalls(picked).some((c) => c.name === 'brand-e2e')).toBe(false);
+    assert.strictEqual(readCalls(picked).some((c) => c.name === 'brand-e2e'), false);
 
     const laned = stageBrand({ brandE2e: 'suite', lanes: { '@omega.js/backend': ['stripe-live'] } }).brand;
     await runTestCommand(laned, [], { lane: 'stripe-live' });
-    expect(readCalls(laned).some((c) => c.name === 'brand-e2e')).toBe(false);
+    assert.strictEqual(readCalls(laned).some((c) => c.name === 'brand-e2e'), false);
   });
 
   test('a test/e2e/ directory with no suite file runs empty and green', async () => {
     const { brand } = stageBrand({ brandE2e: 'dir-only' });
     const code = await runTestCommand(brand, []);
 
-    expect(readCalls(brand).map((c) => c.name).sort()).toStrictEqual(['backend', 'web']);
-    expect(code).toBe(undefined);
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name).sort(), ['backend', 'web']);
+    assert.strictEqual(code, undefined);
   });
 
   test('a run.js left in test/e2e/ is ignored, never run', async () => {
     const { brand } = stageBrand({ brandE2e: 'run-js' });
     const code = await runTestCommand(brand, []);
 
-    expect(readCalls(brand).map((c) => c.name).sort(), 'no brand-e2e call: run.js never ran').toStrictEqual(['backend', 'web']);
-    expect(code).toBe(undefined);
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name).sort(), ['backend', 'web'], 'no brand-e2e call: run.js never ran');
+    assert.strictEqual(code, undefined);
   });
 
   test('a brand with no test/e2e/ at all runs its targets and nothing else', async () => {
     const { brand } = stageBrand();
     await runTestCommand(brand, []);
 
-    expect(readCalls(brand).length).toBe(2);
+    assert.strictEqual(readCalls(brand).length, 2);
   });
 
   // ─── The real CLI parse, not just the options object (#775) ──────────────────
   test('`omega test --extended full:` parses as a value-less flag and still carries the scope', async () => {
     const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
-    expect(BOOLEAN_FLAGS.includes('extended'), '--extended takes no value — it must be declared boolean').toBeTruthy();
+    assert.ok(BOOLEAN_FLAGS.includes('extended'), '--extended takes no value — it must be declared boolean');
 
     // The parse the bin really performs. Undeclared, the next token is read as
     // the flag's VALUE: `extended: 'full:'` with the scope gone, which ran every
@@ -582,8 +582,8 @@ describe('test-command', () => {
       booleans: BOOLEAN_FLAGS,
     });
 
-    expect(argv.extended).toBe(true);
-    expect(argv._, 'the scope stayed a positional').toStrictEqual(['test', 'full:']);
+    assert.strictEqual(argv.extended, true);
+    assert.deepStrictEqual(argv._, ['test', 'full:'], 'the scope stayed a positional');
 
     // …and that argv drives the fan-out for real
     const { brand } = stageBrand();
@@ -599,9 +599,9 @@ describe('test-command', () => {
     }
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
+    assert.strictEqual(calls.length, 2);
     for (const call of calls) {
-      expect(call.argv).toStrictEqual(['test', '--extended', 'full:']);
+      assert.deepStrictEqual(call.argv, ['test', '--extended', 'full:']);
     }
   });
 
@@ -609,17 +609,17 @@ describe('test-command', () => {
     const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
     const argv = require('@omega.js/devkit/argv').parseArgv(['test', '--offline', 'mgr:'], { booleans: BOOLEAN_FLAGS });
 
-    expect(argv.offline, 'undeclared, the scope is read as the flag\'s value').toBe(true);
-    expect(argv._, 'the scope stayed a positional').toStrictEqual(['test', 'mgr:']);
+    assert.strictEqual(argv.offline, true, 'undeclared, the scope is read as the flag\'s value');
+    assert.deepStrictEqual(argv._, ['test', 'mgr:'], 'the scope stayed a positional');
 
     const { brand } = stageBrand();
     const { _: positionals, ...flags } = argv;
     await runTestCommand(brand, positionals.slice(1), flags);
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
+    assert.strictEqual(calls.length, 2);
     for (const call of calls) {
-      expect([...call.argv].sort(), `${call.name} hears the flag and the scope`).toStrictEqual(['--offline', 'mgr:', 'test']);
+      assert.deepStrictEqual([...call.argv].sort(), ['--offline', 'mgr:', 'test'], `${call.name} hears the flag and the scope`);
     }
   });
 
@@ -629,23 +629,23 @@ describe('test-command', () => {
     const parse = (args) => parseArgv(args, { booleans: BOOLEAN_FLAGS });
 
     const argv = parse(['test', '--target=web,backend', '--lane=stripe-live']);
-    expect(argv.target).toBe('web,backend');
-    expect(argv.lane).toBe('stripe-live');
-    expect(BOOLEAN_FLAGS.includes('target'), 'a picker with a value must never be boolean').toBe(false);
-    expect(BOOLEAN_FLAGS.includes('lane')).toBe(false);
+    assert.strictEqual(argv.target, 'web,backend');
+    assert.strictEqual(argv.lane, 'stripe-live');
+    assert.strictEqual(BOOLEAN_FLAGS.includes('target'), false, 'a picker with a value must never be boolean');
+    assert.strictEqual(BOOLEAN_FLAGS.includes('lane'), false);
 
     // And in the SPACE-separated spelling the docs teach for the manage walk
     // (`omega manage --service publishing`), which nothing declares.
     const spaced = parse(['manage', '--service', 'publishing']);
-    expect(spaced.service).toBe('publishing');
-    expect(spaced._, 'the value is the flag\'s, never a positional').toStrictEqual(['manage']);
+    assert.strictEqual(spaced.service, 'publishing');
+    assert.deepStrictEqual(spaced._, ['manage'], 'the value is the flag\'s, never a positional');
 
     // A flag the manager never heard of rides through to the target with its
     // value intact, which is what the fan-out forwards (#920).
     const forwarded = parse(['test', '--filter', 'auth', '--dry-run']);
-    expect(forwarded.filter).toBe('auth');
-    expect(forwarded.dryRun).toBe(true);
-    expect(forwarded._).toStrictEqual(['test']);
+    assert.strictEqual(forwarded.filter, 'auth');
+    assert.strictEqual(forwarded.dryRun, true);
+    assert.deepStrictEqual(forwarded._, ['test']);
   });
 
   test('every value-LESS manage flag is declared, and the value-taking one is not', () => {
@@ -654,18 +654,18 @@ describe('test-command', () => {
     const parse = (args) => parseArgv(args, { booleans: BOOLEAN_FLAGS });
 
     for (const flag of ['verbose', 'strict', 'dry-run', 'major', 'force-fresh']) {
-      expect(BOOLEAN_FLAGS.includes(flag), `--${flag} takes no value, so it must be declared boolean`).toBeTruthy();
+      assert.ok(BOOLEAN_FLAGS.includes(flag), `--${flag} takes no value, so it must be declared boolean`);
     }
 
     // The pin: a declared boolean never eats the token after it.
     const argv = parse(['manage', '--strict', 'payment']);
-    expect(argv.strict).toBe(true);
-    expect(argv._).toStrictEqual(['manage', 'payment']);
+    assert.strictEqual(argv.strict, true);
+    assert.deepStrictEqual(argv._, ['manage', 'payment']);
 
     // --reset-assets is value-TAKING (bare = both kinds, `logos`/`templates`
     // names one), so declaring it boolean would drop the kind.
-    expect(BOOLEAN_FLAGS.includes('reset-assets')).toBe(false);
-    expect(parse(['manage', '--reset-assets', 'logos']).resetAssets).toBe('logos');
-    expect(parse(['manage', '--reset-assets']).resetAssets, 'and the bare form still means both').toBe(true);
+    assert.strictEqual(BOOLEAN_FLAGS.includes('reset-assets'), false);
+    assert.strictEqual(parse(['manage', '--reset-assets', 'logos']).resetAssets, 'logos');
+    assert.strictEqual(parse(['manage', '--reset-assets']).resetAssets, true, 'and the bare form still means both');
   });
 });

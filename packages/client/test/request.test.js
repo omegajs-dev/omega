@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const http = require('node:http');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -58,7 +59,7 @@ describe('request', () => {
       await beforeHook();
       await beforeEachHook();
       t.after(afterEachHook);
-      expect(() => createRequest({})).toThrow(/getApiUrl and getIdToken/);
+      assert.throws(() => createRequest({}), { message: /getApiUrl and getIdToken/ });
     });
 
     test('Request Module > should default to POST when a body is present (GET with a body is a guaranteed fetch TypeError)', async (t) => {
@@ -74,8 +75,8 @@ describe('request', () => {
       await request('/omega/marketing/contact', { auth: false, body: { email: 'a@b.co' } });
       await request('/omega/verts/serve', { auth: false });
 
-      expect(calls[0].options.method, 'body and no method infers POST').toBe('POST');
-      expect(calls[1].options.method, 'no body stays GET').toBe('GET');
+      assert.strictEqual(calls[0].options.method, 'POST', 'body and no method infers POST');
+      assert.strictEqual(calls[1].options.method, 'GET', 'no body stays GET');
     });
 
     test('Request Module > should resolve route-relative paths through getApiUrl and attach a Bearer token', async (t) => {
@@ -90,11 +91,11 @@ describe('request', () => {
 
       const data = await request('/omega/user/token', { method: 'POST', body: {} });
 
-      expect(calls[0].url).toBe('https://api.example.com/omega/user/token');
-      expect(calls[0].options.headers['Authorization']).toBe('Bearer id-token-123');
-      expect(calls[0].options.headers['Content-Type']).toBe('application/json');
-      expect(calls[0].options.body).toBe('{}');
-      expect(data.token).toBe('abc');
+      assert.strictEqual(calls[0].url, 'https://api.example.com/omega/user/token');
+      assert.strictEqual(calls[0].options.headers['Authorization'], 'Bearer id-token-123');
+      assert.strictEqual(calls[0].options.headers['Content-Type'], 'application/json');
+      assert.strictEqual(calls[0].options.body, '{}');
+      assert.strictEqual(data.token, 'abc');
     });
 
     test('Request Module > a default Pages brand composes a route under its omega_api Cloud Functions address', async (t) => {
@@ -111,7 +112,7 @@ describe('request', () => {
 
       await omega.request('/omega/health', { auth: false });
 
-      expect(calls[0].url).toBe('https://us-central1-omegajs-playground.cloudfunctions.net/omega_api/omega/health');
+      assert.strictEqual(calls[0].url, 'https://us-central1-omegajs-playground.cloudfunctions.net/omega_api/omega/health');
     });
 
     test('Request Module > should pass absolute urls through untouched', async (t) => {
@@ -125,7 +126,7 @@ describe('request', () => {
       });
 
       await request('https://elsewhere.example.com/thing', { auth: false });
-      expect(calls[0].url).toBe('https://elsewhere.example.com/thing');
+      assert.strictEqual(calls[0].url, 'https://elsewhere.example.com/thing');
     });
 
     test('Request Module > should skip Authorization with auth: false', async (t) => {
@@ -139,7 +140,7 @@ describe('request', () => {
       });
 
       await request('/omega/verts/serve', { auth: false });
-      expect(calls[0].options.headers['Authorization']).toBe(undefined);
+      assert.strictEqual(calls[0].options.headers['Authorization'], undefined);
     });
 
     test('Request Module > should send without Authorization when signed out (getIdToken null)', async (t) => {
@@ -153,7 +154,7 @@ describe('request', () => {
       });
 
       await request('/omega/public');
-      expect(calls[0].options.headers['Authorization']).toBe(undefined);
+      assert.strictEqual(calls[0].options.headers['Authorization'], undefined);
     });
 
     test('Request Module > wakeup: the ping carries the param, skips the token, and never awaits a body', async (t) => {
@@ -169,10 +170,10 @@ describe('request', () => {
 
       const answer = await request('/omega/payments/intent', { wakeup: true });
 
-      expect(calls[0].url, 'the param the backend middleware reads rides the url').toBe('https://api.example.com/omega/payments/intent?wakeup=true');
-      expect(calls[0].options.method, 'a wakeup is a GET').toBe('GET');
-      expect(tokenAsked, 'the middleware answers a wakeup before it authenticates, so no token is minted for it').toBe(false);
-      expect(answer, 'nothing is read back — the caller is not waiting on an answer').toBe(undefined);
+      assert.strictEqual(calls[0].url, 'https://api.example.com/omega/payments/intent?wakeup=true', 'the param the backend middleware reads rides the url');
+      assert.strictEqual(calls[0].options.method, 'GET', 'a wakeup is a GET');
+      assert.strictEqual(tokenAsked, false, 'the middleware answers a wakeup before it authenticates, so no token is minted for it');
+      assert.strictEqual(answer, undefined, 'nothing is read back — the caller is not waiting on an answer');
     });
 
     test('Request Module > wakeup: the ONE route every surface pings is exported here, route-relative', async (t) => {
@@ -191,11 +192,11 @@ describe('request', () => {
         getIdToken: () => null,
       });
 
-      expect(WAKEUP_ROUTE.startsWith('/'), 'route-relative, never a host').toBe(true);
+      assert.strictEqual(WAKEUP_ROUTE.startsWith('/'), true, 'route-relative, never a host');
 
       await request(WAKEUP_ROUTE, { wakeup: true });
 
-      expect(calls[0].url, 'it resolves through the caller\'s own api url').toBe(`https://api.example.com${WAKEUP_ROUTE}?wakeup=true`);
+      assert.strictEqual(calls[0].url, `https://api.example.com${WAKEUP_ROUTE}?wakeup=true`, 'it resolves through the caller\'s own api url');
     });
 
     test('Request Module > wakeup: an existing query string keeps its params', async (t) => {
@@ -210,7 +211,7 @@ describe('request', () => {
 
       await request('https://api.example.com/omega/payments/intent?product=premium', { wakeup: true });
 
-      expect(calls[0].url).toBe('https://api.example.com/omega/payments/intent?product=premium&wakeup=true');
+      assert.strictEqual(calls[0].url, 'https://api.example.com/omega/payments/intent?product=premium&wakeup=true');
     });
 
     test('Request Module > wakeup: a dead network resolves instead of throwing', async (t) => {
@@ -245,10 +246,10 @@ describe('request', () => {
         const error = await request(url, { auth: false, timeout: 200 }).catch((e) => e);
         const elapsed = Date.now() - started;
 
-        expect(error instanceof Error, 'the request rejected').toBeTruthy();
-        expect(['AbortError', 'TimeoutError'].includes(error.name), `an abort, not a ${error.name}: ${error.message}`).toBeTruthy();
-        expect(received, 'the request reached the server before it aborted').toStrictEqual(['/never']);
-        expect(elapsed >= 150 && elapsed < 2000, `aborted at the timeout, took ${elapsed}ms`).toBeTruthy();
+        assert.ok(error instanceof Error, 'the request rejected');
+        assert.ok(['AbortError', 'TimeoutError'].includes(error.name), `an abort, not a ${error.name}: ${error.message}`);
+        assert.deepStrictEqual(received, ['/never'], 'the request reached the server before it aborted');
+        assert.ok(elapsed >= 150 && elapsed < 2000, `aborted at the timeout, took ${elapsed}ms`);
       } finally {
         AbortSignal.timeout = original;
         server.closeAllConnections();
@@ -280,8 +281,8 @@ describe('request', () => {
         const error = await Promise.race([request(url, { auth: false, timeout: 200 }).then(() => new Error('RESOLVED'), (e) => e), stalled]);
         const elapsed = Date.now() - started;
 
-        expect(['AbortError', 'TimeoutError'].includes(error.name), `an abort, not ${error.name}: ${error.message}`).toBeTruthy();
-        expect(elapsed >= 150 && elapsed < 2000, `aborted at the timeout, took ${elapsed}ms`).toBeTruthy();
+        assert.ok(['AbortError', 'TimeoutError'].includes(error.name), `an abort, not ${error.name}: ${error.message}`);
+        assert.ok(elapsed >= 150 && elapsed < 2000, `aborted at the timeout, took ${elapsed}ms`);
       } finally {
         clearTimeout(hang);
         AbortSignal.timeout = original;
@@ -306,10 +307,10 @@ describe('request', () => {
       });
 
       const error = await request('/omega/user/token', { method: 'POST' }).catch(e => e);
-      expect(error instanceof Error).toBeTruthy();
-      expect(error.message).toBe('Unauthorized caller');
-      expect(error.code).toBe(401);
-      expect(error.data.message).toBe('Unauthorized caller');
+      assert.ok(error instanceof Error);
+      assert.strictEqual(error.message, 'Unauthorized caller');
+      assert.strictEqual(error.code, 401);
+      assert.strictEqual(error.data.message, 'Unauthorized caller');
     });
 
     test('Request Module > should probe the session on a 401 and still reject the request (#798)', async (t) => {
@@ -330,15 +331,15 @@ describe('request', () => {
       });
 
       const error = await request('/omega/user/token', { method: 'POST' }).catch(e => e);
-      expect(probes.length, 'a 401 is a moment of doubt').toBe(1);
-      expect(error.code, 'and the caller still gets its error, unchanged').toBe(401);
+      assert.strictEqual(probes.length, 1, 'a 401 is a moment of doubt');
+      assert.strictEqual(error.code, 401, 'and the caller still gets its error, unchanged');
 
       // A public route's 401 is not this user's session: nothing was sent for it
       await request('/omega/verts/serve', { auth: false }).catch(e => e);
-      expect(probes.length, 'auth: false never probes').toBe(1);
+      assert.strictEqual(probes.length, 1, 'auth: false never probes');
 
       await request('/omega/user/thing').catch(e => e);
-      expect(probes.length, 'a 403 is an authorization answer, not a dead session').toBe(1);
+      assert.strictEqual(probes.length, 1, 'a 403 is an authorization answer, not a dead session');
     });
 
     test('Request Module > should parse omega-properties and call onProperties on success AND error', async (t) => {
@@ -360,9 +361,9 @@ describe('request', () => {
       await request('/omega/a');
       await request('/omega/b').catch(e => e);
 
-      expect(seen.length).toBe(2);
-      expect(seen[0].usage.current.credits.monthly).toBe(5);
-      expect(seen[1].code).toBe(429);
+      assert.strictEqual(seen.length, 2);
+      assert.strictEqual(seen[0].usage.current.credits.monthly, 5);
+      assert.strictEqual(seen[1].code, 429);
     });
 
     test('Request Module > should return the complete shape with output: complete', async (t) => {
@@ -376,9 +377,9 @@ describe('request', () => {
       });
 
       const complete = await request('/omega/things', { method: 'POST', output: 'complete' });
-      expect(complete.status).toBe(201);
-      expect(complete.ok).toBe(true);
-      expect(complete.data.id).toBe('x');
+      assert.strictEqual(complete.status, 201);
+      assert.strictEqual(complete.ok, true);
+      assert.strictEqual(complete.data.id, 'x');
     });
 
     test('Request Module > mergeUsageIntoBindings should merge current + limits into the usage key', async (t) => {
@@ -396,8 +397,8 @@ describe('request', () => {
         usage: { current: { credits: { monthly: 6 } }, limits: { credits: 100 } },
       });
 
-      expect(updates.length).toBe(1);
-      expect(updates[0].usage.credits).toStrictEqual({ monthly: 6, daily: 1, limit: 100 });
+      assert.strictEqual(updates.length, 1);
+      assert.deepStrictEqual(updates[0].usage.credits, { monthly: 6, daily: 1, limit: 100 });
     });
 
     test('Request Module > mergeUsageIntoBindings should no-op without usage counters', async (t) => {
@@ -410,7 +411,7 @@ describe('request', () => {
       mergeUsageIntoBindings(bindings, null);
       mergeUsageIntoBindings(bindings, { usage: { current: {} } });
 
-      expect(updates.length).toBe(0);
+      assert.strictEqual(updates.length, 0);
     });
 
     test('Request Module > mergeUsageIntoBindings should keep the seeded limit when the payload omits a feature limit (wave-4 F8)', async (t) => {
@@ -428,13 +429,13 @@ describe('request', () => {
         usage: { current: { credits: { monthly: 6 } }, limits: {} },
       });
 
-      expect(updates[0].usage.credits).toStrictEqual({ monthly: 6, limit: 50 });
+      assert.deepStrictEqual(updates[0].usage.credits, { monthly: 6, limit: 50 });
 
       // An explicit server limit of 0 still wins (?? keeps 0, only null/undefined fall back)
       mergeUsageIntoBindings(bindings, {
         usage: { current: { credits: { monthly: 6 } }, limits: { credits: 0 } },
       });
-      expect(updates[1].usage.credits.limit).toBe(0);
+      assert.strictEqual(updates[1].usage.credits.limit, 0);
     });
   }
 });

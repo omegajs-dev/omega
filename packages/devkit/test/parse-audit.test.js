@@ -4,7 +4,8 @@
  * false-positives on valid CJS, ESM, or shebang'd sources, and without
  * descending into build-output dirs.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -43,10 +44,10 @@ describe('parse-audit', () => {
     cleanup(t, root);
 
     const { checked, failures } = parseAuditTree(root);
-    expect(checked).toBe(4);
-    expect(failures.length).toBe(1);
-    expect(failures[0].file).toBe(path.join('cli', 'broken.js'));
-    expect(failures[0].error).toMatch(/Invalid regular expression flags|Unexpected/);
+    assert.strictEqual(checked, 4);
+    assert.strictEqual(failures.length, 1);
+    assert.strictEqual(failures[0].file, path.join('cli', 'broken.js'));
+    assert.match(failures[0].error, /Invalid regular expression flags|Unexpected/);
   });
 
   test('parse-audit: of three ES module files, names the broken one and passes the other two', (t) => {
@@ -59,8 +60,8 @@ describe('parse-audit', () => {
 
     const { checked, failures } = parseAuditTree(root);
 
-    expect(checked).toBe(3);
-    expect(failures.map((failure) => failure.file)).toStrictEqual([path.join('routes', 'broken.js')]);
+    assert.strictEqual(checked, 3);
+    assert.deepStrictEqual(failures.map((failure) => failure.file), [path.join('routes', 'broken.js')]);
   });
 
   test('parse-audit: skips build-output dirs by default, honors custom skipDirs', (t) => {
@@ -74,13 +75,13 @@ describe('parse-audit', () => {
 
     // Defaults: node_modules + dist skipped; _backup is NOT in the default list
     const withDefaults = parseAuditTree(root);
-    expect(withDefaults.checked).toBe(2);
-    expect(withDefaults.failures.length).toBe(1);
-    expect(withDefaults.failures[0].file).toBe(path.join('_backup', 'broken.js'));
+    assert.strictEqual(withDefaults.checked, 2);
+    assert.strictEqual(withDefaults.failures.length, 1);
+    assert.strictEqual(withDefaults.failures[0].file, path.join('_backup', 'broken.js'));
 
     // Custom list replaces the defaults
     const custom = parseAuditTree(root, { skipDirs: ['node_modules', 'dist', '_backup'] });
-    expect(custom.checked).toBe(1);
-    expect(custom.failures.length).toBe(0);
+    assert.strictEqual(custom.checked, 1);
+    assert.strictEqual(custom.failures.length, 0);
   });
 });

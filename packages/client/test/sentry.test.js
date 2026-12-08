@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -28,14 +29,14 @@ describe('sentry', () => {
     await beforeEachHook();
     // @omega.js/extension's build bakes the app's package version into the blob.
     const options = await initOptions({ version: '1.2.3', buildTime: 1755648000000 });
-    expect(options.release).toBe('test@1.2.3');
+    assert.strictEqual(options.release, 'test@1.2.3');
   });
 
   test('Sentry release tagging > should fall back to the build stamp on a host whose blob carries no version', async () => {
     await beforeEachHook();
     // @omega.js/web and the @omega.js/desktop renderer ship no version yet.
     const options = await initOptions({ buildTime: 1755648000000 });
-    expect(options.release).toBe('test@1755648000000');
+    assert.strictEqual(options.release, 'test@1755648000000');
   });
 
   // #817: the environment an event is tagged with comes from the ONE environment
@@ -44,7 +45,7 @@ describe('sentry', () => {
   test('Sentry environment tagging > should tag the environment the one surface answers', async () => {
     await beforeEachHook();
     const options = await initOptions({ environment: 'development' });
-    expect(options.environment).toBe('development');
+    assert.strictEqual(options.environment, 'development');
   });
 
   test('Sentry environment tagging > should refuse to initialize by name when the artifact baked no environment', async () => {
@@ -56,6 +57,6 @@ describe('sentry', () => {
     // says which fact is missing instead of tagging every event `undefined`.
     await omega.initialize({ ...withoutEnvironment, serviceWorker: { enabled: false } });
 
-    await expect((() => omega.sentry.init({ dsn: 'https://key@o1.ingest.sentry.io/1' }))()).rejects.toThrow(/OMEGA_ENVIRONMENT/);
+    await assert.rejects((() => omega.sentry.init({ dsn: 'https://key@o1.ingest.sentry.io/1' }))(), { message: /OMEGA_ENVIRONMENT/ });
   });
 });

@@ -1,6 +1,7 @@
 // Unit tests for src/logger.js — timestamped, tag-scoped console logger.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const path = require('node:path');
 const chalk = require('chalk').default;
@@ -27,17 +28,17 @@ describe('logger', () => {
   test('exposes log/error/warn/info methods and chalk as .format', () => {
     const logger = new Logger('unit');
     ['log', 'error', 'warn', 'info'].forEach((method) => {
-      expect(typeof logger[method]).toBe('function');
+      assert.strictEqual(typeof logger[method], 'function');
     });
-    expect(logger.format).toBe(chalk);
+    assert.strictEqual(logger.format, chalk);
   });
 
   test('log() prints [HH:MM:SS] [@omega.js/<package>:name] message via console.log', () => {
     const logger = new Logger('my-scope');
     const line = captureConsole('log', () => logger.log('hello there'));
     // Constructed from this file, so the package segment is devkit's own name.
-    expect(line).toMatch(/^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/devkit:my-scope\] /);
-    expect(line).toMatch(/hello there/);
+    assert.match(line, /^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/devkit:my-scope\] /);
+    assert.match(line, /hello there/);
   });
 
   test('the package segment comes from the CONSTRUCTING file\'s nearest package.json', () => {
@@ -51,7 +52,7 @@ describe('logger', () => {
 
     const logger = require(path.join(dir, 'construct.js'))();
     const line = captureConsole('log', () => logger.log('from a pretend package'));
-    expect(line).toMatch(/^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/pretend:watcher\] /);
+    assert.match(line, /^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/pretend:watcher\] /);
 
     jetpack.remove(root);
   });
@@ -70,15 +71,15 @@ describe('logger', () => {
       Error.stackTraceLimit = originalLimit;
     }
     const line = captureConsole('log', () => logger.log('still logs'));
-    expect(line).toMatch(/^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/devkit:orphan\] /);
-    expect(line).toMatch(/still logs/);
+    assert.match(line, /^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/devkit:orphan\] /);
+    assert.match(line, /still logs/);
   });
 
   test('error() renders Error instances as their stack', () => {
     const logger = new Logger('boom-scope');
     const line = captureConsole('error', () => logger.error(new Error('boom')));
-    expect(line).toMatch(/Error: boom/);
-    expect(line).toMatch(/at /); // stack frames present
+    assert.match(line, /Error: boom/);
+    assert.match(line, /at /); // stack frames present
   });
 
   test('non-string, non-Error args pass through untouched', () => {
@@ -94,8 +95,8 @@ describe('logger', () => {
     } finally {
       console.log = original;
     }
-    expect(captured[1]).toBe(payload);
-    expect(captured[2]).toBe(42);
+    assert.strictEqual(captured[1], payload);
+    assert.strictEqual(captured[2], 42);
   });
 
   test('debug() prints only while OMEGA_DEBUG is set, read live per line', (t) => {
@@ -118,7 +119,7 @@ describe('logger', () => {
       console.debug = original;
     }
 
-    expect(lines.length).toBe(1);
-    expect(lines[0]).toMatch(/^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/devkit:debug-scope\] shown$/);
+    assert.strictEqual(lines.length, 1);
+    assert.match(lines[0], /^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/devkit:debug-scope\] shown$/);
   });
 });

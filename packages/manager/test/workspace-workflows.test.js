@@ -8,7 +8,8 @@
 // hold is the manage-lane framing this op owns — which targets count as live,
 // the dir surviving the key, and the dry run.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -66,12 +67,12 @@ const composed = (root) => (jetpack.list(path.join(root, '.github', 'workflows')
 
 describe('workspace-workflows', () => {
   test('workflows op is registered in the workspace OPERATIONS', () => {
-    expect(OPERATIONS.workspace.some((op) => op.name === 'workflows' && op.ensure === true)).toBeTruthy();
+    assert.ok(OPERATIONS.workspace.some((op) => op.name === 'workflows' && op.ensure === true));
   });
 
   test('workflows: a target dropped from the config loses its composed files, the dir survives', async () => {
     const root = stageBrand(['web', 'extension']);
-    expect(composed(root)).toStrictEqual(['extension-build.yml', 'web-build.yml']);
+    assert.deepStrictEqual(composed(root), ['extension-build.yml', 'web-build.yml']);
 
     // `targets.extension` is gone from omega.json5; targets/extension/ is still
     // on disk (whole-dir removal is deliberately not ours) so discovery finds it
@@ -82,9 +83,9 @@ describe('workspace-workflows', () => {
 
     const result = await workflowsOp(context(root, discovered, ['web']));
 
-    expect(result.output.workflows.removed).toBe(1);
-    expect(composed(root)).toStrictEqual(['web-build.yml']);
-    expect(fs.existsSync(path.join(root, 'targets', 'extension'))).toBe(true);
+    assert.strictEqual(result.output.workflows.removed, 1);
+    assert.deepStrictEqual(composed(root), ['web-build.yml']);
+    assert.strictEqual(fs.existsSync(path.join(root, 'targets', 'extension')), true);
   });
 
   test('workflows: every enabled target keeps its files, and the rerun removes nothing', async () => {
@@ -94,14 +95,14 @@ describe('workspace-workflows', () => {
       { name: 'extension', target: 'extension' },
     ];
 
-    expect(await workflowsOp(context(root, discovered, ['web', 'extension']))).toBe(null);
-    expect(composed(root)).toStrictEqual(['extension-build.yml', 'web-build.yml']);
+    assert.strictEqual(await workflowsOp(context(root, discovered, ['web', 'extension'])), null);
+    assert.deepStrictEqual(composed(root), ['extension-build.yml', 'web-build.yml']);
 
     // Set → unset → rerun: one removal, then a converged no-op
     const dropped = await workflowsOp(context(root, discovered, ['web']));
-    expect(dropped.output.workflows.removed).toBe(1);
-    expect(await workflowsOp(context(root, discovered, ['web']))).toBe(null);
-    expect(composed(root)).toStrictEqual(['web-build.yml']);
+    assert.strictEqual(dropped.output.workflows.removed, 1);
+    assert.strictEqual(await workflowsOp(context(root, discovered, ['web'])), null);
+    assert.deepStrictEqual(composed(root), ['web-build.yml']);
   });
 
   test('workflows: a declared custom target is live — it has no framework to compose with', async () => {
@@ -111,8 +112,8 @@ describe('workspace-workflows', () => {
       { name: 'render-api', target: null, custom: true },
     ];
 
-    expect(await workflowsOp(context(root, discovered, ['web', 'render-api']))).toBe(null);
-    expect(composed(root)).toStrictEqual(['web-build.yml']);
+    assert.strictEqual(await workflowsOp(context(root, discovered, ['web', 'render-api'])), null);
+    assert.deepStrictEqual(composed(root), ['web-build.yml']);
   });
 
   test('workflows: a dry run names the files and deletes nothing', async () => {
@@ -121,7 +122,7 @@ describe('workspace-workflows', () => {
 
     const result = await workflowsOp(context(root, discovered, [], { dryRun: true }));
 
-    expect(result.output.workflows.planned).toBe(1);
-    expect(composed(root)).toStrictEqual(['extension-build.yml']);
+    assert.strictEqual(result.output.workflows.planned, 1);
+    assert.deepStrictEqual(composed(root), ['extension-build.yml']);
   });
 });

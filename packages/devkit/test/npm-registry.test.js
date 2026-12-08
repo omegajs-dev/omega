@@ -1,7 +1,8 @@
 // Unit tests for src/npm-registry.js — registry reads over real HTTP against a
 // local server (no live-registry dependency, no mocks).
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const http = require('http');
 const { getPackageManifest, getLatestVersion } = require('../src/npm-registry');
 
@@ -33,27 +34,27 @@ function withServer(fn) {
 describe('npm-registry', () => {
   test('getPackageManifest returns the full latest manifest', () => withServer(async (registryUrl) => {
     const manifest = await getPackageManifest('left-pad', { registryUrl });
-    expect(manifest.version).toBe('9.9.9');
-    expect(manifest.peerDependencies).toStrictEqual({ chalk: '^5.0.0' });
+    assert.strictEqual(manifest.version, '9.9.9');
+    assert.deepStrictEqual(manifest.peerDependencies, { chalk: '^5.0.0' });
   }));
 
   test('scoped package names keep the leading @ and encode the slash', () => withServer(async (registryUrl) => {
     const manifest = await getPackageManifest('@omega.js/backend', { registryUrl });
-    expect(manifest.name).toBe('@omega.js/backend');
+    assert.strictEqual(manifest.name, '@omega.js/backend');
   }));
 
   test('getLatestVersion returns the version string', () => withServer(async (registryUrl) => {
-    expect(await getLatestVersion('left-pad', { registryUrl })).toBe('9.9.9');
+    assert.strictEqual(await getLatestVersion('left-pad', { registryUrl }), '9.9.9');
   }));
 
   test('unknown package (404) resolves null, never throws', () => withServer(async (registryUrl) => {
-    expect(await getPackageManifest('no-such-package', { registryUrl })).toBe(null);
-    expect(await getLatestVersion('no-such-package', { registryUrl })).toBe(null);
+    assert.strictEqual(await getPackageManifest('no-such-package', { registryUrl }), null);
+    assert.strictEqual(await getLatestVersion('no-such-package', { registryUrl }), null);
   }));
 
   test('unreachable registry resolves null, never throws', async () => {
     // Port 1 is never listening — connection refused is the expected condition
     const manifest = await getPackageManifest('left-pad', { registryUrl: 'http://127.0.0.1:1', timeout: 2000 });
-    expect(manifest).toBe(null);
+    assert.strictEqual(manifest, null);
   });
 });

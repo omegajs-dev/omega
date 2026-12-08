@@ -12,7 +12,8 @@
  * spawn's does.
  */
 
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -94,26 +95,26 @@ describe('refresh-cleanup', () => {
   test('a refresh whose child fails the tools/list read answers with the failure', async () => {
     const result = await callTool('router__refresh_upstream', { name: 'fixture-broken-list' });
 
-    expect(result.isError).toBe(true);
+    assert.strictEqual(result.isError, true);
     // The fixture's own words: the child handshaked and answered, so what failed
     // is the read, not the connect.
-    expect(result.text).toMatch(/Refresh failed for "fixture-broken-list": .*tools\/list is unavailable/);
+    assert.match(result.text, /Refresh failed for "fixture-broken-list": .*tools\/list is unavailable/);
   });
 
   test('the failed refresh child does not outlive the call', () => {
     // The failure path closes the transport, which ends the child's stdin and
     // waits for it to go. Nothing else would ever stop it: the fixture's server
     // holds its own loop open, so a leaked child lives until the router exits.
-    expect(liveChildren(), 'the one-shot child was terminated').toStrictEqual([]);
+    assert.deepStrictEqual(liveChildren(), [], 'the one-shot child was terminated');
   });
 
   test('the failed refresh is recorded in last_error', async () => {
     const rows = JSON.parse((await callTool('router__list_upstreams', {})).text);
     const row = rows.find((entry) => entry.name === 'fixture-broken-list');
 
-    expect(row.last_error).toMatch(/tools\/list is unavailable/);
+    assert.match(row.last_error, /tools\/list is unavailable/);
     // The refresh runs its own one-shot client; the session's own slot stays cold.
-    expect(row.spawned).toBe(false);
+    assert.strictEqual(row.spawned, false);
   });
 
   test('a later successful refresh clears last_error', async () => {
@@ -130,9 +131,9 @@ describe('refresh-cleanup', () => {
     );
 
     const result = await callTool('router__refresh_upstream', { name: 'fixture-broken-list' });
-    expect(result.isError, result.text).toBe(false);
+    assert.strictEqual(result.isError, false, result.text);
 
     const rows = JSON.parse((await callTool('router__list_upstreams', {})).text);
-    expect(rows.find((entry) => entry.name === 'fixture-broken-list').last_error).toBe(null);
+    assert.strictEqual(rows.find((entry) => entry.name === 'fixture-broken-list').last_error, null);
   });
 });

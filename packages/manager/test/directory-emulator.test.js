@@ -16,7 +16,8 @@
  * the firebase CLI or a JVM, matching how every other emulator-dependent lane
  * in this repo handles a missing tool.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const os = require('node:os');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -154,9 +155,9 @@ describe('directory-emulator', () => {
   test('the fixture names its parent the way a brand does: company.id resolves through the registry (#677)', () => {
     const company = resolveCompany(BRAND_ROOT, brandConfig(70));
 
-    expect(company.id).toBe(COMPANY_ID);
-    expect(company.root, 'the registered parent root is what the resolver answers').toBe(COMPANY_ROOT);
-    expect(company.name).toBe('Parent Brand');
+    assert.strictEqual(company.id, COMPANY_ID);
+    assert.strictEqual(company.root, COMPANY_ROOT, 'the registered parent root is what the resolver answers');
+    assert.strictEqual(company.name, 'Parent Brand');
   });
 
   test('directory: a config price change lands in the parent doc; an unchanged config writes nothing', laneOptions, async (t) => {
@@ -174,38 +175,38 @@ describe('directory-emulator', () => {
 
     // ── First walk: the entry is created ──────────────────────────────────────
     const created = await runService(brandConfig(70), db);
-    expect(created.status).toBe('success');
-    expect(created.output.entry.updated, 'the seeded doc already existed, so this is an update').toBe(true);
+    assert.strictEqual(created.status, 'success');
+    assert.strictEqual(created.output.entry.updated, true, 'the seeded doc already existed, so this is an update');
 
     let doc = await db.getDoc(DOC_PATH);
-    expect(doc.sponsorships.prices['guest-post']).toBe(70);
-    expect(doc.brand).toStrictEqual({ id: BRAND_ID, name: 'Emulator Brand', url: 'https://emulator-brand.test' });
-    expect(doc.github).toStrictEqual({ owner: 'emulator-org', name: `${BRAND_ID}-omega`, slug: `emulator-org/${BRAND_ID}-omega` });
-    expect(doc.orderCount, 'the hub-owned field survived the push').toBe(7);
+    assert.strictEqual(doc.sponsorships.prices['guest-post'], 70);
+    assert.deepStrictEqual(doc.brand, { id: BRAND_ID, name: 'Emulator Brand', url: 'https://emulator-brand.test' });
+    assert.deepStrictEqual(doc.github, { owner: 'emulator-org', name: `${BRAND_ID}-omega`, slug: `emulator-org/${BRAND_ID}-omega` });
+    assert.strictEqual(doc.orderCount, 7, 'the hub-owned field survived the push');
 
     // ── Second walk, unchanged config: zero writes, untouched document ────────
     const settled = await db.updateTime(DOC_PATH);
     const writesBefore = db.writes;
 
     const rerun = await runService(brandConfig(70), db);
-    expect(rerun.status).toBe('success');
-    expect(rerun.output.entry.synced).toBe(true);
-    expect(db.writes, 'an unchanged config performs no write').toBe(writesBefore);
-    expect(await db.updateTime(DOC_PATH), 'the parent document was not touched').toBe(settled);
+    assert.strictEqual(rerun.status, 'success');
+    assert.strictEqual(rerun.output.entry.synced, true);
+    assert.strictEqual(db.writes, writesBefore, 'an unchanged config performs no write');
+    assert.strictEqual(await db.updateTime(DOC_PATH), settled, 'the parent document was not touched');
 
     // ── Third walk, a price change: it lands ──────────────────────────────────
     const changed = await runService(brandConfig(95), db);
-    expect(changed.output.entry.updated).toBe(true);
-    expect(db.writes, 'exactly one write for one change').toBe(writesBefore + 1);
+    assert.strictEqual(changed.output.entry.updated, true);
+    assert.strictEqual(db.writes, writesBefore + 1, 'exactly one write for one change');
 
     doc = await db.getDoc(DOC_PATH);
-    expect(doc.sponsorships.prices['guest-post'], 'the new price is live in the parent doc').toBe(95);
-    expect(doc.sponsorships.prices['link-insertion'], 'the untouched placement kept its price').toBe(50);
-    expect(doc.orderCount, 'the hub-owned field survived again').toBe(7);
+    assert.strictEqual(doc.sponsorships.prices['guest-post'], 95, 'the new price is live in the parent doc');
+    assert.strictEqual(doc.sponsorships.prices['link-insertion'], 50, 'the untouched placement kept its price');
+    assert.strictEqual(doc.orderCount, 7, 'the hub-owned field survived again');
 
     // ── Fourth walk: converged again ─────────────────────────────────────────
     const converged = await runService(brandConfig(95), db);
-    expect(converged.output.entry.synced).toBe(true);
-    expect(db.writes, 'the push is idempotent').toBe(writesBefore + 1);
+    assert.strictEqual(converged.output.entry.synced, true);
+    assert.strictEqual(db.writes, writesBefore + 1, 'the push is idempotent');
   });
 });

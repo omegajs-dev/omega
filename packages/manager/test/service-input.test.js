@@ -8,7 +8,8 @@
 // service with declared inputs routes through this helper, and the gate's
 // wording has exactly one home.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -148,7 +149,7 @@ describe('service-input', () => {
     process.env[VAR] = 'already-set';
     try {
       const gate = await requestServiceInput({ brandRoot: '/nope', brandConfig: {}, options: {} }, fakeSpec());
-      expect(gate).toBe(null);
+      assert.strictEqual(gate, null);
     } finally {
       cleanup(VAR);
     }
@@ -162,12 +163,12 @@ describe('service-input', () => {
     ));
     const gate = await captured.result;
 
-    expect(gate.skip).toBe(true);
-    expect(gate.missingEnv).toStrictEqual([VAR, VAR2]);
-    expect(gate.reason).toMatch(new RegExp(`${VAR}, ${VAR2}`));
-    expect(gate.reason).toMatch(/rerun interactively/);
+    assert.strictEqual(gate.skip, true);
+    assert.deepStrictEqual(gate.missingEnv, [VAR, VAR2]);
+    assert.match(gate.reason, new RegExp(`${VAR}, ${VAR2}`));
+    assert.match(gate.reason, /rerun interactively/);
     // Loud: the skip NAMES the keys on its own line, never a silent step-aside
-    expect(captured.lines.join('\n')).toMatch(new RegExp(`${VAR}.*${VAR2}`));
+    assert.match(captured.lines.join('\n'), new RegExp(`${VAR}.*${VAR2}`));
   });
 
   test('service-input: dry run never prompts, even on a TTY', async () => {
@@ -178,8 +179,8 @@ describe('service-input', () => {
         { brandRoot: '/nope', brandConfig: {}, options: { dryRun: true } },
         fakeSpec(),
       );
-      expect(gate.skip).toBe(true);
-      expect(gate.missingEnv).toStrictEqual([VAR]);
+      assert.strictEqual(gate.skip, true);
+      assert.deepStrictEqual(gate.missingEnv, [VAR]);
     } finally {
       tty.close();
     }
@@ -197,13 +198,13 @@ describe('service-input', () => {
       await tty.answer(`Paste ${VAR}`, 'pasted-value\r');
       const gate = await run;
 
-      expect(gate).toBe(null);
-      expect(process.env[VAR]).toBe('pasted-value');
+      assert.strictEqual(gate, null);
+      assert.strictEqual(process.env[VAR], 'pasted-value');
       const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-      expect(env).toMatch(/EXISTING_KEY="keep-me"/);
-      expect(env).toMatch(new RegExp(`${VAR}="pasted-value"`));
+      assert.match(env, /EXISTING_KEY="keep-me"/);
+      assert.match(env, new RegExp(`${VAR}="pasted-value"`));
       // Providing never disables anything
-      expect(readConfigSource(brandRoot)).not.toMatch(/enabled/);
+      assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
     } finally {
       tty.close();
       cleanup(VAR);
@@ -221,12 +222,12 @@ describe('service-input', () => {
       await tty.answer('Set up now?', `${DOWN}\r`);      // Skip for now
       const gate = await run;
 
-      expect(gate.skip).toBe(true);
-      expect(gate.disabled).toBe(undefined);
-      expect(gate.missingEnv).toStrictEqual([VAR]);
-      expect(process.env[VAR]).toBe(undefined);
-      expect(fs.existsSync(path.join(brandRoot, '.env'))).toBe(false);
-      expect(readConfigSource(brandRoot)).not.toMatch(/enabled/);
+      assert.strictEqual(gate.skip, true);
+      assert.strictEqual(gate.disabled, undefined);
+      assert.deepStrictEqual(gate.missingEnv, [VAR]);
+      assert.strictEqual(process.env[VAR], undefined);
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
+      assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
     } finally {
       tty.close();
       cleanup(VAR);
@@ -245,16 +246,16 @@ describe('service-input', () => {
       await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
       const gate = await run;
 
-      expect(gate.skip).toBe(true);
-      expect(gate.disabled).toBe(true);
-      expect(gate.reason).toMatch(/fake\.enabled/);
+      assert.strictEqual(gate.skip, true);
+      assert.strictEqual(gate.disabled, true);
+      assert.match(gate.reason, /fake\.enabled/);
       // Permanent: written to config (comments preserved) and to the in-memory
       // config, so nothing later in the same run asks again
       const source = readConfigSource(brandRoot);
-      expect(source).toMatch(/enabled: false/);
-      expect(source).toMatch(/\/\/ keep me/);
-      expect(brandConfig.fake.enabled).toBe(false);
-      expect(process.env[VAR]).toBe(undefined);
+      assert.match(source, /enabled: false/);
+      assert.match(source, /\/\/ keep me/);
+      assert.strictEqual(brandConfig.fake.enabled, false);
+      assert.strictEqual(process.env[VAR], undefined);
     } finally {
       tty.close();
       cleanup(VAR);
@@ -270,8 +271,8 @@ describe('service-input', () => {
         { brandRoot: '/nope', brandConfig: { fake: { enabled: false } }, options: {} },
         fakeSpec(),
       );
-      expect(gate.skip).toBe(true);
-      expect(gate.reason).toMatch(/fake\.enabled/);
+      assert.strictEqual(gate.skip, true);
+      assert.match(gate.reason, /fake\.enabled/);
     } finally {
       tty.close();
       cleanup(VAR);
@@ -294,9 +295,9 @@ describe('service-input', () => {
       await tty.answer(`Paste ${VAR}`, 'v\r');
       const gate = await run;
 
-      expect(gate).toBe(null);
-      expect(events).toStrictEqual([['https://example.com/mint', 'the Fake token page']]);
-      expect(process.env[VAR]).toBe('v');
+      assert.strictEqual(gate, null);
+      assert.deepStrictEqual(events, [['https://example.com/mint', 'the Fake token page']]);
+      assert.strictEqual(process.env[VAR], 'v');
     } finally {
       tty.close();
       cleanup(VAR);
@@ -315,10 +316,10 @@ describe('service-input', () => {
       await tty.answer(`Paste ${VAR}`, '   \r');
       const gate = await run;
 
-      expect(gate.skip).toBe(true);
-      expect(gate.missingEnv).toStrictEqual([VAR]);
-      expect(process.env[VAR]).toBe(undefined);
-      expect(fs.existsSync(path.join(brandRoot, '.env'))).toBe(false);
+      assert.strictEqual(gate.skip, true);
+      assert.deepStrictEqual(gate.missingEnv, [VAR]);
+      assert.strictEqual(process.env[VAR], undefined);
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
     } finally {
       tty.close();
       cleanup(VAR);
@@ -328,27 +329,27 @@ describe('service-input', () => {
 
   test('service-input: captcha asks for its secret while reCAPTCHA is on, and never once it is off', async () => {
     const gate = await askHeadless('captcha', REAL_BRAND);
-    expect(gate.skip).toBe(true);
-    expect(gate.missingEnv).toStrictEqual(['RECAPTCHA_SECRET_KEY']);
+    assert.strictEqual(gate.skip, true);
+    assert.deepStrictEqual(gate.missingEnv, ['RECAPTCHA_SECRET_KEY']);
 
     const off = await askHeadless('captcha', { ...REAL_BRAND, captcha: { providers: { recaptcha: { enabled: false } } } });
-    expect(off.skip).toBe(true);
-    expect(off.reason).toMatch(/captcha\.providers\.recaptcha\.enabled/);
+    assert.strictEqual(off.skip, true);
+    assert.match(off.reason, /captcha\.providers\.recaptcha\.enabled/);
   });
 
   test('service-input: the domain asks for the namecheap pair only when namecheap is the registrar', async () => {
     const namecheap = await askHeadless('domain', { ...REAL_BRAND, domain: { providers: { namecheap: {} } } });
-    expect([...namecheap.missingEnv].sort()).toStrictEqual(['CLOUDFLARE_TOKEN', 'NAMECHEAP_API_KEY', 'NAMECHEAP_USERNAME']);
+    assert.deepStrictEqual([...namecheap.missingEnv].sort(), ['CLOUDFLARE_TOKEN', 'NAMECHEAP_API_KEY', 'NAMECHEAP_USERNAME']);
 
     const squarespace = await askHeadless('domain', { ...REAL_BRAND, domain: { providers: { squarespace: {} } } });
-    expect(squarespace.missingEnv).toStrictEqual(['CLOUDFLARE_TOKEN']);
+    assert.deepStrictEqual(squarespace.missingEnv, ['CLOUDFLARE_TOKEN']);
   });
 
   test('service-input: a real service with its key present proceeds, nothing asked', async () => {
     process.env.RECAPTCHA_SECRET_KEY = 'already-set';
     try {
       const gate = await requestServiceInput({ brandRoot: '/nope', brandConfig: REAL_BRAND, options: {} }, serviceInputSpec('captcha'));
-      expect(gate).toBe(null);
+      assert.strictEqual(gate, null);
     } finally {
       cleanup('RECAPTCHA_SECRET_KEY');
     }
@@ -367,16 +368,16 @@ describe('service-input', () => {
       // Nothing to answer: OMEGA mints this one for itself
       const gate = await captured.result;
 
-      expect(gate).toBe(null);
-      expect(process.env[GENERATED]).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      assert.strictEqual(gate, null);
+      assert.match(process.env[GENERATED], /^[A-Za-z0-9_-]{43}$/);
       const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-      expect(env).toMatch(new RegExp(`^${GENERATED}="[A-Za-z0-9_-]{43}"$`, 'm'));
+      assert.match(env, new RegExp(`^${GENERATED}="[A-Za-z0-9_-]{43}"$`, 'm'));
       // Names only — the value is never printed
       const text = captured.lines.join('\n');
-      expect(text).toMatch(new RegExp(`${GENERATED} minted into the brand .env`));
-      expect(!text.includes(process.env[GENERATED]), 'the minted value is never printed').toBeTruthy();
+      assert.match(text, new RegExp(`${GENERATED} minted into the brand .env`));
+      assert.ok(!text.includes(process.env[GENERATED]), 'the minted value is never printed');
       // Nothing was disabled and no gate ran
-      expect(readConfigSource(brandRoot)).not.toMatch(/enabled/);
+      assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
     } finally {
       tty.close();
       cleanup(GENERATED);
@@ -393,8 +394,8 @@ describe('service-input', () => {
         { ...fakeSpec([{ name: GENERATED }]), service: 'campaigns' },
       );
 
-      expect(gate).toBe(null);
-      expect(process.env[GENERATED]).toBeTruthy();
+      assert.strictEqual(gate, null);
+      assert.ok(process.env[GENERATED]);
     } finally {
       cleanup(GENERATED);
       fs.rmSync(brandRoot, { recursive: true, force: true });
@@ -415,9 +416,9 @@ describe('service-input', () => {
       await tty.answer(`Paste ${VAR}`, 'pasted-value\r');
       const gate = await run;
 
-      expect(gate).toBe(null);
-      expect(process.env[GENERATED]).toBeTruthy();
-      expect(process.env[VAR]).toBe('pasted-value');
+      assert.strictEqual(gate, null);
+      assert.ok(process.env[GENERATED]);
+      assert.strictEqual(process.env[VAR], 'pasted-value');
     } finally {
       tty.close();
       cleanup(GENERATED, VAR);
@@ -436,15 +437,15 @@ describe('service-input', () => {
     const gate = await captured.result;
 
     try {
-      expect(gate.skip).toBe(true);
+      assert.strictEqual(gate.skip, true);
       // The reason NAMES the key and says who produces it...
-      expect(gate.reason).toMatch(new RegExp(`${GENERATED} will be minted on a real run`));
+      assert.match(gate.reason, new RegExp(`${GENERATED} will be minted on a real run`));
       // ...but it is not a missing secret: the 🔑 section must never tell anyone
       // to paste a key only OMEGA can produce
-      expect(gate.missingEnv).toStrictEqual([]);
-      expect(process.env[GENERATED]).toBe(undefined);
-      expect(fs.existsSync(path.join(brandRoot, '.env'))).toBe(false);
-      expect(captured.lines.join('\n')).toMatch(new RegExp(`would mint ${GENERATED}`));
+      assert.deepStrictEqual(gate.missingEnv, []);
+      assert.strictEqual(process.env[GENERATED], undefined);
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
+      assert.match(captured.lines.join('\n'), new RegExp(`would mint ${GENERATED}`));
     } finally {
       cleanup(GENERATED);
       fs.rmSync(brandRoot, { recursive: true, force: true });
@@ -465,13 +466,13 @@ describe('service-input', () => {
       await tty.answer('Set up now?', `${DOWN}${DOWN}\r`);          // Disable (stop prompting)
       const gate = await run;
 
-      expect(gate.disabled).toBe(true);
+      assert.strictEqual(gate.disabled, true);
       // The gate runs BEFORE the mint: a brand that just opted out never gains
       // a secret it did not ask for
-      expect(process.env[GENERATED]).toBe(undefined);
-      expect(fs.existsSync(path.join(brandRoot, '.env'))).toBe(false);
+      assert.strictEqual(process.env[GENERATED], undefined);
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
       // ...and the key nobody can paste is not reported as one to paste
-      expect(gate.missingEnv).toStrictEqual([VAR]);
+      assert.deepStrictEqual(gate.missingEnv, [VAR]);
     } finally {
       tty.close();
       cleanup(GENERATED, VAR);
@@ -482,7 +483,7 @@ describe('service-input', () => {
   test('sweep: every credential a service actually reads says in the env schema when it is asked', () => {
     const keys = serviceInputKeys();
     // The derivation must not quietly collapse to nothing
-    expect(keys.length > 10, `expected the manager to read many credentials, found ${keys.length}`).toBeTruthy();
+    assert.ok(keys.length > 10, `expected the manager to read many credentials, found ${keys.length}`);
 
     // A ship credential is asked through the format table, its one home
     const ship = shipKeys();
@@ -490,7 +491,7 @@ describe('service-input', () => {
       .filter((entry) => typeof entry.askedWhen !== 'function' && !ship.has(entry.name))
       .map((entry) => `${entry.owner}: ${entry.name}`);
 
-    expect(unasked, 'give these an askedWhen in @omega.js/config env-schema.js so manage can ask for them').toStrictEqual([]);
+    assert.deepStrictEqual(unasked, [], 'give these an askedWhen in @omega.js/config env-schema.js so manage can ask for them');
   });
 
   test('sweep: every GENERATED key a service reads is minted by the workspace before that service runs', () => {
@@ -498,7 +499,7 @@ describe('service-input', () => {
     // reads it. The workspace's env-keys op mints every missing one on each
     // manage, and the workspace walks first. Derived, not listed: the service
     // names come from the source tree, the key names from the env schema.
-    expect(OPERATIONS.workspace.some((operation) => operation.name === 'env-keys'), 'the workspace mints the generated keys').toBeTruthy();
+    assert.ok(OPERATIONS.workspace.some((operation) => operation.name === 'env-keys'), 'the workspace mints the generated keys');
     const workspaceAt = SERVICE_ORDER.indexOf('workspace');
 
     const servicesDir = path.join(SRC_DIR, 'services');
@@ -519,7 +520,7 @@ describe('service-input', () => {
       }
     }
 
-    expect(early, 'these services read a generated key before the workspace could mint it').toStrictEqual([]);
+    assert.deepStrictEqual(early, [], 'these services read a generated key before the workspace could mint it');
   });
 
   test('sweep: the mint has exactly ONE home', () => {
@@ -533,7 +534,7 @@ describe('service-input', () => {
         .some((line) => line.split('//')[0].includes('minted into the brand .env')))
       .map(([file]) => file);
 
-    expect(homes, 'the mint is mintGeneratedKey — never a second copy').toStrictEqual(['lib/env-secret.js']);
+    assert.deepStrictEqual(homes, ['lib/env-secret.js'], 'the mint is mintGeneratedKey — never a second copy');
   });
 
   test('sweep: every pasted key says what it is and where to get it (#867)', () => {
@@ -543,14 +544,14 @@ describe('service-input', () => {
     // a hint that says where the value does come from.
     const prompted = ENV_SCHEMA.filter((entry) => entry.askedWhen && !entry.generated);
 
-    expect(prompted.length > 10, `expected many pasted keys, found ${prompted.length}`).toBeTruthy();
+    assert.ok(prompted.length > 10, `expected many pasted keys, found ${prompted.length}`);
 
     const unlabelled = prompted.filter((entry) => !entry.label).map((entry) => entry.name);
-    expect(unlabelled, 'give each one a `label` in env-schema.js').toStrictEqual([]);
+    assert.deepStrictEqual(unlabelled, [], 'give each one a `label` in env-schema.js');
 
     const homeless = prompted.filter((entry) => !isMachineLocal(entry.name) && !entry.url && !('url' in entry && entry.hint))
       .map((entry) => entry.name);
-    expect(homeless, 'give each one a `url` (the page that mints it), or `url: null` plus a hint saying where it comes from').toStrictEqual([]);
+    assert.deepStrictEqual(homeless, [], 'give each one a `url` (the page that mints it), or `url: null` plus a hint saying where it comes from');
   });
 
   test('sweep: every ship credential a format needs is askable (#867)', () => {
@@ -562,17 +563,17 @@ describe('service-input', () => {
       .filter((entry) => !entry.label || (!entry.url && !entry.hint))
       .map((entry) => entry.name);
 
-    expect(unaskable, 'give each ship credential a label plus a url or a hint in env-schema.js').toStrictEqual([]);
+    assert.deepStrictEqual(unaskable, [], 'give each ship credential a label plus a url or a hint in env-schema.js');
   });
 
   test('sweep: every REQUIRES entry can run the three-outcome gate', () => {
     for (const [service, declaration] of Object.entries(REQUIRES)) {
-      expect(declaration.label, `REQUIRES.${service} needs a label (the gate's human name)`).toBeTruthy();
-      expect(declaration.disablePath, `REQUIRES.${service} needs a disablePath (where "Disable permanently" lands false)`).toBeTruthy();
+      assert.ok(declaration.label, `REQUIRES.${service} needs a label (the gate's human name)`);
+      assert.ok(declaration.disablePath, `REQUIRES.${service} needs a disablePath (where "Disable permanently" lands false)`);
 
       const spec = serviceInputSpec(service);
-      expect(spec.service).toBe(service);
-      expect(spec.disablePath).toBe(declaration.disablePath);
+      assert.strictEqual(spec.service, service);
+      assert.strictEqual(spec.disablePath, declaration.disablePath);
     }
   });
 
@@ -581,7 +582,7 @@ describe('service-input', () => {
       .some(([, text]) => text.includes('service-input.js'));
 
     const handRolled = Object.keys(REQUIRES).filter((service) => !routed(service));
-    expect(handRolled, 'these services declare inputs but never call requestServiceInput').toStrictEqual([]);
+    assert.deepStrictEqual(handRolled, [], 'these services declare inputs but never call requestServiceInput');
   });
 
   test('run-summary: skipped-for-secrets services aggregate into the 🔑 section', () => {
@@ -595,11 +596,11 @@ describe('service-input', () => {
     const { lines } = captureLog(() => summary.printSummary());
 
     const text = lines.join('\n');
-    expect(text).toMatch(/Missing secrets/);
-    expect(text).toMatch(/edge: CLOUDFLARE_TOKEN/);
-    expect(text).toMatch(/domain: NAMECHEAP_USERNAME, NAMECHEAP_API_KEY/);
-    expect(text).toMatch(/--service=edge/);
-    expect(text).toMatch(/--service=domain/);
+    assert.match(text, /Missing secrets/);
+    assert.match(text, /edge: CLOUDFLARE_TOKEN/);
+    assert.match(text, /domain: NAMECHEAP_USERNAME, NAMECHEAP_API_KEY/);
+    assert.match(text, /--service=edge/);
+    assert.match(text, /--service=domain/);
   });
 
   test('sweep: the Provide / Skip / Disable wording has exactly ONE home', () => {
@@ -607,6 +608,6 @@ describe('service-input', () => {
       .filter(([, text]) => text.includes('Disable (stop prompting)'))
       .map(([file]) => file);
 
-    expect(homes, 'the gate is confirmSetup — never a second copy').toStrictEqual(['lib/config-flow.js']);
+    assert.deepStrictEqual(homes, ['lib/config-flow.js'], 'the gate is confirmSetup — never a second copy');
   });
 });

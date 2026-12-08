@@ -1,8 +1,8 @@
 // Tests for the wave-2 security fix-batch (cp259): env-secret writeback
 // (MGR-5), webhook-URL redaction (MGR-1), and token-store file modes (MGR-8).
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -19,10 +19,10 @@ function tmpDir() {
 
 describe('security-fixes', () => {
   test('envLine writes quotes and backslashes raw, a newline as the two characters \\n', () => {
-    expect(envLine('K', 'plain')).toBe('K="plain"');
-    expect(envLine('K', 'a"b')).toBe('K="a"b"');
-    expect(envLine('K', 'a\\b')).toBe('K="a\\b"');
-    expect(envLine('K', 'a\nb')).toBe('K="a\\nb"');
+    assert.strictEqual(envLine('K', 'plain'), 'K="plain"');
+    assert.strictEqual(envLine('K', 'a"b'), 'K="a"b"');
+    assert.strictEqual(envLine('K', 'a\\b'), 'K="a\\b"');
+    assert.strictEqual(envLine('K', 'a\nb'), 'K="a\\nb"');
   });
 
   test('writeEnvValue appends through envLine, and dotenv reads the value back as given', () => {
@@ -30,8 +30,8 @@ describe('security-fixes', () => {
     writeEnvValue(root, 'OMEGA_TEST_SECRET', 'pa"ss\\\nword');
 
     const content = fs.readFileSync(path.join(root, '.env'), 'utf8');
-    expect(content.includes('OMEGA_TEST_SECRET="pa"ss\\\\nword"'), `unexpected: ${content}`).toBeTruthy();
-    expect(dotenv.parse(content).OMEGA_TEST_SECRET).toBe('pa"ss\\\nword');
+    assert.ok(content.includes('OMEGA_TEST_SECRET="pa"ss\\\\nword"'), `unexpected: ${content}`);
+    assert.strictEqual(dotenv.parse(content).OMEGA_TEST_SECRET, 'pa"ss\\\nword');
   });
 
   test('writeEnvValue refuses a value that would run into the next line, naming the key only', () => {
@@ -41,11 +41,11 @@ describe('security-fixes', () => {
     fs.writeFileSync(path.join(root, '.env'), 'OMEGA_TEST_SECRET="old"\n# a note ending in a quote"\n');
 
     assert.throws(() => writeEnvValue(root, 'OMEGA_TEST_SECRET', 'ends-secret\\'), (error) => {
-      expect(error.message).toMatch(/OMEGA_TEST_SECRET/);
-      expect(!error.message.includes('ends-secret'), 'the value never reaches the message').toBeTruthy();
+      assert.match(error.message, /OMEGA_TEST_SECRET/);
+      assert.ok(!error.message.includes('ends-secret'), 'the value never reaches the message');
       return true;
     });
-    expect(fs.readFileSync(path.join(root, '.env'), 'utf8').includes('ends-secret'), 'nothing is written').toBe(false);
+    assert.strictEqual(fs.readFileSync(path.join(root, '.env'), 'utf8').includes('ends-secret'), false, 'nothing is written');
   });
 
   test('writeEnvValue replace path does not expand $-patterns in the secret', () => {
@@ -56,8 +56,8 @@ describe('security-fixes', () => {
     writeEnvValue(root, 'OMEGA_TEST_SECRET', 'weird$&pass$1word');
 
     const content = fs.readFileSync(path.join(root, '.env'), 'utf8');
-    expect(content.includes('OMEGA_TEST_SECRET="weird$&pass$1word"'), `unexpected: ${content}`).toBeTruthy();
-    expect(!content.includes('first-value'), 'old value should be replaced').toBeTruthy();
+    assert.ok(content.includes('OMEGA_TEST_SECRET="weird$&pass$1word"'), `unexpected: ${content}`);
+    assert.ok(!content.includes('first-value'), 'old value should be replaced');
   });
 
   test('writeEnvValue replaces every assignment of the key, the export and indented forms included', () => {
@@ -67,8 +67,8 @@ describe('security-fixes', () => {
       writeEnvValue(root, 'MY_SECRET', 'new');
 
       const content = fs.readFileSync(path.join(root, '.env'), 'utf8');
-      expect(content.match(/^\s*(?:export\s+)?MY_SECRET\s*=/gm).length, later).toBe(1);
-      expect(dotenv.parse(content).MY_SECRET).toBe('new');
+      assert.strictEqual(content.match(/^\s*(?:export\s+)?MY_SECRET\s*=/gm).length, 1, later);
+      assert.strictEqual(dotenv.parse(content).MY_SECRET, 'new');
     }
   });
 
@@ -81,8 +81,8 @@ describe('security-fixes', () => {
     writeEnvValue(root, 'MY_SECRET', 'new');
 
     const content = fs.readFileSync(path.join(root, '.env'), 'utf8');
-    expect(content.includes('second'), `a continuation line survived: ${content}`).toBe(false);
-    expect(dotenv.parse(content)).toStrictEqual({ MY_SECRET: 'new', OTHER: 'x' });
+    assert.strictEqual(content.includes('second'), false, `a continuation line survived: ${content}`);
+    assert.deepStrictEqual(dotenv.parse(content), { MY_SECRET: 'new', OTHER: 'x' });
   });
 
   test('redactWebhookUrl masks the key param and keeps the rest', () => {
@@ -91,10 +91,10 @@ describe('security-fixes', () => {
     const url = buildWebhookUrl(brandConfig, 'stripe');
     const redacted = redactWebhookUrl(url);
 
-    expect(url.includes('key=super-secret-key')).toBeTruthy();
-    expect(!redacted.includes('super-secret-key'), redacted).toBeTruthy();
-    expect(redacted.includes('key=***'), redacted).toBeTruthy();
-    expect(redacted.includes('provider=stripe'), redacted).toBeTruthy();
+    assert.ok(url.includes('key=super-secret-key'));
+    assert.ok(!redacted.includes('super-secret-key'), redacted);
+    assert.ok(redacted.includes('key=***'), redacted);
+    assert.ok(redacted.includes('provider=stripe'), redacted);
   });
 
   test('saveTokens writes the token store 0600 in a 0700 dir', { skip: process.platform === 'win32' }, () => {
@@ -106,14 +106,14 @@ describe('security-fixes', () => {
 
     const fileMode = fs.statSync(storePath).mode & 0o777;
     const dirMode = fs.statSync(path.dirname(storePath)).mode & 0o777;
-    expect(fileMode).toBe(0o600);
-    expect(dirMode).toBe(0o700);
+    assert.strictEqual(fileMode, 0o600);
+    assert.strictEqual(dirMode, 0o700);
 
     // Pre-existing loose file AND directory both get tightened on the next save
     fs.chmodSync(storePath, 0o644);
     fs.chmodSync(path.dirname(storePath), 0o755);
     client.saveTokens({ access_token: 'fake2' });
-    expect(fs.statSync(storePath).mode & 0o777).toBe(0o600);
-    expect(fs.statSync(path.dirname(storePath)).mode & 0o777).toBe(0o700);
+    assert.strictEqual(fs.statSync(storePath).mode & 0o777, 0o600);
+    assert.strictEqual(fs.statSync(path.dirname(storePath)).mode & 0o777, 0o700);
   });
 });

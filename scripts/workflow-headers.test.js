@@ -9,7 +9,8 @@
 const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const PACKAGES_DIR = path.join(__dirname, '..', 'packages');
 
@@ -66,12 +67,12 @@ describe('workflow-headers: the four CI templates share one header and one versi
     });
     const [canonical] = templates;
 
-    expect(canonical.step.name).toBe('Log versions');
-    expect(canonical.step.run).toContain('echo "Omega: $(node ');
+    assert.strictEqual(canonical.step.name, 'Log versions');
+    assert.ok(canonical.step.run.includes('echo "Omega: $(node '));
 
     for (const { file, header: lines, step } of templates) {
-      expect(lines, `${file}: the header`).toStrictEqual(canonical.header);
-      expect(step, `${file}: the version step`).toStrictEqual(canonical.step);
+      assert.deepStrictEqual(lines, canonical.header, `${file}: the header`);
+      assert.deepStrictEqual(step, canonical.step, `${file}: the version step`);
     }
   });
 });

@@ -4,7 +4,8 @@
  * next command. Folders with nothing installed, so the manager answers as the
  * bin's own CLI.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -63,61 +64,61 @@ describe('status-command', () => {
     const out = status(stageTemplate(scratch('acme-omega')), ['--json']);
 
     let report;
-    expect(() => { report = JSON.parse(out.stdout); }, `all of stdout is one JSON value:\n${out.stdout}\n${out.stderr}`).not.toThrow();
-    expect(typeof report).toBe('object');
-    expect(Object.keys(report).sort()).toStrictEqual(FIELDS);
-    expect(report.state).toBe('template');
-    expect(report.next).toBe('npm start');
+    assert.doesNotThrow(() => { report = JSON.parse(out.stdout); }, `all of stdout is one JSON value:\n${out.stdout}\n${out.stderr}`);
+    assert.strictEqual(typeof report, 'object');
+    assert.deepStrictEqual(Object.keys(report).sort(), FIELDS);
+    assert.strictEqual(report.state, 'template');
+    assert.strictEqual(report.next, 'npm start');
 
     const empty = status(scratch('empty'), ['--json']);
-    expect(JSON.parse(empty.stdout).state, `${empty.stdout}\n${empty.stderr}`).toBe('empty');
+    assert.strictEqual(JSON.parse(empty.stdout).state, 'empty', `${empty.stdout}\n${empty.stderr}`);
   });
 
   test('#1031 status: the plain report names the state and ends on the one next command', () => {
     const out = status(stageTemplate(scratch('acme-omega')));
 
-    expect(out.status, out.stderr).toBe(0);
-    expect(out.stdout).toMatch(/template/);
+    assert.strictEqual(out.status, 0, out.stderr);
+    assert.match(out.stdout, /template/);
     const last = out.stdout.trim().split('\n').pop();
-    expect(last, `the last line is the next command: ${out.stdout}`).toMatch(/npm start/);
+    assert.match(last, /npm start/, `the last line is the next command: ${out.stdout}`);
   });
 
   test('#1031 status: a finished brand with missing keys names npm run manage once for going live, prints the operator-only keys as optional, and ends on npm start', async () => {
     const root = await websiteBrand();
 
     const out = status(root);
-    expect(out.status, out.stderr).toBe(0);
+    assert.strictEqual(out.status, 0, out.stderr);
     const lines = out.stdout.trim().split('\n');
-    expect(lines.filter((line) => line.includes('npm run manage')).length, `one line names npm run manage:\n${out.stdout}`).toBe(1);
-    expect(lines[lines.length - 1], `the last line is the next command:\n${out.stdout}`).toMatch(/npm start/);
+    assert.strictEqual(lines.filter((line) => line.includes('npm run manage')).length, 1, `one line names npm run manage:\n${out.stdout}`);
+    assert.match(lines[lines.length - 1], /npm start/, `the last line is the next command:\n${out.stdout}`);
     const optionalAt = out.stdout.indexOf('optional, for later');
-    expect(optionalAt, `an optional line is printed:\n${out.stdout}`).not.toBe(-1);
+    assert.notStrictEqual(optionalAt, -1, `an optional line is printed:\n${out.stdout}`);
     for (const key of OPERATOR_ONLY_KEYS) {
-      expect(out.stdout.indexOf(key) > optionalAt, `${key} is printed under the optional line:\n${out.stdout}`).toBeTruthy();
+      assert.ok(out.stdout.indexOf(key) > optionalAt, `${key} is printed under the optional line:\n${out.stdout}`);
     }
 
     const report = JSON.parse(status(root, ['--json']).stdout);
-    expect(report.state).toBe('brand');
-    expect(report.next).toBe('npm start');
+    assert.strictEqual(report.state, 'brand');
+    assert.strictEqual(report.next, 'npm start');
     const optional = report.missing.env.filter((entry) => entry.optional === true).map((entry) => entry.key);
-    expect(OPERATOR_ONLY_KEYS.filter((key) => !optional.includes(key))).toStrictEqual([]);
+    assert.deepStrictEqual(OPERATOR_ONLY_KEYS.filter((key) => !optional.includes(key)), []);
   });
 
   test('#1031 status: a brand missing only optional keys prints no going-live header, only the optional line', async () => {
     const root = await websiteBrand();
     const owed = JSON.parse(status(root, ['--json']).stdout).missing.env.filter((entry) => !entry.optional);
-    expect(owed.length, 'the fixture starts owing a going-live key').not.toBe(0);
+    assert.notStrictEqual(owed.length, 0, 'the fixture starts owing a going-live key');
     fs.writeFileSync(path.join(root, '.env'), owed.map(({ key }) => `${key}="placeholder"\n`).join(''));
 
     const report = JSON.parse(status(root, ['--json']).stdout);
-    expect(report.missing.env.filter((entry) => !entry.optional), 'only optional keys are left missing').toStrictEqual([]);
+    assert.deepStrictEqual(report.missing.env.filter((entry) => !entry.optional), [], 'only optional keys are left missing');
 
     const out = status(root);
-    expect(out.status, out.stderr).toBe(0);
-    expect(out.stdout, `no going-live header:\n${out.stdout}`).not.toMatch(/Env keys for going live/);
+    assert.strictEqual(out.status, 0, out.stderr);
+    assert.doesNotMatch(out.stdout, /Env keys for going live/, `no going-live header:\n${out.stdout}`);
     const optionalLine = out.stdout.split('\n').find((line) => line.includes('optional, for later'));
-    expect(optionalLine, `an optional line is printed:\n${out.stdout}`).toBeTruthy();
-    expect(optionalLine).toMatch(/SLAPFORM_SERVICE_ACCOUNT/);
+    assert.ok(optionalLine, `an optional line is printed:\n${out.stdout}`);
+    assert.match(optionalLine, /SLAPFORM_SERVICE_ACCOUNT/);
   });
 
   test('#1032 case 9: on a brand whose backend misses the Firebase CLI, status lists it under Machine tools', async () => {
@@ -130,14 +131,14 @@ describe('status-command', () => {
     const env = { PATH: pathWithoutMachineTools() };
 
     const out = status(root, [], env);
-    expect(out.status, out.stderr).toBe(0);
+    assert.strictEqual(out.status, 0, out.stderr);
     const lines = out.stdout.split('\n');
     const header = lines.findIndex((line) => line.includes('Machine tools'));
-    expect(header, `a Machine tools gap is printed:\n${out.stdout}`).not.toBe(-1);
-    expect(lines.slice(header).some((line) => line.includes(firebase.name)), `firebase is listed under it:\n${out.stdout}`).toBeTruthy();
+    assert.notStrictEqual(header, -1, `a Machine tools gap is printed:\n${out.stdout}`);
+    assert.ok(lines.slice(header).some((line) => line.includes(firebase.name)), `firebase is listed under it:\n${out.stdout}`);
 
     const report = JSON.parse(status(root, ['--json'], env).stdout);
     const names = report.missing.tools.map((tool) => (typeof tool === 'string' ? tool : tool.name));
-    expect(names.includes(firebase.name), JSON.stringify(report.missing.tools)).toBeTruthy();
+    assert.ok(names.includes(firebase.name), JSON.stringify(report.missing.tools));
   });
 });

@@ -3,8 +3,8 @@
  * whole file, and dotenv, the reader every OMEGA loader uses, must read each
  * value back exactly as given. A value it cannot throws, naming the key only.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 
 const { envLine, serializeEnv } = require('../src/index.js');
 
@@ -25,16 +25,16 @@ describe('env-line', () => {
   test('envLine: every value reads back through dotenv exactly as written', () => {
     for (const [key, value] of Object.entries(ROUND_TRIP_VALUES)) {
       const line = envLine(key, value);
-      expect(line.split('\n').length, `${key} stays on one line`).toBe(1);
-      expect(require('dotenv').parse(line)[key], `${key} reads back unchanged`).toBe(value);
+      assert.strictEqual(line.split('\n').length, 1, `${key} stays on one line`);
+      assert.strictEqual(require('dotenv').parse(line)[key], value, `${key} reads back unchanged`);
     }
   });
 
   test('envLine: quotes and backslashes are written raw, a newline as the two characters \\n', () => {
-    expect(envLine('K', 'say "hi"')).toBe('K="say "hi""');
-    expect(envLine('K', 'C:\\keys\\')).toBe('K="C:\\keys\\"');
-    expect(envLine('K', 'line1\nline2')).toBe('K="line1\\nline2"');
-    expect(envLine('K', '')).toBe('K=""');
+    assert.strictEqual(envLine('K', 'say "hi"'), 'K="say "hi""');
+    assert.strictEqual(envLine('K', 'C:\\keys\\'), 'K="C:\\keys\\"');
+    assert.strictEqual(envLine('K', 'line1\nline2'), 'K="line1\\nline2"');
+    assert.strictEqual(envLine('K', ''), 'K=""');
   });
 
   test('envLine: a value dotenv would read back changed throws, naming the key and never the value', () => {
@@ -42,8 +42,8 @@ describe('env-line', () => {
     // by # ends a double-quoted value, so none of these can round-trip.
     for (const value of ['a\\nb-secret', 'a\\rb-secret', 'x "y" #secret']) {
       assert.throws(() => envLine('OMEGA_TEST_KEY', value), (error) => {
-        expect(error.message).toMatch(/OMEGA_TEST_KEY/);
-        expect(!error.message.includes('secret'), 'the value never reaches the message').toBeTruthy();
+        assert.match(error.message, /OMEGA_TEST_KEY/);
+        assert.ok(!error.message.includes('secret'), 'the value never reaches the message');
         return true;
       });
     }
@@ -52,14 +52,14 @@ describe('env-line', () => {
   test('serializeEnv: the whole file reads back through dotenv exactly as given', () => {
     const content = serializeEnv(ROUND_TRIP_VALUES);
 
-    expect(content.split('\n').length, 'one line per key').toBe(Object.keys(ROUND_TRIP_VALUES).length + 1);
-    expect(require('dotenv').parse(content)).toStrictEqual(ROUND_TRIP_VALUES);
+    assert.strictEqual(content.split('\n').length, Object.keys(ROUND_TRIP_VALUES).length + 1, 'one line per key');
+    assert.deepStrictEqual(require('dotenv').parse(content), ROUND_TRIP_VALUES);
   });
 
   test('serializeEnv: a trailing backslash that would swallow the next line throws', () => {
     // The escaped closing quote lets dotenv's match run on to the next line's
     // opening quote, and a value starting with # then reads as a comment.
-    expect(() => serializeEnv({ FIRST: 'x\\', SECOND: ' #z' })).toThrow(/FIRST/);
+    assert.throws(() => serializeEnv({ FIRST: 'x\\', SECOND: ' #z' }), { message: /FIRST/ });
   });
 
   // The backend deploy workflow writes its `.env` through this serializer, so a
@@ -69,12 +69,12 @@ describe('env-line', () => {
     const hostile = 'a"b\\c\nOMEGA_ADMIN_KEY="stolen"';
     const content = serializeEnv({ FIRST: hostile, SECOND: 'intact' });
 
-    expect(content.split('\n').filter(Boolean).length, 'one line per key, whatever the value holds').toBe(2);
+    assert.strictEqual(content.split('\n').filter(Boolean).length, 2, 'one line per key, whatever the value holds');
 
     const parsed = require('dotenv').parse(content);
-    expect(Object.keys(parsed), 'the file declares exactly the keys it was given').toStrictEqual(['FIRST', 'SECOND']);
-    expect(parsed.SECOND, 'the neighbouring key survives the quote').toBe('intact');
-    expect(parsed.OMEGA_ADMIN_KEY, 'a value can never inject a key of its own').toBe(undefined);
-    expect(parsed.FIRST, 'the quote, the backslash and the newline all read back as given').toBe(hostile);
+    assert.deepStrictEqual(Object.keys(parsed), ['FIRST', 'SECOND'], 'the file declares exactly the keys it was given');
+    assert.strictEqual(parsed.SECOND, 'intact', 'the neighbouring key survives the quote');
+    assert.strictEqual(parsed.OMEGA_ADMIN_KEY, undefined, 'a value can never inject a key of its own');
+    assert.strictEqual(parsed.FIRST, hostile, 'the quote, the backslash and the newline all read back as given');
   });
 });

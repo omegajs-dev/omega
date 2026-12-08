@@ -6,7 +6,8 @@
 
 const jetpack = require('fs-jetpack');
 const path = require('node:path');
-const { describe, test, expect: kitExpect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const expect = require('../../src/test/expect.js');
 const { normalizeSpec, runSuite } = require('../../src/test/run-case.js');
 
@@ -25,7 +26,7 @@ function failure(check) {
 // Run a check that must fail synchronously with an AssertionError; return the error.
 function fails(t, check) {
   const error = failure(check);
-  kitExpect(error.name).toBe('AssertionError');
+  assert.strictEqual(error.name, 'AssertionError');
   return error;
 }
 
@@ -34,7 +35,7 @@ async function rejects(t, pending) {
   try {
     await pending;
   } catch (error) {
-    kitExpect(error.name).toBe('AssertionError');
+    assert.strictEqual(error.name, 'AssertionError');
     return error;
   }
   throw new Error('expected the check to reject, and it resolved');
@@ -72,7 +73,7 @@ describe('expect: the one assertion', () => {
 
   test('case-03 a message prefixes the failure text', (t) => {
     const error = fails(t, () => expect(1, 'count').toBe(2));
-    kitExpect(error.message.startsWith('count: ')).toBe(true);
+    assert.strictEqual(error.message.startsWith('count: '), true);
   });
 
   test('case-04 toEqual compares Dates by time', (t) => {
@@ -139,7 +140,7 @@ describe('expect: the one assertion', () => {
 
   test('case-13 sync toThrow needs no await and returns undefined', () => {
     const result = expect(throwing(new Error('boom'))).toThrow();
-    kitExpect(result).toBeUndefined();
+    assert.strictEqual(result, undefined);
   });
 
   test('case-14 sync toThrow on a function that does not throw fails synchronously', (t) => {
@@ -175,7 +176,7 @@ describe('expect: the one assertion', () => {
       received = error;
       return true;
     });
-    kitExpect(received).toBe(thrown);
+    assert.strictEqual(received, thrown);
   });
 
   test('case-16 toThrow with a validator throws an AssertionError when it returns false', (t) => {
@@ -187,7 +188,7 @@ describe('expect: the one assertion', () => {
     const error = failure(() => expect(throwing(new Error('a boom here'))).toThrow(() => {
       throw own;
     }));
-    kitExpect(error).toBe(own);
+    assert.strictEqual(error, own);
   });
 
   test('case-16 toThrow with an object matcher checks each key', (t) => {
@@ -222,7 +223,7 @@ describe('expect: the one assertion', () => {
 
   test('case-19 expect.fail throws with the given message', () => {
     const error = failure(() => expect.fail('why'));
-    kitExpect(error.message).toBe('why');
+    assert.strictEqual(error.message, 'why');
   });
 
   test('case-20 toBeSuccess passes on success: true, toBeError throws there', (t) => {
@@ -238,8 +239,8 @@ describe('expect: the one assertion', () => {
   test('case-22 expect.js and run-case.js contain no require call', () => {
     for (const name of ['expect.js', 'run-case.js']) {
       const source = jetpack.read(path.join(SOURCE_DIR, name));
-      kitExpect(typeof source, `${name} exists`).toBe('string');
-      kitExpect(/\brequire\s*\(/.test(source), `${name} has a require call`).toBe(false);
+      assert.strictEqual(typeof source, 'string', `${name} exists`);
+      assert.strictEqual(/\brequire\s*\(/.test(source), false, `${name} has a require call`);
     }
   });
 
@@ -293,7 +294,7 @@ describe('expect: the one assertion', () => {
   test('case-76 toThrow with a number, null or boolean matcher is a usage error, never a pass', () => {
     for (const matcher of [404, null, true]) {
       const error = failure(() => expect(throwing(new Error('boom'))).toThrow(matcher));
-      kitExpect(error.message, String(matcher)).toContain('toThrow');
+      assert.ok(error.message.includes('toThrow'), String(matcher));
     }
   });
 
@@ -376,9 +377,9 @@ describe('expect: the one assertion', () => {
     const suite = normalizeSpec([{ name: 'fails on purpose', run: (inner) => inner.expect.fail('m-114') }], { file: __filename });
     await runSuite(suite, { expect, extras: {}, defaultTimeout: 5000, report: (event) => events.push(event) });
 
-    kitExpect(events.length).toBe(1);
-    kitExpect(events[0].status).toBe('fail');
-    kitExpect(events[0].error.name).toBe('AssertionError');
-    kitExpect(events[0].error.message).toContain('m-114');
+    assert.strictEqual(events.length, 1);
+    assert.strictEqual(events[0].status, 'fail');
+    assert.strictEqual(events[0].error.name, 'AssertionError');
+    assert.ok(events[0].error.message.includes('m-114'));
   });
 });

@@ -6,7 +6,8 @@
  * warned, non-interactive → clean skip, dry-run → planned groups with no
  * server opened.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const net = require('node:net');
 const WebSocket = require('ws');
 
@@ -52,34 +53,34 @@ describe('bookmark', () => {
     const targets = [{ name: 'backend', target: 'backend' }, { name: 'web', target: 'web' }];
     const links = generateLinks(FULL_CONFIG, targets, { deployedFunctions: ['omega_api', 'omega_signup'] });
 
-    expect(Object.keys(links)).toStrictEqual(['Cloud', 'Firebase', 'Analytics', 'Search', 'Stripe', 'GitHub', 'Live']);
+    assert.deepStrictEqual(Object.keys(links), ['Cloud', 'Firebase', 'Analytics', 'Search', 'Stripe', 'GitHub', 'Live']);
 
     // Cloud: 3 console links + separator + one log link per deployed function
-    expect(links.Cloud.length).toBe(6);
-    expect(links.Cloud[4].title === 'omega_api()' && links.Cloud[4].url.includes('function_name%3D%22omega_api%22')).toBeTruthy();
+    assert.strictEqual(links.Cloud.length, 6);
+    assert.ok(links.Cloud[4].title === 'omega_api()' && links.Cloud[4].url.includes('function_name%3D%22omega_api%22'));
 
     // Analytics URLs embed accountId + propertyId
-    expect(links.Analytics[0].url.includes('#/a111p222/')).toBeTruthy();
+    assert.ok(links.Analytics[0].url.includes('#/a111p222/'));
 
     // Search Console keyed by the sc-domain of brand.url
-    expect(links.Search[0].url.includes('sc-domain:fixture.example')).toBeTruthy();
+    assert.ok(links.Search[0].url.includes('sc-domain:fixture.example'));
 
     // Stripe links carry NO account slug (per-brand keys)
-    expect(links.Stripe.every((l) => l.url.startsWith('https://dashboard.stripe.com/'))).toBeTruthy();
+    assert.ok(links.Stripe.every((l) => l.url.startsWith('https://dashboard.stripe.com/')));
 
     // GitHub: the brand's SOURCE monorepo, always `<brand.id>-omega`
-    expect(links.GitHub.map((l) => l.url)).toStrictEqual([
+    assert.deepStrictEqual(links.GitHub.map((l) => l.url), [
       'https://github.com/fixture-org/fixture-omega',
       'https://github.com/fixture-org/fixture-omega/actions',
     ]);
 
     // Live: website + API subdomain (backend target present)
-    expect(links.Live.map((l) => l.url)).toStrictEqual(['https://fixture.example', 'https://api.fixture.example']);
+    assert.deepStrictEqual(links.Live.map((l) => l.url), ['https://fixture.example', 'https://api.fixture.example']);
   });
 
   test('bookmark: groups with unmet inputs are absent', () => {
     const links = generateLinks({ brand: { id: 'bare', name: 'Bare' } }, []);
-    expect(links).toStrictEqual({});
+    assert.deepStrictEqual(links, {});
 
     // The source repo derives from the owner plus the brand id; no backend target
     // means no API link
@@ -87,9 +88,9 @@ describe('bookmark', () => {
       { brand: { id: 'p', url: 'https://p.example' }, repo: { owner: 'o' } },
       [{ name: 'web', target: 'web' }],
     );
-    expect(Object.keys(partial)).toStrictEqual(['Search', 'GitHub', 'Live']);
-    expect(partial.GitHub[0].url).toBe('https://github.com/o/p-omega');
-    expect(partial.Live.map((l) => l.title)).toStrictEqual(['Website']);
+    assert.deepStrictEqual(Object.keys(partial), ['Search', 'GitHub', 'Live']);
+    assert.strictEqual(partial.GitHub[0].url, 'https://github.com/o/p-omega');
+    assert.deepStrictEqual(partial.Live.map((l) => l.title), ['Website']);
   });
 
   test('bookmark: the links address the SOURCE repo the one derivation names (#883)', () => {
@@ -100,7 +101,7 @@ describe('bookmark', () => {
       [{ name: 'web', target: 'web' }],
     );
 
-    expect(links.GitHub.map((l) => l.url)).toStrictEqual([
+    assert.deepStrictEqual(links.GitHub.map((l) => l.url), [
       'https://github.com/Acme-Org/acme-omega',
       'https://github.com/Acme-Org/acme-omega/actions',
     ]);
@@ -112,7 +113,7 @@ describe('bookmark', () => {
       [{ name: 'backend', target: 'backend' }, { name: 'web', target: 'web' }],
     );
 
-    expect(links.Live.map((l) => l.url)).toStrictEqual([
+    assert.deepStrictEqual(links.Live.map((l) => l.url), [
       'https://dreamr-design.github.io/dreamr-web',
       'https://us-central1-dreamr-app.cloudfunctions.net/omega_api',
     ]);
@@ -120,17 +121,17 @@ describe('bookmark', () => {
 
   // ─── registration ────────────────────────────────────────────────────────────
   test('bookmark: registered between migrations and testing', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('migrations') + 1]).toBe('bookmark');
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('bookmark') + 1]).toBe('testing');
-    expect(OPERATIONS.bookmark.map((op) => op.name)).toStrictEqual(['sync']);
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('migrations') + 1], 'bookmark');
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('bookmark') + 1], 'testing');
+    assert.deepStrictEqual(OPERATIONS.bookmark.map((op) => op.name), ['sync']);
   });
 
   // ─── sync operation ──────────────────────────────────────────────────────────
   test('bookmark: non-interactive run skips cleanly without opening a server', async () => {
     const result = await runService({ brandConfig: FULL_CONFIG });
 
-    expect(result.status).toBe('success');
-    expect(result.output.sync.reason).toBe('non-interactive');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.sync.reason, 'non-interactive');
   });
 
   test('bookmark: dry-run reports the planned groups without a server', async () => {
@@ -140,8 +141,8 @@ describe('bookmark', () => {
       options: { dryRun: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(result.output.sync.planned).toStrictEqual(['Cloud', 'Firebase', 'Analytics', 'Search', 'Stripe', 'GitHub', 'Live']);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.sync.planned, ['Cloud', 'Firebase', 'Analytics', 'Search', 'Stripe', 'GitHub', 'Live']);
   });
 
   test('bookmark: extension ack lands the sync as success', async () => {
@@ -169,13 +170,13 @@ describe('bookmark', () => {
         setTimeout(() => reject(new Error('sync message never arrived')), 3000);
       });
 
-      expect(received.type).toBe('OMEGA_BOOKMARK_SYNC');
-      expect(received.brand).toStrictEqual({ id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.example' });
-      expect(Object.keys(received.links)).toStrictEqual(['Search', 'GitHub', 'Live']);
+      assert.strictEqual(received.type, 'OMEGA_BOOKMARK_SYNC');
+      assert.deepStrictEqual(received.brand, { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.example' });
+      assert.deepStrictEqual(Object.keys(received.links), ['Search', 'GitHub', 'Live']);
 
       const result = await running;
-      expect(result.status).toBe('success');
-      expect(result.output.sync.synced).toBe(true);
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.output.sync.synced, true);
     } finally {
       tty.close();
       delete process.env.OMEGA_EXTENSION_PORT;
@@ -203,8 +204,8 @@ describe('bookmark', () => {
       });
 
       const result = await running;
-      expect(result.status).toBe('warned');
-      expect(result.output.sync.reason).toBe('bookmarks API unavailable');
+      assert.strictEqual(result.status, 'warned');
+      assert.strictEqual(result.output.sync.reason, 'bookmarks API unavailable');
     } finally {
       tty.close();
       delete process.env.OMEGA_EXTENSION_PORT;
@@ -220,8 +221,8 @@ describe('bookmark', () => {
     try {
       const result = await runService({ brandConfig: { brand: { id: 'x', name: 'X' } } });
 
-      expect(result.status).toBe('warned');
-      expect(result.output.sync.reason).toBe('extension not connected');
+      assert.strictEqual(result.status, 'warned');
+      assert.strictEqual(result.output.sync.reason, 'extension not connected');
     } finally {
       tty.close();
       delete process.env.OMEGA_EXTENSION_PORT;

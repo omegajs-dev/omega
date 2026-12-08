@@ -3,7 +3,8 @@
  * targets, ask the session for the matching omega skills.
  * Run: node --test scripts/agent-plugins-inject.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -22,39 +23,39 @@ describe('agent-plugins-inject', () => {
     for (const [pkg, skill] of Object.entries(table)) {
       const dir = project({ name: 'a-brand', dependencies: { [pkg]: '^1.0.0' } });
       const out = inject(dir);
-      expect(out, `${pkg} did not inject ${skill}`).toMatch(new RegExp(skill));
-      expect(JSON.parse(out).hookSpecificOutput.hookEventName).toBe('UserPromptSubmit');
+      assert.match(out, new RegExp(skill), `${pkg} did not inject ${skill}`);
+      assert.strictEqual(JSON.parse(out).hookSpecificOutput.hookEventName, 'UserPromptSubmit');
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
   test('inject: a devDependency counts too', () => {
     const dir = project({ name: 'a-brand', devDependencies: { '@omega.js/backend': '^1.0.0' } });
-    expect(inject(dir)).toMatch(/omega:backend/);
+    assert.match(inject(dir), /omega:backend/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('inject: depending on @omega.js/client is silent — the runtime is embedded everywhere', () => {
     const dir = project({ name: 'a-brand', dependencies: { '@omega.js/client': '^1.0.0' } });
-    expect(inject(dir)).toBe('');
+    assert.strictEqual(inject(dir), '');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('inject: being @omega.js/client asks for omega:client', () => {
     const dir = project({ name: '@omega.js/client', version: '1.0.0' });
-    expect(inject(dir)).toMatch(/omega:client/);
+    assert.match(inject(dir), /omega:client/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('inject: being a framework package asks for its own skill', () => {
     const dir = project({ name: '@omega.js/web', version: '1.0.0' });
-    expect(inject(dir)).toMatch(/omega:web/);
+    assert.match(inject(dir), /omega:web/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('inject: the monorepo root asks for omega:main', () => {
     const dir = project({ name: 'omega', version: '1.0.0' });
-    expect(inject(dir)).toMatch(/omega:main/);
+    assert.match(inject(dir), /omega:main/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -65,7 +66,7 @@ describe('agent-plugins-inject', () => {
       path.join(dir, 'functions', 'package.json'),
       JSON.stringify({ name: 'a-brand-functions', dependencies: { '@omega.js/backend': '^1.0.0' } }),
     );
-    expect(inject(dir)).toMatch(/omega:backend/);
+    assert.match(inject(dir), /omega:backend/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -76,28 +77,28 @@ describe('agent-plugins-inject', () => {
     });
     const out = inject(dir);
     const context = JSON.parse(out).hookSpecificOutput.additionalContext;
-    expect(context).toMatch(/invoke these skills/);
-    expect(context).toMatch(/omega:desktop, omega:web/);
+    assert.match(context, /invoke these skills/);
+    assert.match(context, /omega:desktop, omega:web/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('inject: no package.json is silent', () => {
     const dir = project(null);
-    expect(inject(dir)).toBe('');
+    assert.strictEqual(inject(dir), '');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('inject: malformed package.json is silent', () => {
     const dir = project('{ this is not json');
-    expect(inject(dir)).toBe('');
+    assert.strictEqual(inject(dir), '');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('inject: the same session is asked once', () => {
     const dir = project({ name: 'a-brand', dependencies: { '@omega.js/desktop': '^1.0.0' } });
     const session = `repeat-${Date.now()}-${Math.random()}`;
-    expect(inject(dir, session)).toMatch(/omega:desktop/);
-    expect(inject(dir, session)).toBe('');
+    assert.match(inject(dir, session), /omega:desktop/);
+    assert.strictEqual(inject(dir, session), '');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -106,7 +107,7 @@ describe('agent-plugins-inject', () => {
     const dir = doneWhenBrand();
     const context = JSON.parse(inject(dir)).hookSpecificOutput.additionalContext;
     for (const skill of ['omega:main', 'omega:manager', 'omega:web', 'omega:backend']) {
-      expect(context, `the brand root did not ask for ${skill}`).toMatch(new RegExp(skill));
+      assert.match(context, new RegExp(skill), `the brand root did not ask for ${skill}`);
     }
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -114,8 +115,8 @@ describe('agent-plugins-inject', () => {
   test('inject: a brand injection names the framework map as required reading', () => {
     const dir = doneWhenBrand();
     const context = JSON.parse(inject(dir)).hookSpecificOutput.additionalContext;
-    expect(context).toMatch(/node_modules\/@omega\.js\/manager\/AGENTS\.md/);
-    expect(context, 'the pointer is required reading BEFORE the first edit').toMatch(/before/i);
+    assert.match(context, /node_modules\/@omega\.js\/manager\/AGENTS\.md/);
+    assert.match(context, /before/i, 'the pointer is required reading BEFORE the first edit');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -124,13 +125,13 @@ describe('agent-plugins-inject', () => {
       config: "{\n  targets: {\n    web: { type: 'web' },\n  },\n}\n",
       targets: { app: { name: 'a-brand-app', devDependencies: { '@omega.js/desktop': '^1.0.0' } } },
     });
-    expect(inject(dir)).toMatch(/omega:desktop/);
+    assert.match(inject(dir), /omega:desktop/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('inject: a target declared in config with no directory yet still asks for its skill', () => {
     const dir = brand({ config: "{\n  targets: {\n    extension: { type: 'extension' },\n  },\n}\n" });
-    expect(inject(dir)).toMatch(/omega:extension/);
+    assert.match(inject(dir), /omega:extension/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -140,8 +141,8 @@ describe('agent-plugins-inject', () => {
   test('inject: a target the brand NAMED itself asks by its declared type (#886)', () => {
     const dir = brand({ config: "{\n  targets: {\n    addon: { type: 'extension' },\n    storefront: { type: 'web' },\n  },\n}\n" });
     const context = JSON.parse(inject(dir)).hookSpecificOutput.additionalContext;
-    expect(context).toMatch(/omega:extension/);
-    expect(context).toMatch(/omega:web/);
+    assert.match(context, /omega:extension/);
+    assert.match(context, /omega:web/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -152,7 +153,7 @@ describe('agent-plugins-inject', () => {
       path.join(dir, 'targets', 'backend', 'functions', 'package.json'),
       JSON.stringify({ name: 'fns', dependencies: { '@omega.js/backend': '^1.0.0' } }),
     );
-    expect(inject(dir)).toMatch(/omega:backend/);
+    assert.match(inject(dir), /omega:backend/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -162,9 +163,9 @@ describe('agent-plugins-inject', () => {
       targets: { api: { name: 'a-brand-api', dependencies: { express: '^4.0.0' } } },
     });
     const context = JSON.parse(inject(dir)).hookSpecificOutput.additionalContext;
-    expect(context).toMatch(/omega:manager/);
+    assert.match(context, /omega:manager/);
     for (const skill of ['omega:web', 'omega:backend', 'omega:desktop', 'omega:extension']) {
-      expect(context, `the custom target asked for ${skill}`).not.toMatch(new RegExp(skill));
+      assert.doesNotMatch(context, new RegExp(skill), `the custom target asked for ${skill}`);
     }
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -172,15 +173,15 @@ describe('agent-plugins-inject', () => {
   test('inject: an unreadable config still yields the brand set from the manifests', () => {
     const dir = brand({ config: '{ this is not json5 at all', targets: { web: { name: 'w', dependencies: { '@omega.js/web': '^1.0.0' } } } });
     const context = JSON.parse(inject(dir)).hookSpecificOutput.additionalContext;
-    expect(context).toMatch(/omega:web/);
-    expect(context).toMatch(/omega:main/);
+    assert.match(context, /omega:web/);
+    assert.match(context, /omega:main/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('inject: a target that appears mid-session re-triggers its own line only', () => {
     const dir = brand({ config: '{}', targets: { web: { name: 'w', dependencies: { '@omega.js/web': '^1.0.0' } } } });
     const session = `grow-${process.pid}-${Date.now()}`;
-    expect(inject(dir, session)).toMatch(/omega:web/);
+    assert.match(inject(dir, session), /omega:web/);
 
     fs.mkdirSync(path.join(dir, 'targets', 'app'));
     fs.writeFileSync(
@@ -189,16 +190,16 @@ describe('agent-plugins-inject', () => {
     );
 
     const context = JSON.parse(inject(dir, session)).hookSpecificOutput.additionalContext;
-    expect(context, 'the new target never asked for its skill').toMatch(/omega:desktop/);
-    expect(context, 'the already-asked skill was asked again').not.toMatch(/omega:web/);
+    assert.match(context, /omega:desktop/, 'the new target never asked for its skill');
+    assert.doesNotMatch(context, /omega:web/, 'the already-asked skill was asked again');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('inject: a plain project is still not a brand', () => {
     const dir = project({ name: 'a-brand', dependencies: { '@omega.js/web': '^1.0.0' } });
     const context = JSON.parse(inject(dir)).hookSpecificOutput.additionalContext;
-    expect(context).not.toMatch(/omega:main/);
-    expect(context).not.toMatch(/AGENTS\.md/);
+    assert.doesNotMatch(context, /omega:main/);
+    assert.doesNotMatch(context, /AGENTS\.md/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

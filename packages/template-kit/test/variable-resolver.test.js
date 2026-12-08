@@ -10,7 +10,8 @@
  * its own name.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const resolver = require('../src/variable-resolver.js');
 
 // A render context stand-in — the seam register-liquid.js builds from LiquidJS.
@@ -27,85 +28,85 @@ const lookup = (path) => CONTEXT[path];
 
 describe('variable-resolver', () => {
   test('quoted input is a string literal, quotes stripped', () => {
-    expect(resolver.resolveInput(lookup, '"hello"')).toBe('hello');
-    expect(resolver.resolveInput(lookup, "'hello'")).toBe('hello');
+    assert.strictEqual(resolver.resolveInput(lookup, '"hello"'), 'hello');
+    assert.strictEqual(resolver.resolveInput(lookup, "'hello'"), 'hello');
     // A quoted path is NOT looked up.
-    expect(resolver.resolveInput(lookup, '"page.title"')).toBe('page.title');
+    assert.strictEqual(resolver.resolveInput(lookup, '"page.title"'), 'page.title');
   });
 
   test('unquoted input resolves through the context by default', () => {
-    expect(resolver.resolveInput(lookup, 'page.title')).toBe('My Page');
-    expect(resolver.resolveInput(lookup, 'hero')).toBe('from-context');
+    assert.strictEqual(resolver.resolveInput(lookup, 'page.title'), 'My Page');
+    assert.strictEqual(resolver.resolveInput(lookup, 'hero'), 'from-context');
     // Unresolvable → null, never the raw text.
-    expect(resolver.resolveInput(lookup, 'page.missing')).toBe(null);
+    assert.strictEqual(resolver.resolveInput(lookup, 'page.missing'), null);
   });
 
   test('empty and absent input resolve to null', () => {
-    expect(resolver.resolveInput(lookup, '')).toBe(null);
-    expect(resolver.resolveInput(lookup, null)).toBe(null);
-    expect(resolver.resolveInput(lookup, undefined)).toBe(null);
+    assert.strictEqual(resolver.resolveInput(lookup, ''), null);
+    assert.strictEqual(resolver.resolveInput(lookup, null), null);
+    assert.strictEqual(resolver.resolveInput(lookup, undefined), null);
   });
 
   test('preferLiteral resolves typed literals typed', () => {
-    expect(resolver.resolveInput(lookup, '640', true)).toBe(640);
-    expect(resolver.resolveInput(lookup, '-12', true)).toBe(-12);
-    expect(resolver.resolveInput(lookup, '1.5', true)).toBe(1.5);
-    expect(resolver.resolveInput(lookup, 'true', true)).toBe(true);
-    expect(resolver.resolveInput(lookup, 'false', true)).toBe(false);
-    expect(resolver.resolveInput(lookup, 'nil', true)).toBe(null);
+    assert.strictEqual(resolver.resolveInput(lookup, '640', true), 640);
+    assert.strictEqual(resolver.resolveInput(lookup, '-12', true), -12);
+    assert.strictEqual(resolver.resolveInput(lookup, '1.5', true), 1.5);
+    assert.strictEqual(resolver.resolveInput(lookup, 'true', true), true);
+    assert.strictEqual(resolver.resolveInput(lookup, 'false', true), false);
+    assert.strictEqual(resolver.resolveInput(lookup, 'nil', true), null);
     // A quoted number stays a string — the quotes are the author's opt-out.
-    expect(resolver.resolveInput(lookup, '"640"', true)).toBe('640');
+    assert.strictEqual(resolver.resolveInput(lookup, '"640"', true), '640');
   });
 
   test('preferLiteral keeps bare words as text unless the context has them', () => {
     // A bare word absent from context stays literal — class=hero works.
-    expect(resolver.resolveInput(lookup, 'lazy', true)).toBe('lazy');
+    assert.strictEqual(resolver.resolveInput(lookup, 'lazy', true), 'lazy');
     // A bare word PRESENT in context resolves (Ruby's truthiness guard).
-    expect(resolver.resolveInput(lookup, 'hero', true)).toBe('from-context');
+    assert.strictEqual(resolver.resolveInput(lookup, 'hero', true), 'from-context');
     // A falsy context value fails the guard, so the word stays literal.
-    expect(resolver.resolveInput(lookup, 'falsy', true)).toBe('falsy');
+    assert.strictEqual(resolver.resolveInput(lookup, 'falsy', true), 'falsy');
     // A dotted path always resolves, present or not.
-    expect(resolver.resolveInput(lookup, 'page.title', true)).toBe('My Page');
-    expect(resolver.resolveInput(lookup, 'page.missing', true)).toBe(null);
+    assert.strictEqual(resolver.resolveInput(lookup, 'page.title', true), 'My Page');
+    assert.strictEqual(resolver.resolveInput(lookup, 'page.missing', true), null);
   });
 
   test('bare literals evaluate before any scope lookup', () => {
-    expect(resolver.resolveVariable(lookup, '640')).toBe(640);
-    expect(resolver.resolveVariable(lookup, '-12')).toBe(-12);
-    expect(resolver.resolveVariable(lookup, '1.5')).toBe(1.5);
-    expect(resolver.resolveVariable(lookup, 'true')).toBe(true);
-    expect(resolver.resolveVariable(lookup, 'false')).toBe(false);
-    expect(resolver.resolveVariable(lookup, 'nil')).toBe(null);
-    expect(resolver.resolveVariable(lookup, 'null')).toBe(null);
+    assert.strictEqual(resolver.resolveVariable(lookup, '640'), 640);
+    assert.strictEqual(resolver.resolveVariable(lookup, '-12'), -12);
+    assert.strictEqual(resolver.resolveVariable(lookup, '1.5'), 1.5);
+    assert.strictEqual(resolver.resolveVariable(lookup, 'true'), true);
+    assert.strictEqual(resolver.resolveVariable(lookup, 'false'), false);
+    assert.strictEqual(resolver.resolveVariable(lookup, 'nil'), null);
+    assert.strictEqual(resolver.resolveVariable(lookup, 'null'), null);
     // Surrounding whitespace does not defeat literal detection.
-    expect(resolver.resolveVariable(lookup, '  640  ')).toBe(640);
+    assert.strictEqual(resolver.resolveVariable(lookup, '  640  '), 640);
   });
 
   test('resolveVariable maps an absent lookup to null and keeps real falsy values', () => {
-    expect(resolver.resolveVariable(lookup, '')).toBe(null);
-    expect(resolver.resolveVariable(lookup, 'page.missing')).toBe(null);
+    assert.strictEqual(resolver.resolveVariable(lookup, ''), null);
+    assert.strictEqual(resolver.resolveVariable(lookup, 'page.missing'), null);
     // A context value of false/0 is a VALUE, not an absence.
-    expect(resolver.resolveVariable(lookup, 'falsy')).toBe(false);
-    expect(resolver.resolveVariable(lookup, 'zero')).toBe(0);
+    assert.strictEqual(resolver.resolveVariable(lookup, 'falsy'), false);
+    assert.strictEqual(resolver.resolveVariable(lookup, 'zero'), 0);
   });
 
   test('parseArguments splits on commas, trims, and preserves quoted commas', () => {
-    expect(resolver.parseArguments('a, b, c')).toStrictEqual(['a', 'b', 'c']);
-    expect(resolver.parseArguments('  a  ,b  ')).toStrictEqual(['a', 'b']);
-    expect(resolver.parseArguments('"one, two", three')).toStrictEqual(['"one, two"', 'three']);
-    expect(resolver.parseArguments("post.image, class='a, b', lazy")).toStrictEqual(['post.image', "class='a, b'", 'lazy']);
-    expect(resolver.parseArguments('')).toStrictEqual([]);
-    expect(resolver.parseArguments(undefined)).toStrictEqual([]);
+    assert.deepStrictEqual(resolver.parseArguments('a, b, c'), ['a', 'b', 'c']);
+    assert.deepStrictEqual(resolver.parseArguments('  a  ,b  '), ['a', 'b']);
+    assert.deepStrictEqual(resolver.parseArguments('"one, two", three'), ['"one, two"', 'three']);
+    assert.deepStrictEqual(resolver.parseArguments("post.image, class='a, b', lazy"), ['post.image', "class='a, b'", 'lazy']);
+    assert.deepStrictEqual(resolver.parseArguments(''), []);
+    assert.deepStrictEqual(resolver.parseArguments(undefined), []);
   });
 
   test('parseOptions reads key=value pairs and ignores positional arguments', () => {
     const options = resolver.parseOptions(['post.image', 'width=640', "class='hero big'"]);
 
-    expect(options).toStrictEqual({ width: '640', class: 'hero big' });
+    assert.deepStrictEqual(options, { width: '640', class: 'hero big' });
   });
 
   test('parseOptions without a lookup strips quotes and keeps values as text', () => {
-    expect(resolver.parseOptions(['width=640', 'alt="A photo"', 'src=page.title'])).toStrictEqual({ width: '640', alt: 'A photo', src: 'page.title' });
+    assert.deepStrictEqual(resolver.parseOptions(['width=640', 'alt="A photo"', 'src=page.title']), { width: '640', alt: 'A photo', src: 'page.title' });
   });
 
   test('parseOptions with a lookup applies the preferLiteral rule per value', () => {
@@ -119,7 +120,7 @@ describe('variable-resolver', () => {
       'title="literal text"',
     ], lookup);
 
-    expect(options).toStrictEqual({
+    assert.deepStrictEqual(options, {
       // A typed literal resolves TYPED in this lane too — max_width=640 is the
       // number 640, webp=false the boolean, exactly as the non-preferLiteral
       // lane pinned above.
@@ -137,18 +138,18 @@ describe('variable-resolver', () => {
   });
 
   test('parseOptions keeps only the FIRST = as the separator', () => {
-    expect(resolver.parseOptions(['style=color:red;width=10'])).toStrictEqual({ style: 'color:red;width=10' });
+    assert.deepStrictEqual(resolver.parseOptions(['style=color:red;width=10']), { style: 'color:red;width=10' });
   });
 
   test('isQuoted and stripQuotes read the raw argument shape', () => {
-    expect(resolver.isQuoted('"hi"')).toBe(true);
-    expect(resolver.isQuoted("'hi'")).toBe(true);
-    expect(resolver.isQuoted('hi')).toBe(false);
-    expect(resolver.isQuoted('')).toBe(false);
-    expect(resolver.isQuoted(undefined)).toBe(false);
+    assert.strictEqual(resolver.isQuoted('"hi"'), true);
+    assert.strictEqual(resolver.isQuoted("'hi'"), true);
+    assert.strictEqual(resolver.isQuoted('hi'), false);
+    assert.strictEqual(resolver.isQuoted(''), false);
+    assert.strictEqual(resolver.isQuoted(undefined), false);
 
-    expect(resolver.stripQuotes('"hi"')).toBe('hi');
-    expect(resolver.stripQuotes("'hi'")).toBe('hi');
-    expect(resolver.stripQuotes('hi')).toBe('hi');
+    assert.strictEqual(resolver.stripQuotes('"hi"'), 'hi');
+    assert.strictEqual(resolver.stripQuotes("'hi'"), 'hi');
+    assert.strictEqual(resolver.stripQuotes('hi'), 'hi');
   });
 });

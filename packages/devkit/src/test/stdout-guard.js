@@ -1,5 +1,5 @@
 /**
- * The guard the test door loads first and the case runner preloads (`--require`):
+ * The guard the case runner preloads (`--require`):
  * inside a runner child it keeps console bytes off node:test's frame pipe on stdout
  * (guard-stdout.js, plain form). Retires once the pinned node reaches >=26.7.0.
  */

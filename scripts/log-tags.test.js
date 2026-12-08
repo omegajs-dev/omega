@@ -18,7 +18,8 @@
  *
  * Run: node --test scripts/log-tags.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -132,7 +133,7 @@ describe('log-tags', () => {
     ].join('\n');
 
     const found = findHandWrittenTags(source);
-    expect(found.map((f) => f.tag)).toStrictEqual(['Sentry', 'watcher', 'AUTH', 'DRY-RUN', 'Checkout Dev']);
+    assert.deepStrictEqual(found.map((f) => f.tag), ['Sentry', 'watcher', 'AUTH', 'DRY-RUN', 'Checkout Dev']);
   });
 
   test('fixture: a chalk-wrapped tag is caught (the manager house style)', () => {
@@ -143,7 +144,7 @@ describe('log-tags', () => {
       "log(`${chalk.cyan('[SEO]')} Would update description`);",
     ].join('\n');
 
-    expect(findHandWrittenTags(source).map((f) => f.tag)).toStrictEqual(['Stripe', 'SEO']);
+    assert.deepStrictEqual(findHandWrittenTags(source).map((f) => f.tag), ['Stripe', 'SEO']);
   });
 
   test('fixture: a bare-function line printer is caught (injected `log`/`warn` sinks)', () => {
@@ -156,7 +157,7 @@ describe('log-tags', () => {
       "const entry = blog('[not-a-tag] y');",
     ].join('\n');
 
-    expect(findHandWrittenTags(source).map((f) => f.tag)).toStrictEqual(['sections', 'Migrate']);
+    assert.deepStrictEqual(findHandWrittenTags(source).map((f) => f.tag), ['sections', 'Migrate']);
   });
 
   test('fixture: the identity tag, the DRY RUN marker, and interpolated brackets pass', () => {
@@ -177,7 +178,7 @@ describe('log-tags', () => {
       "log(`${chalk.yellow('[DRY RUN]')} Would create ${chalk.cyan(collection)} doc`);",
     ].join('\n');
 
-    expect(findHandWrittenTags(source)).toStrictEqual([]);
+    assert.deepStrictEqual(findHandWrittenTags(source), []);
   });
 
   test('fixture: an @omega.js tag without the colon form is caught; the colon form passes', () => {
@@ -191,8 +192,8 @@ describe('log-tags', () => {
       "process.stderr.write('[@omega.js/backend:mcp] Request failed\\n');",
     ].join('\n');
 
-    expect(findHandWrittenTags(source).map((f) => f.tag)).toStrictEqual(['@omega.js/backend MCP', '@omega.js/backend']);
-    expect(findHandWrittenWriteTags(writes).map((f) => f.tag)).toStrictEqual(['@omega.js/backend MCP']);
+    assert.deepStrictEqual(findHandWrittenTags(source).map((f) => f.tag), ['@omega.js/backend MCP', '@omega.js/backend']);
+    assert.deepStrictEqual(findHandWrittenWriteTags(writes).map((f) => f.tag), ['@omega.js/backend MCP']);
   });
 
   test('fixture: a raw stream write that hand-types its tag is caught; a timestamp or the family tag passes', () => {
@@ -207,7 +208,7 @@ describe('log-tags', () => {
       'process.stdout.write(`[??] ${jsonLine}\\n`);',
     ].join('\n');
 
-    expect(findHandWrittenWriteTags(source).map((f) => f.tag)).toStrictEqual(['mcp-router ${level}', 'omega-extension ${level}', 'Build']);
+    assert.deepStrictEqual(findHandWrittenWriteTags(source).map((f) => f.tag), ['mcp-router ${level}', 'omega-extension ${level}', 'Build']);
   });
 
   test('live: no framework source hand-writes a log tag', () => {
@@ -219,6 +220,6 @@ describe('log-tags', () => {
       }
     }
 
-    expect(offenders, `hand-written log tags found — route them through the package's logger instead:\n${offenders.join('\n')}`).toStrictEqual([]);
+    assert.deepStrictEqual(offenders, [], `hand-written log tags found — route them through the package's logger instead:\n${offenders.join('\n')}`);
   });
 });

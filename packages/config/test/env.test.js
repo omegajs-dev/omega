@@ -10,7 +10,8 @@
  * names a company points OMEGA_HOME at its own temp home, so no test reads or
  * writes the developer's real registry.
  */
-const { describe, test, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, after } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -100,17 +101,17 @@ describe('env', () => {
 
     const { chain, loaded } = loadEnv(path.join(brandRoot, 'targets', 'site'));
 
-    expect(chain).toStrictEqual({
+    assert.deepStrictEqual(chain, {
       local: path.join(brandRoot, 'targets', 'site', '.env'),
       brand: path.join(brandRoot, '.env'),
       company: path.join(companyRoot, '.env'),
     });
-    expect(loaded).toStrictEqual([chain.local, chain.brand, chain.company]);
+    assert.deepStrictEqual(loaded, [chain.local, chain.brand, chain.company]);
 
-    expect(process.env.ENVT1_A).toBe('local');      // local beats brand
-    expect(process.env.ENVT1_B).toBe('brand');    // brand beats company
-    expect(process.env.ENVT1_C).toBe('company');  // company fills the gaps
-    expect(process.env.ENVT1_S).toBe('shell');    // shell beats every file
+    assert.strictEqual(process.env.ENVT1_A, 'local');      // local beats brand
+    assert.strictEqual(process.env.ENVT1_B, 'brand');    // brand beats company
+    assert.strictEqual(process.env.ENVT1_C, 'company');  // company fills the gaps
+    assert.strictEqual(process.env.ENVT1_S, 'shell');    // shell beats every file
   });
 
   test('backend functions dir: functions/.env is the local layer, brand discovered through the functions/ normalization', (t) => {
@@ -124,13 +125,13 @@ describe('env', () => {
     const functionsDir = path.join(root, 'brand', 'targets', 'backend', 'functions');
     const { chain, loaded } = loadEnv(functionsDir);
 
-    expect(chain.local).toBe(path.join(functionsDir, '.env'));
-    expect(chain.brand).toBe(path.join(root, 'brand', '.env'));
-    expect(chain.company).toBe(null);
-    expect(loaded.length).toBe(2);
+    assert.strictEqual(chain.local, path.join(functionsDir, '.env'));
+    assert.strictEqual(chain.brand, path.join(root, 'brand', '.env'));
+    assert.strictEqual(chain.company, null);
+    assert.strictEqual(loaded.length, 2);
 
-    expect(process.env.ENVT2_X).toBe('functions');
-    expect(process.env.ENVT2_Y).toBe('brand');
+    assert.strictEqual(process.env.ENVT2_X, 'functions');
+    assert.strictEqual(process.env.ENVT2_Y, 'brand');
   });
 
   test('backend dist dir: dist/.env is the local layer, brand discovered through the dist/ normalization', (t) => {
@@ -150,13 +151,13 @@ describe('env', () => {
     const distDir = path.join(root, 'brand', 'targets', 'backend', 'dist');
     const { chain, loaded } = loadEnv(distDir);
 
-    expect(chain.local).toBe(path.join(distDir, '.env'));
-    expect(chain.brand).toBe(path.join(root, 'brand', '.env'));
-    expect(chain.company).toBe(null);
-    expect(loaded.length).toBe(2);
+    assert.strictEqual(chain.local, path.join(distDir, '.env'));
+    assert.strictEqual(chain.brand, path.join(root, 'brand', '.env'));
+    assert.strictEqual(chain.company, null);
+    assert.strictEqual(loaded.length, 2);
 
-    expect(process.env.ENVT2D_X).toBe('dist');
-    expect(process.env.ENVT2D_Y).toBe('brand');
+    assert.strictEqual(process.env.ENVT2D_X, 'dist');
+    assert.strictEqual(process.env.ENVT2D_Y, 'brand');
   });
 
   // ─── Partial chains ───
@@ -168,13 +169,13 @@ describe('env', () => {
     cleanup(t, root, ['ENVT3_X']);
 
     const withEnv = loadEnv(path.join(root, 'proj'));
-    expect(withEnv.chain.brand).toBe(null);
-    expect(withEnv.chain.company).toBe(null);
-    expect(withEnv.loaded).toStrictEqual([path.join(root, 'proj', '.env')]);
-    expect(process.env.ENVT3_X).toBe('local');
+    assert.strictEqual(withEnv.chain.brand, null);
+    assert.strictEqual(withEnv.chain.company, null);
+    assert.deepStrictEqual(withEnv.loaded, [path.join(root, 'proj', '.env')]);
+    assert.strictEqual(process.env.ENVT3_X, 'local');
 
     const bare = loadEnv(path.join(root, 'bare'));
-    expect(bare.loaded).toStrictEqual([]);
+    assert.deepStrictEqual(bare.loaded, []);
   });
 
   test('brand root as startDir (the manager shape): its own .env is the local layer, its company.id supplies the company layer', (t) => {
@@ -191,12 +192,12 @@ describe('env', () => {
 
     const { chain } = loadEnv(brandRoot);
 
-    expect(chain.local).toBe(path.join(brandRoot, '.env'));
-    expect(chain.brand).toBe(null);
-    expect(chain.company).toBe(path.join(companyRoot, '.env'));
+    assert.strictEqual(chain.local, path.join(brandRoot, '.env'));
+    assert.strictEqual(chain.brand, null);
+    assert.strictEqual(chain.company, path.join(companyRoot, '.env'));
 
-    expect(process.env.ENVT4_B).toBe('brand');
-    expect(process.env.ENVT4_C).toBe('company');
+    assert.strictEqual(process.env.ENVT4_B, 'brand');
+    assert.strictEqual(process.env.ENVT4_C, 'company');
   });
 
   // ─── Company tolerances (#677) ───
@@ -210,9 +211,9 @@ describe('env', () => {
 
     const { chain, loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'));
 
-    expect(chain.company).toBe(null);
-    expect(loaded).toStrictEqual([chain.local]);
-    expect(process.env.ENVT5_X).toBe('local');
+    assert.strictEqual(chain.company, null);
+    assert.deepStrictEqual(loaded, [chain.local]);
+    assert.strictEqual(process.env.ENVT5_X, 'local');
   });
 
   test('a registry line pointing at a vanished root: no company layer, loading is silent', (t) => {
@@ -225,9 +226,9 @@ describe('env', () => {
 
     const { chain, loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'));
 
-    expect(chain.company).toBe(null);
-    expect(loaded).toStrictEqual([chain.local]);
-    expect(process.env.ENVT5B_X).toBe('local');
+    assert.strictEqual(chain.company, null);
+    assert.deepStrictEqual(loaded, [chain.local]);
+    assert.strictEqual(process.env.ENVT5B_X, 'local');
   });
 
   // ─── loadEnvChain directly ───
@@ -247,10 +248,10 @@ describe('env', () => {
       path.join(root, 'two', '.env'),
     ]);
 
-    expect(loaded).toStrictEqual([path.join(root, 'one', '.env'), path.join(root, 'two', '.env')]);
-    expect(process.env.ENVT6_X).toBe('one');   // first file wins
-    expect(process.env.ENVT6_Y).toBe('two');   // later files fill gaps
-    expect(process.env.ENVT6_S).toBe('shell'); // shell beats all files
+    assert.deepStrictEqual(loaded, [path.join(root, 'one', '.env'), path.join(root, 'two', '.env')]);
+    assert.strictEqual(process.env.ENVT6_X, 'one');   // first file wins
+    assert.strictEqual(process.env.ENVT6_Y, 'two');   // later files fill gaps
+    assert.strictEqual(process.env.ENVT6_S, 'shell'); // shell beats all files
   });
 
   // ─── loadEnvRoots: the known-layers loader (the manager's walks) ───
@@ -269,15 +270,15 @@ describe('env', () => {
       { environment: 'production' },
     );
 
-    expect(loaded).toStrictEqual([
+    assert.deepStrictEqual(loaded, [
       path.join(root, 'brand', '.env.production'),
       path.join(root, 'brand', '.env'),
       path.join(root, 'company', '.env.production'),
       path.join(root, 'company', '.env'),
     ]);
-    expect(process.env.ENVT16_X).toBe('brand-production'); // the strongest root's overlay
-    expect(process.env.ENVT16_Y).toBe('brand');            // its base still beats the company layer
-    expect(process.env.ENVT16_Z).toBe('company-production'); // a gap the company overlay fills
+    assert.strictEqual(process.env.ENVT16_X, 'brand-production'); // the strongest root's overlay
+    assert.strictEqual(process.env.ENVT16_Y, 'brand');            // its base still beats the company layer
+    assert.strictEqual(process.env.ENVT16_Z, 'company-production'); // a gap the company overlay fills
   });
 
   // ─── resolveEnvChain is read-only ───
@@ -291,8 +292,8 @@ describe('env', () => {
 
     const chain = resolveEnvChain(path.join(root, 'brand', 'targets', 'site'));
 
-    expect(chain.brand).toBe(path.join(root, 'brand', '.env'));
-    expect(process.env.ENVT7_X).toBe(undefined);
+    assert.strictEqual(chain.brand, path.join(root, 'brand', '.env'));
+    assert.strictEqual(process.env.ENVT7_X, undefined);
   });
 
   // ─── Empty file-layer values never claim a key (dogfood friction #20) ───
@@ -308,10 +309,10 @@ describe('env', () => {
 
     loadEnv(path.join(root, 'brand', 'targets', 'site'));
 
-    expect(process.env.ENVT9_A, 'unquoted-empty local line must not shadow the brand value').toBe('brand-real');
-    expect(process.env.ENVT9_B, 'quoted-empty local line must not shadow the brand value').toBe('brand-real');
-    expect(process.env.ENVT9_S, 'a deliberately empty SHELL var still beats every file').toBe('');
-    expect(process.env.ENVT9_ONLY, 'empty in every layer = key stays unset').toBe(undefined);
+    assert.strictEqual(process.env.ENVT9_A, 'brand-real', 'unquoted-empty local line must not shadow the brand value');
+    assert.strictEqual(process.env.ENVT9_B, 'brand-real', 'quoted-empty local line must not shadow the brand value');
+    assert.strictEqual(process.env.ENVT9_S, '', 'a deliberately empty SHELL var still beats every file');
+    assert.strictEqual(process.env.ENVT9_ONLY, undefined, 'empty in every layer = key stays unset');
   });
 
   // ─── composeTargetEnv: the dist/.env composition (#678) ───
@@ -332,17 +333,17 @@ describe('env', () => {
       target: 'backend',
     });
 
-    expect(values.GH_TOKEN, 'a key the schema names for backend is delivered').toBe('brand-gh');
-    expect(sources.GH_TOKEN).toBe('brand');
-    expect(values.ANTHROPIC_API_KEY, 'the brand layer beats the company layer').toBe('brand-anthropic');
-    expect(sources.ANTHROPIC_API_KEY).toBe('brand');
-    expect(values.CHROME_CLIENT_ID, 'a key the schema names for the extension only never reaches the backend').toBe(undefined);
+    assert.strictEqual(values.GH_TOKEN, 'brand-gh', 'a key the schema names for backend is delivered');
+    assert.strictEqual(sources.GH_TOKEN, 'brand');
+    assert.strictEqual(values.ANTHROPIC_API_KEY, 'brand-anthropic', 'the brand layer beats the company layer');
+    assert.strictEqual(sources.ANTHROPIC_API_KEY, 'brand');
+    assert.strictEqual(values.CHROME_CLIENT_ID, undefined, 'a key the schema names for the extension only never reaches the backend');
     // #835: the filter is on DECLARED keys only. A key the schema does not know
     // is the consumer's own, has no target of its own to be filtered by, and
     // rides down to every target (a consumer who wants one on a single target
     // puts it in that target's own .env, which already passes unfiltered).
-    expect(values.ACME_WEBHOOK_KEY, "a key the schema does not know is the consumer's own and rides down").toBe('brand-custom');
-    expect(sources.ACME_WEBHOOK_KEY).toBe('brand');
+    assert.strictEqual(values.ACME_WEBHOOK_KEY, 'brand-custom', "a key the schema does not know is the consumer's own and rides down");
+    assert.strictEqual(sources.ACME_WEBHOOK_KEY, 'brand');
   });
 
   test('composeTargetEnv: a custom brand-root key reaches every target, from the base .env and the overlay (#835)', (t) => {
@@ -360,9 +361,9 @@ describe('env', () => {
         environment: 'production',
       });
 
-      expect(values.ACME_WEBHOOK_KEY, `${target}: the production overlay wins for a custom key too`).toBe('production-custom');
-      expect(values.ACME_PARTNER_ID, `${target}: a custom key set only in the base .env still composes`).toBe('base-partner');
-      expect(sources.ACME_WEBHOOK_KEY).toBe('brand');
+      assert.strictEqual(values.ACME_WEBHOOK_KEY, 'production-custom', `${target}: the production overlay wins for a custom key too`);
+      assert.strictEqual(values.ACME_PARTNER_ID, 'base-partner', `${target}: a custom key set only in the base .env still composes`);
+      assert.strictEqual(sources.ACME_WEBHOOK_KEY, 'brand');
     }
 
     // And the declared half is untouched: a key the schema targets at desktop
@@ -373,7 +374,7 @@ describe('env', () => {
       environment: 'production',
     });
 
-    expect(web.values.CSC_KEY_PASSWORD, 'a DECLARED key is still filtered by the target it names').toBe(undefined);
+    assert.strictEqual(web.values.CSC_KEY_PASSWORD, undefined, 'a DECLARED key is still filtered by the target it names');
   });
 
   test('composeTargetEnv: the company layer fills the gaps the brand layer leaves', (t) => {
@@ -393,9 +394,9 @@ describe('env', () => {
       target: 'backend',
     });
 
-    expect(values.ANTHROPIC_API_KEY).toBe('company-anthropic');
-    expect(sources.ANTHROPIC_API_KEY).toBe('company');
-    expect(values.CHROME_CLIENT_ID, 'the company layer is filtered by the same schema').toBe(undefined);
+    assert.strictEqual(values.ANTHROPIC_API_KEY, 'company-anthropic');
+    assert.strictEqual(sources.ANTHROPIC_API_KEY, 'company');
+    assert.strictEqual(values.CHROME_CLIENT_ID, undefined, 'the company layer is filtered by the same schema');
   });
 
   test('composeTargetEnv: the target layer wins per key, and an empty value never claims one', (t) => {
@@ -411,10 +412,10 @@ describe('env', () => {
       target: 'backend',
     });
 
-    expect(values.GH_TOKEN, "the target's own .env is the per-key override").toBe('target-gh');
-    expect(sources.GH_TOKEN).toBe('target');
-    expect(values.OPENAI_API_KEY, 'an empty target value never claims the key').toBe('brand-openai');
-    expect(sources.OPENAI_API_KEY).toBe('brand');
+    assert.strictEqual(values.GH_TOKEN, 'target-gh', "the target's own .env is the per-key override");
+    assert.strictEqual(sources.GH_TOKEN, 'target');
+    assert.strictEqual(values.OPENAI_API_KEY, 'brand-openai', 'an empty target value never claims the key');
+    assert.strictEqual(sources.OPENAI_API_KEY, 'brand');
   });
 
   test('composeTargetEnv: the target layer passes through unfiltered — placement IS the targeting', (t) => {
@@ -430,9 +431,9 @@ describe('env', () => {
       target: 'backend',
     });
 
-    expect(values.SOME_BESPOKE_KEY, 'a key the schema does not know still passes through').toBe('target-value');
-    expect(sources.SOME_BESPOKE_KEY).toBe('target');
-    expect(values.CHROME_CLIENT_ID, 'an extension-named key placed in the backend .env by hand is delivered').toBe('target-chrome-client');
+    assert.strictEqual(values.SOME_BESPOKE_KEY, 'target-value', 'a key the schema does not know still passes through');
+    assert.strictEqual(sources.SOME_BESPOKE_KEY, 'target');
+    assert.strictEqual(values.CHROME_CLIENT_ID, 'target-chrome-client', 'an extension-named key placed in the backend .env by hand is delivered');
   });
 
   test('composeTargetEnv: a pattern entry composes (CONNECTIONS_<PROVIDER>_CLIENT_*)', (t) => {
@@ -447,9 +448,9 @@ describe('env', () => {
       target: 'backend',
     });
 
-    expect(values.CONNECTIONS_GOOGLE_CLIENT_ID).toBe('brand-client-id');
-    expect(values.CONNECTIONS_GOOGLE_CLIENT_SECRET).toBe('brand-client-secret');
-    expect(sources.CONNECTIONS_GOOGLE_CLIENT_ID).toBe('brand');
+    assert.strictEqual(values.CONNECTIONS_GOOGLE_CLIENT_ID, 'brand-client-id');
+    assert.strictEqual(values.CONNECTIONS_GOOGLE_CLIENT_SECRET, 'brand-client-secret');
+    assert.strictEqual(sources.CONNECTIONS_GOOGLE_CLIENT_ID, 'brand');
   });
 
   test('composeTargetEnv: deliverAs renames the per-target GA4 secret on delivery', (t) => {
@@ -461,13 +462,13 @@ describe('env', () => {
 
     const backend = composeTargetEnv({ targetDir: path.join(root, 'brand', 'targets', 'backend'), target: 'backend' });
 
-    expect(backend.values.GOOGLE_ANALYTICS_SECRET, "the backend's stream secret arrives under the runtime name").toBe('backend-stream');
-    expect(backend.sources.GOOGLE_ANALYTICS_SECRET).toBe('brand');
-    expect(backend.values.GOOGLE_ANALYTICS_SECRET_BACKEND, 'the brand-level name never ships').toBe(undefined);
-    expect(backend.values.GOOGLE_ANALYTICS_SECRET_WEB, "another target's stream secret never ships").toBe(undefined);
+    assert.strictEqual(backend.values.GOOGLE_ANALYTICS_SECRET, 'backend-stream', "the backend's stream secret arrives under the runtime name");
+    assert.strictEqual(backend.sources.GOOGLE_ANALYTICS_SECRET, 'brand');
+    assert.strictEqual(backend.values.GOOGLE_ANALYTICS_SECRET_BACKEND, undefined, 'the brand-level name never ships');
+    assert.strictEqual(backend.values.GOOGLE_ANALYTICS_SECRET_WEB, undefined, "another target's stream secret never ships");
 
     const web = composeTargetEnv({ targetDir: path.join(root, 'brand', 'targets', 'website'), target: 'web' });
-    expect(web.values.GOOGLE_ANALYTICS_SECRET, 'each target gets its own stream secret').toBe('web-stream');
+    assert.strictEqual(web.values.GOOGLE_ANALYTICS_SECRET, 'web-stream', 'each target gets its own stream secret');
   });
 
   test('composeTargetEnv: a runtime-group key in the brand root never composes', (t) => {
@@ -482,8 +483,8 @@ describe('env', () => {
       target: 'backend',
     });
 
-    expect(values.CLAUDE_CODE_OAUTH_TOKEN, 'the runtime group is resolved some other way, never composed').toBe(undefined);
-    expect(values.GOOGLE_ANALYTICS_SECRET, 'the runtime name is delivered by deliverAs, never from a brand key of the same name').toBe(undefined);
+    assert.strictEqual(values.CLAUDE_CODE_OAUTH_TOKEN, undefined, 'the runtime group is resolved some other way, never composed');
+    assert.strictEqual(values.GOOGLE_ANALYTICS_SECRET, undefined, 'the runtime name is delivered by deliverAs, never from a brand key of the same name');
   });
 
   test('composeTargetEnv: no .env anywhere composes nothing and never throws', (t) => {
@@ -497,8 +498,8 @@ describe('env', () => {
       target: 'backend',
     });
 
-    expect(values).toStrictEqual({});
-    expect(sources).toStrictEqual({});
+    assert.deepStrictEqual(values, {});
+    assert.deepStrictEqual(sources, {});
   });
 
   test('loadEnv with a target: the brand-level GA4 secret lands under the runtime name', (t) => {
@@ -511,8 +512,8 @@ describe('env', () => {
 
     loadEnv(path.join(root, 'brand', 'targets', 'extension'), { target: 'extension' });
 
-    expect(process.env.GOOGLE_ANALYTICS_SECRET, 'the extension reads the one runtime name').toBe('ext-stream');
-    expect(process.env.GOOGLE_ANALYTICS_SECRET_EXTENSION, 'the brand-level name is consumed by the rename').toBe(undefined);
+    assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET, 'ext-stream', 'the extension reads the one runtime name');
+    assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET_EXTENSION, undefined, 'the brand-level name is consumed by the rename');
   });
 
   test('loadEnv with a target: a value already under the delivered name wins', (t) => {
@@ -526,7 +527,7 @@ describe('env', () => {
     process.env.GOOGLE_ANALYTICS_SECRET = 'shell-secret';
     loadEnv(path.join(root, 'brand', 'targets', 'extension'), { target: 'extension' });
 
-    expect(process.env.GOOGLE_ANALYTICS_SECRET, 'an explicit answer is never overridden').toBe('shell-secret');
+    assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET, 'shell-secret', 'an explicit answer is never overridden');
   });
 
   test('loadEnv without a target: nothing is renamed', (t) => {
@@ -539,8 +540,8 @@ describe('env', () => {
 
     loadEnv(path.join(root, 'brand', 'targets', 'extension'));
 
-    expect(process.env.GOOGLE_ANALYTICS_SECRET_EXTENSION, 'the cascade still loads the brand-level name').toBe('ext-stream');
-    expect(process.env.GOOGLE_ANALYTICS_SECRET, 'no target, no rename').toBe(undefined);
+    assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET_EXTENSION, 'ext-stream', 'the cascade still loads the brand-level name');
+    assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET, undefined, 'no target, no rename');
   });
 
   test('composeTargetEnv: the target layer renames too, and overrides the brand', (t) => {
@@ -556,9 +557,9 @@ describe('env', () => {
       target: 'backend',
     });
 
-    expect(values.GOOGLE_ANALYTICS_SECRET, "the target's own answer wins").toBe('target-stream');
-    expect(sources.GOOGLE_ANALYTICS_SECRET).toBe('target');
-    expect(values.GOOGLE_ANALYTICS_SECRET_BACKEND, 'one key ships, under the delivered name').toBe(undefined);
+    assert.strictEqual(values.GOOGLE_ANALYTICS_SECRET, 'target-stream', "the target's own answer wins");
+    assert.strictEqual(sources.GOOGLE_ANALYTICS_SECRET, 'target');
+    assert.strictEqual(values.GOOGLE_ANALYTICS_SECRET_BACKEND, undefined, 'one key ships, under the delivered name');
   });
 
   test('reloadEnv: a shell-set source key keeps the delivered name, with no file declaring it', (t) => {
@@ -573,11 +574,11 @@ describe('env', () => {
     const websiteDir = path.join(root, 'brand', 'targets', 'website');
 
     loadEnv(websiteDir, { target: 'web' });
-    expect(process.env.GOOGLE_ANALYTICS_SECRET, 'the boot load delivers the shell value, or the case proves nothing').toBe('shell-web-stream');
+    assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET, 'shell-web-stream', 'the boot load delivers the shell value, or the case proves nothing');
 
     reloadEnv(websiteDir, { target: 'web' });
 
-    expect(process.env.GOOGLE_ANALYTICS_SECRET, "a delivered name inherits its source key's SHELL ownership — a reload never drops it").toBe('shell-web-stream');
+    assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET, 'shell-web-stream', "a delivered name inherits its source key's SHELL ownership — a reload never drops it");
   });
 
   test('reloadEnv: a shell-set source key still beats the file that declares the same name', (t) => {
@@ -592,11 +593,11 @@ describe('env', () => {
     const websiteDir = path.join(root, 'brand', 'targets', 'website');
 
     loadEnv(websiteDir, { target: 'web' });
-    expect(process.env.GOOGLE_ANALYTICS_SECRET, 'the shell beats the file at boot, or the case proves nothing').toBe('shell-web-stream');
+    assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET, 'shell-web-stream', 'the shell beats the file at boot, or the case proves nothing');
 
     reloadEnv(websiteDir, { target: 'web' });
 
-    expect(process.env.GOOGLE_ANALYTICS_SECRET, 'the reload re-reads the file, and the shell keeps winning').toBe('shell-web-stream');
+    assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET, 'shell-web-stream', 'the reload re-reads the file, and the shell keeps winning');
   });
 
   // ─── Environment overlays (#586) ───
@@ -620,24 +621,24 @@ describe('env', () => {
 
     // The one input (#817) wins outright: the ambient answer is the PRODUCER of
     // OMEGA_ENVIRONMENT, so once a lane has named one, the sniff never contradicts it.
-    expect(only({ OMEGA_ENVIRONMENT: 'development', ENVIRONMENT: 'production' }), 'the named input wins over every sniff').toBe('development');
-    expect(only({ OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }), 'a test run is named by the one input, and it wins over every sniff').toBe('testing');
-    expect(only({ OMEGA_ENVIRONMENT: 'staging' }), 'a fourth word is not an input, so the sniff answers').toBe('production');
+    assert.strictEqual(only({ OMEGA_ENVIRONMENT: 'development', ENVIRONMENT: 'production' }), 'development', 'the named input wins over every sniff');
+    assert.strictEqual(only({ OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }), 'testing', 'a test run is named by the one input, and it wins over every sniff');
+    assert.strictEqual(only({ OMEGA_ENVIRONMENT: 'staging' }), 'production', 'a fourth word is not an input, so the sniff answers');
 
     // The retired test-mode flag names nothing: the remaining sniffs answer.
-    expect(only({ OMEGA_TEST_MODE: 'true', ENVIRONMENT: 'production' }), 'the retired flag is not a testing signal').toBe('production');
-    expect(only({ OMEGA_TEST_MODE: 'true', FUNCTIONS_EMULATOR: 'true' }), 'the retired flag yields to the development signals').toBe('development');
-    expect(only({ OMEGA_TEST_MODE: 'true' }), 'the retired flag alone is no signal, so production').toBe('production');
+    assert.strictEqual(only({ OMEGA_TEST_MODE: 'true', ENVIRONMENT: 'production' }), 'production', 'the retired flag is not a testing signal');
+    assert.strictEqual(only({ OMEGA_TEST_MODE: 'true', FUNCTIONS_EMULATOR: 'true' }), 'development', 'the retired flag yields to the development signals');
+    assert.strictEqual(only({ OMEGA_TEST_MODE: 'true' }), 'production', 'the retired flag alone is no signal, so production');
 
-    expect(only({ ENVIRONMENT: 'production' })).toBe('production');
-    expect(only({ ENVIRONMENT: 'development' })).toBe('development');
-    expect(only({ FUNCTIONS_EMULATOR: 'true' })).toBe('development');
-    expect(only({}), 'no signal is production — a deployed function carries none').toBe('production');
+    assert.strictEqual(only({ ENVIRONMENT: 'production' }), 'production');
+    assert.strictEqual(only({ ENVIRONMENT: 'development' }), 'development');
+    assert.strictEqual(only({ FUNCTIONS_EMULATOR: 'true' }), 'development');
+    assert.strictEqual(only({}), 'production', 'no signal is production — a deployed function carries none');
 
     // The list every overlay suffix and every scaffolded file is spelled from
-    expect(ENV_ENVIRONMENTS).toStrictEqual(['development', 'testing', 'production']);
+    assert.deepStrictEqual(ENV_ENVIRONMENTS, ['development', 'testing', 'production']);
     for (const vars of [{ ENVIRONMENT: 'development' }, { ENVIRONMENT: 'production' }, { OMEGA_ENVIRONMENT: 'testing' }]) {
-      expect(ENV_ENVIRONMENTS.includes(only(vars)), 'the resolver can only ever answer a name from the list').toBeTruthy();
+      assert.ok(ENV_ENVIRONMENTS.includes(only(vars)), 'the resolver can only ever answer a name from the list');
     }
   });
 
@@ -659,17 +660,17 @@ describe('env', () => {
 
     const { loaded } = loadEnv(path.join(brandRoot, 'targets', 'site'), { environment: 'development' });
 
-    expect(process.env.ENVO1_L, "the local layer's overlay beats its own base").toBe('local-dev');
-    expect(process.env.ENVO1_B, 'a brand overlay beats the brand base — and still loses to a stronger layer').toBe('brand-dev');
-    expect(process.env.ENVO1_C).toBe('company-dev');
-    expect(loaded, 'each layer contributes its overlay first, then its base').toStrictEqual([
+    assert.strictEqual(process.env.ENVO1_L, 'local-dev', "the local layer's overlay beats its own base");
+    assert.strictEqual(process.env.ENVO1_B, 'brand-dev', 'a brand overlay beats the brand base — and still loses to a stronger layer');
+    assert.strictEqual(process.env.ENVO1_C, 'company-dev');
+    assert.deepStrictEqual(loaded, [
       path.join(brandRoot, 'targets', 'site', '.env.development'),
       path.join(brandRoot, 'targets', 'site', '.env'),
       path.join(brandRoot, '.env.development'),
       path.join(brandRoot, '.env'),
       path.join(root, 'parent', 'company', '.env.development'),
       path.join(root, 'parent', 'company', '.env'),
-    ]);
+    ], 'each layer contributes its overlay first, then its base');
   });
 
   test('loadEnv: only the RUNNING environment overlays — another environment file is never read', (t) => {
@@ -683,8 +684,8 @@ describe('env', () => {
 
     const { loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'), { environment: 'development' });
 
-    expect(process.env.ENVO2_K, "a development run never reads another environment's file").toBe('base');
-    expect(loaded).toStrictEqual([path.join(root, 'brand', '.env')]);
+    assert.strictEqual(process.env.ENVO2_K, 'base', "a development run never reads another environment's file");
+    assert.deepStrictEqual(loaded, [path.join(root, 'brand', '.env')]);
   });
 
   test('loadEnv: no overlay file leaves the chain exactly as it was', (t) => {
@@ -696,13 +697,13 @@ describe('env', () => {
 
     const { chain, loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'), { environment: 'development' });
 
-    expect(loaded, 'a missing overlay skips silently').toStrictEqual([path.join(root, 'brand', '.env')]);
-    expect(chain, 'the chain shape is the three base layers, unchanged').toStrictEqual({
+    assert.deepStrictEqual(loaded, [path.join(root, 'brand', '.env')], 'a missing overlay skips silently');
+    assert.deepStrictEqual(chain, {
       local: path.join(root, 'brand', 'targets', 'site', '.env'),
       brand: path.join(root, 'brand', '.env'),
       company: null,
-    });
-    expect(process.env.ENVO3_K).toBe('base');
+    }, 'the chain shape is the three base layers, unchanged');
+    assert.strictEqual(process.env.ENVO3_K, 'base');
   });
 
   test('composeTargetEnv: the environment overlay overrides the base within each layer', (t) => {
@@ -727,11 +728,11 @@ describe('env', () => {
       environment: 'testing',
     });
 
-    expect(values.GH_TOKEN).toBe('company-testing');
-    expect(sources.GH_TOKEN, 'an overlay is its layer, not a layer of its own').toBe('company');
-    expect(values.OMEGA_ADMIN_KEY, "the brand's overlay beats the brand base and the company layer").toBe('brand-testing');
-    expect(values.OMEGA_WEBHOOK_KEY).toBe('target-testing');
-    expect(sources.OMEGA_WEBHOOK_KEY).toBe('target');
+    assert.strictEqual(values.GH_TOKEN, 'company-testing');
+    assert.strictEqual(sources.GH_TOKEN, 'company', 'an overlay is its layer, not a layer of its own');
+    assert.strictEqual(values.OMEGA_ADMIN_KEY, 'brand-testing', "the brand's overlay beats the brand base and the company layer");
+    assert.strictEqual(values.OMEGA_WEBHOOK_KEY, 'target-testing');
+    assert.strictEqual(sources.OMEGA_WEBHOOK_KEY, 'target');
   });
 
   test("composeTargetEnv: another environment's overlay never rides the artifact", (t) => {
@@ -748,14 +749,14 @@ describe('env', () => {
       target: 'backend',
       environment: 'production',
     });
-    expect(deployed.values.OMEGA_ADMIN_KEY, 'a deploy composes base + production').toBe('production');
+    assert.strictEqual(deployed.values.OMEGA_ADMIN_KEY, 'production', 'a deploy composes base + production');
 
     const local = composeTargetEnv({
       targetDir: path.join(root, 'brand', 'targets', 'backend'),
       target: 'backend',
       environment: 'development',
     });
-    expect(local.values.OMEGA_ADMIN_KEY, 'the emulator composes base + development').toBe('development');
+    assert.strictEqual(local.values.OMEGA_ADMIN_KEY, 'development', 'the emulator composes base + development');
   });
 
   test('composeTargetEnv: the schema still filters an overlay — an unclaimed key never rides down', (t) => {
@@ -772,8 +773,8 @@ describe('env', () => {
       environment: 'development',
     });
 
-    expect(values.OMEGA_ADMIN_KEY).toBe('dev');
-    expect(values.CSC_KEY_PASSWORD, 'an overlay is filtered by the schema exactly like the base').toBe(undefined);
+    assert.strictEqual(values.OMEGA_ADMIN_KEY, 'dev');
+    assert.strictEqual(values.CSC_KEY_PASSWORD, undefined, 'an overlay is filtered by the schema exactly like the base');
   });
 
   test('composeTargetEnv: the backend composes the license key for the PUBLISHER, and the artifact never carries it (#872)', (t) => {
@@ -792,12 +793,12 @@ describe('env', () => {
     // The precheck publishes this value as the repo secret the composed workflow
     // injects, so the runner's `omega deploy --direct` can run the license check
     // where the deploy now runs. That is the ONLY reason it composes at all.
-    expect(values.OMEGA_LICENSE_KEY).toBe('omg_live_fixture');
+    assert.strictEqual(values.OMEGA_LICENSE_KEY, 'omg_live_fixture');
 
     // The .env the functions upload ships with is the narrower set: a `ci`
     // delivery is a runner-env key, never an artifact line.
     const shipped = artifactEnvValues('backend', values);
-    expect(shipped.OMEGA_LICENSE_KEY, 'a shipped .env with the license key in it is the one thing #320 forbids').toBe(undefined);
-    expect(shipped.OMEGA_ADMIN_KEY, 'every `env` delivery still rides').toBe('admin');
+    assert.strictEqual(shipped.OMEGA_LICENSE_KEY, undefined, 'a shipped .env with the license key in it is the one thing #320 forbids');
+    assert.strictEqual(shipped.OMEGA_ADMIN_KEY, 'admin', 'every `env` delivery still rides');
   });
 });

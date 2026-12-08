@@ -2,7 +2,8 @@
  * clean-dirs tests — dirs with content are emptied and recreated, missing
  * dirs are created, and paths with spaces survive the shell round-trip.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -29,8 +30,8 @@ describe('clean-dirs', () => {
     cleanDirs([full, spaced, missing]);
 
     for (const dir of [full, spaced, missing]) {
-      expect(fs.existsSync(dir), `${dir} should exist`).toBe(true);
-      expect(fs.readdirSync(dir), `${dir} should be empty`).toStrictEqual([]);
+      assert.strictEqual(fs.existsSync(dir), true, `${dir} should exist`);
+      assert.deepStrictEqual(fs.readdirSync(dir), [], `${dir} should be empty`);
     }
   });
 });

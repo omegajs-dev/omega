@@ -6,7 +6,8 @@
  * the route itself is proven against the emulator by the lanes.
  */
 const http = require('node:http');
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { personaEmail, fetchRosterPersona } = require('./roster-persona');
 
 // Serves `GET /omega/test/roster` with the given personas, recording each request url
@@ -28,11 +29,11 @@ describe('roster-persona', () => {
       brand: { url: 'https://Playground.Example.dev/start', contact: { email: 'support@example.dev' } },
     };
 
-    expect(personaEmail(config, '_test.flows-signin')).toBe('_test.flows-signin@playground.example.dev');
+    assert.strictEqual(personaEmail(config, '_test.flows-signin'), '_test.flows-signin@playground.example.dev');
   });
 
   test('a brand with no url is a loud failure, never an address on nothing', () => {
-    expect(() => personaEmail({ brand: { contact: { email: 'support@example.dev' } } }, '_test.basic')).toThrow(/brand\.url is missing/);
+    assert.throws(() => personaEmail({ brand: { contact: { email: 'support@example.dev' } } }, '_test.basic'), { message: /brand\.url is missing/ });
   });
 
   test('a lane names only its localpart: the helper asks for machinery and builds the playground address itself', async (t) => {
@@ -41,14 +42,14 @@ describe('roster-persona', () => {
 
     const persona = await fetchRosterPersona({ apiBase: roster.apiBase, localpart: '_test.desktop-auth-e2e' });
 
-    expect(persona).toStrictEqual({ email: '_test.desktop-auth-e2e@playground.omegajs.dev', password: 'omega-test-password' });
-    expect(roster.requests).toStrictEqual(['/omega/test/roster?machinery=true']);
+    assert.deepStrictEqual(persona, { email: '_test.desktop-auth-e2e@playground.omegajs.dev', password: 'omega-test-password' });
+    assert.deepStrictEqual(roster.requests, ['/omega/test/roster?machinery=true']);
   });
 
   test('a persona the roster does not offer is a loud failure, never an unseeded address', async (t) => {
     const roster = await startRoster([{ localpart: '_test.referrer', label: 'Referrer' }]);
     t.after(roster.close);
 
-    await expect(fetchRosterPersona({ apiBase: roster.apiBase, localpart: '_test.desktop-auth-e2e' })).rejects.toThrow(/does not offer _test\.desktop-auth-e2e/);
+    await assert.rejects(fetchRosterPersona({ apiBase: roster.apiBase, localpart: '_test.desktop-auth-e2e' }), { message: /does not offer _test\.desktop-auth-e2e/ });
   });
 });

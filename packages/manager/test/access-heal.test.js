@@ -5,7 +5,8 @@
  * gcloud, no able account, unknown identity, genuine faults) falls back to
  * the original diagnostic error from google-auth's 403 decoration.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { ensureProjectAccess } = require('../src/services/cloud/lib/access-heal.js');
 
@@ -70,9 +71,9 @@ describe('access-heal', () => {
 
     const result = await ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 });
 
-    expect(result).toStrictEqual({ healed: false, probed: true });
-    expect(api.probes).toBe(1);
-    expect(exec.calls.length, 'gcloud never consulted').toBe(0);
+    assert.deepStrictEqual(result, { healed: false, probed: true });
+    assert.strictEqual(api.probes, 1);
+    assert.strictEqual(exec.calls.length, 0, 'gcloud never consulted');
   });
 
   test('access-heal: denied → grant via the able local account → healed', async () => {
@@ -81,15 +82,15 @@ describe('access-heal', () => {
 
     const result = await ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 });
 
-    expect(result.healed).toBe(true);
-    expect(result.grantor).toBe('Ian.Wiedenman@gmail.com');
-    expect(result.manageEmail).toBe('itw.creative.works@gmail.com');
-    expect(result.roles, 'owner lands first when the API allows it').toStrictEqual(['roles/owner']);
-    expect(exec.grants().length, 'one grant call').toBe(1);
+    assert.strictEqual(result.healed, true);
+    assert.strictEqual(result.grantor, 'Ian.Wiedenman@gmail.com');
+    assert.strictEqual(result.manageEmail, 'itw.creative.works@gmail.com');
+    assert.deepStrictEqual(result.roles, ['roles/owner'], 'owner lands first when the API allows it');
+    assert.strictEqual(exec.grants().length, 1, 'one grant call');
     const grant = exec.grants()[0];
-    expect(grant.includes('add-iam-policy-binding') && grant.includes('omegajs'), 'grants on the project').toBeTruthy();
-    expect(grant.includes('--member=user:itw.creative.works@gmail.com'), 'grants the MANAGE identity').toBeTruthy();
-    expect(grant.includes('--account=Ian.Wiedenman@gmail.com'), 'acts as the OTHER local account').toBeTruthy();
+    assert.ok(grant.includes('add-iam-policy-binding') && grant.includes('omegajs'), 'grants on the project');
+    assert.ok(grant.includes('--member=user:itw.creative.works@gmail.com'), 'grants the MANAGE identity');
+    assert.ok(grant.includes('--account=Ian.Wiedenman@gmail.com'), 'acts as the OTHER local account');
   });
 
   test('access-heal: owner rejected (no-org invitation rule) → editor + firebase.admin land', async () => {
@@ -101,18 +102,18 @@ describe('access-heal', () => {
 
     const result = await ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 });
 
-    expect(result.healed).toBe(true);
-    expect(result.roles).toStrictEqual(['roles/editor', 'roles/firebase.admin']);
+    assert.strictEqual(result.healed, true);
+    assert.deepStrictEqual(result.roles, ['roles/editor', 'roles/firebase.admin']);
     const roles = exec.grants().map((args) => (args.find((a) => a.startsWith('--role=')) || '').replace('--role=', ''));
-    expect(roles, 'owner attempted first, pair follows').toStrictEqual(['roles/owner', 'roles/editor', 'roles/firebase.admin']);
+    assert.deepStrictEqual(roles, ['roles/owner', 'roles/editor', 'roles/firebase.admin'], 'owner attempted first, pair follows');
   });
 
   test('access-heal: the manage identity itself is never a grantor candidate', async () => {
     const api = fakeApi({ denyCount: 1 });
     const exec = fakeGcloud({ accounts: ['itw.creative.works@gmail.com'] });
 
-    await expect(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 })).rejects.toThrow(/does not have permission/);
-    expect(exec.grants().length, 'no self-grant attempt').toBe(0);
+    await assert.rejects(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 }), { message: /does not have permission/ });
+    assert.strictEqual(exec.grants().length, 0, 'no self-grant attempt');
   });
 
   test('access-heal: a failing grantor falls through to the next', async () => {
@@ -124,10 +125,10 @@ describe('access-heal', () => {
 
     const result = await ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 });
 
-    expect(result.healed).toBe(true);
-    expect(result.grantor).toBe('second@x.com');
-    expect(result.roles).toStrictEqual(['roles/owner']);
-    expect(exec.grants().length, 'first tried owner + fallback, second landed owner').toBe(3);
+    assert.strictEqual(result.healed, true);
+    assert.strictEqual(result.grantor, 'second@x.com');
+    assert.deepStrictEqual(result.roles, ['roles/owner']);
+    assert.strictEqual(exec.grants().length, 3, 'first tried owner + fallback, second landed owner');
   });
 
   test('access-heal: propagation lag — probe retries until the grant lands', async () => {
@@ -136,30 +137,30 @@ describe('access-heal', () => {
 
     const result = await ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 });
 
-    expect(result.healed).toBe(true);
-    expect(api.probes, 'initial + retries through propagation').toBe(4);
+    assert.strictEqual(result.healed, true);
+    assert.strictEqual(api.probes, 4, 'initial + retries through propagation');
   });
 
   test('access-heal: no able account → the original diagnostic error stands', async () => {
     const api = fakeApi({ denyCount: 99 });
     const exec = fakeGcloud({ accounts: ['cant@x.com'], grantFails: ['cant@x.com'] });
 
-    await expect(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 })).rejects.toThrow(/does not have permission/);
+    await assert.rejects(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 }), { message: /does not have permission/ });
   });
 
   test('access-heal: no local gcloud → the original diagnostic error stands', async () => {
     const api = fakeApi({ denyCount: 1 });
     const exec = fakeGcloud({ accounts: new Error('gcloud: command not found') });
 
-    await expect(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 })).rejects.toThrow(/does not have permission/);
+    await assert.rejects(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 }), { message: /does not have permission/ });
   });
 
   test('access-heal: unknowable manage identity → original error, gcloud untouched', async () => {
     const api = fakeApi({ denyCount: 1, email: null });
     const exec = fakeGcloud({ accounts: ['Ian.Wiedenman@gmail.com'] });
 
-    await expect(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 })).rejects.toThrow(/does not have permission/);
-    expect(exec.calls.length).toBe(0);
+    await assert.rejects(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 }), { message: /does not have permission/ });
+    assert.strictEqual(exec.calls.length, 0);
   });
 
   test('access-heal: non-permission probe faults rethrow untouched — not the seam', async () => {
@@ -168,12 +169,12 @@ describe('access-heal', () => {
     const api = fakeApi({ probeError: fault });
     const exec = fakeGcloud({ accounts: ['Ian.Wiedenman@gmail.com'] });
 
-    await expect(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 })).rejects.toThrow(/backend timeout/);
-    expect(exec.calls.length).toBe(0);
+    await assert.rejects(ensureProjectAccess({ firebaseApi: api, projectId: 'omegajs', exec, log: quiet, delayMs: 0 }), { message: /backend timeout/ });
+    assert.strictEqual(exec.calls.length, 0);
   });
 
   test('access-heal: fakes without the probe surface skip the heal', async () => {
     const result = await ensureProjectAccess({ firebaseApi: {}, projectId: 'omegajs', exec: fakeGcloud(), log: quiet, delayMs: 0 });
-    expect(result).toStrictEqual({ healed: false, probed: false });
+    assert.deepStrictEqual(result, { healed: false, probed: false });
   });
 });

@@ -11,7 +11,8 @@
  * its `providers.meta: false` off switch, and the fully-drifted dry-run
  * guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/analytics/index.js');
@@ -290,8 +291,8 @@ describe('analytics', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('analytics: skips when no provider is configured', async () => {
     const result = await runService(brandConfig({ google: false }));
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/no analytics providers configured/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no analytics providers configured/);
   });
 
   test('analytics: analytics.enabled = false skips the service', async () => {
@@ -299,24 +300,24 @@ describe('analytics', () => {
     config.analytics.enabled = false;
 
     const result = await runService(config, { analytics: fakeAnalytics() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/analytics\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /analytics\.enabled/);
   });
 
   test('analytics: google-only config without credentials skips the service', async () => {
     const result = await runService(brandConfig());
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/GOOGLE_CLIENT_ID/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /GOOGLE_CLIENT_ID/);
   });
 
   test('analytics: no propertyId filters the google operations; pixel checks still run', async () => {
     // No fake API injected — if the filter failed, google-streams would crash
     const result = await runService(brandConfig({ google: false, metaId: 'PIXEL123' }));
 
-    expect(result.status).toBe('warned'); // meta id configured but no token
-    expect(result.output.meta.pixelId).toBe('PIXEL123');
-    expect(result.output.meta.tokenConfigured).toBe(false);
-    expect(result.output?.streams).toBe(undefined); // google-streams never ran
+    assert.strictEqual(result.status, 'warned'); // meta id configured but no token
+    assert.strictEqual(result.output.meta.pixelId, 'PIXEL123');
+    assert.strictEqual(result.output.meta.tokenConfigured, false);
+    assert.strictEqual(result.output?.streams, undefined); // google-streams never ran
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
@@ -329,14 +330,14 @@ describe('analytics', () => {
       tiktokToken: 'tiktok-token',
     });
 
-    expect(result.status).toBe('success');
-    expect(api.mutations().length).toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(api.mutations().length, 0);
 
-    expect(result.output.streams.resolved.web.measurementId).toBe('G-WEB1');
-    expect(result.output.streams.resolved.backend.streamId).toBe('102');
-    expect(result.output.firebaseLink.linked).toBe(true);
-    expect(result.output.meta.tokenConfigured).toBe(true);
-    expect(result.output.tiktok.tokenConfigured).toBe(true);
+    assert.strictEqual(result.output.streams.resolved.web.measurementId, 'G-WEB1');
+    assert.strictEqual(result.output.streams.resolved.backend.streamId, '102');
+    assert.strictEqual(result.output.firebaseLink.linked, true);
+    assert.strictEqual(result.output.meta.tokenConfigured, true);
+    assert.strictEqual(result.output.tiktok.tokenConfigured, true);
   });
 
   // ─── Stream reconciliation ───────────────────────────────────────────────────
@@ -358,14 +359,14 @@ describe('analytics', () => {
     const result = await runService(brandConfig(), { analytics: api });
 
     const creates = api.callsTo('createWebDataStream');
-    expect(creates.length).toBe(2);
-    expect(creates[0].args[1]).toStrictEqual({ defaultUri: `https://${DOMAIN}`, displayName: 'Fixture Brand - Website' });
-    expect(creates[1].args[1]).toStrictEqual({ defaultUri: `https://api.${DOMAIN}`, displayName: 'Fixture Brand - Backend' });
+    assert.strictEqual(creates.length, 2);
+    assert.deepStrictEqual(creates[0].args[1], { defaultUri: `https://${DOMAIN}`, displayName: 'Fixture Brand - Website' });
+    assert.deepStrictEqual(creates[1].args[1], { defaultUri: `https://api.${DOMAIN}`, displayName: 'Fixture Brand - Backend' });
 
-    expect(result.output.streams.resolved.web.measurementId).toBe('G-NEW201');
-    expect(result.output.streams.resolved.backend.measurementId).toBe('G-NEW202');
+    assert.strictEqual(result.output.streams.resolved.web.measurementId, 'G-NEW201');
+    assert.strictEqual(result.output.streams.resolved.backend.measurementId, 'G-NEW202');
     // Correctly-named creations need no rename
-    expect(api.callsTo('updateDataStream').length).toBe(0);
+    assert.strictEqual(api.callsTo('updateDataStream').length, 0);
   });
 
   test('analytics: streams follow the NAMES a brand declares, typed by their own type (#886)', async () => {
@@ -392,7 +393,7 @@ describe('analytics', () => {
     const result = await runService(config, { analytics: api });
 
     const creates = api.callsTo('createWebDataStream').map((call) => call.args[1]);
-    expect(creates).toStrictEqual([
+    assert.deepStrictEqual(creates, [
       // The type-named web target is the brand url; the second web target is its
       // own subdomain, resolved by targetUrl, never a second root-domain stream
       { defaultUri: `https://${DOMAIN}`, displayName: 'Fixture Brand - Website' },
@@ -402,7 +403,7 @@ describe('analytics', () => {
     ]);
 
     // Everything downstream is keyed by the NAME the brand declared
-    expect(Object.keys(result.output.streams.resolved)).toStrictEqual(['web', 'community', 'api']);
+    assert.deepStrictEqual(Object.keys(result.output.streams.resolved), ['web', 'community', 'api']);
   });
 
   test('analytics: a brand on a default Pages host streams its website and its Cloud Functions API, and no other target', async () => {
@@ -425,11 +426,11 @@ describe('analytics', () => {
     });
     const result = await runService(config, { analytics: api });
 
-    expect(api.callsTo('createWebDataStream').map((call) => call.args[1])).toStrictEqual([
+    assert.deepStrictEqual(api.callsTo('createWebDataStream').map((call) => call.args[1]), [
       { defaultUri: 'https://dreamr-design.github.io/dreamr-web', displayName: 'Fixture Brand - Website' },
       { defaultUri: `https://us-central1-${PROJECT}.cloudfunctions.net/omega_api`, displayName: 'Fixture Brand - Backend' },
     ]);
-    expect(Object.keys(result.output.streams.resolved), 'a desktop has no address on a Pages host').toStrictEqual(['web', 'backend']);
+    assert.deepStrictEqual(Object.keys(result.output.streams.resolved), ['web', 'backend'], 'a desktop has no address on a Pages host');
   });
 
   // ─── Measurement id → config (#417) ──────────────────────────────────────────
@@ -444,12 +445,12 @@ describe('analytics', () => {
     await runService(brandConfig(), { analytics: api, brandRoot });
 
     const written = readConfigSource(brandRoot);
-    expect(written).toMatch(/targets:[\s\S]*web:[\s\S]*analytics:[\s\S]*google:[\s\S]*id: "G-WEB1"/);
-    expect(written).toMatch(/backend:[\s\S]*analytics:[\s\S]*google:[\s\S]*id: "G-BACK1"/);
+    assert.match(written, /targets:[\s\S]*web:[\s\S]*analytics:[\s\S]*google:[\s\S]*id: "G-WEB1"/);
+    assert.match(written, /backend:[\s\S]*analytics:[\s\S]*google:[\s\S]*id: "G-BACK1"/);
     // The per-surface override never touches the shared block: nothing lands at
     // the config's TOP level, only inside each target's entry
-    expect(written, 'shared analytics block untouched').not.toMatch(/^ {2}analytics:/m);
-    expect(written.includes('// Fixture Brand — analytics writeback target'), 'comments survive').toBeTruthy();
+    assert.doesNotMatch(written, /^ {2}analytics:/m, 'shared analytics block untouched');
+    assert.ok(written.includes('// Fixture Brand — analytics writeback target'), 'comments survive');
   });
 
   test('analytics: a config already carrying the measurement ids is left byte-identical', async () => {
@@ -467,7 +468,7 @@ describe('analytics', () => {
     const second = fakeAnalytics(convergedResponses());
     await runService(config, { analytics: second, brandRoot });
 
-    expect(readConfigSource(brandRoot), 'converged rerun writes nothing').toBe(landed);
+    assert.strictEqual(readConfigSource(brandRoot), landed, 'converged rerun writes nothing');
   });
 
   test('analytics: displayName drift renames the stream without creating', async () => {
@@ -484,11 +485,11 @@ describe('analytics', () => {
       analytics: api,
     });
 
-    expect(result.status).toBe('success');
-    expect(api.callsTo('createWebDataStream').length).toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(api.callsTo('createWebDataStream').length, 0);
     const renames = api.callsTo('updateDataStream');
-    expect(renames.length).toBe(1);
-    expect(renames[0].args[2]).toStrictEqual({ displayName: 'Fixture Brand - Website' });
+    assert.strictEqual(renames.length, 1);
+    assert.deepStrictEqual(renames[0].args[2], { displayName: 'Fixture Brand - Website' });
   });
 
   test('analytics: enhanced measurement is patched only on drift (omega-manager patched every run)', async () => {
@@ -506,8 +507,8 @@ describe('analytics', () => {
     });
 
     const patches = api.callsTo('updateEnhancedMeasurementSettings');
-    expect(patches.length).toBe(1);
-    expect(patches[0].args[2]).toStrictEqual(ENHANCED_ALL);
+    assert.strictEqual(patches.length, 1);
+    assert.deepStrictEqual(patches[0].args[2], ENHANCED_ALL);
   });
 
   test('analytics: an unclean secret is regenerated until clean', async () => {
@@ -531,11 +532,11 @@ describe('analytics', () => {
     await runService(brandConfig({ targets: { web: { type: 'web' } } }), { analytics: api, brandRoot });
 
     // Original unclean + first regeneration deleted; two creates until clean
-    expect(api.callsTo('deleteMeasurementProtocolSecret').length).toBe(2);
-    expect(api.callsTo('createMeasurementProtocolSecret').length).toBe(2);
+    assert.strictEqual(api.callsTo('deleteMeasurementProtocolSecret').length, 2);
+    assert.strictEqual(api.callsTo('createMeasurementProtocolSecret').length, 2);
     // The clean secret's home is the brand .env, never omega.json5 (#434)
-    expect(readEnv(brandRoot)).toMatch(/GOOGLE_ANALYTICS_SECRET_WEB="finallyclean"/);
-    expect(!readConfigSource(brandRoot).includes('finallyclean')).toBeTruthy();
+    assert.match(readEnv(brandRoot), /GOOGLE_ANALYTICS_SECRET_WEB="finallyclean"/);
+    assert.ok(!readConfigSource(brandRoot).includes('finallyclean'));
   });
 
   test('analytics: the data-collection acknowledgement gate warns instead of failing', async () => {
@@ -550,9 +551,9 @@ describe('analytics', () => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), { analytics: api, brandRoot });
 
-    expect(result.status).toBe('warned');
-    expect(readEnv(brandRoot)).toBe(''); // no secret resolved, nothing written
-    expect(api.mutations().length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(readEnv(brandRoot), ''); // no secret resolved, nothing written
+    assert.strictEqual(api.mutations().length, 0);
   });
 
   test('analytics: interactive acknowledgement — Enter-gated open, retry poll lands the secret in ONE run', async () => {
@@ -584,9 +585,9 @@ describe('analytics', () => {
       await tty.answer('(enter)=check now, (s)=skip', '\r');
       const result = await run;
 
-      expect(readEnv(brandRoot)).toMatch(/GOOGLE_ANALYTICS_SECRET_WEB="freshcleansecret"/);
-      expect(result.status, 'the acknowledged run finishes green — no rerun needed').toBe('success');
-      expect(browser.opened[0]).toMatch(/analytics\.google\.com/);
+      assert.match(readEnv(brandRoot), /GOOGLE_ANALYTICS_SECRET_WEB="freshcleansecret"/);
+      assert.strictEqual(result.status, 'success', 'the acknowledged run finishes green — no rerun needed');
+      assert.match(browser.opened[0], /analytics\.google\.com/);
     } finally {
       browser.restore();
       tty.close();
@@ -602,9 +603,9 @@ describe('analytics', () => {
     const api = fakeAnalytics(convergedResponses());
     const result = await runService(config, { analytics: api });
 
-    expect(result.status).toBe('success');
-    expect(api.callsTo('listFirebaseLinks').length > 0, 'the link op ran instead of skipping on a missing cloud.config.projectId').toBeTruthy();
-    expect(api.mutations().length, 'converged link stays a no-op').toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.ok(api.callsTo('listFirebaseLinks').length > 0, 'the link op ran instead of skipping on a missing cloud.config.projectId');
+    assert.strictEqual(api.mutations().length, 0, 'converged link stays a no-op');
   });
 
   test('analytics: a configured propertyId that does not exist warns', async () => {
@@ -618,8 +619,8 @@ describe('analytics', () => {
       analytics: api,
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.streams.error).toMatch(/not found/);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.output.streams.error, /not found/);
   });
 
   test('analytics: firebase measurementId missing from the property warns of a cross-link', async () => {
@@ -633,8 +634,8 @@ describe('analytics', () => {
       analytics: api,
     });
 
-    expect(result.status).toBe('warned');
-    expect(api.mutations().length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(api.mutations().length, 0);
   });
 
   // ─── Firebase link ───────────────────────────────────────────────────────────
@@ -656,12 +657,12 @@ describe('analytics', () => {
     });
 
     const deletes = api.callsTo('deleteFirebaseLink');
-    expect(deletes.length).toBe(1);
-    expect(deletes[0].args).toStrictEqual(['777', 'fl9']);
+    assert.strictEqual(deletes.length, 1);
+    assert.deepStrictEqual(deletes[0].args, ['777', 'fl9']);
     const creates = api.callsTo('createFirebaseLink');
-    expect(creates.length).toBe(1);
-    expect(creates[0].args).toStrictEqual([PROPERTY, PROJECT]);
-    expect(result.output.firebaseLink.linked).toBe(true);
+    assert.strictEqual(creates.length, 1);
+    assert.deepStrictEqual(creates[0].args, [PROPERTY, PROJECT]);
+    assert.strictEqual(result.output.firebaseLink.linked, true);
   });
 
   // #662: the delete and the create are ONE walk's work. GA holds a
@@ -694,9 +695,9 @@ describe('analytics', () => {
       await tty.answer('(enter)=check now, (s)=skip', '\r');
       const result = await run;
 
-      expect(result.status, 'the link landed in this walk — nothing owed to a rerun').toBe('success');
-      expect(result.output.firebaseLink.linked).toBe(true);
-      expect(api.callsTo('createFirebaseLink').length, 'the create was retried on a later tick, not abandoned').toBe(3);
+      assert.strictEqual(result.status, 'success', 'the link landed in this walk — nothing owed to a rerun');
+      assert.strictEqual(result.output.firebaseLink.linked, true);
+      assert.strictEqual(api.callsTo('createFirebaseLink').length, 3, 'the create was retried on a later tick, not abandoned');
     } finally {
       tty.close();
     }
@@ -724,8 +725,8 @@ describe('analytics', () => {
       await tty.answer('(enter)=check now, (s)=skip', 's');
       const result = await run;
 
-      expect(result.status).toBe('warned');
-      expect(result.warned).toStrictEqual([{ operation: 'google-firebase-link', reason: 'the Firebase link is not ready yet — rerun in a minute' }]);
+      assert.strictEqual(result.status, 'warned');
+      assert.deepStrictEqual(result.warned, [{ operation: 'google-firebase-link', reason: 'the Firebase link is not ready yet — rerun in a minute' }]);
     } finally {
       tty.close();
     }
@@ -742,9 +743,9 @@ describe('analytics', () => {
       analytics: api,
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.firebaseLink.error).toMatch(/different project/);
-    expect(api.callsTo('deleteFirebaseLink').length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.output.firebaseLink.error, /different project/);
+    assert.strictEqual(api.callsTo('deleteFirebaseLink').length, 0);
   });
 
   test('analytics: the Firebase auto-stream ("Web App", no URI) is normalized after link check', async () => {
@@ -766,13 +767,13 @@ describe('analytics', () => {
     });
 
     const updates = api.callsTo('updateDataStream');
-    expect(updates.length).toBe(1);
-    expect(updates[0].args[2]).toStrictEqual({
+    assert.strictEqual(updates.length, 1);
+    assert.deepStrictEqual(updates[0].args[2], {
       displayName: 'Fixture Brand - Firebase',
       webStreamData: { defaultUri: `https://${PROJECT}.firebaseapp.com` },
     });
-    expect(updates[0].args[3]).toStrictEqual(['displayName', 'webStreamData.defaultUri']);
-    expect(result.output.firebaseLink.streamUpdated.updated).toBe(true);
+    assert.deepStrictEqual(updates[0].args[3], ['displayName', 'webStreamData.defaultUri']);
+    assert.strictEqual(result.output.firebaseLink.streamUpdated.updated, true);
   });
 
   // ─── Pixel tokens ────────────────────────────────────────────────────────────
@@ -782,9 +783,9 @@ describe('analytics', () => {
       { metaToken: 'meta-token' }, // tiktok token deliberately missing
     );
 
-    expect(result.status).toBe('warned');
-    expect(result.output.meta.tokenConfigured).toBe(true);
-    expect(result.output.tiktok.tokenConfigured).toBe(false);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.meta.tokenConfigured, true);
+    assert.strictEqual(result.output.tiktok.tokenConfigured, false);
   });
 
   test('analytics: interactive paste-in walks to the token page (Enter-gated) and saves it to the brand .env', async () => {
@@ -801,11 +802,11 @@ describe('analytics', () => {
       await tty.answer('Paste META_ACCESS_TOKEN:', 'pasted-meta-token\r');
       const result = await run;
 
-      expect(result.status).toBe('success');
-      expect(result.output.meta.tokenConfigured).toBe(true);
-      expect(browser.opened, 'Enter opened the page — never auto-opened').toStrictEqual(['https://business.facebook.com/settings/system-users']);
-      expect(jetpack.read(`${brandRoot}/.env`)).toMatch(/^META_ACCESS_TOKEN="pasted-meta-token"$/m);
-      expect(process.env.META_ACCESS_TOKEN).toBe('pasted-meta-token');
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.output.meta.tokenConfigured, true);
+      assert.deepStrictEqual(browser.opened, ['https://business.facebook.com/settings/system-users'], 'Enter opened the page — never auto-opened');
+      assert.match(jetpack.read(`${brandRoot}/.env`), /^META_ACCESS_TOKEN="pasted-meta-token"$/m);
+      assert.strictEqual(process.env.META_ACCESS_TOKEN, 'pasted-meta-token');
     } finally {
       browser.restore();
       tty.close();
@@ -826,10 +827,10 @@ describe('analytics', () => {
       await tty.answer('Paste META_ACCESS_TOKEN:', '\r');
       const result = await run;
 
-      expect(result.status).toBe('warned');
-      expect(result.output.meta.tokenConfigured).toBe(false);
-      expect(jetpack.exists(`${brandRoot}/.env`)).toBe(false);
-      expect(process.env.META_ACCESS_TOKEN).toBe(undefined);
+      assert.strictEqual(result.status, 'warned');
+      assert.strictEqual(result.output.meta.tokenConfigured, false);
+      assert.strictEqual(jetpack.exists(`${brandRoot}/.env`), false);
+      assert.strictEqual(process.env.META_ACCESS_TOKEN, undefined);
     } finally {
       browser.restore();
       tty.close();
@@ -844,9 +845,9 @@ describe('analytics', () => {
       { meta, metaToken: 'meta-token' },
     );
 
-    expect(result.status).toBe('success');
-    expect(meta.calls.length).toBe(0);
-    expect(result.output.meta.pixelId).toBe('PIXEL123');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(meta.calls.length, 0);
+    assert.strictEqual(result.output.meta.pixelId, 'PIXEL123');
   });
 
   test('analytics: the brand pixel is matched BY NAME before any create, and the id lands in omega.json5', async () => {
@@ -860,12 +861,12 @@ describe('analytics', () => {
       { meta, metaToken: 'meta-token', brandRoot },
     );
 
-    expect(meta.callsTo('listPixels')[0].args).toStrictEqual(['1234567890']);
-    expect(meta.callsTo('createPixel').length, 'a matching pixel is never re-created').toBe(0);
-    expect(readConfigSource(brandRoot).includes('id: "PX-EXISTING"')).toBeTruthy();
-    expect(result.status).toBe('success');
-    expect(result.output.meta.pixelId, 'the token check sees the id landed this pass').toBe('PX-EXISTING');
-    expect(result.output.meta.tokenConfigured).toBe(true);
+    assert.deepStrictEqual(meta.callsTo('listPixels')[0].args, ['1234567890']);
+    assert.strictEqual(meta.callsTo('createPixel').length, 0, 'a matching pixel is never re-created');
+    assert.ok(readConfigSource(brandRoot).includes('id: "PX-EXISTING"'));
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.meta.pixelId, 'PX-EXISTING', 'the token check sees the id landed this pass');
+    assert.strictEqual(result.output.meta.tokenConfigured, true);
   });
 
   test('analytics: a missing Meta Pixel is created on the ad account and written back', async () => {
@@ -880,10 +881,10 @@ describe('analytics', () => {
       { meta, metaToken: 'meta-token', brandRoot },
     );
 
-    expect(meta.callsTo('createPixel')[0].args).toStrictEqual(['1234567890', 'Fixture Brand']);
-    expect(readConfigSource(brandRoot).includes('id: "PX-NEW"')).toBeTruthy();
-    expect(result.output.meta.pixelId).toBe('PX-NEW');
-    expect(result.status).toBe('success');
+    assert.deepStrictEqual(meta.callsTo('createPixel')[0].args, ['1234567890', 'Fixture Brand']);
+    assert.ok(readConfigSource(brandRoot).includes('id: "PX-NEW"'));
+    assert.strictEqual(result.output.meta.pixelId, 'PX-NEW');
+    assert.strictEqual(result.status, 'success');
   });
 
   test('analytics: no META_ACCESS_TOKEN — the create is skipped with guidance, never attempted', async () => {
@@ -896,11 +897,11 @@ describe('analytics', () => {
       { meta, brandRoot }, // token deliberately missing — the state every brand is in today
     );
 
-    expect(result.status).toBe('warned');
-    expect(meta.calls.length, 'no token, no call').toBe(0);
-    expect(result.output.meta.pixelId).toBe(null);
-    expect(result.output.meta.tokenConfigured).toBe(false);
-    expect(readConfigSource(brandRoot), 'nothing lands in config').toBe(before);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(meta.calls.length, 0, 'no token, no call');
+    assert.strictEqual(result.output.meta.pixelId, null);
+    assert.strictEqual(result.output.meta.tokenConfigured, false);
+    assert.strictEqual(readConfigSource(brandRoot), before, 'nothing lands in config');
   });
 
   test('analytics: dry-run plans the pixel create and writes nothing', async () => {
@@ -913,9 +914,9 @@ describe('analytics', () => {
       { meta, metaToken: 'meta-token', brandRoot, options: { dryRun: true } },
     );
 
-    expect(meta.callsTo('createPixel').length).toBe(0);
-    expect(result.output.meta).toStrictEqual({ planned: 'create', name: 'Fixture Brand' });
-    expect(readConfigSource(brandRoot)).toBe(before);
+    assert.strictEqual(meta.callsTo('createPixel').length, 0);
+    assert.deepStrictEqual(result.output.meta, { planned: 'create', name: 'Fixture Brand' });
+    assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
   test('analytics: the TikTok half rides the same flow — advertiser id + token creates and lands the code', async () => {
@@ -930,9 +931,9 @@ describe('analytics', () => {
       { tiktok, tiktokToken: 'tiktok-token', brandRoot },
     );
 
-    expect(tiktok.callsTo('createPixel')[0].args).toStrictEqual(['7000000000000000001', 'Fixture Brand']);
-    expect(readConfigSource(brandRoot).includes('id: "TT-NEW"')).toBeTruthy();
-    expect(result.output.tiktok.pixelId).toBe('TT-NEW');
+    assert.deepStrictEqual(tiktok.callsTo('createPixel')[0].args, ['7000000000000000001', 'Fixture Brand']);
+    assert.ok(readConfigSource(brandRoot).includes('id: "TT-NEW"'));
+    assert.strictEqual(result.output.tiktok.pixelId, 'TT-NEW');
   });
 
   test('analytics: without TIKTOK_ACCESS_TOKEN the TikTok half stays inert — warned, zero calls', async () => {
@@ -945,15 +946,15 @@ describe('analytics', () => {
       { tiktok, brandRoot },
     );
 
-    expect(result.status).toBe('warned');
-    expect(tiktok.calls.length).toBe(0);
-    expect(result.output.tiktok.tokenConfigured).toBe(false);
-    expect(readConfigSource(brandRoot)).toBe(before);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(tiktok.calls.length, 0);
+    assert.strictEqual(result.output.tiktok.tokenConfigured, false);
+    assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
   test('analytics: an accountId with no id is enough to run the service (the provisioning gate)', async () => {
     const skipped = await runService(brandConfig({ google: false }));
-    expect(skipped.status).toBe('skipped');
+    assert.strictEqual(skipped.status, 'skipped');
 
     const meta = fakePixelApi({ listPixels: [], createPixel: { id: 'PX-NEW', name: 'Fixture Brand' } });
     const result = await runService(brandConfig({ google: false, metaAccount: '1234567890' }), {
@@ -961,7 +962,7 @@ describe('analytics', () => {
       metaToken: 'meta-token',
     });
 
-    expect(result.status, 'a configurable-but-uncreated pixel is work').not.toBe('skipped');
+    assert.notStrictEqual(result.status, 'skipped', 'a configurable-but-uncreated pixel is work');
   });
 
   test('analytics: ONE interactive pass — gate, token paste-in, account discovery, pixel create', async () => {
@@ -983,18 +984,18 @@ describe('analytics', () => {
       await tty.answer('Paste META_ACCESS_TOKEN:', 'pasted-meta-token\r');
       const result = await run;
 
-      expect(browser.opened).toStrictEqual([SYSTEM_USERS_URL]);
-      expect(meta.callsTo('listAdAccounts').length, 'the token pasted this pass is what discovery runs on').toBe(1);
-      expect(meta.callsTo('createPixel')[0].args).toStrictEqual([AD_ACCOUNT.id, 'Fixture Brand']);
+      assert.deepStrictEqual(browser.opened, [SYSTEM_USERS_URL]);
+      assert.strictEqual(meta.callsTo('listAdAccounts').length, 1, 'the token pasted this pass is what discovery runs on');
+      assert.deepStrictEqual(meta.callsTo('createPixel')[0].args, [AD_ACCOUNT.id, 'Fixture Brand']);
 
       const written = readConfigSource(brandRoot);
-      expect(written.includes(`accountId: "${AD_ACCOUNT.id}"`), 'the discovered ad account lands in config').toBeTruthy();
-      expect(written.includes('id: "PX-NEW"')).toBeTruthy();
-      expect(written.includes('// Fixture Brand — analytics writeback target'), 'comments survive').toBeTruthy();
-      expect(jetpack.read(`${brandRoot}/.env`)).toMatch(/^META_ACCESS_TOKEN="pasted-meta-token"$/m);
-      expect(result.status).toBe('success');
-      expect(result.output.meta.pixelId, 'the token check reports the pixel this pass made').toBe('PX-NEW');
-      expect(result.output.meta.tokenConfigured).toBe(true);
+      assert.ok(written.includes(`accountId: "${AD_ACCOUNT.id}"`), 'the discovered ad account lands in config');
+      assert.ok(written.includes('id: "PX-NEW"'));
+      assert.ok(written.includes('// Fixture Brand — analytics writeback target'), 'comments survive');
+      assert.match(jetpack.read(`${brandRoot}/.env`), /^META_ACCESS_TOKEN="pasted-meta-token"$/m);
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.output.meta.pixelId, 'PX-NEW', 'the token check reports the pixel this pass made');
+      assert.strictEqual(result.output.meta.tokenConfigured, true);
     } finally {
       browser.restore();
       tty.close();
@@ -1012,9 +1013,9 @@ describe('analytics', () => {
       await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
       const result = await run;
 
-      expect(meta.calls.length).toBe(0);
-      expect(readConfigSource(brandRoot)).toMatch(/meta: false/);
-      expect(result.status, 'opting out is not a warning').toBe('success');
+      assert.strictEqual(meta.calls.length, 0);
+      assert.match(readConfigSource(brandRoot), /meta: false/);
+      assert.strictEqual(result.status, 'success', 'opting out is not a warning');
     } finally {
       tty.close();
     }
@@ -1038,11 +1039,11 @@ describe('analytics', () => {
       tty.close();
     }
 
-    expect(meta.calls.length).toBe(0);
-    expect(result.output.meta, 'a disabled provider reports nothing').toBe(undefined);
-    expect(result.status).toBe('success');
-    expect(readConfigSource(brandRoot)).toBe(before);
-    expect(log.lines.some((line) => line.includes('Meta Pixel disabled (analytics.providers.meta: false)')), 'the opt-out is reported as disabled, not as unconfigured').toBeTruthy();
+    assert.strictEqual(meta.calls.length, 0);
+    assert.strictEqual(result.output.meta, undefined, 'a disabled provider reports nothing');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(readConfigSource(brandRoot), before);
+    assert.ok(log.lines.some((line) => line.includes('Meta Pixel disabled (analytics.providers.meta: false)')), 'the opt-out is reported as disabled, not as unconfigured');
   });
 
   test('analytics: a token seeing exactly one ad account auto-selects it — and the rerun is a byte-identical no-op', async () => {
@@ -1057,9 +1058,9 @@ describe('analytics', () => {
     const first = await runService(brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
     const landed = readConfigSource(brandRoot);
 
-    expect(first.status).toBe('success');
-    expect(landed.includes(`accountId: "${AD_ACCOUNT.id}"`)).toBeTruthy();
-    expect(landed.includes('id: "PX-NEW"')).toBeTruthy();
+    assert.strictEqual(first.status, 'success');
+    assert.ok(landed.includes(`accountId: "${AD_ACCOUNT.id}"`));
+    assert.ok(landed.includes('id: "PX-NEW"'));
 
     // The rerun reads the landed config back — converged means zero calls
     const rerun = fakePixelApi(); // any call throws
@@ -1068,9 +1069,9 @@ describe('analytics', () => {
       { meta: rerun, metaToken: 'meta-token', brandRoot },
     );
 
-    expect(rerun.calls.length).toBe(0);
-    expect(readConfigSource(brandRoot), 'converged rerun writes nothing').toBe(landed);
-    expect(second.status).toBe('success');
+    assert.strictEqual(rerun.calls.length, 0);
+    assert.strictEqual(readConfigSource(brandRoot), landed, 'converged rerun writes nothing');
+    assert.strictEqual(second.status, 'success');
   });
 
   test('analytics: several visible ad accounts without a TTY list the candidates and create nothing', async () => {
@@ -1088,11 +1089,11 @@ describe('analytics', () => {
       log.restore();
     }
 
-    expect(result.status).toBe('warned');
-    expect(meta.callsTo('listPixels').length, 'no account, no create').toBe(0);
-    expect(log.lines.some((line) => line.includes('2 ad accounts visible'))).toBeTruthy();
-    expect(log.lines.some((line) => line.includes('Second Account'))).toBeTruthy();
-    expect(readConfigSource(brandRoot)).toBe(before);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(meta.callsTo('listPixels').length, 0, 'no account, no create');
+    assert.ok(log.lines.some((line) => line.includes('2 ad accounts visible')));
+    assert.ok(log.lines.some((line) => line.includes('Second Account')));
+    assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
   test('analytics: several visible ad accounts in a TTY are a pick — the choice lands in config', async () => {
@@ -1110,11 +1111,11 @@ describe('analytics', () => {
       await tty.answer('Select the ad account for Meta Pixel:', '\r');
       const result = await run;
 
-      expect(meta.callsTo('listPixels')[0].args).toStrictEqual([AD_ACCOUNT.id]);
+      assert.deepStrictEqual(meta.callsTo('listPixels')[0].args, [AD_ACCOUNT.id]);
       const written = readConfigSource(brandRoot);
-      expect(written.includes(`accountId: "${AD_ACCOUNT.id}"`)).toBeTruthy();
-      expect(written.includes('id: "PX-EXISTING"')).toBeTruthy();
-      expect(result.status).toBe('success');
+      assert.ok(written.includes(`accountId: "${AD_ACCOUNT.id}"`));
+      assert.ok(written.includes('id: "PX-EXISTING"'));
+      assert.strictEqual(result.status, 'success');
     } finally {
       tty.close();
     }
@@ -1133,17 +1134,17 @@ describe('analytics', () => {
       log.restore();
     }
 
-    expect(result.status).toBe('warned');
-    expect(meta.callsTo('listPixels').length).toBe(0);
-    expect(log.lines.some((line) => line.includes('No ad accounts are visible to META_ACCESS_TOKEN'))).toBeTruthy();
-    expect(log.lines.some((line) => line.includes('Add assets'))).toBeTruthy();
-    expect(readConfigSource(brandRoot)).toBe(before);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(meta.callsTo('listPixels').length, 0);
+    assert.ok(log.lines.some((line) => line.includes('No ad accounts are visible to META_ACCESS_TOKEN')));
+    assert.ok(log.lines.some((line) => line.includes('Add assets')));
+    assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
   test('analytics: without a token and without a TTY, an unconfigured Meta half is silent (the service skips)', async () => {
     const result = await runService(brandConfig({ google: false }), { meta: fakePixelApi() });
 
-    expect(result.status, 'nothing configured, nothing to ask with — no nagging in CI').toBe('skipped');
+    assert.strictEqual(result.status, 'skipped', 'nothing configured, nothing to ask with — no nagging in CI');
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
@@ -1163,9 +1164,9 @@ describe('analytics', () => {
       options: { dryRun: true },
     });
 
-    expect(api.mutations().length).toBe(0);
-    expect(result.output.streams.planned.length).toBe(2);
-    expect(result.output.firebaseLink.planned).toStrictEqual([
+    assert.strictEqual(api.mutations().length, 0);
+    assert.strictEqual(result.output.streams.planned.length, 2);
+    assert.deepStrictEqual(result.output.firebaseLink.planned, [
       'unlink from property 777',
       `link to property ${PROPERTY}`,
     ]);
@@ -1188,12 +1189,12 @@ describe('analytics', () => {
       await tty.answer('Select GA4 property:', '\r'); // no second "Set up now?" gate
       const result = await run;
 
-      expect(result.status).toBe('success');
-      expect(api.callsTo('listDataStreams').length >= 1).toBeTruthy(); // google ops ran with the landed property
+      assert.strictEqual(result.status, 'success');
+      assert.ok(api.callsTo('listDataStreams').length >= 1); // google ops ran with the landed property
       const written = readConfigSource(brandRoot);
-      expect(written.includes(`accountId: "${ACCOUNT}"`)).toBeTruthy();
-      expect(written.includes(`propertyId: "${PROPERTY}"`)).toBeTruthy();
-      expect(written.includes('// Fixture Brand — analytics writeback target')).toBeTruthy();
+      assert.ok(written.includes(`accountId: "${ACCOUNT}"`));
+      assert.ok(written.includes(`propertyId: "${PROPERTY}"`));
+      assert.ok(written.includes('// Fixture Brand — analytics writeback target'));
     } finally {
       tty.close();
     }
@@ -1227,12 +1228,12 @@ describe('analytics', () => {
       await tty.answer('Select GA4 property:', '\r'); // "+ Create new property" is the only choice
       const propertyId = await run;
 
-      expect(propertyId).toBe('424242');
-      expect(created).toStrictEqual([{
+      assert.strictEqual(propertyId, '424242');
+      assert.deepStrictEqual(created, [{
         accountId: ACCOUNT,
         body: { displayName: `Fixture Brand (${DOMAIN})`, timeZone: 'America/Los_Angeles', currencyCode: 'USD' },
       }]);
-      expect(readConfigSource(brandRoot).includes('propertyId: "424242"')).toBeTruthy();
+      assert.ok(readConfigSource(brandRoot).includes('propertyId: "424242"'));
     } finally {
       tty.close();
     }
@@ -1261,8 +1262,8 @@ describe('analytics', () => {
       log.restore();
     }
 
-    expect(propertyId).toBe(PROPERTY);
-    expect(log.lines.some((line) => line.includes(`Google Analytics account ${ACCOUNT}`) && line.includes(COMPANY_NOTE))).toBeTruthy();
+    assert.strictEqual(propertyId, PROPERTY);
+    assert.ok(log.lines.some((line) => line.includes(`Google Analytics account ${ACCOUNT}`) && line.includes(COMPANY_NOTE)));
   });
 
   test('property-flow: explicit brand accountId beats the company default — no company note', async () => {
@@ -1287,8 +1288,8 @@ describe('analytics', () => {
       log.restore();
     }
 
-    expect(propertyId).toBe(PROPERTY);
-    expect(!log.lines.some((line) => line.includes(COMPANY_NOTE))).toBeTruthy();
+    assert.strictEqual(propertyId, PROPERTY);
+    assert.ok(!log.lines.some((line) => line.includes(COMPANY_NOTE)));
   });
 
   test('property-flow: company layer without an accountId → interactive picker fallback', async () => {
@@ -1316,10 +1317,10 @@ describe('analytics', () => {
       await tty.answer('Select GA4 property:', '\r'); // account flow's Yes gates the pair
       const propertyId = await run;
 
-      expect(propertyId).toBe(PROPERTY);
+      assert.strictEqual(propertyId, PROPERTY);
       const written = readConfigSource(brandRoot);
-      expect(written.includes(`accountId: "${ACCOUNT}"`)).toBeTruthy();
-      expect(written.includes(`propertyId: "${PROPERTY}"`)).toBeTruthy();
+      assert.ok(written.includes(`accountId: "${ACCOUNT}"`));
+      assert.ok(written.includes(`propertyId: "${PROPERTY}"`));
     } finally {
       tty.close();
     }
@@ -1330,16 +1331,16 @@ describe('analytics', () => {
     let created;
     try {
       const api = new MetaMarketingAPI({ accessToken: 'sys-user-token' });
-      expect(await api.listPixels('1234567890')).toStrictEqual([{ id: 'PX1', name: 'Fixture Brand' }]);
+      assert.deepStrictEqual(await api.listPixels('1234567890'), [{ id: 'PX1', name: 'Fixture Brand' }]);
 
-      expect(list.calls[0].url).toMatch(/^https:\/\/graph\.facebook\.com\/v21\.0\/act_1234567890\/adspixels\?fields=id,name/);
-      expect(list.calls[0].options.headers.Authorization).toBe('Bearer sys-user-token');
+      assert.match(list.calls[0].url, /^https:\/\/graph\.facebook\.com\/v21\.0\/act_1234567890\/adspixels\?fields=id,name/);
+      assert.strictEqual(list.calls[0].options.headers.Authorization, 'Bearer sys-user-token');
 
       created = stubFetch({ body: { id: 'PX-NEW' } });
-      expect(await api.createPixel('act_1234567890', 'Fixture Brand')).toStrictEqual({ id: 'PX-NEW', name: 'Fixture Brand' });
-      expect(created.calls[0].url, 'an act_-prefixed id is not double-prefixed').toBe('https://graph.facebook.com/v21.0/act_1234567890/adspixels');
-      expect(created.calls[0].options.method).toBe('POST');
-      expect(JSON.parse(created.calls[0].options.body)).toStrictEqual({ name: 'Fixture Brand' });
+      assert.deepStrictEqual(await api.createPixel('act_1234567890', 'Fixture Brand'), { id: 'PX-NEW', name: 'Fixture Brand' });
+      assert.strictEqual(created.calls[0].url, 'https://graph.facebook.com/v21.0/act_1234567890/adspixels', 'an act_-prefixed id is not double-prefixed');
+      assert.strictEqual(created.calls[0].options.method, 'POST');
+      assert.deepStrictEqual(JSON.parse(created.calls[0].options.body), { name: 'Fixture Brand' });
     } finally {
       created?.restore(); // restores the list stub…
       list.restore();     // …which restores the real fetch
@@ -1352,9 +1353,9 @@ describe('analytics', () => {
     });
     try {
       const api = new MetaMarketingAPI({ accessToken: 'sys-user-token' });
-      expect(await api.listAdAccounts()).toStrictEqual([{ id: '1234567890', name: 'Fixture Brand Ads' }]);
-      expect(stub.calls[0].url).toBe('https://graph.facebook.com/v21.0/me/adaccounts?fields=id,name,account_id&limit=100');
-      expect(stub.calls[0].options.headers.Authorization).toBe('Bearer sys-user-token');
+      assert.deepStrictEqual(await api.listAdAccounts(), [{ id: '1234567890', name: 'Fixture Brand Ads' }]);
+      assert.strictEqual(stub.calls[0].url, 'https://graph.facebook.com/v21.0/me/adaccounts?fields=id,name,account_id&limit=100');
+      assert.strictEqual(stub.calls[0].options.headers.Authorization, 'Bearer sys-user-token');
     } finally {
       stub.restore();
     }
@@ -1366,7 +1367,7 @@ describe('analytics', () => {
     process.env.META_ACCESS_TOKEN = 'pasted-this-run';
     try {
       await api.listAdAccounts();
-      expect(stub.calls[0].options.headers.Authorization).toBe('Bearer pasted-this-run');
+      assert.strictEqual(stub.calls[0].options.headers.Authorization, 'Bearer pasted-this-run');
     } finally {
       stub.restore();
       delete process.env.META_ACCESS_TOKEN;
@@ -1376,7 +1377,7 @@ describe('analytics', () => {
   test('meta-api: a Graph error surfaces its own message', async () => {
     const stub = stubFetch({ ok: false, status: 400, body: { error: { message: '(#200) Requires ads_management permission' } } });
     try {
-      await expect(new MetaMarketingAPI({ accessToken: 't' }).listPixels('1')).rejects.toThrow(/Meta API error \(400\): \(#200\) Requires ads_management permission/);
+      await assert.rejects(new MetaMarketingAPI({ accessToken: 't' }).listPixels('1'), { message: /Meta API error \(400\): \(#200\) Requires ads_management permission/ });
     } finally {
       stub.restore();
     }
@@ -1387,14 +1388,14 @@ describe('analytics', () => {
     let created;
     try {
       const api = new TikTokBusinessAPI({ accessToken: 'tt-token' });
-      expect(await api.listPixels('7000000000000000001')).toStrictEqual([{ id: 'TT1', name: 'Fixture Brand' }]);
-      expect(list.calls[0].url).toBe('https://business-api.tiktok.com/open_api/v1.3/pixel/list/?advertiser_id=7000000000000000001');
-      expect(list.calls[0].options.headers['Access-Token']).toBe('tt-token');
+      assert.deepStrictEqual(await api.listPixels('7000000000000000001'), [{ id: 'TT1', name: 'Fixture Brand' }]);
+      assert.strictEqual(list.calls[0].url, 'https://business-api.tiktok.com/open_api/v1.3/pixel/list/?advertiser_id=7000000000000000001');
+      assert.strictEqual(list.calls[0].options.headers['Access-Token'], 'tt-token');
 
       created = stubFetch({ body: { code: 0, data: { pixel_code: 'TT-NEW', pixel_name: 'Fixture Brand' } } });
-      expect(await api.createPixel('7000000000000000001', 'Fixture Brand')).toStrictEqual({ id: 'TT-NEW', name: 'Fixture Brand' });
-      expect(created.calls[0].url).toBe('https://business-api.tiktok.com/open_api/v1.3/pixel/create/');
-      expect(JSON.parse(created.calls[0].options.body)).toStrictEqual({
+      assert.deepStrictEqual(await api.createPixel('7000000000000000001', 'Fixture Brand'), { id: 'TT-NEW', name: 'Fixture Brand' });
+      assert.strictEqual(created.calls[0].url, 'https://business-api.tiktok.com/open_api/v1.3/pixel/create/');
+      assert.deepStrictEqual(JSON.parse(created.calls[0].options.body), {
         advertiser_id: '7000000000000000001',
         pixel_name: 'Fixture Brand',
         pixel_mode: 'STANDARD_MODE',
@@ -1408,7 +1409,7 @@ describe('analytics', () => {
   test('tiktok-api: a 200 carrying a non-zero code is an error, not a success', async () => {
     const stub = stubFetch({ body: { code: 40002, message: 'Advertiser not authorized' } });
     try {
-      await expect(new TikTokBusinessAPI({ accessToken: 't' }).listPixels('1')).rejects.toThrow(/TikTok API error \(40002\): Advertiser not authorized/);
+      await assert.rejects(new TikTokBusinessAPI({ accessToken: 't' }).listPixels('1'), { message: /TikTok API error \(40002\): Advertiser not authorized/ });
     } finally {
       stub.restore();
     }

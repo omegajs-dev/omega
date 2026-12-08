@@ -6,7 +6,8 @@
  * not pay for a dependency it never uses), and it is checked against the real
  * require cache, not a stub.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const node = require('../src/node.js');
 const main = require('../src/main.js');
@@ -63,14 +64,14 @@ function withStubbedElectronSDK(entry, run) {
 
 describe('entries', () => {
   test('an off config never loads an SDK — not @sentry/node, not @sentry/electron', () => {
-    expect(sentryModulesLoaded(), 'nothing is loaded before the first initialize').toStrictEqual([]);
+    assert.deepStrictEqual(sentryModulesLoaded(), [], 'nothing is loaded before the first initialize');
 
     // A production process: only the off config keeps the SDK out.
     const saved = process.env.OMEGA_ENVIRONMENT;
     process.env.OMEGA_ENVIRONMENT = 'production';
     try {
       quiet(() => {
-        expect(node.initialize({ config: { providers: { sentry: { dsn: '' } } }, isProduction: false }), 'the node entry hands back no SDK').toBe(null);
+        assert.strictEqual(node.initialize({ config: { providers: { sentry: { dsn: '' } } }, isProduction: false }), null, 'the node entry hands back no SDK');
         main.initialize({ config: { environment: 'testing', monitoring: { providers: { sentry: { dsn: '' } } } }, getVersion: () => '1.0.0' });
         preload.initialize({ config: { environment: 'testing', monitoring: { providers: { sentry: { dsn: '' } } } } });
       });
@@ -79,9 +80,9 @@ describe('entries', () => {
       else process.env.OMEGA_ENVIRONMENT = saved;
     }
 
-    expect(main._enabled).toBe(false);
-    expect(preload._enabled).toBe(false);
-    expect(sentryModulesLoaded(), 'and still nothing is loaded after').toStrictEqual([]);
+    assert.strictEqual(main._enabled, false);
+    assert.strictEqual(preload._enabled, false);
+    assert.deepStrictEqual(sentryModulesLoaded(), [], 'and still nothing is loaded after');
   });
 
   test('a disabled main captures nothing and throws nothing', () => {
@@ -103,8 +104,8 @@ describe('entries', () => {
         config: { providers: { sentry: { dsn: 'https://key@o1.ingest.sentry.io/1' } } },
         isProduction: true,
       }));
-      expect(Sentry).toBe(null);
-      expect(sentryModulesLoaded(), 'a killed run never loads the SDK either').toStrictEqual([]);
+      assert.strictEqual(Sentry, null);
+      assert.deepStrictEqual(sentryModulesLoaded(), [], 'a killed run never loads the SDK either');
     } finally {
       if (saved === undefined) delete process.env.OMEGA_ENVIRONMENT;
       else process.env.OMEGA_ENVIRONMENT = saved;
@@ -112,7 +113,7 @@ describe('entries', () => {
   });
 
   test('the package entry resolves to the main-process module outside a renderer', () => {
-    expect(require('../src/index.js')).toBe(main);
+    assert.strictEqual(require('../src/index.js'), main);
   });
 
   test('the electron entries tag the release brand.id@version, the one format every target uses', () => {
@@ -125,9 +126,9 @@ describe('entries', () => {
     };
 
     const mainInit = withStubbedElectronSDK(main, () => main.initialize(host));
-    expect(mainInit.release, 'main tags the app version under the brand id').toBe('paperloom@1.4.2');
+    assert.strictEqual(mainInit.release, 'paperloom@1.4.2', 'main tags the app version under the brand id');
 
     const rendererInit = withStubbedElectronSDK(renderer, () => renderer.initialize(host));
-    expect(rendererInit.release, 'the renderer reports the same release as its main process').toBe('paperloom@1.4.2');
+    assert.strictEqual(rendererInit.release, 'paperloom@1.4.2', 'the renderer reports the same release as its main process');
   });
 });

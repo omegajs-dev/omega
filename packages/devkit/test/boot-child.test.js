@@ -5,7 +5,8 @@
 // across chunk boundaries, the log tee, early exit, the group stop) only
 // exists at that boundary. A stubbed spawn would prove none of it.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -38,10 +39,10 @@ describe('boot-child', () => {
     });
 
     try {
-      expect(await ready).toBe('http://localhost:41234');
+      assert.strictEqual(await ready, 'http://localhost:41234');
       const contents = fs.readFileSync(logFile, 'utf8');
-      expect(contents, 'the pre-marker output landed in the log too').toMatch(/booting the fixture/);
-      expect(contents).toMatch(/Dev server: http:\/\/localhost:41234/);
+      assert.match(contents, /booting the fixture/, 'the pre-marker output landed in the log too');
+      assert.match(contents, /Dev server: http:\/\/localhost:41234/);
     } finally {
       await stopChild(child);
     }
@@ -64,7 +65,7 @@ describe('boot-child', () => {
       timeout: 20000,
     });
     try {
-      expect(await ready).toBe('kept:undefined');
+      assert.strictEqual(await ready, 'kept:undefined');
     } finally {
       await stopChild(child);
     }
@@ -82,7 +83,7 @@ describe('boot-child', () => {
     });
 
     try {
-      expect(await ready).toBe(null);
+      assert.strictEqual(await ready, null);
     } finally {
       await stopChild(child);
     }
@@ -105,7 +106,7 @@ describe('boot-child', () => {
     });
 
     try {
-      expect(await ready).toBe('http://localhost:41235');
+      assert.strictEqual(await ready, 'http://localhost:41235');
     } finally {
       await stopChild(child);
     }
@@ -125,8 +126,8 @@ describe('boot-child', () => {
       relativeTo: dir,
     });
 
-    await expect((() => ready)()).rejects.toThrow(/exited early \(code 3, log: emulator\.log\)/);
-    expect(fs.readFileSync(logFile, 'utf8'), 'the reason is on disk, not only in the rejection').toMatch(/port 8080 is taken/);
+    await assert.rejects((() => ready)(), { message: /exited early \(code 3, log: emulator\.log\)/ });
+    assert.match(fs.readFileSync(logFile, 'utf8'), /port 8080 is taken/, 'the reason is on disk, not only in the rejection');
   });
 
   test('a grandchild holding the pipes open does not stall the early-exit rejection', async () => {
@@ -150,9 +151,9 @@ describe('boot-child', () => {
       relativeTo: dir,
     });
 
-    await expect((() => ready)()).rejects.toThrow(/exited early \(code 3, log: emulator\.log\)/);
-    expect(Date.now() - started < 3000, 'the rejection came within the drain grace, not after the grandchild').toBeTruthy();
-    expect(fs.readFileSync(logFile, 'utf8')).toMatch(/port 8080 is taken/);
+    await assert.rejects((() => ready)(), { message: /exited early \(code 3, log: emulator\.log\)/ });
+    assert.ok(Date.now() - started < 3000, 'the rejection came within the drain grace, not after the grandchild');
+    assert.match(fs.readFileSync(logFile, 'utf8'), /port 8080 is taken/);
   });
 
   test('a child that never prints its marker rejects on the timeout', async () => {
@@ -168,7 +169,7 @@ describe('boot-child', () => {
     });
 
     try {
-      await expect((() => ready)()).rejects.toThrow(/not ready after 0\.3s \(log: dev\.log\)/);
+      await assert.rejects((() => ready)(), { message: /not ready after 0\.3s \(log: dev\.log\)/ });
     } finally {
       await stopChild(child);
     }
@@ -194,7 +195,7 @@ describe('boot-child', () => {
     await ready;
     await stopChild(child);
 
-    expect(child.exitCode === null && child.signalCode === null, 'the child is gone').not.toBe(true);
+    assert.notStrictEqual(child.exitCode === null && child.signalCode === null, true, 'the child is gone');
     await new Promise((resolve, reject) => {
       const server = net.createServer();
       server.once('error', reject);
@@ -213,7 +214,7 @@ describe('boot-child', () => {
       timeout: 20000,
     });
 
-    await expect((() => ready)()).rejects.toThrow();
+    await assert.rejects((() => ready)());
     await stopChild(child);
     await stopChild(child);
   });

@@ -4,7 +4,8 @@
  * workspace → update → testing loop, idempotent rerun, and hard failure on
  * an unloadable brand config (secret-shaped keys).
  */
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -157,9 +158,9 @@ describe('manage', () => {
     const nested = path.join(root, 'targets', 'web', 'src', 'deep');
     fs.mkdirSync(nested, { recursive: true });
 
-    expect(resolveBrandRoot(root)).toBe(root);
-    expect(resolveBrandRoot(path.join(root, 'targets', 'web'))).toBe(root);
-    expect(resolveBrandRoot(nested)).toBe(root);
+    assert.strictEqual(resolveBrandRoot(root), root);
+    assert.strictEqual(resolveBrandRoot(path.join(root, 'targets', 'web')), root);
+    assert.strictEqual(resolveBrandRoot(nested), root);
   });
 
   test('resolveBrandRoot: a target\'s own config dir never masquerades as the brand root', () => {
@@ -170,7 +171,7 @@ describe('manage', () => {
     fs.mkdirSync(targetConfig, { recursive: true });
     fs.writeFileSync(path.join(targetConfig, 'omega.json5'), `{ targets: { web: { type: 'web' } } }`);
 
-    expect(resolveBrandRoot(path.join(root, 'targets', 'web'))).toBe(root);
+    assert.strictEqual(resolveBrandRoot(path.join(root, 'targets', 'web')), root);
   });
 
   test('resolveBrandRoot: a brand nested in a parent workspace\'s targets/ dir still resolves (sandbox-brand case)', () => {
@@ -183,13 +184,13 @@ describe('manage', () => {
     const web = path.join(brandRoot, 'targets', 'web');
     fs.mkdirSync(web, { recursive: true });
 
-    expect(resolveBrandRoot(brandRoot)).toBe(brandRoot);
-    expect(resolveBrandRoot(web)).toBe(brandRoot);
+    assert.strictEqual(resolveBrandRoot(brandRoot), brandRoot);
+    assert.strictEqual(resolveBrandRoot(web), brandRoot);
   });
 
   test('resolveBrandRoot: null outside any brand', () => {
     const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-manager-empty-'));
-    expect(resolveBrandRoot(empty)).toBe(null);
+    assert.strictEqual(resolveBrandRoot(empty), null);
   });
 
   // ─── Target dir → target mapping ─────────────────────────────────────────────
@@ -203,8 +204,8 @@ describe('manage', () => {
     fs.mkdirSync(path.join(root, 'targets', 'docs'), { recursive: true });
 
     const byName = Object.fromEntries(discoverTargets(root).map((entry) => [entry.name, entry.target]));
-    expect(byName.web).toBe('web');
-    expect(byName.docs, 'a second web-typed target needs no naming convention').toBe('web');
+    assert.strictEqual(byName.web, 'web');
+    assert.strictEqual(byName.docs, 'web', 'a second web-typed target needs no naming convention');
   });
 
   test('loadBrand: a dir the brand never declares maps via its own config, and nothing else is unmapped', () => {
@@ -218,12 +219,12 @@ describe('manage', () => {
     fs.writeFileSync(path.join(apiConfig, 'omega.json5'), `{ targets: { backend: { type: 'backend' } } }`);
 
     const brand = loadBrand(root);
-    expect(brand.id).toBe('fixture-brand');
-    expect(brand.enabledTargets).toStrictEqual(['web']);
+    assert.strictEqual(brand.id, 'fixture-brand');
+    assert.deepStrictEqual(brand.enabledTargets, ['web']);
 
     const byName = Object.fromEntries(brand.targets.map((entry) => [entry.name, entry.target]));
-    expect(byName.web).toBe('web');
-    expect(byName.api).toBe('backend');
+    assert.strictEqual(byName.web, 'web');
+    assert.strictEqual(byName.api, 'backend');
   });
 
   test('loadBrand: config load failure lands in configError, never throws', () => {
@@ -232,8 +233,8 @@ describe('manage', () => {
     });
 
     const brand = loadBrand(root);
-    expect(brand.configError).toMatch(/Secret-shaped keys/);
-    expect(brand.enabledTargets).toStrictEqual([]);
+    assert.match(brand.configError, /Secret-shaped keys/);
+    assert.deepStrictEqual(brand.enabledTargets, []);
   });
 
   test('loadBrand: templates { domain } from brand.url', () => {
@@ -245,31 +246,31 @@ describe('manage', () => {
     });
 
     const brand = loadBrand(root);
-    expect(brand.config.brand.contact.email).toBe('support@fixture-brand.test');
+    assert.strictEqual(brand.config.brand.contact.email, 'support@fixture-brand.test');
   });
 
   test('discoverTargets: a brand still on apps/ fails LOUD with the migration pointer, never a zero-target walk', () => {
     const root = stageLegacyBrand();
 
-    expect(() => discoverTargets(root)).toThrow(/still carries apps\/ instead of targets\/ \(#443\)/);
-    expect(() => loadBrand(root)).toThrow(/--migration=targets-rename --execute/);
+    assert.throws(() => discoverTargets(root), { message: /still carries apps\/ instead of targets\/ \(#443\)/ });
+    assert.throws(() => loadBrand(root), { message: /--migration=targets-rename --execute/ });
   });
 
   test('runManage: --migration=targets-rename runs the rename ALONE — the one brand discovery refuses to walk', async () => {
     const root = stageLegacyBrand();
 
     const audit = await runManage(root, { migration: 'targets-rename' });
-    expect(audit.hasErrors).toBe(false);
-    expect(audit.results.migrations.output.targetsRename.audit).toBe(true);
-    expect(fs.existsSync(path.join(root, 'apps', 'web')), 'the default run moved nothing').toBeTruthy();
+    assert.strictEqual(audit.hasErrors, false);
+    assert.strictEqual(audit.results.migrations.output.targetsRename.audit, true);
+    assert.ok(fs.existsSync(path.join(root, 'apps', 'web')), 'the default run moved nothing');
 
     const report = await runManage(root, { migration: 'targets-rename', execute: true });
-    expect(report.hasErrors).toBe(false);
-    expect(!fs.existsSync(path.join(root, 'apps')), 'apps/ is gone').toBeTruthy();
-    expect(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).workspaces).toStrictEqual(['targets/*']);
+    assert.strictEqual(report.hasErrors, false);
+    assert.ok(!fs.existsSync(path.join(root, 'apps')), 'apps/ is gone');
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).workspaces, ['targets/*']);
 
     // …and the brand the migration fixed now loads like any other
-    expect(loadBrand(root).targets.map((entry) => entry.name)).toStrictEqual(['web']);
+    assert.deepStrictEqual(loadBrand(root).targets.map((entry) => entry.name), ['web']);
   });
 
   // #586 — the manage walk judges every key on the RESOLVED cascade (it mints a
@@ -296,7 +297,7 @@ describe('manage', () => {
 
       await runManage(root, { ...FAKE_FETCH_200 });
 
-      expect(process.env.FIXTURE_OVERLAY_KEY, 'the manage lane pins production — a development shell never swaps the overlay').toBe('from-the-production-overlay');
+      assert.strictEqual(process.env.FIXTURE_OVERLAY_KEY, 'from-the-production-overlay', 'the manage lane pins production — a development shell never swaps the overlay');
     } finally {
       delete process.env.FIXTURE_OVERLAY_KEY;
       for (const [key, value] of Object.entries(saved)) {
@@ -312,104 +313,104 @@ describe('manage', () => {
 
     const report = await runManage(root, { ...FAKE_FETCH_200 });
 
-    expect(report.hasErrors).toBe(false);
-    expect(report.results.workspace.status).toBe('success');
+    assert.strictEqual(report.hasErrors, false);
+    assert.strictEqual(report.results.workspace.status, 'success');
     // No repo block configured (its presence is the switch, #883) → clean skip
-    expect(report.results.repo.status).toBe('skipped');
-    expect(report.results.repo.reason).toMatch(/repo\.owner/);
+    assert.strictEqual(report.results.repo.status, 'skipped');
+    assert.match(report.results.repo.reason, /repo\.owner/);
     // No CLOUDFLARE_TOKEN in the environment → clean skip
-    expect(report.results.edge.status).toBe('skipped');
-    expect(report.results.edge.reason).toMatch(/CLOUDFLARE_TOKEN/);
+    assert.strictEqual(report.results.edge.status, 'skipped');
+    assert.match(report.results.edge.reason, /CLOUDFLARE_TOKEN/);
     // No domain.providers registrar configured → clean skip
-    expect(report.results.domain.status).toBe('skipped');
-    expect(report.results.domain.reason).toMatch(/domain\.providers/);
+    assert.strictEqual(report.results.domain.status, 'skipped');
+    assert.match(report.results.domain.reason, /domain\.providers/);
     // No project id means "not yet chosen", so cloud still asks for its Google
     // client keys; none in the environment → clean skip naming them
-    expect(report.results.cloud.status).toBe('skipped');
-    expect(report.results.cloud.reason).toMatch(/GOOGLE_CLIENT_ID/);
+    assert.strictEqual(report.results.cloud.status, 'skipped');
+    assert.match(report.results.cloud.reason, /GOOGLE_CLIENT_ID/);
     // No reCAPTCHA secret in the environment → clean skip (the site key is
     // config now, #893, so the env skip names the secret half alone)
-    expect(report.results.captcha.status).toBe('skipped');
-    expect(report.results.captcha.reason).toMatch(/RECAPTCHA_SECRET_KEY/);
+    assert.strictEqual(report.results.captcha.status, 'skipped');
+    assert.match(report.results.captcha.reason, /RECAPTCHA_SECRET_KEY/);
     // No analytics providers configured → clean skip
-    expect(report.results.analytics.status).toBe('skipped');
-    expect(report.results.analytics.reason).toMatch(/no analytics providers/);
+    assert.strictEqual(report.results.analytics.status, 'skipped');
+    assert.match(report.results.analytics.reason, /no analytics providers/);
     // No Google credentials in the environment → clean skip
-    expect(report.results.search.status).toBe('skipped');
-    expect(report.results.search.reason).toMatch(/GOOGLE_CLIENT_ID/);
+    assert.strictEqual(report.results.search.status, 'skipped');
+    assert.match(report.results.search.reason, /GOOGLE_CLIENT_ID/);
     // No advertising provider authored → clean skip (wave-5 F10: through the
     // REAL pipeline — proves the DEFAULTS merge doesn't resurrect the entry)
-    expect(report.results.advertising.status).toBe('skipped');
-    expect(report.results.advertising.reason).toMatch(/no advertising\.providers\.adsense/);
+    assert.strictEqual(report.results.advertising.status, 'skipped');
+    assert.match(report.results.advertising.reason, /no advertising\.providers\.adsense/);
     // No monitor CHOSEN → clean skip. The role-level switch is a schema default
     // (#478) so `monitoring.enabled` is always present; the pick still is not —
     // a default under `providers.sentry` would opt every brand in.
-    expect(report.results.monitoring.status).toBe('skipped');
-    expect(report.results.monitoring.reason).toMatch(/no monitoring\.providers entry/);
+    assert.strictEqual(report.results.monitoring.status, 'skipped');
+    assert.match(report.results.monitoring.reason, /no monitoring\.providers entry/);
     // No SendGrid API key in the environment → clean skip
-    expect(report.results.campaigns.status).toBe('skipped');
-    expect(report.results.campaigns.reason).toMatch(/SENDGRID_API_KEY/);
+    assert.strictEqual(report.results.campaigns.status, 'skipped');
+    assert.match(report.results.campaigns.reason, /SENDGRID_API_KEY/);
     // No Beehiiv API key in the environment → clean skip
-    expect(report.results.newsletter.status).toBe('skipped');
-    expect(report.results.newsletter.reason).toMatch(/BEEHIIV_API_KEY/);
+    assert.strictEqual(report.results.newsletter.status, 'skipped');
+    assert.match(report.results.newsletter.reason, /BEEHIIV_API_KEY/);
     // Fixture has no priced products → clean skip before any provider check
-    expect(report.results.payment.status).toBe('skipped');
-    expect(report.results.payment.reason).toMatch(/no paid products/);
+    assert.strictEqual(report.results.payment.status, 'skipped');
+    assert.match(report.results.payment.reason, /no paid products/);
     // No forms.providers.slapform.formId configured → clean skip
-    expect(report.results.forms.status).toBe('skipped');
-    expect(report.results.forms.reason).toMatch(/forms\.providers\.slapform\.formId/);
+    assert.strictEqual(report.results.forms.status, 'skipped');
+    assert.match(report.results.forms.reason, /forms\.providers\.slapform\.formId/);
     // No inbound.chat.providers.chatsy.agentId configured → clean skip
-    expect(report.results.chat.status).toBe('skipped');
-    expect(report.results.chat.reason).toMatch(/inbound\.chat\.providers\.chatsy\.agentId/);
+    assert.strictEqual(report.results.chat.status, 'skipped');
+    assert.match(report.results.chat.reason, /inbound\.chat\.providers\.chatsy\.agentId/);
     // Web-only fixture → the email agent has no backend to answer for
-    expect(report.results.email.status).toBe('skipped');
-    expect(report.results.email.reason).toMatch(/no backend target/);
+    assert.strictEqual(report.results.email.status, 'skipped');
+    assert.match(report.results.email.reason, /no backend target/);
     // No company-server service account → clean skip
-    expect(report.results.server.status).toBe('skipped');
-    expect(report.results.server.reason).toMatch(/SERVER_SERVICE_ACCOUNT/);
+    assert.strictEqual(report.results.server.status, 'skipped');
+    assert.match(report.results.server.reason, /SERVER_SERVICE_ACCOUNT/);
     // Fixture has no logo sources → clean skip with guidance
-    expect(report.results.assets.status).toBe('skipped');
-    expect(report.results.assets.reason).toMatch(/brandmark\.svg/);
+    assert.strictEqual(report.results.assets.status, 'skipped');
+    assert.match(report.results.assets.reason, /brandmark\.svg/);
     // Web-only fixture → no desktop/mobile target to sign for
-    expect(report.results.certificates.status).toBe('skipped');
-    expect(report.results.certificates.reason).toMatch(/no desktop or mobile target/);
+    assert.strictEqual(report.results.certificates.status, 'skipped');
+    assert.match(report.results.certificates.reason, /no desktop or mobile target/);
     // No OpenAI key in the environment and no TTY to paste it → clean skip
     // naming it alone: the Anthropic key is asked only with a backend target
-    expect(report.results.ai.status).toBe('skipped');
-    expect(report.results.ai.reason).toMatch(/OPENAI_API_KEY/);
-    expect(report.results.ai.reason).not.toMatch(/ANTHROPIC_API_KEY/);
+    assert.strictEqual(report.results.ai.status, 'skipped');
+    assert.match(report.results.ai.reason, /OPENAI_API_KEY/);
+    assert.doesNotMatch(report.results.ai.reason, /ANTHROPIC_API_KEY/);
     // No parasite SEO content configured → clean skip with sidecar guidance
-    expect(report.results.seo.status).toBe('skipped');
-    expect(report.results.seo.reason).toMatch(/no SEO content configured/);
-    expect(report.results.update.status).toBe('success');
+    assert.strictEqual(report.results.seo.status, 'skipped');
+    assert.match(report.results.seo.reason, /no SEO content configured/);
+    assert.strictEqual(report.results.update.status, 'success');
     // Web-only fixture → no backend whose Firebase Auth accounts to manage
-    expect(report.results.account.status).toBe('skipped');
-    expect(report.results.account.reason).toMatch(/no backend target/);
+    assert.strictEqual(report.results.account.status, 'skipped');
+    assert.match(report.results.account.reason, /no backend target/);
     // Data migrations never run without the explicit --migration flag
-    expect(report.results.migrations.status).toBe('skipped');
-    expect(report.results.migrations.reason).toMatch(/--migration flag not set/);
-    expect(report.results.testing.status).toBe('success');
+    assert.strictEqual(report.results.migrations.status, 'skipped');
+    assert.match(report.results.migrations.reason, /--migration flag not set/);
+    assert.strictEqual(report.results.testing.status, 'success');
 
     // The build actually produced the site
-    expect(fs.existsSync(path.join(root, 'targets', 'web', 'dist', 'index.html'))).toBeTruthy();
+    assert.ok(fs.existsSync(path.join(root, 'targets', 'web', 'dist', 'index.html')));
 
     // Install was resolution-gated and skipped (fixture has no deps) — no stray
     // node_modules materialized
     const rootSteps = report.results.update.output.results.root.steps;
-    expect(rootSteps[0].phase).toBe('install');
-    expect(rootSteps[0].skipped).toBe(true);
-    expect(!fs.existsSync(path.join(root, 'node_modules'))).toBeTruthy();
+    assert.strictEqual(rootSteps[0].phase, 'install');
+    assert.strictEqual(rootSteps[0].skipped, true);
+    assert.ok(!fs.existsSync(path.join(root, 'node_modules')));
 
     // Transient run output landed in .omega/runs/
     const runsDir = path.join(root, '.omega', 'runs');
-    expect(fs.readdirSync(runsDir).length).toBe(1);
+    assert.strictEqual(fs.readdirSync(runsDir).length, 1);
     const run = JSON.parse(fs.readFileSync(path.join(runsDir, fs.readdirSync(runsDir)[0]), 'utf8'));
-    expect(run.brandId).toBe('fixture-brand');
-    expect(run.services.map((s) => s.service)).toStrictEqual(['workspace', 'repo', 'edge', 'domain', 'cloud', 'captcha', 'analytics', 'search', 'advertising', 'monitoring', 'campaigns', 'newsletter', 'payment', 'forms', 'chat', 'email', 'server', 'directory', 'assets', 'certificates', 'publishing', 'ai', 'disperse', 'seo', 'update', 'account', 'migrations', 'bookmark', 'testing']);
+    assert.strictEqual(run.brandId, 'fixture-brand');
+    assert.deepStrictEqual(run.services.map((s) => s.service), ['workspace', 'repo', 'edge', 'domain', 'cloud', 'captcha', 'analytics', 'search', 'advertising', 'monitoring', 'campaigns', 'newsletter', 'payment', 'forms', 'chat', 'email', 'server', 'directory', 'assets', 'certificates', 'publishing', 'ai', 'disperse', 'seo', 'update', 'account', 'migrations', 'bookmark', 'testing']);
 
     // .omega/ got gitignored
     const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
-    expect(gitignore.includes('.omega/')).toBeTruthy();
+    assert.ok(gitignore.includes('.omega/'));
   });
 
   test('runManage: rerun is idempotent — same statuses, single gitignore entry', async () => {
@@ -418,13 +419,13 @@ describe('manage', () => {
     await runManage(root, { ...FAKE_FETCH_200 });
     const second = await runManage(root, { ...FAKE_FETCH_200 });
 
-    expect(second.hasErrors).toBe(false);
-    expect(second.results.workspace.status).toBe('success');
-    expect(second.results.testing.status).toBe('success');
+    assert.strictEqual(second.hasErrors, false);
+    assert.strictEqual(second.results.workspace.status, 'success');
+    assert.strictEqual(second.results.testing.status, 'success');
 
     const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
     const entries = gitignore.split('\n').filter((line) => line.trim() === '.omega/');
-    expect(entries.length).toBe(1);
+    assert.strictEqual(entries.length, 1);
   });
 
   test('runManage: a service that ran carries its wall time, in the report and the run record', async () => {
@@ -432,12 +433,12 @@ describe('manage', () => {
 
     const report = await runManage(root, { service: 'workspace' });
 
-    expect(typeof report.results.workspace.durationMs).toBe('number');
-    expect(report.results.workspace.durationMs >= 0).toBeTruthy();
+    assert.strictEqual(typeof report.results.workspace.durationMs, 'number');
+    assert.ok(report.results.workspace.durationMs >= 0);
 
     const runsDir = path.join(root, '.omega', 'runs');
     const run = JSON.parse(fs.readFileSync(path.join(runsDir, fs.readdirSync(runsDir)[0]), 'utf8'));
-    expect(typeof run.services[0].durationMs).toBe('number');
+    assert.strictEqual(typeof run.services[0].durationMs, 'number');
   });
 
   test('runManage: a service run() that hits a consent gate warns — the walk continues, the report stays clean (#228)', async () => {
@@ -472,16 +473,16 @@ describe('manage', () => {
       }
     }
 
-    expect(report.results.repo.status, 'a pending human gate is not a failure').toBe('warned');
-    expect(report.results.repo.output.auth.needsInteractive).toMatch(/Google consent required/);
-    expect(report.results.testing.status, 'the walk ran on to the last service').toBe('success');
-    expect(report.hasErrors, 'so the dev boot reading this report still starts the stack').toBe(false);
+    assert.strictEqual(report.results.repo.status, 'warned', 'a pending human gate is not a failure');
+    assert.match(report.results.repo.output.auth.needsInteractive, /Google consent required/);
+    assert.strictEqual(report.results.testing.status, 'success', 'the walk ran on to the last service');
+    assert.strictEqual(report.hasErrors, false, 'so the dev boot reading this report still starts the stack');
   });
 
   test('config: the boot lane is the local slice — file work only, and every entry is a real service', () => {
-    expect([...BOOT_SERVICES], 'network/rebuild services stay out — a dev boot waits on this list').toStrictEqual(['workspace', 'assets', 'disperse']);
+    assert.deepStrictEqual([...BOOT_SERVICES], ['workspace', 'assets', 'disperse'], 'network/rebuild services stay out — a dev boot waits on this list');
     for (const service of BOOT_SERVICES) {
-      expect(SERVICE_ORDER.includes(service), `${service} is not in SERVICE_ORDER — a rename orphaned the lane list`).toBeTruthy();
+      assert.ok(SERVICE_ORDER.includes(service), `${service} is not in SERVICE_ORDER — a rename orphaned the lane list`);
     }
   });
 
@@ -490,14 +491,14 @@ describe('manage', () => {
 
     const report = await runManage(root, { lane: 'boot' });
 
-    expect(Object.keys(report.results), 'the slow lane (cloud, campaigns, update, account…) never runs at boot').toStrictEqual(['workspace', 'assets', 'disperse']);
-    expect(report.hasErrors).toBe(false);
+    assert.deepStrictEqual(Object.keys(report.results), ['workspace', 'assets', 'disperse'], 'the slow lane (cloud, campaigns, update, account…) never runs at boot');
+    assert.strictEqual(report.hasErrors, false);
   });
 
   test('runManage: an unknown lane throws instead of silently walking everything', async () => {
     const root = stageBrand();
 
-    await expect((() => runManage(root, { lane: 'quick' }))()).rejects.toThrow(/Unknown lane/);
+    await assert.rejects((() => runManage(root, { lane: 'quick' }))(), { message: /Unknown lane/ });
   });
 
   test('runManage: --service still wins over a lane (the more specific ask)', async () => {
@@ -505,7 +506,7 @@ describe('manage', () => {
 
     const report = await runManage(root, { service: 'workspace', lane: 'boot' });
 
-    expect(Object.keys(report.results)).toStrictEqual(['workspace']);
+    assert.deepStrictEqual(Object.keys(report.results), ['workspace']);
   });
 
   test('runManage: on a boot lane, preflight still names what MANAGE owes — without walking or failing it (#228)', async () => {
@@ -517,11 +518,11 @@ describe('manage', () => {
     });
 
     // The full setup's gaps are still reported…
-    expect(log).toMatch(/⚑ Preflight/);
-    expect(log).toMatch(/edge — missing CLOUDFLARE_TOKEN/);
+    assert.match(log, /⚑ Preflight/);
+    assert.match(log, /edge — missing CLOUDFLARE_TOKEN/);
     // …but a manage-lane finding never becomes a result of THIS run
-    expect(report.results.edge, 'an unwalked service records nothing').toBe(undefined);
-    expect(report.hasErrors, 'and never fails the boot').toBe(false);
+    assert.strictEqual(report.results.edge, undefined, 'an unwalked service records nothing');
+    assert.strictEqual(report.hasErrors, false, 'and never fails the boot');
   });
 
   test('runManage: unloadable brand config fails the workspace service and stops the run', async () => {
@@ -531,12 +532,12 @@ describe('manage', () => {
 
     const report = await runManage(root, {});
 
-    expect(report.hasErrors).toBe(true);
-    expect(report.results.workspace.status).toBe('error');
-    expect(report.results.workspace.error).toMatch(/Secret-shaped keys/);
+    assert.strictEqual(report.hasErrors, true);
+    assert.strictEqual(report.results.workspace.status, 'error');
+    assert.match(report.results.workspace.error, /Secret-shaped keys/);
     // stopOnError: update/testing never ran
-    expect(report.results.update).toBe(undefined);
-    expect(report.results.testing).toBe(undefined);
+    assert.strictEqual(report.results.update, undefined);
+    assert.strictEqual(report.results.testing, undefined);
   });
 
   test('runManage: a target with no type walks to the workspace report instead of throwing', async () => {
@@ -546,8 +547,8 @@ describe('manage', () => {
 
     const report = await runManage(root, { execFn: toolProbe() });
 
-    expect(report.results.workspace.status).toBe('error');
-    expect(report.results.workspace.error).toMatch(/targets\.web must declare a type/);
+    assert.strictEqual(report.results.workspace.status, 'error');
+    assert.match(report.results.workspace.error, /targets\.web must declare a type/);
   });
 
   test('runManage: enabled target with no dir is a structure error naming the dir to create', async () => {
@@ -560,8 +561,8 @@ describe('manage', () => {
 
     const report = await runManage(root, { execFn: toolProbe() }); // every machine tool probe passes
 
-    expect(report.hasErrors).toBe(true);
-    expect(report.results.workspace.error).toMatch(/create targets\/backend\//);
+    assert.strictEqual(report.hasErrors, true);
+    assert.match(report.results.workspace.error, /create targets\/backend\//);
   });
 
   test('#1032 case 8: a backend missing the Firebase CLI gets the line once, and the walk goes on', async () => {
@@ -590,8 +591,8 @@ describe('manage', () => {
     }
     const output = lines.join('\n');
 
-    expect(output.split(line).length - 1, `the line prints once: ${output}`).toBe(1);
-    expect(Object.keys(report.results).pop(), 'the walk ran on to the last service').toBe(SERVICE_ORDER.at(-1));
+    assert.strictEqual(output.split(line).length - 1, 1, `the line prints once: ${output}`);
+    assert.strictEqual(Object.keys(report.results).pop(), SERVICE_ORDER.at(-1), 'the walk ran on to the last service');
   });
 
   // #677: membership is a fact of the brand, so the header states it on EVERY
@@ -605,13 +606,13 @@ describe('manage', () => {
     try {
       const standalone = stageBrand();
       await runManage(standalone, { service: 'workspace' });
-      expect(companyLine()).toMatch(/Company:\s+none$/);
+      assert.match(companyLine(), /Company:\s+none$/);
 
       const orphan = stageBrand({
         config: `{ brand: { id: 'fixture-brand' }, company: { id: 'nowhere-co' }, targets: { web: { type: 'web' } } }`,
       });
       await runManage(orphan, { service: 'workspace' });
-      expect(companyLine()).toMatch(/Company:\s+nowhere-co \(not on this machine\)$/);
+      assert.match(companyLine(), /Company:\s+nowhere-co \(not on this machine\)$/);
 
       const parent = stageBrand();
       recordBrand({ id: 'fixture-co', root: parent, name: 'Fixture Co', url: 'https://fixture-co.test' });
@@ -619,7 +620,7 @@ describe('manage', () => {
         config: `{ brand: { id: 'fixture-brand' }, company: { id: 'fixture-co' }, targets: { web: { type: 'web' } } }`,
       });
       await runManage(child, { service: 'workspace' });
-      expect(companyLine()).toMatch(new RegExp(`Company:\\s+fixture-co \\(${parent.replace(/\//g, '\\/')}\\)$`));
+      assert.match(companyLine(), new RegExp(`Company:\\s+fixture-co \\(${parent.replace(/\//g, '\\/')}\\)$`));
     } finally {
       console.log = log;
     }
@@ -631,17 +632,17 @@ describe('manage', () => {
     });
 
     const report = await runManage(root, {});
-    expect(report.skipped).toBe(true);
-    expect(report.hasErrors).toBe(false);
+    assert.strictEqual(report.skipped, true);
+    assert.strictEqual(report.hasErrors, false);
   });
 
   test('runManage: --service runs exactly one service; unknown service throws', async () => {
     const root = stageBrand();
 
     const report = await runManage(root, { service: 'workspace' });
-    expect(Object.keys(report.results)).toStrictEqual(['workspace']);
+    assert.deepStrictEqual(Object.keys(report.results), ['workspace']);
 
-    await expect((() => runManage(root, { service: 'nope' }))()).rejects.toThrow(/Unknown service/);
+    await assert.rejects((() => runManage(root, { service: 'nope' }))(), { message: /Unknown service/ });
   });
 
   test('runManage: dry-run reports what update would do without building', async () => {
@@ -649,11 +650,11 @@ describe('manage', () => {
 
     const report = await runManage(root, { dryRun: true });
 
-    expect(report.results.update.status).toBe('success');
+    assert.strictEqual(report.results.update.status, 'success');
     const webSteps = report.results.update.output.results.web.steps;
-    expect(webSteps[0].skipped).toBe(true);
-    expect(!fs.existsSync(path.join(root, 'targets', 'web', 'dist'))).toBeTruthy();
+    assert.strictEqual(webSteps[0].skipped, true);
+    assert.ok(!fs.existsSync(path.join(root, 'targets', 'web', 'dist')));
     // testing then honestly reports the missing build output
-    expect(report.results.testing.status).toBe('error');
+    assert.strictEqual(report.results.testing.status, 'error');
   });
 });

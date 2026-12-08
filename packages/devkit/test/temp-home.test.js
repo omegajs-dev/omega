@@ -9,7 +9,8 @@
  *
  * Run: node --test test/temp-home.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -23,7 +24,7 @@ const hash = (file) => crypto.createHash('sha1').update(fs.readFileSync(file)).d
 
 // Record a brand from a child whose HOME is `home`, with or without the helper.
 // The child reports the registry it wrote, since the helper's temp home goes at exit.
-function recordFrom(expect, home, brandRoot, withHelper) {
+function recordFrom(home, brandRoot, withHelper) {
   const script = `
     ${withHelper ? `require(${JSON.stringify(HELPER)});` : ''}
     const { recordBrand, registryFile } = require(${JSON.stringify(CONFIG)});
@@ -35,7 +36,7 @@ function recordFrom(expect, home, brandRoot, withHelper) {
   delete env.OMEGA_HOME;
 
   const result = spawnSync(process.execPath, ['-e', script], { env, encoding: 'utf8' });
-  expect(result.status, result.stderr).toBe(0);
+  assert.strictEqual(result.status, 0, result.stderr);
   return JSON.parse(result.stderr);
 }
 
@@ -52,16 +53,16 @@ describe('temp-home', () => {
     fs.writeFileSync(real, '{\n  "itw-creative-works": { "root": "/nowhere" }\n}\n');
     const before = hash(real);
 
-    const { file: redirected, registry } = recordFrom(expect, home, brandRoot, true);
+    const { file: redirected, registry } = recordFrom(home, brandRoot, true);
 
-    expect(hash(real), 'the real registry is untouched').toBe(before);
-    expect(redirected).not.toBe(real);
-    expect(redirected.startsWith(fs.realpathSync(os.tmpdir())) || redirected.startsWith(os.tmpdir()), redirected).toBeTruthy();
-    expect(registry['fixture-brand'].root).toBe(brandRoot);
+    assert.strictEqual(hash(real), before, 'the real registry is untouched');
+    assert.notStrictEqual(redirected, real);
+    assert.ok(redirected.startsWith(fs.realpathSync(os.tmpdir())) || redirected.startsWith(os.tmpdir()), redirected);
+    assert.strictEqual(registry['fixture-brand'].root, brandRoot);
 
     // The control: the same run without the helper lands in the real file.
-    expect(recordFrom(expect, home, brandRoot, false).file).toBe(real);
-    expect(hash(real), 'without the helper the run writes the real registry').not.toBe(before);
+    assert.strictEqual(recordFrom(home, brandRoot, false).file, real);
+    assert.notStrictEqual(hash(real), before, 'without the helper the run writes the real registry');
   });
 
   test('the temp home is removed when the process that required the helper exits', () => {
@@ -74,8 +75,8 @@ describe('temp-home', () => {
     delete env.OMEGA_HOME;
 
     const result = spawnSync(process.execPath, ['-e', script], { env, encoding: 'utf8' });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.includes('omega-test-home-'), result.stdout).toBeTruthy();
-    expect(fs.existsSync(result.stdout), `${result.stdout} is left behind`).toBe(false);
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes('omega-test-home-'), result.stdout);
+    assert.strictEqual(fs.existsSync(result.stdout), false, `${result.stdout} is left behind`);
   });
 });

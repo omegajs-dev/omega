@@ -3,7 +3,8 @@
  * validation, sentinel list and null-reset defaults are derived from that one
  * shape, so a field the schema declares is converged like every other.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { resolveAccount } = require('@omega.js/account');
 
 const { DEFAULT_USER, RESET_DEFAULTS } = require('../src/services/migrations/lib/user-schema.js');
@@ -21,7 +22,7 @@ function leafPaths(record, prefix = '') {
 
 describe('migrations-account-schema', () => {
   test('users: the backfill record has exactly the account schema\'s shape', () => {
-    expect(leafPaths(DEFAULT_USER).sort()).toStrictEqual(leafPaths(resolveAccount({})).sort());
+    assert.deepStrictEqual(leafPaths(DEFAULT_USER).sort(), leafPaths(resolveAccount({})).sort());
   });
 
   test('users: every account-schema field is validated and sentinel-normalized, location.postalCode and street included', async () => {
@@ -35,23 +36,23 @@ describe('migrations-account-schema', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       { personal: { location: { postalCode: null, street: null } } },
       ['personal.location.postalCode', 'personal.location.street'],
     ]]);
-    expect(result.output.users.invalidDocIds).toStrictEqual(['uid-2']);
+    assert.deepStrictEqual(result.output.users.invalidDocIds, ['uid-2']);
   });
 
   test('users: the null-reset defaults are the schema\'s non-nullable numbers, booleans and timestamps', () => {
     const schemaPaths = new Set(leafPaths(resolveAccount({})));
 
-    expect(Object.keys(RESET_DEFAULTS).filter((path) => !schemaPaths.has(path))).toStrictEqual([]);
-    expect(RESET_DEFAULTS['subscription.discount.percent']).toBe(0);
-    expect(RESET_DEFAULTS['subscription.discount.valid']).toBe(false);
-    expect(RESET_DEFAULTS['personal.birthday.timestamp']).toBe('1970-01-01T00:00:00.000Z');
+    assert.deepStrictEqual(Object.keys(RESET_DEFAULTS).filter((path) => !schemaPaths.has(path)), []);
+    assert.strictEqual(RESET_DEFAULTS['subscription.discount.percent'], 0);
+    assert.strictEqual(RESET_DEFAULTS['subscription.discount.valid'], false);
+    assert.strictEqual(RESET_DEFAULTS['personal.birthday.timestamp'], '1970-01-01T00:00:00.000Z');
     for (const path of ['personal.gender', 'subscription.status', 'subscription.product.id', 'consent.legal.status', 'affiliate.referrals']) {
-      expect(path in RESET_DEFAULTS, `${path} is never reset from null`).toBe(false);
+      assert.strictEqual(path in RESET_DEFAULTS, false, `${path} is never reset from null`);
     }
   });
 
@@ -65,11 +66,11 @@ describe('migrations-account-schema', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       { subscription: { discount: { percent: 0 } } },
       ['subscription.discount.percent'],
     ]]);
-    expect(result.output.users.invalidDocIds).toStrictEqual(['uid-1']);
+    assert.deepStrictEqual(result.output.users.invalidDocIds, ['uid-1']);
   });
 });

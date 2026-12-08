@@ -6,7 +6,8 @@
  *
  * Run: node --test test/stdout-guard.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -21,22 +22,22 @@ const SCRIPT = `
   process.stdout.write(Buffer.from([0xff, 0x0f, 0x00, 0x01]));
 `;
 
-/** Run SCRIPT under the guard with the given env, capturing both streams raw; `expect` is the case's. */
-function run(expect, env) {
+/** Run SCRIPT under the guard with the given env, capturing both streams raw; `assert` is the one the case hands in. */
+function run(env) {
   const result = spawnSync(process.execPath, ['--require', GUARD, '-e', SCRIPT], {
     env: { ...process.env, ...env },
   });
-  expect(result.status, result.stderr?.toString()).toBe(0);
+  assert.strictEqual(result.status, 0, result.stderr?.toString());
   return result;
 }
 
 describe('stdout-guard', () => {
   test('stdout-guard: in a runner child, stdout carries the frame bytes alone', () => {
-    const { stdout, stderr } = run(expect, { NODE_TEST_CONTEXT: 'child-v8' });
+    const { stdout, stderr } = run({ NODE_TEST_CONTEXT: 'child-v8' });
 
-    expect([...stdout]).toStrictEqual([0xff, 0x0f, 0x00, 0x01]);
-    expect(stderr.toString()).toMatch(/─── \[1\/2\] website ───/);
-    expect(stderr.toString()).toMatch(/→ a direct write/);
+    assert.deepStrictEqual([...stdout], [0xff, 0x0f, 0x00, 0x01]);
+    assert.match(stderr.toString(), /─── \[1\/2\] website ───/);
+    assert.match(stderr.toString(), /→ a direct write/);
   });
 
   test('stdout-guard: a spawned child inherits stderr in place of the frame pipe', () => {
@@ -51,9 +52,9 @@ describe('stdout-guard', () => {
       env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
     });
 
-    expect(result.status, result.stderr.toString()).toBe(0);
-    expect([...result.stdout]).toStrictEqual([0xff, 0x0f]);
-    expect(result.stderr.toString()).toMatch(/grandchild ─ line/);
+    assert.strictEqual(result.status, 0, result.stderr.toString());
+    assert.deepStrictEqual([...result.stdout], [0xff, 0x0f]);
+    assert.match(result.stderr.toString(), /grandchild ─ line/);
   });
 
   test('stdout-guard: outside a runner child it leaves stdout alone', () => {
@@ -61,9 +62,9 @@ describe('stdout-guard', () => {
     delete env.NODE_TEST_CONTEXT;
     const result = spawnSync(process.execPath, ['--require', GUARD, '-e', SCRIPT], { env });
 
-    expect(result.status, result.stderr.toString()).toBe(0);
-    expect(result.stdout.toString()).toMatch(/─── \[1\/2\] website ───/);
-    expect(result.stderr.toString()).toBe('');
+    assert.strictEqual(result.status, 0, result.stderr.toString());
+    assert.match(result.stdout.toString(), /─── \[1\/2\] website ───/);
+    assert.strictEqual(result.stderr.toString(), '');
   });
 
   test('stdout-guard: loading it twice re-applies nothing', () => {
@@ -81,8 +82,8 @@ describe('stdout-guard', () => {
       env: { ...process.env, NODE_TEST_CONTEXT: 'child-v8' },
     });
 
-    expect(result.status, result.stderr.toString()).toBe(0);
-    expect(result.stderr.toString()).toMatch(/^true$/m);
-    expect([...result.stdout]).toStrictEqual([0xff, 0x0f]);
+    assert.strictEqual(result.status, 0, result.stderr.toString());
+    assert.match(result.stderr.toString(), /^true$/m);
+    assert.deepStrictEqual([...result.stdout], [0xff, 0x0f]);
   });
 });

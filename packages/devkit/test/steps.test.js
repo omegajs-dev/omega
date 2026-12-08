@@ -4,7 +4,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test, expect, mkTmp, run } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp, run } = require('@omega.js/devkit/test');
 
 const DOOR = require.resolve('@omega.js/devkit/test');
 const KIT_BIN = path.join(path.dirname(require.resolve('workkit-core/test')), '..', 'bin', 'workkit.js');
@@ -29,11 +30,11 @@ test('first', step(async () => {}));
 test('second', step(async () => { throw new Error('the second step broke'); }));
 test('third', step(async () => { console.log('the third step ran'); }));
 `);
-    expect(status, output).toBe(1);
-    expect(lines, output).toContain('✓ first');
-    expect(lines, output).toContain('✗ second');
-    expect(lines, output).toContain('⊘ third: an earlier step failed');
-    expect(output).not.toContain('the third step ran');
+    assert.strictEqual(status, 1, output);
+    assert.ok(lines.includes('✓ first'), output);
+    assert.ok(lines.includes('✗ second'), output);
+    assert.ok(lines.includes('⊘ third: an earlier step failed'), output);
+    assert.ok(!output.includes('the third step ran'));
   });
 
   test('steps that all pass all run, and the run is green', () => {
@@ -44,10 +45,10 @@ test('first', step(async () => { reached += 1; }));
 test('second', step(async () => { reached += 1; }));
 test('third', step(async () => { if (reached !== 2) throw new Error('reached ' + reached); }));
 `);
-    expect(status, output).toBe(0);
-    expect(lines, output).toContain('✓ first');
-    expect(lines, output).toContain('✓ second');
-    expect(lines, output).toContain('✓ third');
+    assert.strictEqual(status, 0, output);
+    assert.ok(lines.includes('✓ first'), output);
+    assert.ok(lines.includes('✓ second'), output);
+    assert.ok(lines.includes('✓ third'), output);
   });
 
   test('a step that skips itself stops the flow, each later step skipping with its reason', () => {
@@ -57,11 +58,11 @@ test('first', step(async () => {}));
 test('second', step(async (t) => { t.skip('no card on file'); }));
 test('third', step(async () => { console.log('the third step ran'); }));
 `);
-    expect(status, output).toBe(0);
-    expect(lines, output).toContain('✓ first');
-    expect(lines, output).toContain('⊘ second: no card on file');
-    expect(lines, output).toContain('⊘ third: no card on file');
-    expect(output).not.toContain('the third step ran');
+    assert.strictEqual(status, 0, output);
+    assert.ok(lines.includes('✓ first'), output);
+    assert.ok(lines.includes('⊘ second: no card on file'), output);
+    assert.ok(lines.includes('⊘ third: no card on file'), output);
+    assert.ok(!output.includes('the third step ran'));
   });
 
   test('a step Node ends on its timeout stops the flow', () => {
@@ -71,9 +72,9 @@ test('first', step(async () => {}));
 test('second', { timeout: 100 }, step(async () => { await new Promise((resolve) => setTimeout(resolve, 1000)); }));
 test('third', step(async () => {}));
 `);
-    expect(status, output).toBe(1);
-    expect(lines, output).toContain('✗ second');
-    expect(lines, output).toContain('⊘ third: an earlier step failed');
+    assert.strictEqual(status, 1, output);
+    assert.ok(lines.includes('✗ second'), output);
+    assert.ok(lines.includes('⊘ third: an earlier step failed'), output);
   });
 
   test('a step whose t.after function throws stops the flow, and the run is red', () => {
@@ -83,8 +84,8 @@ test('first', step(async () => {}));
 test('second', step(async (t) => { t.after(() => { throw new Error('the close broke'); }); }));
 test('third', step(async () => {}));
 `);
-    expect(status, output).toBe(1);
-    expect(lines, output).toContain('⊘ third: an earlier step failed');
+    assert.strictEqual(status, 1, output);
+    assert.ok(lines.includes('⊘ third: an earlier step failed'), output);
   });
 
   test('a step skipped by its skip option stops nothing', () => {
@@ -94,9 +95,9 @@ test('first', step(async () => {}));
 test('second', { skip: 'not on this machine' }, step(async () => {}));
 test('third', step(async () => {}));
 `);
-    expect(status, output).toBe(0);
-    expect(lines, output).toContain('⊘ second: not on this machine');
-    expect(lines, output).toContain('✓ third');
+    assert.strictEqual(status, 0, output);
+    assert.ok(lines.includes('⊘ second: not on this machine'), output);
+    assert.ok(lines.includes('✓ third'), output);
   });
 
   test('a failure under one wrapper skips none of the cases of another', () => {
@@ -108,10 +109,10 @@ test('signup opens', signup(async () => {}));
 test('checkout sends the receipt', checkout(async () => {}));
 test('signup confirms', signup(async () => {}));
 `);
-    expect(status, output).toBe(1);
-    expect(lines, output).toContain('✗ checkout pays');
-    expect(lines, output).toContain('✓ signup opens');
-    expect(lines, output).toContain('⊘ checkout sends the receipt: an earlier step failed');
-    expect(lines, output).toContain('✓ signup confirms');
+    assert.strictEqual(status, 1, output);
+    assert.ok(lines.includes('✗ checkout pays'), output);
+    assert.ok(lines.includes('✓ signup opens'), output);
+    assert.ok(lines.includes('⊘ checkout sends the receipt: an earlier step failed'), output);
+    assert.ok(lines.includes('✓ signup confirms'), output);
   });
 });

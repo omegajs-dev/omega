@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@omega.js/devkit": "*",
-    "workkit-core": "^0.111.4"
+    "workkit-core": "^0.112.0"
   },
   "engines": {
     "node": ">=22.22"

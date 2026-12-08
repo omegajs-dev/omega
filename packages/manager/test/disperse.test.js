@@ -11,7 +11,8 @@
  * hierarchy, so what these prove is that it stays registered, owns no
  * operation, and writes nothing when a walk passes through it.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -59,12 +60,12 @@ function runService({ root, targets }) {
 
 describe('disperse', () => {
   test('disperse: the service is still registered, on both lanes', () => {
-    expect(SERVICE_ORDER.includes('disperse'), 'the manage walk still runs it').toBeTruthy();
-    expect(BOOT_SERVICES.includes('disperse'), 'and so does the delivery lane').toBeTruthy();
+    assert.ok(SERVICE_ORDER.includes('disperse'), 'the manage walk still runs it');
+    assert.ok(BOOT_SERVICES.includes('disperse'), 'and so does the delivery lane');
   });
 
   test('disperse: it owns NO operations (#891)', () => {
-    expect(OPERATIONS.disperse).toStrictEqual([]);
+    assert.deepStrictEqual(OPERATIONS.disperse, []);
   });
 
   test('disperse: the manage walk reports it skipped, by NAME (#891)', async () => {
@@ -80,8 +81,8 @@ describe('disperse', () => {
       targets: brand.targets,
     });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toBe('no operations');
+    assert.strictEqual(result.status, 'skipped');
+    assert.strictEqual(result.reason, 'no operations');
 
     jetpack.remove(brand.root);
   });
@@ -91,10 +92,10 @@ describe('disperse', () => {
 
     const result = await runService(brand);
 
-    expect(result.status).toBe('success');
-    expect(result.output, 'an op-less service produces no output').toBe(null);
-    expect(jetpack.exists(join(brand.root, 'targets', 'desktop', 'config')), 'nothing is copied into the target').toBe(false);
-    expect(jetpack.read(join(brand.root, '.omega', 'certificates', 'apple', 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12')), 'and the tree is left exactly where it is, to be read in place').toBe('p12-bytes');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output, null, 'an op-less service produces no output');
+    assert.strictEqual(jetpack.exists(join(brand.root, 'targets', 'desktop', 'config')), false, 'nothing is copied into the target');
+    assert.strictEqual(jetpack.read(join(brand.root, '.omega', 'certificates', 'apple', 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12')), 'p12-bytes', 'and the tree is left exactly where it is, to be read in place');
 
     jetpack.remove(brand.root);
   });

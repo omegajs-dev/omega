@@ -5,7 +5,8 @@
  */
 const jetpack = require('fs-jetpack');
 const path = require('node:path');
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { findTestFiles } = require('../../src/test/discovery.js');
 
 const MONOREPO = path.join(__dirname, '..', '..', '..', '..');
@@ -38,7 +39,7 @@ describe('case files: every one off the kit\'s runner exports through defineCase
       .filter((file) => !/module\.exports\s*=\s*defineCases\(/.test(jetpack.read(file)))
       .map((file) => path.relative(MONOREPO, file));
 
-    expect(files.length > 0, 'the guard must walk case files').toBe(true);
-    expect(unwrapped, `case files that report a hollow pass under \`node --test\`; wrap each as module.exports = defineCases({ ... }):\n${unwrapped.join('\n')}`).toStrictEqual([]);
+    assert.strictEqual(files.length > 0, true, 'the guard must walk case files');
+    assert.deepStrictEqual(unwrapped, [], `case files that report a hollow pass under \`node --test\`; wrap each as module.exports = defineCases({ ... }):\n${unwrapped.join('\n')}`);
   });
 });

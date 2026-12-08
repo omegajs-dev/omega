@@ -3,7 +3,8 @@
  * exact PATHS from the root) and the retired `.env` keys. The loader knows none
  * of them; `omega migrate` reports each one and converts it with `--execute`.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
@@ -39,14 +40,14 @@ describe('migrate-retired', () => {
   // ─── the config table ───
   test('every row names its replacement and why', () => {
     for (const [key, row] of [...Object.entries(RETIRED_KEYS), ...Object.entries(RETIRED_PATHS)]) {
-      expect(typeof row.replacement, `${key}: names where the setting went`).toBe('string');
-      expect(row.why.length > 0, `${key}: says why`).toBeTruthy();
+      assert.strictEqual(typeof row.replacement, 'string', `${key}: names where the setting went`);
+      assert.ok(row.why.length > 0, `${key}: says why`);
     }
   });
 
   test('parent is retired OUTRIGHT, and its last meaning is company.webhooks (#677)', () => {
     for (const value of [false, 'self', 'https://api.example.com', true]) {
-      expect(fired({ ...VALID, parent: value }, 'parent', 'company.webhooks'), `parent: ${value} names the new home`).toBeTruthy();
+      assert.ok(fired({ ...VALID, parent: value }, 'parent', 'company.webhooks'), `parent: ${value} names the new home`);
     }
   });
 
@@ -69,7 +70,7 @@ describe('migrate-retired', () => {
       ['certificates.apple', 'certificates.providers.apple'],
       ['payment.processors', 'payment.providers'],
     ]) {
-      expect(fired(config, path, `→ ${replacement}:`), `${path} should name ${replacement}`).toBeTruthy();
+      assert.ok(fired(config, path, `→ ${replacement}:`), `${path} should name ${replacement}`);
     }
   });
 
@@ -110,21 +111,21 @@ describe('migrate-retired', () => {
       ['marketing.newsletter.publicationId', 'marketing.newsletter.providers.beehiiv.publicationId'],
       ['blog.provider', 'blog.providers.ghostii'],
     ]) {
-      expect(fired(config, path, `→ ${replacement}:`), `${path} should name ${replacement}`).toBeTruthy();
+      assert.ok(fired(config, path, `→ ${replacement}:`), `${path} should name ${replacement}`);
     }
   });
 
   test('a retired NAME fires wherever it sits: shared level and inside a target (#142)', () => {
-    expect(fired({ ...VALID, web_manager: { auth: { enabled: true } } }, 'web_manager', 'client')).toBeTruthy();
-    expect(fired({ ...VALID, targets: { web: { web_manager: { chatsy: {} } } } }, 'targets.web.web_manager', 'client')).toBeTruthy();
-    expect(fired({ ...VALID, firebaseConfig: { projectId: 'acme' } }, 'firebaseConfig', 'cloud')).toBeTruthy();
-    expect(fired({ ...VALID, targets: { web: { client: { cookieConsent: { enabled: false } } } } }, 'targets.web.client.cookieConsent', 'client.consent')).toBeTruthy();
+    assert.ok(fired({ ...VALID, web_manager: { auth: { enabled: true } } }, 'web_manager', 'client'));
+    assert.ok(fired({ ...VALID, targets: { web: { web_manager: { chatsy: {} } } } }, 'targets.web.web_manager', 'client'));
+    assert.ok(fired({ ...VALID, firebaseConfig: { projectId: 'acme' } }, 'firebaseConfig', 'cloud'));
+    assert.ok(fired({ ...VALID, targets: { web: { client: { cookieConsent: { enabled: false } } } } }, 'targets.web.client.cookieConsent', 'client.consent'));
   });
 
   test('the current client key is untouched by the table', () => {
     const config = { ...VALID, targets: { web: { type: 'web', client: { auth: {}, chatsy: {}, consent: {} } } } };
 
-    expect(findRetiredKeys(config)).toStrictEqual([]);
+    assert.deepStrictEqual(findRetiredKeys(config), []);
   });
 
   test('#610: the legacy download and extension page maps name the blocks they derive from', () => {
@@ -133,8 +134,8 @@ describe('migrate-retired', () => {
       targets: { web: { type: 'web', download: { mac: { universal: 'https://acme.com/dl/mac' } }, extension: { chrome: 'https://acme.com/ext' } } },
     };
 
-    expect(fired(config, 'targets.web.download', 'targets.desktop.releases')).toBeTruthy();
-    expect(fired(config, 'targets.web.extension', 'targets.extension.listings')).toBeTruthy();
+    assert.ok(fired(config, 'targets.web.download', 'targets.desktop.releases'));
+    assert.ok(fired(config, 'targets.web.extension', 'targets.extension.listings'));
   });
 
   test('#850: the four schema-less web sections are retired, one row each', () => {
@@ -153,17 +154,17 @@ describe('migrate-retired', () => {
 
     const named = { favicon: 'assets/logo/brandmark.svg', manifest: 'site.webmanifest', icons: 'Font Awesome', currency: 'payment.currency' };
     for (const [key, replacement] of Object.entries(named)) {
-      expect(fired(config, `targets.web.${key}`, replacement), `${key} names what answers it now: ${lines(config).join(' | ')}`).toBeTruthy();
+      assert.ok(fired(config, `targets.web.${key}`, replacement), `${key} names what answers it now: ${lines(config).join(' | ')}`);
     }
   });
 
   test('#466 / #737 / #799: the web redirect map, the webpack externals and the downloads mirror keys', () => {
-    expect(fired({ ...VALID, targets: { web: { redirects: [{ from: '/c/:id', to: '/code?id=:id' }] } } }, 'targets.web.redirects', 'edge.providers.cloudflare.rules.redirect')).toBeTruthy();
-    expect(fired({ ...VALID, targets: { desktop: { em: { webpack: { externals: ['better-sqlite3'] } } } } }, 'targets.desktop.em.webpack.externals', 'esbuild')).toBeTruthy();
+    assert.ok(fired({ ...VALID, targets: { web: { redirects: [{ from: '/c/:id', to: '/code?id=:id' }] } } }, 'targets.web.redirects', 'edge.providers.cloudflare.rules.redirect'));
+    assert.ok(fired({ ...VALID, targets: { desktop: { em: { webpack: { externals: ['better-sqlite3'] } } } } }, 'targets.desktop.em.webpack.externals', 'esbuild'));
 
     const mirror = { ...VALID, targets: { desktop: { downloads: { enabled: true, owner: 'Acme-Org', repo: 'download-server', tag: 'installer' } } } };
     for (const key of ['enabled', 'owner', 'repo', 'tag']) {
-      expect(fired(mirror, `targets.desktop.downloads.${key}`, '#799'), `downloads.${key} names the releases repo`).toBeTruthy();
+      assert.ok(fired(mirror, `targets.desktop.downloads.${key}`, '#799'), `downloads.${key} names the releases repo`);
     }
   });
 
@@ -180,40 +181,40 @@ describe('migrate-retired', () => {
     };
 
     for (const [key, replacement] of Object.entries(moved)) {
-      expect(fired({ ...VALID, [key]: {} }, key, replacement), `${key} must name ${replacement}`).toBeTruthy();
+      assert.ok(fired({ ...VALID, [key]: {} }, key, replacement), `${key} must name ${replacement}`);
     }
 
-    expect(fired({ ...VALID, advertising: { providers: { 'google-adsense': { client: 'ca-pub-1' } } } }, 'advertising.providers.google-adsense', 'advertising.providers.adsense')).toBeTruthy();
+    assert.ok(fired({ ...VALID, advertising: { providers: { 'google-adsense': { client: 'ca-pub-1' } } } }, 'advertising.providers.google-adsense', 'advertising.providers.adsense'));
   });
 
   test('the retired adsense gates name the one switch (#628)', () => {
     for (const key of ['enabled', 'units']) {
       const config = { ...VALID, advertising: { providers: { adsense: { client: 'ca-pub-1', [key]: false } } } };
-      expect(fired(config, `advertising.providers.adsense.${key}`, 'advertising.providers.adsense', '#527'), `adsense.${key}`).toBeTruthy();
+      assert.ok(fired(config, `advertising.providers.adsense.${key}`, 'advertising.providers.adsense', '#527'), `adsense.${key}`);
     }
   });
 
   test('#607: config meta.title / meta.description are retired, and only as PATHS', () => {
     const config = { ...VALID, meta: { title: 'Site default', description: 'Site desc' } };
-    expect(fired(config, 'meta.title', 'brand.name')).toBeTruthy();
-    expect(fired(config, 'meta.description', 'brand.description')).toBeTruthy();
-    expect(fired({ ...VALID, targets: { web: { meta: { title: 'Site default' } } } }, 'targets.web.meta.title', 'brand.name')).toBeTruthy();
+    assert.ok(fired(config, 'meta.title', 'brand.name'));
+    assert.ok(fired(config, 'meta.description', 'brand.description'));
+    assert.ok(fired({ ...VALID, targets: { web: { meta: { title: 'Site default' } } } }, 'targets.web.meta.title', 'brand.name'));
 
     // The analytics provider named `meta` keeps its name
-    expect(findRetiredKeys({ ...VALID, analytics: { providers: { meta: { id: '123' } } } })).toStrictEqual([]);
-    expect(findRetiredKeys({ ...VALID, targets: { web: { type: 'web', meta: { index: false } } } })).toStrictEqual([]);
+    assert.deepStrictEqual(findRetiredKeys({ ...VALID, analytics: { providers: { meta: { id: '123' } } } }), []);
+    assert.deepStrictEqual(findRetiredKeys({ ...VALID, targets: { web: { type: 'web', meta: { index: false } } } }), []);
   });
 
   test('#564 / #858: seo.index and translation.exclude name their one-name homes', () => {
-    expect(fired({ ...VALID, seo: { index: false } }, 'seo.index', 'targets.web.meta.index')).toBeTruthy();
-    expect(fired({ ...VALID, translation: { exclude: ['docs'] } }, 'translation.exclude', 'translation.include')).toBeTruthy();
-    expect(fired({ ...VALID, targets: { web: { type: 'web', translation: { exclude: ['docs'] } } } }, 'targets.web.translation.exclude', 'translation.include')).toBeTruthy();
+    assert.ok(fired({ ...VALID, seo: { index: false } }, 'seo.index', 'targets.web.meta.index'));
+    assert.ok(fired({ ...VALID, translation: { exclude: ['docs'] } }, 'translation.exclude', 'translation.include'));
+    assert.ok(fired({ ...VALID, targets: { web: { type: 'web', translation: { exclude: ['docs'] } } } }, 'targets.web.translation.exclude', 'translation.include'));
   });
 
   test('#858: the translation.exclude row CONVERTS: each skipped route becomes a negation', () => {
     const [finding] = findRetiredKeys({ ...VALID, translation: { exclude: ['docs', '/changelog/'] } });
 
-    expect(finding.convert(['docs', '/changelog/'])).toStrictEqual(['**', '!docs', '!changelog']);
+    assert.deepStrictEqual(finding.convert(['docs', '/changelog/']), ['**', '!docs', '!changelog']);
   });
 
   test('#732 / #886: a targets.<type> row fires inside the entry, on a target NAMED anything', () => {
@@ -226,20 +227,20 @@ describe('migrate-retired', () => {
       },
     };
 
-    expect(fired(config, 'targets.web.meta.title', 'brand.name')).toBeTruthy();
-    expect(fired(config, 'targets.web.redirects', 'edge.providers.cloudflare.rules.redirect')).toBeTruthy();
-    expect(fired(config, 'targets.community.meta.title', 'brand.name'), 'the second web target fires at its real path').toBeTruthy();
-    expect(fired(config, 'targets.app.downloads.enabled', '#799'), 'the renamed desktop target fires too').toBeTruthy();
+    assert.ok(fired(config, 'targets.web.meta.title', 'brand.name'));
+    assert.ok(fired(config, 'targets.web.redirects', 'edge.providers.cloudflare.rules.redirect'));
+    assert.ok(fired(config, 'targets.community.meta.title', 'brand.name'), 'the second web target fires at its real path');
+    assert.ok(fired(config, 'targets.app.downloads.enabled', '#799'), 'the renamed desktop target fires too');
 
     // A type that owns no such row stays clean
-    expect(findRetiredKeys({ ...VALID, targets: { docs: { type: 'custom', meta: { title: 'Docs' } } } })).toStrictEqual([]);
+    assert.deepStrictEqual(findRetiredKeys({ ...VALID, targets: { docs: { type: 'custom', meta: { title: 'Docs' } } } }), []);
   });
 
   test('#588 / #788: subdomains and oauth2 are NAME rows, walked at every depth', () => {
-    expect(fired({ ...VALID, brand: { ...VALID.brand, subdomains: ['admin', 'cdn'] } }, 'brand.subdomains', 'targets.web', "admin: { type: 'web' }")).toBeTruthy();
-    expect(fired({ ...VALID, targets: { admin: { type: 'web', brand: { subdomains: ['x'] } } } }, 'targets.admin.brand.subdomains', 'targets.web')).toBeTruthy();
-    expect(fired({ ...VALID, oauth2: { discord: { enabled: true } } }, 'oauth2', 'connections')).toBeTruthy();
-    expect(fired({ ...VALID, targets: { backend: { oauth2: { google: {} } } } }, 'targets.backend.oauth2', 'connections')).toBeTruthy();
+    assert.ok(fired({ ...VALID, brand: { ...VALID.brand, subdomains: ['admin', 'cdn'] } }, 'brand.subdomains', 'targets.web', "admin: { type: 'web' }"));
+    assert.ok(fired({ ...VALID, targets: { admin: { type: 'web', brand: { subdomains: ['x'] } } } }, 'targets.admin.brand.subdomains', 'targets.web'));
+    assert.ok(fired({ ...VALID, oauth2: { discord: { enabled: true } } }, 'oauth2', 'connections'));
+    assert.ok(fired({ ...VALID, targets: { backend: { oauth2: { google: {} } } } }, 'targets.backend.oauth2', 'connections'));
   });
 
   test('#883: every retired repo key names what replaced it', () => {
@@ -268,7 +269,7 @@ describe('migrate-retired', () => {
     };
 
     for (const [path, replacement] of Object.entries(rows)) {
-      expect(fired(config, path, replacement), `${path} must name ${replacement}: ${lines(config).join(' | ')}`).toBeTruthy();
+      assert.ok(fired(config, path, replacement), `${path} must name ${replacement}: ${lines(config).join(' | ')}`);
     }
   });
 
@@ -276,11 +277,11 @@ describe('migrate-retired', () => {
     const config = { ...VALID, repo: { provider: 'github', org: 'Acme' } };
     const finding = findRetiredKeys(config).find((entry) => entry.path === 'repo.org');
 
-    expect(fired(config, 'repo.org', 'repo.owner'), lines(config).join(' | ')).toBeTruthy();
-    expect(finding.convert('Acme'), 'the owner moves as it is').toBe('Acme');
+    assert.ok(fired(config, 'repo.org', 'repo.owner'), lines(config).join(' | '));
+    assert.strictEqual(finding.convert('Acme'), 'Acme', 'the owner moves as it is');
 
     // The live spelling is clean
-    expect(findRetiredKeys({ ...VALID, repo: { provider: 'github', owner: 'Acme' } })).toStrictEqual([]);
+    assert.deepStrictEqual(findRetiredKeys({ ...VALID, repo: { provider: 'github', owner: 'Acme' } }), []);
   });
 
   test('migrate --execute: repo.org is CONVERTED to repo.owner, and no org is left', async () => {
@@ -293,22 +294,22 @@ describe('migrate-retired', () => {
     const { text } = await runMigrate(brand, { execute: true });
 
     const parsed = JSON5.parse(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'));
-    expect(parsed.repo, `the owner moved, and org is gone: ${text}`).toStrictEqual({ provider: 'github', owner: 'Acme' });
+    assert.deepStrictEqual(parsed.repo, { provider: 'github', owner: 'Acme' }, `the owner moved, and org is gone: ${text}`);
   });
 
   test('migrate: an seo content item\'s org names seo.github.content[].owner, and --execute moves the value', async () => {
     const config = { ...VALID, seo: { github: { content: [{ name: 'fixture-tool', org: 'Acme-Org' }] } } };
     const finding = findRetiredKeys(config).find((entry) => entry.path === 'seo.github.content[0].org');
-    expect(fired(config, 'seo.github.content[0].org', '→ seo.github.content[].owner:'), lines(config).join(' | ')).toBeTruthy();
-    expect(finding.convert('Acme-Org'), 'the owner moves as it is').toBe('Acme-Org');
+    assert.ok(fired(config, 'seo.github.content[0].org', '→ seo.github.content[].owner:'), lines(config).join(' | '));
+    assert.strictEqual(finding.convert('Acme-Org'), 'Acme-Org', 'the owner moves as it is');
 
     const brand = stageBrand(SEO_ITEM_ORG);
     const report = await runMigrate(brand);
-    expect(block(report.text, 'config/omega.json5'), report.text).toMatch(/due\s+move seo\.github\.content\[0\]\.org → seo\.github\.content\[0\]\.owner = "Acme-Org"/);
+    assert.match(block(report.text, 'config/omega.json5'), /due\s+move seo\.github\.content\[0\]\.org → seo\.github\.content\[0\]\.owner = "Acme-Org"/, report.text);
 
     const converted = await runMigrate(brand, { execute: true });
     const parsed = JSON5.parse(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'));
-    expect(parsed.seo.github.content, `owner written, org gone: ${converted.text}`).toStrictEqual([{ name: 'fixture-tool', owner: 'Acme-Org' }]);
+    assert.deepStrictEqual(parsed.seo.github.content, [{ name: 'fixture-tool', owner: 'Acme-Org' }], `owner written, org gone: ${converted.text}`);
   });
 
   test('migrate --execute: an seo item carrying both org and owner is refused, never overwritten', async () => {
@@ -316,57 +317,57 @@ describe('migrate-retired', () => {
     const brand = stageBrand(both);
     const { text, code } = await runMigrate(brand, { execute: true });
 
-    expect(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'), 'the file is untouched').toBe(both);
-    expect(block(text, 'config/omega.json5'), text).toMatch(/refused seo\.github\.content\[0\]\.org → seo\.github\.content\[0\]\.owner/);
-    expect(text.includes('delete one of the two by hand'), text).toBeTruthy();
-    expect(code).toBe(1);
+    assert.strictEqual(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'), both, 'the file is untouched');
+    assert.match(block(text, 'config/omega.json5'), /refused seo\.github\.content\[0\]\.org → seo\.github\.content\[0\]\.owner/, text);
+    assert.ok(text.includes('delete one of the two by hand'), text);
+    assert.strictEqual(code, 1);
   });
 
   test('an seo item\'s author.token names author.tokenEnv, and CONVERTS by dropping the env: prefix', () => {
     const config = { ...VALID, seo: { github: { content: [{ name: 'fixture-tool', author: { token: 'env:GH_SOCK' } }] } } };
     const finding = findRetiredKeys(config).find((entry) => entry.path === 'seo.github.content[0].author.token');
 
-    expect(fired(config, 'seo.github.content[0].author.token', '→ seo.github.content[].author.tokenEnv:'), lines(config).join(' | ')).toBeTruthy();
-    expect(finding.convert('env:GH_SOCK'), 'the variable NAME moves, its prefix gone').toBe('GH_SOCK');
-    expect(() => finding.convert('env:'), 'env: with no name names no variable, so nothing moves').toThrow(ConvertRefused);
+    assert.ok(fired(config, 'seo.github.content[0].author.token', '→ seo.github.content[].author.tokenEnv:'), lines(config).join(' | '));
+    assert.strictEqual(finding.convert('env:GH_SOCK'), 'GH_SOCK', 'the variable NAME moves, its prefix gone');
+    assert.throws(() => finding.convert('env:'), ConvertRefused, 'env: with no name names no variable, so nothing moves');
 
     // The live spelling is clean
-    expect(findRetiredKeys({ ...VALID, seo: { github: { content: [{ name: 'fixture-tool', author: { tokenEnv: 'GH_SOCK' } }] } } })).toStrictEqual([]);
+    assert.deepStrictEqual(findRetiredKeys({ ...VALID, seo: { github: { content: [{ name: 'fixture-tool', author: { tokenEnv: 'GH_SOCK' } }] } } }), []);
   });
 
   test('#647: product limits and rateLimit name the features catalog, at their real array path', () => {
     const config = { ...VALID, payment: { products: [{ id: 'basic', name: 'Basic', limits: { saves: 100 }, rateLimit: 'monthly' }] } };
 
-    expect(fired(config, 'payment.products[0].limits', 'payment.products[].features'), lines(config).join(' | ')).toBeTruthy();
-    expect(fired(config, 'payment.products[0].rateLimit', 'features.<id>.usage.pace'), lines(config).join(' | ')).toBeTruthy();
+    assert.ok(fired(config, 'payment.products[0].limits', 'payment.products[].features'), lines(config).join(' | '));
+    assert.ok(fired(config, 'payment.products[0].rateLimit', 'features.<id>.usage.pace'), lines(config).join(' | '));
   });
 
   test('#849: a price spelled `amount` names `once`, at its real array path, and CONVERTS', () => {
     const config = { ...VALID, payment: { products: [{ id: 'kit', type: 'one-time', prices: { amount: 9.99 } }] } };
     const [finding] = findRetiredKeys(config);
 
-    expect(fired(config, 'payment.products[0].prices.amount', 'payment.products[].prices.once'), lines(config).join(' | ')).toBeTruthy();
-    expect(finding.convert(9.99), 'the number moves as it is').toBe(9.99);
+    assert.ok(fired(config, 'payment.products[0].prices.amount', 'payment.products[].prices.once'), lines(config).join(' | '));
+    assert.strictEqual(finding.convert(9.99), 9.99, 'the number moves as it is');
 
     // The live spelling is clean
-    expect(findRetiredKeys({ ...VALID, payment: { products: [{ id: 'kit', type: 'one-time', prices: { once: 9.99 } }] } })).toStrictEqual([]);
+    assert.deepStrictEqual(findRetiredKeys({ ...VALID, payment: { products: [{ id: 'kit', type: 'one-time', prices: { once: 9.99 } }] } }), []);
   });
 
   test('#677: the typed company name and parent wordmark name the resolved company', () => {
     const config = { ...VALID, brand: { ...VALID.brand, company: 'Acme Holdings Inc', images: { companyWordmark: '/wordmark.png' } } };
 
-    expect(fired(config, 'brand.company', 'company.name')).toBeTruthy();
-    expect(fired(config, 'brand.images.companyWordmark', 'company.images.wordmark')).toBeTruthy();
+    assert.ok(fired(config, 'brand.company', 'company.name'));
+    assert.ok(fired(config, 'brand.images.companyWordmark', 'company.images.wordmark'));
   });
 
   test('brand.contact.person is retired outright: one row for the block, deleted', () => {
     const config = { ...VALID, brand: { ...VALID.brand, contact: { email: 'support@acme.test', person: { name: 'Jane Doe, CEO', image: 'https://acme.test/jane.jpg' } } } };
 
-    expect(fired(config, 'brand.contact.person'), lines(config).join(' | ')).toBeTruthy();
-    expect(findRetiredKeys(config).length, 'one row for the block, never one per leaf').toBe(1);
+    assert.ok(fired(config, 'brand.contact.person'), lines(config).join(' | '));
+    assert.strictEqual(findRetiredKeys(config).length, 1, 'one row for the block, never one per leaf');
 
     // The contact block itself stays live
-    expect(findRetiredKeys({ ...VALID, brand: { ...VALID.brand, contact: { email: 'support@acme.test' } } })).toStrictEqual([]);
+    assert.deepStrictEqual(findRetiredKeys({ ...VALID, brand: { ...VALID.brand, contact: { email: 'support@acme.test' } } }), []);
   });
 
   test('migrate --execute: brand.contact.person is deleted, and the contact email it sat beside survives', async () => {
@@ -381,13 +382,13 @@ describe('migrate-retired', () => {
 }
 `);
     const report = await runMigrate(brand);
-    expect(block(report.text, 'config/omega.json5'), report.text).toMatch(/due\s+remove brand\.contact\.person → /);
-    expect(report.code, 'a due step is a loud exit').toBe(1);
+    assert.match(block(report.text, 'config/omega.json5'), /due\s+remove brand\.contact\.person → /, report.text);
+    assert.strictEqual(report.code, 1, 'a due step is a loud exit');
 
     const converted = await runMigrate(brand, { execute: true });
     const parsed = JSON5.parse(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'));
-    expect(parsed.brand.contact, `the person is gone: ${converted.text}`).toStrictEqual({ email: 'support@fixture-brand.test' });
-    expect(converted.code, converted.text).toBe(undefined);
+    assert.deepStrictEqual(parsed.brand.contact, { email: 'support@fixture-brand.test' }, `the person is gone: ${converted.text}`);
+    assert.strictEqual(converted.code, undefined, converted.text);
   });
 
   test('the top-level adsense section and download map are rows too (#859)', () => {
@@ -397,17 +398,17 @@ describe('migrate-retired', () => {
       download: { mac: { universal: 'https://acme.test/mac' }, linux: { debian: 'https://acme.test/deb', snap: 'https://acme.test/snap' } },
     };
 
-    expect(fired(config, 'adsense', 'advertising.providers.adsense.client'), lines(config).join(' | ')).toBeTruthy();
-    expect(fired(config, 'download', 'targets.desktop.releases'), lines(config).join(' | ')).toBeTruthy();
-    expect(findRetiredKeys(config).length, 'one row per section, never one per leaf').toBe(2);
+    assert.ok(fired(config, 'adsense', 'advertising.providers.adsense.client'), lines(config).join(' | '));
+    assert.ok(fired(config, 'download', 'targets.desktop.releases'), lines(config).join(' | '));
+    assert.strictEqual(findRetiredKeys(config).length, 2, 'one row per section, never one per leaf');
 
     // The live homes stay clean
-    expect(findRetiredKeys({ ...VALID, advertising: { providers: { adsense: { client: 'ca-pub-1' } } } })).toStrictEqual([]);
+    assert.deepStrictEqual(findRetiredKeys({ ...VALID, advertising: { providers: { adsense: { client: 'ca-pub-1' } } } }), []);
   });
 
   // ─── the .env table ───
   test('every retired env key names its replacement and why', () => {
-    expect(Object.keys(RETIRED_ENV_KEYS).sort()).toStrictEqual([
+    assert.deepStrictEqual(Object.keys(RETIRED_ENV_KEYS).sort(), [
       'CHARGEBEE_SITE',
       'CHROME_EXTENSION_ID',
       'EDGE_PRODUCT_ID',
@@ -421,14 +422,14 @@ describe('migrate-retired', () => {
     ]);
 
     for (const [name, row] of Object.entries(RETIRED_ENV_KEYS)) {
-      expect(name, `${name}: env names are SCREAMING_SNAKE_CASE`).toMatch(/^[A-Z][A-Z0-9_]*$/);
-      expect(typeof row.why === 'string' && row.why.length > 0, `${name}: says why`).toBeTruthy();
+      assert.match(name, /^[A-Z][A-Z0-9_]*$/, `${name}: env names are SCREAMING_SNAKE_CASE`);
+      assert.ok(typeof row.why === 'string' && row.why.length > 0, `${name}: says why`);
 
       // `null` is a key retired outright: a MECHANISM replaced it, not a value
       if (row.replacement === null) continue;
 
-      expect(typeof row.replacement === 'string' && row.replacement.length > 0, `${name}: names its new home`).toBeTruthy();
-      if (row.home === 'env') expect(row.replacement, `${name}: an env-side rename names an env key`).toMatch(/^[A-Z][A-Z0-9_]*$/);
+      assert.ok(typeof row.replacement === 'string' && row.replacement.length > 0, `${name}: names its new home`);
+      if (row.home === 'env') assert.match(row.replacement, /^[A-Z][A-Z0-9_]*$/, `${name}: an env-side rename names an env key`);
     }
   });
 
@@ -436,28 +437,28 @@ describe('migrate-retired', () => {
     for (const name of ['OAUTH2_GOOGLE_CLIENT_ID', 'OAUTH2_GOOGLE_CLIENT_SECRET']) {
       const row = RETIRED_ENV_KEYS[name];
 
-      expect(row.home, `${name}: its replacement lives in .env`).toBe('env');
-      expect(row.replacement, `${name}: the prefix is the whole rename`).toBe(name.replace(/^OAUTH2_/, 'CONNECTIONS_'));
+      assert.strictEqual(row.home, 'env', `${name}: its replacement lives in .env`);
+      assert.strictEqual(row.replacement, name.replace(/^OAUTH2_/, 'CONNECTIONS_'), `${name}: the prefix is the whole rename`);
     }
   });
 
   test('the test-lane pair is retired outright, naming the mechanism (#819)', () => {
     for (const name of ['OMEGA_TEST_FIREBASE_ADMIN_KEY', 'OMEGA_TEST_USER_UID']) {
-      expect(RETIRED_ENV_KEYS[name].replacement).toBe(null);
-      expect(RETIRED_ENV_KEYS[name].why.includes('#904'), `${name}: names the seeded persona`).toBeTruthy();
+      assert.strictEqual(RETIRED_ENV_KEYS[name].replacement, null);
+      assert.ok(RETIRED_ENV_KEYS[name].why.includes('#904'), `${name}: names the seeded persona`);
     }
   });
 
   test('findRetiredEnvKeys reports only the keys a layer carries, in its own order', () => {
     const found = findRetiredEnvKeys({ GH_TOKEN: 'x', EDGE_PRODUCT_ID: '111', CHARGEBEE_SITE: 'acme' });
 
-    expect(found.map((row) => row.key)).toStrictEqual(['EDGE_PRODUCT_ID', 'CHARGEBEE_SITE']);
-    expect(found[0].replacement).toBe('targets.<name>.listings.edge.id');
-    expect(findRetiredEnvKeys({ GH_TOKEN: 'x' }), 'a clean layer reports nothing').toStrictEqual([]);
-    expect(findRetiredEnvKeys({})).toStrictEqual([]);
+    assert.deepStrictEqual(found.map((row) => row.key), ['EDGE_PRODUCT_ID', 'CHARGEBEE_SITE']);
+    assert.strictEqual(found[0].replacement, 'targets.<name>.listings.edge.id');
+    assert.deepStrictEqual(findRetiredEnvKeys({ GH_TOKEN: 'x' }), [], 'a clean layer reports nothing');
+    assert.deepStrictEqual(findRetiredEnvKeys({}), []);
   });
 
   test('a declared-but-empty line is still a retired line', () => {
-    expect(findRetiredEnvKeys({ RECAPTCHA_SITE_KEY: '' }).map((row) => row.key)).toStrictEqual(['RECAPTCHA_SITE_KEY']);
+    assert.deepStrictEqual(findRetiredEnvKeys({ RECAPTCHA_SITE_KEY: '' }).map((row) => row.key), ['RECAPTCHA_SITE_KEY']);
   });
 });

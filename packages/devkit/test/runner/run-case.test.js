@@ -7,7 +7,8 @@
 const jetpack = require('fs-jetpack');
 const path = require('node:path');
 const vm = require('node:vm');
-const { describe, test, expect: check } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const expect = require('../../src/test/expect.js');
 const { normalizeSpec, createContext, runSuite, waitFor, SkipError } = require('../../src/test/run-case.js');
 const { createCaseSession } = require('../../src/test/register-suite.js');
@@ -44,28 +45,28 @@ describe('run-case: normalize, context and the run loop', () => {
 
     for (const [form, spec] of Object.entries(forms)) {
       const normalized = normalizeSpec(spec, { file: FILE });
-      check(normalized.file, form).toBe(FILE);
-      check(normalized.layer, form).toBeUndefined();
-      check(normalized.cases.map((c) => c.id), form).toStrictEqual([`${FILE}#0`, `${FILE}#1`]);
-      check(normalized.cases.map((c) => c.index), form).toStrictEqual([0, 1]);
-      check(normalized.cases.map((c) => c.name), form).toStrictEqual(['first', 'second']);
-      check(normalized.cases[0].run, form).toBe(first);
-      check(normalized.cases[1].run, form).toBe(second);
+      assert.strictEqual(normalized.file, FILE, form);
+      assert.strictEqual(normalized.layer, undefined, form);
+      assert.deepStrictEqual(normalized.cases.map((c) => c.id), [`${FILE}#0`, `${FILE}#1`], form);
+      assert.deepStrictEqual(normalized.cases.map((c) => c.index), [0, 1], form);
+      assert.deepStrictEqual(normalized.cases.map((c) => c.name), ['first', 'second'], form);
+      assert.strictEqual(normalized.cases[0].run, first, form);
+      assert.strictEqual(normalized.cases[1].run, second, form);
     }
 
     const standalone = normalizeSpec({ description: 'standalone', run: first }, { file: FILE });
-    check(standalone.file).toBe(FILE);
-    check(standalone.layer).toBeUndefined();
-    check(standalone.cases.length).toBe(1);
-    check(standalone.cases[0].id).toBe(`${FILE}#0`);
-    check(standalone.cases[0].index).toBe(0);
-    check(standalone.cases[0].name).toBe('standalone');
-    check(standalone.cases[0].run).toBe(first);
+    assert.strictEqual(standalone.file, FILE);
+    assert.strictEqual(standalone.layer, undefined);
+    assert.strictEqual(standalone.cases.length, 1);
+    assert.strictEqual(standalone.cases[0].id, `${FILE}#0`);
+    assert.strictEqual(standalone.cases[0].index, 0);
+    assert.strictEqual(standalone.cases[0].name, 'standalone');
+    assert.strictEqual(standalone.cases[0].run, first);
   });
 
   test('case-23 normalizeSpec names an unnamed case step-<index + 1>', () => {
     const normalized = normalizeSpec([{ run: () => {} }, { run: () => {} }], { file: FILE });
-    check(normalized.cases.map((c) => c.name)).toStrictEqual(['step-1', 'step-2']);
+    assert.deepStrictEqual(normalized.cases.map((c) => c.name), ['step-1', 'step-2']);
   });
 
   test('case-24 a suite reports every case after the first failure as skipped', async () => {
@@ -74,8 +75,8 @@ describe('run-case: normalize, context and the run loop', () => {
       description: 'stops',
       tests: [{ name: 'a', run: () => {} }, { name: 'b', run: fail }, { name: 'c', run: () => {} }],
     });
-    check(events.map((e) => e.status)).toStrictEqual(['pass', 'fail', 'skip']);
-    check(events[2].reason).toBe('suite stopped');
+    assert.deepStrictEqual(events.map((e) => e.status), ['pass', 'fail', 'skip']);
+    assert.strictEqual(events[2].reason, 'suite stopped');
   });
 
   test('case-25 a group runs and reports every case past a failure', async () => {
@@ -89,8 +90,8 @@ describe('run-case: normalize, context and the run loop', () => {
         { name: 'c', run: () => ran.push('c') },
       ],
     });
-    check(ran).toStrictEqual(['a', 'b', 'c']);
-    check(events.map((e) => e.status)).toStrictEqual(['pass', 'fail', 'pass']);
+    assert.deepStrictEqual(ran, ['a', 'b', 'c']);
+    assert.deepStrictEqual(events.map((e) => e.status), ['pass', 'fail', 'pass']);
   });
 
   test('case-26 ctx.state carries from one case to the next', async () => {
@@ -103,15 +104,15 @@ describe('run-case: normalize, context and the run loop', () => {
         { name: 'read', run: (inner) => { seen = inner.state.x; } },
       ],
     });
-    check(events.map((e) => e.status)).toStrictEqual(['pass', 'pass']);
-    check(seen).toBe(42);
+    assert.deepStrictEqual(events.map((e) => e.status), ['pass', 'pass']);
+    assert.strictEqual(seen, 42);
   });
 
   test('case-27 ctx.skip reports the case skipped with its reason', async () => {
     const events = await runSpec([{ name: 'skips', run: (inner) => inner.skip('why') }]);
-    check(events.length).toBe(1);
-    check(events[0].status).toBe('skip');
-    check(events[0].reason).toBe('why');
+    assert.strictEqual(events.length, 1);
+    assert.strictEqual(events[0].status, 'skip');
+    assert.strictEqual(events[0].reason, 'why');
   });
 
   test('case-27 a ctx.skip in a suite skips every later case with its reason; a group runs on', async () => {
@@ -123,13 +124,13 @@ describe('run-case: normalize, context and the run loop', () => {
     ];
 
     const suiteEvents = await runSpec({ type: 'suite', description: 'stops on skip', tests: tests() });
-    check(suiteEvents.map((e) => e.status)).toStrictEqual(['skip', 'skip', 'skip']);
-    check(suiteEvents.map((e) => e.reason)).toStrictEqual(['no paid product', 'no paid product', 'no paid product']);
-    check(ran).toStrictEqual([]);
+    assert.deepStrictEqual(suiteEvents.map((e) => e.status), ['skip', 'skip', 'skip']);
+    assert.deepStrictEqual(suiteEvents.map((e) => e.reason), ['no paid product', 'no paid product', 'no paid product']);
+    assert.deepStrictEqual(ran, []);
 
     const groupEvents = await runSpec({ type: 'group', description: 'keeps going', tests: tests() });
-    check(groupEvents.map((e) => e.status)).toStrictEqual(['skip', 'pass', 'pass']);
-    check(ran).toStrictEqual(['b', 'c']);
+    assert.deepStrictEqual(groupEvents.map((e) => e.status), ['skip', 'pass', 'pass']);
+    assert.deepStrictEqual(ran, ['b', 'c']);
   });
 
   test('a failed prerequisite in a stopOnFailure: false suite skips the cases that consult its flag; the rest run on', async () => {
@@ -152,19 +153,19 @@ describe('run-case: normalize, context and the run loop', () => {
         { name: 'unflagged', run: () => ran.push('unflagged') },
       ],
     });
-    check(events.map((e) => e.status)).toStrictEqual(['fail', 'skip', 'skip', 'pass']);
-    check(events[0].error.message).toBe('this case fails');
-    check(events[1].reason).toBe('the stack did not boot: port taken');
-    check(events[2].reason).toBe('the stack did not boot: port taken');
-    check(ran).toStrictEqual(['unflagged']);
+    assert.deepStrictEqual(events.map((e) => e.status), ['fail', 'skip', 'skip', 'pass']);
+    assert.strictEqual(events[0].error.message, 'this case fails');
+    assert.strictEqual(events[1].reason, 'the stack did not boot: port taken');
+    assert.strictEqual(events[2].reason, 'the stack did not boot: port taken');
+    assert.deepStrictEqual(ran, ['unflagged']);
   });
 
   test('case-28 a case with skip never runs its body', async () => {
     let ran = false;
     const events = await runSpec([{ name: 'later', skip: 'later', run: () => { ran = true; } }]);
-    check(ran).toBe(false);
-    check(events.length).toBe(1);
-    check(events[0].status).toBe('skip');
+    assert.strictEqual(ran, false);
+    assert.strictEqual(events.length, 1);
+    assert.strictEqual(events[0].status, 'skip');
   });
 
   test('case-29 a case slower than its timeout fails with Test timeout', async () => {
@@ -173,14 +174,14 @@ describe('run-case: normalize, context and the run loop', () => {
       timeout: 30,
       run: () => new Promise((resolve) => setTimeout(resolve, 300)),
     }]);
-    check(events[0].status).toBe('fail');
-    check(events[0].error.message).toContain('Test timeout');
+    assert.strictEqual(events[0].status, 'fail');
+    assert.ok(events[0].error.message.includes('Test timeout'));
   });
 
   test('case-30 a failing case event carries a stack naming the suite file', async () => {
     const events = await runSpec([{ name: 'fails', run: fail }]);
-    check(events[0].status).toBe('fail');
-    check(events[0].error.stack).toContain(FILE);
+    assert.strictEqual(events[0].status, 'fail');
+    assert.ok(events[0].error.stack.includes(FILE));
   });
 
   test('case-31 a throwing case cleanup leaves the case passing', async () => {
@@ -191,8 +192,8 @@ describe('run-case: normalize, context and the run loop', () => {
         throw new Error('cleanup broke');
       },
     }]);
-    check(events.length).toBe(1);
-    check(events[0].status).toBe('pass');
+    assert.strictEqual(events.length, 1);
+    assert.strictEqual(events[0].status, 'pass');
   });
 
   test('case-32 waitFor resolves with the first truthy value', async () => {
@@ -201,8 +202,8 @@ describe('run-case: normalize, context and the run loop', () => {
       calls += 1;
       return calls === 3 ? 'ready' : false;
     }, 1000, 5);
-    check(value).toBe('ready');
-    check(calls).toBe(3);
+    assert.strictEqual(value, 'ready');
+    assert.strictEqual(calls, 3);
   });
 
   test('case-32 waitFor rejects with the timeout message', async () => {
@@ -213,7 +214,7 @@ describe('run-case: normalize, context and the run loop', () => {
       reason = error;
     }
     if (!reason) throw new Error('expected waitFor to reject, and it resolved');
-    check(reason.message).toBe('waitFor timed out after 50ms');
+    assert.strictEqual(reason.message, 'waitFor timed out after 50ms');
   });
 
   test('case-33 createContext builds the one ctx with every extra', () => {
@@ -221,13 +222,13 @@ describe('run-case: normalize, context and the run loop', () => {
     const page = { kind: 'page' };
     const built = createContext({ expect, state, layer: 'view', extras: { page, http: 'h' } });
 
-    check(built.expect).toBe(expect);
-    check(built.waitFor).toBeTypeOf('function');
-    check(built.state).toBe(state);
-    check(built.layer).toBe('view');
-    check(built.skip).toBeTypeOf('function');
-    check(built.page).toBe(page);
-    check(built.http).toBe('h');
+    assert.strictEqual(built.expect, expect);
+    assert.strictEqual(typeof built.waitFor, 'function');
+    assert.strictEqual(built.state, state);
+    assert.strictEqual(built.layer, 'view');
+    assert.strictEqual(typeof built.skip, 'function');
+    assert.strictEqual(built.page, page);
+    assert.strictEqual(built.http, 'h');
 
     let thrown = null;
     try {
@@ -235,7 +236,7 @@ describe('run-case: normalize, context and the run loop', () => {
     } catch (error) {
       thrown = error;
     }
-    check(thrown).toBeInstanceOf(SkipError);
+    assert.ok(thrown instanceof SkipError);
   });
 
   test('case-79 expect.js and run-case.js run inlined in a context with no module system', async () => {
@@ -247,7 +248,7 @@ describe('run-case: normalize, context and the run loop', () => {
     const inlined = vm.runInContext('({ expect, runSuite, normalizeSpec, waitFor })', context);
 
     for (const [name, value] of Object.entries(inlined)) {
-      check(typeof value, name).toBe('function');
+      assert.strictEqual(typeof value, 'function', name);
     }
 
     const events = [];
@@ -258,8 +259,8 @@ describe('run-case: normalize, context and the run loop', () => {
       defaultTimeout: 5000,
       report: (event) => events.push(event),
     });
-    check(events.length).toBe(1);
-    check(events[0].status).toBe('pass');
+    assert.strictEqual(events.length, 1);
+    assert.strictEqual(events[0].status, 'pass');
   });
 
   test('case-80 skip: true reports the reason skipped, on a suite and on a case', async () => {
@@ -272,14 +273,14 @@ describe('run-case: normalize, context and the run loop', () => {
       skip: true,
       tests: [{ name: 'a', run: body }, { name: 'b', run: body }],
     });
-    check(suiteEvents.map((e) => e.status)).toStrictEqual(['skip', 'skip']);
-    check(suiteEvents.map((e) => e.reason)).toStrictEqual(['skipped', 'skipped']);
+    assert.deepStrictEqual(suiteEvents.map((e) => e.status), ['skip', 'skip']);
+    assert.deepStrictEqual(suiteEvents.map((e) => e.reason), ['skipped', 'skipped']);
 
     const caseEvents = await runSpec([{ name: 'a', skip: true, run: body }]);
-    check(caseEvents.length).toBe(1);
-    check(caseEvents[0].status).toBe('skip');
-    check(caseEvents[0].reason).toBe('skipped');
-    check(ran).toBe(false);
+    assert.strictEqual(caseEvents.length, 1);
+    assert.strictEqual(caseEvents[0].status, 'skip');
+    assert.strictEqual(caseEvents[0].reason, 'skipped');
+    assert.strictEqual(ran, false);
   });
 
   test('case-81 waitFor takes the default timeout for 0 or null', async () => {
@@ -289,7 +290,7 @@ describe('run-case: normalize, context and the run loop', () => {
         calls += 1;
         return calls === 2 ? 'ready' : false;
       }, timeoutMs);
-      check(value, String(timeoutMs)).toBe('ready');
+      assert.strictEqual(value, 'ready', String(timeoutMs));
     }
   });
 
@@ -301,15 +302,15 @@ describe('run-case: normalize, context and the run loop', () => {
       thrown = error;
     }
     if (!thrown) throw new Error('expected normalizeSpec to throw, and it returned');
-    check(thrown.message).toContain(FILE);
+    assert.ok(thrown.message.includes(FILE));
 
     const standalone = normalizeSpec({ description: 'has a run', run: () => {} }, { file: FILE });
-    check(standalone.cases.length).toBe(1);
+    assert.strictEqual(standalone.cases.length, 1);
   });
 
   test('case-85 normalizeSpec throws naming the file and the case on a listed case with no run', () => {
     const spec = { type: 'group', tests: [{ name: 'fine', run: () => {} }, { name: 'old inspect form', inspect: () => {} }] };
-    check(() => normalizeSpec(spec, { file: FILE })).toThrow(`${FILE}: case 1 (old inspect form) has no \`run\` function`);
+    assert.throws(() => normalizeSpec(spec, { file: FILE }), { message: new RegExp(`${FILE}: case 1 (old inspect form) has no \`run\` function`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) });
   });
 
   test('normalizeSpec refuses a view on any layer but boot, naming the file, and keeps it on boot', () => {
@@ -321,17 +322,17 @@ describe('run-case: normalize, context and the run loop', () => {
       'a suite with no layer': { view: 'main', tests: [{ name: 'a', run }] },
     };
     for (const [form, spec] of Object.entries(stale)) {
-      check(() => normalizeSpec(spec, { file: FILE }), form).toThrow(rule);
+      assert.throws(() => normalizeSpec(spec, { file: FILE }), { message: new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }, form);
     }
 
-    check(normalizeSpec({ layer: 'boot', view: 'main', tests: [{ name: 'a', run }] }, { file: FILE }).view).toBe('main');
-    check(normalizeSpec({ layer: 'boot', view: 'main', description: 'standalone', run }, { file: FILE }).cases[0].view).toBe('main');
+    assert.strictEqual(normalizeSpec({ layer: 'boot', view: 'main', tests: [{ name: 'a', run }] }, { file: FILE }).view, 'main');
+    assert.strictEqual(normalizeSpec({ layer: 'boot', view: 'main', description: 'standalone', run }, { file: FILE }).cases[0].view, 'main');
   });
 
   test('case-116 a suite keeps its own keys, and an extras function sees them on info.suite', async () => {
     const spec = { type: 'suite', description: 'admin suite', auth: 'admin', tests: [{ name: 'only', run: () => {} }] };
     const normalized = normalizeSpec(spec, { file: FILE });
-    check(normalized.auth).toBe('admin');
+    assert.strictEqual(normalized.auth, 'admin');
 
     const seen = [];
     const events = [];
@@ -344,8 +345,8 @@ describe('run-case: normalize, context and the run loop', () => {
       defaultTimeout: 5000,
       report: (event) => events.push(event),
     });
-    check(events.map((e) => e.status)).toStrictEqual(['pass']);
-    check(seen).toStrictEqual(['admin']);
+    assert.deepStrictEqual(events.map((e) => e.status), ['pass']);
+    assert.deepStrictEqual(seen, ['admin']);
   });
 
   test('case-157 a driver reporting one case twice throws naming the case id, and the other events stand as sent', async () => {
@@ -367,11 +368,11 @@ describe('run-case: normalize, context and the run loop', () => {
       },
     });
 
-    check(await session.wait(first.id)).toStrictEqual({ id: 'app.test.js#0', name: 'first', status: 'pass', durationMs: 3 });
-    check(await session.wait(second.id)).toStrictEqual({ id: 'app.test.js#1', name: 'second', status: 'skip', durationMs: 0, reason: 'driver skip' });
+    assert.deepStrictEqual(await session.wait(first.id), { id: 'app.test.js#0', name: 'first', status: 'pass', durationMs: 3 });
+    assert.deepStrictEqual(await session.wait(second.id), { id: 'app.test.js#1', name: 'second', status: 'skip', durationMs: 0, reason: 'driver skip' });
     await session.finished();
-    check(twice, 'the second report threw').toBeInstanceOf(Error);
-    check(twice.message).toContain('Case app.test.js#0 reported twice');
+    assert.ok(twice instanceof Error, 'the second report threw');
+    assert.ok(twice.message.includes('Case app.test.js#0 reported twice'));
   });
 
   test('case-157 with a fail sink, a duplicate reported after every case settled lands as its own failing entry', async () => {
@@ -390,12 +391,12 @@ describe('run-case: normalize, context and the run loop', () => {
       },
     });
 
-    check(await session.wait(first.id)).toStrictEqual(first);
-    check(await session.wait(second.id)).toStrictEqual(second);
+    assert.deepStrictEqual(await session.wait(first.id), first);
+    assert.deepStrictEqual(await session.wait(second.id), second);
     await session.finished();
-    check(failures.length).toBe(1);
-    check(failures[0].id).toBe('app.test.js#0#twice');
-    check(failures[0].name).toBe('first');
-    check(failures[0].error.message).toBe('Case app.test.js#0 reported twice');
+    assert.strictEqual(failures.length, 1);
+    assert.strictEqual(failures[0].id, 'app.test.js#0#twice');
+    assert.strictEqual(failures[0].name, 'first');
+    assert.strictEqual(failures[0].error.message, 'Case app.test.js#0 reported twice');
   });
 });

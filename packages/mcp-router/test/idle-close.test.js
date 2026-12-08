@@ -15,7 +15,8 @@
  * the sweep cadence down with it; the shipped 15 minutes is untouched.
  */
 
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -144,14 +145,14 @@ describe('idle-close', () => {
 
   test('a cold call spawns a child the row can name', async () => {
     const result = await callTool('fixture-idle__ping', {});
-    expect(result.isError, result.text).toBe(false);
-    expect(result.text).toBe('pong');
+    assert.strictEqual(result.isError, false, result.text);
+    assert.strictEqual(result.text, 'pong');
 
     const row = await idleRow();
-    expect(row.spawned).toBe(true);
-    expect(Number.isInteger(row.pid), `expected a child pid on the row, got ${JSON.stringify(row.pid)}`).toBeTruthy();
-    expect(row.idle_ms >= 0 && row.idle_ms < 5000, `idle_ms was ${row.idle_ms}`).toBeTruthy();
-    expect(alive(row.pid), 'the child is running').toBeTruthy();
+    assert.strictEqual(row.spawned, true);
+    assert.ok(Number.isInteger(row.pid), `expected a child pid on the row, got ${JSON.stringify(row.pid)}`);
+    assert.ok(row.idle_ms >= 0 && row.idle_ms < 5000, `idle_ms was ${row.idle_ms}`);
+    assert.ok(alive(row.pid), 'the child is running');
 
     firstPid = row.pid;
   });
@@ -164,48 +165,48 @@ describe('idle-close', () => {
       return current.spawned === false ? current : null;
     }, SWEEP_MS * 4);
 
-    expect(row, `the child was still spawned ${SWEEP_MS * 4}ms after its last call`).toBeTruthy();
-    expect(row.pid, 'no pid is reported for a closed upstream').toBe(null);
-    expect(row.idle_ms, 'idle is only measured for a spawned child').toBe(null);
-    expect(row.active_this_session, 'a closed upstream stays active for the session').toBe(true);
-    expect(await waitFor(() => !alive(firstPid), 2000), `pid ${firstPid} outlived the idle close`).toBeTruthy();
+    assert.ok(row, `the child was still spawned ${SWEEP_MS * 4}ms after its last call`);
+    assert.strictEqual(row.pid, null, 'no pid is reported for a closed upstream');
+    assert.strictEqual(row.idle_ms, null, 'idle is only measured for a spawned child');
+    assert.strictEqual(row.active_this_session, true, 'a closed upstream stays active for the session');
+    assert.ok(await waitFor(() => !alive(firstPid), 2000), `pid ${firstPid} outlived the idle close`);
   });
 
   test('the next call spawns a fresh child through the unchanged lazy path', async () => {
     const result = await callTool('fixture-idle__ping', {});
-    expect(result.isError, result.text).toBe(false);
-    expect(result.text).toBe('pong');
+    assert.strictEqual(result.isError, false, result.text);
+    assert.strictEqual(result.text, 'pong');
 
     const row = await idleRow();
-    expect(row.spawned).toBe(true);
-    expect(row.pid, 'a NEW child answered the call').not.toBe(firstPid);
-    expect(alive(row.pid)).toBeTruthy();
+    assert.strictEqual(row.spawned, true);
+    assert.notStrictEqual(row.pid, firstPid, 'a NEW child answered the call');
+    assert.ok(alive(row.pid));
   });
 
   test('a call landing while a close runs is served by a fresh child', async () => {
     // This fixture only dies on SIGKILL, so its close walks the SDK's whole
     // escalation and runs for ~4s. That is the window: long enough to fire a
     // call INTO it, which is what a call arriving mid-sweep really is.
-    expect((await callTool('fixture-stubborn__ping', {})).text).toBe('pong');
+    assert.strictEqual((await callTool('fixture-stubborn__ping', {})).text, 'pong');
     const closingPid = (await idleRow('fixture-stubborn')).pid;
 
     // A tick later the sweep has started closing it, with seconds of close left
     // to run.
     await new Promise((resolve) => setTimeout(resolve, SWEEP_MS + 500));
-    expect(alive(closingPid), `the close of ${closingPid} was already over`).toBeTruthy();
-    expect((await idleRow('fixture-stubborn')).spawned, 'the slot is emptied when the close STARTS').toBe(false);
+    assert.ok(alive(closingPid), `the close of ${closingPid} was already over`);
+    assert.strictEqual((await idleRow('fixture-stubborn')).spawned, false, 'the slot is emptied when the close STARTS');
 
     const result = await callTool('fixture-stubborn__ping', {});
 
     // Against a client that was still closing, this call used to fail outright:
     // one error handed to the session for a close it never asked about.
-    expect(result.isError, result.text).toBe(false);
-    expect(result.text).toBe('pong');
-    expect((await idleRow('fixture-stubborn')).pid, 'a NEW child served it').not.toBe(closingPid);
+    assert.strictEqual(result.isError, false, result.text);
+    assert.strictEqual(result.text, 'pong');
+    assert.notStrictEqual((await idleRow('fixture-stubborn')).pid, closingPid, 'a NEW child served it');
   });
 
   test('a call in flight is never closed under it', async () => {
-    expect((await callTool('fixture-idle__ping', {})).text).toBe('pong');
+    assert.strictEqual((await callTool('fixture-idle__ping', {})).text, 'pong');
     const pid = (await idleRow()).pid;
 
     // Longer than the sweep cadence, so a sweep RUNS while the call is in
@@ -213,9 +214,9 @@ describe('idle-close', () => {
     // in-flight counter stands between it and a kill mid-answer.
     const result = await callTool('fixture-idle__sleep', { ms: SWEEP_MS + 500 });
 
-    expect(result.isError, result.text).toBe(false);
-    expect(result.text).toBe(`slept ${SWEEP_MS + 500}ms`);
-    expect(alive(pid), 'the child that served the call was killed under it').toBeTruthy();
-    expect((await idleRow()).pid, 'the same child answered, not a respawn').toBe(pid);
+    assert.strictEqual(result.isError, false, result.text);
+    assert.strictEqual(result.text, `slept ${SWEEP_MS + 500}ms`);
+    assert.ok(alive(pid), 'the child that served the call was killed under it');
+    assert.strictEqual((await idleRow()).pid, pid, 'the same child answered, not a respawn');
   });
 });

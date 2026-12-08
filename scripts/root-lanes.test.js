@@ -3,7 +3,8 @@
  * CI run, keep every lane otherwise, and each lane names a real root script.
  * Run: npx workkit test scripts/root-lanes.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { LANES, lanesFor } = require('./root-lanes');
@@ -24,16 +25,16 @@ const EVERY_LANE = [
 
 describe('root-lanes', () => {
   test('root-lanes: CI set runs the packages lane alone, no emulator lane', () => {
-    expect(lanesFor({ CI: 'true' })).toStrictEqual(['npm run test:packages']);
+    assert.deepStrictEqual(lanesFor({ CI: 'true' }), ['npm run test:packages']);
   });
 
   test('root-lanes: GITHUB_ACTIONS set with no CI runs the packages lane alone', () => {
-    expect(lanesFor({ GITHUB_ACTIONS: 'true' })).toStrictEqual(['npm run test:packages']);
+    assert.deepStrictEqual(lanesFor({ GITHUB_ACTIONS: 'true' }), ['npm run test:packages']);
   });
 
   test('root-lanes: CI unset or empty runs the packages lane first, then every emulator lane', () => {
-    expect(lanesFor({})).toStrictEqual(EVERY_LANE);
-    expect(lanesFor({ CI: '' })).toStrictEqual(EVERY_LANE);
+    assert.deepStrictEqual(lanesFor({}), EVERY_LANE);
+    assert.deepStrictEqual(lanesFor({ CI: '' }), EVERY_LANE);
   });
 
   test('root-lanes: every lane runs a script the root package.json defines', () => {
@@ -41,8 +42,8 @@ describe('root-lanes', () => {
 
     for (const lane of LANES) {
       const name = lane.match(/^npm run (\S+)$/)?.[1];
-      expect(name, `"${lane}" is not an npm run command`).toBeDefined();
-      expect(scripts, `"${lane}" names no root script`).toHaveProperty([name]);
+      assert.notStrictEqual(name, undefined, `"${lane}" is not an npm run command`);
+      assert.ok(Object.hasOwn(scripts, name), `"${lane}" names no root script`);
     }
   });
 });

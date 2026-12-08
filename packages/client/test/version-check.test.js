@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, setPathPrefix, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -50,8 +51,8 @@ describe('version-check', () => {
       await omega.initialize({ ...TEST_CONFIG });
       await omega._checkVersion();
 
-      expect(calls.length).toBe(1);
-      expect(calls[0]).toMatch(/^\/workkit\/build\.json\?cb=\d+$/);
+      assert.strictEqual(calls.length, 1);
+      assert.match(calls[0], /^\/workkit\/build\.json\?cb=\d+$/);
     });
 
     test('Version check under a URL-path mount > should leave the unprefixed poll byte-identical', async (t) => {
@@ -63,8 +64,8 @@ describe('version-check', () => {
       await omega.initialize({ ...TEST_CONFIG });
       await omega._checkVersion();
 
-      expect(calls.length).toBe(1);
-      expect(calls[0]).toMatch(/^\/build\.json\?cb=\d+$/);
+      assert.strictEqual(calls.length, 1);
+      assert.match(calls[0], /^\/build\.json\?cb=\d+$/);
     });
   }
 });

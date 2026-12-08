@@ -6,7 +6,8 @@
  * `@omega.js/manager`, which never publishes the tree it lived in.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -33,10 +34,10 @@ function captureStderr(run) {
 describe('launch-omega-extension', () => {
   test('the server is the file this package ships beside the launcher', () => {
     const resolved = resolveServerPath();
-    expect(resolved.error, resolved.error).toBe(undefined);
-    expect(resolved.server).toBe(SERVER);
-    expect(resolved.server).toMatch(/mcp-router[/\\]servers[/\\]omega-extension[/\\]index\.js$/);
-    expect(fs.existsSync(resolved.server), 'the shipped server is not on disk').toBe(true);
+    assert.strictEqual(resolved.error, undefined, resolved.error);
+    assert.strictEqual(resolved.server, SERVER);
+    assert.match(resolved.server, /mcp-router[/\\]servers[/\\]omega-extension[/\\]index\.js$/);
+    assert.strictEqual(fs.existsSync(resolved.server), true, 'the shipped server is not on disk');
   });
 
   test('the shipped server imports nothing but this package own dependencies', () => {
@@ -44,16 +45,16 @@ describe('launch-omega-extension', () => {
     // and no NODE_PATH, so every bare import must resolve from the server itself.
     const source = fs.readFileSync(SERVER, 'utf8');
     const bare = [...source.matchAll(/require\('([^.][^']*)'\)/g)].map((match) => match[1]);
-    expect(bare.length > 0, 'no imports found: the scan is broken, not the server').toBeTruthy();
+    assert.ok(bare.length > 0, 'no imports found: the scan is broken, not the server');
     for (const request of bare) {
-      expect(() => require.resolve(request, { paths: [path.dirname(SERVER)] }), `${request} does not resolve for the shipped server`).not.toThrow();
+      assert.doesNotThrow(() => require.resolve(request, { paths: [path.dirname(SERVER)] }), `${request} does not resolve for the shipped server`);
     }
   });
 
   test('a broken install fails loudly, naming the file this package ships', () => {
     const resolved = resolveServerPath({ exists: () => false });
-    expect(resolved.error).toMatch(/servers[/\\]omega-extension[/\\]index\.js is missing/);
-    expect(resolved.error).toMatch(/@omega\.js\/mcp-router ships/);
+    assert.match(resolved.error, /servers[/\\]omega-extension[/\\]index\.js is missing/);
+    assert.match(resolved.error, /@omega\.js\/mcp-router ships/);
   });
 
   test('main runs the shipped server on this node and forwards its exit code', () => {
@@ -68,14 +69,14 @@ describe('launch-omega-extension', () => {
         return { on: (event, handler) => { if (event === 'exit') handler(0, null); } };
       },
     });
-    expect(calls.length).toBe(1);
-    expect(calls[0].command).toBe('/usr/bin/node');
-    expect(calls[0].args).toStrictEqual([SERVER]);
-    expect(calls[0].options.stdio).toBe('inherit');
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].command, '/usr/bin/node');
+    assert.deepStrictEqual(calls[0].args, [SERVER]);
+    assert.strictEqual(calls[0].options.stdio, 'inherit');
     // No env override at all: a NODE_PATH used to carry this package's
     // node_modules to a server that sat in someone else's tree.
-    expect(calls[0].options.env).toBe(undefined);
-    expect(exits).toStrictEqual([0]);
+    assert.strictEqual(calls[0].options.env, undefined);
+    assert.deepStrictEqual(exits, [0]);
   });
 
   test('a missing server exits 1 without spawning', () => {
@@ -84,10 +85,10 @@ describe('launch-omega-extension', () => {
       main({
         exists: () => false,
         exit: (code) => exits.push(code),
-        spawn: () => expect.fail('must not spawn when the server is missing'),
+        spawn: () => assert.fail('must not spawn when the server is missing'),
       });
     });
-    expect(exits).toStrictEqual([1]);
-    expect(said).toMatch(/omega-extension/);
+    assert.deepStrictEqual(exits, [1]);
+    assert.match(said, /omega-extension/);
   });
 });

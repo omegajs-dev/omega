@@ -2,7 +2,8 @@
  * Facade tests — the one consumer call: consent, resolution, transport,
  * the dev log, and the unknown-name contract.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const analytics = require('../src/index.js');
 
@@ -50,9 +51,9 @@ describe('facade', () => {
 
     const result = analytics.event('sign_up', { method: 'email' });
 
-    expect(transport.sent.map((d) => d.provider)).toStrictEqual(['google', 'meta', 'tiktok']);
-    expect(transport.sent.map((d) => d.name)).toStrictEqual(['sign_up', 'CompleteRegistration', 'CompleteRegistration']);
-    expect(result.results.map((r) => r.outcome)).toStrictEqual(['sent', 'sent', 'sent']);
+    assert.deepStrictEqual(transport.sent.map((d) => d.provider), ['google', 'meta', 'tiktok']);
+    assert.deepStrictEqual(transport.sent.map((d) => d.name), ['sign_up', 'CompleteRegistration', 'CompleteRegistration']);
+    assert.deepStrictEqual(result.results.map((r) => r.outcome), ['sent', 'sent', 'sent']);
   });
 
   test('an unmapped provider is skipped, never a throw', () => {
@@ -61,8 +62,8 @@ describe('facade', () => {
 
     const result = analytics.event('vert_click', { vert_id: 'omega-promo', vert_lane: 'promo' });
 
-    expect(transport.sent.map((d) => d.provider), 'only the mapped provider is executed').toStrictEqual(['google']);
-    expect(result.results.map((r) => r.outcome)).toStrictEqual(['sent', 'skipped (no mapping)', 'skipped (no mapping)']);
+    assert.deepStrictEqual(transport.sent.map((d) => d.provider), ['google'], 'only the mapped provider is executed');
+    assert.deepStrictEqual(result.results.map((r) => r.outcome), ['sent', 'skipped (no mapping)', 'skipped (no mapping)']);
   });
 
   test('a zero-provider event fires nothing and dev-logs all-skipped', () => {
@@ -74,9 +75,9 @@ describe('facade', () => {
       result = analytics.event('logout');
     });
 
-    expect(transport.sent, 'logout reaches no provider').toStrictEqual([]);
-    expect(result.results.map((r) => r.outcome)).toStrictEqual(['skipped (no mapping)', 'skipped (no mapping)', 'skipped (no mapping)']);
-    expect(lines).toStrictEqual(['[@omega.js/analytics:events] logout → google skipped (no mapping), meta skipped (no mapping), tiktok skipped (no mapping)']);
+    assert.deepStrictEqual(transport.sent, [], 'logout reaches no provider');
+    assert.deepStrictEqual(result.results.map((r) => r.outcome), ['skipped (no mapping)', 'skipped (no mapping)', 'skipped (no mapping)']);
+    assert.deepStrictEqual(lines, ['[@omega.js/analytics:events] logout → google skipped (no mapping), meta skipped (no mapping), tiktok skipped (no mapping)']);
   });
 
   test('the dev log prints one tagged line per fire', () => {
@@ -85,7 +86,7 @@ describe('facade', () => {
 
     const lines = captureLog(() => analytics.event('sign_up', { method: 'email' }));
 
-    expect(lines).toStrictEqual(['[@omega.js/analytics:events] sign_up → google sent, meta sent, tiktok sent']);
+    assert.deepStrictEqual(lines, ['[@omega.js/analytics:events] sign_up → google sent, meta sent, tiktok sent']);
   });
 
   test('production prints nothing per fire', () => {
@@ -93,13 +94,13 @@ describe('facade', () => {
 
     const lines = captureLog(() => analytics.event('sign_up', { method: 'email' }));
 
-    expect(lines).toStrictEqual([]);
+    assert.deepStrictEqual(lines, []);
   });
 
   test('an unknown event name throws in development', () => {
     reset({ transport: recordingTransport(), environment: 'development' });
 
-    expect(() => analytics.event('sign_upp', { method: 'email' })).toThrow(/Unknown analytics event "sign_upp"/);
+    assert.throws(() => analytics.event('sign_upp', { method: 'email' }), { message: /Unknown analytics event "sign_upp"/ });
   });
 
   test('a providers option naming no provider row throws in development', () => {
@@ -107,8 +108,8 @@ describe('facade', () => {
     reset({ transport, environment: 'development' });
 
     // The retired GA4 id: a restriction that matched nothing would silently drop the fire
-    expect(() => analytics.event('purchase', { value: 10 }, { providers: ['ga4'] })).toThrow(/ga4/);
-    expect(transport.sent, 'nothing is sent').toStrictEqual([]);
+    assert.throws(() => analytics.event('purchase', { value: 10 }, { providers: ['ga4'] }), { message: /ga4/ });
+    assert.deepStrictEqual(transport.sent, [], 'nothing is sent');
   });
 
   test('an unknown event name is logged and skipped in production', () => {
@@ -125,9 +126,9 @@ describe('facade', () => {
       console.warn = real;
     }
 
-    expect(result.results, 'nothing resolves').toStrictEqual([]);
-    expect(transport.sent, 'nothing is sent').toStrictEqual([]);
-    expect(warnings[0]).toMatch(/^\[@omega\.js\/analytics:events\] Unknown event "sign_upp"/);
+    assert.deepStrictEqual(result.results, [], 'nothing resolves');
+    assert.deepStrictEqual(transport.sent, [], 'nothing is sent');
+    assert.match(warnings[0], /^\[@omega\.js\/analytics:events\] Unknown event "sign_upp"/);
   });
 
   test('marketing denied blocks meta and tiktok; google still fires', () => {
@@ -139,8 +140,8 @@ describe('facade', () => {
 
     const result = analytics.event('purchase', { value: 10, currency: 'USD', items: [{ item_id: 'pro' }] });
 
-    expect(transport.sent.map((d) => d.provider)).toStrictEqual(['google']);
-    expect(result.results.map((r) => r.outcome)).toStrictEqual(['sent', 'skipped (consent: marketing)', 'skipped (consent: marketing)']);
+    assert.deepStrictEqual(transport.sent.map((d) => d.provider), ['google']);
+    assert.deepStrictEqual(result.results.map((r) => r.outcome), ['sent', 'skipped (consent: marketing)', 'skipped (consent: marketing)']);
   });
 
   test('analytics denied blocks google while the ad platforms still fire', () => {
@@ -152,7 +153,7 @@ describe('facade', () => {
 
     analytics.event('purchase', { value: 10, currency: 'USD', items: [{ item_id: 'pro' }] });
 
-    expect(transport.sent.map((d) => d.provider)).toStrictEqual(['meta', 'tiktok']);
+    assert.deepStrictEqual(transport.sent.map((d) => d.provider), ['meta', 'tiktok']);
   });
 
   test('the consent gate is read live, so a mid-session accept counts', () => {
@@ -164,11 +165,11 @@ describe('facade', () => {
     });
 
     analytics.event('sign_up', { method: 'email' });
-    expect(transport.sent.map((d) => d.provider)).toStrictEqual(['google']);
+    assert.deepStrictEqual(transport.sent.map((d) => d.provider), ['google']);
 
     marketing = true;
     analytics.event('sign_up', { method: 'email' });
-    expect(transport.sent.map((d) => d.provider)).toStrictEqual(['google', 'google', 'meta', 'tiktok']);
+    assert.deepStrictEqual(transport.sent.map((d) => d.provider), ['google', 'google', 'meta', 'tiktok']);
   });
 
   test('a missing consent category reads as denied', () => {
@@ -177,7 +178,7 @@ describe('facade', () => {
 
     analytics.event('sign_up', { method: 'email' });
 
-    expect(transport.sent, 'nothing is granted by omission').toStrictEqual([]);
+    assert.deepStrictEqual(transport.sent, [], 'nothing is granted by omission');
   });
 
   test('with no transport configured the walk still resolves and reports', () => {
@@ -185,8 +186,8 @@ describe('facade', () => {
 
     const result = analytics.event('sign_up', { method: 'email' });
 
-    expect(result.results.map((r) => r.outcome)).toStrictEqual(['skipped (no transport)', 'skipped (no transport)', 'skipped (no transport)']);
-    expect(result.results[0].descriptor.name).toBe('sign_up');
+    assert.deepStrictEqual(result.results.map((r) => r.outcome), ['skipped (no transport)', 'skipped (no transport)', 'skipped (no transport)']);
+    assert.strictEqual(result.results[0].descriptor.name, 'sign_up');
   });
 
   test('a transport that could not deliver reports blocked, never throws', () => {
@@ -197,8 +198,8 @@ describe('facade', () => {
       result = analytics.event('page_view', { page_path: '/' });
     });
 
-    expect(result.results[0].outcome).toBe('blocked (no global)');
-    expect(lines).toStrictEqual(['[@omega.js/analytics:events] page_view → google blocked (no global), meta blocked (no global), tiktok blocked (no global)']);
+    assert.strictEqual(result.results[0].outcome, 'blocked (no global)');
+    assert.deepStrictEqual(lines, ['[@omega.js/analytics:events] page_view → google blocked (no global), meta blocked (no global), tiktok blocked (no global)']);
   });
 
   // ─── The two-half fire (a browser twin of a server event) ───
@@ -208,7 +209,7 @@ describe('facade', () => {
 
     analytics.event('sign_up', { method: 'email' }, { eventId: 'sign_up.uid-9' });
 
-    expect(transport.sent.map((d) => d.eventId), 'both halves of a conversion can name the same id').toStrictEqual(['sign_up.uid-9', 'sign_up.uid-9', 'sign_up.uid-9']);
+    assert.deepStrictEqual(transport.sent.map((d) => d.eventId), ['sign_up.uid-9', 'sign_up.uid-9', 'sign_up.uid-9'], 'both halves of a conversion can name the same id');
   });
 
   test('without an eventId no descriptor carries one', () => {
@@ -217,7 +218,7 @@ describe('facade', () => {
 
     analytics.event('sign_up', { method: 'email' });
 
-    expect(transport.sent.map((d) => d.eventId)).toStrictEqual([undefined, undefined, undefined]);
+    assert.deepStrictEqual(transport.sent.map((d) => d.eventId), [undefined, undefined, undefined]);
   });
 
   test('a providers restriction fires only the half this side owns', () => {
@@ -233,9 +234,9 @@ describe('facade', () => {
       { providers: ['meta', 'tiktok'], eventId: 'purchase.ORD-1' },
     );
 
-    expect(transport.sent.map((d) => d.provider), 'GA4 is never asked').toStrictEqual(['meta', 'tiktok']);
-    expect(result.results.map((r) => r.outcome)).toStrictEqual(['skipped (not selected)', 'sent', 'sent']);
-    expect(transport.sent.map((d) => d.eventId)).toStrictEqual(['purchase.ORD-1', 'purchase.ORD-1']);
+    assert.deepStrictEqual(transport.sent.map((d) => d.provider), ['meta', 'tiktok'], 'GA4 is never asked');
+    assert.deepStrictEqual(result.results.map((r) => r.outcome), ['skipped (not selected)', 'sent', 'sent']);
+    assert.deepStrictEqual(transport.sent.map((d) => d.eventId), ['purchase.ORD-1', 'purchase.ORD-1']);
   });
 
   test('selection comes before consent — an unselected provider is never asked', () => {
@@ -247,14 +248,14 @@ describe('facade', () => {
 
     const result = analytics.event('purchase', { value: 10 }, { providers: ['google'] });
 
-    expect(result.results.map((r) => r.outcome)).toStrictEqual(['sent', 'skipped (not selected)', 'skipped (not selected)']);
+    assert.deepStrictEqual(result.results.map((r) => r.outcome), ['sent', 'skipped (not selected)', 'skipped (not selected)']);
   });
 
   test('the pure pieces are exported for hosts that skip the facade', () => {
-    expect(analytics.catalog.purchase, 'the catalog').toBeTruthy();
-    expect(analytics.adapters.google && analytics.adapters.meta && analytics.adapters.tiktok, 'the adapters').toBeTruthy();
-    expect(typeof analytics.core.deriveNamespace, 'the moved core').toBe('function');
-    expect(typeof analytics.transports.browser.send, 'the browser transport').toBe('function');
-    expect(analytics.CONSENT_CATEGORIES).toStrictEqual(['analytics', 'marketing']);
+    assert.ok(analytics.catalog.purchase, 'the catalog');
+    assert.ok(analytics.adapters.google && analytics.adapters.meta && analytics.adapters.tiktok, 'the adapters');
+    assert.strictEqual(typeof analytics.core.deriveNamespace, 'function', 'the moved core');
+    assert.strictEqual(typeof analytics.transports.browser.send, 'function', 'the browser transport');
+    assert.deepStrictEqual(analytics.CONSENT_CATEGORIES, ['analytics', 'marketing']);
   });
 });

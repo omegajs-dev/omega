@@ -14,7 +14,8 @@
 // publish that dies in CI), and a listing id only a human can create is warned
 // with the manual step instead.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -193,28 +194,28 @@ describe('publishing', () => {
     const declaration = REQUIRES.publishing;
     const inputs = serviceInputs('publishing');
 
-    expect(declaration.label).toBe('Publishing');
-    expect(declaration.disablePath).toBe('publishing.enabled');
-    expect(inputs.map((entry) => entry.name).sort()).toStrictEqual([...SHIP_KEYS].sort());
+    assert.strictEqual(declaration.label, 'Publishing');
+    assert.strictEqual(declaration.disablePath, 'publishing.enabled');
+    assert.deepStrictEqual(inputs.map((entry) => entry.name).sort(), [...SHIP_KEYS].sort());
 
     for (const entry of inputs) {
-      expect(entry.prompted, `${entry.name} is collected mid-run on a TTY`).toBe(true);
-      expect(entry.gates, `${entry.name} is optional: preflight never gates a walk on a ship credential`).toBe(false);
+      assert.strictEqual(entry.prompted, true, `${entry.name} is collected mid-run on a TTY`);
+      assert.strictEqual(entry.gates, false, `${entry.name} is optional: preflight never gates a walk on a ship credential`);
     }
 
     // The human half comes from the schema, never from the registry (#867)
     const spec = serviceInputSpec('publishing');
     const chrome = spec.inputs.find((input) => input.name === 'CHROME_CLIENT_ID');
-    expect(chrome.label).toBe('Chrome Web Store OAuth client ID');
-    expect(chrome.url).toMatch(/^https:\/\//);
-    expect(chrome.hint).toBeTruthy();
+    assert.strictEqual(chrome.label, 'Chrome Web Store OAuth client ID');
+    assert.match(chrome.url, /^https:\/\//);
+    assert.ok(chrome.hint);
 
     // It runs after certificates, which keeps the Apple material
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('certificates') + 1]).toBe('publishing');
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('certificates') + 1], 'publishing');
     // The snap name is registered with the login the keys step collects
     const operations = OPERATIONS.publishing.map((operation) => operation.name);
-    expect([...operations].sort()).toStrictEqual(['keys', 'listings', 'snap-name']);
-    expect(operations[0]).toBe('keys');
+    assert.deepStrictEqual([...operations].sort(), ['keys', 'listings', 'snap-name']);
+    assert.strictEqual(operations[0], 'keys');
   });
 
   test('publishing: the ask list follows the brand DECLARATION, not a typed list', () => {
@@ -226,31 +227,31 @@ describe('publishing', () => {
     const sorted = (keys) => [...keys].sort();
 
     // No desktop and no extension target: nothing to ship, nothing to ask
-    expect(asked({ targets: { web: { type: 'web' } } })).toStrictEqual([]);
+    assert.deepStrictEqual(asked({ targets: { web: { type: 'web' } } }), []);
 
     // An undeclared extension ships all three stores, so it owes all seven keys
-    expect(asked({ targets: { extension: { type: 'extension' } } })).toStrictEqual(sorted([
+    assert.deepStrictEqual(asked({ targets: { extension: { type: 'extension' } } }), sorted([
       'CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET', 'CHROME_REFRESH_TOKEN',
       'FIREFOX_API_KEY', 'FIREFOX_API_SECRET',
       'EDGE_CLIENT_ID', 'EDGE_API_KEY',
     ]));
 
     // Dropping a store drops its keys with it
-    expect(asked({ targets: { extension: { type: 'extension', platforms: { chrome: { formats: { store: false } }, edge: false } } } })).toStrictEqual(sorted(['FIREFOX_API_KEY', 'FIREFOX_API_SECRET']));
+    assert.deepStrictEqual(asked({ targets: { extension: { type: 'extension', platforms: { chrome: { formats: { store: false } }, edge: false } } } }), sorted(['FIREFOX_API_KEY', 'FIREFOX_API_SECRET']));
 
     // A desktop brand ships the snap and the self-hosted-signed installer by
     // default, so it owes their keys whether it declares them or not
     const defaults = sorted(['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD', 'SNAPCRAFT_STORE_CREDENTIALS']);
-    expect(asked({ targets: { desktop: { type: 'desktop' } } })).toStrictEqual(defaults);
-    expect(asked({ targets: { desktop: { type: 'desktop', platforms: { linux: { formats: { snap: {} } }, windows: { signing: { strategy: 'self-hosted' } } } } } })).toStrictEqual(defaults);
+    assert.deepStrictEqual(asked({ targets: { desktop: { type: 'desktop' } } }), defaults);
+    assert.deepStrictEqual(asked({ targets: { desktop: { type: 'desktop', platforms: { linux: { formats: { snap: {} } }, windows: { signing: { strategy: 'self-hosted' } } } } } }), defaults);
 
     // Turning a format off drops its keys, and the Windows set follows the strategy in force
-    expect(asked({ targets: { desktop: { type: 'desktop', platforms: { linux: false, windows: false } } } })).toStrictEqual([]);
-    expect(asked({ targets: { desktop: { type: 'desktop', platforms: { linux: { formats: { snap: false } } } } } })).toStrictEqual(sorted(['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD']));
-    expect(asked({ targets: { desktop: { type: 'desktop', platforms: { windows: { signing: { strategy: 'cloud', cloud: { provider: 'azure' } } } } } } })).toStrictEqual(sorted(['SNAPCRAFT_STORE_CREDENTIALS', 'AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TRUSTED_SIGNING_ENDPOINT']));
+    assert.deepStrictEqual(asked({ targets: { desktop: { type: 'desktop', platforms: { linux: false, windows: false } } } }), []);
+    assert.deepStrictEqual(asked({ targets: { desktop: { type: 'desktop', platforms: { linux: { formats: { snap: false } } } } } }), sorted(['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD']));
+    assert.deepStrictEqual(asked({ targets: { desktop: { type: 'desktop', platforms: { windows: { signing: { strategy: 'cloud', cloud: { provider: 'azure' } } } } } } }), sorted(['SNAPCRAFT_STORE_CREDENTIALS', 'AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TRUSTED_SIGNING_ENDPOINT']));
 
     // Two targets in one brand: the union
-    expect(asked({ targets: { extension: { type: 'extension', platforms: { chrome: false, firefox: false } }, desktop: { type: 'desktop', platforms: { linux: { formats: { snap: true } } } } } })).toStrictEqual(sorted(['SNAPCRAFT_STORE_CREDENTIALS', 'WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD', 'EDGE_CLIENT_ID', 'EDGE_API_KEY']));
+    assert.deepStrictEqual(asked({ targets: { extension: { type: 'extension', platforms: { chrome: false, firefox: false } }, desktop: { type: 'desktop', platforms: { linux: { formats: { snap: true } } } } } }), sorted(['SNAPCRAFT_STORE_CREDENTIALS', 'WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD', 'EDGE_CLIENT_ID', 'EDGE_API_KEY']));
   });
 
   // ─── the gates ───────────────────────────────────────────────────────────────
@@ -260,8 +261,8 @@ describe('publishing', () => {
 
     try {
       const result = await run(context(brandRoot, { brand: { id: 'b' }, targets: { web: { type: 'web' } } }));
-      expect(result.status).toBe('skipped');
-      expect(result.reason).toMatch(/no desktop or extension target/);
+      assert.strictEqual(result.status, 'skipped');
+      assert.match(result.reason, /no desktop or extension target/);
     } finally {
       fs.rmSync(brandRoot, { recursive: true, force: true });
     }
@@ -274,8 +275,8 @@ describe('publishing', () => {
 
     try {
       const result = await run(context(brandRoot, brandConfig));
-      expect(result.status).toBe('skipped');
-      expect(result.reason).toMatch(/publishing\.enabled/);
+      assert.strictEqual(result.status, 'skipped');
+      assert.match(result.reason, /publishing\.enabled/);
     } finally {
       fs.rmSync(brandRoot, { recursive: true, force: true });
     }
@@ -303,14 +304,14 @@ describe('publishing', () => {
       await tty.answer('Paste SNAPCRAFT_STORE_CREDENTIALS', 'snap-blob\r');
       const result = await running;
 
-      expect(result.status).toBe('success');
-      expect(process.env.SNAPCRAFT_STORE_CREDENTIALS).toBe('snap-blob');
-      expect(browser.opened).toStrictEqual(['https://snapcraft.io/account']);
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(process.env.SNAPCRAFT_STORE_CREDENTIALS, 'snap-blob');
+      assert.deepStrictEqual(browser.opened, ['https://snapcraft.io/account']);
 
       const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-      expect(env).toMatch(/EXISTING_KEY="keep-me"/);
-      expect(env).toMatch(/SNAPCRAFT_STORE_CREDENTIALS="snap-blob"/);
-      expect(readConfigSource(brandRoot), 'a key is never config').toBe(source);
+      assert.match(env, /EXISTING_KEY="keep-me"/);
+      assert.match(env, /SNAPCRAFT_STORE_CREDENTIALS="snap-blob"/);
+      assert.strictEqual(readConfigSource(brandRoot), source, 'a key is never config');
     } finally {
       tty.close();
       browser.restore();
@@ -333,14 +334,14 @@ describe('publishing', () => {
       await tty.answer('Microsoft Edge Add-ons listing id', 'edge-product-guid\r');
       const result = await running;
 
-      expect(result.status).toBe('success');
-      expect(browser.opened).toStrictEqual(['https://partner.microsoft.com/dashboard/microsoftedge/']);
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(browser.opened, ['https://partner.microsoft.com/dashboard/microsoftedge/']);
 
       // The id is CONFIG (#893), and the brand's own file is EDITED
       const source = readConfigSource(brandRoot);
-      expect(source).toMatch(/id: "edge-product-guid"/);
-      expect(source).toMatch(/\/\/ keep me/);
-      expect(fs.existsSync(path.join(brandRoot, '.env'))).toBe(false);
+      assert.match(source, /id: "edge-product-guid"/);
+      assert.match(source, /\/\/ keep me/);
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
     } finally {
       tty.close();
       browser.restore();
@@ -362,9 +363,9 @@ describe('publishing', () => {
       await tty.answer('Set up now?', `${DOWN}\r`);                              // Skip for now: not yet
       const result = await running;
 
-      expect(result.status).toBe('warned');
-      expect(result.warned[0].reason).toMatch(/targets\.extension\.listings\.edge\.id/);
-      expect(readConfigSource(brandRoot)).not.toMatch(/listings/);
+      assert.strictEqual(result.status, 'warned');
+      assert.match(result.warned[0].reason, /targets\.extension\.listings\.edge\.id/);
+      assert.doesNotMatch(readConfigSource(brandRoot), /listings/);
     } finally {
       tty.close();
       browser.restore();
@@ -388,9 +389,9 @@ describe('publishing', () => {
     try {
       const result = await run(context(brandRoot, brandConfig));
 
-      expect(result.status).toBe('success');
-      expect(fs.existsSync(path.join(brandRoot, '.env')), 'nothing was written').toBe(false);
-      expect(readConfigSource(brandRoot), 'the brand file is byte-identical').toBe(source);
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false, 'nothing was written');
+      assert.strictEqual(readConfigSource(brandRoot), source, 'the brand file is byte-identical');
     } finally {
       tty.close();
       setPromptStreams(null);
@@ -407,12 +408,12 @@ describe('publishing', () => {
     try {
       const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
 
-      expect(result.status).toBe('error');
-      expect(result.error).toMatch(/EDGE_CLIENT_ID \(required by platforms\.edge\.formats\.store\)/);
-      expect(result.error).toMatch(/EDGE_API_KEY/);
-      expect(result.error).toMatch(/omega manage --service publishing/);
+      assert.strictEqual(result.status, 'error');
+      assert.match(result.error, /EDGE_CLIENT_ID \(required by platforms\.edge\.formats\.store\)/);
+      assert.match(result.error, /EDGE_API_KEY/);
+      assert.match(result.error, /omega manage --service publishing/);
       // Nothing was asked and nothing was written
-      expect(fs.existsSync(path.join(brandRoot, '.env'))).toBe(false);
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
     } finally {
       cleanup();
       fs.rmSync(brandRoot, { recursive: true, force: true });
@@ -431,13 +432,13 @@ describe('publishing', () => {
     try {
       const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
 
-      expect(result.status).toBe('warned');
-      expect(result.warned[0].reason).toMatch(/targets\.extension\.listings\.edge\.id/);
+      assert.strictEqual(result.status, 'warned');
+      assert.match(result.warned[0].reason, /targets\.extension\.listings\.edge\.id/);
 
       const printed = lines.join('\n');
-      expect(printed).toMatch(/Microsoft Edge Add-ons has no listing id yet/);
-      expect(printed).toMatch(/partner\.microsoft\.com/);
-      expect(printed).toMatch(/targets\.extension\.listings\.edge\.id/);
+      assert.match(printed, /Microsoft Edge Add-ons has no listing id yet/);
+      assert.match(printed, /partner\.microsoft\.com/);
+      assert.match(printed, /targets\.extension\.listings\.edge\.id/);
     } finally {
       console.log = realLog;
       cleanup();
@@ -453,12 +454,12 @@ describe('publishing', () => {
     try {
       const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
 
-      expect(result.status).toBe('error');
-      expect(result.error).toMatch(/SNAPCRAFT_STORE_CREDENTIALS \(required by platforms\.linux\.formats\.snap\b/);
-      expect(result.error).toMatch(/on by default/);
-      expect(result.error).toMatch(/WIN_EV_TOKEN_PATH/);
-      expect(result.error).toMatch(/WIN_CSC_KEY_PASSWORD/);
-      expect(fs.existsSync(path.join(brandRoot, '.env'))).toBe(false);
+      assert.strictEqual(result.status, 'error');
+      assert.match(result.error, /SNAPCRAFT_STORE_CREDENTIALS \(required by platforms\.linux\.formats\.snap\b/);
+      assert.match(result.error, /on by default/);
+      assert.match(result.error, /WIN_EV_TOKEN_PATH/);
+      assert.match(result.error, /WIN_CSC_KEY_PASSWORD/);
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
     } finally {
       fs.rmSync(brandRoot, { recursive: true, force: true });
     }
@@ -472,8 +473,8 @@ describe('publishing', () => {
     try {
       const result = await run(context(brandRoot, brandConfig, { dryRun: true }));
 
-      expect(result.status).toBe('success');
-      expect(fs.existsSync(path.join(brandRoot, '.env'))).toBe(false);
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
     } finally {
       fs.rmSync(brandRoot, { recursive: true, force: true });
     }
@@ -484,9 +485,9 @@ describe('publishing', () => {
     const world = snapcraftWorld({ names: [SNAP_ID] });
     const { result } = await runSnapBrand(world);
 
-    expect(result.status).toBe('success');
-    expect(world.calls.some((words) => words[0] === 'names'), 'the names the account holds are read').toBe(true);
-    expect(registers(world)).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(world.calls.some((words) => words[0] === 'names'), true, 'the names the account holds are read');
+    assert.deepStrictEqual(registers(world), []);
   });
 
   test('publishing: a snap name the account does not hold is registered as brand.id, once across two runs', async () => {
@@ -496,10 +497,10 @@ describe('publishing', () => {
       const first = await runSnapBrand(world);
       const second = await runSnapBrand(world);
 
-      expect(first.result.status, `holding ${JSON.stringify(held)}`).toBe('success');
-      expect(second.result.status, `holding ${JSON.stringify(held)}`).toBe('success');
-      expect(registers(world).length, `holding ${JSON.stringify(held)}`).toBe(1);
-      expect(registers(world)[0]).toContain(SNAP_ID);
+      assert.strictEqual(first.result.status, 'success', `holding ${JSON.stringify(held)}`);
+      assert.strictEqual(second.result.status, 'success', `holding ${JSON.stringify(held)}`);
+      assert.strictEqual(registers(world).length, 1, `holding ${JSON.stringify(held)}`);
+      assert.ok(registers(world)[0].includes(SNAP_ID));
     }
   });
 
@@ -509,10 +510,10 @@ describe('publishing', () => {
     for (const [label, world] of Object.entries(worlds)) {
       const { result, printed, opened } = await runSnapBrand(world);
 
-      expect(result.status, label).toBe('error');
-      expect(opened, `${label}: the Snap Store login page, once`).toStrictEqual(['https://snapcraft.io/account']);
-      expect(`${printed}\n${result.error}`, `${label}: the manual step names the snap`).toContain(SNAP_ID);
-      expect(registers(world), label).toStrictEqual([]);
+      assert.strictEqual(result.status, 'error', label);
+      assert.deepStrictEqual(opened, ['https://snapcraft.io/account'], `${label}: the Snap Store login page, once`);
+      assert.ok(`${printed}\n${result.error}`.includes(SNAP_ID), `${label}: the manual step names the snap`);
+      assert.deepStrictEqual(registers(world), [], label);
     }
   });
 
@@ -520,7 +521,7 @@ describe('publishing', () => {
     const world = snapcraftWorld({ names: [] });
     const { result } = await runSnapBrand(world, { brandConfig: snapBrand({ formats: { snap: false } }) });
 
-    expect(result.status).toBe('success');
-    expect(world.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(world.calls, []);
   });
 });

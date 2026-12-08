@@ -3,7 +3,8 @@
  * allowed, and a rerun that adds the targets a brand lacks while changing
  * nothing already written. Removing a target stays by hand.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -54,17 +55,17 @@ describe('onboard-targets', () => {
 
     const report = await pressEnterThrough(tty, runOnboard(root, { manage: false }));
 
-    expect(report.valid).toBe(true);
-    expect(Object.keys(readConfig(root).targets)).toStrictEqual(['web']);
+    assert.strictEqual(report.valid, true);
+    assert.deepStrictEqual(Object.keys(readConfig(root).targets), ['web']);
   });
 
   test('#1030 case 2: --targets=none, or an empty pick, gives an empty targets object, a valid config and no target folder', async (t) => {
     const flagged = folder('none-brand');
     const { report } = await quietly(() => runOnboard(flagged, { id: 'none-brand', ...FLAGS, targets: 'none' }));
 
-    expect(report.valid).toBe(true);
-    expect(readConfig(flagged).targets).toStrictEqual({});
-    expect(targetFolders(flagged)).toStrictEqual([]);
+    assert.strictEqual(report.valid, true);
+    assert.deepStrictEqual(readConfig(flagged).targets, {});
+    assert.deepStrictEqual(targetFolders(flagged), []);
 
     const picked = folder('empty-pick');
     const tty = openTtyPrompt();
@@ -76,9 +77,9 @@ describe('onboard-targets', () => {
     const run = runOnboard(picked, { id: 'empty-pick', ...FLAGS });
     const { report: pickReport } = await driveWizard(tty, run, { ...ENTER_THE_REST, 'Targets (': toggleTargets(tty, '1') });
 
-    expect(pickReport.valid).toBe(true);
-    expect(readConfig(picked).targets).toStrictEqual({});
-    expect(targetFolders(picked)).toStrictEqual([]);
+    assert.strictEqual(pickReport.valid, true);
+    assert.deepStrictEqual(readConfig(picked).targets, {});
+    assert.deepStrictEqual(targetFolders(picked), []);
   });
 
   test('#1030 case 3: a rerun on a brand with zero targets creates no target file', async () => {
@@ -87,9 +88,9 @@ describe('onboard-targets', () => {
 
     const { report } = await quietly(() => runOnboard(root, { manage: false }));
 
-    expect(report.created.filter((file) => file.startsWith('targets/'))).toStrictEqual([]);
-    expect(targetFolders(root)).toStrictEqual([]);
-    expect(readConfig(root).targets).toStrictEqual({});
+    assert.deepStrictEqual(report.created.filter((file) => file.startsWith('targets/')), []);
+    assert.deepStrictEqual(targetFolders(root), []);
+    assert.deepStrictEqual(readConfig(root).targets, {});
   });
 
   test('#1030 case 5: a rerun with --targets=web,backend adds backend (and the cloud block a backend needs) and changes nothing else', async () => {
@@ -103,20 +104,20 @@ describe('onboard-targets', () => {
     const { report } = await quietly(() => runOnboard(root, { targets: 'web,backend', manage: false, execFn: TOOLS_PRESENT }));
 
     const after = readConfig(root);
-    expect(after.targets).toStrictEqual({ web: { type: 'web' }, backend: { type: 'backend' } });
+    assert.deepStrictEqual(after.targets, { web: { type: 'web' }, backend: { type: 'backend' } });
     const { targets: _beforeTargets, ...restBefore } = before;
     const { targets: _afterTargets, ...restAfter } = after;
     // The one other key: the brand-level block a fresh scaffold writes for a backend, which this brand lacked
-    expect(before.cloud).toBe(undefined);
+    assert.strictEqual(before.cloud, undefined);
     const cloud = { provider: 'firebase', config: { projectId: 'demo-site-brand' } };
-    expect(restAfter, 'every other key is unchanged').toStrictEqual({ ...restBefore, cloud });
+    assert.deepStrictEqual(restAfter, { ...restBefore, cloud }, 'every other key is unchanged');
     const rawAfter = fs.readFileSync(configPath, 'utf8');
     for (const line of rawBefore.split('\n').filter((text) => text.trim().startsWith('//'))) {
-      expect(rawAfter.includes(line), `the comment line survives: ${line}`).toBeTruthy();
+      assert.ok(rawAfter.includes(line), `the comment line survives: ${line}`);
     }
-    expect(report.created.includes('targets/backend/package.json')).toBeTruthy();
-    expect(fs.existsSync(path.join(root, 'targets', 'backend', 'package.json'))).toBeTruthy();
-    expect(snapshot(path.join(root, 'targets', 'web')), 'the website files are untouched').toStrictEqual(web);
+    assert.ok(report.created.includes('targets/backend/package.json'));
+    assert.ok(fs.existsSync(path.join(root, 'targets', 'backend', 'package.json')));
+    assert.deepStrictEqual(snapshot(path.join(root, 'targets', 'web')), web, 'the website files are untouched');
   });
 
   test('#1030 a rerun seeds what a fresh scaffold writes: desktop added to a company brand gets the fresh scaffold\'s bundleIdPrefix', async (t) => {
@@ -142,11 +143,11 @@ describe('onboard-targets', () => {
     const grownTty = openTtyPrompt();
     await driveWizard(grownTty, runOnboard(grown, { ...flags, targets: 'web' }), answers);
     grownTty.close();
-    expect(prefixOf(grown), 'no signing target yet, no prefix').toBe(undefined);
+    assert.strictEqual(prefixOf(grown), undefined, 'no signing target yet, no prefix');
     await runOnboard(grown, { targets: 'web,desktop', manage: false });
 
-    expect(prefixOf(fresh), 'the fresh scaffold signs under the company domain').toBe('com.fixtureco');
-    expect(prefixOf(grown), 'the rerun seeded the same prefix').toBe(prefixOf(fresh));
+    assert.strictEqual(prefixOf(fresh), 'com.fixtureco', 'the fresh scaffold signs under the company domain');
+    assert.strictEqual(prefixOf(grown), prefixOf(fresh), 'the rerun seeded the same prefix');
   });
 
   test('#1030 case 6:a rerun in a terminal shows web checked; checking backend adds it, unchecking web removes nothing', async (t) => {
@@ -160,16 +161,16 @@ describe('onboard-targets', () => {
     const add = openTtyPrompt();
     await driveWizard(add, runOnboard(root, { manage: false, execFn: TOOLS_PRESENT }), { ...ENTER_THE_REST, 'Targets (': toggleTargets(add, '2') });
     add.close();
-    expect(Object.keys(readConfig(root).targets).sort()).toStrictEqual(['backend', 'web']);
-    expect(fs.existsSync(path.join(root, 'targets', 'backend', 'package.json'))).toBeTruthy();
-    expect(!capture.text().includes(REMOVAL_LINE), 'nothing was unchecked').toBeTruthy();
+    assert.deepStrictEqual(Object.keys(readConfig(root).targets).sort(), ['backend', 'web']);
+    assert.ok(fs.existsSync(path.join(root, 'targets', 'backend', 'package.json')));
+    assert.ok(!capture.text().includes(REMOVAL_LINE), 'nothing was unchecked');
 
     const remove = openTtyPrompt();
     await driveWizard(remove, runOnboard(root, { manage: false, execFn: TOOLS_PRESENT }), { ...ENTER_THE_REST, 'Targets (': toggleTargets(remove, '1') });
     remove.close();
-    expect(capture.text().includes(REMOVAL_LINE), `the removal line: ${capture.text()}`).toBeTruthy();
-    expect(Object.keys(readConfig(root).targets).sort(), 'web is still declared').toStrictEqual(['backend', 'web']);
-    expect(snapshot(path.join(root, 'targets', 'web')), 'and its files are untouched').toStrictEqual(web);
+    assert.ok(capture.text().includes(REMOVAL_LINE), `the removal line: ${capture.text()}`);
+    assert.deepStrictEqual(Object.keys(readConfig(root).targets).sort(), ['backend', 'web'], 'web is still declared');
+    assert.deepStrictEqual(snapshot(path.join(root, 'targets', 'web')), web, 'and its files are untouched');
   });
 
   test('#1032 case 7: picking a backend with Java missing prints the line once and still writes the backend target', async () => {
@@ -179,8 +180,8 @@ describe('onboard-targets', () => {
 
     const { report, output } = await quietly(() => runOnboard(root, { id: 'java-brand', ...FLAGS, targets: 'web,backend', execFn }));
 
-    expect(report.valid).toBe(true);
-    expect(output.split(line).length - 1, `the line prints once: ${output}`).toBe(1);
-    expect(readConfig(root).targets, 'the backend is still added').toStrictEqual({ web: { type: 'web' }, backend: { type: 'backend' } });
+    assert.strictEqual(report.valid, true);
+    assert.strictEqual(output.split(line).length - 1, 1, `the line prints once: ${output}`);
+    assert.deepStrictEqual(readConfig(root).targets, { web: { type: 'web' }, backend: { type: 'backend' } }, 'the backend is still added');
   });
 });

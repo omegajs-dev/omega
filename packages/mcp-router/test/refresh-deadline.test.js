@@ -12,7 +12,8 @@
  * the shipped 30s default is untouched.
  */
 
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -105,19 +106,19 @@ describe('refresh-deadline', () => {
   test('a refresh whose child never finishes the handshake fails at the deadline', async () => {
     const result = await callTool('router__refresh_upstream', { name: 'fixture-hang' });
 
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/Refresh failed for "fixture-hang": handshake did not finish within 1200ms/);
-    expect(result.elapsed >= DEADLINE_MS, `waited ${result.elapsed}ms, expected at least the deadline`).toBeTruthy();
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /Refresh failed for "fixture-hang": handshake did not finish within 1200ms/);
+    assert.ok(result.elapsed >= DEADLINE_MS, `waited ${result.elapsed}ms, expected at least the deadline`);
     // Generous, but far below the SDK's own 60s request timeout: what answered
     // here was the router's deadline, not the client giving up.
-    expect(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the deadline to answer`).toBeTruthy();
-    expect(starts(), 'the refresh started its own child').toBe(1);
+    assert.ok(result.elapsed < 15000, `waited ${result.elapsed}ms, expected the deadline to answer`);
+    assert.strictEqual(starts(), 1, 'the refresh started its own child');
   });
 
   test('the stuck refresh child does not outlive the call', () => {
     // The failure path closes the transport, which ends the child's stdin and
     // waits for it to go. Nothing else would ever stop it: the fixture holds
     // its own loop open, so a leaked child lives until the router exits.
-    expect(liveChildren(), 'the one-shot child was terminated').toStrictEqual([]);
+    assert.deepStrictEqual(liveChildren(), [], 'the one-shot child was terminated');
   });
 });

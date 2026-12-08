@@ -3,7 +3,8 @@
  * /usr/bin, Homebrew's bin): taking gh off PATH keeps git reachable, and a git
  * the seam cannot spawn names the spawn error, never `undefined`.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -34,7 +35,7 @@ function usePath(t, entries) {
 
 describe('fake-gh', () => {
   test('withoutGh: on a PATH whose only git sits beside gh, gh is not found and git --version still runs', (t) => {
-    expect(REAL_GIT, 'this machine has a git on PATH').toBeTruthy();
+    assert.ok(REAL_GIT, 'this machine has a git on PATH');
     const shared = tempDir(t, 'omega-fake-gh-shared-');
     fs.writeFileSync(path.join(shared, 'gh'), '#!/bin/sh\necho "gh version 0.0.0 (shared)"\n', { mode: 0o755 });
     fs.symlinkSync(REAL_GIT, path.join(shared, 'git'));
@@ -47,11 +48,11 @@ describe('fake-gh', () => {
     undoGh = withoutGh();
 
     const gh = childProcess.spawnSync('gh', ['--version'], { encoding: 'utf8' });
-    expect(gh.error && gh.error.code, 'gh is off PATH').toBe('ENOENT');
+    assert.strictEqual(gh.error && gh.error.code, 'ENOENT', 'gh is off PATH');
     const version = childProcess.spawnSync('git', ['--version'], { encoding: 'utf8' });
-    expect(version.error, 'git still spawns').toBeUndefined();
-    expect(version.status, version.stderr).toBe(0);
-    expect(version.stdout).toMatch(/^git version /);
+    assert.strictEqual(version.error, undefined, 'git still spawns');
+    assert.strictEqual(version.status, 0, version.stderr);
+    assert.match(version.stdout, /^git version /);
   });
 
   test('the seam\'s git: a spawn that cannot start names ENOENT, never undefined', (t) => {
@@ -65,8 +66,8 @@ describe('fake-gh', () => {
       message = error.message;
     }
 
-    expect(message, 'the seam throws').toMatch(/^git init -q failed: /);
-    expect(message).toMatch(/ENOENT/);
-    expect(message.includes('undefined'), message).toBe(false);
+    assert.match(message, /^git init -q failed: /, 'the seam throws');
+    assert.match(message, /ENOENT/);
+    assert.strictEqual(message.includes('undefined'), false, message);
   });
 });

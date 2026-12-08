@@ -3,7 +3,8 @@
  * file is an ES module whose default export runs with the payload; a
  * `module.exports` hook is refused by name, and a missing one is skipped.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -65,7 +66,7 @@ describe('run-consumer-hook: an ES module hook runs, the old form is refused', (
     await runConsumerHook('build/pre', payload(root));
 
     const ran = JSON.parse(fs.readFileSync(path.join(root, 'hook-ran.json'), 'utf8'));
-    expect(ran).toStrictEqual({ projectRoot: root, mode: 'production', hasBuild: true });
+    assert.deepStrictEqual(ran, { projectRoot: root, mode: 'production', hasBuild: true });
   });
 
   test('a module.exports hook is refused, naming the file and the form it must take', async (t) => {
@@ -75,15 +76,15 @@ describe('run-consumer-hook: an ES module hook runs, the old form is refused', (
 
     const error = await caught(() => runConsumerHook('deploy/pre', payload(root)));
 
-    expect(error, 'the old form never runs').not.toBeNull();
-    expect(error.message).toContain(`${path.join('hooks', 'deploy', 'pre.js')} ${REFUSAL}`);
-    expect(fs.existsSync(path.join(root, 'hook-ran.json')), 'its function was never called').toBe(false);
+    assert.notStrictEqual(error, null, 'the old form never runs');
+    assert.ok(error.message.includes(`${path.join('hooks', 'deploy', 'pre.js')} ${REFUSAL}`));
+    assert.strictEqual(fs.existsSync(path.join(root, 'hook-ran.json')), false, 'its function was never called');
   });
 
   test('a project with no hook file runs nothing and does not throw', async (t) => {
     const root = project(t, {});
 
-    expect(await caught(() => runConsumerHook('build/post', payload(root)))).toBeNull();
+    assert.strictEqual(await caught(() => runConsumerHook('build/post', payload(root))), null);
   });
 
   test('an error the hook throws reaches the caller', async (t) => {
@@ -91,13 +92,13 @@ describe('run-consumer-hook: an ES module hook runs, the old form is refused', (
 
     const error = await caught(() => runConsumerHook('release/pre', payload(root)));
 
-    expect(error && error.message).toBe('hook bug');
+    assert.strictEqual(error && error.message, 'hook bug');
   });
 
   test('a hook file that does not parse fails the call', async (t) => {
     const root = project(t, { 'hooks/build/pre.js': 'export default async () => { this is not valid javascript\n' });
 
-    expect(await caught(() => runConsumerHook('build/pre', payload(root)))).not.toBeNull();
+    assert.notStrictEqual(await caught(() => runConsumerHook('build/pre', payload(root))), null);
   });
 
   test('the array kind answers an ES module array and refuses a module.exports one with the array form', async (t) => {
@@ -108,11 +109,11 @@ describe('run-consumer-hook: an ES module hook runs, the old form is refused', (
     const esm = path.join(root, 'esm', 'mcp.js');
     const cjs = path.join(root, 'cjs', 'mcp.js');
 
-    expect(defaultExport(esm, require(esm), 'array')).toStrictEqual([{ name: 'list_notes' }]);
+    assert.deepStrictEqual(defaultExport(esm, require(esm), 'array'), [{ name: 'list_notes' }]);
 
     const error = await caught(() => defaultExport(cjs, require(cjs), 'array'));
 
-    expect(error && error.message).toBe(`${cjs} must be an ES module with one default export (export default [ ... ])`);
+    assert.strictEqual(error && error.message, `${cjs} must be an ES module with one default export (export default [ ... ])`);
   });
 
   test('the object kind answers an ES module object and refuses a module.exports one by name', async (t) => {
@@ -123,11 +124,11 @@ describe('run-consumer-hook: an ES module hook runs, the old form is refused', (
     const esm = path.join(root, 'esm', 'provider.js');
     const cjs = path.join(root, 'cjs', 'provider.js');
 
-    expect(defaultExport(esm, require(esm), 'object')).toStrictEqual({ provider: 'fixture', urls: { token: 'https://provider.test/t' } });
+    assert.deepStrictEqual(defaultExport(esm, require(esm), 'object'), { provider: 'fixture', urls: { token: 'https://provider.test/t' } });
 
     const error = await caught(() => defaultExport(cjs, require(cjs), 'object'));
 
-    expect(error && error.message).toContain(`${cjs} must be an ES module with one default export (`);
+    assert.ok((error && error.message).includes(`${cjs} must be an ES module with one default export (`));
   });
 
   test('the factory kind answers an ES module function and refuses a module.exports one with the synchronous factory form', async (t) => {
@@ -138,10 +139,10 @@ describe('run-consumer-hook: an ES module hook runs, the old form is refused', (
     const esm = path.join(root, 'esm', '_init.js');
     const cjs = path.join(root, 'cjs', '_init.js');
 
-    expect(defaultExport(esm, require(esm), 'factory')({ projectRoot: '/p' })).toStrictEqual({ projectRoot: '/p' });
+    assert.deepStrictEqual(defaultExport(esm, require(esm), 'factory')({ projectRoot: '/p' }), { projectRoot: '/p' });
 
     const error = await caught(() => defaultExport(cjs, require(cjs), 'factory'));
 
-    expect(error && error.message).toBe(`${cjs} must be an ES module with one default export (export default (...) => ({ ... }))`);
+    assert.strictEqual(error && error.message, `${cjs} must be an ES module with one default export (export default (...) => ({ ... }))`);
   });
 });

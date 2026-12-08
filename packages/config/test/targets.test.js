@@ -6,7 +6,8 @@
  * Fixtures are built under packages/config/.temp/ (gitignored), matching the
  * loader test convention.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -50,44 +51,44 @@ describe('targets', () => {
   test('targetEntries: { name, type, ...entry } in config order; no targets = []', () => {
     const entries = targetEntries(BRAND);
 
-    expect(entries.map((entry) => entry.name)).toStrictEqual(['web', 'community', 'backend', 'desktop', 'docs']);
-    expect(entries[1]).toStrictEqual({ type: 'web', url: 'https://community.somiibo.com', name: 'community' });
+    assert.deepStrictEqual(entries.map((entry) => entry.name), ['web', 'community', 'backend', 'desktop', 'docs']);
+    assert.deepStrictEqual(entries[1], { type: 'web', url: 'https://community.somiibo.com', name: 'community' });
 
-    expect(targetEntries({ brand: { id: 'acme' } })).toStrictEqual([]);
-    expect(targetEntries(undefined)).toStrictEqual([]);
+    assert.deepStrictEqual(targetEntries({ brand: { id: 'acme' } }), []);
+    assert.deepStrictEqual(targetEntries(undefined), []);
 
-    expect(targetsOfType(BRAND, 'web').map((entry) => entry.name)).toStrictEqual(['web', 'community']);
-    expect(targetsOfType(BRAND, 'custom').map((entry) => entry.name)).toStrictEqual(['docs']);
+    assert.deepStrictEqual(targetsOfType(BRAND, 'web').map((entry) => entry.name), ['web', 'community']);
+    assert.deepStrictEqual(targetsOfType(BRAND, 'custom').map((entry) => entry.name), ['docs']);
 
     // The type list is the frameworks plus custom, and nothing else
-    expect(TARGET_TYPES).toStrictEqual(['web', 'backend', 'desktop', 'extension', 'mobile', 'custom']);
-    expect(TARGET_NAME_PATTERN.test('community') && !TARGET_NAME_PATTERN.test('Community Site')).toBeTruthy();
+    assert.deepStrictEqual(TARGET_TYPES, ['web', 'backend', 'desktop', 'extension', 'mobile', 'custom']);
+    assert.ok(TARGET_NAME_PATTERN.test('community') && !TARGET_NAME_PATTERN.test('Community Site'));
   });
 
   test('targetEntries: an entry with no type, or an unknown one, throws naming the key', () => {
-    expect(() => targetEntries({ targets: { web: { type: 'web' }, admin: {} } })).toThrow(/targets\.admin must declare a type.*got nothing/);
-    expect(() => targetEntries({ targets: { admin: { type: 'website' } } })).toThrow(/targets\.admin must declare a type.*"website"/);
+    assert.throws(() => targetEntries({ targets: { web: { type: 'web' }, admin: {} } }), { message: /targets\.admin must declare a type.*got nothing/ });
+    assert.throws(() => targetEntries({ targets: { admin: { type: 'website' } } }), { message: /targets\.admin must declare a type.*"website"/ });
   });
 
   // ─── hasTargetOfType (the ONE presence gate) ───
   test('hasTargetOfType: by TYPE, so a backend named api still gates the backend services', () => {
-    expect(hasTargetOfType(BRAND, 'backend')).toBe(true);
-    expect(hasTargetOfType(BRAND, 'mobile')).toBe(false);
-    expect(hasTargetOfType({ targets: { api: { type: 'backend' } } }, 'backend')).toBe(true);
+    assert.strictEqual(hasTargetOfType(BRAND, 'backend'), true);
+    assert.strictEqual(hasTargetOfType(BRAND, 'mobile'), false);
+    assert.strictEqual(hasTargetOfType({ targets: { api: { type: 'backend' } } }, 'backend'), true);
 
     // Raw, unvalidated configs answer instead of throwing
-    expect(hasTargetOfType({ targets: { admin: {} } }, 'web')).toBe(false);
-    expect(hasTargetOfType({ brand: { id: 'acme' } }, 'web')).toBe(false);
-    expect(hasTargetOfType(undefined, 'web')).toBe(false);
+    assert.strictEqual(hasTargetOfType({ targets: { admin: {} } }, 'web'), false);
+    assert.strictEqual(hasTargetOfType({ brand: { id: 'acme' } }, 'web'), false);
+    assert.strictEqual(hasTargetOfType(undefined, 'web'), false);
   });
 
   // ─── targetPath (the name IS the folder) ───
   test('targetPath: targets/<name>, and an undeclared name throws with the declared list', () => {
-    expect(targetPath(BRAND, 'community')).toBe('targets/community');
-    expect(targetPath(BRAND, 'web')).toBe('targets/web');
+    assert.strictEqual(targetPath(BRAND, 'community'), 'targets/community');
+    assert.strictEqual(targetPath(BRAND, 'web'), 'targets/web');
 
-    expect(() => targetPath(BRAND, 'website')).toThrow(/No target "website" is declared/);
-    expect(() => targetPath(BRAND, 'website')).toThrow(/web, community, backend, desktop, docs/);
+    assert.throws(() => targetPath(BRAND, 'website'), { message: /No target "website" is declared/ });
+    assert.throws(() => targetPath(BRAND, 'website'), { message: /web, community, backend, desktop, docs/ });
   });
 
   // ─── targetNameFromDir ───
@@ -100,17 +101,17 @@ describe('targets', () => {
     });
     cleanup(t, root);
 
-    expect(targetNameFromDir(path.join(root, 'targets', 'web'))).toBe('web');
-    expect(targetNameFromDir(path.join(root, 'targets', 'admin'))).toBe('admin');
-    expect(targetNameFromDir(path.join(root, 'targets', 'backend', 'functions'))).toBe('backend');
-    expect(targetNameFromDir(path.join(root, 'targets', 'admin', 'dist'))).toBe('admin');
+    assert.strictEqual(targetNameFromDir(path.join(root, 'targets', 'web')), 'web');
+    assert.strictEqual(targetNameFromDir(path.join(root, 'targets', 'admin')), 'admin');
+    assert.strictEqual(targetNameFromDir(path.join(root, 'targets', 'backend', 'functions')), 'backend');
+    assert.strictEqual(targetNameFromDir(path.join(root, 'targets', 'admin', 'dist')), 'admin');
 
     // A STANDALONE project's dir name is arbitrary, so it names no target
     const standalone = makeFixture('admin', {
       'config/omega.json5': `{ brand: { id: 'solo', name: 'Solo' }, targets: { web: { type: 'web' } } }`,
     });
     cleanup(t, standalone);
-    expect(targetNameFromDir(standalone)).toBe(null);
+    assert.strictEqual(targetNameFromDir(standalone), null);
   });
 
   // ─── targetUrl ───
@@ -126,34 +127,34 @@ describe('targets', () => {
       },
     };
 
-    expect(targetUrl(config, 'store')).toBe('https://shop.acme.com');
-    expect(targetUrl(config, 'help')).toBe('https://help.zendesk.com');
+    assert.strictEqual(targetUrl(config, 'store'), 'https://shop.acme.com');
+    assert.strictEqual(targetUrl(config, 'help'), 'https://help.zendesk.com');
 
     // Named for its type = the brand itself, never web.acme.test
-    expect(targetUrl(config, 'web')).toBe('https://acme.test');
-    expect(targetUrl(config, 'backend')).toBe('https://acme.test');
+    assert.strictEqual(targetUrl(config, 'web'), 'https://acme.test');
+    assert.strictEqual(targetUrl(config, 'backend'), 'https://acme.test');
 
     // Any other name IS the subdomain, which is what makes a bare entry complete
-    expect(targetUrl(config, 'admin')).toBe('https://admin.acme.test');
+    assert.strictEqual(targetUrl(config, 'admin'), 'https://admin.acme.test');
     // A name with no entry at all still derives, since the name is the whole input
-    expect(targetUrl(config, 'cdn')).toBe('https://cdn.acme.test');
+    assert.strictEqual(targetUrl(config, 'cdn'), 'https://cdn.acme.test');
   });
 
   test('targetUrl: the host is taken exactly as brand.url states it (www kept, path dropped, port kept)', () => {
     const targets = { admin: { type: 'web' } };
 
-    expect(targetUrl({ brand: { url: 'https://www.acme.test' }, targets }, 'admin')).toBe('https://admin.www.acme.test');
-    expect(targetUrl({ brand: { url: 'https://acme.test/base/' }, targets }, 'admin')).toBe('https://admin.acme.test');
-    expect(targetUrl({ brand: { url: 'acme.test:8080' }, targets }, 'admin')).toBe('https://admin.acme.test:8080');
+    assert.strictEqual(targetUrl({ brand: { url: 'https://www.acme.test' }, targets }, 'admin'), 'https://admin.www.acme.test');
+    assert.strictEqual(targetUrl({ brand: { url: 'https://acme.test/base/' }, targets }, 'admin'), 'https://admin.acme.test');
+    assert.strictEqual(targetUrl({ brand: { url: 'acme.test:8080' }, targets }, 'admin'), 'https://admin.acme.test:8080');
   });
 
   test('targetUrl: no brand url at all is null, never a half-derived https://admin.', () => {
     const targets = { admin: { type: 'web' } };
 
-    expect(targetUrl({ targets }, 'admin')).toBe(null);
-    expect(targetUrl(undefined, 'admin')).toBe(null);
+    assert.strictEqual(targetUrl({ targets }, 'admin'), null);
+    assert.strictEqual(targetUrl(undefined, 'admin'), null);
     // An unparseable brand.url derives nothing rather than guessing a host
-    expect(targetUrl({ brand: { url: 'https://' }, targets }, 'admin')).toBe(null);
+    assert.strictEqual(targetUrl({ brand: { url: 'https://' }, targets }, 'admin'), null);
   });
 
   test('targetUrl: a second web target on a default Pages host is its own Pages address, never a github.io subdomain', () => {
@@ -163,7 +164,7 @@ describe('targets', () => {
       targets: { web: { type: 'web' }, admin: { type: 'web' } },
     };
 
-    expect(targetUrl(config, 'admin')).toBe('https://dreamr-design.github.io/dreamr-admin');
+    assert.strictEqual(targetUrl(config, 'admin'), 'https://dreamr-design.github.io/dreamr-admin');
   });
 
   test('targetUrl: on a default Pages host the backend is the Cloud Functions address and a desktop has no url', () => {
@@ -174,9 +175,9 @@ describe('targets', () => {
       targets: { web: { type: 'web' }, admin: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' } },
     };
 
-    expect(targetUrl(config, 'backend')).toBe('https://us-central1-dreamr-app.cloudfunctions.net/omega_api');
-    expect(targetUrl(config, 'desktop'), 'no api.<owner>.github.io-style host nobody serves').toBe(null);
-    expect(targetUrl(config, 'admin'), 'a sibling web target keeps its own Pages address').toBe('https://dreamr-design.github.io/dreamr-admin');
+    assert.strictEqual(targetUrl(config, 'backend'), 'https://us-central1-dreamr-app.cloudfunctions.net/omega_api');
+    assert.strictEqual(targetUrl(config, 'desktop'), null, 'no api.<owner>.github.io-style host nobody serves');
+    assert.strictEqual(targetUrl(config, 'admin'), 'https://dreamr-design.github.io/dreamr-admin', 'a sibling web target keeps its own Pages address');
   });
 
   // ─── targetPortOffset ───
@@ -189,12 +190,12 @@ describe('targets', () => {
       },
     };
 
-    expect(targetPortOffset(config, 'web')).toBe(0);
-    expect(targetPortOffset(config, 'community'), 'the backend between them does not shift the second web target').toBe(1);
-    expect(targetPortOffset(config, 'backend')).toBe(0);
+    assert.strictEqual(targetPortOffset(config, 'web'), 0);
+    assert.strictEqual(targetPortOffset(config, 'community'), 1, 'the backend between them does not shift the second web target');
+    assert.strictEqual(targetPortOffset(config, 'backend'), 0);
 
     // Unknown names stay at the classic base
-    expect(targetPortOffset(config, 'nope')).toBe(0);
-    expect(targetPortOffset(undefined, 'web')).toBe(0);
+    assert.strictEqual(targetPortOffset(config, 'nope'), 0);
+    assert.strictEqual(targetPortOffset(undefined, 'web'), 0);
   });
 });

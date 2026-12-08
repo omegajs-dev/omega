@@ -9,7 +9,8 @@
  * still answers is WHERE the tree is, in two tiers, and that is what these
  * prove. The derivation that reads it lives in signing-env.test.js.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -31,7 +32,7 @@ describe('certs', () => {
   test('certs: the module exports the tree readers, and no delivery (#891)', () => {
     const certs = require('../src/certs.js');
 
-    expect(Object.keys(certs).sort()).toStrictEqual(['EXPIRY_WARN_DAYS', 'certificateExpiry', 'certsSourceDir', 'signingTree']);
+    assert.deepStrictEqual(Object.keys(certs).sort(), ['EXPIRY_WARN_DAYS', 'certificateExpiry', 'certsSourceDir', 'signingTree']);
   });
 
   test('certs: a brand of a company READS the company tree first, its own second', (t) => {
@@ -47,22 +48,22 @@ describe('certs', () => {
     const tree = signingTree({ brandRoot, companyRoot });
 
     const cert = tree.find('certificates/DEVELOPER_ID_APPLICATION_G2.p12');
-    expect(cert.source).toBe('company');
-    expect(jetpack.read(cert.path)).toBe('company-p12-bytes');
-    expect(tree.find('AuthKey_FIXKEY123.p8').source).toBe('brand');
+    assert.strictEqual(cert.source, 'company');
+    assert.strictEqual(jetpack.read(cert.path), 'company-p12-bytes');
+    assert.strictEqual(tree.find('AuthKey_FIXKEY123.p8').source, 'brand');
   });
 
   test('signingTree: writes go to the company tree when there is one, the brand tree otherwise', () => {
     const company = signingTree({ brandRoot: '/tmp/brand', companyRoot: '/tmp/parent/company' });
-    expect(company.writeDir).toBe(path.join('/tmp/parent/company', '.omega', 'certificates', 'apple'));
-    expect(company.readDirs).toStrictEqual([
+    assert.strictEqual(company.writeDir, path.join('/tmp/parent/company', '.omega', 'certificates', 'apple'));
+    assert.deepStrictEqual(company.readDirs, [
       path.join('/tmp/parent/company', '.omega', 'certificates', 'apple'),
       path.join('/tmp/brand', '.omega', 'certificates', 'apple'),
     ]);
 
     const standalone = signingTree({ brandRoot: '/tmp/brand', companyRoot: null });
-    expect(standalone.writeDir).toBe(path.join('/tmp/brand', '.omega', 'certificates', 'apple'));
-    expect(standalone.readDirs.length).toBe(1);
-    expect(standalone.find('certificates/NOPE.p12')).toBe(null);
+    assert.strictEqual(standalone.writeDir, path.join('/tmp/brand', '.omega', 'certificates', 'apple'));
+    assert.strictEqual(standalone.readDirs.length, 1);
+    assert.strictEqual(standalone.find('certificates/NOPE.p12'), null);
   });
 });

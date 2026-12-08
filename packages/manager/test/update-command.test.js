@@ -5,8 +5,8 @@
  * filtering, and the independent-targets failure model (no bail — unlike
  * deploy) are asserted from what actually got spawned.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -188,9 +188,9 @@ async function captureLines(fn) {
 }
 
 /** The lines printed after the "Update summary" heading. */
-function afterSummary(expect, lines) {
+function afterSummary(lines) {
   const start = lines.findIndex((line) => line.includes('Update summary'));
-  expect(start >= 0, `the run prints its summary:\n${lines.join('\n')}`).toBeTruthy();
+  assert.ok(start >= 0, `the run prints its summary:\n${lines.join('\n')}`);
   return lines.slice(start + 1);
 }
 
@@ -201,15 +201,15 @@ describe('update-command', () => {
     const code = await runUpdateCommand(brand);
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
-    expect(calls.map((c) => c.name).sort()).toStrictEqual(['backend', 'web']);
+    assert.strictEqual(calls.length, 2);
+    assert.deepStrictEqual(calls.map((c) => c.name).sort(), ['backend', 'web']);
     for (const call of calls) {
-      expect(call.argv, 'bare per-target: only the update command, no flags').toStrictEqual(['update']);
+      assert.deepStrictEqual(call.argv, ['update'], 'bare per-target: only the update command, no flags');
     }
     const byName = Object.fromEntries(calls.map((c) => [c.name, c]));
-    expect(byName.backend.cwd).toBe(path.join(brand, 'targets', 'backend'));
-    expect(byName.web.cwd).toBe(path.join(brand, 'targets', 'web'));
-    expect(code, 'all targets green → no error exit code').toBe(undefined);
+    assert.strictEqual(byName.backend.cwd, path.join(brand, 'targets', 'backend'));
+    assert.strictEqual(byName.web.cwd, path.join(brand, 'targets', 'web'));
+    assert.strictEqual(code, undefined, 'all targets green → no error exit code');
   });
 
   test('flags forward verbatim (--dry-run, --major, --min-age); --target= is consumed here', async () => {
@@ -217,14 +217,14 @@ describe('update-command', () => {
     await runUpdateCommand(brand, { 'dry-run': true, dryRun: true, major: true, 'min-age': 14, minAge: 14 });
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
+    assert.strictEqual(calls.length, 2);
     for (const call of calls) {
-      expect(call.argv, 'the camelCase twin never forwards twice').toStrictEqual(['update', '--dry-run', '--major', '--min-age=14']);
+      assert.deepStrictEqual(call.argv, ['update', '--dry-run', '--major', '--min-age=14'], 'the camelCase twin never forwards twice');
     }
 
     fs.rmSync(path.join(brand, 'calls.log'));
     await runUpdateCommand(brand, { target: 'web' });
-    expect(readCalls(brand).map((c) => c.name), '--target= picks and never forwards').toStrictEqual(['web']);
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['web'], '--target= picks and never forwards');
   });
 
   // The retired pickers (#780) — never ignored, never aliased
@@ -232,28 +232,28 @@ describe('update-command', () => {
     const { brand } = stageBrand();
 
     await assert.rejects((() => runUpdateCommand(brand, { only: 'web' }))(), (error) => {
-        expect(error.refusal, 'a refusal prints its message alone (no stack)').toBe(true);
-        expect(error.message).toMatch(/--only is retired: pick targets with --target=/);
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone (no stack)');
+        assert.match(error.message, /--only is retired: pick targets with --target=/);
         return true;
       });
-    await expect((() => runUpdateCommand(brand, { except: 'backend' }))()).rejects.toThrow(/--except is retired/);
+    await assert.rejects((() => runUpdateCommand(brand, { except: 'backend' }))(), { message: /--except is retired/ });
 
-    expect(readCalls(brand)).toStrictEqual([]);
+    assert.deepStrictEqual(readCalls(brand), []);
   });
 
   test('a --target= token matching nothing STOPS the run, never a matched subset', async () => {
     const { brand } = stageBrand();
 
     await assert.rejects((() => runUpdateCommand(brand, { target: 'hosting' }))(), (error) => {
-        expect(error.refusal).toBe(true);
-        expect(error.message).toMatch(/Unknown --target token "hosting"/);
+        assert.strictEqual(error.refusal, true);
+        assert.match(error.message, /Unknown --target token "hosting"/);
         return true;
       });
 
     // A typo beside a real target never checks the matched half
-    await expect((() => runUpdateCommand(brand, { target: 'web,hosting' }))()).rejects.toThrow(/Unknown --target token "hosting"/);
+    await assert.rejects((() => runUpdateCommand(brand, { target: 'web,hosting' }))(), { message: /Unknown --target token "hosting"/ });
 
-    expect(readCalls(brand)).toStrictEqual([]);
+    assert.deepStrictEqual(readCalls(brand), []);
   });
 
   test('targets are INDEPENDENT: a failing target never blocks the rest, still exit 1', async () => {
@@ -262,23 +262,23 @@ describe('update-command', () => {
     const code = await runUpdateCommand(brand);
 
     const calls = readCalls(brand);
-    expect(calls.map((c) => c.name).sort(), 'web still checked after the backend failure').toStrictEqual(['backend', 'web']);
-    expect(code).toBe(1);
+    assert.deepStrictEqual(calls.map((c) => c.name).sort(), ['backend', 'web'], 'web still checked after the backend failure');
+    assert.strictEqual(code, 1);
   });
 
   test('outside any brand: errors with exit 1', async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-update-cmd-nobrand-'));
     const code = await runUpdateCommand(scratch);
-    expect(code).toBe(1);
+    assert.strictEqual(code, 1);
   });
 
   test('cli routes `update` through ALIASES to the command file', () => {
     const Main = require('../src/cli.js');
-    expect(Object.prototype.hasOwnProperty.call(Main.config.aliases, 'update')).toBeTruthy();
+    assert.ok(Object.prototype.hasOwnProperty.call(Main.config.aliases, 'update'));
     const registryAliases = VERBS.find((verb) => verb.name === 'update').aliases;
-    expect(Main.config.aliases.update, 'the aliases are the registry row\'s').toStrictEqual(registryAliases);
-    expect(registryAliases.some((alias) => alias === 'outdated' || alias === 'out'), 'the report-era outdated/out aliases are gone').toBe(false);
-    expect(fs.existsSync(path.join(Main.config.commandsDir, 'update.js'))).toBeTruthy();
+    assert.deepStrictEqual(Main.config.aliases.update, registryAliases, 'the aliases are the registry row\'s');
+    assert.strictEqual(registryAliases.some((alias) => alias === 'outdated' || alias === 'out'), false, 'the report-era outdated/out aliases are gone');
+    assert.ok(fs.existsSync(path.join(Main.config.commandsDir, 'update.js')));
   });
 
   test('the brand ROOT rides the fan-out for @omega.js/manager, applied with --save-exact (#794)', async () => {
@@ -290,10 +290,10 @@ describe('update-command', () => {
 
     const { commands } = await withOfflineUpdate(() => runUpdateCommand(brand));
 
-    expect(commands, 'the root pin moves with the family, exactly — and nothing else at the root is touched').toStrictEqual(['npm install @omega.js/manager@0.5.0 --save-dev --save-exact']);
+    assert.deepStrictEqual(commands, ['npm install @omega.js/manager@0.5.0 --save-dev --save-exact'], 'the root pin moves with the family, exactly — and nothing else at the root is touched');
 
     // The targets still fan out exactly as before
-    expect(readCalls(brand).map((c) => c.name).sort()).toStrictEqual(['backend', 'web']);
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name).sort(), ['backend', 'web']);
   });
 
   test('--dry-run at the brand root installs nothing for the root pin, and forwards to every target', async () => {
@@ -305,10 +305,10 @@ describe('update-command', () => {
 
     const { commands } = await withOfflineUpdate(() => runUpdateCommand(brand, { 'dry-run': true, dryRun: true }));
 
-    expect(commands, 'the root leg only reports').toStrictEqual([]);
+    assert.deepStrictEqual(commands, [], 'the root leg only reports');
     const calls = readCalls(brand);
-    expect(calls.length, 'both targets were spawned').toBe(2);
-    for (const call of calls) expect(call.argv).toStrictEqual(['update', '--dry-run']);
+    assert.strictEqual(calls.length, 2, 'both targets were spawned');
+    for (const call of calls) assert.deepStrictEqual(call.argv, ['update', '--dry-run']);
   });
 
   test('a picked run leaves the brand root alone — --target= names targets', async () => {
@@ -320,8 +320,8 @@ describe('update-command', () => {
 
     const { commands } = await withOfflineUpdate(() => runUpdateCommand(brand, { target: 'web' }));
 
-    expect(commands, 'nothing ran for the root').toStrictEqual([]);
-    expect(readCalls(brand).map((c) => c.name)).toStrictEqual(['web']);
+    assert.deepStrictEqual(commands, [], 'nothing ran for the root');
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['web']);
   });
 
   test('a root leg that moved the manager pin ends on the by-hand steps since the old version', async () => {
@@ -331,19 +331,19 @@ describe('update-command', () => {
     const lines = await captureLines(async () => {
       ({ commands } = await withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT }));
     });
-    expect(commands, 'the pin moved').toStrictEqual(['npm install @omega.js/manager@0.55.0 --save-dev --save-exact']);
+    assert.deepStrictEqual(commands, ['npm install @omega.js/manager@0.55.0 --save-dev --save-exact'], 'the pin moved');
 
-    const tail = afterSummary(expect, lines);
+    const tail = afterSummary(lines);
     const at = (text) => tail.findIndex((line) => line.includes(text));
     const header = at('By-hand steps since 0.54.1 (2):');
     const newest = at('  2026-10-01: the update quarantine exempts the family');
     const older = at('  2026-09-30: the backend and the router have exports maps');
     const register = at(`Each entry's step is in: ${file}`);
 
-    expect(header >= 0, `the block opens after the summary:\n${lines.join('\n')}`).toBeTruthy();
-    expect(header < newest && newest < older && older < register, `entries newest first, then the register path:\n${tail.join('\n')}`).toBeTruthy();
-    expect(at('2026-09-20'), 'an entry older than the publish day is not due').toBe(-1);
-    expect(!tail.some((line) => line.includes('ultimate-jekyll-manager')), 'an undated section is never an entry').toBeTruthy();
+    assert.ok(header >= 0, `the block opens after the summary:\n${lines.join('\n')}`);
+    assert.ok(header < newest && newest < older && older < register, `entries newest first, then the register path:\n${tail.join('\n')}`);
+    assert.strictEqual(at('2026-09-20'), -1, 'an entry older than the publish day is not due');
+    assert.ok(!tail.some((line) => line.includes('ultimate-jekyll-manager')), 'an undated section is never an entry');
   });
 
   test('a moved pin with no publish time for the old version prints the one line naming the register', async () => {
@@ -352,10 +352,10 @@ describe('update-command', () => {
 
     const lines = await captureLines(() => withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument }));
 
-    const tail = afterSummary(expect, lines);
-    expect(tail.some((line) => line.includes(`By-hand steps for every shape OMEGA changed since 0.54.1: ${file}`)), tail.join('\n')).toBeTruthy();
-    expect(!tail.some((line) => line.includes('By-hand steps since')), 'no counted header').toBeTruthy();
-    expect(!tail.some((line) => /\s{2}2026-\d\d-\d\d: /.test(line)), 'no entry line').toBeTruthy();
+    const tail = afterSummary(lines);
+    assert.ok(tail.some((line) => line.includes(`By-hand steps for every shape OMEGA changed since 0.54.1: ${file}`)), tail.join('\n'));
+    assert.ok(!tail.some((line) => line.includes('By-hand steps since')), 'no counted header');
+    assert.ok(!tail.some((line) => /\s{2}2026-\d\d-\d\d: /.test(line)), 'no entry line');
   });
 
   test('--dry-run prints no by-hand block', async () => {
@@ -366,8 +366,8 @@ describe('update-command', () => {
       { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT },
     ));
 
-    expect(!lines.some((line) => line.includes('By-hand steps')), lines.join('\n')).toBeTruthy();
-    expect(!lines.some((line) => line.includes('Each entry\'s step is in')), lines.join('\n')).toBeTruthy();
+    assert.ok(!lines.some((line) => line.includes('By-hand steps')), lines.join('\n'));
+    assert.ok(!lines.some((line) => line.includes('Each entry\'s step is in')), lines.join('\n'));
   });
 
   test('a run that did not move the manager pin prints no by-hand block', async () => {
@@ -378,8 +378,8 @@ describe('update-command', () => {
       ({ commands } = await withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT }));
     });
 
-    expect(commands, 'the pin is already current').toStrictEqual([]);
-    expect(!lines.some((line) => line.includes('By-hand steps')), lines.join('\n')).toBeTruthy();
+    assert.deepStrictEqual(commands, [], 'the pin is already current');
+    assert.ok(!lines.some((line) => line.includes('By-hand steps')), lines.join('\n'));
   });
 
   test('a moved pin with no due entry in the register prints no by-hand block', async () => {
@@ -391,8 +391,8 @@ describe('update-command', () => {
       ({ commands } = await withOfflineUpdate(() => runUpdateCommand(brand), { now: REGISTRY_NOW, packument: MANAGER_PACKUMENT }));
     });
 
-    expect(commands, 'the pin moved').toStrictEqual(['npm install @omega.js/manager@0.55.0 --save-dev --save-exact']);
-    expect(!lines.some((line) => line.includes('By-hand steps')), lines.join('\n')).toBeTruthy();
-    expect(!lines.some((line) => line.includes('Each entry\'s step is in')), lines.join('\n')).toBeTruthy();
+    assert.deepStrictEqual(commands, ['npm install @omega.js/manager@0.55.0 --save-dev --save-exact'], 'the pin moved');
+    assert.ok(!lines.some((line) => line.includes('By-hand steps')), lines.join('\n'));
+    assert.ok(!lines.some((line) => line.includes('Each entry\'s step is in')), lines.join('\n'));
   });
 });

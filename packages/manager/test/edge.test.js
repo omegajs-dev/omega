@@ -4,7 +4,8 @@
  * logic, skip semantics, subdomain filtering, the converged-zone zero-mutation
  * no-op, and the dry-run guarantee).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega (#677).
@@ -87,8 +88,8 @@ describe('edge', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('edge: skips without CLOUDFLARE_TOKEN', async () => {
     const result = await runService(brandConfig(), undefined);
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/CLOUDFLARE_TOKEN/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /CLOUDFLARE_TOKEN/);
   });
 
   test('edge: edge.providers.cloudflare.enabled = false skips the service', async () => {
@@ -96,7 +97,7 @@ describe('edge', () => {
     config.edge.providers.cloudflare.enabled = false;
 
     const result = await runService(config, fakeApi());
-    expect(result.status).toBe('skipped');
+    assert.strictEqual(result.status, 'skipped');
   });
 
   test('edge: a default Pages brand.url is no domain, so setup skips with the one reason before any zone lookup', async () => {
@@ -107,10 +108,10 @@ describe('edge', () => {
 
     const result = await runService(brandConfig(PAGES_URL), api);
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toBe(PAGES_REASON);
-    expect(lookups).toStrictEqual([]);
-    expect(api.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'skipped');
+    assert.strictEqual(result.reason, PAGES_REASON);
+    assert.deepStrictEqual(lookups, []);
+    assert.deepStrictEqual(api.calls, []);
   });
 
   test('edge: a default Pages brand.url skips with the one reason even with no token and no client, and asks nothing', async () => {
@@ -120,10 +121,10 @@ describe('edge', () => {
       // A prompt renders before the run could settle, so whichever comes first says whether it asked
       const asked = await Promise.race([run.then(() => false), tty.waitFor('?').then(() => true)]);
 
-      expect(asked, 'no token ask, no setup ask: there is no domain to set up').toBe(false);
+      assert.strictEqual(asked, false, 'no token ask, no setup ask: there is no domain to set up');
       const result = await run;
-      expect(result.status).toBe('skipped');
-      expect(result.reason).toBe(PAGES_REASON);
+      assert.strictEqual(result.status, 'skipped');
+      assert.strictEqual(result.reason, PAGES_REASON);
     } finally {
       tty.close();
     }
@@ -145,12 +146,12 @@ describe('edge', () => {
 
     const result = await runService(config, api);
 
-    expect(result.status).toBe('success');
-    expect(result.state.zoneId).toBe('zone-1');
-    expect(api.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.state.zoneId, 'zone-1');
+    assert.deepStrictEqual(api.mutations(), []);
     // Zone-level operations never ran
     for (const c of api.calls) {
-      expect(!/settings|rulesets|managed_headers|speed_api|email/.test(c.endpoint), `unexpected zone-level call: ${c.endpoint}`).toBeTruthy();
+      assert.ok(!/settings|rulesets|managed_headers|speed_api|email/.test(c.endpoint), `unexpected zone-level call: ${c.endpoint}`);
     }
   });
 
@@ -161,9 +162,9 @@ describe('edge', () => {
 
     const result = await runService(config, api);
 
-    expect(result.status).toBe('success');
-    expect(api.mutations()).toStrictEqual([]);
-    expect(result.state.zoneId).toBe('zone-1');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.state.zoneId, 'zone-1');
   });
 
   // ─── Zone ────────────────────────────────────────────────────────────────────
@@ -179,10 +180,10 @@ describe('edge', () => {
 
     const result = await ensureZone(handlerContext(brandConfig(), api));
 
-    expect(result.state.zoneId).toBe('zone-new');
-    expect(result.output.zone.status).toBe('pending');
-    expect(result.output.zone.nameservers).toStrictEqual(['a.ns.cloudflare.com', 'b.ns.cloudflare.com']);
-    expect(api.call('POST', '/zones')).toBeTruthy();
+    assert.strictEqual(result.state.zoneId, 'zone-new');
+    assert.strictEqual(result.output.zone.status, 'pending');
+    assert.deepStrictEqual(result.output.zone.nameservers, ['a.ns.cloudflare.com', 'b.ns.cloudflare.com']);
+    assert.ok(api.call('POST', '/zones'));
   });
 
   test('zone: the resolved id lands in edge.providers.cloudflare.zone (#434)', async () => {
@@ -196,8 +197,8 @@ describe('edge', () => {
     const result = await ensureZone(context);
 
     // `omega purge` reads the id from config, where no Cloudflare token is in play
-    expect(result.state.zoneId).toBe('zone-1');
-    expect(readConfigSource(context.brandRoot)).toMatch(/zone: "zone-1"/);
+    assert.strictEqual(result.state.zoneId, 'zone-1');
+    assert.match(readConfigSource(context.brandRoot), /zone: "zone-1"/);
   });
 
   test('zone: dry-run never creates', async () => {
@@ -206,8 +207,8 @@ describe('edge', () => {
 
     const result = await ensureZone(handlerContext(brandConfig(), api, { options: { dryRun: true } }));
 
-    expect(result.output.zone.planned).toBe('create');
-    expect(api.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.output.zone.planned, 'create');
+    assert.deepStrictEqual(api.mutations(), []);
   });
 
   test('zone: subdomain project with a missing parent zone CREATES the parent (cp113)', async () => {
@@ -229,11 +230,11 @@ describe('edge', () => {
 
     // The zone POSTed is the PARENT, not the subdomain
     const create = api.call('POST', '/zones');
-    expect(create.body.name).toBe(DOMAIN);
-    expect(result.state.zoneId).toBe('zone-parent');
-    expect(result.output.zone.created).toBe(true);
-    expect(result.output.zone.status).toBe('pending');
-    expect(result.output.zone.nameservers).toStrictEqual(['a.ns.cloudflare.com', 'b.ns.cloudflare.com']);
+    assert.strictEqual(create.body.name, DOMAIN);
+    assert.strictEqual(result.state.zoneId, 'zone-parent');
+    assert.strictEqual(result.output.zone.created, true);
+    assert.strictEqual(result.output.zone.status, 'pending');
+    assert.deepStrictEqual(result.output.zone.nameservers, ['a.ns.cloudflare.com', 'b.ns.cloudflare.com']);
   });
 
   test('edge: dry-run with NO existing zone plans every op — zero API writes, no zones/null calls (cp113)', async () => {
@@ -244,13 +245,13 @@ describe('edge', () => {
 
     const result = await runService(brandConfig(), api, { dryRun: true });
 
-    expect(result.status).toBe('success');
-    expect(api.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations(), []);
 
     const sub = fakeApi({ zones: [], responses: { 'GET /accounts': [{ id: 'acct-1' }] } });
     const subResult = await runService(brandConfig(`https://app.${DOMAIN}`), sub, { dryRun: true });
-    expect(subResult.status).toBe('success');
-    expect(sub.mutations()).toStrictEqual([]);
+    assert.strictEqual(subResult.status, 'success');
+    assert.deepStrictEqual(sub.mutations(), []);
   });
 
   test('zone: subdomain missing-parent dry-run plans the parent create, zero mutations', async () => {
@@ -264,8 +265,8 @@ describe('edge', () => {
       options: { dryRun: true },
     }));
 
-    expect(result.output.zone.planned).toBe('create');
-    expect(api.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.output.zone.planned, 'create');
+    assert.deepStrictEqual(api.mutations(), []);
   });
 
   test('zone: a zone created this run is visible to later operations via serviceData', async () => {
@@ -279,7 +280,7 @@ describe('edge', () => {
     config.edge.providers.cloudflare.dns = null; // diff returns null — read is the point here
     await ensureDns(handlerContext(config, api, { zoneId: null, serviceData: { zoneId: 'zone-fresh' } }));
 
-    expect(api.call('GET', '/zones/zone-fresh/dns_records')).toBeTruthy();
+    assert.ok(api.call('GET', '/zones/zone-fresh/dns_records'));
   });
 
   // ─── DNS records ─────────────────────────────────────────────────────────────
@@ -287,10 +288,10 @@ describe('edge', () => {
     // Default config: no BIMI, no SendGrid block, DMARC without report addresses
     const defaults = buildRequiredRecords(DOMAIN, brandConfig().edge.providers.cloudflare.dns, false, null);
     const names = defaults.map((r) => r.name);
-    expect(!names.some((n) => n.includes('_bimi'))).toBeTruthy();
-    expect(!names.some((n) => n.includes('emailauth'))).toBeTruthy();
+    assert.ok(!names.some((n) => n.includes('_bimi')));
+    assert.ok(!names.some((n) => n.includes('emailauth')));
     const dmarc = defaults.find((r) => r.name === `_dmarc.${DOMAIN}`);
-    expect(dmarc.content).toBe('"v=DMARC1; p=quarantine; pct=100"');
+    assert.strictEqual(dmarc.content, '"v=DMARC1; p=quarantine; pct=100"');
 
     // Everything configured: records appear with the configured values
     const full = buildRequiredRecords(DOMAIN, {
@@ -306,27 +307,27 @@ describe('edge', () => {
     }, false, 'privateemail');
 
     const byName = (n, t) => full.find((r) => r.name === n && (!t || r.type === t));
-    expect(byName(DOMAIN, 'TXT').content).toBe('"ahrefs-x"'); // custom record, @ resolved to the domain
-    expect(byName(`_dmarc.${DOMAIN}`).content).toBe('"v=DMARC1; p=reject; rua=mailto:dmarc@corp.test; ruf=mailto:forensics@corp.test; pct=100"');
-    expect(byName(`default._bimi.${DOMAIN}`).content).toBe('"v=BIMI1; l=https://cdn.corp.test/logo.svg"');
-    expect(byName(`emailauth.${DOMAIN}`).content).toBe('u123.wl001.sendgrid.net');
-    expect(byName(`s1._domainkey.${DOMAIN}`).content).toBe('s1.domainkey.u123.wl001.sendgrid.net');
-    expect(byName(`123.${DOMAIN}`).content).toBe('sendgrid.net');
+    assert.strictEqual(byName(DOMAIN, 'TXT').content, '"ahrefs-x"'); // custom record, @ resolved to the domain
+    assert.strictEqual(byName(`_dmarc.${DOMAIN}`).content, '"v=DMARC1; p=reject; rua=mailto:dmarc@corp.test; ruf=mailto:forensics@corp.test; pct=100"');
+    assert.strictEqual(byName(`default._bimi.${DOMAIN}`).content, '"v=BIMI1; l=https://cdn.corp.test/logo.svg"');
+    assert.strictEqual(byName(`emailauth.${DOMAIN}`).content, 'u123.wl001.sendgrid.net');
+    assert.strictEqual(byName(`s1._domainkey.${DOMAIN}`).content, 's1.domainkey.u123.wl001.sendgrid.net');
+    assert.strictEqual(byName(`123.${DOMAIN}`).content, 'sendgrid.net');
 
     // #646: the branded LINK host is the one SendGrid record that rides the proxy
     // — and only once SendGrid says the branding is VALID (the flip's own test
     // below). Unvalidated, it stays grey-clouded like every other SendGrid record.
-    expect(byName(`emailurl.${DOMAIN}`).proxied, 'no validity in the block, no proxy').toBe(false);
-    expect(byName(`emailauth.${DOMAIN}`).proxied).toBe(false);
-    expect(byName(`123.${DOMAIN}`).proxied).toBe(false);
-    expect(byName(`s1._domainkey.${DOMAIN}`).proxied).toBe(false);
+    assert.strictEqual(byName(`emailurl.${DOMAIN}`).proxied, false, 'no validity in the block, no proxy');
+    assert.strictEqual(byName(`emailauth.${DOMAIN}`).proxied, false);
+    assert.strictEqual(byName(`123.${DOMAIN}`).proxied, false);
+    assert.strictEqual(byName(`s1._domainkey.${DOMAIN}`).proxied, false);
     const spf = full.find((r) => r.type === 'TXT' && r.content.includes('v=spf1'));
-    expect(spf.content.includes('include:spf.privateemail.com')).toBeTruthy();
-    expect(spf.content.endsWith('-all"')).toBeTruthy();
-    expect(full.filter((r) => r.type === 'MX').length).toBe(2);
+    assert.ok(spf.content.includes('include:spf.privateemail.com'));
+    assert.ok(spf.content.endsWith('-all"'));
+    assert.strictEqual(full.filter((r) => r.type === 'MX').length, 2);
     // TXT customs are ADDITIVE: the apex verification token coexists with the
     // SPF default (a custom apex TXT must never suppress SPF)
-    expect(full.filter((r) => r.type === 'TXT' && r.name === DOMAIN).length).toBe(2);
+    assert.strictEqual(full.filter((r) => r.type === 'TXT' && r.name === DOMAIN).length, 2);
   });
 
   // #646: SendGrid rewrites every transactional link through `emailurl.<domain>`
@@ -342,9 +343,9 @@ describe('edge', () => {
     const emailurl = (config) => buildRequiredRecords(DOMAIN, config, false, null)
       .find((r) => r.name === `emailurl.${DOMAIN}`);
 
-    expect(emailurl(dnsConfig(true)).proxied, 'validated: the click lands on HTTPS at the edge').toBe(true);
-    expect(emailurl(dnsConfig(false)).proxied, 'not validated: grey-cloud, or the CNAME lookup never resolves').toBe(false);
-    expect(emailurl(dnsConfig()).proxied, 'and an unanswered read is a NO — a wrong proxy needs a hand edit to undo').toBe(false);
+    assert.strictEqual(emailurl(dnsConfig(true)).proxied, true, 'validated: the click lands on HTTPS at the edge');
+    assert.strictEqual(emailurl(dnsConfig(false)).proxied, false, 'not validated: grey-cloud, or the CNAME lookup never resolves');
+    assert.strictEqual(emailurl(dnsConfig()).proxied, false, 'and an unanswered read is a NO — a wrong proxy needs a hand edit to undo');
   });
 
   test('dns-records: the emailurl record follows SendGrid\'s link-branding validity (#646)', async () => {
@@ -363,13 +364,13 @@ describe('edge', () => {
     };
 
     const validated = await run([{ domain: DOMAIN, subdomain: 'emailurl', valid: true }]);
-    expect(validated.body.proxied, 'SendGrid resolved the CNAME — the proxy is safe to turn on').toBe(true);
+    assert.strictEqual(validated.body.proxied, true, 'SendGrid resolved the CNAME — the proxy is safe to turn on');
 
     const pending = await run([{ domain: DOMAIN, subdomain: 'emailurl', valid: false }]);
-    expect(pending.body.proxied, 'still validating — a proxied record would answer with Cloudflare IPs').toBe(false);
+    assert.strictEqual(pending.body.proxied, false, 'still validating — a proxied record would answer with Cloudflare IPs');
 
     const absent = await run([{ domain: 'other-brand.test', subdomain: 'emailurl', valid: true }]);
-    expect(absent.body.proxied, 'another brand\'s branding says nothing about this one').toBe(false);
+    assert.strictEqual(absent.body.proxied, false, 'another brand\'s branding says nothing about this one');
   });
 
   // #692: the SendGrid record set is SendGrid's own observed fact about the
@@ -391,11 +392,11 @@ describe('edge', () => {
 
     const created = (name) => api.calls.find((c) => c.method === 'POST' && c.body.name === name);
     // Every record derives from mail_cname's u<id>.<whitelabel> host
-    expect(created(`emailauth.${DOMAIN}`).body.content).toBe('u123.wl001.sendgrid.net');
-    expect(created(`123.${DOMAIN}`).body.content, 'the owner CNAME is named for the id').toBe('sendgrid.net');
-    expect(created(`s1._domainkey.${DOMAIN}`).body.content).toBe('s1.domainkey.u123.wl001.sendgrid.net');
-    expect(created(`s2._domainkey.${DOMAIN}`).body.content).toBe('s2.domainkey.u123.wl001.sendgrid.net');
-    expect(created(`emailurl.${DOMAIN}`).body.proxied, 'links reported valid — the branded link rides the proxy').toBe(true);
+    assert.strictEqual(created(`emailauth.${DOMAIN}`).body.content, 'u123.wl001.sendgrid.net');
+    assert.strictEqual(created(`123.${DOMAIN}`).body.content, 'sendgrid.net', 'the owner CNAME is named for the id');
+    assert.strictEqual(created(`s1._domainkey.${DOMAIN}`).body.content, 's1.domainkey.u123.wl001.sendgrid.net');
+    assert.strictEqual(created(`s2._domainkey.${DOMAIN}`).body.content, 's2.domainkey.u123.wl001.sendgrid.net');
+    assert.strictEqual(created(`emailurl.${DOMAIN}`).body.proxied, true, 'links reported valid — the branded link rides the proxy');
   });
 
   // #692: no answer is a LOUD skip. Silence was the bug — `emailurl.<domain>`
@@ -419,34 +420,34 @@ describe('edge', () => {
 
     // No SENDGRID_API_KEY (deleted for this file) and no injected client
     const noKey = await run({});
-    expect(noKey.sendgridRecords.length, 'nothing to build the host from').toBe(0);
-    expect(noKey.logs).toMatch(/SendGrid records skipped — no /);
-    expect(noKey.logs).toMatch(/SENDGRID_API_KEY/);
-    expect(noKey.api.calls.some((c) => c.method === 'POST' && c.body.name === DOMAIN), 'the platform records still land').toBeTruthy();
+    assert.strictEqual(noKey.sendgridRecords.length, 0, 'nothing to build the host from');
+    assert.match(noKey.logs, /SendGrid records skipped — no /);
+    assert.match(noKey.logs, /SENDGRID_API_KEY/);
+    assert.ok(noKey.api.calls.some((c) => c.method === 'POST' && c.body.name === DOMAIN), 'the platform records still land');
 
     // The account authenticates other domains, but not this brand's
     const noDomain = await run({
       sendgridApi: fakeSendgrid({ domains: [{ domain: 'other-brand.test', dns: { mail_cname: { data: 'u9.wl9.sendgrid.net' } } }] }),
     });
-    expect(noDomain.sendgridRecords.length).toBe(0);
-    expect(noDomain.logs).toMatch(/no authenticated domain for /);
-    expect(noDomain.logs).toMatch(new RegExp(DOMAIN.replace('.', '\\.')));
+    assert.strictEqual(noDomain.sendgridRecords.length, 0);
+    assert.match(noDomain.logs, /no authenticated domain for /);
+    assert.match(noDomain.logs, new RegExp(DOMAIN.replace('.', '\\.')));
 
     // A mail_cname that is not the u<id>.<whitelabel> shape — the warning names it
     const malformed = await run({
       sendgridApi: fakeSendgrid({ domains: [{ domain: DOMAIN, dns: { mail_cname: { data: 'em1234.fixture-brand.test' } } }] }),
     });
-    expect(malformed.sendgridRecords.length, 'a guessed host would poison every SendGrid record').toBe(0);
-    expect(malformed.logs).toMatch(/domain-auth host /);
-    expect(malformed.logs).toMatch(/em1234\.fixture-brand\.test/);
+    assert.strictEqual(malformed.sendgridRecords.length, 0, 'a guessed host would poison every SendGrid record');
+    assert.match(malformed.logs, /domain-auth host /);
+    assert.match(malformed.logs, /em1234\.fixture-brand\.test/);
 
     // An unreachable SendGrid is survivable — the zone still reconciles
     const unreachable = await run({
       sendgridApi: { getAuthenticatedDomains: async () => { throw new Error('SendGrid API error (503): Service Unavailable'); } },
     });
-    expect(unreachable.sendgridRecords.length).toBe(0);
-    expect(unreachable.logs).toMatch(/could not read the domain authentication/);
-    expect(unreachable.logs).toMatch(/503/);
+    assert.strictEqual(unreachable.sendgridRecords.length, 0);
+    assert.match(unreachable.logs, /could not read the domain authentication/);
+    assert.match(unreachable.logs, /503/);
   });
 
   // #692: config is not a fallback for the live read. A brand that still carries
@@ -468,8 +469,8 @@ describe('edge', () => {
     await ensureDns(handlerContext(config, api, {}));
 
     const created = api.calls.filter((c) => c.method === 'POST').map((c) => c.body.name);
-    expect(!created.some((n) => /^(emailauth|emailurl|999|s[12]\._domainkey)\./.test(n)), 'the stale copy desired nothing').toBeTruthy();
-    expect(created.includes(DOMAIN), 'the platform records still land').toBeTruthy();
+    assert.ok(!created.some((n) => /^(emailauth|emailurl|999|s[12]\._domainkey)\./.test(n)), 'the stale copy desired nothing');
+    assert.ok(created.includes(DOMAIN), 'the platform records still land');
   });
 
   // #662 + #692: the wait is for a branding that EXISTS and has not validated
@@ -505,12 +506,12 @@ describe('edge', () => {
       }
     });
 
-    expect(result, 'the branding arrives from the campaigns service — a wait on it here would never end').not.toBe('WAITED');
+    assert.notStrictEqual(result, 'WAITED', 'the branding arrives from the campaigns service — a wait on it here would never end');
     const created = api.calls.find((c) => c.method === 'POST' && c.body.name === `emailurl.${DOMAIN}`);
-    expect(created.body.proxied, 'branding that does not exist never rides the proxy').toBe(false);
-    expect(result.status, 'nothing is PENDING — there is no branding to validate').toBe('success');
-    expect(logs).toMatch(/SendGrid has no link branding for that host yet/);
-    expect(logs, 'the line names who creates it').toMatch(/campaigns service creates and validates it later in this run/);
+    assert.strictEqual(created.body.proxied, false, 'branding that does not exist never rides the proxy');
+    assert.strictEqual(result.status, 'success', 'nothing is PENDING — there is no branding to validate');
+    assert.match(logs, /SendGrid has no link branding for that host yet/);
+    assert.match(logs, /campaigns service creates and validates it later in this run/, 'the line names who creates it');
   });
 
   test('dns-records: drift creates missing, updates SPF enforcement, deletes obsolete MX + wrong A', async () => {
@@ -537,21 +538,21 @@ describe('edge', () => {
 
     const result = await ensureDns(handlerContext(config, api));
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     // Creates: AAAA, www CNAME, DMARC = 3. The wrong-content A and the route MX
     // records converge on the NEXT run — existing records matching by name+type
     // block creation this run while the deletes clear them (faithful omega-
     // manager two-run convergence).
-    expect(result.output.dns.created.length).toBe(3);
-    expect(result.output.dns.updated.length).toBe(1);
-    expect(result.output.dns.deleted.length).toBe(2);
-    expect(result.output.dns.errors.length).toBe(0);
+    assert.strictEqual(result.output.dns.created.length, 3);
+    assert.strictEqual(result.output.dns.updated.length, 1);
+    assert.strictEqual(result.output.dns.deleted.length, 2);
+    assert.strictEqual(result.output.dns.errors.length, 0);
 
     const patched = api.call('PATCH', '/zones/zone-1/dns_records/t1');
-    expect(patched.body.content.endsWith('-all"')).toBeTruthy();
+    assert.ok(patched.body.content.endsWith('-all"'));
     // No SendGrid/BIMI records invented (not configured)
     const created = api.calls.filter((c) => c.method === 'POST').map((c) => c.body.name);
-    expect(!created.some((n) => n.includes('emailauth') || n.includes('_bimi'))).toBeTruthy();
+    assert.ok(!created.some((n) => n.includes('emailauth') || n.includes('_bimi')));
   });
 
   test('dns-records: dry-run reports planned counts with zero mutations', async () => {
@@ -562,9 +563,9 @@ describe('edge', () => {
 
     const result = await ensureDns(handlerContext(brandConfig(), api, { options: { dryRun: true } }));
 
-    expect(api.mutations()).toStrictEqual([]);
+    assert.deepStrictEqual(api.mutations(), []);
     // A, AAAA, www, SPF, DMARC (no email provider → no MX)
-    expect(result.output.dns.planned.create).toBe(5);
+    assert.strictEqual(result.output.dns.planned.create, 5);
   });
 
   // #692: the domain-auth read is a READ, so a dry run does it too and plans the
@@ -583,10 +584,10 @@ describe('edge', () => {
       }));
     });
 
-    expect(api.mutations()).toStrictEqual([]);
+    assert.deepStrictEqual(api.mutations(), []);
     // The 5 platform records + emailauth, the owner CNAME, emailurl, 2 DKIM keys
-    expect(result.output.dns.planned.create).toBe(10);
-    expect(logs).toMatch(/SendGrid domain auth read live: u123\.wl001\.sendgrid\.net/);
+    assert.strictEqual(result.output.dns.planned.create, 10);
+    assert.match(logs, /SendGrid domain auth read live: u123\.wl001\.sendgrid\.net/);
   });
 
   // ─── Zone settings ───────────────────────────────────────────────────────────
@@ -607,9 +608,9 @@ describe('edge', () => {
 
     const result = await ensureSettings(handlerContext(brandConfig(), api));
 
-    expect(result.output.settings.success).toStrictEqual(['ssl']);
-    expect(api.mutations().length).toBe(1);
-    expect(api.call('PATCH', '/zones/zone-1/settings/ssl').body).toStrictEqual({ value: 'full' });
+    assert.deepStrictEqual(result.output.settings.success, ['ssl']);
+    assert.strictEqual(api.mutations().length, 1);
+    assert.deepStrictEqual(api.call('PATCH', '/zones/zone-1/settings/ssl').body, { value: 'full' });
   });
 
   test('zone-settings: dry-run lists the plan, patches nothing', async () => {
@@ -626,8 +627,8 @@ describe('edge', () => {
 
     const result = await ensureSettings(handlerContext(brandConfig(), api, { options: { dryRun: true } }));
 
-    expect(result.output.settings.planned).toStrictEqual(['ssl']);
-    expect(api.mutations()).toStrictEqual([]);
+    assert.deepStrictEqual(result.output.settings.planned, ['ssl']);
+    assert.deepStrictEqual(api.mutations(), []);
   });
 
   // ─── Rulesets ────────────────────────────────────────────────────────────────
@@ -655,11 +656,11 @@ describe('edge', () => {
 
     const result = await ensureCacheRules(handlerContext(config, api));
 
-    expect(result.output.cacheRules.updated).toBe(true);
+    assert.strictEqual(result.output.cacheRules.updated, true);
     const put = api.call('PUT', '/zones/zone-1/rulesets/rs-cache');
-    expect(put.body.rules.length).toBe(config.edge.providers.cloudflare.cacheRules.length);
-    expect(put.body.rules[0].action_parameters.edge_ttl.default).toBe(cache.edgeTtl);
-    expect(!put.body.rules.some((rule) => rule.description === 'Old Rule Nobody Configured')).toBeTruthy();
+    assert.strictEqual(put.body.rules.length, config.edge.providers.cloudflare.cacheRules.length);
+    assert.strictEqual(put.body.rules[0].action_parameters.edge_ttl.default, cache.edgeTtl);
+    assert.ok(!put.body.rules.some((rule) => rule.description === 'Old Rule Nobody Configured'));
   });
 
   test('cache-rules: missing entrypoint ruleset is created via POST', async () => {
@@ -675,10 +676,10 @@ describe('edge', () => {
 
     const result = await ensureCacheRules(handlerContext(brandConfig(), api));
 
-    expect(result.output.cacheRules.updated).toBe(true);
+    assert.strictEqual(result.output.cacheRules.updated, true);
     const post = api.call('POST', '/zones/zone-1/rulesets');
-    expect(post.body.phase).toBe('http_request_cache_settings');
-    expect(post.body.rules.length).toBe(DEFAULTS.edge.providers.cloudflare.cacheRules.length);
+    assert.strictEqual(post.body.phase, 'http_request_cache_settings');
+    assert.strictEqual(post.body.rules.length, DEFAULTS.edge.providers.cloudflare.cacheRules.length);
   });
 
   // #751: the built site's every asset is content-hashed under /assets, so it is
@@ -689,15 +690,15 @@ describe('edge', () => {
     const assets = rules.find((rule) => rule.name === 'Assets: Cache for 1 Year');
     const html = rules.find((rule) => rule.name === 'HTML: Short Browser Cache');
 
-    expect(assets.edgeTtl).toBe(31536000);
-    expect(assets.browserTtl).toBe(31536000);
-    expect(assets.expression.includes('wildcard r"/assets/*"')).toBeTruthy();
+    assert.strictEqual(assets.edgeTtl, 31536000);
+    assert.strictEqual(assets.browserTtl, 31536000);
+    assert.ok(assets.expression.includes('wildcard r"/assets/*"'));
 
-    expect(html, 'the defaults carry an HTML rule').toBeTruthy();
-    expect(html.browserTtl).toBe(60);
-    expect(html.edgeTtl).toBe(7200);
+    assert.ok(html, 'the defaults carry an HTML rule');
+    assert.strictEqual(html.browserTtl, 60);
+    assert.strictEqual(html.edgeTtl, 7200);
     // Never the asset rule's paths — one path, one cache lifetime
-    expect(html.expression.includes('not starts_with(http.request.uri.path, "/assets/")')).toBeTruthy();
+    assert.ok(html.expression.includes('not starts_with(http.request.uri.path, "/assets/")'));
   });
 
   // Every loader of /build.js carries the build stamp, so the file caches like a
@@ -705,9 +706,9 @@ describe('edge', () => {
   test('cache-rules: the year-long assets rule also matches /build.js', () => {
     const assets = DEFAULTS.edge.providers.cloudflare.cacheRules.find((rule) => rule.name === 'Assets: Cache for 1 Year');
 
-    expect(assets.expression.includes('(http.request.uri.path eq "/build.js")')).toBeTruthy();
-    expect(assets.expression.includes('(http.request.uri.path wildcard r"/assets/*")')).toBeTruthy();
-    expect(assets.expression.includes('(http.request.uri.path eq "/__/auth/iframe.js")')).toBeTruthy();
+    assert.ok(assets.expression.includes('(http.request.uri.path eq "/build.js")'));
+    assert.ok(assets.expression.includes('(http.request.uri.path wildcard r"/assets/*")'));
+    assert.ok(assets.expression.includes('(http.request.uri.path eq "/__/auth/iframe.js")'));
   });
 
   test('cache-rules: a zone holding the old assets expression is updated to the new one in one PUT', async () => {
@@ -740,13 +741,13 @@ describe('edge', () => {
 
     const result = await ensureCacheRules(handlerContext(config, api));
 
-    expect(result, 'the reconcile saw a stale rule and wrote').toBeTruthy();
-    expect(result.output.cacheRules.updated).toBe(true);
-    expect(api.mutations().map((call) => `${call.method} ${call.endpoint}`)).toStrictEqual(['PUT /zones/zone-1/rulesets/rs-cache']);
+    assert.ok(result, 'the reconcile saw a stale rule and wrote');
+    assert.strictEqual(result.output.cacheRules.updated, true);
+    assert.deepStrictEqual(api.mutations().map((call) => `${call.method} ${call.endpoint}`), ['PUT /zones/zone-1/rulesets/rs-cache']);
     const written = api.mutations()[0].body.rules.find((rule) => rule.description === 'Assets: Cache for 1 Year');
-    expect(written.expression).not.toBe(OLD_ASSETS_EXPRESSION);
-    expect(written.expression).toBe(assets.expression);
-    expect(written.expression.includes('(http.request.uri.path eq "/build.js")')).toBeTruthy();
+    assert.notStrictEqual(written.expression, OLD_ASSETS_EXPRESSION);
+    assert.strictEqual(written.expression, assets.expression);
+    assert.ok(written.expression.includes('(http.request.uri.path eq "/build.js")'));
   });
 
   test('cache-rules: a brand declaring no rules still reconciles the framework defaults (#751)', async () => {
@@ -767,9 +768,9 @@ describe('edge', () => {
     await ensureCacheRules(handlerContext(config, api));
 
     const post = api.call('POST', '/zones/zone-1/rulesets');
-    expect(post.body.rules.map((rule) => rule.description)).toStrictEqual(['Assets: Cache for 1 Year', 'HTML: Short Browser Cache']);
-    expect(post.body.rules[0].action_parameters.browser_ttl.default).toBe(31536000);
-    expect(post.body.rules[1].action_parameters.browser_ttl.default).toBe(60);
+    assert.deepStrictEqual(post.body.rules.map((rule) => rule.description), ['Assets: Cache for 1 Year', 'HTML: Short Browser Cache']);
+    assert.strictEqual(post.body.rules[0].action_parameters.browser_ttl.default, 31536000);
+    assert.strictEqual(post.body.rules[1].action_parameters.browser_ttl.default, 60);
   });
 
   // Cache rules are ZONE-scoped, and the zone serves the api host too
@@ -781,16 +782,16 @@ describe('edge', () => {
     const html = rules.find((rule) => rule.name === 'HTML: Short Browser Cache');
     const assets = rules.find((rule) => rule.name === 'Assets: Cache for 1 Year');
 
-    expect(html.expression.includes('not starts_with(http.host, "api.")')).toBeTruthy();
+    assert.ok(html.expression.includes('not starts_with(http.host, "api.")'));
     // The other proxied non-site host: the SendGrid link-tracking CNAME, whose
     // extensionless click/open URLs must reach SendGrid every time.
-    expect(html.expression.includes('not starts_with(http.host, "emailurl.")')).toBeTruthy();
+    assert.ok(html.expression.includes('not starts_with(http.host, "emailurl.")'));
     // Every site host on the zone still matches: apex, www, and a subdomain
     // project served under the parent zone — so the guard is the api PREFIX,
     // never an equality on one host.
-    expect(!html.expression.includes('http.host eq')).toBeTruthy();
+    assert.ok(!html.expression.includes('http.host eq'));
     // The assets rule stays host-agnostic: both its paths are static files
-    expect(!assets.expression.includes('http.host')).toBeTruthy();
+    assert.ok(!assets.expression.includes('http.host'));
   });
 
   test("cache-rules: a brand's own cacheRules replace the defaults entirely (#751)", () => {
@@ -800,7 +801,7 @@ describe('edge', () => {
 }
 `));
 
-    expect(config.edge.providers.cloudflare.cacheRules.map((rule) => rule.name)).toStrictEqual(['Only Mine']);
+    assert.deepStrictEqual(config.edge.providers.cloudflare.cacheRules.map((rule) => rule.name), ['Only Mine']);
   });
 
   // #754: 0 is a real TTL, not "unset". `browserTtl: 0` is a brand saying "hold
@@ -830,10 +831,10 @@ describe('edge', () => {
     await ensureCacheRules(handlerContext(config, api));
 
     const post = api.call('POST', '/zones/zone-1/rulesets');
-    expect(post.body.rules[0].action_parameters.browser_ttl.default).toBe(0);
-    expect(post.body.rules[0].action_parameters.edge_ttl.default).toBe(7200);
-    expect(post.body.rules[1].action_parameters.browser_ttl.default).toBe(0);
-    expect(post.body.rules[1].action_parameters.edge_ttl.default).toBe(0);
+    assert.strictEqual(post.body.rules[0].action_parameters.browser_ttl.default, 0);
+    assert.strictEqual(post.body.rules[0].action_parameters.edge_ttl.default, 7200);
+    assert.strictEqual(post.body.rules[1].action_parameters.browser_ttl.default, 0);
+    assert.strictEqual(post.body.rules[1].action_parameters.edge_ttl.default, 0);
   });
 
   // A rule already at 0 on the zone is converged: the diff must not see a
@@ -866,8 +867,8 @@ describe('edge', () => {
 
     const result = await ensureCacheRules(handlerContext(config, api));
 
-    expect(result).toBe(undefined);
-    expect(api.mutations()).toStrictEqual([]);
+    assert.strictEqual(result, undefined);
+    assert.deepStrictEqual(api.mutations(), []);
   });
 
   test('rules-redirect: a templated redirect is created with its computed target intact (#466)', async () => {
@@ -898,14 +899,14 @@ describe('edge', () => {
 
     const result = await ensureRedirect(handlerContext(config, api));
 
-    expect(result.output.redirect.updated).toBe(true);
+    assert.strictEqual(result.output.redirect.updated, true);
     const put = api.call('PUT', '/zones/zone-1/rulesets/rs-redirect');
-    expect(put.body.rules.length, 'the converged rule survives beside the new one').toBe(2);
+    assert.strictEqual(put.body.rules.length, 2, 'the converged rule survives beside the new one');
 
     const qr = put.body.rules.find((rule) => rule.description === QR_RULE.name);
-    expect(qr.action).toBe('redirect');
-    expect(qr.expression, 'the match is the edge filter expression, verbatim').toBe(QR_RULE.expression);
-    expect(qr.action_parameters.from_value).toStrictEqual({
+    assert.strictEqual(qr.action, 'redirect');
+    assert.strictEqual(qr.expression, QR_RULE.expression, 'the match is the edge filter expression, verbatim');
+    assert.deepStrictEqual(qr.action_parameters.from_value, {
       status_code: 301,
       // The target carries its own `?id=`, so an inbound querystring must NOT be
       // appended — that is what the key is for.
@@ -938,7 +939,7 @@ describe('edge', () => {
 
     const converged = fakeApi({ responses });
     await ensureRedirect(handlerContext(config, converged));
-    expect(converged.mutations(), 'a converged ruleset is a zero-mutation read').toStrictEqual([]);
+    assert.deepStrictEqual(converged.mutations(), [], 'a converged ruleset is a zero-mutation read');
 
     // Drift the live status code so the dry run has something to plan.
     const drifted = fakeApi({ responses: structuredClone(responses) });
@@ -947,8 +948,8 @@ describe('edge', () => {
 
     const result = await ensureRedirect(handlerContext(config, drifted, { options: { dryRun: true } }));
 
-    expect(result.output.redirect.planned).toBe('update');
-    expect(drifted.mutations(), 'a dry run writes nothing').toStrictEqual([]);
+    assert.strictEqual(result.output.redirect.planned, 'update');
+    assert.deepStrictEqual(drifted.mutations(), [], 'a dry run writes nothing');
   });
 
   test('managed-transforms: enables only the drifted transform', async () => {
@@ -965,10 +966,10 @@ describe('edge', () => {
 
     const result = await ensureTransforms(handlerContext(brandConfig(), api));
 
-    expect(result.output.managedTransforms.updated).toBe(true);
+    assert.strictEqual(result.output.managedTransforms.updated, true);
     const patch = api.call('PATCH', '/zones/zone-1/managed_headers');
     const visitor = patch.body.managed_request_headers.find((h) => h.id === 'add_visitor_location_headers');
-    expect(visitor.enabled).toBe(true);
+    assert.strictEqual(visitor.enabled, true);
   });
 
   // ─── Email routing ───────────────────────────────────────────────────────────
@@ -980,7 +981,7 @@ describe('edge', () => {
     const api = fakeApi();
     await ensureEmailRouting(handlerContext(config, api));
 
-    expect(api.calls.length).toBe(0);
+    assert.strictEqual(api.calls.length, 0);
   });
 
   test('email-routing: converged catch-all + rules are a no-op', async () => {
@@ -1008,9 +1009,9 @@ describe('edge', () => {
 
     const result = await ensureEmailRouting(handlerContext(config, api));
 
-    expect(result.status).toBe('success');
-    expect(result.output.emailRouting.skipped).toBe(2);
-    expect(api.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.emailRouting.skipped, 2);
+    assert.deepStrictEqual(api.mutations(), []);
   });
 
   test('email-routing: unverified destination sends a verification email and returns warned (no interactive poll)', async () => {
@@ -1034,9 +1035,9 @@ describe('edge', () => {
 
     const result = await ensureEmailRouting(handlerContext(config, api));
 
-    expect(result.status).toBe('warned');
-    expect(result.output.emailRouting.unverified).toBe(1);
-    expect(api.call('POST', '/accounts/acct-1/email/routing/addresses')).toBeTruthy();
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.emailRouting.unverified, 1);
+    assert.ok(api.call('POST', '/accounts/acct-1/email/routing/addresses'));
   });
 
   // ─── Speed + workers ─────────────────────────────────────────────────────────
@@ -1051,7 +1052,7 @@ describe('edge', () => {
     });
 
     const result = await ensureSpeed(handlerContext(brandConfig(), api));
-    expect(result.status).toBe('skipped');
+    assert.strictEqual(result.status, 'skipped');
   });
 
   test('workers: no workers configured → no API traffic', async () => {
@@ -1060,8 +1061,8 @@ describe('edge', () => {
 
     const result = await ensureWorkers(handlerContext(brandConfig(), api));
 
-    expect(result).toBe(undefined);
-    expect(api.calls.length).toBe(0);
+    assert.strictEqual(result, undefined);
+    assert.strictEqual(api.calls.length, 0);
   });
 
   test('zone: pending zone with a manual registrar opens its nameserver page and polls until active', async () => {
@@ -1085,9 +1086,9 @@ describe('edge', () => {
       await tty.answer('Press Enter to open the squarespace nameserver settings', '\r');
       const result = await run;
 
-      expect(result.state.zoneId).toBe('zone-p');
-      expect(result.output.zone.status).toBe('active');
-      expect(opened).toStrictEqual([`https://account.squarespace.com/domains/managed/${DOMAIN}/dns/domain-nameservers`]);
+      assert.strictEqual(result.state.zoneId, 'zone-p');
+      assert.strictEqual(result.output.zone.status, 'active');
+      assert.deepStrictEqual(opened, [`https://account.squarespace.com/domains/managed/${DOMAIN}/dns/domain-nameservers`]);
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -1110,8 +1111,8 @@ describe('edge', () => {
     try {
       const result = await ensureZone(handlerContext(config, api));
 
-      expect(result.output.zone.status).toBe('pending');
-      expect(opened).toStrictEqual([]);
+      assert.strictEqual(result.output.zone.status, 'pending');
+      assert.deepStrictEqual(opened, []);
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -1150,11 +1151,11 @@ describe('edge', () => {
       await tty.answer('Press Enter to open the Cloudflare destination-addresses page', '\r');
       const result = await run;
 
-      expect(result.status).toBe('success');
-      expect(result.output.emailRouting.created).toBe(1);
-      expect(result.output.emailRouting.unverified).toBe(0);
-      expect(opened).toStrictEqual(['https://dash.cloudflare.com/acct-1/email-routing/destination-addresses']);
-      expect(attempts).toBe(2); // initial write + the poll's retry after verification
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.output.emailRouting.created, 1);
+      assert.strictEqual(result.output.emailRouting.unverified, 0);
+      assert.deepStrictEqual(opened, ['https://dash.cloudflare.com/acct-1/email-routing/destination-addresses']);
+      assert.strictEqual(attempts, 2); // initial write + the poll's retry after verification
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -1191,9 +1192,9 @@ describe('edge', () => {
       const result = await run;
 
       const created = api.calls.find((c) => c.method === 'POST' && c.body.name === `emailurl.${DOMAIN}`);
-      expect(created.body.proxied, 'validation landed mid-run — the record is written proxied, not on a rerun').toBe(true);
-      expect(result.status, 'nothing is owed to a second run').toBe('success');
-      expect(reads >= 3, 'SendGrid was re-asked on a later tick').toBeTruthy();
+      assert.strictEqual(created.body.proxied, true, 'validation landed mid-run — the record is written proxied, not on a rerun');
+      assert.strictEqual(result.status, 'success', 'nothing is owed to a second run');
+      assert.ok(reads >= 3, 'SendGrid was re-asked on a later tick');
     } finally {
       tty.close();
     }
@@ -1220,9 +1221,9 @@ describe('edge', () => {
       const result = await run;
 
       const created = api.calls.find((c) => c.method === 'POST' && c.body.name === `emailurl.${DOMAIN}`);
-      expect(created.body.proxied, 'still unvalidated — a proxied record would answer with Cloudflare IPs').toBe(false);
-      expect(result.status).toBe('warned');
-      expect(result.reason).toMatch(/has not validated the branded link/);
+      assert.strictEqual(created.body.proxied, false, 'still unvalidated — a proxied record would answer with Cloudflare IPs');
+      assert.strictEqual(result.status, 'warned');
+      assert.match(result.reason, /has not validated the branded link/);
     } finally {
       tty.close();
     }
@@ -1251,7 +1252,7 @@ describe('edge', () => {
       globalThis.fetch = originalFetch;
     }
 
-    expect(seen).toStrictEqual([
+    assert.deepStrictEqual(seen, [
       'https://us-central1-fixture-project.cloudfunctions.net/omega_api/user/signup?x=1',
       'https://api.fixture-brand.test/backend-manager/user/signup',
     ]);

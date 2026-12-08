@@ -3,7 +3,8 @@
  * strict { state, output, status, error } handler returns, state/output
  * accumulation across handlers, setup skip, stop-on-error.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -34,29 +35,29 @@ function stageService(handlers) {
 describe('runner', () => {
   // ─── splitReturn contract ────────────────────────────────────────────────────
   test('splitReturn: null/undefined are no-ops', () => {
-    expect(splitReturn(null)).toStrictEqual({ state: null, output: null });
-    expect(splitReturn(undefined)).toStrictEqual({ state: null, output: null });
+    assert.deepStrictEqual(splitReturn(null), { state: null, output: null });
+    assert.deepStrictEqual(splitReturn(undefined), { state: null, output: null });
   });
 
   test('splitReturn: routes state and output', () => {
     const { state, output } = splitReturn({ state: { id: 1 }, output: { count: 2 } }, 'op');
-    expect(state).toStrictEqual({ id: 1 });
-    expect(output).toStrictEqual({ count: 2 });
+    assert.deepStrictEqual(state, { id: 1 });
+    assert.deepStrictEqual(output, { count: 2 });
   });
 
   test('splitReturn: status/error are allowed metadata', () => {
     const { state, output } = splitReturn({ status: 'warned', error: 'x', output: { a: 1 } }, 'op');
-    expect(state).toBe(null);
-    expect(output).toStrictEqual({ a: 1 });
+    assert.strictEqual(state, null);
+    assert.deepStrictEqual(output, { a: 1 });
   });
 
   test('splitReturn: unknown top-level keys throw', () => {
-    expect(() => splitReturn({ projectId: 'leak' }, 'op')).toThrow(/invalid top-level key/);
+    assert.throws(() => splitReturn({ projectId: 'leak' }, 'op'), { message: /invalid top-level key/ });
   });
 
   test('splitReturn: arrays and scalars throw', () => {
-    expect(() => splitReturn([1], 'op')).toThrow(/returned an array/);
-    expect(() => splitReturn('nope', 'op')).toThrow(/returned string/);
+    assert.throws(() => splitReturn([1], 'op'), { message: /returned an array/ });
+    assert.throws(() => splitReturn('nope', 'op'), { message: /returned string/ });
   });
 
   test('runner: accumulates state + output across ensure handlers, later handlers see earlier state', async () => {
@@ -71,9 +72,9 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('success');
-    expect(result.state).toStrictEqual({ a: 1 });
-    expect(result.output).toStrictEqual({ ranA: true, sawA: 1 });
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.state, { a: 1 });
+    assert.deepStrictEqual(result.output, { ranA: true, sawA: 1 });
   });
 
   test('runner: pre-loaded serviceData is initial state (cross-service reads)', async () => {
@@ -87,9 +88,9 @@ describe('runner', () => {
       serviceData: { fromDisk: 'persisted-id' },
     });
 
-    expect(result.output.existing).toBe('persisted-id');
+    assert.strictEqual(result.output.existing, 'persisted-id');
     // Initial serviceData rides the state accumulator (it came FROM state.json)
-    expect(result.state.fromDisk).toBe('persisted-id');
+    assert.strictEqual(result.state.fromDisk, 'persisted-id');
   });
 
   test('runner: stops on first error, later operations never run', async () => {
@@ -104,9 +105,9 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('error');
-    expect(result.error).toMatch(/kaput/);
-    expect(result.output).toBe(null);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /kaput/);
+    assert.strictEqual(result.output, null);
   });
 
   test('runner: contract violation in a handler surfaces as operation error', async () => {
@@ -120,8 +121,8 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('error');
-    expect(result.error).toMatch(/invalid top-level key/);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /invalid top-level key/);
   });
 
   test('runner: warned status is sticky but never downgrades an error', async () => {
@@ -136,8 +137,8 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output).toStrictEqual({ findings: ['x'], ok: true });
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.output, { findings: ['x'], ok: true });
   });
 
   // ─── Consent gates are pending, not failures (#228) ──────────────────────────
@@ -153,10 +154,10 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.error).toBe(null);
-    expect(result.output.consent.needsInteractive).toMatch(/Google consent required/);
-    expect(result.output.ran, 'the operations after a pending gate still run').toBe(true);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.error, null);
+    assert.match(result.output.consent.needsInteractive, /Google consent required/);
+    assert.strictEqual(result.output.ran, true, 'the operations after a pending gate still run');
   });
 
   test('runner: a consent-required read throw warns, and nothing writes on top of the gate', async () => {
@@ -171,9 +172,9 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.list.needsInteractive).toMatch(/Google consent required/);
-    expect(result.output.wrote).toBe(undefined);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.output.list.needsInteractive, /Google consent required/);
+    assert.strictEqual(result.output.wrote, undefined);
   });
 
   test('runner: a consent-required transform throw warns instead of failing the service', async () => {
@@ -189,9 +190,9 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.list.needsInteractive).toMatch(/Google consent required/);
-    expect(result.output.wrote).toBe(undefined);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.output.list.needsInteractive, /Google consent required/);
+    assert.strictEqual(result.output.wrote, undefined);
   });
 
   test('runner: a consent-required write throw warns instead of failing the service', async () => {
@@ -205,9 +206,9 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.error).toBe(null);
-    expect(result.output.push.needsInteractive).toMatch(/Google consent required/);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.error, null);
+    assert.match(result.output.push.needsInteractive, /Google consent required/);
   });
 
   test('runner: setup can skip the whole service', async () => {
@@ -220,8 +221,8 @@ describe('runner', () => {
     });
     const result = await run({ operations: [{ name: 'anything', ensure: true }], serviceData: {} });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toBe('not configured');
+    assert.strictEqual(result.status, 'skipped');
+    assert.strictEqual(result.reason, 'not configured');
   });
 
   test('runner: write-only operation routes through the write handler', async () => {
@@ -235,8 +236,8 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('success');
-    expect(result.state.pushedId).toBe('w-1');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.state.pushedId, 'w-1');
   });
 
   // ─── Warned/failed operations are named, with their reason (#643) ────────────
@@ -252,8 +253,8 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.warned).toStrictEqual([
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.warned, [
       { operation: 'zone', reason: 'no zone available' },
       { operation: 'bare', reason: null },
     ]);
@@ -270,8 +271,8 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.status).toBe('error');
-    expect(result.failed).toStrictEqual([{ operation: 'boom', reason: 'kaput' }]);
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(result.failed, [{ operation: 'boom', reason: 'kaput' }]);
   });
 
   test('runner: a warned write operation is recorded under its operation name', async () => {
@@ -285,6 +286,6 @@ describe('runner', () => {
       serviceData: {},
     });
 
-    expect(result.warned).toStrictEqual([{ operation: 'push', reason: 'API declined the update' }]);
+    assert.deepStrictEqual(result.warned, [{ operation: 'push', reason: 'API declined the update' }]);
   });
 });

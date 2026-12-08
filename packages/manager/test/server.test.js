@@ -7,7 +7,8 @@
  * merge:false semantic — but it overwrote blindly on every run; the port
  * reads first), and the dry-run zero-mutation guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/server/index.js');
@@ -84,31 +85,31 @@ function runService(config, { db, options = {} } = {}) {
 describe('server', () => {
   // ─── Registry / defaults pins ────────────────────────────────────────────────
   test('server: registered after email with the brands operation', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('email') + 1]).toBe('server');
-    expect(OPERATIONS.server.map((o) => o.name)).toStrictEqual(['brands']);
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('email') + 1], 'server');
+    assert.deepStrictEqual(OPERATIONS.server.map((o) => o.name), ['brands']);
   });
 
   test('server: defaults are enabled-only (project comes from the service account)', () => {
-    expect(DEFAULTS.server).toStrictEqual({ enabled: true });
+    assert.deepStrictEqual(DEFAULTS.server, { enabled: true });
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('server: server.enabled = false skips the service', async () => {
     const result = await runService(brandConfig({ server: { enabled: false } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/server\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /server\.enabled/);
   });
 
   test('server: scalar server: false skips the service', async () => {
     const result = await runService(brandConfig({ server: false }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/server\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /server\.enabled/);
   });
 
   test('server: skips without SERVER_SERVICE_ACCOUNT in .env', async () => {
     const result = await runService(brandConfig()); // no injected db → the creds check applies
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/SERVER_SERVICE_ACCOUNT/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /SERVER_SERVICE_ACCOUNT/);
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
@@ -117,12 +118,12 @@ describe('server', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(db.reads()).toStrictEqual([DOC_PATH]);
-    expect(result.output.brands.synced).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.deepStrictEqual(db.reads(), [DOC_PATH]);
+    assert.strictEqual(result.output.brands.synced, true);
     // no durable state — the registry doc IS the sync target
-    expect(result.state).toBe(null);
+    assert.strictEqual(result.state, null);
   });
 
   test('server: key order differences are not drift', async () => {
@@ -141,8 +142,8 @@ describe('server', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
   });
 
   // ─── brands ──────────────────────────────────────────────────────────────────
@@ -151,10 +152,10 @@ describe('server', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     // Exact full-document write: payment/analytics/targets/server never cross
-    expect(db.mutations().map((c) => c.args)).toStrictEqual([[DOC_PATH, desiredDoc()]]);
-    expect(result.output.brands.created).toBe(true);
+    assert.deepStrictEqual(db.mutations().map((c) => c.args), [[DOC_PATH, desiredDoc()]]);
+    assert.strictEqual(result.output.brands.created, true);
   });
 
   test('server: an absent sponsorships section is omitted from the document', async () => {
@@ -162,8 +163,8 @@ describe('server', () => {
 
     const result = await runService(brandConfig({ sponsorships: null }), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()[0].args[1]).toStrictEqual({ brand: BRAND, repo: REPO });
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations()[0].args[1], { brand: BRAND, repo: REPO });
   });
 
   test('server: drifted brand data is replace-written with the full document', async () => {
@@ -173,9 +174,9 @@ describe('server', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().map((c) => c.args)).toStrictEqual([[DOC_PATH, desiredDoc()]]);
-    expect(result.output.brands.updated).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations().map((c) => c.args), [[DOC_PATH, desiredDoc()]]);
+    assert.strictEqual(result.output.brands.updated, true);
   });
 
   test('server: a stale key in the registry entry is drift (replace removes it)', async () => {
@@ -186,8 +187,8 @@ describe('server', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().map((c) => c.args)).toStrictEqual([[DOC_PATH, desiredDoc()]]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations().map((c) => c.args), [[DOC_PATH, desiredDoc()]]);
   });
 
   test('server: a changed sponsorship price is drift', async () => {
@@ -197,8 +198,8 @@ describe('server', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().length).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(db.mutations().length, 1);
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
@@ -209,10 +210,10 @@ describe('server', () => {
 
     const result = await runService(brandConfig(), { db, options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(result.output.brands.planned).toBe('update');
-    expect(result.state).toBe(null);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.strictEqual(result.output.brands.planned, 'update');
+    assert.strictEqual(result.state, null);
   });
 
   test('server: dry run on a missing entry plans a create', async () => {
@@ -220,8 +221,8 @@ describe('server', () => {
 
     const result = await runService(brandConfig(), { db, options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(result.output.brands.planned).toBe('create');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.strictEqual(result.output.brands.planned, 'create');
   });
 });

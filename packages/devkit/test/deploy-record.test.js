@@ -7,7 +7,8 @@
  * loudly, and a brand still carrying retired config-shaped keys beside its
  * records keeps them untouched.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -58,17 +59,17 @@ describe('deploy-record', () => {
     const root = makeBrand();
     const targetDir = path.join(root, 'targets', 'web');
 
-    expect(readDeployRecord({ dir: targetDir, target: 'web' })).toBe(null);
+    assert.strictEqual(readDeployRecord({ dir: targetDir, target: 'web' }), null);
 
     const written = recordDeploy({ dir: targetDir, target: 'web', detail: { method: 'dispatch' } });
-    expect(written.at, 'stamped').toBeTruthy();
-    expect(written.method).toBe('dispatch');
+    assert.ok(written.at, 'stamped');
+    assert.strictEqual(written.method, 'dispatch');
 
     const records = readRecords(root);
-    expect(records.web.method, 'record lands at the BRAND root, not the target').toBe('dispatch');
+    assert.strictEqual(records.web.method, 'dispatch', 'record lands at the BRAND root, not the target');
 
-    expect(readDeployRecord({ dir: root, target: 'web' }).method).toBe('dispatch');
-    expect(readDeployRecord({ dir: targetDir, target: 'backend' }), 'target-scoped').toBe(null);
+    assert.strictEqual(readDeployRecord({ dir: root, target: 'web' }).method, 'dispatch');
+    assert.strictEqual(readDeployRecord({ dir: targetDir, target: 'backend' }), null, 'target-scoped');
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -79,11 +80,11 @@ describe('deploy-record', () => {
     recordDeploy({ dir: root, target: 'web', detail: { method: 'dispatch' } });
     recordDeploy({ dir: root, target: 'admin', detail: { method: 'direct' } });
 
-    expect(Object.keys(readRecords(root)).sort(), 'per-target records, distinct keys').toStrictEqual(['admin', 'web']);
+    assert.deepStrictEqual(Object.keys(readRecords(root)).sort(), ['admin', 'web'], 'per-target records, distinct keys');
 
-    expect(readDeployRecord({ dir: root, target: 'web' }).method).toBe('dispatch');
-    expect(readDeployRecord({ dir: root, target: 'admin' }).method).toBe('direct');
-    expect(readDeployRecord({ dir: root, target: 'cdn' }), 'a name the brand never deployed').toBe(null);
+    assert.strictEqual(readDeployRecord({ dir: root, target: 'web' }).method, 'dispatch');
+    assert.strictEqual(readDeployRecord({ dir: root, target: 'admin' }).method, 'direct');
+    assert.strictEqual(readDeployRecord({ dir: root, target: 'cdn' }), null, 'a name the brand never deployed');
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -95,8 +96,8 @@ describe('deploy-record', () => {
     recordDeploy({ dir: root, target: 'web' });
 
     const records = readRecords(root);
-    expect(records.backend.at, 'other targets survive').toBeTruthy();
-    expect(records.web.at).toBeTruthy();
+    assert.ok(records.backend.at, 'other targets survive');
+    assert.ok(records.web.at);
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -108,8 +109,8 @@ describe('deploy-record', () => {
     recordDeploy({ dir: root, target: 'web', detail: { method: 'direct' } });
 
     const state = readState(root);
-    expect(state.install, 'other fact kinds are read-through, never rewritten').toStrictEqual({ lastCheck: '2026-08-22T00:00:00.000Z', packages: ['web'] });
-    expect(state.deploy.web.method, 'the deploy section is the only one this module writes').toBe('direct');
+    assert.deepStrictEqual(state.install, { lastCheck: '2026-08-22T00:00:00.000Z', packages: ['web'] }, 'other fact kinds are read-through, never rewritten');
+    assert.strictEqual(state.deploy.web.method, 'direct', 'the deploy section is the only one this module writes');
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -120,19 +121,19 @@ describe('deploy-record', () => {
 
     const { result, lines } = capture(() => readDeployRecord({ dir: root, target: 'backend' }));
 
-    expect(result.method, 'the old record is not lost').toBe('firebase');
-    expect(readRecords(root).backend, 'adopted whole, stamps intact').toStrictEqual({ at: '2026-08-01T00:00:00.000Z', method: 'firebase' });
-    expect(fs.existsSync(path.join(root, '.omega', 'deploys.json')), 'the old file is removed').toBe(false);
+    assert.strictEqual(result.method, 'firebase', 'the old record is not lost');
+    assert.deepStrictEqual(readRecords(root).backend, { at: '2026-08-01T00:00:00.000Z', method: 'firebase' }, 'adopted whole, stamps intact');
+    assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'deploys.json')), false, 'the old file is removed');
 
-    expect(lines.length, 'ONE line, not a per-record chorus').toBe(1);
-    expect(lines[0], 'the log-tag convention').toMatch(/\[@omega\.js\/devkit:deploy-record\]/);
-    expect(lines[0], 'names what was adopted').toMatch(/deploys\.json/);
-    expect(lines[0], 'names where it landed').toMatch(/state\.json/);
-    expect(lines[0], 'says the old file went').toMatch(/removed/);
+    assert.strictEqual(lines.length, 1, 'ONE line, not a per-record chorus');
+    assert.match(lines[0], /\[@omega\.js\/devkit:deploy-record\]/, 'the log-tag convention');
+    assert.match(lines[0], /deploys\.json/, 'names what was adopted');
+    assert.match(lines[0], /state\.json/, 'names where it landed');
+    assert.match(lines[0], /removed/, 'says the old file went');
 
     const quiet = capture(() => recordDeploy({ dir: root, target: 'web' }));
-    expect(quiet.lines, 'adoption is ONE-TIME — the next write is silent').toStrictEqual([]);
-    expect(readRecords(root).backend.method, 'the adopted record survives the next write').toBe('firebase');
+    assert.deepStrictEqual(quiet.lines, [], 'adoption is ONE-TIME — the next write is silent');
+    assert.strictEqual(readRecords(root).backend.method, 'firebase', 'the adopted record survives the next write');
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -143,8 +144,8 @@ describe('deploy-record', () => {
 
     const { lines } = capture(() => recordDeploy({ dir: root, target: 'web' }));
 
-    expect(fs.existsSync(path.join(root, '.omega', 'deploys.json')), 'the empty husk still goes').toBe(false);
-    expect(lines, 'nothing was adopted, so nothing is announced').toStrictEqual([]);
+    assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'deploys.json')), false, 'the empty husk still goes');
+    assert.deepStrictEqual(lines, [], 'nothing was adopted, so nothing is announced');
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -158,17 +159,17 @@ describe('deploy-record', () => {
     });
 
     const { result, lines } = capture(() => readDeployRecord({ dir: root, target: 'backend' }));
-    expect(result.method, 'the record is already home — read in place, no adoption').toBe('firebase');
-    expect(lines, 'nothing moved, so nothing is announced').toStrictEqual([]);
+    assert.strictEqual(result.method, 'firebase', 'the record is already home — read in place, no adoption');
+    assert.deepStrictEqual(lines, [], 'nothing moved, so nothing is announced');
 
     const quiet = capture(() => recordDeploy({ dir: root, target: 'web', detail: { method: 'direct' } }));
-    expect(quiet.lines, 'the write is silent too').toStrictEqual([]);
+    assert.deepStrictEqual(quiet.lines, [], 'the write is silent too');
 
     const state = readState(root);
-    expect(state.deploy.backend.method, 'the existing record survives the write').toBe('firebase');
-    expect(state.deploy.web.method).toBe('direct');
-    expect(state.edge, 'retired content is the state-retirement migration\'s to move, never this module\'s').toStrictEqual({ zoneId: 'zone-abc' });
-    expect(state.search).toStrictEqual({ propertyUrl: 'sc-domain:fixture-brand.test' });
+    assert.strictEqual(state.deploy.backend.method, 'firebase', 'the existing record survives the write');
+    assert.strictEqual(state.deploy.web.method, 'direct');
+    assert.deepStrictEqual(state.edge, { zoneId: 'zone-abc' }, 'retired content is the state-retirement migration\'s to move, never this module\'s');
+    assert.deepStrictEqual(state.search, { propertyUrl: 'sc-domain:fixture-brand.test' });
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -179,10 +180,10 @@ describe('deploy-record', () => {
     writeLegacyDeploys(root, { web: { at: '2021-01-01T00:00:00.000Z', method: 'stale-file' }, desktop: { at: 'd' } });
 
     capture(() => {
-      expect(readDeployRecord({ dir: root, target: 'web' }).method, 'the newer write is the record').toBe('direct');
+      assert.strictEqual(readDeployRecord({ dir: root, target: 'web' }).method, 'direct', 'the newer write is the record');
     });
 
-    expect(readDeployRecord({ dir: root, target: 'desktop' }).at, 'the rest of the old file is still adopted').toBe('d');
+    assert.strictEqual(readDeployRecord({ dir: root, target: 'desktop' }).at, 'd', 'the rest of the old file is still adopted');
 
     fs.rmSync(root, { recursive: true, force: true });
   });

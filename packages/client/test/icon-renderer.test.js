@@ -10,7 +10,8 @@
  * convention — Node has no DOM and the package pulls in no jsdom); the SVG
  * that lands is produced by the REAL icon-core injectSvgAttributes pass.
  */
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const path = require('path');
 const { createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -82,7 +83,7 @@ describe('icon-renderer', () => {
     let beforeHookRun;
     const beforeHook = () => (beforeHookRun ||= Promise.resolve().then(() => (() => {
       // Guard against a targeted run testing stale output — dist is built by prepare.
-      expect(require('fs').existsSync(DIST_PATH), 'dist/modules/icon-renderer.js exists after prepare').toBeTruthy();
+      assert.ok(require('fs').existsSync(DIST_PATH), 'dist/modules/icon-renderer.js exists after prepare');
       ({ createIconRenderer } = require(DIST_PATH));
     })()));
 
@@ -95,12 +96,12 @@ describe('icon-renderer', () => {
       createIconRenderer({ resolve }).scan(makeRoot([icon]));
       await settle();
 
-      expect(calls).toStrictEqual(['solid/rocket']);
-      expect(icon.dataset.omegaFa).toBe('solid/rocket');
+      assert.deepStrictEqual(calls, ['solid/rocket']);
+      assert.strictEqual(icon.dataset.omegaFa, 'solid/rocket');
       // The REAL icon-core attribute injection is what lands in the DOM.
-      expect(icon.innerHTML.includes('<svg')).toBeTruthy();
-      expect(icon.innerHTML.includes('aria-hidden="true"')).toBeTruthy();
-      expect(icon.innerHTML.includes('viewBox="0 0 512 512"'), 'existing attributes survive').toBeTruthy();
+      assert.ok(icon.innerHTML.includes('<svg'));
+      assert.ok(icon.innerHTML.includes('aria-hidden="true"'));
+      assert.ok(icon.innerHTML.includes('viewBox="0 0 512 512"'), 'existing attributes survive');
     });
 
     test('icon-renderer > rendering > #619: renders the country-flag namespace through the same lookup', async () => {
@@ -112,9 +113,9 @@ describe('icon-renderer', () => {
       createIconRenderer({ resolve }).scan(makeRoot([flag]));
       await settle();
 
-      expect(calls).toStrictEqual(['flags/us']);
-      expect(flag.dataset.omegaFa).toBe('flags/us');
-      expect(flag.innerHTML.includes('<svg')).toBeTruthy();
+      assert.deepStrictEqual(calls, ['flags/us']);
+      assert.strictEqual(flag.dataset.omegaFa, 'flags/us');
+      assert.ok(flag.innerHTML.includes('<svg'));
     });
 
     test('icon-renderer > rendering > renders the root itself when the root IS an icon', async () => {
@@ -126,8 +127,8 @@ describe('icon-renderer', () => {
       createIconRenderer({ resolve }).scan(icon);
       await settle();
 
-      expect(calls).toStrictEqual(['brands/apple']);
-      expect(icon.dataset.omegaFa).toBe('brands/apple');
+      assert.deepStrictEqual(calls, ['brands/apple']);
+      assert.strictEqual(icon.dataset.omegaFa, 'brands/apple');
     });
 
     test('icon-renderer > rendering > resolves the family/base style pair, not just the base', async () => {
@@ -143,7 +144,7 @@ describe('icon-renderer', () => {
       createIconRenderer({ resolve }).scan(makeRoot(icons));
       await settle();
 
-      expect(calls.sort()).toStrictEqual(['regular/user', 'sharp-light/play', 'solid/rocket']);
+      assert.deepStrictEqual(calls.sort(), ['regular/user', 'sharp-light/play', 'solid/rocket']);
     });
 
     test('icon-renderer > rendering > caches by style/name — one transport call however many elements', async () => {
@@ -162,8 +163,8 @@ describe('icon-renderer', () => {
       renderer.scan(makeRoot(icons));
       await settle();
 
-      expect(calls.sort()).toStrictEqual(['regular/rocket', 'solid/rocket']);
-      expect(icons[1].innerHTML.includes('<svg')).toBe(true);
+      assert.deepStrictEqual(calls.sort(), ['regular/rocket', 'solid/rocket']);
+      assert.strictEqual(icons[1].innerHTML.includes('<svg'), true);
     });
 
     test('icon-renderer > missing icons never crash > an unknown icon leaves the element empty but MARKED', async () => {
@@ -175,8 +176,8 @@ describe('icon-renderer', () => {
       createIconRenderer({ resolve }).scan(makeRoot([icon]));
       await settle();
 
-      expect(icon.innerHTML).toBe('');
-      expect(icon.dataset.omegaFa).toBe('solid/not-a-real-icon');
+      assert.strictEqual(icon.innerHTML, '');
+      assert.strictEqual(icon.dataset.omegaFa, 'solid/not-a-real-icon');
     });
 
     test('icon-renderer > missing icons never crash > a transport that throws resolves to nothing, never a rejection', async () => {
@@ -188,8 +189,8 @@ describe('icon-renderer', () => {
       createIconRenderer({ resolve }).scan(makeRoot([icon]));
       await settle();
 
-      expect(icon.innerHTML).toBe('');
-      expect(icon.dataset.omegaFa).toBe('solid/rocket');
+      assert.strictEqual(icon.innerHTML, '');
+      assert.strictEqual(icon.dataset.omegaFa, 'solid/rocket');
     });
 
     test('icon-renderer > missing icons never crash > classes that parse to no valid icon are not rendered at all', async () => {
@@ -205,8 +206,8 @@ describe('icon-renderer', () => {
       createIconRenderer({ resolve }).scan(makeRoot(icons));
       await settle();
 
-      expect(calls).toStrictEqual([]);
-      expect(icons.map((icon) => icon.dataset.omegaFa)).toStrictEqual([undefined, undefined, undefined]);
+      assert.deepStrictEqual(calls, []);
+      assert.deepStrictEqual(icons.map((icon) => icon.dataset.omegaFa), [undefined, undefined, undefined]);
     });
 
     test('icon-renderer > re-render semantics > a changed class renders the new icon', async () => {
@@ -223,8 +224,8 @@ describe('icon-renderer', () => {
       renderer.scan(makeRoot([icon]));
       await settle();
 
-      expect(calls).toStrictEqual(['solid/rocket', 'regular/star']);
-      expect(icon.dataset.omegaFa).toBe('regular/star');
+      assert.deepStrictEqual(calls, ['solid/rocket', 'regular/star']);
+      assert.strictEqual(icon.dataset.omegaFa, 'regular/star');
     });
 
     test('icon-renderer > re-render semantics > an unchanged element is left alone — no clear, no re-resolve', async () => {
@@ -239,10 +240,10 @@ describe('icon-renderer', () => {
       const rendered = icon.innerHTML;
 
       renderer.scan(makeRoot([icon]));
-      expect(icon.innerHTML, 'never blanks between frames').toBe(rendered);
+      assert.strictEqual(icon.innerHTML, rendered, 'never blanks between frames');
       await settle();
 
-      expect(calls).toStrictEqual(['solid/rocket']);
+      assert.deepStrictEqual(calls, ['solid/rocket']);
     });
 
     test('icon-renderer > re-render semantics > dropping the icon NAME clears a previously rendered icon', async () => {
@@ -254,15 +255,15 @@ describe('icon-renderer', () => {
 
       renderer.scan(makeRoot([icon]));
       await settle();
-      expect(icon.innerHTML.includes('<svg')).toBeTruthy();
+      assert.ok(icon.innerHTML.includes('<svg'));
 
       // Modifiers only — still an fa- element, but no icon name left.
       icon.className = 'fa-2x fa-fw';
       renderer.scan(makeRoot([icon]));
       await settle();
 
-      expect(icon.innerHTML).toBe('');
-      expect(icon.dataset.omegaFa).toBe(undefined);
+      assert.strictEqual(icon.innerHTML, '');
+      assert.strictEqual(icon.dataset.omegaFa, undefined);
     });
 
     test('icon-renderer > re-render semantics > a class change mid-flight discards the stale SVG', async () => {
@@ -287,12 +288,12 @@ describe('icon-renderer', () => {
 
       gates.get('solid/slow')(RAW_SVG);
       await settle();
-      expect(icon.innerHTML, 'the stale answer never lands').toBe('');
+      assert.strictEqual(icon.innerHTML, '', 'the stale answer never lands');
 
       gates.get('solid/fast')(RAW_SVG);
       await settle();
-      expect(icon.innerHTML.includes('<svg'), 'the current answer does').toBeTruthy();
-      expect(icon.dataset.omegaFa).toBe('solid/fast');
+      assert.ok(icon.innerHTML.includes('<svg'), 'the current answer does');
+      assert.strictEqual(icon.dataset.omegaFa, 'solid/fast');
     });
 
     test('icon-renderer > re-render semantics > a detached element never receives its SVG', async () => {
@@ -309,7 +310,7 @@ describe('icon-renderer', () => {
       gates.get('solid/rocket')(RAW_SVG);
       await settle();
 
-      expect(icon.innerHTML).toBe('');
+      assert.strictEqual(icon.innerHTML, '');
     });
 
     {
@@ -364,15 +365,15 @@ describe('icon-renderer', () => {
           createIconRenderer({ resolve }).start(doc);
           await settle();
 
-          expect(observers.length).toBe(1);
-          expect(observers[0].target).toBe(doc.documentElement);
-          expect(observers[0].options).toStrictEqual({
+          assert.strictEqual(observers.length, 1);
+          assert.strictEqual(observers[0].target, doc.documentElement);
+          assert.deepStrictEqual(observers[0].options, {
             childList: true,
             subtree: true,
             attributes: true,
             attributeFilter: ['class'],
           });
-          expect(calls).toStrictEqual(['solid/rocket']);
+          assert.deepStrictEqual(calls, ['solid/rocket']);
         });
 
         test('icon-renderer > start / stop > an inserted element is scanned; a class mutation re-renders its target', async (t) => {
@@ -394,9 +395,9 @@ describe('icon-renderer', () => {
           observers[0].callback([{ type: 'attributes', target: changed }]);
           await settle();
 
-          expect(calls).toStrictEqual(['solid/plus', 'regular/star']);
-          expect(inserted.dataset.omegaFa).toBe('solid/plus');
-          expect(changed.dataset.omegaFa).toBe('regular/star');
+          assert.deepStrictEqual(calls, ['solid/plus', 'regular/star']);
+          assert.strictEqual(inserted.dataset.omegaFa, 'solid/plus');
+          assert.strictEqual(changed.dataset.omegaFa, 'regular/star');
         });
 
         test('icon-renderer > start / stop > a class mutation that removes every fa- class still clears the icon', async (t) => {
@@ -409,7 +410,7 @@ describe('icon-renderer', () => {
           const doc = makeDoc([icon]);
           createIconRenderer({ resolve }).start(doc);
           await settle();
-          expect(icon.innerHTML.includes('<svg')).toBeTruthy();
+          assert.ok(icon.innerHTML.includes('<svg'));
 
           // The element no longer matches i[class*="fa-"] — the data-omega-fa
           // half of the observer selector is what keeps the clear reachable.
@@ -417,8 +418,8 @@ describe('icon-renderer', () => {
           observers[0].callback([{ type: 'attributes', target: icon }]);
           await settle();
 
-          expect(icon.innerHTML).toBe('');
-          expect(icon.dataset.omegaFa).toBe(undefined);
+          assert.strictEqual(icon.innerHTML, '');
+          assert.strictEqual(icon.dataset.omegaFa, undefined);
         });
 
         test('icon-renderer > start / stop > a still-loading document defers until DOMContentLoaded', async (t) => {
@@ -433,14 +434,14 @@ describe('icon-renderer', () => {
           createIconRenderer({ resolve }).start(doc);
           await settle();
 
-          expect(observers.length).toBe(0);
-          expect(calls).toStrictEqual([]);
+          assert.strictEqual(observers.length, 0);
+          assert.deepStrictEqual(calls, []);
 
           doc.fire('DOMContentLoaded');
           await settle();
 
-          expect(observers.length).toBe(1);
-          expect(calls).toStrictEqual(['solid/rocket']);
+          assert.strictEqual(observers.length, 1);
+          assert.deepStrictEqual(calls, ['solid/rocket']);
         });
 
         test('icon-renderer > start / stop > start is idempotent and a doc-less environment is a no-op', async (t) => {
@@ -456,11 +457,11 @@ describe('icon-renderer', () => {
           renderer.start(doc);
           await settle();
 
-          expect(observers.length).toBe(1);
-          expect(calls).toStrictEqual(['solid/rocket']);
+          assert.strictEqual(observers.length, 1);
+          assert.deepStrictEqual(calls, ['solid/rocket']);
 
           createIconRenderer({ resolve }).start(null);
-          expect(observers.length).toBe(1);
+          assert.strictEqual(observers.length, 1);
         });
 
         test('icon-renderer > start / stop > stop disconnects the observer and drops the cache', async (t) => {
@@ -476,14 +477,14 @@ describe('icon-renderer', () => {
           await settle();
           renderer.stop();
 
-          expect(observers[0].disconnected).toBe(true);
+          assert.strictEqual(observers[0].disconnected, true);
 
           // A cleared cache means the next start really re-resolves...
           renderer.start(makeDoc([makeIcon('fa-solid fa-rocket')]));
           await settle();
 
-          expect(calls).toStrictEqual(['solid/rocket', 'solid/rocket']);
-          expect(observers.length, '...and starts a fresh observer').toBe(2);
+          assert.deepStrictEqual(calls, ['solid/rocket', 'solid/rocket']);
+          assert.strictEqual(observers.length, 2, '...and starts a fresh observer');
         });
 
         test('icon-renderer > start / stop > stop before start is harmless', async (t) => {
@@ -495,7 +496,7 @@ describe('icon-renderer', () => {
 
           createIconRenderer({ resolve }).stop();
 
-          expect(observers.length).toBe(0);
+          assert.strictEqual(observers.length, 0);
         });
     }
   }
@@ -516,7 +517,7 @@ describe('icon-renderer', () => {
     test('Icons (omega.icons) > refuses a scan before start() binds a transport', async () => {
       await beforeHook2();
       await beforeEachHook();
-      expect(() => new Icons().scan(makeRoot([]))).toThrow(/before icons\.start\(\)/);
+      assert.throws(() => new Icons().scan(makeRoot([])), { message: /before icons\.start\(\)/ });
     });
 
     test('Icons (omega.icons) > renders through the transport start() bound, and keeps it on a second start()', async () => {
@@ -532,9 +533,9 @@ describe('icon-renderer', () => {
       icons.scan(makeRoot([icon]));
       await settle();
 
-      expect(first.calls, 'the first transport answers').toStrictEqual(['solid/rocket']);
-      expect(second.calls, 'a second start() binds nothing new').toStrictEqual([]);
-      expect(icon.innerHTML.includes('<svg'), 'the icon rendered').toBeTruthy();
+      assert.deepStrictEqual(first.calls, ['solid/rocket'], 'the first transport answers');
+      assert.deepStrictEqual(second.calls, [], 'a second start() binds nothing new');
+      assert.ok(icon.innerHTML.includes('<svg'), 'the icon rendered');
     });
 
     test('Icons (omega.icons) > stop() drops the transport, so a later scan fails loudly until start() again', async () => {
@@ -545,7 +546,7 @@ describe('icon-renderer', () => {
       icons.start({ resolve: transport().resolve }, loadingDoc());
       icons.stop();
 
-      expect(() => icons.scan(makeRoot([]))).toThrow(/before icons\.start\(\)/);
+      assert.throws(() => icons.scan(makeRoot([])), { message: /before icons\.start\(\)/ });
     });
   }
 });

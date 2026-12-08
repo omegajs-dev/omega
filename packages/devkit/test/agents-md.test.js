@@ -5,7 +5,8 @@
  * path, every older shape converges, and a brand target keeps none. Real
  * directories in an os.tmpdir() scratch, no mocks.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -49,20 +50,20 @@ function recordingLogger() {
 describe('agents-md', () => {
   // ─── The import line and the scope walk ──────────────────────────────────────
   test('agents-md: the import line is the scope path to the manager\'s AGENTS.md', () => {
-    expect(IMPORT_LINE).toBe('@node_modules/@omega.js/manager/AGENTS.md');
+    assert.strictEqual(IMPORT_LINE, '@node_modules/@omega.js/manager/AGENTS.md');
   });
 
   test('agents-md: resolveImportLine walks up to a hoisted install and falls back to canonical', () => {
     const root = tmpdir();
     const brand = path.join(root, 'targets', 'my-brand');
     fs.mkdirSync(brand, { recursive: true });
-    expect(resolveImportLine(brand), 'nothing installed: the canonical project-local path').toBe(IMPORT_LINE);
+    assert.strictEqual(resolveImportLine(brand), IMPORT_LINE, 'nothing installed: the canonical project-local path');
 
     fs.mkdirSync(path.join(root, 'node_modules', '@omega.js', 'manager'), { recursive: true });
-    expect(resolveImportLine(brand), 'hoisted two levels up').toBe(`@../../${GUIDE_SUBPATH}`);
+    assert.strictEqual(resolveImportLine(brand), `@../../${GUIDE_SUBPATH}`, 'hoisted two levels up');
 
     fs.mkdirSync(path.join(brand, 'node_modules', '@omega.js', 'manager'), { recursive: true });
-    expect(resolveImportLine(brand), 'a project-local install wins').toBe(IMPORT_LINE);
+    assert.strictEqual(resolveImportLine(brand), IMPORT_LINE, 'a project-local install wins');
   });
 
   test('agents-md: an @omega.js dir without the manager never wins the scope walk', () => {
@@ -71,7 +72,7 @@ describe('agents-md', () => {
     const targetDir = path.join(root, 'targets', 'website');
     fs.mkdirSync(path.join(targetDir, 'node_modules', '@omega.js', 'web'), { recursive: true });
 
-    expect(resolveImportLine(targetDir)).toBe(`@../../${GUIDE_SUBPATH}`);
+    assert.strictEqual(resolveImportLine(targetDir), `@../../${GUIDE_SUBPATH}`);
   });
 
   // ─── The retired scope link ──────────────────────────────────────────────────
@@ -79,8 +80,8 @@ describe('agents-md', () => {
     const dir = tmpdir();
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), `@${RETIRED_SUBPATH}\n\n# Notes survive\n`);
 
-    expect(ensureAgentsMd(dir)).toBe('converged');
-    expect(read(dir, 'AGENTS.md')).toBe(shaped('# Notes survive\n'));
+    assert.strictEqual(ensureAgentsMd(dir), 'converged');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('# Notes survive\n'));
   });
 
   test('agents-md: removeRetiredLink removes the old scope link once, dangling or not', () => {
@@ -90,33 +91,33 @@ describe('agents-md', () => {
     const link = path.join(scope, 'AGENTS.md');
     fs.symlinkSync(path.join(brand, 'gone.md'), link);
 
-    expect(removeRetiredLink(brand, { dryRun: true })).toBe('removed');
-    expect(fs.lstatSync(link).isSymbolicLink(), 'a dry run removes nothing').toBeTruthy();
+    assert.strictEqual(removeRetiredLink(brand, { dryRun: true }), 'removed');
+    assert.ok(fs.lstatSync(link).isSymbolicLink(), 'a dry run removes nothing');
 
-    expect(removeRetiredLink(brand)).toBe('removed');
-    expect(fs.lstatSync(link, { throwIfNoEntry: false })).toBe(undefined);
-    expect(removeRetiredLink(brand)).toBe('absent');
-    expect(removeRetiredLink(tmpdir()), 'no scope at all').toBe('absent');
+    assert.strictEqual(removeRetiredLink(brand), 'removed');
+    assert.strictEqual(fs.lstatSync(link, { throwIfNoEntry: false }), undefined);
+    assert.strictEqual(removeRetiredLink(brand), 'absent');
+    assert.strictEqual(removeRetiredLink(tmpdir()), 'absent', 'no scope at all');
   });
 
   // ─── ensureAgentsMd ──────────────────────────────────────────────────────────
   test('agents-md: missing AGENTS.md is created: the import under Default, an empty Custom section, no heading', () => {
     const dir = tmpdir();
-    expect(ensureAgentsMd(dir)).toBe('created');
+    assert.strictEqual(ensureAgentsMd(dir), 'created');
 
-    expect(read(dir, 'AGENTS.md')).toBe(shaped());
-    expect(!read(dir, 'AGENTS.md').includes(EM_DASH), 'no em dash in the written AGENTS.md').toBeTruthy();
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped());
+    assert.ok(!read(dir, 'AGENTS.md').includes(EM_DASH), 'no em dash in the written AGENTS.md');
 
-    expect(ensureAgentsMd(dir)).toBe('present');
+    assert.strictEqual(ensureAgentsMd(dir), 'present');
   });
 
   test('agents-md: a stale-depth import in the Default section is healed, the Custom section untouched', () => {
     const dir = tmpdir();
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), shaped('# Notes survive\n', `@../../${GUIDE_SUBPATH}`));
 
-    expect(ensureAgentsMd(dir)).toBe('healed');
-    expect(read(dir, 'AGENTS.md')).toBe(shaped('# Notes survive\n'));
-    expect(ensureAgentsMd(dir)).toBe('present');
+    assert.strictEqual(ensureAgentsMd(dir), 'healed');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('# Notes survive\n'));
+    assert.strictEqual(ensureAgentsMd(dir), 'present');
   });
 
   test('agents-md: the import-on-line-1 shape converges: the skeleton heading drops, every other line lands under Custom in order', () => {
@@ -124,9 +125,9 @@ describe('agents-md', () => {
       const dir = tmpdir();
       fs.writeFileSync(path.join(dir, 'AGENTS.md'), `@../../${GUIDE_SUBPATH}\n<!-- keep this -->\n\n${heading}\n\nOur deploy needs the VPN up.\n\n## Later\n`);
 
-      expect(ensureAgentsMd(dir)).toBe('converged');
-      expect(read(dir, 'AGENTS.md')).toBe(shaped('<!-- keep this -->\n\nOur deploy needs the VPN up.\n\n## Later\n'));
-      expect(ensureAgentsMd(dir), 'a second run writes nothing').toBe('present');
+      assert.strictEqual(ensureAgentsMd(dir), 'converged');
+      assert.strictEqual(read(dir, 'AGENTS.md'), shaped('<!-- keep this -->\n\nOur deploy needs the VPN up.\n\n## Later\n'));
+      assert.strictEqual(ensureAgentsMd(dir), 'present', 'a second run writes nothing');
     }
   });
 
@@ -134,27 +135,27 @@ describe('agents-md', () => {
     const dir = tmpdir();
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), `${IMPORT_LINE}\n\n# The Daily Build: brand notes\n`);
 
-    expect(ensureAgentsMd(dir)).toBe('converged');
-    expect(read(dir, 'AGENTS.md')).toBe(shaped());
+    assert.strictEqual(ensureAgentsMd(dir), 'converged');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped());
   });
 
   test('agents-md: a hand-written file without the import converges, every line kept under Custom', () => {
     const dir = tmpdir();
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# My brand\n\nHand-written notes that must survive.\n');
 
-    expect(ensureAgentsMd(dir)).toBe('converged');
-    expect(read(dir, 'AGENTS.md')).toBe(shaped('# My brand\n\nHand-written notes that must survive.\n'));
-    expect(ensureAgentsMd(dir)).toBe('present');
+    assert.strictEqual(ensureAgentsMd(dir), 'converged');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('# My brand\n\nHand-written notes that must survive.\n'));
+    assert.strictEqual(ensureAgentsMd(dir), 'present');
   });
 
   test('agents-md: converging removes a stray mid-file copy of the import, no duplicates ever', () => {
     const dir = tmpdir();
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), `# Notes\n\n${IMPORT_LINE}\n\nMore notes.\n`);
 
-    expect(ensureAgentsMd(dir)).toBe('converged');
+    assert.strictEqual(ensureAgentsMd(dir), 'converged');
     const content = read(dir, 'AGENTS.md');
-    expect(content.split('\n').filter((line) => line.trim() === IMPORT_LINE).length).toBe(1);
-    expect(content).toBe(shaped('# Notes\n\nMore notes.\n'));
+    assert.strictEqual(content.split('\n').filter((line) => line.trim() === IMPORT_LINE).length, 1);
+    assert.strictEqual(content, shaped('# Notes\n\nMore notes.\n'));
   });
 
   // ─── The retired per-framework template converges ────────────────────────────
@@ -162,10 +163,10 @@ describe('agents-md', () => {
     const dir = tmpdir();
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), oldTemplate('\nOur deploy needs the VPN up.\n'));
 
-    expect(ensureAgentsMd(dir)).toBe('converged');
-    expect(read(dir, 'AGENTS.md')).toBe(shaped('Our deploy needs the VPN up.\n'));
+    assert.strictEqual(ensureAgentsMd(dir), 'converged');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('Our deploy needs the VPN up.\n'));
 
-    expect(ensureAgentsMd(dir), 'a converged file is the one shape: the next run is a no-op').toBe('present');
+    assert.strictEqual(ensureAgentsMd(dir), 'present', 'a converged file is the one shape: the next run is a no-op');
   });
 
   test('agents-md: an old template carrying only its shipped boilerplate converges to the fresh file', () => {
@@ -173,8 +174,8 @@ describe('agents-md', () => {
       const dir = tmpdir();
       fs.writeFileSync(path.join(dir, 'AGENTS.md'), custom);
 
-      expect(ensureAgentsMd(dir)).toBe('converged');
-      expect(read(dir, 'AGENTS.md')).toBe(shaped());
+      assert.strictEqual(ensureAgentsMd(dir), 'converged');
+      assert.strictEqual(read(dir, 'AGENTS.md'), shaped());
     }
   });
 
@@ -182,9 +183,9 @@ describe('agents-md', () => {
     const dir = tmpdir();
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), `${IMPORT_LINE}\n\n# Acme: project notes\n\nThe old template split on:\n${DEFAULT_MARKER}\n${CUSTOM_MARKER}\n`);
 
-    expect(ensureAgentsMd(dir)).toBe('converged');
-    expect(read(dir, 'AGENTS.md')).toBe(shaped(`The old template split on:\n${DEFAULT_MARKER}\n${CUSTOM_MARKER}\n`));
-    expect(ensureAgentsMd(dir)).toBe('present');
+    assert.strictEqual(ensureAgentsMd(dir), 'converged');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped(`The old template split on:\n${DEFAULT_MARKER}\n${CUSTOM_MARKER}\n`));
+    assert.strictEqual(ensureAgentsMd(dir), 'present');
   });
 
   test('agents-md: notes quoting the markdown markers inline take the converge path and lose nothing', () => {
@@ -192,27 +193,27 @@ describe('agents-md', () => {
     const notes = `# Acme\n\nWe split on \`${MD.defaultMarker}\` and \`${MD.customMarker}\`.\n`;
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), notes);
 
-    expect(ensureAgentsMd(dir)).toBe('converged');
-    expect(read(dir, 'AGENTS.md')).toBe(shaped(notes));
-    expect(ensureAgentsMd(dir)).toBe('present');
+    assert.strictEqual(ensureAgentsMd(dir), 'converged');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped(notes));
+    assert.strictEqual(ensureAgentsMd(dir), 'present');
   });
 
   test('agents-md: a title above the Default marker of a marked file moves to the top of Custom', () => {
     const dir = tmpdir();
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), `# Acme\n\n${shaped('Our deploy needs the VPN up.\n')}`);
 
-    expect(ensureAgentsMd(dir)).toBe('healed');
-    expect(read(dir, 'AGENTS.md')).toBe(shaped('# Acme\n\nOur deploy needs the VPN up.\n'));
-    expect(ensureAgentsMd(dir)).toBe('present');
+    assert.strictEqual(ensureAgentsMd(dir), 'healed');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('# Acme\n\nOur deploy needs the VPN up.\n'));
+    assert.strictEqual(ensureAgentsMd(dir), 'present');
   });
 
   test('agents-md: a Custom section holding the import converges once, then is present', () => {
     const dir = tmpdir();
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), oldTemplate(`\n${IMPORT_LINE}\n\n# Acme: project notes\n\nOur deploy needs the VPN up.\n`));
 
-    expect(ensureAgentsMd(dir)).toBe('converged');
-    expect(read(dir, 'AGENTS.md')).toBe(shaped('Our deploy needs the VPN up.\n'));
-    expect(ensureAgentsMd(dir)).toBe('present');
+    assert.strictEqual(ensureAgentsMd(dir), 'converged');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('Our deploy needs the VPN up.\n'));
+    assert.strictEqual(ensureAgentsMd(dir), 'present');
   });
 
   test('agents-md: a dry run reports the convergence and the heal, and writes nothing', () => {
@@ -220,13 +221,13 @@ describe('agents-md', () => {
     const content = oldTemplate('\nkeep me\n');
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), content);
 
-    expect(ensureAgentsMd(dir, { dryRun: true })).toBe('converged');
-    expect(read(dir, 'AGENTS.md')).toBe(content);
+    assert.strictEqual(ensureAgentsMd(dir, { dryRun: true }), 'converged');
+    assert.strictEqual(read(dir, 'AGENTS.md'), content);
 
     const stale = shaped('', `@../${GUIDE_SUBPATH}`);
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), stale);
-    expect(ensureAgentsMd(dir, { dryRun: true })).toBe('healed');
-    expect(read(dir, 'AGENTS.md')).toBe(stale);
+    assert.strictEqual(ensureAgentsMd(dir, { dryRun: true }), 'healed');
+    assert.strictEqual(read(dir, 'AGENTS.md'), stale);
   });
 
   // ─── A brand target keeps none ───────────────────────────────────────────────
@@ -234,11 +235,11 @@ describe('agents-md', () => {
     for (const content of [shaped(), `${IMPORT_LINE}\n\n# web: project notes\n`, oldTemplate('')]) {
       const dir = tmpdir();
       fs.writeFileSync(path.join(dir, 'AGENTS.md'), content);
-      expect(retireAgentsMd(dir)).toBe('removed');
-      expect(fs.existsSync(path.join(dir, 'AGENTS.md'))).toBe(false);
+      assert.strictEqual(retireAgentsMd(dir), 'removed');
+      assert.strictEqual(fs.existsSync(path.join(dir, 'AGENTS.md')), false);
     }
 
-    expect(retireAgentsMd(tmpdir())).toBe('absent');
+    assert.strictEqual(retireAgentsMd(tmpdir()), 'absent');
   });
 
   test('agents-md: retireAgentsMd keeps a copy carrying consumer notes, any shape', () => {
@@ -246,8 +247,8 @@ describe('agents-md', () => {
       const dir = tmpdir();
       fs.writeFileSync(path.join(dir, 'AGENTS.md'), content);
 
-      expect(retireAgentsMd(dir)).toBe('kept');
-      expect(read(dir, 'AGENTS.md')).toBe(content);
+      assert.strictEqual(retireAgentsMd(dir), 'kept');
+      assert.strictEqual(read(dir, 'AGENTS.md'), content);
     }
   });
 
@@ -259,13 +260,13 @@ describe('agents-md', () => {
     const { lines, logger } = recordingLogger();
 
     scaffoldAgentsMd({ outputDir: dir, standalone: true, result, logger });
-    expect(read(dir, 'AGENTS.md')).toBe(shaped());
-    expect(result.written).toStrictEqual(['AGENTS.md']);
-    expect(lines.log.some((m) => m.includes('AGENTS.md')), 'the write is logged').toBeTruthy();
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped());
+    assert.deepStrictEqual(result.written, ['AGENTS.md']);
+    assert.ok(lines.log.some((m) => m.includes('AGENTS.md')), 'the write is logged');
 
     const again = engineResult();
     scaffoldAgentsMd({ outputDir: dir, standalone: true, result: again, logger });
-    expect(again, 'a rerun writes nothing').toStrictEqual({ written: [], merged: [], skipped: ['AGENTS.md'], removed: [] });
+    assert.deepStrictEqual(again, { written: [], merged: [], skipped: ['AGENTS.md'], removed: [] }, 'a rerun writes nothing');
   });
 
   test('agents-md: scaffoldAgentsMd converges a standalone old template loudly', () => {
@@ -276,9 +277,9 @@ describe('agents-md', () => {
     const { lines, logger } = recordingLogger();
 
     scaffoldAgentsMd({ outputDir: dir, standalone: true, result, logger });
-    expect(result.merged).toStrictEqual(['AGENTS.md']);
-    expect(lines.warn.some((m) => /Converged AGENTS\.md/.test(m)), 'the convergence warns').toBeTruthy();
-    expect(read(dir, 'AGENTS.md')).toBe(shaped('Our deploy needs the VPN up.\n'));
+    assert.deepStrictEqual(result.merged, ['AGENTS.md']);
+    assert.ok(lines.warn.some((m) => /Converged AGENTS\.md/.test(m)), 'the convergence warns');
+    assert.strictEqual(read(dir, 'AGENTS.md'), shaped('Our deploy needs the VPN up.\n'));
   });
 
   test('agents-md: scaffoldAgentsMd keeps a brand target free of AGENTS.md, never destroying notes', () => {
@@ -287,22 +288,22 @@ describe('agents-md', () => {
     const { lines, logger } = recordingLogger();
 
     scaffoldAgentsMd({ outputDir: dir, standalone: false, result, logger });
-    expect(fs.existsSync(path.join(dir, 'AGENTS.md')), 'a brand target never gets one').toBe(false);
+    assert.strictEqual(fs.existsSync(path.join(dir, 'AGENTS.md')), false, 'a brand target never gets one');
 
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), oldTemplate(''));
     scaffoldAgentsMd({ outputDir: dir, standalone: false, result, logger });
-    expect(result.removed).toStrictEqual(['AGENTS.md']);
-    expect(lines.warn.some((m) => /Retired AGENTS\.md/.test(m))).toBeTruthy();
+    assert.deepStrictEqual(result.removed, ['AGENTS.md']);
+    assert.ok(lines.warn.some((m) => /Retired AGENTS\.md/.test(m)));
 
     fs.writeFileSync(path.join(dir, 'AGENTS.md'), oldTemplate('\nOur deploy needs the VPN up.\n'));
     scaffoldAgentsMd({ outputDir: dir, standalone: false, result, logger });
-    expect(read(dir, 'AGENTS.md')).toMatch(/VPN/);
-    expect(lines.warn.some((m) => m.includes('consumer content')), 'a move-it-to-the-brand-root warning prints').toBeTruthy();
-    expect(!lines.warn.join('\n').includes(EM_DASH), 'no em dash in the messages').toBeTruthy();
+    assert.match(read(dir, 'AGENTS.md'), /VPN/);
+    assert.ok(lines.warn.some((m) => m.includes('consumer content')), 'a move-it-to-the-brand-root warning prints');
+    assert.ok(!lines.warn.join('\n').includes(EM_DASH), 'no em dash in the messages');
   });
 
   // ─── No CLAUDE.md: Claude Code reads AGENTS.md itself ────────────────────────
   test('agents-md: the lib carries no CLAUDE.md pointer helper', () => {
-    expect(Object.keys(agentsMd).filter((key) => /claude/i.test(key))).toStrictEqual([]);
+    assert.deepStrictEqual(Object.keys(agentsMd).filter((key) => /claude/i.test(key)), []);
   });
 });

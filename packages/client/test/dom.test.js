@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -18,8 +19,8 @@ describe('dom', () => {
       await beforeHook();
       await beforeEachHook();
       const dom = getOmega().dom;
-      expect(typeof dom.loadScript === 'function').toBeTruthy();
-      expect(typeof dom.ready === 'function').toBeTruthy();
+      assert.strictEqual(typeof dom.loadScript, 'function');
+      assert.strictEqual(typeof dom.ready, 'function');
     });
 
     test('DOM Module > ready should resolve immediately when DOM is complete', async () => {
@@ -33,9 +34,9 @@ describe('dom', () => {
       await beforeEachHook();
       try {
         await getOmega().dom.loadScript({});
-        expect.fail('Should have thrown');
+        assert.fail('Should have thrown');
       } catch (e) {
-        expect(e.message.includes('source is required')).toBeTruthy();
+        assert.ok(e.message.includes('source is required'));
       }
     });
 
@@ -57,8 +58,8 @@ describe('dom', () => {
 
       getOmega().dom.replaceChildren(el, 'a', 'b');
 
-      expect(calls).toStrictEqual(['innerHTML=""', 'append']);
-      expect(el.children).toStrictEqual(['a', 'b']);
+      assert.deepStrictEqual(calls, ['innerHTML=""', 'append']);
+      assert.deepStrictEqual(el.children, ['a', 'b']);
     });
   }
 });

@@ -10,7 +10,8 @@
  * level dies with the root, leaving a leaf only a whole-tree capture named.
  */
 
-const { describe, test, before, after, expect, until } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after, waitTimedOut, SPAWN_DEADLINE } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -31,6 +32,10 @@ const ROUTER = path.join(__dirname, '..', 'src', 'router.js');
 // The router process reads the fixture overlay; this side reads the bundled
 // layer alone, so a real user overlay cannot colour the expectations.
 const BUNDLED_ONLY = { overlayDir: path.join(os.tmpdir(), 'mcp-router-no-such-overlay') };
+
+// The router's 2s grace plus a margin. It must stay well under the 30s after
+// which the fixtures exit on their own, or a broken force would still pass.
+const GRACE_WINDOW = 5000;
 
 const schema = { type: 'object', properties: {} };
 
@@ -56,23 +61,6 @@ const alive = (pid) => {
   }
 };
 
-/**
- * Poll a condition until it holds, or give up.
- *
- * @param {Function} condition - Called until it answers truthy
- * @param {number} timeout - How long to keep asking, in ms
- * @returns {Promise<*>} Whatever the condition last answered
- */
-const waitFor = async (condition, timeout) => {
-  const deadline = Date.now() + timeout;
-  let answer = await condition();
-  while (!answer && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    answer = await condition();
-  }
-  return answer;
-};
-
 // A real shell with one child it reports itself, both ended once the case is done.
 const shellWithChild = async (t) => {
   const root = spawn('sh', ['-c', 'sleep 30 & echo $!; wait'], { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -87,7 +75,7 @@ const shellWithChild = async (t) => {
       }
     }
   });
-  expect(await until(() => Number(out.trim()) > 0), 'the shell never reported its child').toBe(true);
+  await t.waitFor(() => assert.ok(Number(out.trim()) > 0, 'the shell never reported its child'), { timeout: SPAWN_DEADLINE });
   return { root, child: Number(out.trim()) };
 };
 
@@ -146,63 +134,63 @@ describe('kill-tree', () => {
     const { root, child } = await shellWithChild(t);
 
     const captured = captureTree(root.pid).find((row) => row.pid === child);
-    expect(captured, `the capture never named the shell's child ${child}`).toBeTruthy();
+    assert.ok(captured, `the capture never named the shell's child ${child}`);
 
-    expect(sameProcess(captured, readProcessTable())).toBe(true);
+    assert.strictEqual(sameProcess(captured, readProcessTable()), true);
   });
 
   test('sameProcess is false for a captured id the live table no longer shows, or shows with another command', async (t) => {
     const { root, child } = await shellWithChild(t);
 
     const captured = captureTree(root.pid).find((row) => row.pid === child);
-    expect(captured, `the capture never named the shell's child ${child}`).toBeTruthy();
+    assert.ok(captured, `the capture never named the shell's child ${child}`);
 
     // The id handed to another program, while the captured one still runs under it.
-    expect(sameProcess({ ...captured, command: 'other-program --serve' }, readProcessTable()), 'another command').toBe(false);
+    assert.strictEqual(sameProcess({ ...captured, command: 'other-program --serve' }, readProcessTable()), false, 'another command');
 
     process.kill(child, 'SIGKILL');
-    expect(await until(() => !alive(child)), `the child ${child} never went`).toBe(true);
-    expect(sameProcess(captured, readProcessTable()), 'an absent id').toBe(false);
+    await t.waitFor(() => assert.ok(!alive(child), `the child ${child} never went`), { timeout: SPAWN_DEADLINE });
+    assert.strictEqual(sameProcess(captured, readProcessTable()), false, 'an absent id');
   });
 
-  test('an upstream grandchild does not outlive router__disable_upstream', async () => {
+  test('an upstream grandchild does not outlive router__disable_upstream', async (t) => {
     const result = await callTool('fixture-tree__ping', {});
-    expect(result.isError, result.text).toBe(false);
+    assert.strictEqual(result.isError, false, result.text);
 
     const pids = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
-    expect(alive(pids.server), 'the upstream child is running').toBeTruthy();
-    expect(alive(pids.grandchild), 'the grandchild it started is running').toBeTruthy();
+    assert.ok(alive(pids.server), 'the upstream child is running');
+    assert.ok(alive(pids.grandchild), 'the grandchild it started is running');
 
     const disabled = await callTool('router__disable_upstream', { name: 'fixture-tree' });
-    expect(disabled.isError, disabled.text).toBe(false);
+    assert.strictEqual(disabled.isError, false, disabled.text);
 
     // The root goes on close(); the grandchild it orphaned is what the grace
     // fallback exists for, so the window covers that grace plus a margin.
-    expect(await waitFor(() => !alive(pids.server), 5000), `the upstream child ${pids.server} is still alive`).toBeTruthy();
-    expect(await waitFor(() => !alive(pids.grandchild), 5000), `the grandchild ${pids.grandchild} is still alive`).toBeTruthy();
+    await t.waitFor(() => assert.ok(!alive(pids.server), `the upstream child ${pids.server} is still alive`), { timeout: GRACE_WINDOW });
+    await t.waitFor(() => assert.ok(!alive(pids.grandchild), `the grandchild ${pids.grandchild} is still alive`), { timeout: GRACE_WINDOW });
   });
 
-  test('a whole tree goes with a disabled upstream, not just its top level', async () => {
+  test('a whole tree goes with a disabled upstream, not just its top level', async (t) => {
     const result = await callTool('fixture-deep__ping', {});
-    expect(result.isError, result.text).toBe(false);
+    assert.strictEqual(result.isError, false, result.text);
 
     // The middle level writes the marker once it has started the leaf.
-    const deep = await waitFor(() => (fs.existsSync(deepMarker) ? JSON.parse(fs.readFileSync(deepMarker, 'utf8')) : null), 5000);
-    expect(deep, 'the fixture never reported its tree').toBeTruthy();
-    expect(alive(deep.mid) && alive(deep.leaf), 'both levels under the child are running').toBeTruthy();
+    await t.waitFor(() => assert.ok(fs.existsSync(deepMarker), 'the fixture never reported its tree'), { timeout: SPAWN_DEADLINE });
+    const deep = JSON.parse(fs.readFileSync(deepMarker, 'utf8'));
+    assert.ok(alive(deep.mid) && alive(deep.leaf), 'both levels under the child are running');
 
     const disabled = await callTool('router__disable_upstream', { name: 'fixture-deep' });
-    expect(disabled.isError, disabled.text).toBe(false);
+    assert.strictEqual(disabled.isError, false, disabled.text);
 
     // The middle dies with the root, so at grace time the leaf is an orphan two
     // levels from anything the router can walk to: only a capture of the whole
     // tree, taken before the close, still names it.
-    expect(await waitFor(() => !alive(deep.leaf), 5000), `the leaf ${deep.leaf} is still alive`).toBeTruthy();
+    await t.waitFor(() => assert.ok(!alive(deep.leaf), `the leaf ${deep.leaf} is still alive`), { timeout: GRACE_WINDOW });
   });
 
   test('a captured id whose live row shows another command is never forced', async (t) => {
     const result = await callTool('fixture-exec__ping', {});
-    expect(result.isError, result.text).toBe(false);
+    assert.strictEqual(result.isError, false, result.text);
 
     const watcher = Number(fs.readFileSync(execMarker, 'utf8').trim());
     t.after(() => {
@@ -214,12 +202,11 @@ describe('kill-tree', () => {
     });
 
     const disabled = await callTool('router__disable_upstream', { name: 'fixture-exec' });
-    expect(disabled.isError, disabled.text).toBe(false);
+    assert.strictEqual(disabled.isError, false, disabled.text);
 
-    const changed = await waitFor(() => readProcessTable().some((row) => row.pid === watcher && row.command === 'sleep 30'), 5000);
-    expect(changed, `the watcher ${watcher} never became another program`).toBe(true);
+    await t.waitFor(() => assert.ok(readProcessTable().some((row) => row.pid === watcher && row.command === 'sleep 30'), `the watcher ${watcher} never became another program`), { timeout: SPAWN_DEADLINE });
 
     // The 2s grace starts once close() returns, which the answer above waited for.
-    expect(await until(() => !alive(watcher), 3000), `the router forced ${watcher}, a captured id now running another command`).toBe(false);
+    await assert.rejects(t.waitFor(() => assert.ok(!alive(watcher)), { interval: 1, timeout: 3000 }), waitTimedOut, `the router forced ${watcher}, a captured id now running another command`);
   });
 });

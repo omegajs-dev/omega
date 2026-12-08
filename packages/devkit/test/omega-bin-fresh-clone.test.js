@@ -14,7 +14,8 @@
  * dist/ here (that is what a published install carries), so a monorepo checkout
  * needs its `npm run prepare` before this case is meaningful.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -58,12 +59,12 @@ describe('omega-bin-fresh-clone', () => {
       env: Object.assign({}, process.env, { OMEGA_SKIP_FRESHNESS: '1' }),
     });
 
-    expect(out.status, `the clone's omega bin exited ${out.status}\n${out.stderr}`).toBe(0);
-    expect(out.stderr, 'the backend CLI must never see a manager verb').not.toMatch(/Unknown command/);
-    expect(out.stdout).not.toMatch(/Unknown command/);
-    expect(out.stdout, 'the manager\'s own help answered').toMatch(/brand orchestration/);
-    expect(out.stdout, 'the verb the template README tells a stranger to run').toMatch(/omega onboard/);
-    expect(out.stderr).toMatch(/no target context found from [\s\S]*running @omega\.js\/manager/);
+    assert.strictEqual(out.status, 0, `the clone's omega bin exited ${out.status}\n${out.stderr}`);
+    assert.doesNotMatch(out.stderr, /Unknown command/, 'the backend CLI must never see a manager verb');
+    assert.doesNotMatch(out.stdout, /Unknown command/);
+    assert.match(out.stdout, /brand orchestration/, 'the manager\'s own help answered');
+    assert.match(out.stdout, /omega onboard/, 'the verb the template README tells a stranger to run');
+    assert.match(out.stderr, /no target context found from [\s\S]*running @omega\.js\/manager/);
 
     fs.rmSync(clone, { recursive: true, force: true });
   });

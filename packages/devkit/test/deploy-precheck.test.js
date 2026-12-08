@@ -11,7 +11,8 @@
  * ([#895](https://github.com/Omega-JS-Stack/omega/issues/895)).
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { runDeployPrecheck } = require('../src/deploy-precheck');
 
@@ -44,9 +45,9 @@ describe('deploy-precheck', () => {
 
     const result = await runDeployPrecheck({ projectDir: '/tmp/x', options: { secrets: false }, logger, steps: list });
 
-    expect(result).toStrictEqual({ skipped: 'opt-out' });
-    expect(ran, 'no step runs').toStrictEqual([]);
-    expect(lines.log.join('\n'), 'the opt-out is announced').toMatch(/--no-secrets/);
+    assert.deepStrictEqual(result, { skipped: 'opt-out' });
+    assert.deepStrictEqual(ran, [], 'no step runs');
+    assert.match(lines.log.join('\n'), /--no-secrets/, 'the opt-out is announced');
   });
 
   test('steps run in list order and `ran` names the ones that finished', async () => {
@@ -55,8 +56,8 @@ describe('deploy-precheck', () => {
 
     const result = await runDeployPrecheck({ projectDir: '/tmp/x', options: {}, logger, steps: list });
 
-    expect(ran).toStrictEqual(['first', 'second', 'third']);
-    expect(result.ran).toStrictEqual(ran);
+    assert.deepStrictEqual(ran, ['first', 'second', 'third']);
+    assert.deepStrictEqual(result.ran, ran);
   });
 
   test('a throwing step is a warning, not a stop — a precheck reports', async () => {
@@ -65,9 +66,9 @@ describe('deploy-precheck', () => {
 
     const result = await runDeployPrecheck({ projectDir: '/tmp/x', options: {}, logger, steps: list });
 
-    expect(ran, 'the run continues past the failure').toStrictEqual(['first', 'third']);
-    expect(result.ran, 'a failed step is not reported as run').toStrictEqual(['first', 'third']);
-    expect(lines.warn.join('\n')).toMatch(/boom failed during the deploy precheck \(non-fatal\): boom exploded/);
+    assert.deepStrictEqual(ran, ['first', 'third'], 'the run continues past the failure');
+    assert.deepStrictEqual(result.ran, ['first', 'third'], 'a failed step is not reported as run');
+    assert.match(lines.warn.join('\n'), /boom failed during the deploy precheck \(non-fatal\): boom exploded/);
   });
 
   test('every step gets the projectDir and the two loggers', async () => {
@@ -77,9 +78,9 @@ describe('deploy-precheck', () => {
 
     await runDeployPrecheck({ projectDir: '/tmp/target', options: {}, logger, steps: list });
 
-    expect(seen[0].projectDir).toBe('/tmp/target');
-    expect(lines.log).toStrictEqual(['hi']);
-    expect(lines.warn).toStrictEqual(['careful']);
+    assert.strictEqual(seen[0].projectDir, '/tmp/target');
+    assert.deepStrictEqual(lines.log, ['hi']);
+    assert.deepStrictEqual(lines.warn, ['careful']);
   });
 
   test('a FATAL step STOPS the run: the deploy never reaches its dispatch (#891)', async () => {
@@ -91,9 +92,9 @@ describe('deploy-precheck', () => {
       { name: 'third', run: () => ran.push('third') },
     ];
 
-    await expect((() => runDeployPrecheck({ projectDir: '/tmp/x', options: {}, logger, steps: list }))()).rejects.toThrow(/push-secrets failed during the deploy precheck: 3 secret\(s\) are empty/);
+    await assert.rejects((() => runDeployPrecheck({ projectDir: '/tmp/x', options: {}, logger, steps: list }))(), { message: /push-secrets failed during the deploy precheck: 3 secret\(s\) are empty/ });
 
-    expect(ran, 'nothing after the fatal step runs').toStrictEqual(['first']);
+    assert.deepStrictEqual(ran, ['first'], 'nothing after the fatal step runs');
   });
 
   test('dryRun reaches every step, and defaults to false (#895)', async () => {
@@ -104,6 +105,6 @@ describe('deploy-precheck', () => {
     await runDeployPrecheck({ projectDir: '/tmp/x', options: {}, logger, steps: list, dryRun: true });
     await runDeployPrecheck({ projectDir: '/tmp/x', options: {}, logger, steps: list });
 
-    expect(seen).toStrictEqual([true, false]);
+    assert.deepStrictEqual(seen, [true, false]);
   });
 });

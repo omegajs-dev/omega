@@ -2,7 +2,8 @@
 // (the installed entry, a link left a link) and resolvePackageRealDir (its
 // real path). Real dirs and real symlinks in a throwaway tree, no mocks.
 
-const { describe, test, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, after } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -30,23 +31,23 @@ describe('resolve-package-dir', () => {
 
   test('a hoisted copy is found from a nested target', () => {
     const expected = path.join(ROOT, 'node_modules', '@walk-test', 'hoisted');
-    expect(resolvePackageDir('@walk-test/hoisted', NESTED)).toBe(expected);
-    expect(resolvePackageRealDir('@walk-test/hoisted', NESTED)).toBe(expected);
+    assert.strictEqual(resolvePackageDir('@walk-test/hoisted', NESTED), expected);
+    assert.strictEqual(resolvePackageRealDir('@walk-test/hoisted', NESTED), expected);
   });
 
   test('the nearest copy wins over a hoisted one', () => {
     const expected = path.join(ROOT, 'apps', 'web', 'node_modules', '@walk-test', 'shadowed');
-    expect(resolvePackageDir('@walk-test/shadowed', NESTED)).toBe(expected);
-    expect(resolvePackageRealDir('@walk-test/shadowed', NESTED)).toBe(expected);
+    assert.strictEqual(resolvePackageDir('@walk-test/shadowed', NESTED), expected);
+    assert.strictEqual(resolvePackageRealDir('@walk-test/shadowed', NESTED), expected);
   });
 
   test('a linked copy: resolvePackageDir keeps the link, resolvePackageRealDir follows it', () => {
-    expect(resolvePackageDir('@walk-test/linked', NESTED)).toBe(path.join(ROOT, 'node_modules', '@walk-test', 'linked'));
-    expect(resolvePackageRealDir('@walk-test/linked', NESTED)).toBe(CHECKOUT);
+    assert.strictEqual(resolvePackageDir('@walk-test/linked', NESTED), path.join(ROOT, 'node_modules', '@walk-test', 'linked'));
+    assert.strictEqual(resolvePackageRealDir('@walk-test/linked', NESTED), CHECKOUT);
   });
 
   test('nothing installed returns null', () => {
-    expect(resolvePackageDir('@walk-test/missing', NESTED)).toBe(null);
-    expect(resolvePackageRealDir('@walk-test/missing', NESTED)).toBe(null);
+    assert.strictEqual(resolvePackageDir('@walk-test/missing', NESTED), null);
+    assert.strictEqual(resolvePackageRealDir('@walk-test/missing', NESTED), null);
   });
 });

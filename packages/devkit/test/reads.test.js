@@ -9,7 +9,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const reads = require('../src/reads.js');
 
@@ -36,33 +37,33 @@ describe('reads', () => {
     const root = fixture(t, { 'src/_includes/nav.json': '{}' });
     reads.openScope({ consumerDir: path.join(root, 'src') });
 
-    expect(reads.readdir(path.join(root, 'src', '_includes'))).toStrictEqual(['nav.json']);
-    expect(reads.recordedTargets()).toStrictEqual([{ dir: path.join(root, 'src', '_includes'), kind: 'reset' }]);
+    assert.deepStrictEqual(reads.readdir(path.join(root, 'src', '_includes')), ['nav.json']);
+    assert.deepStrictEqual(reads.recordedTargets(), [{ dir: path.join(root, 'src', '_includes'), kind: 'reset' }]);
   });
 
   test('a file read records its directory, never the file', (t) => {
     const root = fixture(t, { 'src/_includes/deep/nav.json': '{ "label": "hi" }' });
     reads.openScope({ consumerDir: path.join(root, 'src') });
 
-    expect(reads.read(path.join(root, 'src', '_includes', 'deep', 'nav.json'))).toBe('{ "label": "hi" }');
-    expect(dirsOf(reads.recordedTargets())).toStrictEqual([path.join(root, 'src', '_includes', 'deep')]);
+    assert.strictEqual(reads.read(path.join(root, 'src', '_includes', 'deep', 'nav.json')), '{ "label": "hi" }');
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'src', '_includes', 'deep')]);
   });
 
   test('a probe of a missing directory still arms the watch', (t) => {
     const root = fixture(t, { 'src/pages/index.html': 'page' });
     reads.openScope({ consumerDir: path.join(root, 'src') });
 
-    expect(reads.dirExists(path.join(root, 'src', '_includes'))).toBe(false);
-    expect(dirsOf(reads.recordedTargets()), 'a brand may author the dir mid-session — the reset must already be armed').toStrictEqual([path.join(root, 'src', '_includes')]);
+    assert.strictEqual(reads.dirExists(path.join(root, 'src', '_includes')), false);
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'src', '_includes')], 'a brand may author the dir mid-session — the reset must already be armed');
   });
 
   test('a file probe records the directory that would hold it', (t) => {
     const root = fixture(t, { 'src/_sections/toy/section.html': 'toy' });
     reads.openScope({ consumerDir: path.join(root, 'src') });
 
-    expect(reads.fileExists(path.join(root, 'src', '_sections', 'toy', 'section.html'))).toBe(true);
-    expect(reads.fileExists(path.join(root, 'src', '_sections', 'toy', 'section.json5'))).toBe(false);
-    expect(dirsOf(reads.recordedTargets()), 'both probes are the same directory — one target').toStrictEqual([path.join(root, 'src', '_sections', 'toy')]);
+    assert.strictEqual(reads.fileExists(path.join(root, 'src', '_sections', 'toy', 'section.html')), true);
+    assert.strictEqual(reads.fileExists(path.join(root, 'src', '_sections', 'toy', 'section.json5')), false);
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'src', '_sections', 'toy')], 'both probes are the same directory — one target');
   });
 
   test('the union is deduped across reads and probes', (t) => {
@@ -74,7 +75,7 @@ describe('reads', () => {
     reads.read(path.join(root, 'src', '_layouts', 'a.html'));
     reads.read(path.join(root, 'src', '_layouts', 'b.html'));
 
-    expect(dirsOf(reads.recordedTargets())).toStrictEqual([path.join(root, 'src', '_layouts')]);
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'src', '_layouts')]);
   });
 
   test('a path outside the consumer dir is recorded realpath-resolved', (t) => {
@@ -87,7 +88,7 @@ describe('reads', () => {
 
     reads.readdir(path.join(linked, 'core', '_layouts'));
 
-    expect(dirsOf(reads.recordedTargets()), 'Eleventy\'s watcher ignores node_modules wholesale — the resolved path sidesteps it (#134)').toStrictEqual([path.join(root, 'packaged', 'core', '_layouts')]);
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'packaged', 'core', '_layouts')], 'Eleventy\'s watcher ignores node_modules wholesale — the resolved path sidesteps it (#134)');
   });
 
   test('a MISSING path outside the consumer dir resolves through its nearest existing ancestor', (t) => {
@@ -102,7 +103,7 @@ describe('reads', () => {
     // exactly what Eleventy's watcher refuses to look through.
     reads.dirExists(path.join(linked, 'defaults', 'showcase'));
 
-    expect(dirsOf(reads.recordedTargets()), 'the node_modules form would arm a path Eleventy ignores wholesale (#134)').toStrictEqual([path.join(root, 'packaged', 'defaults', 'showcase')]);
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'packaged', 'defaults', 'showcase')], 'the node_modules form would arm a path Eleventy ignores wholesale (#134)');
   });
 
   test('a path inside the consumer dir is recorded as read', (t) => {
@@ -111,14 +112,14 @@ describe('reads', () => {
 
     reads.readdir(path.join(root, 'src', '_includes'));
 
-    expect(dirsOf(reads.recordedTargets())).toStrictEqual([path.join(root, 'src', '_includes')]);
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'src', '_includes')]);
   });
 
   test('reads outside a scope record nothing', (t) => {
     const root = fixture(t, { 'src/_includes/nav.json': '{}' });
 
-    expect(reads.readdir(path.join(root, 'src', '_includes')), 'the boot phase and omega build read through the helper too — recording is what goes away').toStrictEqual(['nav.json']);
-    expect(reads.recordedTargets()).toStrictEqual([]);
+    assert.deepStrictEqual(reads.readdir(path.join(root, 'src', '_includes')), ['nav.json'], 'the boot phase and omega build read through the helper too — recording is what goes away');
+    assert.deepStrictEqual(reads.recordedTargets(), []);
   });
 
   test('each scope records only its own reads', (t) => {
@@ -132,9 +133,9 @@ describe('reads', () => {
     reads.readdir(path.join(root, 'src', '_layouts'));
     const second = reads.closeScope();
 
-    expect(dirsOf(first)).toStrictEqual([path.join(root, 'src', '_includes')]);
-    expect(dirsOf(second)).toStrictEqual([path.join(root, 'src', '_layouts')]);
-    expect(reads.recordedTargets(), 'a closed scope records nothing more').toStrictEqual([]);
+    assert.deepStrictEqual(dirsOf(first), [path.join(root, 'src', '_includes')]);
+    assert.deepStrictEqual(dirsOf(second), [path.join(root, 'src', '_layouts')]);
+    assert.deepStrictEqual(reads.recordedTargets(), [], 'a closed scope records nothing more');
   });
 
   test('the armed handler receives the union when the scope closes', (t) => {
@@ -144,17 +145,17 @@ describe('reads', () => {
     reads.onNextScope((targets) => handled.push(targets));
     reads.openScope({ consumerDir: path.join(root, 'src') });
     reads.readdir(path.join(root, 'src', '_includes'));
-    expect(handled, 'the union is only complete once the scope closes').toStrictEqual([]);
+    assert.deepStrictEqual(handled, [], 'the union is only complete once the scope closes');
     reads.closeScope();
 
-    expect(handled.length).toBe(1);
-    expect(dirsOf(handled[0])).toStrictEqual([path.join(root, 'src', '_includes')]);
+    assert.strictEqual(handled.length, 1);
+    assert.deepStrictEqual(dirsOf(handled[0]), [path.join(root, 'src', '_includes')]);
 
     // Armed for ONE scope: the next config build arms its own handler.
     reads.openScope({ consumerDir: path.join(root, 'src') });
     reads.readdir(path.join(root, 'src', '_includes'));
     reads.closeScope();
-    expect(handled.length).toBe(1);
+    assert.strictEqual(handled.length, 1);
   });
 
   // ---- Lane B: the rescan kind (#200)
@@ -165,8 +166,8 @@ describe('reads', () => {
     reads.readdir(path.join(root, 'src', '_includes'));
     reads.rescan(() => reads.readdir(path.join(root, 'src', 'pages')));
 
-    expect(dirsOf(reads.recordedTargets()), 'a rescan dir on the reset lane would make every page edit rebuild the config').toStrictEqual([path.join(root, 'src', '_includes')]);
-    expect(dirsOf(reads.rescanTargets())).toStrictEqual([path.join(root, 'src', 'pages')]);
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'src', '_includes')], 'a rescan dir on the reset lane would make every page edit rebuild the config');
+    assert.deepStrictEqual(dirsOf(reads.rescanTargets()), [path.join(root, 'src', 'pages')]);
   });
 
   test('a rescan target re-runs its own capture', (t) => {
@@ -175,11 +176,11 @@ describe('reads', () => {
     const seen = [];
 
     reads.rescan(() => seen.push(reads.readdir(path.join(root, 'src', 'pages')).length));
-    expect(seen, 'the capture runs immediately — the recording is its side effect').toStrictEqual([1]);
+    assert.deepStrictEqual(seen, [1], 'the capture runs immediately — the recording is its side effect');
 
     fs.writeFileSync(path.join(root, 'src', 'pages', 'about.html'), 'page');
     reads.rescanTargets()[0].rerun();
-    expect(seen, 'the re-run reads the CURRENT filesystem, not the captured one').toStrictEqual([1, 2]);
+    assert.deepStrictEqual(seen, [1, 2], 'the re-run reads the CURRENT filesystem, not the captured one');
   });
 
   test('reads outside the capture go back to the reset lane', (t) => {
@@ -189,8 +190,8 @@ describe('reads', () => {
     reads.rescan(() => reads.readdir(path.join(root, 'src', 'pages')));
     reads.readdir(path.join(root, 'src', '_layouts'));
 
-    expect(dirsOf(reads.recordedTargets())).toStrictEqual([path.join(root, 'src', '_layouts')]);
-    expect(dirsOf(reads.rescanTargets())).toStrictEqual([path.join(root, 'src', 'pages')]);
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'src', '_layouts')]);
+    assert.deepStrictEqual(dirsOf(reads.rescanTargets()), [path.join(root, 'src', 'pages')]);
   });
 
   test('a dir read by both lanes stays a reset target', (t) => {
@@ -200,8 +201,8 @@ describe('reads', () => {
     reads.rescan(() => reads.readdir(path.join(root, 'src', '_layouts')));
     reads.readdir(path.join(root, 'src', '_layouts'));
 
-    expect(dirsOf(reads.recordedTargets()), 'the config itself depends on the dir — the reset is the stronger answer and covers the rescan too').toStrictEqual([path.join(root, 'src', '_layouts')]);
-    expect(reads.rescanTargets()).toStrictEqual([]);
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'src', '_layouts')], 'the config itself depends on the dir — the reset is the stronger answer and covers the rescan too');
+    assert.deepStrictEqual(reads.rescanTargets(), []);
   });
 
   test('a rescan probe of a missing dir still arms', (t) => {
@@ -210,7 +211,7 @@ describe('reads', () => {
 
     reads.rescan(() => reads.dirExists(path.join(root, 'src', '_posts')));
 
-    expect(dirsOf(reads.rescanTargets()), 'the first real post creates the dir — the rescan must already be armed').toStrictEqual([path.join(root, 'src', '_posts')]);
+    assert.deepStrictEqual(dirsOf(reads.rescanTargets()), [path.join(root, 'src', '_posts')], 'the first real post creates the dir — the rescan must already be armed');
   });
 
   test('the closing scope hands the rescan union to the armed handler too', (t) => {
@@ -223,8 +224,8 @@ describe('reads', () => {
     reads.rescan(() => reads.readdir(path.join(root, 'src', 'pages')));
     reads.closeScope();
 
-    expect(dirsOf(handled[0].targets)).toStrictEqual([path.join(root, 'src', '_layouts')]);
-    expect(dirsOf(handled[0].rescans)).toStrictEqual([path.join(root, 'src', 'pages')]);
+    assert.deepStrictEqual(dirsOf(handled[0].targets), [path.join(root, 'src', '_layouts')]);
+    assert.deepStrictEqual(dirsOf(handled[0].rescans), [path.join(root, 'src', 'pages')]);
   });
 
   // ---- Containment pruning (#200 Lane B)
@@ -236,7 +237,7 @@ describe('reads', () => {
     reads.fileExists(path.join(root, 'src', '_sections', 'toy', 'section.html'));
     reads.fileExists(path.join(root, 'src', '_sections', 'deep', 'nested', 'section.html'));
 
-    expect(dirsOf(reads.recordedTargets()), 'a watch target is recursive — a recorded descendant is the same target twice').toStrictEqual([path.join(root, 'src', '_sections')]);
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [path.join(root, 'src', '_sections')], 'a watch target is recursive — a recorded descendant is the same target twice');
   });
 
   test('disjoint dirs are never pruned', (t) => {
@@ -256,12 +257,12 @@ describe('reads', () => {
     reads.readdir(path.join(root, 'src', '_sections'));
     reads.readdir(path.join(root, 'src', '_sections-extra'));
 
-    expect(dirsOf(reads.recordedTargets()), 'no dir contains another — pruning must not swallow a sibling, prefix or not').toStrictEqual([
+    assert.deepStrictEqual(dirsOf(reads.recordedTargets()), [
       path.join(root, 'src', '_includes'),
       path.join(root, 'src', '_layouts'),
       path.join(root, 'src', '_sections'),
       path.join(root, 'src', '_sections-extra'),
-    ]);
+    ], 'no dir contains another — pruning must not swallow a sibling, prefix or not');
   });
 
   test('pruning keeps every scan behind the surviving rescan target', (t) => {
@@ -279,8 +280,8 @@ describe('reads', () => {
     });
 
     const targets = reads.rescanTargets();
-    expect(dirsOf(targets), 'pages/deep is covered by pages').toStrictEqual([path.join(root, 'src', 'pages')]);
+    assert.deepStrictEqual(dirsOf(targets), [path.join(root, 'src', 'pages')], 'pages/deep is covered by pages');
     targets[0].rerun();
-    expect(seen, 'the pruned dir\'s capture re-runs through the target that swallowed it').toStrictEqual(['outer', 'inner', 'outer', 'inner']);
+    assert.deepStrictEqual(seen, ['outer', 'inner', 'outer', 'inner'], 'the pruned dir\'s capture re-runs through the target that swallowed it');
   });
 });

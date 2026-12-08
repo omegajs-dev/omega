@@ -3,7 +3,8 @@
  * dispatch. Real execution, no mocks: committed fixtures for detection, an
  * os.tmpdir() scratch with a fake installed package for each dispatch case.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -208,12 +209,12 @@ describe('omega-bin', () => {
 
     for (const row of TARGET_TYPE_ROWS.filter((entry) => entry.framework)) {
       const targetDir = stage(row.id, row.framework);
-      expect(findTarget(targetDir), row.id).toStrictEqual({ kind: 'framework', name: row.framework, dir: targetDir });
+      assert.deepStrictEqual(findTarget(targetDir), { kind: 'framework', name: row.framework, dir: targetDir }, row.id);
     }
     for (const other of ['@omega.js/client', '@omega.js/mobile']) {
-      expect(findTarget(stage(other.split('/')[1], other)), `${other} is no target framework`).toBe(null);
+      assert.strictEqual(findTarget(stage(other.split('/')[1], other)), null, `${other} is no target framework`);
     }
-    expect(MANAGER).toBe('@omega.js/manager');
+    assert.strictEqual(MANAGER, '@omega.js/manager');
   });
 
   test('the verb table\'s twin of the target type rows matches config\'s rows: id, framework and walkRank, row for row', () => {
@@ -221,17 +222,17 @@ describe('omega-bin', () => {
     const twin = require('../src/verbs.js').TARGET_TYPE_TWIN;
     const rows = require('@omega.js/config/target-types').TARGET_TYPE_ROWS;
 
-    expect(twin.map(pick)).toStrictEqual(rows.map(pick));
+    assert.deepStrictEqual(twin.map(pick), rows.map(pick));
   });
 
   test('findTarget: web target via devDependency', () => {
     const hit = findTarget(path.join(BRAND, 'targets', 'site'));
-    expect(hit).toStrictEqual({ kind: 'framework', name: '@omega.js/web', dir: path.join(BRAND, 'targets', 'site') });
+    assert.deepStrictEqual(hit, { kind: 'framework', name: '@omega.js/web', dir: path.join(BRAND, 'targets', 'site') });
   });
 
   test('findTarget: backend target via target-root manifest (src/dist pillar — no functions/ peek)', () => {
     const hit = findTarget(path.join(BRAND, 'targets', 'backend-api'));
-    expect(hit).toStrictEqual({
+    assert.deepStrictEqual(hit, {
       kind: 'framework',
       name: '@omega.js/backend',
       dir: path.join(BRAND, 'targets', 'backend-api'),
@@ -240,39 +241,39 @@ describe('omega-bin', () => {
 
   test('findTarget: inside functions/ walks up to the target root', () => {
     const hit = findTarget(path.join(BRAND, 'targets', 'backend-api', 'functions'));
-    expect(hit.name).toBe('@omega.js/backend');
-    expect(hit.dir).toBe(path.join(BRAND, 'targets', 'backend-api'));
+    assert.strictEqual(hit.name, '@omega.js/backend');
+    assert.strictEqual(hit.dir, path.join(BRAND, 'targets', 'backend-api'));
   });
 
   test('findTarget: a deep (even nonexistent) dir inside a target walks up to the target its refusal names', () => {
     const hit = findTarget(path.join(BRAND, 'targets', 'site', 'src', 'pages', 'deep'));
-    expect(hit.name).toBe('@omega.js/web');
+    assert.strictEqual(hit.name, '@omega.js/web');
   });
 
   test('findTarget: standalone project (desktop devDep)', () => {
     const hit = findTarget(path.join(FIXTURES, 'standalone-project'));
-    expect(hit.name).toBe('@omega.js/desktop');
+    assert.strictEqual(hit.name, '@omega.js/desktop');
   });
 
   test('findTarget: no framework anywhere up the chain → null', () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-null-'));
-    expect(findTarget(scratch)).toBe(null);
+    assert.strictEqual(findTarget(scratch), null);
   });
 
   // ─── Brand-root detection (cp94b) ────────────────────────────────────────────
   test('findTarget: a brand root (config/omega.json5, no framework dep) → brand kind', () => {
     const hit = findTarget(path.join(DISPATCH, 'brand'));
-    expect(hit).toStrictEqual({ kind: 'brand', dir: path.join(DISPATCH, 'brand') });
+    assert.deepStrictEqual(hit, { kind: 'brand', dir: path.join(DISPATCH, 'brand') });
   });
 
   test('findTarget: deep non-target dir inside a brand walks up to the brand root', () => {
     const hit = findTarget(path.join(DISPATCH, 'brand', 'config'));
-    expect(hit).toStrictEqual({ kind: 'brand', dir: path.join(DISPATCH, 'brand') });
+    assert.deepStrictEqual(hit, { kind: 'brand', dir: path.join(DISPATCH, 'brand') });
   });
 
   test('findTarget: a target inside a brand still dispatches as the target (nearest context wins)', () => {
     const hit = findTarget(path.join(DISPATCH, 'brand', 'targets', 'site'));
-    expect(hit).toStrictEqual({
+    assert.deepStrictEqual(hit, {
       kind: 'framework',
       name: '@omega.js/web',
       dir: path.join(DISPATCH, 'brand', 'targets', 'site'),
@@ -281,25 +282,25 @@ describe('omega-bin', () => {
 
   test('findTarget: a target-of-brand config with no framework dep is skipped, resolving the brand above', () => {
     const hit = findTarget(path.join(DISPATCH, 'brand', 'targets', 'rogue'));
-    expect(hit).toStrictEqual({ kind: 'brand', dir: path.join(DISPATCH, 'brand') });
+    assert.deepStrictEqual(hit, { kind: 'brand', dir: path.join(DISPATCH, 'brand') });
   });
 
   test('findTarget: standalone consumer with BOTH framework dep and config → framework wins', () => {
     const hit = findTarget(path.join(DISPATCH, 'standalone-consumer'));
-    expect(hit.kind).toBe('framework');
-    expect(hit.name).toBe('@omega.js/desktop');
+    assert.strictEqual(hit.kind, 'framework');
+    assert.strictEqual(hit.name, '@omega.js/desktop');
   });
 
   test('isBrandRoot: true at a brand root, false for a target-of-brand config dir', () => {
-    expect(isBrandRoot(path.join(DISPATCH, 'brand'))).toBe(true);
-    expect(isBrandRoot(path.join(DISPATCH, 'brand', 'targets', 'rogue'))).toBe(false);
-    expect(isBrandRoot(path.join(DISPATCH, 'brand', 'targets', 'site'))).toBe(false);
+    assert.strictEqual(isBrandRoot(path.join(DISPATCH, 'brand')), true);
+    assert.strictEqual(isBrandRoot(path.join(DISPATCH, 'brand', 'targets', 'rogue')), false);
+    assert.strictEqual(isBrandRoot(path.join(DISPATCH, 'brand', 'targets', 'site')), false);
   });
 
   test('findTarget: inside a staged backend\'s dist/ walks up to the target root (#307)', () => {
     const { targetDir, distDir } = makeStagedBackend();
 
-    expect(findTarget(distDir)).toStrictEqual({
+    assert.deepStrictEqual(findTarget(distDir), {
       kind: 'framework',
       name: '@omega.js/backend',
       dir: targetDir,
@@ -308,20 +309,20 @@ describe('omega-bin', () => {
 
   test('isBrandRoot: an TARGET_SUBDIR view (functions/, dist/) is never a brand root, config or not (#307)', () => {
     const { distDir } = makeStagedBackend();
-    expect(isBrandRoot(distDir), 'a staged dist/ carries a composed config but is output, not a root').toBe(false);
+    assert.strictEqual(isBrandRoot(distDir), false, 'a staged dist/ carries a composed config but is output, not a root');
 
     // functions/ — the pre-pillar runtime cwd, same rule (both live in TARGET_SUBDIRS)
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-bin-functions-'));
     fs.mkdirSync(path.join(scratch, 'functions', 'config'), { recursive: true });
     fs.writeFileSync(path.join(scratch, 'functions', 'config', 'omega.json5'), '{ brand: { id: "legacy" } }\n');
-    expect(isBrandRoot(path.join(scratch, 'functions'))).toBe(false);
+    assert.strictEqual(isBrandRoot(path.join(scratch, 'functions')), false);
   });
 
   test('TARGET_SUBDIRS: the stdlib twin mirrors @omega.js/config\'s canonical list (#307)', () => {
     // The dispatcher cannot REQUIRE @omega.js/config (it is vendored into every
     // framework dist), so the list is copied — this pins the copy to the
     // canonical one so the twin can never drift again.
-    expect(TARGET_SUBDIRS).toStrictEqual(require('@omega.js/config/load').TARGET_SUBDIRS);
+    assert.deepStrictEqual(TARGET_SUBDIRS, require('@omega.js/config/load').TARGET_SUBDIRS);
   });
 
   // ─── Repo boundary (#73) ─────────────────────────────────────────────────────
@@ -337,15 +338,15 @@ describe('omega-bin', () => {
     fs.mkdirSync(path.join(repo, '.git'), { recursive: true });
     fs.mkdirSync(path.join(repo, 'src', 'deep'), { recursive: true });
 
-    expect(findTarget(path.join(repo, 'src', 'deep'))).toBe(null);
-    expect(findTarget(repo)).toBe(null);
+    assert.strictEqual(findTarget(path.join(repo, 'src', 'deep')), null);
+    assert.strictEqual(findTarget(repo), null);
 
     // The git root itself is still CHECKED before the walk stops
     fs.writeFileSync(
       path.join(repo, 'package.json'),
       JSON.stringify({ name: 'inner', devDependencies: { '@omega.js/desktop': '*' } })
     );
-    expect(findTarget(path.join(repo, 'src', 'deep'))).toStrictEqual({
+    assert.deepStrictEqual(findTarget(path.join(repo, 'src', 'deep')), {
       kind: 'framework',
       name: '@omega.js/desktop',
       dir: repo,
@@ -369,12 +370,12 @@ describe('omega-bin', () => {
       process.chdir(cwd0);
       console.error = error0;
     }
-    expect(ran).toBe(1);
+    assert.strictEqual(ran, 1);
     // The manager preference (#908) must not swallow this lane: with nothing
     // installed there is no manager CLI to hand over to.
     const note = notes.join('\n');
-    expect(note).toMatch(/no target context found from [\s\S]*running @omega\.js\/web/);
-    expect(note).not.toMatch(/running @omega\.js\/manager/);
+    assert.match(note, /no target context found from [\s\S]*running @omega\.js\/web/);
+    assert.doesNotMatch(note, /running @omega\.js\/manager/);
   });
 
   test('run(): no target context dispatches to an INSTALLED manager, never the hoist-winner host (#908)', async () => {
@@ -397,10 +398,10 @@ describe('omega-bin', () => {
       console.error = error0;
     }
 
-    expect(fs.readFileSync(marker, 'utf8')).toBe('manager-dispatched');
+    assert.strictEqual(fs.readFileSync(marker, 'utf8'), 'manager-dispatched');
     const note = notes.join('\n');
-    expect(note).toMatch(/no target context found from .*: running @omega\.js\/manager/);
-    expect(note.includes(fs.realpathSync(workDir)), `the note names the cwd: ${note}`).toBeTruthy();
+    assert.match(note, /no target context found from .*: running @omega\.js\/manager/);
+    assert.ok(note.includes(fs.realpathSync(workDir)), `the note names the cwd: ${note}`);
   });
 
   test('run(): an installed manager never rescues a REFUSED verb with no target context (#699)', async () => {
@@ -418,10 +419,10 @@ describe('omega-bin', () => {
       process.execPath, [runner, 'deploy', '--yes'], { cwd: workDir, encoding: 'utf8' }
     );
 
-    expect(out.status).toBe(1);
-    expect(out.stdout.includes('HOST-RAN')).toBe(false);
-    expect(out.stderr).toMatch(/refusing to run "deploy"/);
-    expect(fs.existsSync(marker), 'the manager CLI never started').toBe(false);
+    assert.strictEqual(out.status, 1);
+    assert.strictEqual(out.stdout.includes('HOST-RAN'), false);
+    assert.match(out.stderr, /refusing to run "deploy"/);
+    assert.strictEqual(fs.existsSync(marker), false, 'the manager CLI never started');
   });
 
   test('run(): host match executes hostRun (no dispatch)', async () => {
@@ -433,7 +434,7 @@ describe('omega-bin', () => {
     } finally {
       process.chdir(cwd0);
     }
-    expect(ran).toBe(1);
+    assert.strictEqual(ran, 1);
   });
 
   test('run(): cross-framework dispatch resolves the target\'s ./cli and calls run()', async () => {
@@ -468,7 +469,7 @@ describe('omega-bin', () => {
     } finally {
       process.chdir(cwd0);
     }
-    expect(fs.readFileSync(marker, 'utf8')).toBe('dispatched');
+    assert.strictEqual(fs.readFileSync(marker, 'utf8'), 'dispatched');
   });
 
   test('run(): a brand-SHAPED dir with no manager installed falls back to the HOST CLI with a note (#194)', async () => {
@@ -498,11 +499,11 @@ describe('omega-bin', () => {
       console.error = error0;
     }
 
-    expect(ran).toBe(1);
+    assert.strictEqual(ran, 1);
     const note = notes.join('\n');
-    expect(note).toMatch(/@omega\.js\/manager is not installed/);
-    expect(note).toMatch(/running @omega\.js\/web/);
-    expect(note.includes(targetDir), `note names the brand-shaped dir: ${note}`).toBeTruthy();
+    assert.match(note, /@omega\.js\/manager is not installed/);
+    assert.match(note, /running @omega\.js\/web/);
+    assert.ok(note.includes(targetDir), `note names the brand-shaped dir: ${note}`);
   });
 
   test('run(): the MANAGER host in a brand-shaped dir never says to install what it is running (#276)', async () => {
@@ -532,11 +533,11 @@ describe('omega-bin', () => {
       console.error = error0;
     }
 
-    expect(ran).toBe(1);
+    assert.strictEqual(ran, 1);
     const note = notes.join('\n');
-    expect(note, `the self-contradicting wording must not fire for the manager host: ${note}`).not.toMatch(/is not installed/);
-    expect(note).toMatch(/running the bundled @omega\.js\/manager/);
-    expect(note.includes(cloneDir), `note names the brand-shaped dir: ${note}`).toBeTruthy();
+    assert.doesNotMatch(note, /is not installed/, `the self-contradicting wording must not fire for the manager host: ${note}`);
+    assert.match(note, /running the bundled @omega\.js\/manager/);
+    assert.ok(note.includes(cloneDir), `note names the brand-shaped dir: ${note}`);
   });
 
   test('run(): an unresolvable CROSS-FRAMEWORK target still hard-fails (never falls back to the wrong CLI)', () => {
@@ -558,9 +559,9 @@ describe('omega-bin', () => {
     );
 
     const out = require('child_process').spawnSync(process.execPath, [runner], { cwd: targetDir, encoding: 'utf8' });
-    expect(out.status).toBe(1);
-    expect(out.stdout.includes('HOST-RAN')).toBe(false);
-    expect(out.stderr).toMatch(/could not resolve '@omega\.js\/web\/cli'/);
+    assert.strictEqual(out.status, 1);
+    assert.strictEqual(out.stdout.includes('HOST-RAN'), false);
+    assert.match(out.stderr, /could not resolve '@omega\.js\/web\/cli'/);
   });
 
   test('run(): a MUTATING verb with no target context is REFUSED, and writes nothing (#699)', () => {
@@ -569,12 +570,12 @@ describe('omega-bin', () => {
     const { workDir, invoke } = stageTargetless();
     const out = invoke(['deploy', '--yes']);
 
-    expect(out.status).toBe(1);
-    expect(out.stdout.includes('HOST-RAN'), 'the host CLI must never start').toBe(false);
-    expect(out.stderr).toMatch(/refusing to run "deploy"/);
-    expect(out.stderr.includes(workDir), `the refusal names the cwd: ${out.stderr}`).toBeTruthy();
-    expect(out.stderr).toMatch(/Nothing was scaffolded/);
-    expect(fs.readdirSync(workDir), 'the cwd is untouched').toStrictEqual([]);
+    assert.strictEqual(out.status, 1);
+    assert.strictEqual(out.stdout.includes('HOST-RAN'), false, 'the host CLI must never start');
+    assert.match(out.stderr, /refusing to run "deploy"/);
+    assert.ok(out.stderr.includes(workDir), `the refusal names the cwd: ${out.stderr}`);
+    assert.match(out.stderr, /Nothing was scaffolded/);
+    assert.deepStrictEqual(fs.readdirSync(workDir), [], 'the cwd is untouched');
   });
 
   test('run(): the refusal lists every verb that still runs, onboard aliases included (#706)', () => {
@@ -584,15 +585,15 @@ describe('omega-bin', () => {
     const { invoke } = stageTargetless();
     const out = invoke(['deploy']);
 
-    expect(['onboard (create, new)', 'help', 'version', 'cwd', 'logs', 'status'].filter((verb) => !(out.stderr.match(/only (.+) run/) || ['', ''])[1].includes(verb)), out.stderr).toStrictEqual([]);
+    assert.deepStrictEqual(['onboard (create, new)', 'help', 'version', 'cwd', 'logs', 'status'].filter((verb) => !(out.stderr.match(/only (.+) run/) || ['', ''])[1].includes(verb)), [], out.stderr);
   });
 
   test('run(): every mutating verb spelling is refused — positional and flag-style alias (#699)', () => {
     const { invoke } = stageTargetless();
     for (const args of [['build'], ['package'], ['test'], ['install', 'local'], ['--deploy'], ['-b'], ['update']]) {
       const out = invoke(args);
-      expect(out.status, `${args.join(' ')} must be refused: ${out.stderr}`).toBe(1);
-      expect(out.stdout.includes('HOST-RAN')).toBe(false);
+      assert.strictEqual(out.status, 1, `${args.join(' ')} must be refused: ${out.stderr}`);
+      assert.strictEqual(out.stdout.includes('HOST-RAN'), false);
     }
   });
 
@@ -600,18 +601,18 @@ describe('omega-bin', () => {
     const { invoke } = stageTargetless();
     for (const args of [[], ['onboard'], ['new'], ['status'], ['help'], ['--help'], ['deploy', '--help'], ['version'], ['-v'], ['cwd'], ['logs']]) {
       const out = invoke(args);
-      expect(out.status, `${args.join(' ') || '(bare)'} must still run: ${out.stderr}`).toBe(0);
-      expect(out.stdout.includes('HOST-RAN'), `${args.join(' ') || '(bare)'} reaches the host CLI`).toBeTruthy();
+      assert.strictEqual(out.status, 0, `${args.join(' ') || '(bare)'} must still run: ${out.stderr}`);
+      assert.ok(out.stdout.includes('HOST-RAN'), `${args.join(' ') || '(bare)'} reaches the host CLI`);
     }
   });
 
   test('verbOf: --help wins over a positional, then the positional, then a flag alias', () => {
-    expect(verbOf([])).toBe(null);
-    expect(verbOf(['deploy', '--yes'])).toBe('deploy');
-    expect(verbOf(['--yes', 'deploy'])).toBe('deploy');
-    expect(verbOf(['deploy', '--help'])).toBe('help');
-    expect(verbOf(['-h'])).toBe('help');
-    expect(verbOf(['--deploy'])).toBe('--deploy');
+    assert.strictEqual(verbOf([]), null);
+    assert.strictEqual(verbOf(['deploy', '--yes']), 'deploy');
+    assert.strictEqual(verbOf(['--yes', 'deploy']), 'deploy');
+    assert.strictEqual(verbOf(['deploy', '--help']), 'help');
+    assert.strictEqual(verbOf(['-h']), 'help');
+    assert.strictEqual(verbOf(['--deploy']), '--deploy');
   });
 
   test('run(): brand root dispatches to @omega.js/manager\'s ./cli', async () => {
@@ -633,21 +634,21 @@ describe('omega-bin', () => {
         hostRun: () => { throw new Error('hostRun must not fire at a brand root'); },
         argv: ['build'],
       });
-      expect(process.env.OMEGA_ROOT_DISPATCH, 'an accepted root run sets no env marker for its children').toBe(undefined);
+      assert.strictEqual(process.env.OMEGA_ROOT_DISPATCH, undefined, 'an accepted root run sets no env marker for its children');
     } finally {
       process.chdir(cwd0);
     }
-    expect(fs.readFileSync(marker, 'utf8')).toBe('brand-dispatched');
+    assert.strictEqual(fs.readFileSync(marker, 'utf8'), 'brand-dispatched');
   });
 
   test('run(): a verb only the manager owns that needs no brand runs the manager inside a target, and exits 1 naming the install with none', () => {
     const { scratch, brandRoot, targetDir } = stageBrandTarget();
     const none = invokeBin({ scratch, hostName: '@omega.js/web', cwd: targetDir, args: ['status'] });
-    expect(none.status === 1 && !none.stdout.includes('HOST-RAN') && /@omega\.js\/manager/.test(none.stderr) && /project root/.test(none.stderr), `no manager: ${none.status} ${none.stdout}${none.stderr}`).toBeTruthy();
+    assert.ok(none.status === 1 && !none.stdout.includes('HOST-RAN') && /@omega\.js\/manager/.test(none.stderr) && /project root/.test(none.stderr), `no manager: ${none.status} ${none.stdout}${none.stderr}`);
     installManager(brandRoot, "console.log('MANAGER-RAN');");
     for (const args of [['status'], ['status', '--json'], ['onboard', '--id=acme']]) {
       const out = invokeBin({ scratch, hostName: '@omega.js/web', cwd: targetDir, args });
-      expect(out.status === 0 && out.stdout.includes('MANAGER-RAN') && !out.stdout.includes('HOST-RAN'), `${args.join(' ')} in a target: ${out.stdout}${out.stderr}`).toBeTruthy();
+      assert.ok(out.status === 0 && out.stdout.includes('MANAGER-RAN') && !out.stdout.includes('HOST-RAN'), `${args.join(' ')} in a target: ${out.stdout}${out.stderr}`);
     }
   });
 
@@ -656,9 +657,9 @@ describe('omega-bin', () => {
     for (const cwd of [targetDir, deep]) {
       for (const verb of ['test', 'build', 'dev']) {
         const out = invokeBin({ scratch, hostName: '@omega.js/web', cwd, args: [verb, '--dry-run'] });
-        expect(out.status, `${verb} in ${cwd}: ${out.stderr}`).toBe(0);
-        expect(out.stdout.includes('HOST-RAN'), `${verb} ran the target framework's CLI in ${cwd}`).toBeTruthy();
-        expect(out.stderr.includes('refusing'), out.stderr).toBe(false);
+        assert.strictEqual(out.status, 0, `${verb} in ${cwd}: ${out.stderr}`);
+        assert.ok(out.stdout.includes('HOST-RAN'), `${verb} ran the target framework's CLI in ${cwd}`);
+        assert.strictEqual(out.stderr.includes('refusing'), false, out.stderr);
       }
     }
   });
@@ -666,22 +667,22 @@ describe('omega-bin', () => {
   test('run(): ownership reads every row a token selects: `serve` runs in a web target (dev\'s alias) and in a backend target (its own verb)', () => {
     const { scratch, targetDir } = stageBrandTarget();
     const web = invokeBin({ scratch, hostName: '@omega.js/web', cwd: targetDir, args: ['serve'] });
-    expect(web.status, web.stderr).toBe(0);
-    expect(web.stdout.includes('HOST-RAN')).toBeTruthy();
+    assert.strictEqual(web.status, 0, web.stderr);
+    assert.ok(web.stdout.includes('HOST-RAN'));
 
     const backendDir = path.join(path.dirname(targetDir), 'api');
     fs.mkdirSync(backendDir);
     fs.writeFileSync(path.join(backendDir, 'package.json'), JSON.stringify({ name: 'acme-api', dependencies: { '@omega.js/backend': '*' } }));
     const backend = invokeBin({ scratch, hostName: '@omega.js/backend', cwd: backendDir, args: ['serve'] });
-    expect(backend.status, backend.stderr).toBe(0);
-    expect(backend.stdout.includes('HOST-RAN')).toBeTruthy();
+    assert.strictEqual(backend.status, 0, backend.stderr);
+    assert.ok(backend.stdout.includes('HOST-RAN'));
 
     const desktopDir = path.join(path.dirname(targetDir), 'app');
     fs.mkdirSync(desktopDir);
     fs.writeFileSync(path.join(desktopDir, 'package.json'), JSON.stringify({ name: 'acme-app', dependencies: { '@omega.js/desktop': '*' } }));
     const desktop = invokeBin({ scratch, hostName: '@omega.js/desktop', cwd: desktopDir, args: ['serve'] });
-    expect(desktop.status, desktop.stderr).toBe(0);
-    expect(desktop.stdout.includes('HOST-RAN'), '`serve` is dev\'s alias, and desktop owns dev').toBeTruthy();
+    assert.strictEqual(desktop.status, 0, desktop.stderr);
+    assert.ok(desktop.stdout.includes('HOST-RAN'), '`serve` is dev\'s alias, and desktop owns dev');
   });
 
   test('run(): `dev` runs in place in a backend, desktop and extension target, and the brand root hands it to the manager', () => {
@@ -691,15 +692,15 @@ describe('omega-bin', () => {
       fs.mkdirSync(cwd);
       fs.writeFileSync(path.join(cwd, 'package.json'), JSON.stringify({ name: `acme-${dir}`, devDependencies: { [`@omega.js/${framework}`]: '*' } }));
       const out = invokeBin({ scratch, hostName: `@omega.js/${framework}`, cwd, args: ['dev'] });
-      expect(out.status, `${framework}: ${out.stderr}`).toBe(0);
-      expect(out.stdout.includes('HOST-RAN'), `${framework} ran its own dev in place`).toBeTruthy();
+      assert.strictEqual(out.status, 0, `${framework}: ${out.stderr}`);
+      assert.ok(out.stdout.includes('HOST-RAN'), `${framework} ran its own dev in place`);
     }
 
     installManager(brandRoot, "console.log('MANAGER-RAN');");
     const root = invokeBin({ scratch, hostName: '@omega.js/backend', cwd: brandRoot, args: ['dev'] });
-    expect(root.status, root.stderr).toBe(0);
-    expect(root.stdout.includes('MANAGER-RAN'), root.stdout).toBeTruthy();
-    expect(root.stdout.includes('HOST-RAN'), 'the brand root runs the manager, never the host framework').toBe(false);
+    assert.strictEqual(root.status, 0, root.stderr);
+    assert.ok(root.stdout.includes('MANAGER-RAN'), root.stdout);
+    assert.strictEqual(root.stdout.includes('HOST-RAN'), false, 'the brand root runs the manager, never the host framework');
   });
 
   test('run(): a brand-wide verb inside a target refuses and prints the brand-root form, no picker', () => {
@@ -707,11 +708,11 @@ describe('omega-bin', () => {
     for (const cwd of [targetDir, deep]) {
       for (const verb of ['install', 'manage', 'migrate']) {
         const out = invokeBin({ scratch, hostName: '@omega.js/web', cwd, args: [verb, 'local'] });
-        expect(out.status, `${verb} in ${cwd} must refuse: ${out.stdout}`).toBe(1);
-        expect(out.stdout.includes('HOST-RAN'), 'the target CLI never started').toBe(false);
-        expect(out.stderr).toMatch(/this verb runs at the brand root/);
-        expect(out.stderr.includes(`Run: cd ${brandRoot} && npx omega ${verb} local`), out.stderr).toBeTruthy();
-        expect(out.stderr.includes('--target='), `a brand-wide verb picks no target: ${out.stderr}`).toBe(false);
+        assert.strictEqual(out.status, 1, `${verb} in ${cwd} must refuse: ${out.stdout}`);
+        assert.strictEqual(out.stdout.includes('HOST-RAN'), false, 'the target CLI never started');
+        assert.match(out.stderr, /this verb runs at the brand root/);
+        assert.ok(out.stderr.includes(`Run: cd ${brandRoot} && npx omega ${verb} local`), out.stderr);
+        assert.strictEqual(out.stderr.includes('--target='), false, `a brand-wide verb picks no target: ${out.stderr}`);
       }
     }
   });
@@ -720,9 +721,9 @@ describe('omega-bin', () => {
     const { scratch, brandRoot, deep } = stageBrandTarget();
     const out = invokeBin({ scratch, hostName: '@omega.js/web', cwd: deep, args: ['package', '--quick'] });
 
-    expect(out.status).toBe(1);
-    expect(out.stdout.includes('HOST-RAN')).toBe(false);
-    expect(out.stderr.includes(`cd ${brandRoot} && npx omega package --target=site --quick`), out.stderr).toBeTruthy();
+    assert.strictEqual(out.status, 1);
+    assert.strictEqual(out.stdout.includes('HOST-RAN'), false);
+    assert.ok(out.stderr.includes(`cd ${brandRoot} && npx omega package --target=site --quick`), out.stderr);
   });
 
   test('run(): a brand subfolder that is no framework target still refuses every verb', () => {
@@ -731,8 +732,8 @@ describe('omega-bin', () => {
     fs.mkdirSync(docs);
     const out = invokeBin({ scratch, hostName: '@omega.js/web', cwd: docs, args: ['build'] });
 
-    expect(out.status).toBe(1);
-    expect(out.stderr.includes(`cd ${brandRoot} && npx omega build`), out.stderr).toBeTruthy();
+    assert.strictEqual(out.status, 1);
+    assert.ok(out.stderr.includes(`cd ${brandRoot} && npx omega build`), out.stderr);
   });
 
   test('run(): framework source is never a target: every verb inside a framework package refuses with the monorepo root form', () => {
@@ -748,10 +749,10 @@ describe('omega-bin', () => {
     };
     for (const [verb, ...rest] of [['test', 'boot/manifest'], ['build', '--dry-run'], ['clean']]) {
       const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: deep, args: [verb, ...rest] });
-      expect(out.status, `${verb} must refuse: ${out.stdout}`).toBe(1);
-      expect(fs.existsSync(marker), `${verb}: no package CLI started`).toBe(false);
-      expect(out.stderr).toMatch(/this verb runs at the monorepo root/);
-      expect(out.stderr.includes(`Run: cd ${root} && ${forms[verb]}`), out.stderr).toBeTruthy();
+      assert.strictEqual(out.status, 1, `${verb} must refuse: ${out.stdout}`);
+      assert.strictEqual(fs.existsSync(marker), false, `${verb}: no package CLI started`);
+      assert.match(out.stderr, /this verb runs at the monorepo root/);
+      assert.ok(out.stderr.includes(`Run: cd ${root} && ${forms[verb]}`), out.stderr);
     }
   });
 
@@ -759,61 +760,61 @@ describe('omega-bin', () => {
     const { root, marker } = stageMonorepo();
     const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: path.join(root, 'packages', 'extension'), args: ['package', '--quick'] });
 
-    expect(out.status).toBe(1);
-    expect(fs.existsSync(marker), 'no package CLI started').toBe(false);
-    expect(out.stderr).toMatch(/this verb runs at the monorepo root/);
-    expect(out.stderr.includes(`Run: cd ${root} && npm run package --workspaces --if-present`), out.stderr).toBeTruthy();
+    assert.strictEqual(out.status, 1);
+    assert.strictEqual(fs.existsSync(marker), false, 'no package CLI started');
+    assert.match(out.stderr, /this verb runs at the monorepo root/);
+    assert.ok(out.stderr.includes(`Run: cd ${root} && npm run package --workspaces --if-present`), out.stderr);
   });
 
   test('run(): the manager package is source too: its own verbs refuse there', () => {
     const { root, marker } = stageMonorepo();
     const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: path.join(root, 'packages', 'manager'), args: ['manage'] });
 
-    expect(out.status).toBe(1);
-    expect(fs.existsSync(marker)).toBe(false);
-    expect(out.stderr.includes(`Run: cd ${root} && npm run manage --workspaces --if-present`), out.stderr).toBeTruthy();
+    assert.strictEqual(out.status, 1);
+    assert.strictEqual(fs.existsSync(marker), false);
+    assert.ok(out.stderr.includes(`Run: cd ${root} && npm run manage --workspaces --if-present`), out.stderr);
 
     const dev = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: path.join(root, 'packages', 'manager'), args: ['dev'] });
-    expect(dev.stderr.includes(`Run: cd ${root} && npm start`), dev.stderr).toBeTruthy();
+    assert.ok(dev.stderr.includes(`Run: cd ${root} && npm start`), dev.stderr);
   });
 
   test('run(): a package that owns no verb refuses every one', () => {
     const { root, marker } = stageMonorepo();
     const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: path.join(root, 'packages', 'devkit'), args: ['test'] });
 
-    expect(out.status).toBe(1);
-    expect(fs.existsSync(marker)).toBe(false);
+    assert.strictEqual(out.status, 1);
+    assert.strictEqual(fs.existsSync(marker), false);
     // devkit is no framework pick, so its suite is its own workspace's npm test
-    expect(out.stderr.includes(`Run: cd ${root} && npm test --workspace packages/devkit`), out.stderr).toBeTruthy();
+    assert.ok(out.stderr.includes(`Run: cd ${root} && npm test --workspace packages/devkit`), out.stderr);
   });
 
   test('run(): a contextless verb and a box verb run from a subfolder', () => {
     const { scratch, deep } = stageBrandTarget();
     const version = invokeBin({ scratch, hostName: '@omega.js/web', cwd: deep, args: ['version'] });
-    expect(version.status, version.stderr).toBe(0);
-    expect(version.stdout.includes('HOST-RAN'), 'version ran inside the target subfolder').toBeTruthy();
+    assert.strictEqual(version.status, 0, version.stderr);
+    assert.ok(version.stdout.includes('HOST-RAN'), 'version ran inside the target subfolder');
 
     const { root } = stageMonorepo();
     const inside = path.join(root, 'packages', 'web', 'src');
     fs.mkdirSync(inside, { recursive: true });
     const box = invokeBin({ scratch: root, hostName: '@omega.js/desktop', cwd: inside, args: ['runner', 'status'] });
-    expect(box.status, box.stderr).toBe(0);
-    expect(box.stdout.includes('HOST-RAN'), 'the box verb reached desktop from inside a package').toBeTruthy();
+    assert.strictEqual(box.status, 0, box.stderr);
+    assert.ok(box.stdout.includes('HOST-RAN'), 'the box verb reached desktop from inside a package');
   });
 
   test('findTarget: the monorepo root answers kind monorepo, and a package inside it names that package', () => {
     const { root } = stageMonorepo();
-    expect(findTarget(root)).toStrictEqual({ kind: 'monorepo', dir: root });
+    assert.deepStrictEqual(findTarget(root), { kind: 'monorepo', dir: root });
 
     // Identity beats dependency: extension devDepends on web, and is still no web target
-    expect(findTarget(path.join(root, 'packages', 'extension', 'test'))).toStrictEqual({
+    assert.deepStrictEqual(findTarget(path.join(root, 'packages', 'extension', 'test')), {
       kind: 'monorepo',
       dir: root,
       package: { name: '@omega.js/extension', dir: path.join(root, 'packages', 'extension') },
     });
 
     const real = path.join(__dirname, '..', '..', '..');
-    expect(findTarget(real), 'this checkout is one').toStrictEqual({ kind: 'monorepo', dir: path.resolve(real) });
+    assert.deepStrictEqual(findTarget(real), { kind: 'monorepo', dir: path.resolve(real) }, 'this checkout is one');
   });
 
   test('run(): monorepo `test --target=` spawns each picked package\'s CLI file in its dir, in registry order', async () => {
@@ -835,23 +836,23 @@ describe('omega-bin', () => {
       console.error = error0;
     }
 
-    expect(calls.map((call) => call.args), 'web before extension (the registry order), each through its own CLI file, never the dispatcher').toStrictEqual([
+    assert.deepStrictEqual(calls.map((call) => call.args), [
       [path.join(root, 'packages', 'web', 'dist', 'cli-run.js'), 'test', 'framework:'],
       [path.join(root, 'packages', 'extension', 'dist', 'cli-run.js'), 'test', 'framework:'],
-    ]);
-    expect(calls[0].command).toBe(process.execPath);
-    expect(calls[0].options.cwd).toBe(path.join(root, 'packages', 'web'));
-    expect(calls[0].options.env, 'the child inherits this process env').toBe(undefined);
-    expect(process.env.OMEGA_ROOT_DISPATCH, 'no env marker rides into the children').toBe(undefined);
+    ], 'web before extension (the registry order), each through its own CLI file, never the dispatcher');
+    assert.strictEqual(calls[0].command, process.execPath);
+    assert.strictEqual(calls[0].options.cwd, path.join(root, 'packages', 'web'));
+    assert.strictEqual(calls[0].options.env, undefined, 'the child inherits this process env');
+    assert.strictEqual(process.env.OMEGA_ROOT_DISPATCH, undefined, 'no env marker rides into the children');
   });
 
   test('run(): the monorepo root really runs the picked package\'s own CLI, which the in-package refusal never sees', () => {
     const { root, marker } = stageMonorepo();
     const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test', '--target=extension'] });
 
-    expect(out.status, out.stderr).toBe(0);
-    expect(out.stderr.includes('refusing'), out.stderr).toBe(false);
-    expect(fs.readFileSync(marker, 'utf8')).toBe('@omega.js/extension');
+    assert.strictEqual(out.status, 0, out.stderr);
+    assert.strictEqual(out.stderr.includes('refusing'), false, out.stderr);
+    assert.strictEqual(fs.readFileSync(marker, 'utf8'), '@omega.js/extension');
   });
 
   test('run(): the monorepo test stops at the first failing package with its exit code', async () => {
@@ -868,42 +869,42 @@ describe('omega-bin', () => {
         argv: ['test', '--target', '@omega.js/web,extension'],
         spawn: (command, args) => { calls.push(args); return { status: 7 }; },
       });
-      expect(process.exitCode).toBe(7);
+      assert.strictEqual(process.exitCode, 7);
     } finally {
       process.exitCode = undefined;
       process.chdir(cwd0);
       console.error = error0;
     }
-    expect(calls.length, 'extension never ran after web failed').toBe(1);
+    assert.strictEqual(calls.length, 1, 'extension never ran after web failed');
   });
 
   test('run(): an unknown --target at the monorepo root refuses naming the known packages', () => {
     const { root } = stageMonorepo();
     const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test', '--target=wbe'] });
 
-    expect(out.status).toBe(1);
-    expect(out.stderr).toMatch(/unknown --target "wbe": the monorepo's packages are web, extension\. Nothing ran\./);
+    assert.strictEqual(out.status, 1);
+    assert.match(out.stderr, /unknown --target "wbe": the monorepo's packages are web, extension\. Nothing ran\./);
   });
 
   test('run(): no --target at the monorepo root refuses and prints the picker', () => {
     const { root } = stageMonorepo();
     const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test', 'framework:'] });
 
-    expect(out.status).toBe(1);
-    expect(out.stderr).toMatch(/npx omega test --target=web framework:/);
-    expect(out.stderr).toMatch(/The packages are web, extension; the whole battery is npm test/);
+    assert.strictEqual(out.status, 1);
+    assert.match(out.stderr, /npx omega test --target=web framework:/);
+    assert.match(out.stderr, /The packages are web, extension; the whole battery is npm test/);
   });
 
   test('run(): any verb but test at the monorepo root refuses naming the root npm script', () => {
     const { root, marker } = stageMonorepo();
     const build = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['-b'] });
-    expect(build.status).toBe(1);
-    expect(build.stderr).toMatch(/for "-b" run the root npm script: npm run build --workspaces --if-present/);
+    assert.strictEqual(build.status, 1);
+    assert.match(build.stderr, /for "-b" run the root npm script: npm run build --workspaces --if-present/);
 
     const dev = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['dev'] });
-    expect(dev.status).toBe(1);
-    expect(dev.stderr).toMatch(/run the root npm script: npm start/);
-    expect(fs.existsSync(marker)).toBe(false);
+    assert.strictEqual(dev.status, 1);
+    assert.match(dev.stderr, /run the root npm script: npm start/);
+    assert.strictEqual(fs.existsSync(marker), false);
   });
 
   test('isBoxVerbArgv: a box verb answers to its bare token AND its -- flag spelling (#337)', () => {
@@ -914,10 +915,10 @@ describe('omega-bin', () => {
       ['runner'], ['runner', 'status'], ['sign-windows', '--smoke'],
       ['--runner'], ['--runner', 'status'], ['--sign-windows'], ['--sign-windows', '--smoke'],
     ]) {
-      expect(isBoxVerbArgv(argv), `${argv.join(' ')} is a box invocation`).toBe(true);
+      assert.strictEqual(isBoxVerbArgv(argv), true, `${argv.join(' ')} is a box invocation`);
     }
     for (const argv of [[], ['build'], ['--deploy'], ['test', 'runner'], ['runner', '--help'], ['--runner', '--help']]) {
-      expect(isBoxVerbArgv(argv), `${argv.join(' ') || '(bare)'} is not a box invocation`).toBe(false);
+      assert.strictEqual(isBoxVerbArgv(argv), false, `${argv.join(' ') || '(bare)'} is not a box invocation`);
     }
   });
 
@@ -925,29 +926,29 @@ describe('omega-bin', () => {
     const { workDir, invoke } = stageBox({ hostName: '@omega.js/desktop', installDesktop: false });
     for (const args of [['runner', 'status'], ['runner', 'install'], ['sign-windows', '--smoke'], ['--runner', 'status'], ['--sign-windows', '--smoke']]) {
       const out = invoke(args);
-      expect(out.status, `${args.join(' ')} must run: ${out.stderr}`).toBe(0);
-      expect(out.stdout.includes('HOST-RAN'), `${args.join(' ')} reaches desktop's CLI`).toBeTruthy();
+      assert.strictEqual(out.status, 0, `${args.join(' ')} must run: ${out.stderr}`);
+      assert.ok(out.stdout.includes('HOST-RAN'), `${args.join(' ')} reaches desktop's CLI`);
     }
-    expect(fs.readdirSync(workDir), 'nothing was scaffolded into the cwd').toStrictEqual([]);
+    assert.deepStrictEqual(fs.readdirSync(workDir), [], 'nothing was scaffolded into the cwd');
   });
 
   test('run(): the signing-box verbs dispatch to an installed desktop when another framework won the bin link (#337)', () => {
     const { workDir, marker, invoke } = stageBox({ hostName: '@omega.js/backend', installDesktop: true });
     const out = invoke(['runner', 'status']);
-    expect(out.status, out.stderr).toBe(0);
-    expect(out.stdout.includes('HOST-RAN'), 'the backend host must not run a desktop verb').toBe(false);
-    expect(fs.readFileSync(marker, 'utf8')).toBe('desktop-dispatched');
-    expect(out.stderr).toMatch(/signing-box verb, running @omega\.js\/desktop/);
-    expect(fs.readdirSync(workDir)).toStrictEqual([]);
+    assert.strictEqual(out.status, 0, out.stderr);
+    assert.strictEqual(out.stdout.includes('HOST-RAN'), false, 'the backend host must not run a desktop verb');
+    assert.strictEqual(fs.readFileSync(marker, 'utf8'), 'desktop-dispatched');
+    assert.match(out.stderr, /signing-box verb, running @omega\.js\/desktop/);
+    assert.deepStrictEqual(fs.readdirSync(workDir), []);
   });
 
   test('run(): the signing-box verbs refuse, naming the install, when desktop is nowhere (#337)', () => {
     const { workDir, invoke } = stageBox({ hostName: '@omega.js/backend', installDesktop: false });
     const out = invoke(['sign-windows', '--smoke']);
-    expect(out.status).toBe(1);
-    expect(out.stdout.includes('HOST-RAN')).toBe(false);
-    expect(out.stderr).toMatch(/npm i -g @omega\.js\/desktop/);
-    expect(out.stderr.includes(workDir), `the refusal names the cwd: ${out.stderr}`).toBeTruthy();
-    expect(fs.readdirSync(workDir)).toStrictEqual([]);
+    assert.strictEqual(out.status, 1);
+    assert.strictEqual(out.stdout.includes('HOST-RAN'), false);
+    assert.match(out.stderr, /npm i -g @omega\.js\/desktop/);
+    assert.ok(out.stderr.includes(workDir), `the refusal names the cwd: ${out.stderr}`);
+    assert.deepStrictEqual(fs.readdirSync(workDir), []);
   });
 });

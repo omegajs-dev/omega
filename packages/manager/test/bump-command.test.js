@@ -11,7 +11,8 @@
  *
  * Real files on disk, run through the real command: nothing is stubbed.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -100,9 +101,9 @@ describe('bump-command', () => {
 
     const { text, code } = await runBump(brand);
 
-    expect(text.trim(), 'the brand id and the one version, nothing else').toBe('fixture-brand v0.1.0');
-    expect(code, 'a report exits clean').toBe(undefined);
-    expect(fs.readFileSync(path.join(brand, 'package.json'), 'utf8'), 'a bare run is a read').toBe(before);
+    assert.strictEqual(text.trim(), 'fixture-brand v0.1.0', 'the brand id and the one version, nothing else');
+    assert.strictEqual(code, undefined, 'a report exits clean');
+    assert.strictEqual(fs.readFileSync(path.join(brand, 'package.json'), 'utf8'), before, 'a bare run is a read');
   });
 
   test('`patch` moves the root AND every target AND the lock, together', async () => {
@@ -110,33 +111,33 @@ describe('bump-command', () => {
 
     const { text, code } = await runBump(brand, 'patch');
 
-    expect(versions(brand), 'the root is the master and every target followed it').toStrictEqual({
+    assert.deepStrictEqual(versions(brand), {
       root: '0.1.1', web: '0.1.1', desktop: '0.1.1', lockWeb: '0.1.1', lockDesktop: '0.1.1',
-    });
-    expect(code).toBe(undefined);
+    }, 'the root is the master and every target followed it');
+    assert.strictEqual(code, undefined);
 
-    expect(text, 'the summary names both numbers').toMatch(/0\.1\.0 -> 0\.1\.1/);
-    expect(text, 'one line per file written').toMatch(/targets[\\/]desktop[\\/]package\.json 0\.1\.0 -> 0\.1\.1/);
-    expect(text, 'and says the commit is still the ship flow\'s').toMatch(/chore\(release\)/);
+    assert.match(text, /0\.1\.0 -> 0\.1\.1/, 'the summary names both numbers');
+    assert.match(text, /targets[\\/]desktop[\\/]package\.json 0\.1\.0 -> 0\.1\.1/, 'one line per file written');
+    assert.match(text, /chore\(release\)/, 'and says the commit is still the ship flow\'s');
 
     // It is a VERSION verb, not a release verb: nothing is committed or tagged.
-    expect(fs.existsSync(path.join(brand, '.git'))).toBe(false);
+    assert.strictEqual(fs.existsSync(path.join(brand, '.git')), false);
   });
 
   test('minor and major are the other two kinds, and an unknown token is refused naming all three', async () => {
     const brand = stageBrand();
 
     await runBump(brand, 'minor');
-    expect(versions(brand).root).toBe('0.2.0');
+    assert.strictEqual(versions(brand).root, '0.2.0');
 
     await runBump(brand, 'major');
-    expect(versions(brand).desktop, 'every target followed the major too').toBe('1.0.0');
+    assert.strictEqual(versions(brand).desktop, '1.0.0', 'every target followed the major too');
 
     const { text, code } = await runBump(brand, 'v2');
-    expect(text).toMatch(/Unknown bump "v2"/);
-    expect(text, 'the error names what the verb does take').toMatch(/patch, minor, major/);
-    expect(code).toBe(1);
-    expect(versions(brand).root, 'a refused token writes nothing').toBe('1.0.0');
+    assert.match(text, /Unknown bump "v2"/);
+    assert.match(text, /patch, minor, major/, 'the error names what the verb does take');
+    assert.strictEqual(code, 1);
+    assert.strictEqual(versions(brand).root, '1.0.0', 'a refused token writes nothing');
   });
 
   test('outside a brand it refuses: there is no nearest manifest to bump instead', async () => {
@@ -145,9 +146,9 @@ describe('bump-command', () => {
 
     const { text, code } = await runBump(loose, 'patch');
 
-    expect(text).toMatch(/Not inside a brand monorepo/);
-    expect(text, 'the error names where the verb belongs').toMatch(/omega bump` at the brand root/);
-    expect(code).toBe(1);
-    expect(read(path.join(loose, 'package.json')).version, 'the standalone manifest is untouched').toBe('1.2.3');
+    assert.match(text, /Not inside a brand monorepo/);
+    assert.match(text, /omega bump` at the brand root/, 'the error names where the verb belongs');
+    assert.strictEqual(code, 1);
+    assert.strictEqual(read(path.join(loose, 'package.json')).version, '1.2.3', 'the standalone manifest is untouched');
   });
 });

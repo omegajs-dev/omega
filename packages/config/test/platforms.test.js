@@ -4,7 +4,8 @@
  * artifact names desktop packages under (#620, inherited from the retired
  * desktop-artifacts.js).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const {
   PLATFORMS, FORMATS, enabledFormats, formatKeys,
@@ -38,29 +39,29 @@ const gatedOn = (entry) => {
 describe('platforms', () => {
   // ─── the vocabulary ──────────────────────────────────────────────────────────
   test('the vocabulary is the client\'s, per target: mac, never macos', () => {
-    expect(PLATFORMS.desktop).toStrictEqual(['mac', 'windows', 'linux']);
-    expect(PLATFORMS.extension).toStrictEqual(['chrome', 'firefox', 'edge']);
+    assert.deepStrictEqual(PLATFORMS.desktop, ['mac', 'windows', 'linux']);
+    assert.deepStrictEqual(PLATFORMS.extension, ['chrome', 'firefox', 'edge']);
     // Every platform in the vocabulary carries a format table, and nothing else does
-    expect(Object.keys(FORMATS)).toStrictEqual(['desktop', 'extension']);
+    assert.deepStrictEqual(Object.keys(FORMATS), ['desktop', 'extension']);
     for (const target of Object.keys(FORMATS)) {
-      expect(Object.keys(FORMATS[target]), target).toStrictEqual(PLATFORMS[target]);
+      assert.deepStrictEqual(Object.keys(FORMATS[target]), PLATFORMS[target], target);
     }
   });
 
   test('every format says what it IS: a release asset with an extension, or a store', () => {
-    expect(Object.keys(FORMATS.desktop.mac)).toStrictEqual(['dmg']);
-    expect(Object.keys(FORMATS.desktop.windows)).toStrictEqual(['nsis']);
-    expect(Object.keys(FORMATS.desktop.linux)).toStrictEqual(['deb', 'appimage', 'snap']);
-    expect(Object.keys(FORMATS.extension.chrome)).toStrictEqual(['zip', 'store']);
+    assert.deepStrictEqual(Object.keys(FORMATS.desktop.mac), ['dmg']);
+    assert.deepStrictEqual(Object.keys(FORMATS.desktop.windows), ['nsis']);
+    assert.deepStrictEqual(Object.keys(FORMATS.desktop.linux), ['deb', 'appimage', 'snap']);
+    assert.deepStrictEqual(Object.keys(FORMATS.extension.chrome), ['zip', 'store']);
 
-    expect(FORMATS.desktop.windows.nsis.kind).toBe('asset');
-    expect(FORMATS.desktop.windows.nsis.ext).toBe('exe');
-    expect(FORMATS.desktop.linux.appimage.ext).toBe('AppImage');
+    assert.strictEqual(FORMATS.desktop.windows.nsis.kind, 'asset');
+    assert.strictEqual(FORMATS.desktop.windows.nsis.ext, 'exe');
+    assert.strictEqual(FORMATS.desktop.linux.appimage.ext, 'AppImage');
     // A store publishes; it is never a file on the releases repo
-    expect(FORMATS.desktop.linux.snap.kind).toBe('store');
-    expect(FORMATS.desktop.linux.snap.ext).toBe(undefined);
-    expect(FORMATS.extension.chrome.store.kind).toBe('store');
-    expect(FORMATS.extension.chrome.zip.kind).toBe('asset');
+    assert.strictEqual(FORMATS.desktop.linux.snap.kind, 'store');
+    assert.strictEqual(FORMATS.desktop.linux.snap.ext, undefined);
+    assert.strictEqual(FORMATS.extension.chrome.store.kind, 'store');
+    assert.strictEqual(FORMATS.extension.chrome.zip.kind, 'asset');
   });
 
   // ─── the keys a format cannot ship without ───────────────────────────────────
@@ -78,7 +79,7 @@ describe('platforms', () => {
       }
     }
 
-    expect(missing, 'a format cannot require a key the env schema does not declare').toStrictEqual([]);
+    assert.deepStrictEqual(missing, [], 'a format cannot require a key the env schema does not declare');
   });
 
   test('every listing id a format needs is a DECLARED config path (#893), never an env key', () => {
@@ -95,16 +96,16 @@ describe('platforms', () => {
       }
     }
 
-    expect(missing).toStrictEqual([]);
-    expect(FORMATS.extension.chrome.store.listing).toStrictEqual(['listings.chrome.id']);
-    expect(FORMATS.extension.edge.store.listing).toStrictEqual(['listings.edge.id']);
-    expect(FORMATS.desktop.mac.dmg.listing).toStrictEqual([]);
+    assert.deepStrictEqual(missing, []);
+    assert.deepStrictEqual(FORMATS.extension.chrome.store.listing, ['listings.chrome.id']);
+    assert.deepStrictEqual(FORMATS.extension.edge.store.listing, ['listings.edge.id']);
+    assert.deepStrictEqual(FORMATS.desktop.mac.dmg.listing, []);
 
     // `listing` is what a store needs BEFORE it can accept an upload, so firefox
     // declares none: AMO takes the manifest's gecko id and the first publish
     // writes the id back (#893). An empty list is what keeps the walk from ever
     // asking a human for a value nothing but a publish can produce.
-    expect(FORMATS.extension.firefox.store.listing).toStrictEqual([]);
+    assert.deepStrictEqual(FORMATS.extension.firefox.store.listing, []);
   });
 
   test('every store says what it is called and where its listing is created (#867)', () => {
@@ -115,8 +116,8 @@ describe('platforms', () => {
         for (const [format, spec] of Object.entries(formats)) {
           if (spec.kind !== 'store') continue;
 
-          expect(spec.label, `${target}.${platform}.${format} needs a label`).toBeTruthy();
-          expect(spec.console, `${target}.${platform}.${format} needs the page that creates the listing`).toMatch(/^https:\/\//);
+          assert.ok(spec.label, `${target}.${platform}.${format} needs a label`);
+          assert.match(spec.console, /^https:\/\//, `${target}.${platform}.${format} needs the page that creates the listing`);
         }
       }
     }
@@ -138,68 +139,68 @@ describe('platforms', () => {
       }
     }
 
-    expect(missing).toStrictEqual([]);
+    assert.deepStrictEqual(missing, []);
   });
 
   test('each store names its own developer keys, and snap names its login', () => {
-    expect(FORMATS.extension.chrome.store.requires).toStrictEqual(['CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET', 'CHROME_REFRESH_TOKEN']);
-    expect(FORMATS.extension.firefox.store.requires).toStrictEqual(['FIREFOX_API_KEY', 'FIREFOX_API_SECRET']);
-    expect(FORMATS.extension.edge.store.requires).toStrictEqual(['EDGE_CLIENT_ID', 'EDGE_API_KEY']);
-    expect(FORMATS.desktop.linux.snap.requires).toStrictEqual(['SNAPCRAFT_STORE_CREDENTIALS']);
+    assert.deepStrictEqual(FORMATS.extension.chrome.store.requires, ['CHROME_CLIENT_ID', 'CHROME_CLIENT_SECRET', 'CHROME_REFRESH_TOKEN']);
+    assert.deepStrictEqual(FORMATS.extension.firefox.store.requires, ['FIREFOX_API_KEY', 'FIREFOX_API_SECRET']);
+    assert.deepStrictEqual(FORMATS.extension.edge.store.requires, ['EDGE_CLIENT_ID', 'EDGE_API_KEY']);
+    assert.deepStrictEqual(FORMATS.desktop.linux.snap.requires, ['SNAPCRAFT_STORE_CREDENTIALS']);
     // A zip needs nothing: it is built and attached, never authenticated
-    expect(FORMATS.extension.chrome.zip.requires).toStrictEqual([]);
+    assert.deepStrictEqual(FORMATS.extension.chrome.zip.requires, []);
   });
 
   test('the Windows signing keys come FROM the schema\'s own gates, never a second list', () => {
     const nsis = FORMATS.desktop.windows.nsis.requires;
-    expect(nsis.includes('WIN_EV_TOKEN_PATH')).toBeTruthy();
-    expect(nsis.includes('AZURE_TENANT_ID')).toBeTruthy();
+    assert.ok(nsis.includes('WIN_EV_TOKEN_PATH'));
+    assert.ok(nsis.includes('AZURE_TENANT_ID'));
     // Every one of them is a key the schema gates on exactly one Windows signing choice
     for (const key of nsis) {
       const entry = ENV_SCHEMA.find((candidate) => candidate.name === key);
-      expect(gatedOn(entry).length, key).toBe(1);
-      expect(entry.requiredWhen({}), `${key}: a brand with no desktop target owes nothing`).toBe(false);
+      assert.strictEqual(gatedOn(entry).length, 1, key);
+      assert.strictEqual(entry.requiredWhen({}), false, `${key}: a brand with no desktop target owes nothing`);
     }
     // Self-hosted is the default strategy, so its pair is owed by a desktop target that writes none
     for (const key of ['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD']) {
-      expect(ENV_SCHEMA.find((candidate) => candidate.name === key).requiredWhen(DESKTOP), key).toBe(true);
+      assert.strictEqual(ENV_SCHEMA.find((candidate) => candidate.name === key).requiredWhen(DESKTOP), true, key);
     }
     // SIGNTOOL_PATH is the runner's own path, gated by nothing, so it is never a ship key
-    expect(!nsis.includes('SIGNTOOL_PATH')).toBeTruthy();
+    assert.ok(!nsis.includes('SIGNTOOL_PATH'));
   });
 
   test('formatKeys with a config keeps only the keys that config actually owes', () => {
     const selfHosted = signing({ strategy: 'self-hosted' });
     const cloud = signing({ strategy: 'cloud', cloud: { provider: 'azure' } });
 
-    expect(formatKeys('desktop', 'windows', 'nsis', selfHosted).requires).toStrictEqual(['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD']);
-    expect(formatKeys('desktop', 'windows', 'nsis', cloud).requires).toStrictEqual(['AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TRUSTED_SIGNING_ENDPOINT']);
+    assert.deepStrictEqual(formatKeys('desktop', 'windows', 'nsis', selfHosted).requires, ['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD']);
+    assert.deepStrictEqual(formatKeys('desktop', 'windows', 'nsis', cloud).requires, ['AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TRUSTED_SIGNING_ENDPOINT']);
     // The default strategy owes the same pair as the written one
-    expect(formatKeys('desktop', 'windows', 'nsis', DESKTOP).requires).toStrictEqual(['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD']);
+    assert.deepStrictEqual(formatKeys('desktop', 'windows', 'nsis', DESKTOP).requires, ['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD']);
     // No config = the whole declared set, and the listing paths ride along
-    expect(formatKeys('desktop', 'windows', 'nsis').requires.length).toBe(FORMATS.desktop.windows.nsis.requires.length);
-    expect(formatKeys('extension', 'edge', 'store').listing).toStrictEqual(['listings.edge.id']);
+    assert.strictEqual(formatKeys('desktop', 'windows', 'nsis').requires.length, FORMATS.desktop.windows.nsis.requires.length);
+    assert.deepStrictEqual(formatKeys('extension', 'edge', 'store').listing, ['listings.edge.id']);
     // An unconditional key is never filtered away: the store keys carry no gate
-    expect(formatKeys('extension', 'firefox', 'store', {}).requires).toStrictEqual(['FIREFOX_API_KEY', 'FIREFOX_API_SECRET']);
-    expect(formatKeys('desktop', 'linux', 'nope')).toStrictEqual({ requires: [], listing: [] });
+    assert.deepStrictEqual(formatKeys('extension', 'firefox', 'store', {}).requires, ['FIREFOX_API_KEY', 'FIREFOX_API_SECRET']);
+    assert.deepStrictEqual(formatKeys('desktop', 'linux', 'nope'), { requires: [], listing: [] });
   });
 
   test('formatKeys: a desktop target owes the snap login for the default snap, until the snap or linux is turned off', () => {
-    expect(formatKeys('desktop', 'linux', 'snap', DESKTOP).requires).toStrictEqual(['SNAPCRAFT_STORE_CREDENTIALS']);
-    expect(formatKeys('desktop', 'linux', 'snap', { ...DESKTOP, platforms: { linux: { formats: { snap: false } } } }).requires).toStrictEqual([]);
-    expect(formatKeys('desktop', 'linux', 'snap', { ...DESKTOP, platforms: { linux: false } }).requires).toStrictEqual([]);
-    expect(formatKeys('desktop', 'windows', 'nsis', { ...DESKTOP, platforms: { windows: false } }).requires).toStrictEqual([]);
+    assert.deepStrictEqual(formatKeys('desktop', 'linux', 'snap', DESKTOP).requires, ['SNAPCRAFT_STORE_CREDENTIALS']);
+    assert.deepStrictEqual(formatKeys('desktop', 'linux', 'snap', { ...DESKTOP, platforms: { linux: { formats: { snap: false } } } }).requires, []);
+    assert.deepStrictEqual(formatKeys('desktop', 'linux', 'snap', { ...DESKTOP, platforms: { linux: false } }).requires, []);
+    assert.deepStrictEqual(formatKeys('desktop', 'windows', 'nsis', { ...DESKTOP, platforms: { windows: false } }).requires, []);
     // A brand with no desktop target owes none of it
-    expect(formatKeys('desktop', 'linux', 'snap', {}).requires).toStrictEqual([]);
-    expect(formatKeys('desktop', 'windows', 'nsis', {}).requires).toStrictEqual([]);
+    assert.deepStrictEqual(formatKeys('desktop', 'linux', 'snap', {}).requires, []);
+    assert.deepStrictEqual(formatKeys('desktop', 'windows', 'nsis', {}).requires, []);
   });
 
   test('the Windows signing strategies and cloud providers are the ones the env schema gates on', () => {
     // Every declared choice owes credentials, and every signing key hangs off a declared choice
     const gated = new Set(ENV_SCHEMA.flatMap(gatedOn));
-    expect([...gated].sort()).toStrictEqual(Object.keys(SIGNING_CONFIGS).sort());
-    expect(WINDOWS_SIGNING_STRATEGIES.includes('self-hosted')).toBeTruthy();
-    expect(WINDOWS_SIGNING_STRATEGIES.includes('cloud')).toBeTruthy();
+    assert.deepStrictEqual([...gated].sort(), Object.keys(SIGNING_CONFIGS).sort());
+    assert.ok(WINDOWS_SIGNING_STRATEGIES.includes('self-hosted'));
+    assert.ok(WINDOWS_SIGNING_STRATEGIES.includes('cloud'));
   });
 
   test('a cloud provider\'s keys are exactly the env schema entries gated on it', () => {
@@ -207,22 +208,22 @@ describe('platforms', () => {
       const expected = ENV_SCHEMA
         .filter((entry) => gatedOn(entry).includes(provider))
         .map((entry) => entry.name);
-      expect(expected.length > 0, provider).toBeTruthy();
-      expect(windowsCloudProviderKeys(provider), provider).toStrictEqual(expected);
+      assert.ok(expected.length > 0, provider);
+      assert.deepStrictEqual(windowsCloudProviderKeys(provider), expected, provider);
     }
-    expect(windowsCloudProviderKeys('imaginary')).toStrictEqual([]);
+    assert.deepStrictEqual(windowsCloudProviderKeys('imaginary'), []);
   });
 
   test('windowsCloudProviderKeys still names DigiCert\'s two keys once the cloud keys ride signsWith', () => {
-    expect(windowsCloudProviderKeys('digicert')).toStrictEqual(['DIGICERT_API_KEY', 'DIGICERT_KEYPAIR_ALIAS']);
+    assert.deepStrictEqual(windowsCloudProviderKeys('digicert'), ['DIGICERT_API_KEY', 'DIGICERT_KEYPAIR_ALIAS']);
   });
 
   test('the Windows signing strategy defaults to self-hosted, and a configured one wins', () => {
-    expect(DEFAULT_WINDOWS_SIGNING_STRATEGY).toBe('self-hosted');
-    expect(WINDOWS_SIGNING_STRATEGIES.includes(DEFAULT_WINDOWS_SIGNING_STRATEGY)).toBeTruthy();
-    expect(windowsSigningStrategy({})).toBe('self-hosted');
-    expect(windowsSigningStrategy(undefined)).toBe('self-hosted');
-    expect(windowsSigningStrategy({ platforms: { windows: { signing: { strategy: 'cloud' } } } })).toBe('cloud');
+    assert.strictEqual(DEFAULT_WINDOWS_SIGNING_STRATEGY, 'self-hosted');
+    assert.ok(WINDOWS_SIGNING_STRATEGIES.includes(DEFAULT_WINDOWS_SIGNING_STRATEGY));
+    assert.strictEqual(windowsSigningStrategy({}), 'self-hosted');
+    assert.strictEqual(windowsSigningStrategy(undefined), 'self-hosted');
+    assert.strictEqual(windowsSigningStrategy({ platforms: { windows: { signing: { strategy: 'cloud' } } } }), 'cloud');
   });
 
   test('the config schema accepts the declared strategy and cloud provider sets, and refuses anything else', () => {
@@ -230,21 +231,21 @@ describe('platforms', () => {
     const signing = (value) => ({ ...brand, platforms: { windows: { signing: value } } });
     const errors = (value) => validateConfig(signing(value), { target: 'desktop' }).errors;
 
-    for (const strategy of WINDOWS_SIGNING_STRATEGIES) expect(errors({ strategy }), strategy).toStrictEqual([]);
-    for (const provider of WINDOWS_CLOUD_PROVIDERS) expect(errors({ strategy: 'cloud', cloud: { provider } }), provider).toStrictEqual([]);
+    for (const strategy of WINDOWS_SIGNING_STRATEGIES) assert.deepStrictEqual(errors({ strategy }), [], strategy);
+    for (const provider of WINDOWS_CLOUD_PROVIDERS) assert.deepStrictEqual(errors({ strategy: 'cloud', cloud: { provider } }), [], provider);
 
     const unknownStrategy = errors({ strategy: 'banana' });
-    expect(unknownStrategy.length).toBe(1);
-    expect(unknownStrategy[0]).toMatch(/platforms\.windows\.signing\.strategy "banana"/);
+    assert.strictEqual(unknownStrategy.length, 1);
+    assert.match(unknownStrategy[0], /platforms\.windows\.signing\.strategy "banana"/);
     const unknownProvider = errors({ strategy: 'cloud', cloud: { provider: 'imaginary' } });
-    expect(unknownProvider.length).toBe(1);
-    expect(unknownProvider[0]).toMatch(/platforms\.windows\.signing\.cloud\.provider "imaginary"/);
-    expect(unknownProvider[0].includes(WINDOWS_CLOUD_PROVIDERS.join(', '))).toBeTruthy();
+    assert.strictEqual(unknownProvider.length, 1);
+    assert.match(unknownProvider[0], /platforms\.windows\.signing\.cloud\.provider "imaginary"/);
+    assert.ok(unknownProvider[0].includes(WINDOWS_CLOUD_PROVIDERS.join(', ')));
   });
 
   // ─── the snap ────────────────────────────────────────────────────────────────
   test('the snap is named brand.id, whatever the product is called', () => {
-    expect(snapName({ brand: { id: 'acme-app', name: 'Acme Studio' }, app: { productName: 'Acme Studio Pro' } })).toBe('acme-app');
+    assert.strictEqual(snapName({ brand: { id: 'acme-app', name: 'Acme Studio' }, app: { productName: 'Acme Studio Pro' } }), 'acme-app');
   });
 
   test('a brand.id holding `.` or `+` fails validation while the snap ships, naming both, and passes with the snap off', () => {
@@ -253,12 +254,12 @@ describe('platforms', () => {
 
     for (const id of ['acme.app', 'acme+app']) {
       const shipping = validateConfig(brandConfig(id)).errors;
-      expect(shipping.length, id).toBe(1);
-      expect(shipping[0], id).toContain('brand.id');
-      expect(shipping[0], id).toContain('platforms.linux.formats.snap');
+      assert.strictEqual(shipping.length, 1, id);
+      assert.ok(shipping[0].includes('brand.id'), id);
+      assert.ok(shipping[0].includes('platforms.linux.formats.snap'), id);
 
       const off = brandConfig(id, { platforms: { linux: { formats: { snap: false } } } });
-      expect(validateConfig(off).errors, `${id} with the snap off`).toStrictEqual([]);
+      assert.deepStrictEqual(validateConfig(off).errors, [], `${id} with the snap off`);
     }
   });
 
@@ -266,29 +267,29 @@ describe('platforms', () => {
     const snapLogin = { SNAPCRAFT_STORE_CREDENTIALS: 'snap-blob' };
     const edgeKeys = { EDGE_CLIENT_ID: 'edge-client', EDGE_API_KEY: 'edge-key' };
 
-    expect(formatKeysSet('extension', 'edge', 'store', snapLogin), 'the snap login sets no other store').toBe(false);
-    expect(formatKeysSet('extension', 'edge', 'store', edgeKeys), 'its own keys set it, with no snap login').toBe(true);
-    expect(formatKeysSet('desktop', 'linux', 'snap', edgeKeys), 'another store\'s keys never set the snap').toBe(false);
+    assert.strictEqual(formatKeysSet('extension', 'edge', 'store', snapLogin), false, 'the snap login sets no other store');
+    assert.strictEqual(formatKeysSet('extension', 'edge', 'store', edgeKeys), true, 'its own keys set it, with no snap login');
+    assert.strictEqual(formatKeysSet('desktop', 'linux', 'snap', edgeKeys), false, 'another store\'s keys never set the snap');
   });
 
   test('the snap login is set only by a non-empty SNAPCRAFT_STORE_CREDENTIALS', () => {
     const loggedIn = (env) => formatKeysSet('desktop', 'linux', 'snap', env);
 
-    expect(loggedIn({})).toBe(false);
-    expect(loggedIn({ SNAPCRAFT_STORE_CREDENTIALS: '' })).toBe(false);
-    expect(loggedIn({ SNAPCRAFT_STORE_CREDENTIALS: 'snap-blob' })).toBe(true);
+    assert.strictEqual(loggedIn({}), false);
+    assert.strictEqual(loggedIn({ SNAPCRAFT_STORE_CREDENTIALS: '' }), false);
+    assert.strictEqual(loggedIn({ SNAPCRAFT_STORE_CREDENTIALS: 'snap-blob' }), true);
   });
 
   // ─── the declaration ─────────────────────────────────────────────────────────
   test('no declaration at all ships everything: every platform, every format', () => {
-    expect(enabledFormats({}, 'desktop')).toStrictEqual([
+    assert.deepStrictEqual(enabledFormats({}, 'desktop'), [
       { platform: 'mac', format: 'dmg', options: {} },
       { platform: 'windows', format: 'nsis', options: {} },
       { platform: 'linux', format: 'deb', options: {} },
       { platform: 'linux', format: 'appimage', options: {} },
       { platform: 'linux', format: 'snap', options: {} },
     ]);
-    expect(enabledFormats({}, 'extension').length).toBe(6);
+    assert.strictEqual(enabledFormats({}, 'extension').length, 6);
   });
 
   test('presence is the switch: `false` drops a platform or a format, nothing else does', () => {
@@ -300,7 +301,7 @@ describe('platforms', () => {
       },
     };
 
-    expect(enabledFormats(config, 'desktop')).toStrictEqual([
+    assert.deepStrictEqual(enabledFormats(config, 'desktop'), [
       { platform: 'windows', format: 'nsis', options: {} },
       { platform: 'linux', format: 'deb', options: {} },
       { platform: 'linux', format: 'appimage', options: {} },
@@ -310,58 +311,58 @@ describe('platforms', () => {
   test('a format\'s own settings ride inside it, and declaring one drops nothing', () => {
     const config = { platforms: { mac: false, windows: false, linux: { formats: { snap: { channels: ['beta'] } } } } };
 
-    expect(enabledFormats(config, 'desktop')).toStrictEqual([
+    assert.deepStrictEqual(enabledFormats(config, 'desktop'), [
       { platform: 'linux', format: 'deb', options: {} },
       { platform: 'linux', format: 'appimage', options: {} },
       { platform: 'linux', format: 'snap', options: { channels: ['beta'] } },
     ]);
-    expect(enabledFormats({ platforms: { chrome: { formats: { store: { channel: 'unlisted' } } }, firefox: false, edge: false } }, 'extension')).toStrictEqual([
+    assert.deepStrictEqual(enabledFormats({ platforms: { chrome: { formats: { store: { channel: 'unlisted' } } }, firefox: false, edge: false } }, 'extension'), [
         { platform: 'chrome', format: 'zip', options: {} },
         { platform: 'chrome', format: 'store', options: { channel: 'unlisted' } },
       ]);
   });
 
   test('a platform or format nobody declared is not invented, and an unknown target ships nothing', () => {
-    expect(enabledFormats({ platforms: { ios: {} } }, 'desktop').map((entry) => entry.platform)).toStrictEqual(['mac', 'windows', 'linux', 'linux', 'linux']);
-    expect(enabledFormats({ platforms: { linux: { formats: { msi: {} } } } }, 'desktop')
-      .filter((entry) => entry.platform === 'linux').map((entry) => entry.format)).toStrictEqual(['deb', 'appimage', 'snap']);
-    expect(enabledFormats({}, 'web')).toStrictEqual([]);
+    assert.deepStrictEqual(enabledFormats({ platforms: { ios: {} } }, 'desktop').map((entry) => entry.platform), ['mac', 'windows', 'linux', 'linux', 'linux']);
+    assert.deepStrictEqual(enabledFormats({ platforms: { linux: { formats: { msi: {} } } } }, 'desktop')
+      .filter((entry) => entry.platform === 'linux').map((entry) => entry.format), ['deb', 'appimage', 'snap']);
+    assert.deepStrictEqual(enabledFormats({}, 'web'), []);
   });
 
   // ─── the artifact names (#620, inherited) ────────────────────────────────────
   test('an artifact name carries the platform, the FORMAT and no version', () => {
-    expect(desktopArtifactName('Acme App', 'mac', 'dmg')).toBe('Acme-App-mac-dmg.dmg');
-    expect(desktopArtifactName('Acme App', 'windows', 'nsis')).toBe('Acme-App-windows-nsis.exe');
-    expect(desktopArtifactName('Acme App', 'linux', 'deb')).toBe('Acme-App-linux-deb.deb');
-    expect(desktopArtifactName('Acme App', 'linux', 'appimage')).toBe('Acme-App-linux-appimage.AppImage');
+    assert.strictEqual(desktopArtifactName('Acme App', 'mac', 'dmg'), 'Acme-App-mac-dmg.dmg');
+    assert.strictEqual(desktopArtifactName('Acme App', 'windows', 'nsis'), 'Acme-App-windows-nsis.exe');
+    assert.strictEqual(desktopArtifactName('Acme App', 'linux', 'deb'), 'Acme-App-linux-deb.deb');
+    assert.strictEqual(desktopArtifactName('Acme App', 'linux', 'appimage'), 'Acme-App-linux-appimage.AppImage');
     // A store format is never a file, so it has no name to spell
-    expect(desktopArtifactName('Acme App', 'linux', 'snap')).toBe('');
+    assert.strictEqual(desktopArtifactName('Acme App', 'linux', 'snap'), '');
   });
 
   test('an explicit ext builds an electron-builder TEMPLATE', () => {
-    expect(desktopArtifactName('Acme App', 'mac', 'dmg', '${ext}')).toBe('Acme-App-mac-dmg.${ext}');
+    assert.strictEqual(desktopArtifactName('Acme App', 'mac', 'dmg', '${ext}'), 'Acme-App-mac-dmg.${ext}');
   });
 
   test('the product name is sanitized for a filename, never blank-guessed', () => {
-    expect(sanitizeProductName('Deployment Playground')).toBe('Deployment-Playground');
-    expect(sanitizeProductName('  Acme  //  App ')).toBe('Acme-App');
-    expect(sanitizeProductName('')).toBe('');
-    expect(desktopArtifactName('', 'mac', 'dmg'), 'nothing to name it after, no name').toBe('');
-    expect(desktopArtifactName('Acme App', 'mac', 'nope'), 'a format nobody publishes has no name').toBe('');
-    expect(desktopArtifactNames('')).toStrictEqual({});
+    assert.strictEqual(sanitizeProductName('Deployment Playground'), 'Deployment-Playground');
+    assert.strictEqual(sanitizeProductName('  Acme  //  App '), 'Acme-App');
+    assert.strictEqual(sanitizeProductName(''), '');
+    assert.strictEqual(desktopArtifactName('', 'mac', 'dmg'), '', 'nothing to name it after, no name');
+    assert.strictEqual(desktopArtifactName('Acme App', 'mac', 'nope'), '', 'a format nobody publishes has no name');
+    assert.deepStrictEqual(desktopArtifactNames(''), {});
   });
 
   test('the product name is the packager\'s: app.productName, else brand.name', () => {
-    expect(desktopProductName({ app: { productName: 'Acme Studio' }, brand: { name: 'Acme' } })).toBe('Acme Studio');
-    expect(desktopProductName({ brand: { name: 'Acme' } })).toBe('Acme');
-    expect(desktopProductName({})).toBe('');
-    expect(desktopProductName(undefined)).toBe('');
+    assert.strictEqual(desktopProductName({ app: { productName: 'Acme Studio' }, brand: { name: 'Acme' } }), 'Acme Studio');
+    assert.strictEqual(desktopProductName({ brand: { name: 'Acme' } }), 'Acme');
+    assert.strictEqual(desktopProductName({}), '');
+    assert.strictEqual(desktopProductName(undefined), '');
   });
 
   test('the named artifacts are the ASSET formats only, because the site links files', () => {
     const names = desktopArtifactNames('Acme');
-    expect(Object.keys(names)).toStrictEqual(['mac', 'windows', 'linux']);
-    expect(Object.keys(names.linux), 'the snap is the Snap Store\'s, never a release asset').toStrictEqual(['deb', 'appimage']);
-    expect(Object.keys(names.mac)).toStrictEqual(['dmg']);
+    assert.deepStrictEqual(Object.keys(names), ['mac', 'windows', 'linux']);
+    assert.deepStrictEqual(Object.keys(names.linux), ['deb', 'appimage'], 'the snap is the Snap Store\'s, never a release asset');
+    assert.deepStrictEqual(Object.keys(names.mac), ['dmg']);
   });
 });

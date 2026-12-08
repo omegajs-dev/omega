@@ -6,7 +6,8 @@
  * The installer is injected, so nothing here touches npm or the network.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -47,12 +48,12 @@ describe('target-dependencies', () => {
     const dir = tmpTarget({ name: 'consumer' });
     const project = readProject(dir);
 
-    expect(project.name).toBe('consumer');
-    expect(project.dependencies).toStrictEqual({});
-    expect(project.devDependencies).toStrictEqual({});
+    assert.strictEqual(project.name, 'consumer');
+    assert.deepStrictEqual(project.dependencies, {});
+    assert.deepStrictEqual(project.devDependencies, {});
 
     // A target with no manifest at all reads as an empty project, never a throw.
-    expect(readProject(tmpTarget())).toStrictEqual({ dependencies: {}, devDependencies: {} });
+    assert.deepStrictEqual(readProject(tmpTarget()), { dependencies: {}, devDependencies: {} });
   });
 
   test('ensurePeerDependencies: a satisfied target installs nothing', async () => {
@@ -68,8 +69,8 @@ describe('target-dependencies', () => {
       safeInstall,
     });
 
-    expect(calls, 'a satisfied peer dep is never reinstalled — this runs on every verb').toStrictEqual([]);
-    expect(log.join('\n')).toMatch(/gulp is up to date/);
+    assert.deepStrictEqual(calls, [], 'a satisfied peer dep is never reinstalled — this runs on every verb');
+    assert.match(log.join('\n'), /gulp is up to date/);
   });
 
   test('ensurePeerDependencies: the map decides --save-dev vs --save', async () => {
@@ -84,13 +85,13 @@ describe('target-dependencies', () => {
       safeInstall,
     });
 
-    expect(calls.map((command) => words(command).slice(0, 3))).toStrictEqual([
+    assert.deepStrictEqual(calls.map((command) => words(command).slice(0, 3)), [
       ['npm', 'install', 'gulp@5.0.0'],
       ['npm', 'install', 'some-runtime-dep@2.0.0'],
     ]);
-    expect(words(calls[0]), 'a dev-mapped peer saves as a devDependency').toContain('--save-dev');
-    expect(words(calls[1]), 'an unmapped peer saves as a dependency').toContain('--save');
-    expect(words(calls[1])).not.toContain('--save-dev');
+    assert.ok(words(calls[0]).includes('--save-dev'), 'a dev-mapped peer saves as a devDependency');
+    assert.ok(words(calls[1]).includes('--save'), 'an unmapped peer saves as a dependency');
+    assert.ok(!words(calls[1]).includes('--save-dev'));
   });
 
   test('a peer one minor behind installs with --ignore-scripts; the framework update never does', async (t) => {
@@ -105,11 +106,11 @@ describe('target-dependencies', () => {
       safeInstall,
     });
 
-    expect(calls.length, 'the minor gap aligns, from either section').toBe(1);
-    expect(words(calls[0])).toContain('gulp@5.1.0');
-    expect(words(calls[0]), 'peer alignment runs no lifecycle scripts').toContain('--ignore-scripts');
+    assert.strictEqual(calls.length, 1, 'the minor gap aligns, from either section');
+    assert.ok(words(calls[0]).includes('gulp@5.1.0'));
+    assert.ok(words(calls[0]).includes('--ignore-scripts'), 'peer alignment runs no lifecycle scripts');
     // The install lands in the target, never in whatever folder the verb was typed from.
-    expect(configs.map((config) => config?.config?.cwd), 'every install runs in the target').toStrictEqual([dir]);
+    assert.deepStrictEqual(configs.map((config) => config?.config?.cwd), [dir], 'every install runs in the target');
 
     // The framework's own update keeps its scripts: electron's postinstall fetches the binary.
     const framework = tmpTarget({ name: 'consumer', dependencies: { '@omega.js/desktop': '1.0.0' } });
@@ -122,9 +123,9 @@ describe('target-dependencies', () => {
 
     await updateManager({ projectDir: framework, package: { name: '@omega.js/desktop' }, log: () => {}, error: () => {}, safeInstall: update.safeInstall });
 
-    expect(update.calls.length, 'a minor framework release installs').toBe(1);
-    expect(words(update.calls[0])).toContain('@omega.js/desktop@1.1.0');
-    expect(words(update.calls[0])).not.toContain('--ignore-scripts');
+    assert.strictEqual(update.calls.length, 1, 'a minor framework release installs');
+    assert.ok(words(update.calls[0]).includes('@omega.js/desktop@1.1.0'));
+    assert.ok(!words(update.calls[0]).includes('--ignore-scripts'));
   });
 
   test('a peer one MAJOR behind installs nothing and prints the by-hand install line', async () => {
@@ -142,10 +143,10 @@ describe('target-dependencies', () => {
     }));
 
     // A deploy never bumps a brand across a major on its own; the minor peer beside it still aligns.
-    expect(calls.filter((command) => words(command).some((word) => word.startsWith('gulp@'))), 'the major gap installs nothing').toStrictEqual([]);
-    expect(calls.length, 'the refusal is for that peer only').toBe(1);
-    expect(words(calls[0])).toContain('some-dep@2.1.0');
-    expect(said).toContain('npm install gulp@5.0.0');
+    assert.deepStrictEqual(calls.filter((command) => words(command).some((word) => word.startsWith('gulp@'))), [], 'the major gap installs nothing');
+    assert.strictEqual(calls.length, 1, 'the refusal is for that peer only');
+    assert.ok(words(calls[0]).includes('some-dep@2.1.0'));
+    assert.ok(said.includes('npm install gulp@5.0.0'));
   });
 
   test('a target declaring the peer as latest or file: aligns it; no version is not a 0.0.0 major gap', async () => {
@@ -163,10 +164,10 @@ describe('target-dependencies', () => {
         safeInstall,
       }));
 
-      expect(calls.length, `${declared}: refused instead of installed`).toBe(1);
-      expect(words(calls[0]), declared).toContain('gulp@5.0.0');
-      expect(words(calls[0]), declared).toContain('--ignore-scripts');
-      expect(said, `${declared}: a major-gap refusal was printed`).not.toMatch(/major/i);
+      assert.strictEqual(calls.length, 1, `${declared}: refused instead of installed`);
+      assert.ok(words(calls[0]).includes('gulp@5.0.0'), declared);
+      assert.ok(words(calls[0]).includes('--ignore-scripts'), declared);
+      assert.doesNotMatch(said, /major/i, `${declared}: a major-gap refusal was printed`);
     }
   });
 
@@ -174,7 +175,7 @@ describe('target-dependencies', () => {
     const dir = tmpTarget({ name: 'consumer' });
     const { calls, safeInstall } = installer();
 
-    await expect((() => updateManager({ projectDir: dir, package: { name: '@omega.js/desktop' }, log: () => {}, error: () => {}, safeInstall }))()).rejects.toThrow(/No installed version of @omega\.js\/desktop found/);
-    expect(calls, 'nothing is installed on the way out').toStrictEqual([]);
+    await assert.rejects((() => updateManager({ projectDir: dir, package: { name: '@omega.js/desktop' }, log: () => {}, error: () => {}, safeInstall }))(), { message: /No installed version of @omega\.js\/desktop found/ });
+    assert.deepStrictEqual(calls, [], 'nothing is installed on the way out');
   });
 });

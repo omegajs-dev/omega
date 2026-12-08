@@ -6,7 +6,8 @@
 // on a Mac: `where` does not exist here, and running the branch for real would
 // only ever prove the not-found answer.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const { commandOnPath } = require('../src/command-path.js');
 
@@ -22,28 +23,28 @@ function recordingExec(output) {
 
 describe('command-path', () => {
   test('exports the expected surface', () => {
-    expect(typeof commandOnPath).toBe('function');
+    assert.strictEqual(typeof commandOnPath, 'function');
   });
 
   test('unix probes with `which`', () => {
     const { exec, calls } = recordingExec('/opt/homebrew/bin/mkcert\n');
 
-    expect(commandOnPath('mkcert', { platform: 'darwin', exec })).toBe('/opt/homebrew/bin/mkcert');
-    expect(calls).toStrictEqual(['which mkcert']);
+    assert.strictEqual(commandOnPath('mkcert', { platform: 'darwin', exec }), '/opt/homebrew/bin/mkcert');
+    assert.deepStrictEqual(calls, ['which mkcert']);
   });
 
   test('linux probes with `which` too', () => {
     const { exec, calls } = recordingExec('/usr/bin/mkcert\n');
 
-    expect(commandOnPath('mkcert', { platform: 'linux', exec })).toBe('/usr/bin/mkcert');
-    expect(calls).toStrictEqual(['which mkcert']);
+    assert.strictEqual(commandOnPath('mkcert', { platform: 'linux', exec }), '/usr/bin/mkcert');
+    assert.deepStrictEqual(calls, ['which mkcert']);
   });
 
   test('win32 probes with `where` — Windows has no `which`', () => {
     const { exec, calls } = recordingExec('C:\\ProgramData\\chocolatey\\bin\\mkcert.exe\r\n');
 
-    expect(commandOnPath('mkcert', { platform: 'win32', exec })).toBe('C:\\ProgramData\\chocolatey\\bin\\mkcert.exe');
-    expect(calls).toStrictEqual(['where mkcert']);
+    assert.strictEqual(commandOnPath('mkcert', { platform: 'win32', exec }), 'C:\\ProgramData\\chocolatey\\bin\\mkcert.exe');
+    assert.deepStrictEqual(calls, ['where mkcert']);
   });
 
   test('`where` prints every match; the first one is the answer', () => {
@@ -53,7 +54,7 @@ describe('command-path', () => {
     // CreateProcess, so callers name `nodemon` bare and let the shell resolve it.
     const { exec } = recordingExec('C:\\npm\\nodemon\r\nC:\\npm\\nodemon.cmd\r\nC:\\npm\\nodemon.ps1\r\n');
 
-    expect(commandOnPath('nodemon', { platform: 'win32', exec })).toBe('C:\\npm\\nodemon');
+    assert.strictEqual(commandOnPath('nodemon', { platform: 'win32', exec }), 'C:\\npm\\nodemon');
   });
 
   test('a nonzero probe (not installed) answers null, not a throw', () => {
@@ -61,21 +62,21 @@ describe('command-path', () => {
       throw Object.assign(new Error('Command failed: which mkcert'), { status: 1 });
     };
 
-    expect(commandOnPath('mkcert', { platform: 'darwin', exec })).toBe(null);
-    expect(commandOnPath('mkcert', { platform: 'win32', exec })).toBe(null);
+    assert.strictEqual(commandOnPath('mkcert', { platform: 'darwin', exec }), null);
+    assert.strictEqual(commandOnPath('mkcert', { platform: 'win32', exec }), null);
   });
 
   test('an empty answer is null, never an empty string', () => {
     const { exec } = recordingExec('\n');
 
-    expect(commandOnPath('mkcert', { platform: 'darwin', exec })).toBe(null);
+    assert.strictEqual(commandOnPath('mkcert', { platform: 'darwin', exec }), null);
   });
 
   test('against the real PATH: node resolves, a nonsense name does not', () => {
     const found = commandOnPath('node');
 
-    expect(found, 'node is on PATH for this very process').toBeTruthy();
-    expect(path.isAbsolute(found), `expected an absolute path, got ${found}`).toBeTruthy();
-    expect(commandOnPath('omega-no-such-command-9f3c')).toBe(null);
+    assert.ok(found, 'node is on PATH for this very process');
+    assert.ok(path.isAbsolute(found), `expected an absolute path, got ${found}`);
+    assert.strictEqual(commandOnPath('omega-no-such-command-9f3c'), null);
   });
 });

@@ -7,7 +7,8 @@
  * Fixtures are built under packages/config/.temp/ (gitignored), matching the
  * writeback tests' convention.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
@@ -46,13 +47,13 @@ describe('defaults', () => {
   test('schemaDefaults: every schema `default:` lands at its own dot-path', () => {
     const defaults = schemaDefaults();
 
-    expect(defaults.marketing.campaigns.enabled).toBe(true);
-    expect(defaults.search.providers.searchConsole.sitemapPaths).toStrictEqual(['/sitemap.xml']);
+    assert.strictEqual(defaults.marketing.campaigns.enabled, true);
+    assert.deepStrictEqual(defaults.search.providers.searchConsole.sitemapPaths, ['/sitemap.xml']);
 
     // The `repo` block carries none (#883): its PRESENCE enables the repo
     // service, so a defaulted provider would say a brand hosts its source
     // somewhere when it declared nothing at all.
-    expect(defaults.repo).toBe(undefined);
+    assert.strictEqual(defaults.repo, undefined);
   });
 
   test('schemaDefaults: marketing.prune.enabled defaults TRUE (Ian 2026-08-22)', () => {
@@ -60,8 +61,8 @@ describe('defaults', () => {
     // disableable — never the old opt-in silence.
     const rule = SHARED_SCHEMA.find((entry) => entry.path === 'marketing.prune.enabled');
 
-    expect(rule.default).toBe(true);
-    expect(schemaDefaults().marketing.prune.enabled).toBe(true);
+    assert.strictEqual(rule.default, true);
+    assert.strictEqual(schemaDefaults().marketing.prune.enabled, true);
   });
 
   test('schemaDefaults: owner-only decisions and provisioned ids carry NO default', () => {
@@ -82,8 +83,8 @@ describe('defaults', () => {
 
     for (const dotted of undefaulted) {
       const rule = SHARED_SCHEMA.find((entry) => entry.path === dotted);
-      expect(rule, `missing schema entry ${dotted}`).toBeTruthy();
-      expect(!Object.prototype.hasOwnProperty.call(rule, 'default'), `${dotted} must not carry a default`).toBeTruthy();
+      assert.ok(rule, `missing schema entry ${dotted}`);
+      assert.ok(!Object.prototype.hasOwnProperty.call(rule, 'default'), `${dotted} must not carry a default`);
     }
   });
 
@@ -93,18 +94,18 @@ describe('defaults', () => {
     first.search.providers.searchConsole.sitemapPaths.push('/sitemap-2.xml');
 
     const second = schemaDefaults();
-    expect(second.marketing.prune.enabled).toBe(true);
-    expect(second.search.providers.searchConsole.sitemapPaths).toStrictEqual(['/sitemap.xml']);
+    assert.strictEqual(second.marketing.prune.enabled, true);
+    assert.deepStrictEqual(second.search.providers.searchConsole.sitemapPaths, ['/sitemap.xml']);
   });
 
   test('schemaDefaults: every default satisfies its own rule (the schema validates itself)', () => {
     const config = { ...schemaDefaults(), brand: { id: 'mini', name: 'MiniCo' } };
 
-    expect(validateConfig(config).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(config).errors, []);
   });
 
   test('schemaDefaults: a target overlays its OWN refinements on the shared set', () => {
-    expect(schemaDefaults('web').marketing.prune.enabled, 'the shared set always applies').toBe(true);
+    assert.strictEqual(schemaDefaults('web').marketing.prune.enabled, true, 'the shared set always applies');
 
     // Each target's own defaults, never another target's: the rules overlay the
     // same top-level namespace, so `categories` is the extension's answer and a
@@ -113,12 +114,12 @@ describe('defaults', () => {
       const defaults = schemaDefaults(target);
 
       for (const rule of rules.filter((entry) => Object.prototype.hasOwnProperty.call(entry, 'default'))) {
-        expect(rule.path.split('.').reduce((node, key) => (node == null ? undefined : node[key]), defaults), `targets.${target}.${rule.path} default did not land`).toStrictEqual(rule.default);
+        assert.deepStrictEqual(rule.path.split('.').reduce((node, key) => (node == null ? undefined : node[key]), defaults), rule.default, `targets.${target}.${rule.path} default did not land`);
       }
     }
 
-    expect(schemaDefaults('web').categories, "a target never inherits a sibling's refinements").toBe(undefined);
-    expect(schemaDefaults('extension').categories, 'the AMO default a first Firefox publish lists under (#884)').toStrictEqual(['alerts-updates']);
+    assert.strictEqual(schemaDefaults('web').categories, undefined, "a target never inherits a sibling's refinements");
+    assert.deepStrictEqual(schemaDefaults('extension').categories, ['alerts-updates'], 'the AMO default a first Firefox publish lists under (#884)');
   });
 
   // ─── The merge chain's lowest layer ───
@@ -133,9 +134,9 @@ describe('defaults', () => {
 
     const { config } = loadConfig(root, 'web');
 
-    expect(config.marketing.prune.enabled, 'the brand file wins').toBe(false);
-    expect(config.marketing.campaigns.enabled, 'the untouched default still lands').toBe(true);
-    expect(config.repo, 'a brand that declares no repo block resolves none (#883)').toBe(undefined);
+    assert.strictEqual(config.marketing.prune.enabled, false, 'the brand file wins');
+    assert.strictEqual(config.marketing.campaigns.enabled, true, 'the untouched default still lands');
+    assert.strictEqual(config.repo, undefined, 'a brand that declares no repo block resolves none (#883)');
   });
 
   test('loadConfig: framework defaults still layer ON TOP of the schema defaults', (t) => {
@@ -148,7 +149,7 @@ describe('defaults', () => {
 
     const { config } = loadConfig(root, 'web', { defaults: { marketing: { prune: { enabled: false } } } });
 
-    expect(config.marketing.prune.enabled, 'a genuine framework difference overrides the schema default').toBe(false);
+    assert.strictEqual(config.marketing.prune.enabled, false, 'a genuine framework difference overrides the schema default');
   });
 
   // ─── translation.include (#858) ───
@@ -157,8 +158,8 @@ describe('defaults', () => {
   // default. A brand list REPLACES it: arrays replace at every level of the
   // merge chain (src/merge.js), so no brand ever inherits half of it.
   test('#858: `translation.include` defaults to everything but the blog, in the defaults layer', () => {
-    expect(schemaDefaults().translation.include).toStrictEqual(['**', '!blog/**']);
-    expect(schemaDefaults('web').translation.include).toStrictEqual(['**', '!blog/**']);
+    assert.deepStrictEqual(schemaDefaults().translation.include, ['**', '!blog/**']);
+    assert.deepStrictEqual(schemaDefaults('web').translation.include, ['**', '!blog/**']);
   });
 
   test('#858: the include default RESOLVES but is never materialized into a brand file', () => {
@@ -166,11 +167,11 @@ describe('defaults', () => {
     // would hand each one a copy to drift from the framework's own answer.
     const rule = SHARED_SCHEMA.find((entry) => entry.path === 'translation.include');
 
-    expect(rule.materialize).toBe(false);
+    assert.strictEqual(rule.materialize, false);
 
     const block = missingDefaults({ brand: { id: 'mini' } }).find((entry) => entry.path === 'translation');
-    expect(block, 'the translation block still materializes').toBeTruthy();
-    expect(block.value.include, 'but never with the include list inside it').toBe(undefined);
+    assert.ok(block, 'the translation block still materializes');
+    assert.strictEqual(block.value.include, undefined, 'but never with the include list inside it');
   });
 
   test('#858: a brand include list REPLACES the default rather than merging with it', (t) => {
@@ -184,7 +185,7 @@ describe('defaults', () => {
 
     const { config } = loadConfig(root, 'web');
 
-    expect(config.translation.include, 'the brand list wins whole').toStrictEqual(['docs/**']);
+    assert.deepStrictEqual(config.translation.include, ['docs/**'], 'the brand list wins whole');
   });
 
   // ─── missingDefaults (the heal list) ───
@@ -192,19 +193,19 @@ describe('defaults', () => {
     const missing = missingDefaults({ brand: { id: 'mini', name: 'MiniCo' } });
     const paths = missing.map((entry) => entry.path);
 
-    expect(paths.includes('marketing'), 'the whole missing section materializes as one block').toBeTruthy();
-    expect(!paths.some((dotted) => dotted.startsWith('marketing.')), 'never a second edit inside the block it just added').toBeTruthy();
+    assert.ok(paths.includes('marketing'), 'the whole missing section materializes as one block');
+    assert.ok(!paths.some((dotted) => dotted.startsWith('marketing.')), 'never a second edit inside the block it just added');
 
     const marketing = missing.find((entry) => entry.path === 'marketing');
-    expect(marketing.value.prune.enabled).toBe(true);
+    assert.strictEqual(marketing.value.prune.enabled, true);
   });
 
   test('defaultComments: every defaulted key and the containers above it are documented', () => {
     const comments = defaultComments();
 
-    expect(comments['marketing.prune.enabled']).toMatch(/ON by default/);
-    expect(comments.marketing, 'the container a materialized block lands at is documented too').toMatch(/\S/);
-    expect(comments['brand.id'], 'a key with no default is never written, so it needs no comment').toBe(undefined);
+    assert.match(comments['marketing.prune.enabled'], /ON by default/);
+    assert.match(comments.marketing, /\S/, 'the container a materialized block lands at is documented too');
+    assert.strictEqual(comments['brand.id'], undefined, 'a key with no default is never written, so it needs no comment');
   });
 
   test('missingDefaults: an existing block keeps its values and gains only what it lacks', () => {
@@ -214,13 +215,13 @@ describe('defaults', () => {
     });
     const paths = missing.map((entry) => entry.path);
 
-    expect(!paths.includes('marketing'), 'the section is present — never rewritten whole').toBeTruthy();
-    expect(!paths.includes('marketing.campaigns.enabled'), 'an authored value is never overwritten').toBeTruthy();
-    expect(paths.includes('marketing.newsletter'), 'the missing sibling block is named').toBeTruthy();
-    expect(paths.includes('marketing.prune'), 'the new subsystem appears on the next run').toBeTruthy();
+    assert.ok(!paths.includes('marketing'), 'the section is present — never rewritten whole');
+    assert.ok(!paths.includes('marketing.campaigns.enabled'), 'an authored value is never overwritten');
+    assert.ok(paths.includes('marketing.newsletter'), 'the missing sibling block is named');
+    assert.ok(paths.includes('marketing.prune'), 'the new subsystem appears on the next run');
 
     const prune = missing.find((entry) => entry.path === 'marketing.prune');
-    expect(prune.value).toStrictEqual({ enabled: true });
+    assert.deepStrictEqual(prune.value, { enabled: true });
   });
 
   test('missingDefaults: a block the brand deliberately switched off is left alone', () => {
@@ -228,13 +229,13 @@ describe('defaults', () => {
     // it would clobber the brand's own decision.
     const paths = missingDefaults({ brand: { id: 'mini' }, marketing: false }).map((entry) => entry.path);
 
-    expect(!paths.some((dotted) => dotted.startsWith('marketing')), 'nothing is written under an authored non-object').toBeTruthy();
+    assert.ok(!paths.some((dotted) => dotted.startsWith('marketing')), 'nothing is written under an authored non-object');
   });
 
   test('missingDefaults: a fully materialized config has nothing left to heal', () => {
     const config = { ...schemaDefaults(), brand: { id: 'mini', name: 'MiniCo' } };
 
-    expect(missingDefaults(config)).toStrictEqual([]);
+    assert.deepStrictEqual(missingDefaults(config), []);
   });
 
   test('#793: the connections defaults carry a card for each packaged provider', () => {
@@ -243,17 +244,17 @@ describe('defaults', () => {
       .filter((file) => file.endsWith('.js'))
       .map((file) => path.basename(file, '.js'));
 
-    expect(packaged.length > 0, `the provider files are where this test reads them: ${PACKAGED_PROVIDERS_DIR}`).toBeTruthy();
-    expect(Object.keys(connections).sort(), 'one card per provider file @omega.js/backend ships, no more and no fewer').toStrictEqual(packaged.sort());
+    assert.ok(packaged.length > 0, `the provider files are where this test reads them: ${PACKAGED_PROVIDERS_DIR}`);
+    assert.deepStrictEqual(Object.keys(connections).sort(), packaged.sort(), 'one card per provider file @omega.js/backend ships, no more and no fewer');
 
     for (const [provider, entry] of Object.entries(connections)) {
-      expect(entry.name, `${provider} names itself`).toBeTruthy();
-      expect(entry.description, `${provider} carries the line under its card`).toBeTruthy();
-      expect(entry.enabled, `${provider} is OFF until a brand turns it on — a card with no client id could connect nothing`).toBe(false);
+      assert.ok(entry.name, `${provider} names itself`);
+      assert.ok(entry.description, `${provider} carries the line under its card`);
+      assert.strictEqual(entry.enabled, false, `${provider} is OFF until a brand turns it on — a card with no client id could connect nothing`);
       // The logo is a mark NAME (@omega.js/web draws it inline), never a URL: the
       // CDN files the old template rows pointed at 404
-      expect(!entry.logo.includes('/'), `${provider}'s logo is a mark name, not a path: ${entry.logo}`).toBeTruthy();
-      expect(!entry.logo.includes(':'), `${provider}'s logo is a mark name, not a url: ${entry.logo}`).toBeTruthy();
+      assert.ok(!entry.logo.includes('/'), `${provider}'s logo is a mark name, not a path: ${entry.logo}`);
+      assert.ok(!entry.logo.includes(':'), `${provider}'s logo is a mark name, not a url: ${entry.logo}`);
     }
   });
 
@@ -262,7 +263,7 @@ describe('defaults', () => {
     // so the defaults have to pass the same validation a brand's own entries do
     const defaults = { ...schemaDefaults(), brand: { id: 'mini', name: 'MiniCo' } };
 
-    expect(validateConfig(defaults).errors, 'the packaged table validates').toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(defaults).errors, [], 'the packaged table validates');
 
     const root = makeBrand('connections-defaults', `{
   brand: { id: 'mini', name: 'MiniCo' },
@@ -278,18 +279,18 @@ describe('defaults', () => {
 
     const { config } = loadConfig(root, 'web');
 
-    expect(config.connections.google.enabled, 'the brand turns a packaged provider on').toBe(true);
-    expect(config.connections.google.name, 'and gets the packaged card with nothing else declared').toBe('Google');
-    expect(config.connections.google.logo, 'including the mark that ships in @omega.js/web').toBe('google');
-    expect(config.connections.google.description, 'and the line under it').toBeTruthy();
+    assert.strictEqual(config.connections.google.enabled, true, 'the brand turns a packaged provider on');
+    assert.strictEqual(config.connections.google.name, 'Google', 'and gets the packaged card with nothing else declared');
+    assert.strictEqual(config.connections.google.logo, 'google', 'including the mark that ships in @omega.js/web');
+    assert.ok(config.connections.google.description, 'and the line under it');
 
-    expect(config.connections.twitch.logo, "a brand's own logo wins, per key").toBe('https://cdn.example.com/twitch.svg');
-    expect(config.connections.twitch.name, 'while the keys it did not write still come from the defaults').toBe('Twitch');
+    assert.strictEqual(config.connections.twitch.logo, 'https://cdn.example.com/twitch.svg', "a brand's own logo wins, per key");
+    assert.strictEqual(config.connections.twitch.name, 'Twitch', 'while the keys it did not write still come from the defaults');
 
-    expect(config.connections['house-sso'].name, "a brand's own provider is untouched by any of it").toBe('House SSO');
-    expect(config.connections.kick.enabled, 'and a packaged provider the brand never named stays off').toBe(false);
+    assert.strictEqual(config.connections['house-sso'].name, 'House SSO', "a brand's own provider is untouched by any of it");
+    assert.strictEqual(config.connections.kick.enabled, false, 'and a packaged provider the brand never named stays off');
 
-    expect(validateConfig(config, { target: 'web' }).errors, 'the resolved web config validates').toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(config, { target: 'web' }).errors, [], 'the resolved web config validates');
   });
 
   // ─── materialize: false — a default that resolves but is never written ───
@@ -297,21 +298,21 @@ describe('defaults', () => {
     // Framework PRESENTATION, not an owner decision: the connection cards' names,
     // logos and descriptions belong to the framework, and a copy in every brand's
     // omega.json5 is a copy that drifts. It resolves like any other default…
-    expect(schemaDefaults().connections.google.name).toBe('Google');
+    assert.strictEqual(schemaDefaults().connections.google.name, 'Google');
 
     // …and the heal list never names it
     const paths = missingDefaults({ brand: { id: 'mini', name: 'MiniCo' } }).map((entry) => entry.path);
 
-    expect(!paths.includes('connections'), `the block is never materialized: ${paths.join(', ')}`).toBeTruthy();
-    expect(!paths.some((dotted) => dotted.startsWith('connections')), 'nor any key inside it').toBeTruthy();
-    expect(paths.includes('marketing'), 'while an ordinary defaulted block still heals').toBeTruthy();
+    assert.ok(!paths.includes('connections'), `the block is never materialized: ${paths.join(', ')}`);
+    assert.ok(!paths.some((dotted) => dotted.startsWith('connections')), 'nor any key inside it');
+    assert.ok(paths.includes('marketing'), 'while an ordinary defaulted block still heals');
 
     // A block that is never written needs no guiding comment either
-    expect(defaultComments().connections, 'and it carries no materialization comment').toBe(undefined);
+    assert.strictEqual(defaultComments().connections, undefined, 'and it carries no materialization comment');
 
     const rule = SHARED_SCHEMA.find((entry) => entry.path === 'connections');
 
-    expect(rule.materialize, 'the flag lives on the rule, beside the default it governs').toBe(false);
+    assert.strictEqual(rule.materialize, false, 'the flag lives on the rule, beside the default it governs');
   });
 
   test('edge.providers.cloudflare.webAnalytics.enabled resolves true and is never written into a brand file', (t) => {
@@ -323,14 +324,14 @@ describe('defaults', () => {
 `);
     cleanup(t, root);
 
-    expect(loadConfig(root, 'web').config.edge.providers.cloudflare.webAnalytics.enabled).toBe(true);
+    assert.strictEqual(loadConfig(root, 'web').config.edge.providers.cloudflare.webAnalytics.enabled, true);
 
     // The heal writes every missing default through the editor; this one is not among them
     const file = path.join(root, 'config', 'omega.json5');
     const raw = JSON5.parse(fs.readFileSync(file, 'utf8'));
     writeConfigValues(root, Object.fromEntries(missingDefaults(raw).map((entry) => [entry.path, entry.value])));
 
-    expect(fs.readFileSync(file, 'utf8')).not.toMatch(/webAnalytics/);
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /webAnalytics/);
   });
 
   test('#793: a brand that authored a connections block still heals its OTHER holes', () => {
@@ -339,8 +340,8 @@ describe('defaults', () => {
       connections: { google: { enabled: true } },
     }).map((entry) => entry.path);
 
-    expect(!paths.some((dotted) => dotted.startsWith('connections')), 'the framework never fills in the rest of a brand\'s connections').toBeTruthy();
-    expect(paths.includes('marketing'), 'and the ordinary blocks are unaffected').toBeTruthy();
+    assert.ok(!paths.some((dotted) => dotted.startsWith('connections')), 'the framework never fills in the rest of a brand\'s connections');
+    assert.ok(paths.includes('marketing'), 'and the ordinary blocks are unaffected');
   });
 
   test('planMerge: a path the present config lacks is added at its highest missing point, a differing authored value is kept', () => {
@@ -349,17 +350,17 @@ describe('defaults', () => {
 
     const { added, kept } = planMerge(incoming, present);
 
-    expect(added).toStrictEqual([{ path: 'brand.url', value: 'https://sample.test' }]);
-    expect(kept, 'an equal value is neither added nor kept').toStrictEqual([
+    assert.deepStrictEqual(added, [{ path: 'brand.url', value: 'https://sample.test' }]);
+    assert.deepStrictEqual(kept, [
       { path: 'brand.id', value: 'realbrand', incoming: 'sample' },
       { path: 'theme', value: 'custom', incoming: { id: 'classy' } },
-    ]);
+    ], 'an equal value is neither added nor kept');
   });
 
   test('setAtPath creates intermediate objects and sets leaves', () => {
     const obj = { a: { b: 1 } };
     setAtPath(obj, 'a.c.d', 'x');
     setAtPath(obj, 'a.b', 2);
-    expect(obj).toStrictEqual({ a: { b: 2, c: { d: 'x' } } });
+    assert.deepStrictEqual(obj, { a: { b: 2, c: { d: 'x' } } });
   });
 });

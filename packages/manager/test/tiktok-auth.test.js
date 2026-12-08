@@ -8,7 +8,8 @@
  * TikTok is NEVER called for real here — the exchange rides an injected seam,
  * and the one shape test drives a fake fetch.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -48,7 +49,7 @@ describe('tiktok-auth', () => {
     process.env.TIKTOK_ACCESS_TOKEN = 'already-there';
     const context = makeContext({ tiktokExchange: () => { throw new Error('must not exchange'); } });
     try {
-      expect(await acquireTikTokToken(context, TIKTOK_PIXEL)).toBe(true);
+      assert.strictEqual(await acquireTikTokToken(context, TIKTOK_PIXEL), true);
     } finally {
       cleanupRoot(context);
     }
@@ -58,8 +59,8 @@ describe('tiktok-auth', () => {
     delete process.env.TIKTOK_ACCESS_TOKEN;
     const context = makeContext({ tiktokExchange: () => { throw new Error('must not exchange'); } });
     try {
-      expect(await acquireTikTokToken(context, TIKTOK_PIXEL)).toBe(false);
-      expect(process.env.TIKTOK_ACCESS_TOKEN).toBe(undefined);
+      assert.strictEqual(await acquireTikTokToken(context, TIKTOK_PIXEL), false);
+      assert.strictEqual(process.env.TIKTOK_ACCESS_TOKEN, undefined);
     } finally {
       cleanupRoot(context);
     }
@@ -84,21 +85,21 @@ describe('tiktok-auth', () => {
       await tty.answer('redirect URL', 'AUTHCODE123\r');
       const ok = await run;
 
-      expect(ok).toBe(true);
+      assert.strictEqual(ok, true);
       // Exchanged inline, with the app id from config
-      expect(exchanged).toStrictEqual([{ appId: '7300000000000000000', secret: 'app-secret-value', authCode: 'AUTHCODE123' }]);
+      assert.deepStrictEqual(exchanged, [{ appId: '7300000000000000000', secret: 'app-secret-value', authCode: 'AUTHCODE123' }]);
       // The app page was OFFERED (never auto-opened), then the PASTED authorization URL
-      expect(opened.length).toBe(2);
-      expect(opened[0][0]).toBe('https://business-api.tiktok.com/portal/apps/7300000000000000000');
-      expect(opened[1][0]).toBe('https://business-api.tiktok.com/portal/auth?app_id=7300000000000000000&state=your_custom_params&redirect_uri=https%3A%2F%2Fitwcreativeworks.com');
+      assert.strictEqual(opened.length, 2);
+      assert.strictEqual(opened[0][0], 'https://business-api.tiktok.com/portal/apps/7300000000000000000');
+      assert.strictEqual(opened[1][0], 'https://business-api.tiktok.com/portal/auth?app_id=7300000000000000000&state=your_custom_params&redirect_uri=https%3A%2F%2Fitwcreativeworks.com');
 
       // ONLY the long-lived token is persisted — the secret was mint-time only
       const env = fs.readFileSync(path.join(context.brandRoot, '.env'), 'utf8');
-      expect(env).toMatch(/TIKTOK_ACCESS_TOKEN="long-lived-token"/);
-      expect(env).not.toMatch(/app-secret-value/);
-      expect(env).not.toMatch(/TIKTOK_APP_SECRET/);
-      expect(env).not.toMatch(/AUTHCODE123/);
-      expect(process.env.TIKTOK_ACCESS_TOKEN).toBe('long-lived-token');
+      assert.match(env, /TIKTOK_ACCESS_TOKEN="long-lived-token"/);
+      assert.doesNotMatch(env, /app-secret-value/);
+      assert.doesNotMatch(env, /TIKTOK_APP_SECRET/);
+      assert.doesNotMatch(env, /AUTHCODE123/);
+      assert.strictEqual(process.env.TIKTOK_ACCESS_TOKEN, 'long-lived-token');
     } finally {
       tty.close();
       cleanupRoot(context);
@@ -118,9 +119,9 @@ describe('tiktok-auth', () => {
       await tty.answer('TikTok app secret', '\r');
       const ok = await run;
 
-      expect(ok).toBe(false);
-      expect(process.env.TIKTOK_ACCESS_TOKEN).toBe(undefined);
-      expect(fs.existsSync(path.join(context.brandRoot, '.env'))).toBe(false);
+      assert.strictEqual(ok, false);
+      assert.strictEqual(process.env.TIKTOK_ACCESS_TOKEN, undefined);
+      assert.strictEqual(fs.existsSync(path.join(context.brandRoot, '.env')), false);
     } finally {
       tty.close();
       cleanupRoot(context);
@@ -147,10 +148,10 @@ describe('tiktok-auth', () => {
       await tty.answer('redirect URL', 'BAD\r');
       const ok = await run;
 
-      expect(ok).toBe(false);
-      expect(process.env.TIKTOK_ACCESS_TOKEN).toBe(undefined);
-      expect(fs.existsSync(path.join(context.brandRoot, '.env'))).toBe(false);
-      expect(lines.join('\n')).toMatch(/invalid auth_code/);
+      assert.strictEqual(ok, false);
+      assert.strictEqual(process.env.TIKTOK_ACCESS_TOKEN, undefined);
+      assert.strictEqual(fs.existsSync(path.join(context.brandRoot, '.env')), false);
+      assert.match(lines.join('\n'), /invalid auth_code/);
     } finally {
       console.log = original;
       tty.close();
@@ -172,9 +173,9 @@ describe('tiktok-auth', () => {
       prompt: { password: () => { throw new Error('must not ask for the secret'); } },
     });
 
-    expect(ok).toBe(false);
+    assert.strictEqual(ok, false);
     // Nothing landed in config either — a headless run never prompts
-    expect(readConfigSource(context.brandRoot)).not.toMatch(/appId/);
+    assert.doesNotMatch(readConfigSource(context.brandRoot), /appId/);
     cleanupRoot(context);
   });
 
@@ -201,16 +202,16 @@ describe('tiktok-auth', () => {
       await tty.answer('redirect URL', 'AUTHCODE123\r');
       const ok = await run;
 
-      expect(ok).toBe(true);
+      assert.strictEqual(ok, true);
       // The developer-portal page is where an app id comes from
-      expect(opened).toStrictEqual(['https://business-api.tiktok.com/portal/apps']);
+      assert.deepStrictEqual(opened, ['https://business-api.tiktok.com/portal/apps']);
       // Landed in config (comment-preserving) and in memory
-      expect(readConfigSource(context.brandRoot)).toMatch(/appId: "7399999999999999999"/);
-      expect(readConfigSource(context.brandRoot)).toMatch(/\/\/ the app id lands here/);
-      expect(context.brandConfig.analytics.providers.tiktok.appId).toBe('7399999999999999999');
+      assert.match(readConfigSource(context.brandRoot), /appId: "7399999999999999999"/);
+      assert.match(readConfigSource(context.brandRoot), /\/\/ the app id lands here/);
+      assert.strictEqual(context.brandConfig.analytics.providers.tiktok.appId, '7399999999999999999');
       // ...and the mint continued in the SAME pass, on the id just entered
-      expect(exchanged).toStrictEqual([{ appId: '7399999999999999999', secret: 'app-secret-value', authCode: 'AUTHCODE123' }]);
-      expect(fs.readFileSync(path.join(context.brandRoot, '.env'), 'utf8')).toMatch(/TIKTOK_ACCESS_TOKEN="minted-token"/);
+      assert.deepStrictEqual(exchanged, [{ appId: '7399999999999999999', secret: 'app-secret-value', authCode: 'AUTHCODE123' }]);
+      assert.match(fs.readFileSync(path.join(context.brandRoot, '.env'), 'utf8'), /TIKTOK_ACCESS_TOKEN="minted-token"/);
     } finally {
       setBrowserOpener(null);
       tty.close();
@@ -227,31 +228,31 @@ describe('tiktok-auth', () => {
 
     const token = await exchangeAuthCode({ appId: '73', secret: 's', authCode: 'c' }, fetchImpl);
 
-    expect(token).toBe('tt-long-lived');
-    expect(calls[0].url).toBe('https://business-api.tiktok.com/open_api/v1.3/oauth2/access_token/');
-    expect(JSON.parse(calls[0].init.body)).toStrictEqual({ app_id: '73', secret: 's', auth_code: 'c' });
-    expect(calls[0].init.headers['Access-Token']).toBe(undefined);
+    assert.strictEqual(token, 'tt-long-lived');
+    assert.strictEqual(calls[0].url, 'https://business-api.tiktok.com/open_api/v1.3/oauth2/access_token/');
+    assert.deepStrictEqual(JSON.parse(calls[0].init.body), { app_id: '73', secret: 's', auth_code: 'c' });
+    assert.strictEqual(calls[0].init.headers['Access-Token'], undefined);
   });
 
   test('tiktok-api: a non-zero code on the exchange is an error, never a silent empty token', async () => {
     const fetchImpl = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ code: 40002, message: 'invalid auth_code' }) });
 
-    await expect((() => exchangeAuthCode({ appId: '73', secret: 's', authCode: 'bad' }, fetchImpl))()).rejects.toThrow(/invalid auth_code/);
+    await assert.rejects((() => exchangeAuthCode({ appId: '73', secret: 's', authCode: 'bad' }, fetchImpl))(), { message: /invalid auth_code/ });
   });
 
   test('tiktok-api: the setup opens the APP PAGE and takes the app\'s own authorization URL — never a built one', () => {
-    expect(TIKTOK_APP_URL('7676623375900344340')).toBe('https://business-api.tiktok.com/portal/apps/7676623375900344340');
+    assert.strictEqual(TIKTOK_APP_URL('7676623375900344340'), 'https://business-api.tiktok.com/portal/apps/7676623375900344340');
     const auth = 'https://business-api.tiktok.com/portal/auth?app_id=7676623375900344340&state=your_custom_params&redirect_uri=https%3A%2F%2Fitwcreativeworks.com';
-    expect(isAuthUrlFor(auth, '7676623375900344340')).toBe(true);
-    expect(isAuthUrlFor(auth, '1')).toBe(false);
-    expect(isAuthUrlFor('https://business-api.tiktok.com/portal/apps/7676623375900344340', '7676623375900344340')).toBe(false);
-    expect(isAuthUrlFor('not a url', '7676623375900344340')).toBe(false);
+    assert.strictEqual(isAuthUrlFor(auth, '7676623375900344340'), true);
+    assert.strictEqual(isAuthUrlFor(auth, '1'), false);
+    assert.strictEqual(isAuthUrlFor('https://business-api.tiktok.com/portal/apps/7676623375900344340', '7676623375900344340'), false);
+    assert.strictEqual(isAuthUrlFor('not a url', '7676623375900344340'), false);
   });
 
   test('tiktok-api: the auth_code is read out of the pasted redirect URL, or taken bare', () => {
-    expect(parseAuthCode('https://itwcreativeworks.com/?auth_code=ABC123&code=ABC123&state=your_custom_params')).toBe('ABC123');
-    expect(parseAuthCode('ABC123')).toBe('ABC123');
-    expect(parseAuthCode('https://itwcreativeworks.com/?state=x')).toBe('');
-    expect(parseAuthCode('')).toBe('');
+    assert.strictEqual(parseAuthCode('https://itwcreativeworks.com/?auth_code=ABC123&code=ABC123&state=your_custom_params'), 'ABC123');
+    assert.strictEqual(parseAuthCode('ABC123'), 'ABC123');
+    assert.strictEqual(parseAuthCode('https://itwcreativeworks.com/?state=x'), '');
+    assert.strictEqual(parseAuthCode(''), '');
   });
 });

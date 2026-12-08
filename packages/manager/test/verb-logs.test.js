@@ -16,7 +16,8 @@
  * The walk and the per-target runner are stubbed before the commands resolve
  * them — the behavior here is WHERE the tee opens, not what the fan-out does.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -140,8 +141,8 @@ describe('verb-logs', () => {
     await runVerb(manageCommand, root);
 
     const contents = readVerbLog(root, 'manage');
-    expect(contents, "the walk's output is in the brand's manage log").toMatch(new RegExp(WALK_MARKER));
-    expect(fs.existsSync(path.join(root, 'logs', 'dev.log')), 'dev.log belongs to `omega dev` — a walk never truncates it').toBe(false);
+    assert.match(contents, new RegExp(WALK_MARKER), "the walk's output is in the brand's manage log");
+    assert.strictEqual(fs.existsSync(path.join(root, 'logs', 'dev.log')), false, 'dev.log belongs to `omega dev` — a walk never truncates it');
   });
 
   // ─── The #623 fan-outs — one file per verb, the fan-out's own verdict in it ───
@@ -151,9 +152,9 @@ describe('verb-logs', () => {
     await runVerb(buildCommand, root);
 
     const contents = readVerbLog(root, 'build');
-    expect(contents, 'the fan-out header opens the log').toMatch(/OMEGA brand build/);
-    expect(contents, "and the fan-out's own verdict closes it").toMatch(/Build summary/);
-    expect(contents, 'every target the walk covered is named').toMatch(/api/);
+    assert.match(contents, /OMEGA brand build/, 'the fan-out header opens the log');
+    assert.match(contents, /Build summary/, "and the fan-out's own verdict closes it");
+    assert.match(contents, /api/, 'every target the walk covered is named');
   });
 
   test('omega clean tees the fan-out to <brandRoot>/logs/clean.log — never build.log', async () => {
@@ -161,8 +162,8 @@ describe('verb-logs', () => {
 
     await runVerb(cleanCommand, root);
 
-    expect(readVerbLog(root, 'clean')).toMatch(/Clean summary/);
-    expect(fs.existsSync(path.join(root, 'logs', 'build.log')), 'one verb never truncates another verb\'s record').toBe(false);
+    assert.match(readVerbLog(root, 'clean'), /Clean summary/);
+    assert.strictEqual(fs.existsSync(path.join(root, 'logs', 'build.log')), false, 'one verb never truncates another verb\'s record');
   });
 
   test('omega deploy tees the fan-out (delivery lane included) to <brandRoot>/logs/deploy.log', async () => {
@@ -171,9 +172,9 @@ describe('verb-logs', () => {
     await runVerb(deployCommand, root);
 
     const contents = readVerbLog(root, 'deploy');
-    expect(contents).toMatch(/OMEGA brand deploy/);
-    expect(contents, 'the delivery lane runs under the tee too').toMatch(new RegExp(WALK_MARKER));
-    expect(contents).toMatch(/Deploy summary/);
+    assert.match(contents, /OMEGA brand deploy/);
+    assert.match(contents, new RegExp(WALK_MARKER), 'the delivery lane runs under the tee too');
+    assert.match(contents, /Deploy summary/);
   });
 
   test('omega update tees the fan-out to <brandRoot>/logs/update.log', async () => {
@@ -182,8 +183,8 @@ describe('verb-logs', () => {
     await runVerb(updateCommand, root);
 
     const contents = readVerbLog(root, 'update');
-    expect(contents).toMatch(/OMEGA brand update/);
-    expect(contents).toMatch(/Update summary/);
+    assert.match(contents, /OMEGA brand update/);
+    assert.match(contents, /Update summary/);
   });
 
   test('omega test tees the fan-out to <brandRoot>/logs/test.log', async () => {
@@ -192,8 +193,8 @@ describe('verb-logs', () => {
     await runVerb(testCommand, root, { _: ['test'] });
 
     const contents = readVerbLog(root, 'test');
-    expect(contents).toMatch(/OMEGA brand tests/);
-    expect(contents).toMatch(/Test summary/);
+    assert.match(contents, /OMEGA brand tests/);
+    assert.match(contents, /Test summary/);
   });
 
   test('omega pipeline tees its scorecard to <brandRoot>/logs/pipeline.log', async () => {
@@ -205,7 +206,7 @@ describe('verb-logs', () => {
     await runVerb(pipelineCommand, root, { service: 'no-such-service' });
 
     const contents = readVerbLog(root, 'pipeline');
-    expect(contents, 'the pipeline header opens the log').toMatch(/Pipeline — live full-cycle test/);
-    expect(contents, 'and its own verdict is on disk').toMatch(/PIPELINE FAIL/);
+    assert.match(contents, /Pipeline — live full-cycle test/, 'the pipeline header opens the log');
+    assert.match(contents, /PIPELINE FAIL/, 'and its own verdict is on disk');
   });
 });

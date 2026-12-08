@@ -13,7 +13,8 @@
  *    derives from the effective number, not the plan's;
  *  - -1 is unlimited all the way through: limit, day share, and what is left.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const {
   isCountedFeature,
@@ -39,45 +40,45 @@ const IN_MARCH = new Date('2026-03-10T12:00:00.000Z');
 
 describe('features', () => {
   test('a `usage` block is what makes a feature counted; everything else is a perk', () => {
-    expect(isCountedFeature(CATALOG.saves)).toBe(true);
-    expect(isCountedFeature(CATALOG.exports)).toBe(true);
-    expect(isCountedFeature(CATALOG.support)).toBe(false);
-    expect(isCountedFeature(undefined)).toBe(false);
+    assert.strictEqual(isCountedFeature(CATALOG.saves), true);
+    assert.strictEqual(isCountedFeature(CATALOG.exports), true);
+    assert.strictEqual(isCountedFeature(CATALOG.support), false);
+    assert.strictEqual(isCountedFeature(undefined), false);
   });
 
   test('pacing by day is the default; pace: false opts out', () => {
-    expect(isPacedFeature(CATALOG.saves), 'no pace named → paced').toBe(true);
-    expect(isPacedFeature(CATALOG.exports), 'pace: false → a plain monthly counter').toBe(false);
-    expect(isPacedFeature(CATALOG.support), 'a perk is never paced').toBe(false);
+    assert.strictEqual(isPacedFeature(CATALOG.saves), true, 'no pace named → paced');
+    assert.strictEqual(isPacedFeature(CATALOG.exports), false, 'pace: false → a plain monthly counter');
+    assert.strictEqual(isPacedFeature(CATALOG.support), false, 'a perk is never paced');
   });
 
   test('mirrors come from the catalog, never the call site', () => {
-    expect(featureMirrors(CATALOG.saves)).toStrictEqual(['teams']);
-    expect(featureMirrors(CATALOG.exports)).toStrictEqual([]);
-    expect(featureMirrors(CATALOG.support)).toStrictEqual([]);
+    assert.deepStrictEqual(featureMirrors(CATALOG.saves), ['teams']);
+    assert.deepStrictEqual(featureMirrors(CATALOG.exports), []);
+    assert.deepStrictEqual(featureMirrors(CATALOG.support), []);
   });
 
   test('the day share is the month limit spread over the days of THIS month', () => {
-    expect(daysInMonth(IN_MARCH)).toBe(31);
-    expect(dayShare(100, IN_MARCH), 'ceil(100/31)').toBe(4);
-    expect(dayShare(10, IN_MARCH), 'a small quota still allows one a day').toBe(1);
-    expect(dayShare(100, new Date('2026-02-10T12:00:00.000Z')), 'ceil(100/28)').toBe(4);
-    expect(dayShare(-1, IN_MARCH), 'unlimited stays unlimited').toBe(-1);
-    expect(dayShare(0, IN_MARCH), 'nothing stays nothing').toBe(0);
+    assert.strictEqual(daysInMonth(IN_MARCH), 31);
+    assert.strictEqual(dayShare(100, IN_MARCH), 4, 'ceil(100/31)');
+    assert.strictEqual(dayShare(10, IN_MARCH), 1, 'a small quota still allows one a day');
+    assert.strictEqual(dayShare(100, new Date('2026-02-10T12:00:00.000Z')), 4, 'ceil(100/28)');
+    assert.strictEqual(dayShare(-1, IN_MARCH), -1, 'unlimited stays unlimited');
+    assert.strictEqual(dayShare(0, IN_MARCH), 0, 'nothing stays nothing');
   });
 
   test('a counted feature resolves the plan number, the day share, and both counters', () => {
     const account = { usage: { saves: { monthly: 30, daily: 2, total: 900 } } };
     const saves = resolveFeature('saves', { catalog: CATALOG, product: PRODUCT, account, now: IN_MARCH });
 
-    expect(saves.name).toBe('Saves');
-    expect(saves.icon).toBe('feather');
-    expect(saves.counted).toBe(true);
-    expect(saves.limit).toBe(100);
-    expect(saves.used).toBe(30);
-    expect(saves.left).toBe(70);
-    expect(saves.total).toBe(900);
-    expect(saves.day).toStrictEqual({ limit: 4, used: 2, left: 2 });
+    assert.strictEqual(saves.name, 'Saves');
+    assert.strictEqual(saves.icon, 'feather');
+    assert.strictEqual(saves.counted, true);
+    assert.strictEqual(saves.limit, 100);
+    assert.strictEqual(saves.used, 30);
+    assert.strictEqual(saves.left, 70);
+    assert.strictEqual(saves.total, 900);
+    assert.deepStrictEqual(saves.day, { limit: 4, used: 2, left: 2 });
   });
 
   test('an unpaced counted feature has no day cap at all', () => {
@@ -88,9 +89,9 @@ describe('features', () => {
       now: IN_MARCH,
     });
 
-    expect(exports_.limit).toBe(20);
-    expect(exports_.day.limit, 'pace: false → the day never refuses').toBe(-1);
-    expect(exports_.day.left).toBe(-1);
+    assert.strictEqual(exports_.limit, 20);
+    assert.strictEqual(exports_.day.limit, -1, 'pace: false → the day never refuses');
+    assert.strictEqual(exports_.day.left, -1);
   });
 
   test('a per-user override wins over the plan, and the day share follows it', () => {
@@ -102,11 +103,11 @@ describe('features', () => {
     };
     const saves = resolveFeature('saves', { catalog: CATALOG, product: PRODUCT, account, now: IN_MARCH });
 
-    expect(saves.planLimit, 'the plan still says what the plan says').toBe(100);
-    expect(saves.override).toBe(300);
-    expect(saves.limit, 'the override is the number that counts').toBe(300);
-    expect(saves.left).toBe(180);
-    expect(saves.day.limit, 'ceil(300/31) — derived from the EFFECTIVE number').toBe(10);
+    assert.strictEqual(saves.planLimit, 100, 'the plan still says what the plan says');
+    assert.strictEqual(saves.override, 300);
+    assert.strictEqual(saves.limit, 300, 'the override is the number that counts');
+    assert.strictEqual(saves.left, 180);
+    assert.strictEqual(saves.day.limit, 10, 'ceil(300/31) — derived from the EFFECTIVE number');
   });
 
   test('unlimited is -1 all the way through', () => {
@@ -117,39 +118,39 @@ describe('features', () => {
       now: IN_MARCH,
     });
 
-    expect(unlimited.limit).toBe(-1);
-    expect(unlimited.left).toBe(-1);
-    expect(unlimited.day).toStrictEqual({ limit: -1, used: 400, left: -1 });
+    assert.strictEqual(unlimited.limit, -1);
+    assert.strictEqual(unlimited.left, -1);
+    assert.deepStrictEqual(unlimited.day, { limit: -1, used: 400, left: -1 });
   });
 
   test('a perk carries the product value and no counters', () => {
     const support = resolveFeature('support', { catalog: CATALOG, product: PRODUCT, account: {} });
 
-    expect(support.counted).toBe(false);
-    expect(support.value).toBe(true);
-    expect(support.limit).toBe(0);
-    expect(support.day.limit).toBe(-1);
+    assert.strictEqual(support.counted, false);
+    assert.strictEqual(support.value, true);
+    assert.strictEqual(support.limit, 0);
+    assert.strictEqual(support.day.limit, -1);
   });
 
   test('a feature the plan never names is a limit of zero — nothing left', () => {
     const saves = resolveFeature('saves', { catalog: CATALOG, product: { id: 'basic', features: {} }, account: {} });
 
-    expect(saves.limit).toBe(0);
-    expect(saves.left).toBe(0);
-    expect(saves.day.left).toBe(0);
+    assert.strictEqual(saves.limit, 0);
+    assert.strictEqual(saves.left, 0);
+    assert.strictEqual(saves.day.left, 0);
   });
 
   test('resolveFeatures walks the catalog in ITS order — the row order every surface renders', () => {
     const rows = resolveFeatures({ catalog: CATALOG, product: PRODUCT, account: {}, now: IN_MARCH });
 
-    expect(rows.map((row) => row.id)).toStrictEqual(['saves', 'exports', 'support']);
+    assert.deepStrictEqual(rows.map((row) => row.id), ['saves', 'exports', 'support']);
   });
 
   test('#833: nextReset names the UTC boundary each counter resets at', () => {
     const now = new Date('2026-10-19T03:00:00.000Z');
 
-    expect(nextReset('day', now) instanceof Date, 'a Date, for the page to format locally').toBe(true);
-    expect(nextReset('day', now).toISOString(), 'the next 00:00 UTC').toBe('2026-10-20T00:00:00.000Z');
-    expect(nextReset('month', now).toISOString(), 'the 1st of next month, 00:00 UTC').toBe('2026-11-01T00:00:00.000Z');
+    assert.strictEqual(nextReset('day', now) instanceof Date, true, 'a Date, for the page to format locally');
+    assert.strictEqual(nextReset('day', now).toISOString(), '2026-10-20T00:00:00.000Z', 'the next 00:00 UTC');
+    assert.strictEqual(nextReset('month', now).toISOString(), '2026-11-01T00:00:00.000Z', 'the 1st of next month, 00:00 UTC');
   });
 });

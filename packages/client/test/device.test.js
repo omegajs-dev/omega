@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -18,19 +19,19 @@ describe('device', () => {
       await beforeHook();
       await beforeEachHook();
       const device = getOmega().device;
-      expect(typeof device.getUsageDuration === 'function').toBeTruthy();
-      expect(typeof device.getSessionDuration === 'function').toBeTruthy();
-      expect(typeof device.getInstalledDate === 'function').toBeTruthy();
-      expect(typeof device.getSessionCount === 'function').toBeTruthy();
-      expect(typeof device.getBindingData === 'function').toBeTruthy();
-      expect(typeof device.reset === 'function').toBeTruthy();
+      assert.strictEqual(typeof device.getUsageDuration, 'function');
+      assert.strictEqual(typeof device.getSessionDuration, 'function');
+      assert.strictEqual(typeof device.getInstalledDate, 'function');
+      assert.strictEqual(typeof device.getSessionCount, 'function');
+      assert.strictEqual(typeof device.getBindingData, 'function');
+      assert.strictEqual(typeof device.reset, 'function');
     });
 
     test('Device Module > should return positive usage duration', async () => {
       await beforeHook();
       await beforeEachHook();
       const ms = getOmega().device.getUsageDuration('milliseconds');
-      expect(ms >= 0).toBeTruthy();
+      assert.ok(ms >= 0);
     });
 
     test('Device Module > should return duration in different units', async () => {
@@ -38,31 +39,31 @@ describe('device', () => {
       await beforeEachHook();
       const ms = getOmega().device.getUsageDuration('milliseconds');
       const sec = getOmega().device.getUsageDuration('seconds');
-      expect(ms >= sec).toBeTruthy();
+      assert.ok(ms >= sec);
     });
 
     test('Device Module > should return session count >= 1', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(getOmega().device.getSessionCount() >= 1).toBeTruthy();
+      assert.ok(getOmega().device.getSessionCount() >= 1);
     });
 
     test('Device Module > should return installed date as Date object', async () => {
       await beforeHook();
       await beforeEachHook();
       const date = getOmega().device.getInstalledDate();
-      expect(date instanceof Date).toBeTruthy();
+      assert.ok(date instanceof Date);
     });
 
     test('Device Module > should return binding data with expected structure', async () => {
       await beforeHook();
       await beforeEachHook();
       const data = getOmega().device.getBindingData();
-      expect(typeof data.installed === 'number').toBeTruthy();
-      expect(typeof data.session.count === 'number').toBeTruthy();
-      expect(typeof data.duration.total.seconds === 'number').toBeTruthy();
-      expect(typeof data.duration.session.seconds === 'number').toBeTruthy();
-      expect(typeof data.version.isNew === 'boolean').toBeTruthy();
+      assert.strictEqual(typeof data.installed, 'number');
+      assert.strictEqual(typeof data.session.count, 'number');
+      assert.strictEqual(typeof data.duration.total.seconds, 'number');
+      assert.strictEqual(typeof data.duration.session.seconds, 'number');
+      assert.strictEqual(typeof data.version.isNew, 'boolean');
     });
 
     test('Device Module > should reset usage data', async () => {
@@ -70,8 +71,8 @@ describe('device', () => {
       await beforeEachHook();
       const device = getOmega().device;
       await device.reset();
-      expect(device.getSessionCount()).toBe(1);
-      expect(device.isNewVersion).toBe(false);
+      assert.strictEqual(device.getSessionCount(), 1);
+      assert.strictEqual(device.isNewVersion, false);
     });
   }
 
@@ -119,9 +120,9 @@ describe('device', () => {
 
       // installed: 1 proves the stored entry was actually read (a fresh
       // first-time payload would stamp installed with the current time)
-      expect(data.installed).toBe(1);
-      expect(data.session.count).toBe(1);
-      expect(typeof data.session.started === 'number').toBeTruthy();
+      assert.strictEqual(data.installed, 1);
+      assert.strictEqual(data.session.count, 1);
+      assert.strictEqual(typeof data.session.started, 'number');
     });
   }
 
@@ -159,8 +160,8 @@ describe('device', () => {
       const device = new DeviceModule(getOmega());
       const data = await device.initialize();
 
-      expect(data.session.count).toBe(1);
-      expect(typeof data.installed === 'number').toBeTruthy();
+      assert.strictEqual(data.session.count, 1);
+      assert.strictEqual(typeof data.installed, 'number');
     });
   }
 });

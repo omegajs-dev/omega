@@ -4,7 +4,8 @@
  * run asks once (a two-choice select, default No) and lands the answer.
  * Runs against the fully converged project, so the ask is the run's only prompt.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { stripVTControlCharacters } = require('node:util');
 const JSON5 = require('json5');
 
@@ -70,12 +71,12 @@ describe('cloud-shared-ask', () => {
       await tty.answer('❯', '\r'); // the two-choice select, default No
       const result = await run;
 
-      expect(JSON5.parse(readConfigSource(brandRoot)).cloud.shared).toBe(false);
-      expect(result.status, 'a no runs every operation, as a brand-owned project does').toBe('success');
+      assert.strictEqual(JSON5.parse(readConfigSource(brandRoot)).cloud.shared, false);
+      assert.strictEqual(result.status, 'success', 'a no runs every operation, as a brand-owned project does');
 
       // The next run reads the file that now authors the key
       const again = await convergedRun(brandRoot);
-      expect(again.status).toBe('success');
+      assert.strictEqual(again.status, 'success');
     } finally {
       tty.close();
     }
@@ -88,8 +89,8 @@ describe('cloud-shared-ask', () => {
     try {
       const result = await convergedRun(brandRoot);
 
-      expect(result.status).toBe('success');
-      expect(readConfigSource(brandRoot)).toBe(AUTHORED_FALSE);
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(readConfigSource(brandRoot), AUTHORED_FALSE);
     } finally {
       tty.close();
     }
@@ -103,8 +104,8 @@ describe('cloud-shared-ask', () => {
       result = await convergedRun(brandRoot);
     });
 
-    expect(result.status, 'the service goes on as it does today').toBe('success');
-    expect(readConfigSource(brandRoot)).toBe(UNAUTHORED);
-    expect(printed.includes('→ Set cloud.shared in config/omega.json5, or run manage in a terminal to answer'), `headless line missing from: ${printed}`).toBeTruthy();
+    assert.strictEqual(result.status, 'success', 'the service goes on as it does today');
+    assert.strictEqual(readConfigSource(brandRoot), UNAUTHORED);
+    assert.ok(printed.includes('→ Set cloud.shared in config/omega.json5, or run manage in a terminal to answer'), `headless line missing from: ${printed}`);
   });
 });

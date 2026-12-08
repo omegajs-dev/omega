@@ -6,7 +6,8 @@
  * createIconLoader — the BUILD-side read of the same chain (#619), so web's
  * build-time inlining and the browser's runtime fetch draw from one set.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const os = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -38,13 +39,13 @@ describe('icons', () => {
     const result = emitIcons({ outDir: out, svgsDirs: [pro, free], coreIconsDir: core });
 
     const read = (rel) => fs.readFileSync(path.join(out, 'assets', 'icons', rel), 'utf8');
-    expect(read('solid/acorn.svg')).toBe('<svg>pro-acorn</svg>');        // pro-only survives
-    expect(read('solid/play.svg')).toBe('<svg>core-play</svg>');         // core curation wins
-    expect(read('solid/circle-user.svg')).toBe('<svg>free-circle-user</svg>'); // free floor fills in
-    expect(read('brands/github.svg')).toBe('<svg>free-github</svg>');
-    expect(read('solid/rocket.svg')).toBe('<svg>core-rocket</svg>');
-    expect(result.files).toBe(5);
-    expect(result.dest).toBe(path.join(out, 'assets', 'icons'));
+    assert.strictEqual(read('solid/acorn.svg'), '<svg>pro-acorn</svg>');        // pro-only survives
+    assert.strictEqual(read('solid/play.svg'), '<svg>core-play</svg>');         // core curation wins
+    assert.strictEqual(read('solid/circle-user.svg'), '<svg>free-circle-user</svg>'); // free floor fills in
+    assert.strictEqual(read('brands/github.svg'), '<svg>free-github</svg>');
+    assert.strictEqual(read('solid/rocket.svg'), '<svg>core-rocket</svg>');
+    assert.strictEqual(result.files, 5);
+    assert.strictEqual(result.dest, path.join(out, 'assets', 'icons'));
 
     fs.rmSync(tmp, { recursive: true, force: true });
   });
@@ -54,9 +55,9 @@ describe('icons', () => {
 
     const result = emitIcons({ outDir: tmp });
     // The free floor alone guarantees the classic set is present.
-    expect(fs.existsSync(path.join(result.dest, 'solid', 'play.svg'))).toBeTruthy();
-    expect(fs.existsSync(path.join(result.dest, 'brands', 'github.svg'))).toBeTruthy();
-    expect(result.files > 2000).toBeTruthy();
+    assert.ok(fs.existsSync(path.join(result.dest, 'solid', 'play.svg')));
+    assert.ok(fs.existsSync(path.join(result.dest, 'brands', 'github.svg')));
+    assert.ok(result.files > 2000);
 
     fs.rmSync(tmp, { recursive: true, force: true });
   });
@@ -75,11 +76,11 @@ describe('icons', () => {
 
     const load = createIconLoader({ svgsDirs: [brand, free], aliasFile: path.join(tmp, 'icon-families.json') });
 
-    expect(load('rocket', 'solid'), 'the brand set outranks the floor').toBe('<svg>brand-rocket</svg>');
-    expect(load('bolt', 'solid'), 'a name only the floor has resolves through the chain').toBe('<svg>free-bolt</svg>');
-    expect(load('github', 'solid'), 'brands is the fallback dir for any weight').toBe('<svg>free-github</svg>');
-    expect(load('search', 'solid'), 'an alias resolves to its canonical file').toBe('<svg>free-magnifier</svg>');
-    expect(load('definitely-not-real', 'solid'), 'a miss is null — the caller decides what that means').toBe(null);
+    assert.strictEqual(load('rocket', 'solid'), '<svg>brand-rocket</svg>', 'the brand set outranks the floor');
+    assert.strictEqual(load('bolt', 'solid'), '<svg>free-bolt</svg>', 'a name only the floor has resolves through the chain');
+    assert.strictEqual(load('github', 'solid'), '<svg>free-github</svg>', 'brands is the fallback dir for any weight');
+    assert.strictEqual(load('search', 'solid'), '<svg>free-magnifier</svg>', 'an alias resolves to its canonical file');
+    assert.strictEqual(load('definitely-not-real', 'solid'), null, 'a miss is null — the caller decides what that means');
 
     fs.rmSync(tmp, { recursive: true, force: true });
   });
@@ -91,8 +92,8 @@ describe('icons', () => {
     const load = createIconLoader({ svgsDirs: [tmp] });
     const flag = load('us', 'flags');
 
-    expect(!flag.includes('"512"'), 'a 512px box would blow past the 1em icon sizing').toBeTruthy();
-    expect(flag.includes('viewBox="0 0 512 512"'), 'the viewBox is not a dimension').toBeTruthy();
+    assert.ok(!flag.includes('"512"'), 'a 512px box would blow past the 1em icon sizing');
+    assert.ok(flag.includes('viewBox="0 0 512 512"'), 'the viewBox is not a dimension');
 
     fs.rmSync(tmp, { recursive: true, force: true });
   });

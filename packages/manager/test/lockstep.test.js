@@ -1,8 +1,8 @@
 // Tests for the lockstep boot check in src/lib/preflight.js: every installed
 // @omega.js package in a brand must sit on the manager's family version.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -75,10 +75,10 @@ describe('lockstep', () => {
 
     const report = assertFamilyVersions({ brandRoot: root, targets });
 
-    expect(report.mismatched).toStrictEqual([]);
-    expect(report.checked.map((entry) => entry.dir).sort()).toStrictEqual(['backend', 'web']);
+    assert.deepStrictEqual(report.mismatched, []);
+    assert.deepStrictEqual(report.checked.map((entry) => entry.dir).sort(), ['backend', 'web']);
     // The client is found wherever npm put it: hoisted at the root, or nested
-    expect(report.checked.map((entry) => `${entry.dir}:${entry.packages.length}`).sort()).toStrictEqual(['backend:2', 'web:2']);
+    assert.deepStrictEqual(report.checked.map((entry) => `${entry.dir}:${entry.packages.length}`).sort(), ['backend:2', 'web:2']);
   });
 
   test('lockstep boot check: one target behind REFUSES, naming the target, both versions and the fix', () => {
@@ -88,14 +88,14 @@ describe('lockstep', () => {
     });
 
     assert.throws(() => assertFamilyVersions({ brandRoot: root, targets }), (error) => {
-        expect(error.message, 'names the drifted target').toMatch(/backend/);
-        expect(error.message, 'names the installed version').toMatch(/@omega\.js\/backend 0\.0\.9/);
-        expect(error.message, 'names every drifted package under that target').toMatch(/@omega\.js\/client 0\.0\.9/);
-        expect(error.message, 'names the manager\'s version').toMatch(new RegExp(MANAGER_VERSION.replace(/\./g, '\\.')));
-        expect(error.refusal, 'a refusal prints its message alone, no stack (#706)').toBe(true);
-        expect(error.message, 'names the verb that installs, bare').toMatch(/fix: run `omega update` at the brand root/);
-        expect(!error.message.includes('--apply'), 'no retired switch in the fix').toBeTruthy();
-        expect(!error.message.includes('web'), 'a target that matches is not listed').toBeTruthy();
+        assert.match(error.message, /backend/, 'names the drifted target');
+        assert.match(error.message, /@omega\.js\/backend 0\.0\.9/, 'names the installed version');
+        assert.match(error.message, /@omega\.js\/client 0\.0\.9/, 'names every drifted package under that target');
+        assert.match(error.message, new RegExp(MANAGER_VERSION.replace(/\./g, '\\.')), 'names the manager\'s version');
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone, no stack (#706)');
+        assert.match(error.message, /fix: run `omega update` at the brand root/, 'names the verb that installs, bare');
+        assert.ok(!error.message.includes('--apply'), 'no retired switch in the fix');
+        assert.ok(!error.message.includes('web'), 'a target that matches is not listed');
         return true;
       });
   });
@@ -107,8 +107,8 @@ describe('lockstep', () => {
 
     const report = assertFamilyVersions({ brandRoot: root, targets });
 
-    expect(report.mismatched).toStrictEqual([]);
-    expect(report.exempt.map((entry) => entry.dir)).toStrictEqual(['web']);
+    assert.deepStrictEqual(report.mismatched, []);
+    assert.deepStrictEqual(report.exempt.map((entry) => entry.dir), ['web']);
   });
 
   test('lockstep boot check: a target with no install yet is skipped, not a mismatch', () => {
@@ -118,12 +118,12 @@ describe('lockstep', () => {
 
     const log = captureLog(() => {
       const report = assertFamilyVersions({ brandRoot: root, targets });
-      expect(report.mismatched).toStrictEqual([]);
-      expect(report.skipped.map((entry) => entry.dir)).toStrictEqual(['web']);
+      assert.deepStrictEqual(report.mismatched, []);
+      assert.deepStrictEqual(report.skipped.map((entry) => entry.dir), ['web']);
     });
 
-    expect(log, 'the skip is a line, never silence').toMatch(/web/);
-    expect(log).toMatch(/@omega\.js\/web/);
+    assert.match(log, /web/, 'the skip is a line, never silence');
+    assert.match(log, /@omega\.js\/web/);
   });
 
   test('lockstep boot check: a custom target has no framework to compare', () => {
@@ -132,8 +132,8 @@ describe('lockstep', () => {
 
     const report = assertFamilyVersions({ brandRoot: root, targets });
 
-    expect(report.checked).toStrictEqual([]);
-    expect(report.skipped).toStrictEqual([]);
+    assert.deepStrictEqual(report.checked, []);
+    assert.deepStrictEqual(report.skipped, []);
   });
 
   test('lockstep boot check: an installed manifest that cannot be read is a REFUSAL naming the file (#794)', () => {
@@ -145,10 +145,10 @@ describe('lockstep', () => {
       fs.writeFileSync(manifest, contents);
 
       assert.throws(() => assertFamilyVersions({ brandRoot: root, targets }), (error) => {
-          expect(error.refusal).toBe(true);
-          expect(error.message).toMatch(/cannot be read/);
-          expect(error.message.includes(manifest), `${label}: the refusal names the file`).toBeTruthy();
-          expect(error.message, 'the fix is a reinstall').toMatch(/npm install/);
+          assert.strictEqual(error.refusal, true);
+          assert.match(error.message, /cannot be read/);
+          assert.ok(error.message.includes(manifest), `${label}: the refusal names the file`);
+          assert.match(error.message, /npm install/, 'the fix is a reinstall');
           return true;
         }, `a ${label} manifest must never pass as "no version, no problem"`);
     }
@@ -169,7 +169,7 @@ describe('lockstep', () => {
     const targets = [{ name: 'web', dir: 'targets/web', path: targetPath, target: 'web' }];
 
     assert.throws(() => assertFamilyVersions({ brandRoot: root, targets }), (error) => {
-        expect(error.message, 'the hoisted copy IS the installed copy').toMatch(/@omega\.js\/web 0\.0\.7/);
+        assert.match(error.message, /@omega\.js\/web 0\.0\.7/, 'the hoisted copy IS the installed copy');
         return true;
       });
   });
@@ -195,7 +195,7 @@ describe('lockstep', () => {
     const targets = [{ name: 'web', dir: 'targets/web', path: targetPath, target: 'web' }];
     const report = assertFamilyVersions({ brandRoot: root, targets });
 
-    expect(report.mismatched, 'the target-local copy matches, so the stale hoisted one is not what runs here').toStrictEqual([]);
-    expect(report.checked[0].packages).toStrictEqual([{ name: '@omega.js/web', version: MANAGER_VERSION }]);
+    assert.deepStrictEqual(report.mismatched, [], 'the target-local copy matches, so the stale hoisted one is not what runs here');
+    assert.deepStrictEqual(report.checked[0].packages, [{ name: '@omega.js/web', version: MANAGER_VERSION }]);
   });
 });

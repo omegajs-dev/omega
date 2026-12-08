@@ -9,8 +9,8 @@
 // file: specs, and a registry stub on an ephemeral 127.0.0.1 port for the
 // registry side.
 
-const { describe, test, expect, mkTmp } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -117,16 +117,15 @@ function makeNestedBrand(dependencies) {
  * `@omega.js/client@0.1.0` packed from a real directory, and pointing npm at it
  * for the duration of `fn` (an isolated cache, so nothing leaks either way).
  *
- * @param {Function} expect - the door's `expect`, handed in by the calling case.
  * @param {string} scratch - Where the package and the cache live.
  * @param {function} fn - async ({ url, requests }) => void
  */
-async function withRegistry(expect, scratch, fn) {
+async function withRegistry(scratch, fn) {
   const source = path.join(scratch, 'registry-src');
   fs.mkdirSync(source, { recursive: true });
   fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({ name: '@omega.js/client', version: '0.1.0' }));
   const packed = spawnSync('npm', ['pack', '--pack-destination', scratch], { cwd: source, encoding: 'utf8' });
-  expect(packed.status, packed.stderr).toBe(0);
+  assert.strictEqual(packed.status, 0, packed.stderr);
   const tarball = fs.readFileSync(path.join(scratch, 'omega.js-client-0.1.0.tgz'));
   const integrity = `sha512-${crypto.createHash('sha512').update(tarball).digest('base64')}`;
 
@@ -205,57 +204,57 @@ function makeLinkedBrand() {
 describe('local', () => {
   // ---- isMonorepoRoot / resolveMonorepoRoot
   test('isMonorepoRoot accepts the real monorepo and the fixture fake', () => {
-    expect(local.isMonorepoRoot(MONOREPO_ROOT)).toBe(true);
-    expect(local.isMonorepoRoot(FAKE_MONOREPO)).toBe(true);
+    assert.strictEqual(local.isMonorepoRoot(MONOREPO_ROOT), true);
+    assert.strictEqual(local.isMonorepoRoot(FAKE_MONOREPO), true);
   });
 
   test('isMonorepoRoot rejects a plain package and a missing dir', () => {
-    expect(local.isMonorepoRoot(path.join(FIXTURES, 'brand'))).toBe(false);
-    expect(local.isMonorepoRoot(path.join(FIXTURES, 'nope'))).toBe(false);
+    assert.strictEqual(local.isMonorepoRoot(path.join(FIXTURES, 'brand')), false);
+    assert.strictEqual(local.isMonorepoRoot(path.join(FIXTURES, 'nope')), false);
   });
 
   test('resolveMonorepoRoot self-locates the repo these tests run inside', () => {
     withEnv({ OMEGA_MONOREPO: undefined }, () => {
-      expect(local.resolveMonorepoRoot()).toBe(MONOREPO_ROOT);
+      assert.strictEqual(local.resolveMonorepoRoot(), MONOREPO_ROOT);
     });
   });
 
   test('resolveMonorepoRoot honors OMEGA_MONOREPO override', () => {
     withEnv({ OMEGA_MONOREPO: FAKE_MONOREPO }, () => {
-      expect(local.resolveMonorepoRoot()).toBe(path.resolve(FAKE_MONOREPO));
+      assert.strictEqual(local.resolveMonorepoRoot(), path.resolve(FAKE_MONOREPO));
     });
   });
 
   test('resolveMonorepoRoot throws on an invalid OMEGA_MONOREPO', () => {
     withEnv({ OMEGA_MONOREPO: path.join(FIXTURES, 'brand') }, () => {
-      expect(() => local.resolveMonorepoRoot()).toThrow(/OMEGA_MONOREPO/);
+      assert.throws(() => local.resolveMonorepoRoot(), { message: /OMEGA_MONOREPO/ });
     });
   });
 
   // ---- packageDir
   test('packageDir maps a scoped name to its packages/ directory', () => {
-    expect(local.packageDir('/repo', '@omega.js/client')).toBe(path.join('/repo', 'packages', 'client'));
+    assert.strictEqual(local.packageDir('/repo', '@omega.js/client'), path.join('/repo', 'packages', 'client'));
   });
 
   // ---- findInstallRoot / discoverTargets
   test('findInstallRoot answers the brand root from a target, its functions/, a deep folder and the root', () => {
     const brand = path.join(FIXTURES, 'brand');
-    expect(local.findInstallRoot(path.join(brand, 'targets', 'site'))).toBe(brand);
-    expect(local.findInstallRoot(path.join(brand, 'targets', 'backend-api', 'functions'))).toBe(brand);
-    expect(local.findInstallRoot(path.join(brand, 'targets', 'site', 'src', 'assets', 'js'))).toBe(brand);
-    expect(local.findInstallRoot(brand)).toBe(brand);
+    assert.strictEqual(local.findInstallRoot(path.join(brand, 'targets', 'site')), brand);
+    assert.strictEqual(local.findInstallRoot(path.join(brand, 'targets', 'backend-api', 'functions')), brand);
+    assert.strictEqual(local.findInstallRoot(path.join(brand, 'targets', 'site', 'src', 'assets', 'js')), brand);
+    assert.strictEqual(local.findInstallRoot(brand), brand);
   });
 
   test('findInstallRoot treats a standalone project as its own root, never the Omega monorepo', () => {
     const standalone = path.join(FIXTURES, 'standalone-project');
     // The fixture lives INSIDE the Omega monorepo (which has brands/): the walk
     // must stop at the project, not classify the monorepo as a brand.
-    expect(local.findInstallRoot(standalone)).toBe(standalone);
+    assert.strictEqual(local.findInstallRoot(standalone), standalone);
   });
 
   test('findInstallRoot from inside a monorepo framework package answers that package, never the monorepo root', () => {
     const web = path.join(MONOREPO_ROOT, 'packages', 'web');
-    expect(local.findInstallRoot(path.join(web, 'src', 'commands'))).toBe(web);
+    assert.strictEqual(local.findInstallRoot(path.join(web, 'src', 'commands')), web);
   });
 
   test('findInstallRoot never answers a monorepo root that holds a targets/ folder', () => {
@@ -268,19 +267,19 @@ describe('local', () => {
     fs.writeFileSync(path.join(root, 'packages', 'devkit', 'package.json'), JSON.stringify({ name: '@omega.js/devkit' }));
     fs.writeFileSync(path.join(web, 'package.json'), JSON.stringify({ name: '@omega.js/web' }));
     fs.writeFileSync(path.join(root, 'targets', 'x', 'package.json'), JSON.stringify({ name: 'x' }));
-    expect(local.findInstallRoot(path.join(web, 'src'))).toBe(web);
+    assert.strictEqual(local.findInstallRoot(path.join(web, 'src')), web);
   });
 
   test('the ./local entry exports findInstallRoot and no second findBrandRoot', () => {
     const entry = require('@omega.js/devkit/local');
-    expect(typeof entry.findInstallRoot).toBe('function');
+    assert.strictEqual(typeof entry.findInstallRoot, 'function');
     // config's findBrandRoot is the one function of that name.
-    expect(entry.findBrandRoot).toBe(undefined);
+    assert.strictEqual(entry.findBrandRoot, undefined);
   });
 
   test('discoverTargets lists the brand root plus every target with a package.json', () => {
     const brand = path.join(FIXTURES, 'brand');
-    expect(local.discoverTargets(brand)).toStrictEqual([
+    assert.deepStrictEqual(local.discoverTargets(brand), [
       brand,
       path.join(brand, 'targets', 'backend-api'),
       path.join(brand, 'targets', 'site'),
@@ -289,13 +288,13 @@ describe('local', () => {
 
   test('discoverTargets on a standalone project returns just that project', () => {
     const standalone = path.join(FIXTURES, 'standalone-project');
-    expect(local.discoverTargets(standalone)).toStrictEqual([standalone]);
+    assert.deepStrictEqual(local.discoverTargets(standalone), [standalone]);
   });
 
   // ---- frameworkPackagesOf
   test('frameworkPackagesOf finds deps and devDeps with placement flags', () => {
     const site = path.join(FIXTURES, 'brand', 'targets', 'site');
-    expect(local.frameworkPackagesOf(site)).toStrictEqual([
+    assert.deepStrictEqual(local.frameworkPackagesOf(site), [
       { name: '@omega.js/client', spec: '^5.0.0', dev: false, dir: site },
       { name: '@omega.js/web', spec: '^0.2.0', dev: true, dir: site },
     ]);
@@ -303,20 +302,20 @@ describe('local', () => {
 
   test('frameworkPackagesOf reads the target-root manifest (src/dist pillar — no functions/ probe)', () => {
     const backendTarget = path.join(FIXTURES, 'brand', 'targets', 'backend-api');
-    expect(local.frameworkPackagesOf(backendTarget)).toStrictEqual([
+    assert.deepStrictEqual(local.frameworkPackagesOf(backendTarget), [
       { name: '@omega.js/backend', spec: '^6.0.0', dev: false, dir: backendTarget },
     ]);
   });
 
   test('frameworkPackagesOf is empty for a package with no @omega.js deps', () => {
-    expect(local.frameworkPackagesOf(path.join(FIXTURES, 'brand'))).toStrictEqual([]);
+    assert.deepStrictEqual(local.frameworkPackagesOf(path.join(FIXTURES, 'brand')), []);
   });
 
   // ---- linkLocalPackages (dryRun + real-symlink skip detection)
   test('linkLocalPackages plans the WHOLE brand tree: sibling targets included (cp194)', async () => {
     const site = path.join(FIXTURES, 'brand', 'targets', 'site');
     const actions = await local.linkLocalPackages({ dir: site, monorepoRoot: FAKE_MONOREPO, dryRun: true });
-    expect(actions.map(({ name, action }) => ({ name, action }))).toStrictEqual([
+    assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
         { name: '@omega.js/backend', action: 'missing' }, // sibling target scanned too — npm resolves the whole workspace tree
         { name: '@omega.js/client', action: 'link' },     // fake monorepo has packages/client
         { name: '@omega.js/web', action: 'missing' },     // ...but no packages/web
@@ -335,7 +334,7 @@ describe('local', () => {
       fs.symlinkSync(path.join(FAKE_MONOREPO, 'packages', 'client'), path.join(scratch, 'node_modules', '@omega.js', 'client'));
 
       const actions = await local.linkLocalPackages({ dir: scratch, monorepoRoot: FAKE_MONOREPO, dryRun: true });
-      expect(actions.map(({ name, action }) => ({ name, action }))).toStrictEqual([
+      assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
         { name: '@omega.js/client', action: 'skip' },
       ]);
     } finally {
@@ -365,7 +364,7 @@ describe('local', () => {
       }));
 
       const actions = await local.linkLocalPackages({ dir: webTarget, monorepoRoot: scratch, dryRun: true });
-      expect(actions.map(({ name, action }) => ({ name, action }))).toStrictEqual([
+      assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
         { name: '@omega.js/web', action: 'link' },
       ]);
     } finally {
@@ -394,7 +393,7 @@ describe('local', () => {
       }));
 
       const actions = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
-      expect(actions.map(({ name, action }) => ({ name, action }))).toStrictEqual([
+      assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [
         { name: '@omega.js/client', action: 'link' },
         { name: '@omega.js/devkit', action: 'link' },
       ]);
@@ -402,18 +401,18 @@ describe('local', () => {
       // Specs flipped in place, placement preserved
       const pkgA = JSON.parse(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8'));
       const pkgB = JSON.parse(fs.readFileSync(path.join(targetB, 'package.json'), 'utf8'));
-      expect(pkgA.dependencies['@omega.js/client'], 'app-a dep flipped to file:').toMatch(/^file:/);
-      expect(pkgB.devDependencies['@omega.js/devkit'], 'app-b devDep flipped to file: in place').toMatch(/^file:/);
+      assert.match(pkgA.dependencies['@omega.js/client'], /^file:/, 'app-a dep flipped to file:');
+      assert.match(pkgB.devDependencies['@omega.js/devkit'], /^file:/, 'app-b devDep flipped to file: in place');
 
       // The one real install materialized links for BOTH targets (hoisted)
-      expect(fs.realpathSync(path.join(scratch, 'node_modules', '@omega.js', 'client')), 'client resolves to the monorepo copy').toBe(fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client')));
-      expect(fs.realpathSync(path.join(scratch, 'node_modules', '@omega.js', 'devkit')), 'sibling devkit resolves to the monorepo copy').toBe(fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'devkit')));
+      assert.strictEqual(fs.realpathSync(path.join(scratch, 'node_modules', '@omega.js', 'client')), fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client')), 'client resolves to the monorepo copy');
+      assert.strictEqual(fs.realpathSync(path.join(scratch, 'node_modules', '@omega.js', 'devkit')), fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'devkit')), 'sibling devkit resolves to the monorepo copy');
 
       // Rerun converges: everything skips, no manifest churn
       const before = fs.readFileSync(path.join(targetA, 'package.json'), 'utf8');
       const again = await local.linkLocalPackages({ dir: targetA, monorepoRoot: FAKE_MONOREPO });
-      expect(again.map(({ action }) => action), 'second run all-skip').toStrictEqual(['skip', 'skip']);
-      expect(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8'), 'no rewrite on rerun').toBe(before);
+      assert.deepStrictEqual(again.map(({ action }) => action), ['skip', 'skip'], 'second run all-skip');
+      assert.strictEqual(fs.readFileSync(path.join(targetA, 'package.json'), 'utf8'), before, 'no rewrite on rerun');
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -424,15 +423,15 @@ describe('local', () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-lock-test-'));
     try {
       const first = local.acquireWatchLock(scratch);
-      expect(first).toStrictEqual({ acquired: true, pid: process.pid });
-      expect(fs.existsSync(path.join(scratch, local.WATCH_LOCK))).toBe(true);
+      assert.deepStrictEqual(first, { acquired: true, pid: process.pid });
+      assert.strictEqual(fs.existsSync(path.join(scratch, local.WATCH_LOCK)), true);
 
       // Second take fails while the (live) owner holds it
       const second = local.acquireWatchLock(scratch);
-      expect(second).toStrictEqual({ acquired: false, pid: process.pid });
+      assert.deepStrictEqual(second, { acquired: false, pid: process.pid });
 
       local.releaseWatchLock(scratch);
-      expect(fs.existsSync(path.join(scratch, local.WATCH_LOCK))).toBe(false);
+      assert.strictEqual(fs.existsSync(path.join(scratch, local.WATCH_LOCK)), false);
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -447,9 +446,9 @@ describe('local', () => {
       fs.mkdirSync(path.dirname(lockPath), { recursive: true });
       fs.writeFileSync(lockPath, JSON.stringify({ pid: dead.pid }));
 
-      expect(local.readLiveWatchPid(scratch)).toBe(null);
-      expect(fs.existsSync(lockPath)).toBe(false); // stale lock swept
-      expect(local.acquireWatchLock(scratch).acquired).toBe(true);
+      assert.strictEqual(local.readLiveWatchPid(scratch), null);
+      assert.strictEqual(fs.existsSync(lockPath), false); // stale lock swept
+      assert.strictEqual(local.acquireWatchLock(scratch).acquired, true);
       local.releaseWatchLock(scratch);
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
@@ -459,7 +458,7 @@ describe('local', () => {
   test('#587: resolveLinkedMonorepo names the checkout a brand resolves INTO', () => {
     const { scratch, brandRoot, monorepoRoot } = stageLinkedBrand('monorepo');
     try {
-      expect(local.resolveLinkedMonorepo(brandRoot)).toBe(monorepoRoot);
+      assert.strictEqual(local.resolveLinkedMonorepo(brandRoot), monorepoRoot);
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -468,7 +467,7 @@ describe('local', () => {
   test('#587: a registry-installed brand resolves into no monorepo at all', () => {
     const { scratch, brandRoot } = stageLinkedBrand('registry');
     try {
-      expect(local.resolveLinkedMonorepo(brandRoot)).toBe(null);
+      assert.strictEqual(local.resolveLinkedMonorepo(brandRoot), null);
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -479,7 +478,7 @@ describe('local', () => {
     try {
       local.acquireWatchLock(scratch); // held by us — a live process
       const { ready, ...result } = local.startMonorepoWatch({ monorepoRoot: scratch });
-      expect(result).toStrictEqual({ alreadyRunning: true, pid: process.pid, child: null });
+      assert.deepStrictEqual(result, { alreadyRunning: true, pid: process.pid, child: null });
       await ready; // no initial prepare of our own to wait for (#670)
       local.releaseWatchLock(scratch);
     } finally {
@@ -499,7 +498,7 @@ describe('local', () => {
       dependents: [],
     });
     try {
-      expect(propagation.watched).toStrictEqual(['devkit']);
+      assert.deepStrictEqual(propagation.watched, ['devkit']);
     } finally {
       propagation.close();
       fs.rmSync(scratch, { recursive: true, force: true });
@@ -520,7 +519,7 @@ describe('local', () => {
       propagation.poke('devkit');
       await waitUntil(() => calls.length >= 2, 'the pass to cover both dependents');
       await sleep(150); // settle: a single change must not schedule another pass
-      expect(calls).toStrictEqual(['backend', 'client']);
+      assert.deepStrictEqual(calls, ['backend', 'client']);
     } finally {
       propagation.close();
       fs.rmSync(scratch, { recursive: true, force: true });
@@ -543,7 +542,7 @@ describe('local', () => {
       propagation.poke('devkit');
       await waitUntil(() => calls.length >= 1, 'the coalesced pass');
       await sleep(200); // settle: the burst must not schedule further passes
-      expect(calls).toStrictEqual(['backend']);
+      assert.deepStrictEqual(calls, ['backend']);
     } finally {
       propagation.close();
       fs.rmSync(scratch, { recursive: true, force: true });
@@ -578,7 +577,7 @@ describe('local', () => {
       await waitUntil(() => calls.length === 2, 'the follow-up pass');
       resolvers.shift()();
       await sleep(200); // settle: no third pass
-      expect(calls.length).toBe(2);
+      assert.strictEqual(calls.length, 2);
     } finally {
       propagation.close();
       fs.rmSync(scratch, { recursive: true, force: true });
@@ -605,8 +604,8 @@ describe('local', () => {
     try {
       propagation.poke('devkit');
       await waitUntil(() => calls.length >= 2, 'the pass to reach the second dependent');
-      expect(calls).toStrictEqual(['backend', 'client']);
-      expect(logs.some((line) => line.includes('backend') && line.includes('boom')), 'failure surfaced in the log').toBeTruthy();
+      assert.deepStrictEqual(calls, ['backend', 'client']);
+      assert.ok(logs.some((line) => line.includes('backend') && line.includes('boom')), 'failure surfaced in the log');
     } finally {
       propagation.close();
       fs.rmSync(scratch, { recursive: true, force: true });
@@ -627,7 +626,7 @@ describe('local', () => {
     try {
       propagation.poke('devkit');
       await sleep(150);
-      expect(calls).toStrictEqual([]);
+      assert.deepStrictEqual(calls, []);
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -664,9 +663,9 @@ describe('local', () => {
       // every completed pass covers both dependents in order.
       await waitUntil(() => calls.length >= 2, 'the first pass to complete');
       await sleep(300);
-      expect(calls.length >= 2, 'at least one full pass ran').toBeTruthy();
+      assert.ok(calls.length >= 2, 'at least one full pass ran');
       for (let i = 0; i + 1 < calls.length; i += 2) {
-        expect(calls.slice(i, i + 2), `pass ${i / 2} covers both dependents in order`).toStrictEqual(['backend', 'client']);
+        assert.deepStrictEqual(calls.slice(i, i + 2), ['backend', 'client'], `pass ${i / 2} covers both dependents in order`);
       }
     } finally {
       propagation.close();
@@ -696,18 +695,18 @@ describe('local', () => {
       }));
 
       const actions = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true });
-      expect(actions.map(({ name, spec, action }) => ({ name, spec, action }))).toStrictEqual([
+      assert.deepStrictEqual(actions.map(({ name, spec, action }) => ({ name, spec, action })), [
         { name: '@omega.js/client', spec: '0.1.0', action: 'flip' },
         { name: '@omega.js/web', spec: '^0.1.0', action: 'skip' },
       ]);
 
       // Explicit range override wins over the derived version, verbatim
       const overridden = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true, range: '^0.2.0' });
-      expect(overridden.find((action) => action.name === '@omega.js/client').spec).toBe('^0.2.0');
+      assert.strictEqual(overridden.find((action) => action.name === '@omega.js/client').spec, '^0.2.0');
 
       // dryRun writes nothing — the file: spec survives verbatim
       const manifest = JSON.parse(fs.readFileSync(path.join(targetDir, 'package.json'), 'utf8'));
-      expect(manifest.dependencies['@omega.js/client'].startsWith('file:')).toBeTruthy();
+      assert.ok(manifest.dependencies['@omega.js/client'].startsWith('file:'));
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -734,7 +733,7 @@ describe('local', () => {
       // The plan carries the bare version — a caret would let this target float
       // ahead of its siblings the moment the family releases again
       const planned = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true });
-      expect(planned.map(({ name, spec, action }) => ({ name, spec, action }))).toStrictEqual([
+      assert.deepStrictEqual(planned.map(({ name, spec, action }) => ({ name, spec, action })), [
         { name: '@omega.js/client', spec: '0.3.0', action: 'flip' },
       ]);
 
@@ -745,7 +744,7 @@ describe('local', () => {
 
       // An explicit range still wins verbatim — the caller owns that string
       const overridden = await local.restoreRegistrySpecs({ dir: targetDir, dryRun: true, range: '^9.9.9' });
-      expect(overridden.find((action) => action.name === '@omega.js/client').spec).toBe('^9.9.9');
+      assert.strictEqual(overridden.find((action) => action.name === '@omega.js/client').spec, '^9.9.9');
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -760,10 +759,10 @@ describe('local', () => {
       const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
       const expectedLink = path.relative(brand, fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client'))).split(path.sep).join('/');
 
-      expect(lock.packages['node_modules/@omega.js/client'].link, 'the brand lock carries the link').toBe(true);
-      expect(lock.packages['node_modules/@omega.js/client'].resolved).toBe(expectedLink);
-      expect(lock.packages['targets/target-a'].dependencies['@omega.js/client'], 'and records the flipped spec').toBe(spec);
-      expect(fs.existsSync(path.join(outer, 'package-lock.json')), 'npm still wrote the outer lock (the climb the helper answers)').toBeTruthy();
+      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].link, true, 'the brand lock carries the link');
+      assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, expectedLink);
+      assert.strictEqual(lock.packages['targets/target-a'].dependencies['@omega.js/client'], spec, 'and records the flipped spec');
+      assert.ok(fs.existsSync(path.join(outer, 'package-lock.json')), 'npm still wrote the outer lock (the climb the helper answers)');
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -773,19 +772,19 @@ describe('local', () => {
     const { scratch, brand, targetA } = makeLinkedBrand();
 
     try {
-      await withRegistry(expect, scratch, async ({ url }) => {
+      await withRegistry(scratch, async ({ url }) => {
         const actions = await local.restoreRegistrySpecs({ dir: targetA });
-        expect(actions.map(({ name, spec, action }) => ({ name, spec, action }))).toStrictEqual([
+        assert.deepStrictEqual(actions.map(({ name, spec, action }) => ({ name, spec, action })), [
           { name: '@omega.js/client', spec: '0.1.0', action: 'flip' },
         ]);
 
         const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
         const entry = lock.packages['node_modules/@omega.js/client'];
-        expect(entry.link, 'no link left').toBe(undefined);
-        expect(entry.version).toBe('0.1.0');
-        expect(entry.resolved, 'resolved from the registry').toBe(`${url}/client-0.1.0.tgz`);
-        expect(lock.packages['../../linked-client'], 'the link target entry is gone too').toBe(undefined);
-        expect(() => assertBrandLockfile({ root: brand }), 'the deploy gate accepts it').not.toThrow();
+        assert.strictEqual(entry.link, undefined, 'no link left');
+        assert.strictEqual(entry.version, '0.1.0');
+        assert.strictEqual(entry.resolved, `${url}/client-0.1.0.tgz`, 'resolved from the registry');
+        assert.strictEqual(lock.packages['../../linked-client'], undefined, 'the link target entry is gone too');
+        assert.doesNotThrow(() => assertBrandLockfile({ root: brand }), 'the deploy gate accepts it');
       });
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
@@ -799,12 +798,12 @@ describe('local', () => {
     fs.rmSync(path.join(outer, 'package.json'));
 
     try {
-      await withRegistry(expect, scratch, async () => {
+      await withRegistry(scratch, async () => {
         await local.restoreRegistrySpecs({ dir: targetA });
 
         const installed = path.join(brand, 'node_modules/@omega.js/client');
-        expect(fs.lstatSync(installed).isSymbolicLink(), `${installed} is still a link`).toBe(false);
-        expect(local.resolveLinkedMonorepo(brand)).toBe(null);
+        assert.strictEqual(fs.lstatSync(installed).isSymbolicLink(), false, `${installed} is still a link`);
+        assert.strictEqual(local.resolveLinkedMonorepo(brand), null);
       });
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
@@ -818,7 +817,7 @@ describe('local', () => {
     fs.rmSync(path.join(outer, 'package.json'));
 
     try {
-      await withRegistry(expect, scratch, async () => {
+      await withRegistry(scratch, async () => {
         await local.restoreRegistrySpecs({ dir: targetA });
 
         const installed = path.join(brand, 'node_modules/@omega.js/client');
@@ -845,19 +844,19 @@ describe('local', () => {
     writeStaleLinkLock(brand, '../../linked-client');
 
     try {
-      await withRegistry(expect, scratch, async ({ url, requests }) => {
+      await withRegistry(scratch, async ({ url, requests }) => {
         const actions = await local.restoreRegistrySpecs({ dir: targetA });
-        expect(actions.map(({ action }) => action)).toStrictEqual(['skip']);
+        assert.deepStrictEqual(actions.map(({ action }) => action), ['skip']);
         const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
-        expect(lock.packages['node_modules/@omega.js/client'].resolved).toBe(`${url}/client-0.1.0.tgz`);
-        expect(() => assertBrandLockfile({ root: brand })).not.toThrow();
+        assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, `${url}/client-0.1.0.tgz`);
+        assert.doesNotThrow(() => assertBrandLockfile({ root: brand }));
 
         // A rerun on the healed lock asks npm nothing at all
         requests.length = 0;
         const before = fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8');
         await local.restoreRegistrySpecs({ dir: targetA });
-        expect(requests, 'no registry call on an agreeing lock').toStrictEqual([]);
-        expect(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8')).toBe(before);
+        assert.deepStrictEqual(requests, [], 'no registry call on an agreeing lock');
+        assert.strictEqual(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'), before);
       });
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
@@ -889,19 +888,19 @@ describe('local', () => {
     }, null, 2));
 
     try {
-      await withRegistry(expect, scratch, async ({ url }) => {
+      await withRegistry(scratch, async ({ url }) => {
         const lines = [];
         await regenerateLockfile({ root: brand, log: (line) => lines.push(line) });
 
         const lock = JSON.parse(fs.readFileSync(path.join(brand, 'package-lock.json'), 'utf8'));
-        expect(lock.packages['node_modules/@omega.js/client'].link, 'no link re-created').toBe(undefined);
-        expect(lock.packages['node_modules/@omega.js/client'].resolved).toBe(`${url}/client-0.1.0.tgz`);
-        expect(lock.packages['targets/website'], 'the stale workspace entry is gone').toBe(undefined);
-        expect(lock.packages['targets/website/node_modules/left-pad'], 'and everything under it').toBe(undefined);
-        expect(lock.packages['node_modules/old-website'], 'and the link that pointed at it').toBe(undefined);
-        expect(lock.packages['targets/target-a'], 'the live workspace stays').toBeTruthy();
-        expect(lines.some((line) => line.includes('targets/website')), `the prune is logged (got ${JSON.stringify(lines)})`).toBeTruthy();
-        expect(() => assertBrandLockfile({ root: brand })).not.toThrow();
+        assert.strictEqual(lock.packages['node_modules/@omega.js/client'].link, undefined, 'no link re-created');
+        assert.strictEqual(lock.packages['node_modules/@omega.js/client'].resolved, `${url}/client-0.1.0.tgz`);
+        assert.strictEqual(lock.packages['targets/website'], undefined, 'the stale workspace entry is gone');
+        assert.strictEqual(lock.packages['targets/website/node_modules/left-pad'], undefined, 'and everything under it');
+        assert.strictEqual(lock.packages['node_modules/old-website'], undefined, 'and the link that pointed at it');
+        assert.ok(lock.packages['targets/target-a'], 'the live workspace stays');
+        assert.ok(lines.some((line) => line.includes('targets/website')), `the prune is logged (got ${JSON.stringify(lines)})`);
+        assert.doesNotThrow(() => assertBrandLockfile({ root: brand }));
       });
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });

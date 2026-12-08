@@ -3,7 +3,8 @@
  * CLI, and every CLI's own table covered, so a verb added to a CLI without a
  * registry row fails here. The CLIs are read from their real source files.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -16,10 +17,10 @@ const FIELDS = ['name', 'aliases', 'scope', 'owners', 'fanout', 'order', 'dryRun
  * A router CLI's alias table, read from its source: the object literal after
  * `marker`, evaluated as the literal it is (comments and all).
  */
-function aliasTable(expect, pkg, marker) {
+function aliasTable(pkg, marker) {
   const source = fs.readFileSync(path.join(PACKAGES, pkg, 'src', 'cli.js'), 'utf8');
   const open = source.indexOf('{', source.indexOf(marker));
-  expect(source.includes(marker) && open !== -1, `${pkg}/src/cli.js carries "${marker}"`).toBeTruthy();
+  assert.ok(source.includes(marker) && open !== -1, `${pkg}/src/cli.js carries "${marker}"`);
 
   let depth = 0;
   let close = open;
@@ -45,100 +46,100 @@ function withCommandFiles(pkg, table) {
 }
 
 /** A router CLI's surface, its alias table read from the literal after `marker`. */
-function routerSurface(expect, pkg, marker) {
-  return withCommandFiles(pkg, aliasTable(expect, pkg, marker));
+function routerSurface(pkg, marker) {
+  return withCommandFiles(pkg, aliasTable(pkg, marker));
 }
 
 const BACKEND_COMMANDS = require(path.join(PACKAGES, 'backend', 'src', 'cli', 'command-table.js')).COMMANDS;
 
-/** Every CLI's surface by package name; `expect` is the calling case's. */
-function clis(expect) {
+/** Every CLI's surface by package name. */
+function clis() {
   return {
     '@omega.js/manager': withCommandFiles('manager', require(path.join(PACKAGES, 'manager', 'src', 'cli.js')).config.aliases),
-    '@omega.js/web': routerSurface(expect, 'web', 'const ALIASES ='),
-    '@omega.js/desktop': routerSurface(expect, 'desktop', 'aliases: {'),
-    '@omega.js/extension': routerSurface(expect, 'extension', 'aliases: {'),
+    '@omega.js/web': routerSurface('web', 'const ALIASES ='),
+    '@omega.js/desktop': routerSurface('desktop', 'aliases: {'),
+    '@omega.js/extension': routerSurface('extension', 'aliases: {'),
     '@omega.js/backend': Object.fromEntries(BACKEND_COMMANDS.map((command) => [command.name, command.aliases || []])),
   };
 }
 
 describe('verbs', () => {
   test('verbs: every row carries every field, each with an allowed value', () => {
-    const CLIS = clis(expect);
+    const CLIS = clis();
     for (const entry of VERBS) {
-      expect(Object.keys(entry).sort(), `${entry.name} carries exactly the registry fields`).toStrictEqual([...FIELDS].sort());
-      expect(typeof entry.name).toBe('string');
-      expect(Array.isArray(entry.aliases), `${entry.name}.aliases is an array`).toBeTruthy();
-      expect(SCOPES.includes(entry.scope), `${entry.name}.scope "${entry.scope}"`).toBeTruthy();
-      expect(FANOUTS.includes(entry.fanout), `${entry.name}.fanout "${entry.fanout}"`).toBeTruthy();
-      expect(entry.owners.length > 0, `${entry.name} has an owner`).toBeTruthy();
-      for (const owner of entry.owners) expect(owner in CLIS, `${entry.name} owner ${owner} is one of the five CLIs`).toBeTruthy();
+      assert.deepStrictEqual(Object.keys(entry).sort(), [...FIELDS].sort(), `${entry.name} carries exactly the registry fields`);
+      assert.strictEqual(typeof entry.name, 'string');
+      assert.ok(Array.isArray(entry.aliases), `${entry.name}.aliases is an array`);
+      assert.ok(SCOPES.includes(entry.scope), `${entry.name}.scope "${entry.scope}"`);
+      assert.ok(FANOUTS.includes(entry.fanout), `${entry.name}.fanout "${entry.fanout}"`);
+      assert.ok(entry.owners.length > 0, `${entry.name} has an owner`);
+      for (const owner of entry.owners) assert.ok(owner in CLIS, `${entry.name} owner ${owner} is one of the five CLIs`);
       // The one order constant, by reference: a per-row copy is the drift this table exists to stop
-      expect(entry.order, `${entry.name}.order`).toBe(entry.fanout === 'each' ? TARGET_ORDER : null);
-      expect(typeof entry.dryRun, `${entry.name}.dryRun`).toBe('boolean');
-      expect(typeof entry.readOnly, `${entry.name}.readOnly`).toBe('boolean');
+      assert.strictEqual(entry.order, entry.fanout === 'each' ? TARGET_ORDER : null, `${entry.name}.order`);
+      assert.strictEqual(typeof entry.dryRun, 'boolean', `${entry.name}.dryRun`);
+      assert.strictEqual(typeof entry.readOnly, 'boolean', `${entry.name}.readOnly`);
     }
   });
 
   test('verbs: names and aliases are unique, and the one shared token means one verb per CLI', () => {
-    const CLIS = clis(expect);
+    const CLIS = clis();
     const names = VERBS.map((entry) => entry.name);
-    expect(names, 'no name repeats').toStrictEqual([...new Set(names)]);
+    assert.deepStrictEqual(names, [...new Set(names)], 'no name repeats');
 
     const aliases = VERBS.flatMap((entry) => entry.aliases);
-    expect(aliases, 'no alias repeats').toStrictEqual([...new Set(aliases)]);
+    assert.deepStrictEqual(aliases, [...new Set(aliases)], 'no alias repeats');
 
     const rowsOf = (token) => VERBS.filter((entry) => tokensOf(entry).includes(token));
     const shared = [...new Set(VERBS.flatMap(tokensOf))].filter((token) => rowsOf(token).length > 1);
-    expect(shared, 'serve (a dev alias AND the backend verb) is the only token two rows share').toStrictEqual(['serve']);
+    assert.deepStrictEqual(shared, ['serve'], 'serve (a dev alias AND the backend verb) is the only token two rows share');
 
     const [dev, serve] = rowsOf('serve');
     // A CLI owning both rows answers the token as the row that NAMES it, so its dev never lists it
     for (const owner of dev.owners.filter((owner) => serve.owners.includes(owner))) {
-      expect((CLIS[owner].dev || []).includes('serve'), `${owner} answers serve as its own verb, never as dev`).toBe(false);
+      assert.strictEqual((CLIS[owner].dev || []).includes('serve'), false, `${owner} answers serve as its own verb, never as dev`);
     }
-    expect(findVerb('serve'), 'the row that NAMES a token answers it').toBe(serve);
+    assert.strictEqual(findVerb('serve'), serve, 'the row that NAMES a token answers it');
   });
 
   test('verbs: every CLI\'s alias table and command set is a subset of the registry', () => {
-    for (const [owner, surface] of Object.entries(clis(expect))) {
+    for (const [owner, surface] of Object.entries(clis())) {
       for (const [verb, aliases] of Object.entries(surface)) {
         const entry = VERBS.find((row) => row.name === verb);
-        expect(entry, `${owner} answers "${verb}", which has no registry row`).toBeTruthy();
-        expect(entry.owners.includes(owner), `the "${verb}" row names ${owner} among its owners`).toBeTruthy();
+        assert.ok(entry, `${owner} answers "${verb}", which has no registry row`);
+        assert.ok(entry.owners.includes(owner), `the "${verb}" row names ${owner} among its owners`);
         for (const alias of aliases) {
-          expect(entry.aliases.includes(alias), `${owner}'s "${verb}" alias "${alias}" is in the registry row`).toBeTruthy();
+          assert.ok(entry.aliases.includes(alias), `${owner}'s "${verb}" alias "${alias}" is in the registry row`);
         }
       }
     }
   });
 
   test('verbs: every owner a row names really answers that verb', () => {
-    const CLIS = clis(expect);
+    const CLIS = clis();
     for (const entry of VERBS) {
       for (const owner of entry.owners) {
-        expect(entry.name in CLIS[owner], `${owner} is listed as owning "${entry.name}" but its CLI has no such verb`).toBeTruthy();
+        assert.ok(entry.name in CLIS[owner], `${owner} is listed as owning "${entry.name}" but its CLI has no such verb`);
       }
     }
   });
 
   test('verbs: status is contextless, the manager\'s alone, and runs once natively', () => {
     const row = findVerb('status');
-    expect(row, 'the status row exists').toBeTruthy();
-    expect({ scope: row.scope, owners: row.owners, fanout: row.fanout }).toStrictEqual({ scope: 'contextless', owners: ['@omega.js/manager'], fanout: 'root' });
+    assert.ok(row, 'the status row exists');
+    assert.deepStrictEqual({ scope: row.scope, owners: row.owners, fanout: row.fanout }, { scope: 'contextless', owners: ['@omega.js/manager'], fanout: 'root' });
   });
 
   test('verbs: status says on its row that it reads only, and a verb that writes says it does not', () => {
-    expect(findVerb('status').readOnly).toBe(true);
-    for (const name of ['onboard', 'manage', 'deploy']) expect(findVerb(name).readOnly, name).toBe(false);
+    assert.strictEqual(findVerb('status').readOnly, true);
+    for (const name of ['onboard', 'manage', 'deploy']) assert.strictEqual(findVerb(name).readOnly, false, name);
   });
 
   test('verbs: the dispatcher derives its contextless and box sets from the registry', () => {
     const { CONTEXTLESS_VERBS, BOX_VERBS } = require('../src/omega-bin.js');
     const contextless = VERBS.filter((entry) => entry.scope === 'contextless').flatMap(tokensOf);
 
-    expect([...CONTEXTLESS_VERBS].sort()).toStrictEqual(contextless.sort());
-    expect([...BOX_VERBS].sort()).toStrictEqual(['runner', 'sign-windows']);
+    assert.deepStrictEqual([...CONTEXTLESS_VERBS].sort(), contextless.sort());
+    assert.deepStrictEqual([...BOX_VERBS].sort(), ['runner', 'sign-windows']);
   });
 
   test('verbs: the brand guide\'s verb table lists every root verb, and names no verb the registry lacks', () => {
@@ -148,7 +149,7 @@ describe('verbs', () => {
     const documented = [...section.matchAll(/^\| `([^`]+)` \|/gm)].map(([, name]) => name);
 
     const root = VERBS.filter((entry) => entry.scope === 'root').map((entry) => entry.name);
-    expect(root.filter((name) => !documented.includes(name)), 'every root verb has a row in docs/manager/brand.md § Verbs').toStrictEqual([]);
-    expect(documented.filter((name) => !root.includes(name)), 'every row there names a root verb of the registry').toStrictEqual([]);
+    assert.deepStrictEqual(root.filter((name) => !documented.includes(name)), [], 'every root verb has a row in docs/manager/brand.md § Verbs');
+    assert.deepStrictEqual(documented.filter((name) => !root.includes(name)), [], 'every row there names a root verb of the registry');
   });
 });

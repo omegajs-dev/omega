@@ -9,7 +9,8 @@
  * leaf masks, the owner-plan reconciliation through the shared lib, and
  * the dry-run guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { mkdtempSync, mkdirSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -126,16 +127,16 @@ const { openTtyPrompt: openTty } = require('./lib/interactive.js');
 describe('email', () => {
   // ─── Registry / defaults pins ────────────────────────────────────────────────
   test('email: registered after chat with the agent + user operations', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('chat') + 1]).toBe('email');
-    expect(OPERATIONS.email.map((o) => o.name)).toStrictEqual(['agent', 'user']);
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('chat') + 1], 'email');
+    assert.deepStrictEqual(OPERATIONS.email.map((o) => o.name), ['agent', 'user']);
   });
 
   test('email: defaults carry no agentId, Replyify\'s top tier, and no discount', () => {
-    expect(DEFAULTS.inbound.email.providers.replyify.enabled).toBe(true);
-    expect(DEFAULTS.inbound.email.providers.replyify.updateAgentInfo).toBe(true);
-    expect(DEFAULTS.inbound.email.providers.replyify.agentId).toBe(null);
-    expect(DEFAULTS.inbound.email.providers.replyify.plan).toStrictEqual({ id: 'max', name: 'Max' });
-    expect(DEFAULTS.inbound.email.providers.replyify.discount).toBe(null);
+    assert.strictEqual(DEFAULTS.inbound.email.providers.replyify.enabled, true);
+    assert.strictEqual(DEFAULTS.inbound.email.providers.replyify.updateAgentInfo, true);
+    assert.strictEqual(DEFAULTS.inbound.email.providers.replyify.agentId, null);
+    assert.deepStrictEqual(DEFAULTS.inbound.email.providers.replyify.plan, { id: 'max', name: 'Max' });
+    assert.strictEqual(DEFAULTS.inbound.email.providers.replyify.discount, null);
   });
 
   // ─── Baseline generation ─────────────────────────────────────────────────────
@@ -145,13 +146,13 @@ describe('email', () => {
     // omega-manager's baseline shipped the company sponsorship business block
     // (guest-post rules, itwcreativeworks.com/sponsorship, WELCOME10) and a
     // hardcoded GIFT15 discount for every brand — all gone from the package
-    expect(!knowledge.includes('itwcreativeworks')).toBeTruthy();
-    expect(!knowledge.includes('GIFT15')).toBeTruthy();
-    expect(!knowledge.includes('WELCOME10')).toBeTruthy();
-    expect(!knowledge.includes('<sponsorships')).toBeTruthy();
-    expect(!knowledge.includes('<discount')).toBeTruthy();
-    expect(knowledge.match(/\{[^}]+\}/g)).toStrictEqual(null); // every placeholder filled
-    expect(knowledge.includes(`${URL}/account#billing`)).toBeTruthy();
+    assert.ok(!knowledge.includes('itwcreativeworks'));
+    assert.ok(!knowledge.includes('GIFT15'));
+    assert.ok(!knowledge.includes('WELCOME10'));
+    assert.ok(!knowledge.includes('<sponsorships'));
+    assert.ok(!knowledge.includes('<discount'));
+    assert.deepStrictEqual(knowledge.match(/\{[^}]+\}/g), null); // every placeholder filled
+    assert.ok(knowledge.includes(`${URL}/account#billing`));
   });
 
   test('email: replyify.discount renders the discount section with the configured code', () => {
@@ -160,49 +161,49 @@ describe('email', () => {
       DOMAIN,
     );
 
-    expect(knowledge.includes('<discount followup="0">')).toBeTruthy();
-    expect(knowledge.includes('Discount code: SAVE20 (20% off).')).toBeTruthy();
-    expect(knowledge.includes(`${URL}/pricing?utm_source=replyify`)).toBeTruthy();
+    assert.ok(knowledge.includes('<discount followup="0">'));
+    assert.ok(knowledge.includes('Discount code: SAVE20 (20% off).'));
+    assert.ok(knowledge.includes(`${URL}/pricing?utm_source=replyify`));
     // The section sits inside billing_payments, between subscription and refund
-    expect(knowledge.indexOf('</subscription>') < knowledge.indexOf('<discount')).toBeTruthy();
-    expect(knowledge.indexOf('</discount>') < knowledge.indexOf('<refund')).toBeTruthy();
+    assert.ok(knowledge.indexOf('</subscription>') < knowledge.indexOf('<discount'));
+    assert.ok(knowledge.indexOf('</discount>') < knowledge.indexOf('<refund'));
   });
 
   test('email: the baseline filter excludes the brand\'s transactional addresses', () => {
-    expect(getBaselineFilter(brandConfig(), DOMAIN)).toBe(`-to:(\n  alerts@${DOMAIN}\n  OR account@${DOMAIN}\n)`);
+    assert.strictEqual(getBaselineFilter(brandConfig(), DOMAIN), `-to:(\n  alerts@${DOMAIN}\n  OR account@${DOMAIN}\n)`);
   });
 
   // ─── config/replyify.md parser ───────────────────────────────────────────────
   test('email: parseKnowledgeFile handles all four file formats', () => {
-    expect(parseKnowledgeFile('---filter---\n(to:(@x.test))\n---knowledge---\nExtra facts')).toStrictEqual({ filterQuery: '(to:(@x.test))', knowledge: 'Extra facts' });
-    expect(parseKnowledgeFile('---filter---\n(to:(@x.test))')).toStrictEqual({ filterQuery: '(to:(@x.test))', knowledge: '' });
-    expect(parseKnowledgeFile('---knowledge---\nExtra facts')).toStrictEqual({ filterQuery: null, knowledge: 'Extra facts' });
-    expect(parseKnowledgeFile('Just knowledge, no delimiters')).toStrictEqual({ filterQuery: null, knowledge: 'Just knowledge, no delimiters' });
+    assert.deepStrictEqual(parseKnowledgeFile('---filter---\n(to:(@x.test))\n---knowledge---\nExtra facts'), { filterQuery: '(to:(@x.test))', knowledge: 'Extra facts' });
+    assert.deepStrictEqual(parseKnowledgeFile('---filter---\n(to:(@x.test))'), { filterQuery: '(to:(@x.test))', knowledge: '' });
+    assert.deepStrictEqual(parseKnowledgeFile('---knowledge---\nExtra facts'), { filterQuery: null, knowledge: 'Extra facts' });
+    assert.deepStrictEqual(parseKnowledgeFile('Just knowledge, no delimiters'), { filterQuery: null, knowledge: 'Just knowledge, no delimiters' });
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('email: replyify.enabled = false skips the service', async () => {
     const result = await runService(brandConfig({ replyify: { enabled: false } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/inbound\.email\.providers\.replyify\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /inbound\.email\.providers\.replyify\.enabled/);
   });
 
   test('email: scalar replyify: false skips the service', async () => {
     const result = await runService(brandConfig({ replyify: false }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/inbound\.email\.providers\.replyify\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /inbound\.email\.providers\.replyify\.enabled/);
   });
 
   test('email: a shared agent managed by another brand skips the service', async () => {
     const result = await runService(brandConfig({ replyify: { updateAgentInfo: false } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/updateAgentInfo/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /updateAgentInfo/);
   });
 
   test('email: skips without a backend target (the agent answers the backend\'s support email)', async () => {
     const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/no backend target/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no backend target/);
   });
 
   // The gate is by TYPE (#886): a brand may name its backend target anything
@@ -210,19 +211,19 @@ describe('email', () => {
     const config = brandConfig({ targets: { site: { type: 'web' }, api: { type: 'backend' } } });
     const result = await runService(config, { db: fakeDb(convergedResponses(config)) });
 
-    expect(result.status).not.toBe('skipped');
+    assert.notStrictEqual(result.status, 'skipped');
   });
 
   test('email: skips without replyify.agentId', async () => {
     const result = await runService(brandConfig({ replyify: { agentId: null } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/inbound\.email\.providers\.replyify\.agentId/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /inbound\.email\.providers\.replyify\.agentId/);
   });
 
   test('email: skips without REPLYIFY_SERVICE_ACCOUNT in .env', async () => {
     const result = await runService(brandConfig()); // no injected db → the creds check applies
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/REPLYIFY_SERVICE_ACCOUNT/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /REPLYIFY_SERVICE_ACCOUNT/);
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
@@ -232,13 +233,13 @@ describe('email', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(db.reads()).toStrictEqual([`agents/${AGENT_ID}`, `agents/${AGENT_ID}`, `users/${OWNER_UID}`]);
-    expect(result.state.agentId).toBe(AGENT_ID);
-    expect(result.state.ownerUid).toBe(OWNER_UID);
-    expect(result.output.agent.synced).toBe(true);
-    expect(result.output.user.synced).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.deepStrictEqual(db.reads(), [`agents/${AGENT_ID}`, `agents/${AGENT_ID}`, `users/${OWNER_UID}`]);
+    assert.strictEqual(result.state.agentId, AGENT_ID);
+    assert.strictEqual(result.state.ownerUid, OWNER_UID);
+    assert.strictEqual(result.output.agent.synced, true);
+    assert.strictEqual(result.output.user.synced, true);
   });
 
   test('email: Replyify-owned agent fields (owner, id, other settings) do not count as drift', async () => {
@@ -249,8 +250,8 @@ describe('email', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
   });
 
   // ─── agent ───────────────────────────────────────────────────────────────────
@@ -261,13 +262,13 @@ describe('email', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const [path, data, fieldPaths] = db.mutations()[0].args;
-    expect(path).toBe(`agents/${AGENT_ID}`);
-    expect(data.name).toBe(`${BRAND_NAME} - Customer Service`);
+    assert.strictEqual(path, `agents/${AGENT_ID}`);
+    assert.strictEqual(data.name, `${BRAND_NAME} - Customer Service`);
     // The auto-generated brand filter ANDed with the baseline exclusions
-    expect(data.settings.filter.query).toBe(`(\n  to:(\n    @${DOMAIN}\n  )\n)\nAND\n-to:(\n  alerts@${DOMAIN}\n  OR account@${DOMAIN}\n)`);
-    expect(fieldPaths).toStrictEqual([
+    assert.strictEqual(data.settings.filter.query, `(\n  to:(\n    @${DOMAIN}\n  )\n)\nAND\n-to:(\n  alerts@${DOMAIN}\n  OR account@${DOMAIN}\n)`);
+    assert.deepStrictEqual(fieldPaths, [
       'name',
       'settings.filter.query',
       'settings.brand.name',
@@ -275,7 +276,7 @@ describe('email', () => {
       'settings.brand.website',
       'settings.brand.knowledge',
     ]);
-    expect(result.output.agent.updated).toBe(true);
+    assert.strictEqual(result.output.agent.updated, true);
   });
 
   test('email: config/replyify.md provides the filter and appends knowledge', async () => {
@@ -296,11 +297,11 @@ describe('email', () => {
 
     const result = await runService(config, { db, brandRoot });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const [, data] = db.mutations()[0].args;
-    expect(data.settings.filter.query).toBe(expected.settings.filter.query);
-    expect(data.settings.brand.knowledge).toBe(expected.settings.brand.knowledge);
-    expect(data.settings.brand.knowledge.endsWith('We ship worldwide.')).toBeTruthy();
+    assert.strictEqual(data.settings.filter.query, expected.settings.filter.query);
+    assert.strictEqual(data.settings.brand.knowledge, expected.settings.brand.knowledge);
+    assert.ok(data.settings.brand.knowledge.endsWith('We ship worldwide.'));
   });
 
   test('email: an agentId pointing at no document errors instead of creating an orphan', async () => {
@@ -308,10 +309,10 @@ describe('email', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('error');
-    expect(db.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(db.mutations(), []);
     // stopOnError: the user operation never runs after the agent error
-    expect(db.reads()).toStrictEqual([`agents/${AGENT_ID}`]);
+    assert.deepStrictEqual(db.reads(), [`agents/${AGENT_ID}`]);
   });
 
   // ─── user ────────────────────────────────────────────────────────────────────
@@ -324,8 +325,8 @@ describe('email', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations().map((c) => c.args), [[
       `users/${OWNER_UID}`,
       { subscription: subscription() },
       [
@@ -339,8 +340,8 @@ describe('email', () => {
         'subscription.payment.orderId',
       ],
     ]]);
-    expect(result.output.user.updated).toBe(true);
-    expect(result.state.ownerUid).toBe(OWNER_UID);
+    assert.strictEqual(result.output.user.updated, true);
+    assert.strictEqual(result.state.ownerUid, OWNER_UID);
   });
 
   test('email: replyify.plan overrides the default tier', async () => {
@@ -352,9 +353,9 @@ describe('email', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()[0].args[1].subscription.product).toStrictEqual({ id: 'pro', name: 'Pro' });
-    expect(result.output.user.plan).toBe('pro');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations()[0].args[1].subscription.product, { id: 'pro', name: 'Pro' });
+    assert.strictEqual(result.output.user.plan, 'pro');
   });
 
   test('email: an agent without an owner field errors the user operation', async () => {
@@ -365,9 +366,9 @@ describe('email', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('error');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(result.output.agent.synced).toBe(true); // the agent op itself passed
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.strictEqual(result.output.agent.synced, true); // the agent op itself passed
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
@@ -381,12 +382,12 @@ describe('email', () => {
 
     const result = await runService(config, { db, options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(result.output.agent.planned).toBe('update');
-    expect(result.output.user.planned).toBe('max');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.strictEqual(result.output.agent.planned, 'update');
+    assert.strictEqual(result.output.user.planned, 'max');
     // no durable state lands in a dry run
-    expect(result.state).toBe(null);
+    assert.strictEqual(result.state, null);
   });
 
   test('setup: interactive run lands the pasted agent id in omega.json5 and proceeds', async () => {
@@ -407,11 +408,11 @@ describe('email', () => {
       await tty.answer('Replyify agent ID:', `${AGENT_ID}\r`);
       const result = await run;
 
-      expect(result.state.agentId).toBe(AGENT_ID);
-      expect(opened).toStrictEqual(['https://replyify.app']);
+      assert.strictEqual(result.state.agentId, AGENT_ID);
+      assert.deepStrictEqual(opened, ['https://replyify.app']);
       const written = readSource(brandRoot);
-      expect(written.includes(`agentId: "${AGENT_ID}"`)).toBeTruthy();
-      expect(written.includes('// agentId lands here')).toBeTruthy();
+      assert.ok(written.includes(`agentId: "${AGENT_ID}"`));
+      assert.ok(written.includes('// agentId lands here'));
     } finally {
       tty.close();
       setOpener(null);
@@ -454,11 +455,11 @@ describe('email', () => {
       replyifyAuthAdmin: authAdmin,
     });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const agentId = result.state.agentId;
-    expect(agentId, 'minted id matches the product convention').toMatch(/^[A-Za-z0-9]{14}$/);
-    expect(docs[`agents/${agentId}`].owner, 'minted agent owned by the new user').toBe('uid_minted3');
-    expect(docs['users/uid_minted3'], 'product user doc written').toBeTruthy();
-    expect(readSource(brandRoot).includes(`agentId: "${agentId}"`), 'minted id written back').toBeTruthy();
+    assert.match(agentId, /^[A-Za-z0-9]{14}$/, 'minted id matches the product convention');
+    assert.strictEqual(docs[`agents/${agentId}`].owner, 'uid_minted3', 'minted agent owned by the new user');
+    assert.ok(docs['users/uid_minted3'], 'product user doc written');
+    assert.ok(readSource(brandRoot).includes(`agentId: "${agentId}"`), 'minted id written back');
   });
 });

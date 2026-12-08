@@ -3,7 +3,8 @@
  * the same json report, filter, init hooks and log tee as the one-process run.
  */
 const fs = require('node:fs');
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { runCli, tempPath, removeAll, takeFile, names } = require('./_fixtures/helpers.js');
 
 const PROCESS = '--isolation=process';
@@ -30,17 +31,17 @@ describe('isolation', () => {
     removeAll(isolated.log);
     const pids = (takeFile(out) || '').trim().split('\n').filter(Boolean);
 
-    expect(isolated.json, isolated.output).not.toBeNull();
-    expect(pids.length, `two pids recorded: ${pids}`).toBe(2);
-    expect(pids[0], 'the two files ran in different processes').not.toBe(pids[1]);
-    expect(pids, 'no file ran in the cli process').not.toContain(String(isolated.pid));
+    assert.notStrictEqual(isolated.json, null, isolated.output);
+    assert.strictEqual(pids.length, 2, `two pids recorded: ${pids}`);
+    assert.notStrictEqual(pids[0], pids[1], 'the two files ran in different processes');
+    assert.ok(!pids.includes(String(isolated.pid)), 'no file ran in the cli process');
 
     const sharedOut = tempPath('none-pids.txt');
     const shared = runCli('pids', ['--isolation=none'], { env: { FIXTURE_OUT: sharedOut } });
     removeAll(shared.log, sharedOut);
-    expect(shared.json, shared.output).not.toBeNull();
-    expect(shapeOf(isolated.json)).toStrictEqual(shapeOf(shared.json));
-    expect(isolated.status).toBe(0);
+    assert.notStrictEqual(shared.json, null, shared.output);
+    assert.deepStrictEqual(shapeOf(isolated.json), shapeOf(shared.json));
+    assert.strictEqual(isolated.status, 0);
   });
 
   test('case-92 under process a string a case writes to stdout stays out of the json report', () => {
@@ -48,10 +49,11 @@ describe('isolation', () => {
     const run = runCli('iso-output', [PROCESS], { env: { FIXTURE_OUT: out } });
     removeAll(run.log);
 
-    expect(run.json, `stdout is not one JSON document:\n${run.stdout}`).not.toBeNull();
-    expect(run.json.passed).toBe(1);
-    expect(run.stdout).not.toContain('ISO STDOUT LINE');
-    expect(childPids(takeFile(out), run.pid), 'the case ran in a child').toHaveProperty('length', 1);
+    assert.notStrictEqual(run.json, null, `stdout is not one JSON document:\n${run.stdout}`);
+    assert.strictEqual(run.json.passed, 1);
+    assert.ok(!run.stdout.includes('ISO STDOUT LINE'));
+    const pids = childPids(takeFile(out), run.pid);
+    assert.strictEqual(pids.length, 1, 'the case ran in a child');
   });
 
   test('case-93 under process --filter runs only the cases whose name contains the text', () => {
@@ -59,10 +61,11 @@ describe('isolation', () => {
     const run = runCli('pids', [PROCESS, '--filter=two'], { env: { FIXTURE_OUT: out } });
     removeAll(run.log);
 
-    expect(run.json, run.output).not.toBeNull();
-    expect(names(run.json)).toStrictEqual(['records pid two']);
-    expect(childPids(takeFile(out), run.pid), 'one case ran, in a child').toHaveProperty('length', 1);
-    expect(run.status).toBe(0);
+    assert.notStrictEqual(run.json, null, run.output);
+    assert.deepStrictEqual(names(run.json), ['records pid two']);
+    const pids = childPids(takeFile(out), run.pid);
+    assert.strictEqual(pids.length, 1, 'one case ran, in a child');
+    assert.strictEqual(run.status, 0);
   });
 
   test('case-94 under process a failing _init.js runs no case, names the file, and exits 1', () => {
@@ -70,9 +73,9 @@ describe('isolation', () => {
     const run = runCli('init-fail', [PROCESS], { env: { FIXTURE_OUT: out } });
     removeAll(run.log);
 
-    expect(takeFile(out), 'the case body never ran').toBeNull();
-    expect(run.output).toContain('_init.js');
-    expect(run.status).toBe(1);
+    assert.strictEqual(takeFile(out), null, 'the case body never ran');
+    assert.ok(run.output.includes('_init.js'));
+    assert.strictEqual(run.status, 1);
   });
 
   test('case-95 under process a line a case writes to stderr reaches the --log file', () => {
@@ -83,8 +86,9 @@ describe('isolation', () => {
     try {
       const run = runCli('iso-output', [PROCESS], { reporter: 'pretty', env, log });
       const text = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
-      expect(text, run.output).toContain('ISO STDERR LINE');
-      expect(childPids(takeFile(out), run.pid), 'the case ran in a child').toHaveProperty('length', 1);
+      assert.ok(text.includes('ISO STDERR LINE'), run.output);
+      const pids = childPids(takeFile(out), run.pid);
+      assert.strictEqual(pids.length, 1, 'the case ran in a child');
     } finally {
       removeAll(log, out);
     }
@@ -96,15 +100,15 @@ describe('isolation', () => {
     const env = { CI: undefined, GITHUB_ACTIONS: undefined };
     try {
       const run = runCli('iso-late', [PROCESS], { env, log });
-      expect(run.json, run.output).not.toBeNull();
-      expect(run.json.failed).toBeGreaterThanOrEqual(1);
+      assert.notStrictEqual(run.json, null, run.output);
+      assert.ok(run.json.failed >= (1));
       // Node marks the case itself passed, so the failure rides the file's own entry.
       const entry = run.json.tests.find((t) => t.status === 'fail' && t.file.endsWith('late.test.js')
         && t.error && t.error.message.includes('after its cases reported'));
-      expect(entry, JSON.stringify(run.json.tests, null, 2)).toBeDefined();
-      expect(entry.error.message).toContain('late boom');
-      expect(run.status).toBe(1);
-      expect(takeFile(log) || '', 'the log holds the late error').toContain('late boom');
+      assert.notStrictEqual(entry, undefined, JSON.stringify(run.json.tests, null, 2));
+      assert.ok(entry.error.message.includes('late boom'));
+      assert.strictEqual(run.status, 1);
+      assert.ok((takeFile(log) || '').includes('late boom'), 'the log holds the late error');
     } finally {
       removeAll(log);
     }
@@ -114,7 +118,7 @@ describe('isolation', () => {
     const run = runCli('basic', ['--isolation=bogus']);
     removeAll(run.log);
 
-    expect(run.status, run.output).toBe(1);
-    expect(run.output).toMatch(/\bnone\b[^\n]*\bprocess\b|\bprocess\b[^\n]*\bnone\b/);
+    assert.strictEqual(run.status, 1, run.output);
+    assert.match(run.output, /\bnone\b[^\n]*\bprocess\b|\bprocess\b[^\n]*\bnone\b/);
   });
 });

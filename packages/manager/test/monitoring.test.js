@@ -7,7 +7,8 @@
  * the converged zero-mutation byte-identical no-op, DSN drift patching,
  * and the dry-run zero-mutation guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS } = require('../src/config.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
@@ -109,35 +110,35 @@ function runService(config, { sentry, options = {}, serviceData = {}, brandRoot 
 describe('monitoring', () => {
   // ─── Registry / skip semantics ───────────────────────────────────────────────
   test('monitoring: registered between advertising and campaigns with the two operations', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('advertising') + 1]).toBe('monitoring');
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('monitoring') + 1]).toBe('campaigns');
-    expect(OPERATIONS.monitoring.map((op) => op.name)).toStrictEqual(['projects', 'dsn']);
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('advertising') + 1], 'monitoring');
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('monitoring') + 1], 'campaigns');
+    assert.deepStrictEqual(OPERATIONS.monitoring.map((op) => op.name), ['projects', 'dsn']);
   });
 
   test('monitoring: skips without a monitoring section, when disabled, and on another provider', async () => {
     const none = await runService(brandConfig({ monitoring: null }), { sentry: fakeSentry() });
-    expect(none.status).toBe('skipped');
-    expect(none.reason).toMatch(/no monitoring config/);
+    assert.strictEqual(none.status, 'skipped');
+    assert.match(none.reason, /no monitoring config/);
 
     const disabled = await runService(brandConfig({ monitoring: false }), { sentry: fakeSentry() });
-    expect(disabled.status).toBe('skipped');
-    expect(disabled.reason).toMatch(/disabled/);
+    assert.strictEqual(disabled.status, 'skipped');
+    assert.match(disabled.reason, /disabled/);
 
     const other = await runService(brandConfig({ monitoring: { providers: { other: {} } } }), { sentry: fakeSentry() });
-    expect(other.status).toBe('skipped');
-    expect(other.reason).toMatch(/monitoring\.providers\.other/);
+    assert.strictEqual(other.status, 'skipped');
+    assert.match(other.reason, /monitoring\.providers\.other/);
 
     // Empty providers block = none chosen, exactly what a null provider meant (#425)
     const unchosen = await runService(brandConfig({ monitoring: { providers: {} } }), { sentry: fakeSentry() });
-    expect(unchosen.status).toBe('skipped');
-    expect(unchosen.reason).toMatch(/no monitoring\.providers entry/);
+    assert.strictEqual(unchosen.status, 'skipped');
+    assert.match(unchosen.reason, /no monitoring\.providers entry/);
   });
 
   test('monitoring: skips without SENTRY_AUTH_TOKEN in .env (machine-readable missingEnv)', async () => {
     const result = await runService(brandConfig()); // no injected api → the creds check applies
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/SENTRY_AUTH_TOKEN/);
-    expect(result.missingEnv).toStrictEqual(['SENTRY_AUTH_TOKEN']);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /SENTRY_AUTH_TOKEN/);
+    assert.deepStrictEqual(result.missingEnv, ['SENTRY_AUTH_TOKEN']);
   });
 
   // ─── Create-on-missing ───────────────────────────────────────────────────────
@@ -154,29 +155,29 @@ describe('monitoring', () => {
 
     const result = await runService(brandConfig(), { sentry: api, brandRoot });
 
-    expect(result.status).toBe('success');
-    expect(result.output.projects.created).toBe(4);
-    expect(result.output.dsn.landed).toBe(4);
-    expect(result.state.org).toBe('fixture-org');
-    expect(result.state.projectMap.backend.slug).toBe('fixture-brand-backend');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.projects.created, 4);
+    assert.strictEqual(result.output.dsn.landed, 4);
+    assert.strictEqual(result.state.org, 'fixture-org');
+    assert.strictEqual(result.state.projectMap.backend.slug, 'fixture-brand-backend');
 
     // Region repoint from the org record
-    expect(api.regionUrls).toStrictEqual(['https://us.sentry.io']);
+    assert.deepStrictEqual(api.regionUrls, ['https://us.sentry.io']);
 
     // One team ensure, then a create per target with the right platform
-    expect(api.callsTo('createTeam').length).toBe(1);
+    assert.strictEqual(api.callsTo('createTeam').length, 1);
     const createdPlatforms = Object.fromEntries(
       api.callsTo('createProject').map(({ args }) => [args[2].slug.replace('fixture-brand-', ''), args[2].platform]),
     );
-    expect(createdPlatforms).toStrictEqual(PLATFORMS);
+    assert.deepStrictEqual(createdPlatforms, PLATFORMS);
 
     // omega.json5 gained the org + all four per-target DSNs, comments intact
     const written = readConfigSource(brandRoot);
-    expect(written).toMatch(/org: "fixture-org"/);
+    assert.match(written, /org: "fixture-org"/);
     for (const target of Object.keys(ALL_TARGETS)) {
-      expect(written.includes(dsnOf(target)), `expected ${target} DSN in omega.json5`).toBeTruthy();
+      assert.ok(written.includes(dsnOf(target)), `expected ${target} DSN in omega.json5`);
     }
-    expect(written).toMatch(/\/\/ stays single-quoted/);
+    assert.match(written, /\/\/ stays single-quoted/);
   });
 
   test('monitoring: only enabled targets get projects', async () => {
@@ -190,8 +191,8 @@ describe('monitoring', () => {
 
     const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), { sentry: api });
 
-    expect(result.output.projects.created).toBe(1);
-    expect(api.callsTo('createProject').map(({ args }) => args[2].slug)).toStrictEqual(['fixture-brand-web']);
+    assert.strictEqual(result.output.projects.created, 1);
+    assert.deepStrictEqual(api.callsTo('createProject').map(({ args }) => args[2].slug), ['fixture-brand-web']);
   });
 
   // A target answers to the NAME its brand gave it (#886): the TYPE picks the
@@ -208,15 +209,15 @@ describe('monitoring', () => {
 
     const result = await runService(brandConfig({ targets: { site: { type: 'web' } } }), { sentry: api, brandRoot });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const [{ args }] = api.callsTo('createProject');
-    expect(args[2].slug, 'the project is named for the target').toBe('fixture-brand-site');
-    expect(args[2].platform, 'and platformed by its type').toBe('javascript');
-    expect(result.state.projectMap.site.slug).toBe('fixture-brand-site');
+    assert.strictEqual(args[2].slug, 'fixture-brand-site', 'the project is named for the target');
+    assert.strictEqual(args[2].platform, 'javascript', 'and platformed by its type');
+    assert.strictEqual(result.state.projectMap.site.slug, 'fixture-brand-site');
 
     const written = readConfigSource(brandRoot);
-    expect(written, 'the DSN lands under targets.site').toMatch(/site: \{\s*\n\s*monitoring:/);
-    expect(written.includes(dsnOf('site'))).toBeTruthy();
+    assert.match(written, /site: \{\s*\n\s*monitoring:/, 'the DSN lands under targets.site');
+    assert.ok(written.includes(dsnOf('site')));
   });
 
   // ─── Convergence ─────────────────────────────────────────────────────────────
@@ -243,11 +244,11 @@ describe('monitoring', () => {
 
     const result = await runService(config, { sentry: api, brandRoot });
 
-    expect(result.status).toBe('success');
-    expect(api.mutations()).toStrictEqual([]);
-    expect(result.output.projects.synced).toBe(1);
-    expect(result.output.dsn.landed).toBe(0);
-    expect(readConfigSource(brandRoot)).toBe(configured);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.output.projects.synced, 1);
+    assert.strictEqual(result.output.dsn.landed, 0);
+    assert.strictEqual(readConfigSource(brandRoot), configured);
   });
 
   test('monitoring: a hand-set stale DSN is drift and gets patched', async () => {
@@ -264,9 +265,9 @@ describe('monitoring', () => {
 
     const result = await runService(config, { sentry: api, brandRoot });
 
-    expect(result.output.dsn.landed).toBe(1);
-    expect(api.mutations()).toStrictEqual([]);
-    expect(readConfigSource(brandRoot).includes(dsnOf('web'))).toBeTruthy();
+    assert.strictEqual(result.output.dsn.landed, 1);
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.ok(readConfigSource(brandRoot).includes(dsnOf('web')));
   });
 
   // ─── Org resolution ──────────────────────────────────────────────────────────
@@ -278,10 +279,10 @@ describe('monitoring', () => {
 
     const result = await runService(brandConfig(), { sentry: api, brandRoot });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.projects.orgUnresolved).toBe(true);
-    expect(api.mutations()).toStrictEqual([]);
-    expect(readConfigSource(brandRoot)).toBe(WRITEBACK_CONFIG);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.projects.orgUnresolved, true);
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(readConfigSource(brandRoot), WRITEBACK_CONFIG);
   });
 
   test('monitoring: an ambiguous org is ASKED for and the pick lands in omega.json5 (#635)', async () => {
@@ -300,15 +301,15 @@ describe('monitoring', () => {
       await tty.answer('Select Sentry organization:', `${DOWN}\r`); // org-b
       const result = await run;
 
-      expect(result.status).toBe('success');
-      expect(result.state.org).toBe('org-b');
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(result.state.org, 'org-b');
       // The pick is the org every org-scoped call is then made against
-      expect(api.callsTo('createProject').map(({ args }) => args[0])).toStrictEqual(['org-b']);
-      expect(api.regionUrls).toStrictEqual(['https://eu.sentry.io']);
+      assert.deepStrictEqual(api.callsTo('createProject').map(({ args }) => args[0]), ['org-b']);
+      assert.deepStrictEqual(api.regionUrls, ['https://eu.sentry.io']);
       // ...and it landed in config (comments intact), so nothing asks again
       const written = readConfigSource(brandRoot);
-      expect(written).toMatch(/org: "org-b"/);
-      expect(written).toMatch(/\/\/ stays single-quoted/);
+      assert.match(written, /org: "org-b"/);
+      assert.match(written, /\/\/ stays single-quoted/);
     } finally {
       tty.close();
     }
@@ -322,10 +323,10 @@ describe('monitoring', () => {
     try {
       const result = await runService(brandConfig(), { sentry: api, brandRoot });
 
-      expect(result.status).toBe('warned');
-      expect(result.output.projects.orgUnresolved).toBe(true);
-      expect(api.mutations()).toStrictEqual([]);
-      expect(readConfigSource(brandRoot)).toBe(WRITEBACK_CONFIG);
+      assert.strictEqual(result.status, 'warned');
+      assert.strictEqual(result.output.projects.orgUnresolved, true);
+      assert.deepStrictEqual(api.mutations(), []);
+      assert.strictEqual(readConfigSource(brandRoot), WRITEBACK_CONFIG);
     } finally {
       tty.close();
     }
@@ -337,8 +338,8 @@ describe('monitoring', () => {
 
     const result = await runService(config, { sentry: api });
 
-    expect(result.status).toBe('warned');
-    expect(api.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(api.mutations(), []);
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
@@ -351,11 +352,11 @@ describe('monitoring', () => {
 
     const result = await runService(brandConfig(), { sentry: api, brandRoot, options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(result.output.projects.planned).toStrictEqual([
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.projects.planned, [
       'fixture-brand-web', 'fixture-brand-backend', 'fixture-brand-desktop', 'fixture-brand-extension',
     ]);
-    expect(api.mutations()).toStrictEqual([]);
-    expect(readConfigSource(brandRoot)).toBe(WRITEBACK_CONFIG);
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(readConfigSource(brandRoot), WRITEBACK_CONFIG);
   });
 });

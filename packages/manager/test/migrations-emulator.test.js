@@ -21,7 +21,8 @@
  * the firebase CLI or a JVM, matching how every other emulator-dependent lane
  * in this repo handles a missing tool.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const jetpack = require('fs-jetpack');
 
 const { OPERATIONS } = require('../src/config.js');
@@ -186,49 +187,49 @@ describe('migrations-emulator', () => {
 
     const audit = await runMigrations(root, db, { migration: 'payment-provider' });
 
-    expect(audit.status).toBe('success');
-    expect(db.writes, 'the audit performed no write').toBe(0);
+    assert.strictEqual(audit.status, 'success');
+    assert.strictEqual(db.writes, 0, 'the audit performed no write');
     for (const [path, at] of Object.entries(settled)) {
-      expect(await db.updateTime(path), `${path} was not touched`).toBe(at);
-      expect(await db.read(path), `${path} still holds the pre-cutover shape`).toStrictEqual(LEGACY[path]);
+      assert.strictEqual(await db.updateTime(path), at, `${path} was not touched`);
+      assert.deepStrictEqual(await db.read(path), LEGACY[path], `${path} still holds the pre-cutover shape`);
     }
-    expect(audit.output['payment-provider:users'].docsFixed, 'one of the two users needs the rename').toBe(1);
-    expect(audit.output['payment-provider:users'].totalDocs).toBe(2);
-    expect(audit.output['payment-provider:payments-disputes'].docsFixed).toBe(1);
+    assert.strictEqual(audit.output['payment-provider:users'].docsFixed, 1, 'one of the two users needs the rename');
+    assert.strictEqual(audit.output['payment-provider:users'].totalDocs, 2);
+    assert.strictEqual(audit.output['payment-provider:payments-disputes'].docsFixed, 1);
 
     // ── Pass 2: --execute. The rename lands on the server ─────────────────────
     const executed = await runMigrations(root, db, { migration: 'payment-provider', execute: true });
 
-    expect(executed.status).toBe('success');
-    expect(db.writes, 'exactly one write per legacy document, and none for the converged pair').toBe(5);
+    assert.strictEqual(executed.status, 'success');
+    assert.strictEqual(db.writes, 5, 'exactly one write per legacy document, and none for the converged pair');
 
     const user = await db.read('users/uid-legacy');
-    expect(user.subscription.payment.provider).toBe('stripe');
-    expect('processor' in user.subscription.payment, 'the retired key is gone from the server document').toBe(false);
-    expect(user.subscription.payment.resourceId, 'the sibling field survived the masked patch').toBe('sub_1');
-    expect(user.subscription.status).toBe('active');
+    assert.strictEqual(user.subscription.payment.provider, 'stripe');
+    assert.strictEqual('processor' in user.subscription.payment, false, 'the retired key is gone from the server document');
+    assert.strictEqual(user.subscription.payment.resourceId, 'sub_1', 'the sibling field survived the masked patch');
+    assert.strictEqual(user.subscription.status, 'active');
 
-    expect(await db.read('payments-orders/order-legacy')).toStrictEqual({ id: 'order-legacy', owner: 'uid-legacy', provider: 'paypal' });
-    expect(await db.read('payments-intents/intent-legacy')).toStrictEqual({ id: 'intent-legacy', owner: 'uid-legacy', provider: 'chargebee' });
-    expect(await db.read('payments-webhooks/evt-legacy')).toStrictEqual({ id: 'evt-legacy', provider: 'stripe', eventType: 'invoice.paid' });
+    assert.deepStrictEqual(await db.read('payments-orders/order-legacy'), { id: 'order-legacy', owner: 'uid-legacy', provider: 'paypal' });
+    assert.deepStrictEqual(await db.read('payments-intents/intent-legacy'), { id: 'intent-legacy', owner: 'uid-legacy', provider: 'chargebee' });
+    assert.deepStrictEqual(await db.read('payments-webhooks/evt-legacy'), { id: 'evt-legacy', provider: 'stripe', eventType: 'invoice.paid' });
 
     const dispute = await db.read('payments-disputes/alert-legacy');
-    expect(dispute.alert.provider, 'the PAYMENT provider moved onto the new word').toBe('stripe');
-    expect('processor' in dispute.alert).toBe(false);
-    expect(dispute.provider, 'the ALERT source is a different field and is untouched').toBe('chargeblast');
-    expect(dispute.alert.subprovider, "Chargeblast's own sibling field survived").toBe('Ethoca');
+    assert.strictEqual(dispute.alert.provider, 'stripe', 'the PAYMENT provider moved onto the new word');
+    assert.strictEqual('processor' in dispute.alert, false);
+    assert.strictEqual(dispute.provider, 'chargeblast', 'the ALERT source is a different field and is untouched');
+    assert.strictEqual(dispute.alert.subprovider, 'Ethoca', "Chargeblast's own sibling field survived");
 
     // The converged pair was never written, so it is byte-identical
-    expect(await db.read('users/uid-current')).toStrictEqual(CONVERGED['users/uid-current']);
-    expect(await db.read('payments-orders/order-current')).toStrictEqual(CONVERGED['payments-orders/order-current']);
+    assert.deepStrictEqual(await db.read('users/uid-current'), CONVERGED['users/uid-current']);
+    assert.deepStrictEqual(await db.read('payments-orders/order-current'), CONVERGED['payments-orders/order-current']);
 
     // ── Pass 3: idempotent. A converged brand writes nothing ──────────────────
     const writesBefore = db.writes;
     const rerun = await runMigrations(root, db, { migration: 'payment-provider', execute: true });
 
-    expect(rerun.status).toBe('success');
-    expect(db.writes, 'a second --execute is a strict no-op').toBe(writesBefore);
-    expect(rerun.output['payment-provider:users'].docsFixed).toBe(0);
-    expect(rerun.output['payment-provider:payments-orders'].docsFixed).toBe(0);
+    assert.strictEqual(rerun.status, 'success');
+    assert.strictEqual(db.writes, writesBefore, 'a second --execute is a strict no-op');
+    assert.strictEqual(rerun.output['payment-provider:users'].docsFixed, 0);
+    assert.strictEqual(rerun.output['payment-provider:payments-orders'].docsFixed, 0);
   });
 });

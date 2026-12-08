@@ -4,7 +4,8 @@
  * formatting. (File discovery + the full resolution chain are covered by
  * load.test.js.)
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 
 const {
@@ -49,14 +50,14 @@ function loadStaged(source) {
 
 describe('validate', () => {
   test('minimal valid config passes', () => {
-    expect(validateConfig(VALID).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(VALID).errors, []);
   });
 
   test('missing required fields are reported', () => {
     const { errors } = validateConfig({ brand: { url: 'https://x.com' } });
 
-    expect(errors.some((e) => e.startsWith('config.brand.id is required'))).toBeTruthy();
-    expect(errors.some((e) => e.startsWith('config.brand.name is required'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.startsWith('config.brand.id is required')));
+    assert.ok(errors.some((e) => e.startsWith('config.brand.name is required')));
   });
 
   test('match, enum, and type violations are reported', () => {
@@ -66,9 +67,9 @@ describe('validate', () => {
       payment: { products: { basic: {} } },
     });
 
-    expect(errors.some((e) => e.includes('config.brand.id') && e.includes('does not match'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.theme.appearance') && e.includes('must be one of [system, light, dark]'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.payment.products has wrong type'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.brand.id') && e.includes('does not match')));
+    assert.ok(errors.some((e) => e.includes('config.theme.appearance') && e.includes('must be one of [system, light, dark]')));
+    assert.ok(errors.some((e) => e.includes('config.payment.products has wrong type')));
   });
 
   test('email identity keys are optional but typed when present', () => {
@@ -86,15 +87,15 @@ describe('validate', () => {
       },
     });
 
-    expect(configured.errors).toStrictEqual([]);
-    expect(validateConfig(VALID).errors).toStrictEqual([]);
+    assert.deepStrictEqual(configured.errors, []);
+    assert.deepStrictEqual(validateConfig(VALID).errors, []);
 
     const { errors } = validateConfig({
       ...VALID,
       brand: { ...VALID.brand, contact: { carbonCopy: 'not-an-array' } },
     });
 
-    expect(errors.some((e) => e.includes('config.brand.contact.carbonCopy has wrong type'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.brand.contact.carbonCopy has wrong type')));
   });
 
   test('brand.contact.person is not a key: a config carrying it fails the load', () => {
@@ -103,7 +104,7 @@ describe('validate', () => {
       brand: { ...VALID.brand, contact: { email: 'hello@sandbox.example', person: { name: 'Jane Doe, CEO' } } },
     });
 
-    expect(errors).toStrictEqual([`config.brand.contact.person.name ${UNDECLARED}`]);
+    assert.deepStrictEqual(errors, [`config.brand.contact.person.name ${UNDECLARED}`]);
   });
 
   test('parent is not a key, and its last meaning is company.webhooks (#677)', () => {
@@ -111,39 +112,39 @@ describe('validate', () => {
     // name, and `omega migrate` is what names the new home.
     for (const value of [false, 'self', 'https://api.example.com', true]) {
       const { errors } = validateConfig({ ...VALID, parent: value });
-      expect(errors.some((e) => e.startsWith('config.parent is not a key the schema declares') && e.includes('npx omega migrate')), `parent: ${value} fails the load`).toBeTruthy();
-      expect(!errors.some((e) => e.includes('company.webhooks')), 'the loader carries no legacy knowledge').toBeTruthy();
+      assert.ok(errors.some((e) => e.startsWith('config.parent is not a key the schema declares') && e.includes('npx omega migrate')), `parent: ${value} fails the load`);
+      assert.ok(!errors.some((e) => e.includes('company.webhooks')), 'the loader carries no legacy knowledge');
     }
 
     // The successor: a typed boolean inside the company block, default true.
-    expect(validateConfig({ ...VALID, company: { id: 'itw-creative-works', webhooks: false } }).errors).toStrictEqual([]);
-    expect(validateConfig({ ...VALID, company: { id: 'itw-creative-works', webhooks: 'no' } }).errors
-      .some((e) => e.includes('config.company.webhooks has wrong type'))).toBeTruthy();
+    assert.deepStrictEqual(validateConfig({ ...VALID, company: { id: 'itw-creative-works', webhooks: false } }).errors, []);
+    assert.ok(validateConfig({ ...VALID, company: { id: 'itw-creative-works', webhooks: 'no' } }).errors
+      .some((e) => e.includes('config.company.webhooks has wrong type')));
   });
 
   test('company: the id is the one typed key, and the rest is resolved (#677)', () => {
-    expect(validateConfig({ ...VALID, company: { id: 'itw-creative-works' } }).errors).toStrictEqual([]);
-    expect(validateConfig({ ...VALID, company: { id: 'self' } }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, company: { id: 'itw-creative-works' } }).errors, []);
+    assert.deepStrictEqual(validateConfig({ ...VALID, company: { id: 'self' } }).errors, []);
 
     const { errors } = validateConfig({ ...VALID, company: { id: 42 } });
-    expect(errors.some((e) => e.includes('config.company.id has wrong type'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.company.id has wrong type')));
   });
 
   test('auth.signup.maxPerIpPerDay is a positive integer (backend rule, #133)', () => {
     const opts = { target: 'backend' };
 
     // A brand raising the per-IP cap (shared NAT/CGNAT/VPN egress)
-    expect(validateConfig({ ...VALID, auth: { signup: { maxPerIpPerDay: 25 } } }, opts).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, auth: { signup: { maxPerIpPerDay: 25 } } }, opts).errors, []);
     // Absent = the framework default (2) applies
-    expect(validateConfig(VALID, opts).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(VALID, opts).errors, []);
 
     for (const value of [0, -1, 2.5]) {
       const { errors } = validateConfig({ ...VALID, auth: { signup: { maxPerIpPerDay: value } } }, opts);
-      expect(errors.some((e) => e.includes('config.auth.signup.maxPerIpPerDay')), `${value} must fail validation; the cap is a positive integer`).toBeTruthy();
+      assert.ok(errors.some((e) => e.includes('config.auth.signup.maxPerIpPerDay')), `${value} must fail validation; the cap is a positive integer`);
     }
 
     const { errors } = validateConfig({ ...VALID, auth: { signup: { maxPerIpPerDay: '2' } } }, opts);
-    expect(errors.some((e) => e.includes('config.auth.signup.maxPerIpPerDay has wrong type') && e.includes('integer'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.auth.signup.maxPerIpPerDay has wrong type') && e.includes('integer')));
   });
 
   test('#1061: connections.<provider>.max is a positive whole number, on a packaged provider and a brand\'s own', () => {
@@ -151,26 +152,26 @@ describe('validate', () => {
       for (const max of [0, 1.5]) {
         const { errors } = validateConfig({ ...VALID, connections: { [provider]: { enabled: true, max } } });
 
-        expect(errors.some((e) => e.includes(`connections.${provider}.max`)), `max: ${max} on ${provider} is refused naming the key: ${errors.join(' | ')}`).toBeTruthy();
+        assert.ok(errors.some((e) => e.includes(`connections.${provider}.max`)), `max: ${max} on ${provider} is refused naming the key: ${errors.join(' | ')}`);
       }
     }
 
     const raised = validateConfig({ ...VALID, connections: { google: { enabled: true, max: 2 }, 'house-sso': { enabled: true, max: 2 } } });
 
-    expect(raised.errors, 'max: 2 passes').toStrictEqual([]);
+    assert.deepStrictEqual(raised.errors, [], 'max: 2 passes');
   });
 
   test('#1061: the max default is 1, and it resolves without being written into a brand file', () => {
     const connections = schemaDefaults().connections;
 
     for (const [provider, entry] of Object.entries(connections)) {
-      expect(entry.max, `${provider} resolves one account per user unless the brand raises it`).toBe(1);
+      assert.strictEqual(entry.max, 1, `${provider} resolves one account per user unless the brand raises it`);
     }
 
     for (const authored of [{}, { connections: { google: { enabled: true } } }]) {
       const paths = missingDefaults({ ...VALID, ...authored }).map((entry) => entry.path);
 
-      expect(!paths.some((dotted) => dotted.startsWith('connections')), `no max is ever written into a brand file: ${paths.join(', ')}`).toBeTruthy();
+      assert.ok(!paths.some((dotted) => dotted.startsWith('connections')), `no max is ever written into a brand file: ${paths.join(', ')}`);
     }
   });
 
@@ -180,26 +181,26 @@ describe('validate', () => {
       analytics: { providers: { google: { id: null }, meta: { id: null } } },
     });
 
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
   });
 
   test('translation section: valid shape passes, providers block + types enforced', () => {
-    expect(validateConfig({
+    assert.deepStrictEqual(validateConfig({
         ...VALID,
         translation: { enabled: true, default: 'en', languages: ['es', 'fr'], providers: { claude: {} }, include: ['**', '!blog/**'] },
-      }).errors).toStrictEqual([]);
+      }).errors, []);
 
     const { errors } = validateConfig({
       ...VALID,
       translation: { languages: 'es', providers: 'chatgpt' },
     });
 
-    expect(errors.some((e) => e.includes('config.translation.languages has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.translation.providers has wrong type'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.translation.languages has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.translation.providers has wrong type')));
   });
 
   test('monitoring + marketing in the new shape validate clean, and their role-level keys stay put (#425)', () => {
-    expect(validateConfig({
+    assert.deepStrictEqual(validateConfig({
         ...VALID,
         monitoring: {
           enabled: true,
@@ -210,7 +211,7 @@ describe('validate', () => {
           newsletter: { enabled: false, providers: { beehiiv: { publicationId: 'pub_1' } }, content: [{ tone: 'practical' }] },
           prune: { enabled: true },
         },
-      }).errors).toStrictEqual([]);
+      }).errors, []);
 
     // …and the provider-hung leaves are typed, so a wrong shape still fails
     const { errors } = validateConfig({
@@ -219,18 +220,18 @@ describe('validate', () => {
       marketing: { campaigns: { enabled: 'yes', providers: { sendgrid: { listId: 42 } } } },
     });
 
-    expect(errors.some((e) => e.includes('config.monitoring.providers.sentry.dsn') && e.includes('does not match'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.monitoring.providers.sentry.sampleRate') && e.includes('above the maximum'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.marketing.campaigns.enabled has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.marketing.campaigns.providers.sendgrid.listId has wrong type'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.monitoring.providers.sentry.dsn') && e.includes('does not match')));
+    assert.ok(errors.some((e) => e.includes('config.monitoring.providers.sentry.sampleRate') && e.includes('above the maximum')));
+    assert.ok(errors.some((e) => e.includes('config.marketing.campaigns.enabled has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.marketing.campaigns.providers.sendgrid.listId has wrong type')));
   });
 
   test('devlog + seo are schema-known optional objects (manager-read sections)', () => {
-    expect(validateConfig({ ...VALID, devlog: { enabled: true, providers: { ghostii: { orgs: ['x'] } } }, seo: { github: { content: [] } } }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, devlog: { enabled: true, providers: { ghostii: { orgs: ['x'] } } }, seo: { github: { content: [] } } }).errors, []);
 
     const { errors } = validateConfig({ ...VALID, devlog: 'yes', seo: [1] });
-    expect(errors.some((e) => e.includes('config.devlog has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.seo has wrong type'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.devlog has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.seo has wrong type')));
   });
 
   test('the six manager-level sections are shared keys: a website-only brand carries them at the top level (#277)', () => {
@@ -248,16 +249,16 @@ describe('validate', () => {
       dataRequest: { queries: [] },
     };
 
-    expect(validateConfig(websiteOnly).errors).toStrictEqual([]);
-    expect(validateConfig(websiteOnly, { target: 'web' }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(websiteOnly).errors, []);
+    assert.deepStrictEqual(validateConfig(websiteOnly, { target: 'web' }).errors, []);
 
     // Shared keys are TYPED shared too: no backend target needed to catch a shape mistake.
     const { errors } = validateConfig({ ...VALID, repo: 'itw', reviews: 'yes', marketing: [1], blog: 'on', dataRequest: 3 });
-    expect(errors.some((e) => e.includes('config.repo has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.reviews has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.marketing has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.blog has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.dataRequest has wrong type'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.repo has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.reviews has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.marketing has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.blog has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.dataRequest has wrong type')));
   });
 
   test('directory + sponsorships are shared keys, typed shared, and secret-free (#246)', () => {
@@ -275,27 +276,27 @@ describe('validate', () => {
       },
     };
 
-    expect(validateConfig(participating).errors).toStrictEqual([]);
-    expect(validateConfig(participating, { target: 'web' }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(participating).errors, []);
+    assert.deepStrictEqual(validateConfig(participating, { target: 'web' }).errors, []);
 
     const { errors } = validateConfig({
       ...VALID,
       directory: { enabled: 'yes' },
       sponsorships: { acceptable: 'tech', unacceptable: 'gambling', prices: [70] },
     });
-    expect(errors.some((e) => e.includes('config.directory.enabled has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.sponsorships.acceptable has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.sponsorships.unacceptable has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.sponsorships.prices has wrong type'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.directory.enabled has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.sponsorships.acceptable has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.sponsorships.unacceptable has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.sponsorships.prices has wrong type')));
 
     // The entry is pushed into a world-readable collection: the secret-shape
     // guard is the hard floor on what a brand can put in these sections.
     const secret = validateConfig({ ...VALID, sponsorships: { apiSecret: 'sk_live_x' } });
-    expect(secret.errors.some((e) => e.includes('config.sponsorships.apiSecret looks like a secret'))).toBeTruthy();
+    assert.ok(secret.errors.some((e) => e.includes('config.sponsorships.apiSecret looks like a secret')));
   });
 
   test('an unrecognized top-level key is an error: the six manager sections are NAMED keys (#277)', () => {
-    expect(validateConfig({ ...VALID, bogusSection: { a: 1 } }).errors).toStrictEqual(['config.bogusSection.a is not a key the schema declares. Remove it, or if it is a legacy key run `npx omega migrate` at the brand root (report) and `--execute` to convert (docs/shared/config.md → Validation)']);
+    assert.deepStrictEqual(validateConfig({ ...VALID, bogusSection: { a: 1 } }).errors, ['config.bogusSection.a is not a key the schema declares. Remove it, or if it is a legacy key run `npx omega migrate` at the brand root (report) and `--execute` to convert (docs/shared/config.md → Validation)']);
 
     // A secret-shaped key still bounces as a secret alongside a bogus one
     const { errors } = validateConfig({
@@ -303,7 +304,7 @@ describe('validate', () => {
       bogusSection: { a: 1 },
       payment: { providers: { stripe: { apiSecret: 'x' } } },
     });
-    expect(errors.some((e) => e.includes('config.payment.providers.stripe.apiSecret looks like a secret'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.payment.providers.stripe.apiSecret looks like a secret')));
   });
 
   // ─── validateConfig: targets sanity ───
@@ -318,10 +319,10 @@ describe('validate', () => {
       },
     });
 
-    expect(errors.some((e) => e.includes('config.targets.untyped must declare `type`'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.targets.admin must declare `type`') && e.includes('"website"'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.targets.backend must be an object declaring its type'))).toBeTruthy();
-    expect(errors.length).toBe(3);
+    assert.ok(errors.some((e) => e.includes('config.targets.untyped must declare `type`')));
+    assert.ok(errors.some((e) => e.includes('config.targets.admin must declare `type`') && e.includes('"website"')));
+    assert.ok(errors.some((e) => e.includes('config.targets.backend must be an object declaring its type')));
+    assert.strictEqual(errors.length, 3);
   });
 
   test('#886: the retired instance ARRAY names its replacement, a sibling key', () => {
@@ -330,9 +331,9 @@ describe('validate', () => {
       targets: { web: [{ id: 'main' }, { id: 'admin' }] },
     });
 
-    expect(errors.some((e) => e.includes('config.targets.web is an array')
+    assert.ok(errors.some((e) => e.includes('config.targets.web is an array')
         && e.includes('sibling key')
-        && e.includes('docs/shared/breaking-changes.md 2026-09-11')), `the array form must bounce with the migration pointer: ${errors.join(' | ')}`).toBeTruthy();
+        && e.includes('docs/shared/breaking-changes.md 2026-09-11')), `the array form must bounce with the migration pointer: ${errors.join(' | ')}`);
   });
 
   test('#886: a key that is not a dir-safe slug is an error, since the name IS the folder', () => {
@@ -341,29 +342,29 @@ describe('validate', () => {
       targets: { 'Admin Console': { type: 'web' } },
     });
 
-    expect(errors.some((e) => e.includes('config.targets.Admin Console is not a usable target name'))).toBeTruthy();
-    expect(errors.length).toBe(1);
+    assert.ok(errors.some((e) => e.includes('config.targets.Admin Console is not a usable target name')));
+    assert.strictEqual(errors.length, 1);
   });
 
   test('#886: any NAME is legal when its type is, so targets/website is a brand\'s own choice', () => {
-    expect(validateConfig({ ...VALID, targets: { website: { type: 'web' }, community: { type: 'web' }, api: { type: 'custom' } } }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, targets: { website: { type: 'web' }, community: { type: 'web' }, api: { type: 'custom' } } }).errors, []);
   });
 
   test('all canonical types are accepted (mobile stays reserved but valid)', () => {
     const targets = Object.fromEntries(TARGETS.map((t) => [t, { type: t }]));
 
-    expect(validateConfig({ ...VALID, targets }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, targets }).errors, []);
   });
 
   test('#886: more than one backend target is a WARNING, never an error', () => {
     const multi = validateConfig({ ...VALID, targets: { backend: { type: 'backend' }, eu: { type: 'backend' } } });
 
-    expect(multi.errors).toStrictEqual([]);
-    expect(multi.warnings.some((w) => w.includes('2 backend targets') && w.includes('unsupported'))).toBeTruthy();
+    assert.deepStrictEqual(multi.errors, []);
+    assert.ok(multi.warnings.some((w) => w.includes('2 backend targets') && w.includes('unsupported')));
 
     const single = validateConfig({ ...VALID, targets: { backend: { type: 'backend' } } });
-    expect(single.errors).toStrictEqual([]);
-    expect(single.warnings).toStrictEqual([]);
+    assert.deepStrictEqual(single.errors, []);
+    assert.deepStrictEqual(single.warnings, []);
   });
 
   // ─── validateConfig: per-target refinements ───
@@ -371,33 +372,33 @@ describe('validate', () => {
     const config = { ...VALID, startup: { mode: 'invisible' } };
 
     // Shared-only, a desktop key is just a key nobody declared
-    expect(validateConfig(config).errors.map((e) => e.split(' ')[0])).toStrictEqual(['config.startup.mode']);
+    assert.deepStrictEqual(validateConfig(config).errors.map((e) => e.split(' ')[0]), ['config.startup.mode']);
 
     const { errors } = validateConfig(config, { target: 'desktop' });
-    expect(errors.some((e) => e.includes('config.startup.mode') && e.includes('must be one of [normal, hidden]'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.startup.mode') && e.includes('must be one of [normal, hidden]')));
   });
 
   test('desktop remoteScripts is a declared key: the opt-in shape passes, wrong types are reported (#21)', () => {
     const armed = { ...VALID, remoteScripts: { enabled: true, url: 'https://acme.example.com/data/scripts/main.js' } };
-    expect(validateConfig(armed, { target: 'desktop' }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(armed, { target: 'desktop' }).errors, []);
 
     const { errors } = validateConfig(
       { ...VALID, remoteScripts: { enabled: 'yes', url: 'ftp://acme.example.com/main.js' } },
       { target: 'desktop' },
     );
-    expect(errors.some((e) => e.includes('config.remoteScripts.enabled has wrong type'))).toBeTruthy();
-    expect(errors.some((e) => e.includes('config.remoteScripts.url') && e.includes('does not match'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.remoteScripts.enabled has wrong type')));
+    assert.ok(errors.some((e) => e.includes('config.remoteScripts.url') && e.includes('does not match')));
   });
 
   test('desktop releases.enabled is a declared key: booleans pass, a string bounces (#124)', () => {
     const gated = { ...VALID, releases: { enabled: false } };
-    expect(validateConfig(gated, { target: 'desktop' }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(gated, { target: 'desktop' }).errors, []);
 
     const { errors } = validateConfig(
       { ...VALID, releases: { enabled: 'nope' } },
       { target: 'desktop' },
     );
-    expect(errors.some((e) => e.includes('config.releases.enabled has wrong type'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.releases.enabled has wrong type')));
   });
 
   test('extension listings are declared keys: valid urls pass, a non-url bounces (#85)', () => {
@@ -409,13 +410,13 @@ describe('validate', () => {
         edge: { url: 'https://microsoftedge.microsoft.com/addons/x' },
       },
     };
-    expect(validateConfig(listed, { target: 'extension' }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(listed, { target: 'extension' }).errors, []);
 
     const { errors } = validateConfig(
       { ...VALID, listings: { chrome: { url: 'not-a-url' } } },
       { target: 'extension' },
     );
-    expect(errors.some((e) => e.includes('config.listings.chrome.url') && e.includes('does not match'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.listings.chrome.url') && e.includes('does not match')));
   });
 
   test('extension listing IDS are declared keys beside the url, one home for the store identifier (#893)', () => {
@@ -429,40 +430,40 @@ describe('validate', () => {
         edge: { id: '11111111-2222-3333-4444-555555555555' },
       },
     };
-    expect(validateConfig(identified, { target: 'extension' }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(identified, { target: 'extension' }).errors, []);
 
     const { errors } = validateConfig(
       { ...VALID, listings: { chrome: { id: 12345 } } },
       { target: 'extension' },
     );
-    expect(errors.some((e) => e.includes('config.listings.chrome.id has wrong type'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.listings.chrome.id has wrong type')));
   });
 
   test('extension categories are AMO slugs: the live list passes, anything else names the list (#884)', () => {
     // The first Firefox publish sends these to addons.mozilla.org verbatim, so a
     // slug AMO does not know is a submission that fails at the store instead of
     // in the build. Every live slug validates, because the list IS the schema's.
-    expect(validateConfig({ ...VALID, categories: AMO_CATEGORIES }, { target: 'extension' }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, categories: AMO_CATEGORIES }, { target: 'extension' }).errors, []);
 
     const { errors } = validateConfig(
       { ...VALID, categories: ['alerts-updates', 'productivity'] },
       { target: 'extension' },
     );
-    expect(errors.some((e) => e.includes('config.categories') && e.includes('"productivity"') && e.includes('alerts-updates'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.categories') && e.includes('"productivity"') && e.includes('alerts-updates')));
 
     const typed = validateConfig({ ...VALID, categories: 'alerts-updates' }, { target: 'extension' });
-    expect(typed.errors.some((e) => e.includes('config.categories has wrong type'))).toBeTruthy();
+    assert.ok(typed.errors.some((e) => e.includes('config.categories has wrong type')));
   });
 
   test('unknown options.target throws (programmer error, not a config error)', () => {
-    expect(() => validateConfig(VALID, { target: 'website' })).toThrow(/Unknown target "website"/);
+    assert.throws(() => validateConfig(VALID, { target: 'website' }), { message: /Unknown target "website"/ });
   });
 
   // ─── validateConfig: secrets ───
   test('secret-shaped keys are validation errors', () => {
     const { errors } = validateConfig({ ...VALID, payment: { providers: { stripe: { apiSecret: 'x' } } } });
 
-    expect(errors.some((e) => e.includes('config.payment.providers.stripe.apiSecret looks like a secret'))).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.payment.providers.stripe.apiSecret looks like a secret')));
   });
 
   // ─── validateConfig: a product price is a number (#674) ───
@@ -478,7 +479,7 @@ describe('validate', () => {
       },
     });
 
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
   });
 
   test('an object-shaped price is refused, naming the product and the key (#674)', () => {
@@ -492,10 +493,10 @@ describe('validate', () => {
       },
     });
 
-    expect(errors.length).toBe(1);
-    expect(errors[0].includes('config.payment.products'), errors[0]).toBeTruthy();
-    expect(errors[0].includes('credits'), errors[0]).toBeTruthy();
-    expect(errors[0].includes('once'), errors[0]).toBeTruthy();
+    assert.strictEqual(errors.length, 1);
+    assert.ok(errors[0].includes('config.payment.products'), errors[0]);
+    assert.ok(errors[0].includes('credits'), errors[0]);
+    assert.ok(errors[0].includes('once'), errors[0]);
   });
 
   test('a subscription price carrying the same object shape is refused too (#674)', () => {
@@ -504,8 +505,8 @@ describe('validate', () => {
       payment: { products: [{ id: 'premium', type: 'subscription', prices: { monthly: { amount: 9.99 }, annually: 99.99 } }] },
     });
 
-    expect(errors.length, errors.join(' | ')).toBe(1);
-    expect(errors[0].includes('monthly'), errors[0]).toBeTruthy();
+    assert.strictEqual(errors.length, 1, errors.join(' | '));
+    assert.ok(errors[0].includes('monthly'), errors[0]);
   });
 
   // ─── validateConfig: authDomain is the brand's own host (cp268) ───
@@ -516,7 +517,7 @@ describe('validate', () => {
       cloud: { provider: 'firebase', config: { projectId: 'omegajs-playground', authDomain: 'playground.omegajs.dev' } },
     });
 
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
   });
 
   test('a firebaseapp.com authDomain hard-fails, naming the self-hosted requirement', () => {
@@ -526,10 +527,10 @@ describe('validate', () => {
       cloud: { provider: 'firebase', config: { projectId: 'omegajs-playground', authDomain: 'omegajs-playground.firebaseapp.com' } },
     });
 
-    expect(errors.length).toBe(1);
-    expect(errors[0].includes('config.cloud.config.authDomain')).toBeTruthy();
-    expect(errors[0].includes('firebaseapp.com')).toBeTruthy();
-    expect(errors[0].includes('/__/auth/*'), 'the message says self-hosting is the requirement').toBeTruthy();
+    assert.strictEqual(errors.length, 1);
+    assert.ok(errors[0].includes('config.cloud.config.authDomain'));
+    assert.ok(errors[0].includes('firebaseapp.com'));
+    assert.ok(errors[0].includes('/__/auth/*'), 'the message says self-hosting is the requirement');
   });
 
   test('an authDomain on another host fails, naming both values', () => {
@@ -539,9 +540,9 @@ describe('validate', () => {
       cloud: { provider: 'firebase', config: { projectId: 'omegajs-playground', authDomain: 'auth.other.example' } },
     });
 
-    expect(errors.length).toBe(1);
-    expect(errors[0].includes('auth.other.example'), 'the configured value').toBeTruthy();
-    expect(errors[0].includes('playground.omegajs.dev'), 'the brand host').toBeTruthy();
+    assert.strictEqual(errors.length, 1);
+    assert.ok(errors[0].includes('auth.other.example'), 'the configured value');
+    assert.ok(errors[0].includes('playground.omegajs.dev'), 'the brand host');
   });
 
   // #588 (Ian 2026-09-01): the authDomain is a BRAND fact. One Firebase project,
@@ -556,7 +557,7 @@ describe('validate', () => {
       cloud: { provider: 'firebase', config: { projectId: 'omegajs-playground', authDomain: 'playground.omegajs.dev' } },
     };
 
-    expect(validateConfig({ ...base, url: 'https://admin.omegajs.dev' }, { target: 'web' }).errors, "an instance's url does not turn the brand's own authDomain into a mismatch").toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...base, url: 'https://admin.omegajs.dev' }, { target: 'web' }).errors, [], "an instance's url does not turn the brand's own authDomain into a mismatch");
 
     // ... and it licenses nothing either: an authDomain on the INSTANCE host is
     // still the mismatch it was, named against the brand host
@@ -566,8 +567,8 @@ describe('validate', () => {
       cloud: { provider: 'firebase', config: { projectId: 'omegajs-playground', authDomain: 'admin.omegajs.dev' } },
     }, { target: 'web' });
 
-    expect(onInstanceHost.errors.length).toBe(1);
-    expect(onInstanceHost.errors[0].includes('playground.omegajs.dev'), 'the brand host is what it names').toBeTruthy();
+    assert.strictEqual(onInstanceHost.errors.length, 1);
+    assert.ok(onInstanceHost.errors[0].includes('playground.omegajs.dev'), 'the brand host is what it names');
   });
 
   test('an absent authDomain passes, and a demo-* project is exempt', () => {
@@ -576,7 +577,7 @@ describe('validate', () => {
       brand: { ...VALID.brand, url: 'https://sandbox-brand.example.com' },
       cloud: { provider: 'firebase', config: { projectId: 'demo-sandbox-brand' } },
     });
-    expect(absent.errors).toStrictEqual([]);
+    assert.deepStrictEqual(absent.errors, []);
 
     // demo-* is emulator-only: no real project, no redirect sign-in
     const demo = validateConfig({
@@ -584,19 +585,19 @@ describe('validate', () => {
       brand: { ...VALID.brand, url: 'https://sandbox-brand.example.com' },
       cloud: { provider: 'firebase', config: { projectId: 'demo-sandbox-brand', authDomain: 'demo-sandbox-brand.firebaseapp.com' } },
     });
-    expect(demo.errors).toStrictEqual([]);
+    assert.deepStrictEqual(demo.errors, []);
   });
 
   test('#564: `targets.web.meta.index` is LIVE, the site-wide default of the page flag', () => {
     // Authored shape: nothing in the block is retired any more.
-    expect(validateConfig({ ...VALID, targets: { web: { type: 'web', meta: { index: false } } } }, { target: 'web' }).errors, 'the authored site default carries no retired key').toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, targets: { web: { type: 'web', meta: { index: false } } } }, { target: 'web' }).errors, [], 'the authored site default carries no retired key');
 
     // Resolved shape: a target's keys land at the top level, which is where the
     // web schema rule reads them.
-    expect(validateConfig({ ...VALID, meta: { index: false } }, { target: 'web' }).errors, 'the resolved site default validates clean').toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, meta: { index: false } }, { target: 'web' }).errors, [], 'the resolved site default validates clean');
 
     const bad = validateConfig({ ...VALID, meta: { index: 'false' } }, { target: 'web' });
-    expect(bad.errors.some((e) => e.includes('meta.index') && e.includes('boolean')), `a non-boolean must bounce: ${bad.errors.join(' | ')}`).toBeTruthy();
+    assert.ok(bad.errors.some((e) => e.includes('meta.index') && e.includes('boolean')), `a non-boolean must bounce: ${bad.errors.join(' | ')}`);
   });
 
   // ─── one repo block, one hosting key (#883) ───────────────────────────────
@@ -604,14 +605,14 @@ describe('validate', () => {
   // every repo the brand's names derive under. A block with no owner would let
   // every derivation answer null and every reader skip in its own quiet way.
   test('#883: the repo block is provider + owner, and the owner is required when the block is there', () => {
-    expect(validateConfig({ ...VALID, repo: { owner: 'Acme-Org' } }).errors).toStrictEqual([]);
-    expect(validateConfig({ ...VALID, repo: { provider: 'github', owner: 'Acme' } }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, repo: { owner: 'Acme-Org' } }).errors, []);
+    assert.deepStrictEqual(validateConfig({ ...VALID, repo: { provider: 'github', owner: 'Acme' } }).errors, []);
 
     const { errors } = validateConfig({ ...VALID, repo: { provider: 'github' } });
-    expect(errors.some((e) => e.includes('config.repo.owner is required when the repo block is present')), `an owner-less block must bounce: ${errors.join(' | ')}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.repo.owner is required when the repo block is present')), `an owner-less block must bounce: ${errors.join(' | ')}`);
 
-    expect(validateConfig({ ...VALID, repo: { owner: '   ' } }).errors
-        .some((e) => e.includes('config.repo.owner is required')), 'whitespace is not an owner').toBeTruthy();
+    assert.ok(validateConfig({ ...VALID, repo: { owner: '   ' } }).errors
+        .some((e) => e.includes('config.repo.owner is required')), 'whitespace is not an owner');
   });
 
   // The retired key is no alias: the strict schema refuses it and points at the
@@ -619,47 +620,47 @@ describe('validate', () => {
   test('repo.org is refused, naming the path and npx omega migrate', () => {
     const { errors } = validateConfig({ ...VALID, repo: { provider: 'github', org: 'Acme' } });
 
-    expect(errors.some((e) => e.startsWith('config.repo.org ') && e.includes('npx omega migrate')), `repo.org must fail the load: ${errors.join(' | ')}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.startsWith('config.repo.org ') && e.includes('npx omega migrate')), `repo.org must fail the load: ${errors.join(' | ')}`);
   });
 
   test('#883: repo.provider names a host OMEGA builds for', () => {
     const { errors } = validateConfig({ ...VALID, repo: { provider: 'gitlab', owner: 'Acme-Org' } });
 
-    expect(errors.some((e) => e.includes('config.repo.provider "gitlab" is not a host OMEGA builds for')
-        && e.includes('github')), `an unbuilt provider must bounce and name the table: ${errors.join(' | ')}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.repo.provider "gitlab" is not a host OMEGA builds for')
+        && e.includes('github')), `an unbuilt provider must bounce and name the table: ${errors.join(' | ')}`);
   });
 
   // Only a web target has a built site to serve, so `hosting` anywhere else is a
   // statement nothing reads: the deploy would publish nothing and the manage walk
   // would create no repo for it.
   test('#883: hosting is a WEB target key, and its provider is table-checked', () => {
-    expect(validateConfig({
+    assert.deepStrictEqual(validateConfig({
         ...VALID,
         repo: { owner: 'Acme-Org' },
         targets: { web: { type: 'web', hosting: { provider: 'github' } }, community: { type: 'web' } },
-      }).errors).toStrictEqual([]);
+      }).errors, []);
 
     const wrongTarget = validateConfig({
       ...VALID,
       targets: { web: { type: 'web' }, desktop: { type: 'desktop', hosting: { provider: 'github' } } },
     });
-    expect(wrongTarget.errors.some((e) => e.includes('config.targets.desktop.hosting is a web-target key')), `hosting on a non-web target must bounce: ${wrongTarget.errors.join(' | ')}`).toBeTruthy();
+    assert.ok(wrongTarget.errors.some((e) => e.includes('config.targets.desktop.hosting is a web-target key')), `hosting on a non-web target must bounce: ${wrongTarget.errors.join(' | ')}`);
 
     const wrongProvider = validateConfig({
       ...VALID,
       targets: { web: { type: 'web', hosting: { provider: 'vercel' } } },
     });
-    expect(wrongProvider.errors.some((e) => e.includes('config.targets.web.hosting.provider "vercel" is not a host OMEGA builds for')), `an unbuilt hosting provider must bounce: ${wrongProvider.errors.join(' | ')}`).toBeTruthy();
+    assert.ok(wrongProvider.errors.some((e) => e.includes('config.targets.web.hosting.provider "vercel" is not a host OMEGA builds for')), `an unbuilt hosting provider must bounce: ${wrongProvider.errors.join(' | ')}`);
   });
 
   // `releases: {}` stays the presence switch for the site's download links: only
   // the owner/repo override left with #883.
   test('#883: a bare releases block still validates, with no repo to name', () => {
-    expect(validateConfig({
+    assert.deepStrictEqual(validateConfig({
         ...VALID,
         repo: { owner: 'Acme-Org' },
         targets: { web: { type: 'web' }, desktop: { type: 'desktop', releases: {} } },
-      }).errors).toStrictEqual([]);
+      }).errors, []);
   });
 
   test('the new homes themselves validate clean — the provider keeps its own name one level down', () => {
@@ -678,7 +679,7 @@ describe('validate', () => {
       advertising: { providers: { adsense: { client: 'ca-pub-1', displaySlot: '1' } } },
     };
 
-    expect(validateConfig(config).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(config).errors, []);
   });
 
   // ─── runSchema: conditional required ───
@@ -689,17 +690,17 @@ describe('validate', () => {
       required: (config) => config.analytics && config.analytics.enabled === true,
     }];
 
-    expect(runSchema({ analytics: { enabled: false } }, schema)).toStrictEqual([]);
-    expect(runSchema({ analytics: { enabled: true } }, schema).length).toBe(1);
+    assert.deepStrictEqual(runSchema({ analytics: { enabled: false } }, schema), []);
+    assert.strictEqual(runSchema({ analytics: { enabled: true } }, schema).length, 1);
   });
 
   test('integer type + min bound: only whole numbers at or above the bound pass', () => {
     const schema = [{ path: 'limits.perDay', type: 'integer', min: 1 }];
 
-    expect(runSchema({ limits: { perDay: 1 } }, schema)).toStrictEqual([]);
-    expect(runSchema({ limits: { perDay: 99 } }, schema)).toStrictEqual([]);
-    expect(runSchema({ limits: { perDay: 1.5 } }, schema).length).toBe(1);
-    expect(runSchema({ limits: { perDay: 0 } }, schema)[0]).toMatch(/limits\.perDay 0 is below the minimum 1/);
+    assert.deepStrictEqual(runSchema({ limits: { perDay: 1 } }, schema), []);
+    assert.deepStrictEqual(runSchema({ limits: { perDay: 99 } }, schema), []);
+    assert.strictEqual(runSchema({ limits: { perDay: 1.5 } }, schema).length, 1);
+    assert.match(runSchema({ limits: { perDay: 0 } }, schema)[0], /limits\.perDay 0 is below the minimum 1/);
   });
 
   test('a throwing required() rule surfaces as a named error, never silent-optional', () => {
@@ -710,29 +711,29 @@ describe('validate', () => {
     }];
 
     const errors = runSchema({}, schema);
-    expect(errors.length).toBe(1);
-    expect(errors[0]).toMatch(/brand\.name required\(\) threw: broken rule/);
+    assert.strictEqual(errors.length, 1);
+    assert.match(errors[0], /brand\.name required\(\) threw: broken rule/);
   });
 
   // ─── formatErrors ───
   test('formatErrors renders a numbered block; empty list renders empty', () => {
-    expect(formatErrors([])).toBe('');
-    expect(formatErrors(['a', 'b'])).toBe('  1. a\n  2. b');
+    assert.strictEqual(formatErrors([]), '');
+    assert.strictEqual(formatErrors(['a', 'b']), '  1. a\n  2. b');
   });
 
   // #272 — brand.color is documented (packages/web/README.md) and consumed by
   // the engine (head.html builds the --omega-accent ramps from it), so the
   // schema owes it a shape: the ramp composer reads a hex string.
   test('brand.color is optional, hex-validated when present', () => {
-    expect(validateConfig({ ...VALID, brand: { ...VALID.brand, color: '#4F46E5' } }).errors, 'a 6-digit hex passes').toStrictEqual([]);
-    expect(validateConfig({ ...VALID, brand: { ...VALID.brand, color: '#f0a' } }).errors, 'the 3-digit form passes').toStrictEqual([]);
-    expect(validateConfig(VALID).errors, 'absence stays valid').toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, brand: { ...VALID.brand, color: '#4F46E5' } }).errors, [], 'a 6-digit hex passes');
+    assert.deepStrictEqual(validateConfig({ ...VALID, brand: { ...VALID.brand, color: '#f0a' } }).errors, [], 'the 3-digit form passes');
+    assert.deepStrictEqual(validateConfig(VALID).errors, [], 'absence stays valid');
 
     const junk = validateConfig({ ...VALID, brand: { ...VALID.brand, color: 'indigo' } });
-    expect(junk.errors.some((e) => e.includes('config.brand.color') && e.includes('does not match')), `a non-hex color fails loudly: ${junk.errors.join(' | ')}`).toBeTruthy();
+    assert.ok(junk.errors.some((e) => e.includes('config.brand.color') && e.includes('does not match')), `a non-hex color fails loudly: ${junk.errors.join(' | ')}`);
 
     const typed = validateConfig({ ...VALID, brand: { ...VALID.brand, color: 0x4F46E5 } });
-    expect(typed.errors.some((e) => e.includes('config.brand.color has wrong type')), 'a number is not a color').toBeTruthy();
+    assert.ok(typed.errors.some((e) => e.includes('config.brand.color has wrong type')), 'a number is not a color');
   });
 
   // #250 — the purge pass now READS targets.web.purgecss.safelist
@@ -743,44 +744,44 @@ describe('validate', () => {
       ...VALID,
       purgecss: { safelist: { standard: ['collapse'], deep: ['^tooltip'], greedy: ['^brand-'], keyframes: ['^fade'] } },
     }, { target: 'web' });
-    expect(lanes.errors, 'every lane takes an array of string patterns').toStrictEqual([]);
+    assert.deepStrictEqual(lanes.errors, [], 'every lane takes an array of string patterns');
 
     // PurgeCSS's own shorthand: a bare array IS the standard lane.
-    expect(validateConfig({ ...VALID, purgecss: { safelist: ['collapse'] } }, { target: 'web' }).errors, 'the array shorthand passes').toStrictEqual([]);
-    expect(validateConfig(VALID, { target: 'web' }).errors, 'absence stays valid').toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, purgecss: { safelist: ['collapse'] } }, { target: 'web' }).errors, [], 'the array shorthand passes');
+    assert.deepStrictEqual(validateConfig(VALID, { target: 'web' }).errors, [], 'absence stays valid');
 
     // The typo that used to purge a brand's classes silently.
     const bare = validateConfig({ ...VALID, purgecss: { safelist: 'brand-' } }, { target: 'web' });
-    expect(bare.errors.some((e) => e.includes('config.purgecss.safelist has wrong type')), `a bare string is not a safelist: ${bare.errors.join(' | ')}`).toBeTruthy();
+    assert.ok(bare.errors.some((e) => e.includes('config.purgecss.safelist has wrong type')), `a bare string is not a safelist: ${bare.errors.join(' | ')}`);
 
     const lane = validateConfig({ ...VALID, purgecss: { safelist: { greedy: '^brand-' } } }, { target: 'web' });
-    expect(lane.errors.some((e) => e.includes('config.purgecss.safelist.greedy has wrong type')), `a lane takes an array, not one pattern: ${lane.errors.join(' | ')}`).toBeTruthy();
+    assert.ok(lane.errors.some((e) => e.includes('config.purgecss.safelist.greedy has wrong type')), `a lane takes an array, not one pattern: ${lane.errors.join(' | ')}`);
 
     const section = validateConfig({ ...VALID, purgecss: ['collapse'] }, { target: 'web' });
-    expect(section.errors.some((e) => e.includes('config.purgecss has wrong type')), 'the section itself is an object').toBeTruthy();
+    assert.ok(section.errors.some((e) => e.includes('config.purgecss has wrong type')), 'the section itself is an object');
   });
 
   // ─── targets.backend.projectType (#584) ───
   test('targets.backend.projectType takes firebase or custom, and nothing else', () => {
-    expect(validateConfig({ ...VALID, projectType: 'firebase' }, { target: 'backend' }).errors).toStrictEqual([]);
-    expect(validateConfig({ ...VALID, projectType: 'custom' }, { target: 'backend' }).errors).toStrictEqual([]);
-    expect(validateConfig(VALID, { target: 'backend' }).errors, 'absence is the firebase default').toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, projectType: 'firebase' }, { target: 'backend' }).errors, []);
+    assert.deepStrictEqual(validateConfig({ ...VALID, projectType: 'custom' }, { target: 'backend' }).errors, []);
+    assert.deepStrictEqual(validateConfig(VALID, { target: 'backend' }).errors, [], 'absence is the firebase default');
 
     const wrong = validateConfig({ ...VALID, projectType: 'render' }, { target: 'backend' });
-    expect(wrong.errors.some((e) => e.includes('config.projectType') && e.includes('custom')), `an unknown project type must be loud and name the options: ${wrong.errors.join(' | ')}`).toBeTruthy();
+    assert.ok(wrong.errors.some((e) => e.includes('config.projectType') && e.includes('custom')), `an unknown project type must be loud and name the options: ${wrong.errors.join(' | ')}`);
   });
 
   test('an undeclared leaf is an error naming the path and omega migrate', () => {
     const { warnings, errors } = validateConfig({ ...VALID, brand: { ...VALID.brand, nickname: 'sandy' } });
 
-    expect(errors).toStrictEqual([`config.brand.nickname ${UNDECLARED}`]);
-    expect(warnings, 'never a warning: the load fails').toStrictEqual([]);
+    assert.deepStrictEqual(errors, [`config.brand.nickname ${UNDECLARED}`]);
+    assert.deepStrictEqual(warnings, [], 'never a warning: the load fails');
   });
 
   test('one error line per undeclared path, so a brand sees each key', () => {
     const { errors } = validateConfig({ ...VALID, brand: { ...VALID.brand, nickname: 'sandy' }, extras: { a: 1, b: [2] } });
 
-    expect(errors).toStrictEqual([
+    assert.deepStrictEqual(errors, [
       `config.brand.nickname ${UNDECLARED}`,
       `config.extras.a ${UNDECLARED}`,
       `config.extras.b ${UNDECLARED}`,
@@ -790,7 +791,7 @@ describe('validate', () => {
   test('a retired name fails exactly like any unknown key, with no special message', () => {
     const { errors } = validateConfig({ ...VALID, slapform: { endpoint: 'https://slapform.test/f/abc' }, translation: { exclude: ['docs'] } });
 
-    expect(errors).toStrictEqual([
+    assert.deepStrictEqual(errors, [
       `config.slapform.endpoint ${UNDECLARED}`,
       `config.translation.exclude ${UNDECLARED}`,
     ]);
@@ -800,11 +801,11 @@ describe('validate', () => {
     const config = { ...VALID, targets: { web: { type: 'web', download: { mac: 'https://acme.test/mac.dmg' } } } };
 
     // The whole-file walk leaves the targets namespace to the targets check…
-    expect(validateConfig(config).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(config).errors, []);
 
     // …and the target's own load sees the key where its framework would read it
     const { errors } = validateConfig({ ...VALID, download: { mac: 'https://acme.test/mac.dmg' } }, { target: 'web' });
-    expect(errors).toStrictEqual([`config.download.mac ${UNDECLARED}`]);
+    assert.deepStrictEqual(errors, [`config.download.mac ${UNDECLARED}`]);
   });
 
   test('a fully declared config fails nothing', () => {
@@ -817,7 +818,7 @@ describe('validate', () => {
       advertising: { fallback: 'inhouse', tags: ['news'] },
     };
 
-    expect(validateConfig(declared)).toStrictEqual({ errors: [], warnings: [] });
+    assert.deepStrictEqual(validateConfig(declared), { errors: [], warnings: [] });
   });
 
   test('a declared object/array rule keeps its subtree open', () => {
@@ -830,7 +831,7 @@ describe('validate', () => {
       certificates: {},
     });
 
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
   });
 
   test('the whole-file walk leaves a target entry\'s own keys to the targets check', () => {
@@ -839,7 +840,7 @@ describe('validate', () => {
       targets: { web: { type: 'web', whateverThePageWants: true }, api: { type: 'custom', port: 8080 } },
     });
 
-    expect(errors, 'targets.<name>.* is judged by that target\'s own load, and a custom target\'s keys are its own').toStrictEqual([]);
+    assert.deepStrictEqual(errors, [], 'targets.<name>.* is judged by that target\'s own load, and a custom target\'s keys are its own');
   });
 
   // The documented desktop escape hatches: build-config and the runtime read
@@ -854,11 +855,11 @@ describe('validate', () => {
       protocols: [{ name: 'Acme', schemes: ['acme'] }],
     };
 
-    expect(validateConfig(config, { target: 'desktop' }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(config, { target: 'desktop' }).errors, []);
 
     const wrong = validateConfig({ ...VALID, electronBuilder: 'yes', fileAssociations: { ext: 'acme' } }, { target: 'desktop' }).errors;
-    expect(wrong.some((e) => e.includes('config.electronBuilder has wrong type')), wrong.join(' | ')).toBeTruthy();
-    expect(wrong.some((e) => e.includes('config.fileAssociations has wrong type')), wrong.join(' | ')).toBeTruthy();
+    assert.ok(wrong.some((e) => e.includes('config.electronBuilder has wrong type')), wrong.join(' | '));
+    assert.ok(wrong.some((e) => e.includes('config.fileAssociations has wrong type')), wrong.join(' | '));
   });
 
   // The manager's own switches and engine data: documented, brand-overridable,
@@ -876,8 +877,8 @@ describe('validate', () => {
       analytics: { providers: { google: { timeZone: 'America/Los_Angeles', currency: 'USD', enhancedMeasurement: { scrollsEnabled: false } } } },
     };
 
-    expect(validateConfig(config).errors).toStrictEqual([]);
-    expect(validateConfig({ ...VALID, server: false, assets: false }).errors, 'the section-level off switch too').toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(config).errors, []);
+    assert.deepStrictEqual(validateConfig({ ...VALID, server: false, assets: false }).errors, [], 'the section-level off switch too');
   });
 
   // Keys the framework writes onto a RESOLVED config, never a brand: the company
@@ -896,17 +897,17 @@ describe('validate', () => {
       dev: null,
     };
 
-    expect(validateConfig(resolved, { target: 'desktop', decorated: true }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(resolved, { target: 'desktop', decorated: true }).errors, []);
 
     // An authored load declares no build fact: a brand typing one is refused
     const authored = validateConfig(resolved, { target: 'desktop' }).errors.map((e) => e.split(' ')[0]);
-    expect(authored).toStrictEqual(['config.runtime', 'config.environment', 'config.version', 'config.buildTime', 'config.target', 'config.dev']);
+    assert.deepStrictEqual(authored, ['config.runtime', 'config.environment', 'config.version', 'config.buildTime', 'config.target', 'config.dev']);
   });
 
   test('a typo under a web dev key fails by default: `dev` is no open build fact on an authored load', () => {
     const { errors } = validateConfig({ ...VALID, dev: { limitCollectionz: 5 } }, { target: 'web' });
 
-    expect(errors).toStrictEqual([`config.dev.limitCollectionz ${UNDECLARED}`]);
+    assert.deepStrictEqual(errors, [`config.dev.limitCollectionz ${UNDECLARED}`]);
   });
 
   // A section with typed keys is CLOSED: only a rule with nothing declared
@@ -927,11 +928,11 @@ describe('validate', () => {
 
     for (const [config, target, path] of cases) {
       const { errors } = validateConfig({ ...VALID, ...config }, { target });
-      expect(errors.includes(`config.${path} ${UNDECLARED}`), `${path} must fail: ${errors.join(' | ')}`).toBeTruthy();
+      assert.ok(errors.includes(`config.${path} ${UNDECLARED}`), `${path} must fail: ${errors.join(' | ')}`);
     }
 
     // The open bags stay open: the client settings bag and the cloudflare engine data
-    expect(validateConfig({ ...VALID, client: { auth: { enabled: true } }, edge: { providers: { cloudflare: { settings: { ssl: 'full' } } } } }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig({ ...VALID, client: { auth: { enabled: true } }, edge: { providers: { cloudflare: { settings: { ssl: 'full' } } } } }).errors, []);
   });
 
   test('an seo content item carrying org fails the load, naming the item by its position', () => {
@@ -941,7 +942,7 @@ describe('validate', () => {
 }
 `);
 
-    expect(errors).toStrictEqual([`config.seo.github.content[0].org ${UNDECLARED}`]);
+    assert.deepStrictEqual(errors, [`config.seo.github.content[0].org ${UNDECLARED}`]);
   });
 
   test('an seo content item carrying only declared keys loads', () => {
@@ -951,13 +952,13 @@ describe('validate', () => {
 }
 `);
 
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
   });
 
   test('a list with no keys declared below it stays one value: nothing inside payment.products is judged', () => {
     const { errors } = validateConfig({ ...VALID, payment: { products: [{ id: 'basic', name: 'Basic', madeUpKey: { deep: true } }] } });
 
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
   });
 
   test('every key the seo repo op and its templates read off an item has a schema rule', () => {
@@ -965,9 +966,9 @@ describe('validate', () => {
     const paths = SHARED_SCHEMA.map((rule) => rule.path);
     const read = ['name', 'owner', 'template', 'title', 'description', 'topics', 'features', 'cta', 'custom', 'author'];
 
-    expect(paths.includes('seo.github.content'), 'the list itself owes a rule').toBeTruthy();
+    assert.ok(paths.includes('seo.github.content'), 'the list itself owes a rule');
     for (const key of read) {
-      expect(paths.includes(`seo.github.content.${key}`), `seo.github.content.${key} owes a rule`).toBeTruthy();
+      assert.ok(paths.includes(`seo.github.content.${key}`), `seo.github.content.${key} owes a rule`);
     }
   });
 
@@ -985,8 +986,8 @@ describe('validate', () => {
       const defaults = path.join(__dirname, '..', '..', 'desktop', 'src', 'defaults');
       const { errors, warnings } = loadConfig(defaults, 'desktop');
 
-      expect(errors, errors.join(' | ')).toStrictEqual([]);
-      expect(warnings, warnings.join(' | ')).toStrictEqual([]);
+      assert.deepStrictEqual(errors, [], errors.join(' | '));
+      assert.deepStrictEqual(warnings, [], warnings.join(' | '));
     } finally {
       giveBack();
     }
@@ -1005,14 +1006,14 @@ describe('validate', () => {
       for (const brand of ['naked-brand', 'sandbox-brand', 'playground-omega', 'newsflash-brand']) {
         const root = path.join(__dirname, '..', '..', '..', 'brands', brand);
         const whole = loadConfig(root);
-        expect(whole.errors, `${brand}: ${whole.errors.join(' | ')}`).toStrictEqual([]);
+        assert.deepStrictEqual(whole.errors, [], `${brand}: ${whole.errors.join(' | ')}`);
 
         for (const [name, entry] of Object.entries(whole.config.targets || {})) {
           if (!TARGETS.includes(entry.type) || entry.type === 'mobile') continue;
 
           const dir = fs.existsSync(path.join(root, 'targets', name)) ? path.join(root, 'targets', name) : root;
           const { errors } = loadConfig(dir, entry.type);
-          expect(errors, `${brand} targets.${name}: ${errors.join(' | ')}`).toStrictEqual([]);
+          assert.deepStrictEqual(errors, [], `${brand} targets.${name}: ${errors.join(' | ')}`);
         }
       }
     } finally {
@@ -1029,10 +1030,10 @@ describe('validate', () => {
       targets: { web: { type: 'web', meta: { index: false }, nope: true }, api: { type: 'custom', port: 8080 }, odd: { type: 'website', x: 1 } },
     };
 
-    expect(undeclaredAuthoredPaths(file)).toStrictEqual(['bogus', 'targets.web.nope']);
+    assert.deepStrictEqual(undeclaredAuthoredPaths(file), ['bogus', 'targets.web.nope']);
 
     // A target's own file: its top level is that target's layer
-    expect(undeclaredAuthoredPaths({ meta: { index: false }, nope: true }, { target: 'web' })).toStrictEqual(['nope']);
-    expect(undeclaredAuthoredPaths({ meta: { index: false } })).toStrictEqual(['meta.index']);
+    assert.deepStrictEqual(undeclaredAuthoredPaths({ meta: { index: false }, nope: true }, { target: 'web' }), ['nope']);
+    assert.deepStrictEqual(undeclaredAuthoredPaths({ meta: { index: false } }), ['meta.index']);
   });
 });

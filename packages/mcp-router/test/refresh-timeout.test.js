@@ -14,7 +14,8 @@
  * shipped 30s default is untouched.
  */
 
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -103,32 +104,32 @@ describe('refresh-timeout', () => {
   test('a refresh whose child stalls on the tools/list read fails on a timeout', async () => {
     refresh = await callTool('router__refresh_upstream', { name: 'fixture-stall-list' });
 
-    expect(refresh.isError).toBe(true);
+    assert.strictEqual(refresh.isError, true);
     // The SDK's own words for a request that hit its deadline. The child
     // handshaked and stayed on the wire, so nothing here is a transport failure.
-    expect(refresh.text).toMatch(/Refresh failed for "fixture-stall-list": .*Request timed out/);
+    assert.match(refresh.text, /Refresh failed for "fixture-stall-list": .*Request timed out/);
   });
 
   test('the stalled read answers on the router budget, not the SDK default', () => {
-    expect(refresh.elapsed >= BUDGET_MS, `waited ${refresh.elapsed}ms, expected at least the budget`).toBeTruthy();
+    assert.ok(refresh.elapsed >= BUDGET_MS, `waited ${refresh.elapsed}ms, expected at least the budget`);
     // Generous, but far below the SDK's own 60s request timeout: what answered
     // here was the budget the router passed, not the client's default.
-    expect(refresh.elapsed < 15000, `waited ${refresh.elapsed}ms, expected the budget to answer`).toBeTruthy();
+    assert.ok(refresh.elapsed < 15000, `waited ${refresh.elapsed}ms, expected the budget to answer`);
   });
 
   test('the stalled refresh child does not outlive the call', () => {
     // The failure path closes the transport, which ends the child's stdin and
     // waits for it to go. Nothing else would ever stop it: the fixture's server
     // holds its own loop open, so a leaked child lives until the router exits.
-    expect(liveChildren(), 'the one-shot child was terminated').toStrictEqual([]);
+    assert.deepStrictEqual(liveChildren(), [], 'the one-shot child was terminated');
   });
 
   test('the timed-out refresh is recorded in last_error', async () => {
     const rows = JSON.parse((await callTool('router__list_upstreams', {})).text);
     const row = rows.find((entry) => entry.name === 'fixture-stall-list');
 
-    expect(row.last_error).toMatch(/Request timed out/);
+    assert.match(row.last_error, /Request timed out/);
     // The refresh runs its own one-shot client; the session's own slot stays cold.
-    expect(row.spawned).toBe(false);
+    assert.strictEqual(row.spawned, false);
   });
 });

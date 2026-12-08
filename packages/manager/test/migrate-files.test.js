@@ -4,7 +4,8 @@
  * files, and every `.env` the cascade reads (the brand root's and each
  * target's), one report block per file. Nothing outside the brand is touched.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const JSON5 = require('json5');
@@ -38,18 +39,18 @@ describe('migrate-files', () => {
     write(local, "{\n  meta: { index: false },\n  bogus: { flavor: 'house' },\n}\n");
 
     const report = await runMigrate(brand);
-    expect(block(report.text, 'config/omega.production.json5'), report.text).toMatch(/due\s+move translation\.exclude → translation\.include/);
+    assert.match(block(report.text, 'config/omega.production.json5'), /due\s+move translation\.exclude → translation\.include/, report.text);
     const target = block(report.text, 'targets/web/config/omega.json5');
-    expect(target, report.text).toMatch(/due\s+config\.bogus\.flavor is not a key the schema declares; remove it by hand/);
-    expect(target, 'a target\'s own file is judged as that target\'s layer').not.toMatch(/meta\.index/);
-    expect(block(report.text, 'config/omega.json5')).toMatch(/no retired keys/);
-    expect(report.code).toBe(1);
+    assert.match(target, /due\s+config\.bogus\.flavor is not a key the schema declares; remove it by hand/, report.text);
+    assert.doesNotMatch(target, /meta\.index/, 'a target\'s own file is judged as that target\'s layer');
+    assert.match(block(report.text, 'config/omega.json5'), /no retired keys/);
+    assert.strictEqual(report.code, 1);
 
     const converted = await runMigrate(brand, { execute: true });
-    expect(JSON5.parse(fs.readFileSync(overlay, 'utf8')).translation, 'the overlay converted in place').toStrictEqual({ include: ['**', '!docs'] });
-    expect(fs.readFileSync(overlay, 'utf8').includes('// production only'), 'its comments survive').toBeTruthy();
-    expect(block(converted.text, 'targets/web/config/omega.json5'), 'the by-hand residue is still owed').toMatch(/due\s+config\.bogus\.flavor/);
-    expect(converted.code).toBe(1);
+    assert.deepStrictEqual(JSON5.parse(fs.readFileSync(overlay, 'utf8')).translation, { include: ['**', '!docs'] }, 'the overlay converted in place');
+    assert.ok(fs.readFileSync(overlay, 'utf8').includes('// production only'), 'its comments survive');
+    assert.match(block(converted.text, 'targets/web/config/omega.json5'), /due\s+config\.bogus\.flavor/, 'the by-hand residue is still owed');
+    assert.strictEqual(converted.code, 1);
   });
 
   test('migrate: config/seo.json5 is read too, and an item\'s org moves to owner in that file', async () => {
@@ -58,14 +59,14 @@ describe('migrate-files', () => {
     write(sidecar, "{\n  // parasite repos\n  github: {\n    content: [\n      { name: 'fixture-tool', org: 'Acme-Org' },\n    ],\n  },\n}\n");
 
     const report = await runMigrate(brand);
-    expect(block(report.text, 'config/seo.json5'), report.text).toMatch(/due\s+move (seo\.)?github\.content\[0\]\.org → (seo\.)?github\.content\[0\]\.owner = "Acme-Org"/);
-    expect(report.code).toBe(1);
+    assert.match(block(report.text, 'config/seo.json5'), /due\s+move (seo\.)?github\.content\[0\]\.org → (seo\.)?github\.content\[0\]\.owner = "Acme-Org"/, report.text);
+    assert.strictEqual(report.code, 1);
 
     const converted = await runMigrate(brand, { execute: true });
     const written = fs.readFileSync(sidecar, 'utf8');
-    expect(JSON5.parse(written), converted.text).toStrictEqual({ github: { content: [{ name: 'fixture-tool', owner: 'Acme-Org' }] } });
-    expect(written.includes('// parasite repos'), 'its comments survive').toBeTruthy();
-    expect(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'), 'the brand config is untouched').toBe(BASE);
+    assert.deepStrictEqual(JSON5.parse(written), { github: { content: [{ name: 'fixture-tool', owner: 'Acme-Org' }] } }, converted.text);
+    assert.ok(written.includes('// parasite repos'), 'its comments survive');
+    assert.strictEqual(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'), BASE, 'the brand config is untouched');
   });
 
   test('migrate: a retired path at a list position reports once, as its row, never again as a strict line', async () => {
@@ -74,9 +75,9 @@ describe('migrate-files', () => {
 
     const report = await runMigrate(brand);
     const sidecar = block(report.text, 'config/seo.json5');
-    expect(sidecar, report.text).toMatch(/due\s+move (seo\.)?github\.content\[0\]\.org → /);
-    expect(sidecar.match(/content\[0\]\.org/g).length, report.text).toBe(1);
-    expect(sidecar, report.text).not.toMatch(/is not a key the schema declares/);
+    assert.match(sidecar, /due\s+move (seo\.)?github\.content\[0\]\.org → /, report.text);
+    assert.strictEqual(sidecar.match(/content\[0\]\.org/g).length, 1, report.text);
+    assert.doesNotMatch(sidecar, /is not a key the schema declares/, report.text);
   });
 
   test('migrate: a sidecar author.token of env:NAME moves to author.tokenEnv, the name alone, comments kept', async () => {
@@ -85,12 +86,12 @@ describe('migrate-files', () => {
     write(sidecar, "{\n  // parasite repos\n  github: {\n    content: [\n      { name: 'fixture-tool', author: { token: 'env:GH_SOCK' } },\n    ],\n  },\n}\n");
 
     const report = await runMigrate(brand);
-    expect(block(report.text, 'config/seo.json5').includes('move seo.github.content[0].author.token → seo.github.content[0].author.tokenEnv = "GH_SOCK"'), report.text).toBeTruthy();
+    assert.ok(block(report.text, 'config/seo.json5').includes('move seo.github.content[0].author.token → seo.github.content[0].author.tokenEnv = "GH_SOCK"'), report.text);
 
     const converted = await runMigrate(brand, { execute: true });
     const written = fs.readFileSync(sidecar, 'utf8');
-    expect(JSON5.parse(written), converted.text).toStrictEqual({ github: { content: [{ name: 'fixture-tool', author: { tokenEnv: 'GH_SOCK' } }] } });
-    expect(written.includes('// parasite repos'), 'its comments survive').toBeTruthy();
+    assert.deepStrictEqual(JSON5.parse(written), { github: { content: [{ name: 'fixture-tool', author: { tokenEnv: 'GH_SOCK' } }] } }, converted.text);
+    assert.ok(written.includes('// parasite repos'), 'its comments survive');
   });
 
   test('migrate: a literal sidecar author.token is refused, never converted, and the key stays', async () => {
@@ -101,13 +102,13 @@ describe('migrate-files', () => {
     const line = 'refused seo.github.content[0].author.token: a token never lives in config; put it in .env as a variable and write author.tokenEnv: "<NAME>"';
 
     const report = await runMigrate(brand);
-    expect(block(report.text, 'config/seo.json5').includes(line), report.text).toBeTruthy();
-    expect(report.code).toBe(1);
+    assert.ok(block(report.text, 'config/seo.json5').includes(line), report.text);
+    assert.strictEqual(report.code, 1);
 
     const executed = await runMigrate(brand, { execute: true });
-    expect(block(executed.text, 'config/seo.json5').includes(line), executed.text).toBeTruthy();
-    expect(fs.readFileSync(sidecar, 'utf8'), 'the key stays').toBe(source);
-    expect(executed.code).toBe(1);
+    assert.ok(block(executed.text, 'config/seo.json5').includes(line), executed.text);
+    assert.strictEqual(fs.readFileSync(sidecar, 'utf8'), source, 'the key stays');
+    assert.strictEqual(executed.code, 1);
   });
 
   test('migrate: each target\'s .env is its own block, and a .env outside the brand is never read or written', async () => {
@@ -121,14 +122,14 @@ describe('migrate-files', () => {
     write(stray, 'OAUTH2_GOOGLE_CLIENT_SECRET="value-marker-stray"\n');
 
     const report = await runMigrate(brand);
-    expect(block(report.text, 'targets/web/.env'), report.text).toMatch(/due\s+rename OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID/);
-    expect(report.text, 'no file outside the brand root and its targets is read').not.toMatch(/OAUTH2_GOOGLE_CLIENT_SECRET/);
-    expect(report.text, 'a value never reaches the report').not.toMatch(/value-marker/);
+    assert.match(block(report.text, 'targets/web/.env'), /due\s+rename OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID/, report.text);
+    assert.doesNotMatch(report.text, /OAUTH2_GOOGLE_CLIENT_SECRET/, 'no file outside the brand root and its targets is read');
+    assert.doesNotMatch(report.text, /value-marker/, 'a value never reaches the report');
 
     await runMigrate(brand, { execute: true });
-    expect(fs.readFileSync(targetEnv, 'utf8')).toBe(retired.replace('OAUTH2_GOOGLE_CLIENT_ID=', 'CONNECTIONS_GOOGLE_CLIENT_ID='));
-    expect(fs.readFileSync(outside, 'utf8'), 'outside the brand: never written').toBe('OAUTH2_GOOGLE_CLIENT_SECRET="value-marker-outside"\n');
-    expect(fs.readFileSync(stray, 'utf8'), 'a folder no target owns: never written').toBe('OAUTH2_GOOGLE_CLIENT_SECRET="value-marker-stray"\n');
+    assert.strictEqual(fs.readFileSync(targetEnv, 'utf8'), retired.replace('OAUTH2_GOOGLE_CLIENT_ID=', 'CONNECTIONS_GOOGLE_CLIENT_ID='));
+    assert.strictEqual(fs.readFileSync(outside, 'utf8'), 'OAUTH2_GOOGLE_CLIENT_SECRET="value-marker-outside"\n', 'outside the brand: never written');
+    assert.strictEqual(fs.readFileSync(stray, 'utf8'), 'OAUTH2_GOOGLE_CLIENT_SECRET="value-marker-stray"\n', 'a folder no target owns: never written');
   });
 
   test('migrate --execute: the `KEY: value` spelling dotenv also reads is renamed too', async () => {
@@ -138,9 +139,9 @@ describe('migrate-files', () => {
 
     const { text, code } = await runMigrate(brand, { execute: true });
 
-    expect(fs.readFileSync(env, 'utf8')).toBe('CONNECTIONS_GOOGLE_CLIENT_ID: value-marker-colon\nexport CONNECTIONS_GOOGLE_CLIENT_SECRET=value-marker-export\n');
-    expect(block(text, '.env')).toMatch(/changed\s+renamed OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID in place/);
-    expect(code, text).toBe(undefined);
+    assert.strictEqual(fs.readFileSync(env, 'utf8'), 'CONNECTIONS_GOOGLE_CLIENT_ID: value-marker-colon\nexport CONNECTIONS_GOOGLE_CLIENT_SECRET=value-marker-export\n');
+    assert.match(block(text, '.env'), /changed\s+renamed OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID in place/);
+    assert.strictEqual(code, undefined, text);
   });
 
   // The pass refuses whenever the rename changed nothing, so "renamed in place"
@@ -148,6 +149,6 @@ describe('migrate-files', () => {
   test('renameEnvKey leaves a file with no assignment of the key byte-identical', () => {
     const source = '# OAUTH2_GOOGLE_CLIENT_ID=commented out\nGH_TOKEN="x"\nNOTE="OAUTH2_GOOGLE_CLIENT_ID=inside a value"\n';
 
-    expect(renameEnvKey(source, 'OAUTH2_GOOGLE_CLIENT_ID', 'CONNECTIONS_GOOGLE_CLIENT_ID')).toBe(source);
+    assert.strictEqual(renameEnvKey(source, 'OAUTH2_GOOGLE_CLIENT_ID', 'CONNECTIONS_GOOGLE_CLIENT_ID'), source);
   });
 });

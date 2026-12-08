@@ -4,7 +4,8 @@
 // retry command. Full breakdown rendering is exercised by the manage/company
 // integration tests.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { RunSummary } = require('../src/lib/run-summary.js');
 
 /** Print the summary with console.log captured; returns the joined text. */
@@ -37,13 +38,13 @@ describe('run-summary', () => {
 
     const text = captureSummary(summary);
 
-    expect(text.includes('Skipped — needs an interactive run:')).toBeTruthy();
-    expect(text.includes('firebase/cloudMessaging')).toBeTruthy();
-    expect(text.includes('paste the VAPID key pair')).toBeTruthy();
-    expect(text.includes('firebase/authentication')).toBeTruthy();
-    expect(!text.includes('firebase/hosting')).toBeTruthy();
-    expect(text.includes('npm run manage -- --service=firebase')).toBeTruthy();
-    expect(!text.includes('Brand A ·')).toBeTruthy(); // single brand → no prefix noise
+    assert.ok(text.includes('Skipped — needs an interactive run:'));
+    assert.ok(text.includes('firebase/cloudMessaging'));
+    assert.ok(text.includes('paste the VAPID key pair'));
+    assert.ok(text.includes('firebase/authentication'));
+    assert.ok(!text.includes('firebase/hosting'));
+    assert.ok(text.includes('npm run manage -- --service=firebase'));
+    assert.ok(!text.includes('Brand A ·')); // single brand → no prefix noise
   });
 
   test('run-summary: no markers → no ⚑ section', () => {
@@ -55,7 +56,7 @@ describe('run-summary', () => {
 
     const text = captureSummary(summary);
 
-    expect(!text.includes('needs an interactive run')).toBeTruthy();
+    assert.ok(!text.includes('needs an interactive run'));
   });
 
   test('run-summary: multi-brand aggregate prefixes the brand name', () => {
@@ -68,7 +69,7 @@ describe('run-summary', () => {
 
     const text = captureSummary(summary);
 
-    expect(text.includes('Brand A · ')).toBeTruthy();
+    assert.ok(text.includes('Brand A · '));
   });
 
   test('run-summary: the retry line carries the flags, never a doubled verb (#229)', () => {
@@ -84,8 +85,8 @@ describe('run-summary', () => {
       process.argv = originalArgv;
     }
 
-    expect(text.includes('npm run manage -- --service=payment'), 'the script already IS the verb').toBeTruthy();
-    expect(!text.includes('manage -- manage'), 'a copy-pasted retry must not run `omega manage manage`').toBeTruthy();
+    assert.ok(text.includes('npm run manage -- --service=payment'), 'the script already IS the verb');
+    assert.ok(!text.includes('manage -- manage'), 'a copy-pasted retry must not run `omega manage manage`');
   });
 
   test('run-summary: retry command is the blessed npm run manage form, never npx', () => {
@@ -94,8 +95,8 @@ describe('run-summary', () => {
 
     const text = captureSummary(summary);
 
-    expect(text.includes('npm run manage')).toBeTruthy();
-    expect(!text.includes('npx omega-manager')).toBeTruthy();
+    assert.ok(text.includes('npm run manage'));
+    assert.ok(!text.includes('npx omega-manager'));
   });
 
   test('run-summary: the warned breakdown names every recorded operation and its reason (#643)', () => {
@@ -110,11 +111,11 @@ describe('run-summary', () => {
 
     const text = captureSummary(summary);
 
-    expect(text.includes('property')).toBeTruthy();
-    expect(text.includes('no Cloudflare zone yet')).toBeTruthy();
-    expect(text.includes('gaLink')).toBeTruthy();
-    expect(text.includes('link the property in the Analytics console')).toBeTruthy();
-    expect(!text.includes('some operations had issues')).toBeTruthy();
+    assert.ok(text.includes('property'));
+    assert.ok(text.includes('no Cloudflare zone yet'));
+    assert.ok(text.includes('gaLink'));
+    assert.ok(text.includes('link the property in the Analytics console'));
+    assert.ok(!text.includes('some operations had issues'));
   });
 
   test('run-summary: a warned operation with no reason still names the operation (#643)', () => {
@@ -126,8 +127,8 @@ describe('run-summary', () => {
 
     const text = captureSummary(summary);
 
-    expect(text.includes('rulesets')).toBeTruthy();
-    expect(!text.includes('some operations had issues')).toBeTruthy();
+    assert.ok(text.includes('rulesets'));
+    assert.ok(!text.includes('some operations had issues'));
   });
 
   test('run-summary: the error breakdown names every recorded failed operation and its reason (#643)', () => {
@@ -142,9 +143,9 @@ describe('run-summary', () => {
 
     const text = captureSummary(summary);
 
-    expect(text.includes('x')).toBeTruthy();
-    expect(text.includes('kaput')).toBeTruthy();
-    expect(text.includes('zzop')).toBeTruthy();
+    assert.ok(text.includes('x'));
+    assert.ok(text.includes('kaput'));
+    assert.ok(text.includes('zzop'));
   });
 
   test('run-summary: an error with no failed[] still renders the generic service line (#643)', () => {
@@ -156,6 +157,6 @@ describe('run-summary', () => {
 
     const text = captureSummary(summary);
 
-    expect(text.includes('edge: the zone request was refused')).toBeTruthy();
+    assert.ok(text.includes('edge: the zone request was refused'));
   });
 });

@@ -10,7 +10,8 @@
  *
  * Run: node --test scripts/guide-mirror.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -73,7 +74,7 @@ describe('guide-mirror', () => {
       a: ['Identity', 'Only A', 'CLI', 'Docs'],
       b: ['Identity', 'CLI', 'Only B', 'Docs'],
     };
-    expect(mirrorFindings(guides, {})).toStrictEqual([]);
+    assert.deepStrictEqual(mirrorFindings(guides, {}), []);
   });
 
   test('mirrorFindings() flags a shared section one guide lacks', () => {
@@ -82,13 +83,13 @@ describe('guide-mirror', () => {
       b: ['Identity', 'Client', 'CLI'],
       c: ['Identity', 'CLI'],
     };
-    expect(mirrorFindings(guides, {})).toStrictEqual(['c: missing the shared section "Client"']);
-    expect(mirrorFindings(guides, { Client: ['c'] })).toStrictEqual([]);
+    assert.deepStrictEqual(mirrorFindings(guides, {}), ['c: missing the shared section "Client"']);
+    assert.deepStrictEqual(mirrorFindings(guides, { Client: ['c'] }), []);
   });
 
   test('mirrorFindings() flags an omission the guide no longer makes', () => {
     const guides = { a: ['Identity', 'Client'], b: ['Identity', 'Client'] };
-    expect(mirrorFindings(guides, { Client: ['b'] })).toStrictEqual(['b: carries "Client", which OMITTED says it leaves out']);
+    assert.deepStrictEqual(mirrorFindings(guides, { Client: ['b'] }), ['b: carries "Client", which OMITTED says it leaves out']);
   });
 
   test('mirrorFindings() flags shared sections out of order', () => {
@@ -96,14 +97,14 @@ describe('guide-mirror', () => {
       a: ['Identity', 'CLI', 'Docs'],
       b: ['Identity', 'Docs', 'CLI'],
     };
-    expect(mirrorFindings(guides, {})).toStrictEqual([
+    assert.deepStrictEqual(mirrorFindings(guides, {}), [
       'a vs b: shared sections in a different order (Identity, CLI, Docs / Identity, Docs, CLI)',
     ]);
   });
 
   test('the four framework guides mirror each other section for section', () => {
     const guides = Object.fromEntries(GUIDES.map((name) => [name, sections(readGuide(name))]));
-    expect(mirrorFindings(guides, OMITTED)).toStrictEqual([]);
+    assert.deepStrictEqual(mirrorFindings(guides, OMITTED), []);
   });
 
   test('every guide names its playground target as the designated test consumer, in the same words', () => {
@@ -112,10 +113,10 @@ describe('guide-mirror', () => {
       const start = markdown.indexOf('### For Framework Development');
       const section = markdown.slice(start, markdown.indexOf('\n## ', start));
       const line = section.split('\n').find((text) => text.includes('designated test consumer'));
-      expect(start !== -1 && line, `${name}: no designated test consumer under For Framework Development`).toBeTruthy();
-      expect(line.includes(`brands/playground-omega/targets/${name}`), `${name}: the consumer is not its playground target`).toBeTruthy();
+      assert.ok(start !== -1 && line, `${name}: no designated test consumer under For Framework Development`);
+      assert.ok(line.includes(`brands/playground-omega/targets/${name}`), `${name}: the consumer is not its playground target`);
       return line.replace(/^\d+\.\s*/, '').replace(new RegExp(`\\b${name}\\b`, 'g'), '<framework>');
     });
-    expect(new Set(lines).size, `the four lines differ:\n${lines.join('\n')}`).toBe(1);
+    assert.strictEqual(new Set(lines).size, 1, `the four lines differ:\n${lines.join('\n')}`);
   });
 });

@@ -5,7 +5,8 @@
 // only global is `self`, which is what a service worker importScripts() gives
 // it and what a window's script tag gives it too.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -41,16 +42,16 @@ describe('build-json', () => {
   test('the wrapper is the same five keys, with the browser subset inside `config`', () => {
     const buildJson = composeBuildJson({ config: CONFIG, pkg: PKG, mode: MODE, license: LICENSE, facts: FACTS });
 
-    expect(Object.keys(buildJson).sort()).toStrictEqual(['builtAt', 'config', 'license', 'mode', 'package']);
-    expect(buildJson.package).toStrictEqual(PKG);
-    expect(buildJson.mode).toStrictEqual(MODE);
-    expect(buildJson.license).toStrictEqual(LICENSE);
-    expect(buildJson.builtAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    assert.deepStrictEqual(Object.keys(buildJson).sort(), ['builtAt', 'config', 'license', 'mode', 'package']);
+    assert.deepStrictEqual(buildJson.package, PKG);
+    assert.deepStrictEqual(buildJson.mode, MODE);
+    assert.deepStrictEqual(buildJson.license, LICENSE);
+    assert.match(buildJson.builtAt, /^\d{4}-\d{2}-\d{2}T/);
 
     // The facts ride ON the config, the way every surface reads them.
-    expect(buildJson.config.runtime).toBe('electron');
-    expect(buildJson.config.target).toBe('desktop');
-    expect(buildJson.config.brand.name).toBe('Acme');
+    assert.strictEqual(buildJson.config.runtime, 'electron');
+    assert.strictEqual(buildJson.config.target, 'desktop');
+    assert.strictEqual(buildJson.config.brand.name, 'Acme');
   });
 
   test('a non-client section never reaches the wrapper', () => {
@@ -58,17 +59,17 @@ describe('build-json', () => {
 
     // cloud ships its public half only: the Firebase web config, never the
     // service account beside it.
-    expect(buildJson.config.cloud).toStrictEqual({ config: { projectId: 'acme-prod' } });
+    assert.deepStrictEqual(buildJson.config.cloud, { config: { projectId: 'acme-prod' } });
   });
 
   test('a mode missing one of its three keys throws, naming what is missing', () => {
     for (const key of MODE_KEYS) {
       const mode = { ...MODE };
       delete mode[key];
-      expect(() => composeBuildJson({ config: CONFIG, pkg: PKG, mode, license: LICENSE, facts: FACTS })).toThrow(new RegExp(`missing: ${key}`));
+      assert.throws(() => composeBuildJson({ config: CONFIG, pkg: PKG, mode, license: LICENSE, facts: FACTS }), { message: new RegExp(`missing: ${key}`) });
     }
 
-    expect(() => composeBuildJson({ config: CONFIG, pkg: PKG, license: LICENSE, facts: FACTS })).toThrow(/missing: environment, build, publish/);
+    assert.throws(() => composeBuildJson({ config: CONFIG, pkg: PKG, license: LICENSE, facts: FACTS }), { message: /missing: environment, build, publish/ });
   });
 
   test('the file text parses back in a worker-like scope, dev on its own statement', () => {
@@ -80,24 +81,24 @@ describe('build-json', () => {
 
     // Two statements, the dev map on the second one: that is the line `omega
     // dev` rewrites per request (#346).
-    expect(source.split('\n').filter(Boolean).length).toBe(2);
-    expect(source.startsWith('self.OMEGA_BUILD_JSON = {'), 'one plain assignment, no IIFE').toBeTruthy();
-    expect(source).toMatch(/\nself\.OMEGA_BUILD_JSON\.config\.dev = \{"ports"/);
+    assert.strictEqual(source.split('\n').filter(Boolean).length, 2);
+    assert.ok(source.startsWith('self.OMEGA_BUILD_JSON = {'), 'one plain assignment, no IIFE');
+    assert.match(source, /\nself\.OMEGA_BUILD_JSON\.config\.dev = \{"ports"/);
 
     // Read back through JSON: the vm scope is another realm, so the objects in
     // it are compared as the bytes a browser would have parsed.
     const loaded = JSON.parse(JSON.stringify(runInWorkerScope(source)));
-    expect(loaded.config.dev).toStrictEqual(dev);
-    expect(loaded.config.brand.id).toBe('acme');
-    expect(loaded.mode).toStrictEqual({ environment: 'development', build: false, publish: false });
+    assert.deepStrictEqual(loaded.config.dev, dev);
+    assert.strictEqual(loaded.config.brand.id, 'acme');
+    assert.deepStrictEqual(loaded.mode, { environment: 'development', build: false, publish: false });
   });
 
   test('a build with no local stack writes dev as null, the same two statements', () => {
     const source = buildJsSource(composeBuildJson({ config: CONFIG, pkg: PKG, mode: MODE, license: LICENSE, facts: FACTS }));
 
-    expect(source).toMatch(/\nself\.OMEGA_BUILD_JSON\.config\.dev = null;/);
+    assert.match(source, /\nself\.OMEGA_BUILD_JSON\.config\.dev = null;/);
 
-    expect(runInWorkerScope(source).config.dev).toBe(null);
+    assert.strictEqual(runInWorkerScope(source).config.dev, null);
   });
 
   test('writeBuildJs writes <webRoot>/build.js and is idempotent', () => {
@@ -105,11 +106,11 @@ describe('build-json', () => {
     const buildJson = composeBuildJson({ config: CONFIG, pkg: PKG, mode: MODE, license: LICENSE, facts: FACTS });
 
     const file = writeBuildJs(dir, buildJson);
-    expect(file).toBe(path.join(dir, 'build.js'));
+    assert.strictEqual(file, path.join(dir, 'build.js'));
 
     const first = jetpack.read(file);
     writeBuildJs(dir, buildJson);
-    expect(jetpack.read(file), 'the same snapshot writes the same bytes').toBe(first);
+    assert.strictEqual(jetpack.read(file), first, 'the same snapshot writes the same bytes');
 
     jetpack.remove(dir);
   });

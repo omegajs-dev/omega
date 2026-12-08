@@ -9,7 +9,8 @@
  * path inside this monorepo reaches the installed copy — which is the contract,
  * not a test convenience.
  */
-const { describe, test, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, after } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -139,7 +140,7 @@ describe('bundle', () => {
       plugins: [spy],
     });
 
-    expect(seen).toStrictEqual(['caller-plugin', 'omega-framework-deps', 'omega-strip-dev-blocks', 'omega-bundle-timing']);
+    assert.deepStrictEqual(seen, ['caller-plugin', 'omega-framework-deps', 'omega-strip-dev-blocks', 'omega-bundle-timing']);
   });
 
   test('a dev build registers no strip — dev warnings and simulation hooks must run', async () => {
@@ -157,7 +158,7 @@ describe('bundle', () => {
       plugins: [spy],
     });
 
-    expect(seen).toStrictEqual(['caller-plugin', 'omega-framework-deps', 'omega-bundle-timing']);
+    assert.deepStrictEqual(seen, ['caller-plugin', 'omega-framework-deps', 'omega-bundle-timing']);
   });
 
   test('a framework that declares no dependencies composes no resolve hook', async () => {
@@ -174,7 +175,7 @@ describe('bundle', () => {
       plugins: [spy],
     });
 
-    expect(seen).toStrictEqual(['caller-plugin', 'omega-strip-dev-blocks', 'omega-bundle-timing']);
+    assert.deepStrictEqual(seen, ['caller-plugin', 'omega-strip-dev-blocks', 'omega-bundle-timing']);
   });
 
   test('the strip corpus survives the round trip: production cuts every marked block, dev keeps them', async () => {
@@ -208,14 +209,14 @@ describe('bundle', () => {
     };
 
     const prod = await read(false);
-    expect(prod).toMatch(/PROD_SENTINEL/);
-    expect(prod).toMatch(/TAIL_SENTINEL/);
-    expect(prod).not.toMatch(/DEV_ONLY_SENTINEL_A/);
-    expect(prod).not.toMatch(/DEV_ONLY_SENTINEL_B/);
+    assert.match(prod, /PROD_SENTINEL/);
+    assert.match(prod, /TAIL_SENTINEL/);
+    assert.doesNotMatch(prod, /DEV_ONLY_SENTINEL_A/);
+    assert.doesNotMatch(prod, /DEV_ONLY_SENTINEL_B/);
 
     const dev = await read(true);
-    expect(dev).toMatch(/DEV_ONLY_SENTINEL_A/);
-    expect(dev).toMatch(/DEV_ONLY_SENTINEL_B/);
+    assert.match(dev, /DEV_ONLY_SENTINEL_A/);
+    assert.match(dev, /DEV_ONLY_SENTINEL_B/);
   });
 
   test('production minifies and a dev build does not; both write a sourcemap', async () => {
@@ -230,13 +231,13 @@ describe('bundle', () => {
 
     const prodDir = await build(false);
     const prod = fs.readFileSync(path.join(prodDir, 'entry.js'), 'utf8');
-    expect(prod, 'production is minified').not.toMatch(/aVeryLongLocalName/);
-    expect(fs.existsSync(path.join(prodDir, 'entry.js.map')), 'production ships a sourcemap').toBeTruthy();
+    assert.doesNotMatch(prod, /aVeryLongLocalName/, 'production is minified');
+    assert.ok(fs.existsSync(path.join(prodDir, 'entry.js.map')), 'production ships a sourcemap');
 
     const devDir = await build(true);
     const dev = fs.readFileSync(path.join(devDir, 'entry.js'), 'utf8');
-    expect(dev, 'a dev build is readable').toMatch(/aVeryLongLocalName/);
-    expect(fs.existsSync(path.join(devDir, 'entry.js.map')), 'a dev build ships a sourcemap').toBeTruthy();
+    assert.match(dev, /aVeryLongLocalName/, 'a dev build is readable');
+    assert.ok(fs.existsSync(path.join(devDir, 'entry.js.map')), 'a dev build ships a sourcemap');
   });
 
   test('a bare specifier the framework declares resolves from the FRAMEWORK\'s node_modules', async () => {
@@ -260,20 +261,20 @@ describe('bundle', () => {
     await bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], outdir, format: 'esm', dev: true });
 
     const out = fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8');
-    expect(out, "the framework's copy won").toMatch(/FRAMEWORK_COPY/);
-    expect(out, "the consumer's copy was not used").not.toMatch(/CONSUMER_COPY/);
+    assert.match(out, /FRAMEWORK_COPY/, "the framework's copy won");
+    assert.doesNotMatch(out, /CONSUMER_COPY/, "the consumer's copy was not used");
   });
 
   test('a name the framework does not declare still fails with esbuild\'s own resolution error', async () => {
     const frameworkRoot = makeFramework({ dependencies: { 'fixture-lib': '^1.0.0' } });
     const sources = makeSources({ 'entry.js': "import 'totally-not-a-framework-dep';\n" });
 
-    await expect(bundle({
+    await assert.rejects(bundle({
         frameworkRoot,
         entries: [path.join(sources, 'entry.js')],
         outdir: outdirFor('unresolvable'),
         format: 'esm',
-      })).rejects.toThrow(/Could not resolve "totally-not-a-framework-dep"/);
+      }), { message: /Could not resolve "totally-not-a-framework-dep"/ });
   });
 
   test('watch mode rebuilds on a file change, and dispose stops it', async () => {
@@ -296,7 +297,7 @@ describe('bundle', () => {
     // Disposed: a further change writes nothing.
     fs.writeFileSync(entry, 'export default "THIRD_SENTINEL";\n');
     await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(fs.readFileSync(outfile, 'utf8'), 'the watcher stopped').not.toMatch(/THIRD_SENTINEL/);
+    assert.doesNotMatch(fs.readFileSync(outfile, 'utf8'), /THIRD_SENTINEL/, 'the watcher stopped');
   });
 
   test('a watch build is a dev build — readable, sourcemapped, dev blocks intact', async () => {
@@ -315,14 +316,14 @@ describe('bundle', () => {
     });
     try {
       await waitFor(reads(path.join(outdir, 'entry.js'), 'DEV_ONLY_SENTINEL'), 'the startup build');
-      expect(fs.existsSync(path.join(outdir, 'entry.js.map'))).toBeTruthy();
+      assert.ok(fs.existsSync(path.join(outdir, 'entry.js.map')));
     } finally {
       await result.dispose();
     }
   });
 
   test('a build with no frameworkRoot fails loudly rather than guessing where esbuild lives', async () => {
-    await expect(bundle({ entries: [], outdir: outdirFor('no-root') })).rejects.toThrow(/frameworkRoot/);
+    await assert.rejects(bundle({ entries: [], outdir: outdirFor('no-root') }), { message: /frameworkRoot/ });
   });
 
   test('a reserved esbuild key in the passthrough throws, naming it — silently defeating the composition is a programmer error', async () => {
@@ -333,13 +334,13 @@ describe('bundle', () => {
     // an unbundled, unminified or metafile-less build that still looks like a
     // bundle() build.
     for (const key of ['bundle', 'metafile', 'minify', 'sourcemap', 'plugins', 'entryPoints']) {
-      await expect(bundle({
-          frameworkRoot,
-          entries: [path.join(sources, 'entry.js')],
-          outdir: outdirFor(`reserved-${key}`),
-          format: 'esm',
-          [key]: false,
-        }), `passing ${key} must throw, naming it`).rejects.toThrow(new RegExp(`\\b${key}\\b`));
+      await assert.rejects(bundle({
+        frameworkRoot,
+        entries: [path.join(sources, 'entry.js')],
+        outdir: outdirFor(`reserved-${key}`),
+        format: 'esm',
+        [key]: false,
+      }), { message: new RegExp(`\\b${key}\\b`) }, `passing ${key} must throw, naming it`);
     }
   });
 
@@ -347,13 +348,13 @@ describe('bundle', () => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({ 'entry.js': 'export default 1;\n' });
 
-    await expect(bundle({
+    await assert.rejects(bundle({
         frameworkRoot,
         entries: [path.join(sources, 'entry.js')],
         outdir: outdirFor('bad-mode'),
         format: 'esm',
         mode: 'wathc',
-      })).rejects.toThrow(/wathc/);
+      }), { message: /wathc/ });
   });
 
   test('a watch start over a BROKEN file still returns a live watcher, so fixing the file rebuilds', async () => {
@@ -374,7 +375,7 @@ describe('bundle', () => {
       mode: 'watch',
     });
     try {
-      expect(typeof result.dispose, 'a dispose came back').toBe('function');
+      assert.strictEqual(typeof result.dispose, 'function', 'a dispose came back');
 
       fs.writeFileSync(entry, 'export default "FIXED_SENTINEL";\n');
       await waitFor(reads(outfile, 'FIXED_SENTINEL'), 'the rebuild after the syntax error was fixed');
@@ -412,7 +413,7 @@ describe('bundle', () => {
 
     try {
       const timing = timingLines();
-      expect(timing.length, `exactly one timing line, got ${timing.length}: ${JSON.stringify(timing)}`).toBe(1);
+      assert.strictEqual(timing.length, 1, `exactly one timing line, got ${timing.length}: ${JSON.stringify(timing)}`);
     } finally {
       await result.dispose();
     }
@@ -430,8 +431,8 @@ describe('bundle', () => {
       format: 'iife',
     });
 
-    expect(fs.existsSync(outfile), 'the build wrote exactly the named file').toBeTruthy();
-    expect(fs.readFileSync(outfile, 'utf8')).toMatch(/OUTFILE_SENTINEL/);
+    assert.ok(fs.existsSync(outfile), 'the build wrote exactly the named file');
+    assert.match(fs.readFileSync(outfile, 'utf8'), /OUTFILE_SENTINEL/);
   });
 
   test('an outfile build still gets the composition — minify by mode, the strip, a timing line naming the file', async () => {
@@ -463,31 +464,31 @@ describe('bundle', () => {
     }
 
     const out = fs.readFileSync(outfile, 'utf8');
-    expect(out).toMatch(/PROD_SENTINEL/);
-    expect(out, 'the strip ran').not.toMatch(/DEV_ONLY_SENTINEL/);
-    expect(out, 'production is minified').not.toMatch(/aVeryLongLocalName/);
-    expect(fs.existsSync(`${outfile}.map`), 'production ships a sourcemap').toBeTruthy();
-    expect(lines.some((line) => line.includes(':bundle]') && line.includes('worker.js')), `the timing line names the outfile, got ${JSON.stringify(lines)}`).toBeTruthy();
+    assert.match(out, /PROD_SENTINEL/);
+    assert.doesNotMatch(out, /DEV_ONLY_SENTINEL/, 'the strip ran');
+    assert.doesNotMatch(out, /aVeryLongLocalName/, 'production is minified');
+    assert.ok(fs.existsSync(`${outfile}.map`), 'production ships a sourcemap');
+    assert.ok(lines.some((line) => line.includes(':bundle]') && line.includes('worker.js')), `the timing line names the outfile, got ${JSON.stringify(lines)}`);
   });
 
   test('a build that names both an outfile and an outdir throws — the destination cannot be two places', async () => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({ 'entry.js': 'export default 1;\n' });
 
-    await expect(bundle({
+    await assert.rejects(bundle({
         frameworkRoot,
         entries: [path.join(sources, 'entry.js')],
         outdir: outdirFor('both'),
         outfile: path.join(outdirFor('both'), 'entry.js'),
         format: 'esm',
-      })).rejects.toThrow(/\[devkit bundle\].*(outdir.*outfile|outfile.*outdir)/);
+      }), { message: /\[devkit bundle\].*(outdir.*outfile|outfile.*outdir)/ });
   });
 
   test('a build that names NEITHER destination throws rather than letting esbuild guess', async () => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({ 'entry.js': 'export default 1;\n' });
 
-    await expect(bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], format: 'esm' })).rejects.toThrow(/\[devkit bundle\].*(outdir.*outfile|outfile.*outdir)/);
+    await assert.rejects(bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], format: 'esm' }), { message: /\[devkit bundle\].*(outdir.*outfile|outfile.*outdir)/ });
   });
 
   test('a NULL optional option is ABSENT, not an esbuild type error — an unanswered lookup must not crash the build', async () => {
@@ -509,7 +510,7 @@ describe('bundle', () => {
       define: null,
     });
 
-    expect(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8')).toMatch(/NULL_OPTIONS_SENTINEL/);
+    assert.match(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8'), /NULL_OPTIONS_SENTINEL/);
   });
 
   test('a build survives the deletion of the directory the process bundled from FIRST (#777)', () => {
@@ -533,8 +534,8 @@ describe('bundle', () => {
       outfile,
     ], { encoding: 'utf8' });
 
-    expect(child.status, `the build after the deletion failed: ${child.stderr}`).toBe(0);
-    expect(fs.readFileSync(outfile, 'utf8')).toMatch(/DEAD_CWD_SENTINEL/);
+    assert.strictEqual(child.status, 0, `the build after the deletion failed: ${child.stderr}`);
+    assert.match(fs.readFileSync(outfile, 'utf8'), /DEAD_CWD_SENTINEL/);
   });
 
   test('a CommonJS bundle keeps import.meta.url, so an ESM-only dependency RUNS bundled (#906)', async () => {
@@ -557,12 +558,12 @@ describe('bundle', () => {
     // Run it the way Electron's main process runs main.bundle.js: plain Node,
     // from the file the build wrote.
     const ran = spawnSync(process.execPath, [outfile], { encoding: 'utf8' });
-    expect(ran.status, `the bundled ESM-only dependency threw: ${ran.stderr}`).toBe(0);
+    assert.strictEqual(ran.status, 0, `the bundled ESM-only dependency threw: ${ran.stderr}`);
 
     const out = JSON.parse(ran.stdout.trim().split('\n').pop());
-    expect(out.marker, 'the node half of the fixture was bundled').toBe(NODE_MARKER);
-    expect(out.fileUrl && out.fileUrl.startsWith('file://'), `import.meta.url answered a file URL, got ${out.fileUrl}`).toBeTruthy();
-    expect(out.viaRequire, 'createRequire(import.meta.url) produced a working require').toBe(true);
+    assert.strictEqual(out.marker, NODE_MARKER, 'the node half of the fixture was bundled');
+    assert.ok(out.fileUrl && out.fileUrl.startsWith('file://'), `import.meta.url answered a file URL, got ${out.fileUrl}`);
+    assert.strictEqual(out.viaRequire, true, 'createRequire(import.meta.url) produced a working require');
   });
 
   test('the import.meta.url rule is CommonJS-only: a browser bundle is left exactly as it was', async () => {
@@ -577,9 +578,9 @@ describe('bundle', () => {
 
     for (const options of [{ format: 'iife', platform: 'browser' }, { format: 'esm', platform: 'browser' }, { format: 'esm' }]) {
       const out = await read(options);
-      expect(out, `${options.format}/${options.platform} took no shim`).not.toMatch(/__omegaImportMetaUrl/);
+      assert.doesNotMatch(out, /__omegaImportMetaUrl/, `${options.format}/${options.platform} took no shim`);
       // The browser half of the fixture bundled and still evaluates.
-      expect(out.includes(BROWSER_MARKER), 'the browser half of the fixture was bundled').toBeTruthy();
+      assert.ok(out.includes(BROWSER_MARKER), 'the browser half of the fixture was bundled');
     }
   });
 
@@ -587,14 +588,14 @@ describe('bundle', () => {
     const frameworkRoot = makeFramework();
     const sources = makeSources({ 'entry.js': 'export default 1;\n' });
 
-    await expect(bundle({
+    await assert.rejects(bundle({
         frameworkRoot,
         entries: [path.join(sources, 'entry.js')],
         outfile: path.join(outdirFor('import-meta-conflict'), 'out.js'),
         platform: 'node',
         format: 'cjs',
         define: { 'import.meta.url': '"file:///nope"' },
-      })).rejects.toThrow(/\[devkit bundle\].*import\.meta\.url/);
+      }), { message: /\[devkit bundle\].*import\.meta\.url/ });
   });
 
   test("the caller's own define and banner survive the import.meta.url composition", async () => {
@@ -614,19 +615,19 @@ describe('bundle', () => {
     });
 
     const out = fs.readFileSync(outfile, 'utf8');
-    expect(out, "the caller's define still applied").toMatch(/DEFINE_SENTINEL/);
-    expect(out, "the caller's banner still rode along").toMatch(/BANNER_SENTINEL/);
-    expect(out.indexOf('__omegaImportMetaUrl') < out.indexOf('BANNER_SENTINEL'), 'the shim is declared first, ahead of the caller banner').toBeTruthy();
+    assert.match(out, /DEFINE_SENTINEL/, "the caller's define still applied");
+    assert.match(out, /BANNER_SENTINEL/, "the caller's banner still rode along");
+    assert.ok(out.indexOf('__omegaImportMetaUrl') < out.indexOf('BANNER_SENTINEL'), 'the shim is declared first, ahead of the caller banner');
   });
 
   // Every build lane prints what it produced, and each one used to carry its own
   // copy of this (extension's bundle task, desktop's bundle and sass tasks).
   test('formatBytes speaks the one size vocabulary every build lane prints', () => {
-    expect(formatBytes(0)).toBe('0B');
-    expect(formatBytes(1023)).toBe('1023B');
-    expect(formatBytes(1024)).toBe('1.0kB');
-    expect(formatBytes(1536)).toBe('1.5kB');
-    expect(formatBytes(1024 * 1024)).toBe('1.00MB');
-    expect(formatBytes(1024 * 1024 * 1.5)).toBe('1.50MB');
+    assert.strictEqual(formatBytes(0), '0B');
+    assert.strictEqual(formatBytes(1023), '1023B');
+    assert.strictEqual(formatBytes(1024), '1.0kB');
+    assert.strictEqual(formatBytes(1536), '1.5kB');
+    assert.strictEqual(formatBytes(1024 * 1024), '1.00MB');
+    assert.strictEqual(formatBytes(1024 * 1024 * 1.5), '1.50MB');
   });
 });

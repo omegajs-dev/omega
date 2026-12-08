@@ -9,7 +9,8 @@
  * child process and speaks MCP over its stdin and stdout.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -131,21 +132,21 @@ describe('plugin-launch', () => {
   test('the plugin declares one server, launched from inside the plugin', () => {
     const declaration = JSON.parse(fs.readFileSync(path.join(PLUGIN_DIR, '.mcp.json'), 'utf8'));
 
-    expect(Object.keys(declaration.mcpServers)).toStrictEqual(['mcp-router']);
-    expect(declaration.mcpServers['mcp-router'].args).toStrictEqual(['${CLAUDE_PLUGIN_ROOT}/mcp-router-launch.js']);
-    expect(!JSON.stringify(declaration).includes('..'), 'the declaration never reaches outside the plugin').toBeTruthy();
-    expect(fs.existsSync(path.join(PLUGIN_DIR, LAUNCHER)), 'the launcher it names is there').toBeTruthy();
+    assert.deepStrictEqual(Object.keys(declaration.mcpServers), ['mcp-router']);
+    assert.deepStrictEqual(declaration.mcpServers['mcp-router'].args, ['${CLAUDE_PLUGIN_ROOT}/mcp-router-launch.js']);
+    assert.ok(!JSON.stringify(declaration).includes('..'), 'the declaration never reaches outside the plugin');
+    assert.ok(fs.existsSync(path.join(PLUGIN_DIR, LAUNCHER)), 'the launcher it names is there');
   });
 
   test('the launcher resolves this package\'s bin from the plugin directory', () => {
-    expect(require.resolve(ROUTER_BIN, { paths: [PLUGIN_DIR] })).toBe(path.join(__dirname, '..', 'bin', 'mcp-router.js'));
+    assert.strictEqual(require.resolve(ROUTER_BIN, { paths: [PLUGIN_DIR] }), path.join(__dirname, '..', 'bin', 'mcp-router.js'));
   });
 
   test('case 12: the launcher in this monorepo runs the workspace router, even in a brand that installs its own', async () => {
     const server = launch(PLUGIN_DIR, brandWithRouter());
     try {
       const answer = await server.initialize();
-      expect(answer.result.serverInfo.name, 'the plugin folder wins over the open project').toBe('mcp-router');
+      assert.strictEqual(answer.result.serverInfo.name, 'mcp-router', 'the plugin folder wins over the open project');
     } finally {
       await server.close();
     }
@@ -155,7 +156,7 @@ describe('plugin-launch', () => {
     const server = launch(fetchedPlugin(), brandWithRouter());
     try {
       const answer = await server.initialize();
-      expect(answer.result.serverInfo.name).toBe('brand-router-stub');
+      assert.strictEqual(answer.result.serverInfo.name, 'brand-router-stub');
     } finally {
       await server.close();
     }
@@ -165,13 +166,13 @@ describe('plugin-launch', () => {
     const server = launch(fetchedPlugin(), tmpdir('empty'));
 
     const init = await server.initialize();
-    expect(init.result, `initialize is answered, not refused: ${JSON.stringify(init)}`).toBeTruthy();
-    expect(init.result.serverInfo && init.result.protocolVersion, 'a well-formed initialize result').toBeTruthy();
+    assert.ok(init.result, `initialize is answered, not refused: ${JSON.stringify(init)}`);
+    assert.ok(init.result.serverInfo && init.result.protocolVersion, 'a well-formed initialize result');
 
     const list = await server.request('tools/list');
-    expect(list.result).toStrictEqual({ tools: [] });
+    assert.deepStrictEqual(list.result, { tools: [] });
 
-    expect(await server.close()).toBe(0);
+    assert.strictEqual(await server.close(), 0);
   });
 
   test('a resolved router with no dist/ exits 1 naming its prepare, with no stack trace', () => {
@@ -186,8 +187,8 @@ describe('plugin-launch', () => {
       timeout: 15000,
     });
 
-    expect(result.status, `exit code; stderr: ${result.stderr}`).toBe(1);
-    expect(result.stderr).toBe(`[@omega.js/mcp-router:launch] ${pkg} has no dist/. Run: npm run prepare --prefix ${pkg}\n`);
-    expect(result.stdout, 'nothing on the MCP wire').toBe('');
+    assert.strictEqual(result.status, 1, `exit code; stderr: ${result.stderr}`);
+    assert.strictEqual(result.stderr, `[@omega.js/mcp-router:launch] ${pkg} has no dist/. Run: npm run prepare --prefix ${pkg}\n`);
+    assert.strictEqual(result.stdout, '', 'nothing on the MCP wire');
   });
 });
