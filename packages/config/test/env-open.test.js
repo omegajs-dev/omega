@@ -3,7 +3,8 @@
  * running code never reads, and loading it never throws. `omega migrate` is
  * the only code that knows an old env name.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -22,7 +23,7 @@ describe('env-open', () => {
     const envPath = path.join(root, '.env');
     fs.writeFileSync(envPath, 'ENVOPEN_KEEP="kept"\nEDGE_PRODUCT_ID="11111111-2222-3333-4444-555555555555"\nOAUTH2_GOOGLE_CLIENT_ID="old-name"\n');
 
-    expect(loadEnvChain([envPath])).toStrictEqual([envPath]);
-    expect(process.env.ENVOPEN_KEEP, 'the layer loaded whole').toBe('kept');
+    assert.deepStrictEqual(loadEnvChain([envPath]), [envPath]);
+    assert.strictEqual(process.env.ENVOPEN_KEEP, 'kept', 'the layer loaded whole');
   });
 });

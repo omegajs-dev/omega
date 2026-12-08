@@ -7,7 +7,8 @@
  * instead of vanishing; the product `features` ARRAY fails loudly. (`limits`
  * and `rateLimit` are `omega migrate` rows.)
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { validateConfig } = require('../src/index.js');
 const { SHARED_SCHEMA, SHARED_SECTIONS } = require('../src/schema.js');
@@ -43,8 +44,8 @@ describe('features', () => {
   test('the catalog is a declared shared section with a schema rule', () => {
     const paths = SHARED_SCHEMA.map((rule) => rule.path);
 
-    expect(paths.includes('features'), 'the top-level features catalog is declared').toBeTruthy();
-    expect(SHARED_SECTIONS.includes('features'), 'features is a shared section — disperse enumerates it').toBeTruthy();
+    assert.ok(paths.includes('features'), 'the top-level features catalog is declared');
+    assert.ok(SHARED_SECTIONS.includes('features'), 'features is a shared section — disperse enumerates it');
   });
 
   test('a catalog + a product values map validates clean', () => {
@@ -52,7 +53,7 @@ describe('features', () => {
       payment: { products: [{ id: 'basic', name: 'Basic', features: { saves: 100, exports: -1, support: true } }] },
     });
 
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
   });
 
   test('a number on a perk fails — a perk is never metered', () => {
@@ -60,7 +61,7 @@ describe('features', () => {
       payment: { products: [{ id: 'basic', name: 'Basic', features: { support: 5 } }] },
     });
 
-    expect(errors.some((e) => e.includes('support') && e.includes('is not a counted feature')), `expected a perk-number error, got ${JSON.stringify(errors)}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('support') && e.includes('is not a counted feature')), `expected a perk-number error, got ${JSON.stringify(errors)}`);
   });
 
   test('a perk value on a counted feature fails — a counted feature is a number', () => {
@@ -71,8 +72,8 @@ describe('features', () => {
       payment: { products: [{ id: 'basic', name: 'Basic', features: { saves: 'lots' } }] },
     });
 
-    expect(trueValue.errors.some((e) => e.includes('saves') && e.includes('is a counted feature')), `expected a counted-feature error for true, got ${JSON.stringify(trueValue.errors)}`).toBeTruthy();
-    expect(stringValue.errors.some((e) => e.includes('saves') && e.includes('is a counted feature')), `expected a counted-feature error for a string, got ${JSON.stringify(stringValue.errors)}`).toBeTruthy();
+    assert.ok(trueValue.errors.some((e) => e.includes('saves') && e.includes('is a counted feature')), `expected a counted-feature error for true, got ${JSON.stringify(trueValue.errors)}`);
+    assert.ok(stringValue.errors.some((e) => e.includes('saves') && e.includes('is a counted feature')), `expected a counted-feature error for a string, got ${JSON.stringify(stringValue.errors)}`);
   });
 
   test('a value on an id the catalog does not define fails', () => {
@@ -80,7 +81,7 @@ describe('features', () => {
       payment: { products: [{ id: 'basic', name: 'Basic', features: { seats: 10 } }] },
     });
 
-    expect(errors.some((e) => e.includes('seats') && e.includes('the top-level features catalog')), `expected an unknown-id error, got ${JSON.stringify(errors)}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('seats') && e.includes('the top-level features catalog')), `expected an unknown-id error, got ${JSON.stringify(errors)}`);
   });
 
   test('false on a counted feature is legal — the tier simply does not include it', () => {
@@ -88,7 +89,7 @@ describe('features', () => {
       payment: { products: [{ id: 'basic', name: 'Basic', features: { saves: false, support: false } }] },
     });
 
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
   });
 
   test('a catalog entry pacing on anything but a day (or false) fails', () => {
@@ -97,7 +98,7 @@ describe('features', () => {
       features: { saves: { name: 'Saves', usage: { pace: 'weekly' } } },
     });
 
-    expect(errors.some((e) => e.includes('features.saves.usage.pace')), `expected a pace error, got ${JSON.stringify(errors)}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('features.saves.usage.pace')), `expected a pace error, got ${JSON.stringify(errors)}`);
   });
 
   test('a catalog entry mirroring anything but a list of doc kinds fails', () => {
@@ -106,13 +107,13 @@ describe('features', () => {
       features: { saves: { name: 'Saves', usage: { mirror: 'teams' } } },
     });
 
-    expect(errors.some((e) => e.includes('features.saves.usage.mirror')), `expected a mirror error, got ${JSON.stringify(errors)}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('features.saves.usage.mirror')), `expected a mirror error, got ${JSON.stringify(errors)}`);
   });
 
   test('a catalog entry with no name fails — the name is what every surface prints', () => {
     const { errors } = validateConfig({ ...BRAND, features: { saves: { icon: 'feather' } } });
 
-    expect(errors.some((e) => e.includes('features.saves.name')), `expected a name error, got ${JSON.stringify(errors)}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('features.saves.name')), `expected a name error, got ${JSON.stringify(errors)}`);
   });
 
   // ─── the retired shapes (#647) ───
@@ -121,6 +122,6 @@ describe('features', () => {
       payment: { products: [{ id: 'basic', name: 'Basic', features: [{ id: 'saves', name: 'Saves', value: 100 }] }] },
     });
 
-    expect(errors.some((e) => e.includes('config.payment.products[0]') && e.includes('must be a map of values')), `expected an array-shape error, got ${JSON.stringify(errors)}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('config.payment.products[0]') && e.includes('must be a map of values')), `expected an array-shape error, got ${JSON.stringify(errors)}`);
   });
 });

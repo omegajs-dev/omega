@@ -4,7 +4,8 @@
  * once when the size passes the length, and a worker's rejection is the call's,
  * after which no new item starts.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { mapLimited } = require('@omega.js/devkit/map-limited');
 
@@ -30,8 +31,8 @@ describe('map-limited', () => {
 
     await mapLimited(items, 4, worker);
 
-    expect(stats.peak, 'the in-flight peak').toBe(4);
-    expect(stats.inFlight, 'nothing left in flight once the call resolves').toBe(0);
+    assert.strictEqual(stats.peak, 4, 'the in-flight peak');
+    assert.strictEqual(stats.inFlight, 0, 'nothing left in flight once the call resolves');
   });
 
   test('later items finish first: the results still sit in the items\' order', async () => {
@@ -44,8 +45,8 @@ describe('map-limited', () => {
       return `r${item}`;
     });
 
-    expect(finished, 'the later items did finish first').toStrictEqual([5, 4, 3, 2, 1]);
-    expect(results, 'results by item position, not completion').toStrictEqual(['r1', 'r2', 'r3', 'r4', 'r5']);
+    assert.deepStrictEqual(finished, [5, 4, 3, 2, 1], 'the later items did finish first');
+    assert.deepStrictEqual(results, ['r1', 'r2', 'r3', 'r4', 'r5'], 'results by item position, not completion');
   });
 
   test('a size past the length runs every item at once', async () => {
@@ -54,8 +55,8 @@ describe('map-limited', () => {
 
     const results = await mapLimited(items, 50, worker);
 
-    expect(stats.peak, 'the in-flight peak is the whole list').toBe(6);
-    expect(results).toStrictEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    assert.strictEqual(stats.peak, 6, 'the in-flight peak is the whole list');
+    assert.deepStrictEqual(results, ['a', 'b', 'c', 'd', 'e', 'f']);
   });
 
   test('a rejecting worker rejects the whole call with that error', async () => {
@@ -67,7 +68,7 @@ describe('map-limited', () => {
       return item;
     });
 
-    await expect(pending).rejects.toThrow('worker failed on 3');
+    await assert.rejects(pending, { message: /worker failed on 3/ });
   });
 
   test('a-rejection-stops-later-items-from-starting', async () => {
@@ -84,9 +85,9 @@ describe('map-limited', () => {
       return item;
     });
 
-    await expect(pending).rejects.toThrow('worker failed on 1');
+    await assert.rejects(pending, { message: /worker failed on 1/ });
     await wait(60);
 
-    expect([...started].sort((a, b) => a - b), 'only the two items in flight at the rejection ever started').toStrictEqual([0, 1]);
+    assert.deepStrictEqual([...started].sort((a, b) => a - b), [0, 1], 'only the two items in flight at the rejection ever started');
   });
 });

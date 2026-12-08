@@ -8,7 +8,8 @@
  *
  * Real processes, real bin files: what npm links is exactly what runs here.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -27,15 +28,14 @@ const MANIFEST = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf
 
 /**
  * Run one of the manager's bin files as a real process.
- * @param {Function} expect - The calling case's `expect`.
  * @param {string} name - Bin file name under bin/.
  * @param {string[]} args - CLI arguments.
  * @param {string} cwd - Working directory the dispatcher resolves from.
  * @returns {{ stdout: string, stderr: string }}
  */
-function runBin(expect, name, args, cwd) {
+function runBin(name, args, cwd) {
   const result = spawnBin(name, args, cwd);
-  expect(result.status, `bin/${name} ${args.join(' ')} exited ${result.status}\n${result.stderr}`).toBe(0);
+  assert.strictEqual(result.status, 0, `bin/${name} ${args.join(' ')} exited ${result.status}\n${result.stderr}`);
   return result;
 }
 
@@ -102,31 +102,31 @@ describe('bin', () => {
   test('package: the manager declares the frameworks\' three bins, and ships them', () => {
     // Parity with every framework's bin block — `mgr` is the same file as
     // `omega`, and the retired `omega-manager` name never comes back.
-    expect(MANIFEST.bin).toStrictEqual({
+    assert.deepStrictEqual(MANIFEST.bin, {
       omega: 'bin/omega',
       omg: 'bin/omg',
       mgr: 'bin/omega',
     });
-    expect(MANIFEST.files.includes('bin/'), 'the published tarball carries the bin files').toBeTruthy();
+    assert.ok(MANIFEST.files.includes('bin/'), 'the published tarball carries the bin files');
 
     for (const relative of new Set(Object.values(MANIFEST.bin))) {
       const abs = path.join(PKG, relative);
-      expect(fs.existsSync(abs), `${relative} exists`).toBeTruthy();
-      expect(fs.readFileSync(abs, 'utf8'), `${relative} is a node script`).toMatch(/^#!\/usr\/bin\/env node\n/);
-      expect(fs.statSync(abs).mode & 0o111, `${relative} is executable`).toBeTruthy();
+      assert.ok(fs.existsSync(abs), `${relative} exists`);
+      assert.match(fs.readFileSync(abs, 'utf8'), /^#!\/usr\/bin\/env node\n/, `${relative} is a node script`);
+      assert.ok(fs.statSync(abs).mode & 0o111, `${relative} is executable`);
     }
   });
 
   test('bin: a fresh dir with nothing installed answers with the manager CLI (npx omega onboard\'s home)', () => {
     const scratch = scratchRepo('omega-manager-bin-fresh-');
 
-    const { stdout, stderr } = runBin(expect, 'omega', [], scratch);
+    const { stdout, stderr } = runBin('omega', [], scratch);
 
-    expect(stdout, 'the manager\'s own help, not another package\'s').toMatch(/OMEGA — brand orchestration/);
-    expect(stdout, 'the verb a stranger with an empty clone needs').toMatch(/omega onboard/);
+    assert.match(stdout, /OMEGA — brand orchestration/, 'the manager\'s own help, not another package\'s');
+    assert.match(stdout, /omega onboard/, 'the verb a stranger with an empty clone needs');
     // The bootstrap note only the dispatcher prints — the bin routes through
     // omega-bin, it is not hard-wired straight to the manager CLI.
-    expect(stderr).toMatch(/no target context found[\s\S]*running @omega\.js\/manager/);
+    assert.match(stderr, /no target context found[\s\S]*running @omega\.js\/manager/);
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
@@ -134,7 +134,7 @@ describe('bin', () => {
   test('bin: omg is the same entry as omega', () => {
     const scratch = scratchRepo('omega-manager-bin-omg-');
 
-    expect(runBin(expect, 'omg', [], scratch).stdout).toBe(runBin(expect, 'omega', [], scratch).stdout);
+    assert.strictEqual(runBin('omg', [], scratch).stdout, runBin('omega', [], scratch).stdout);
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
@@ -152,11 +152,11 @@ describe('bin', () => {
     fs.mkdirSync(path.join(scratch, 'node_modules', '@omega.js'), { recursive: true });
     fs.symlinkSync(PKG, path.join(scratch, 'node_modules', '@omega.js', 'manager'), 'dir');
 
-    const { stdout, stderr } = runBin(expect, 'omega', [], scratch);
+    const { stdout, stderr } = runBin('omega', [], scratch);
 
-    expect(stdout, 'the manager CLI answered at the brand root').toMatch(/omega onboard/);
-    expect(stderr, 'the brand root IS a context').not.toMatch(/no target context found/);
-    expect(stderr, 'and its manager resolved from there').not.toMatch(/is not installed/);
+    assert.match(stdout, /omega onboard/, 'the manager CLI answered at the brand root');
+    assert.doesNotMatch(stderr, /no target context found/, 'the brand root IS a context');
+    assert.doesNotMatch(stderr, /is not installed/, 'and its manager resolved from there');
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
@@ -167,9 +167,9 @@ describe('bin', () => {
 
     const { status, stdout, stderr } = spawnBin('omega', ['build'], targetDir);
 
-    expect(status, stderr).toBe(0);
-    expect(stdout, 'the target\'s framework ran in place').toMatch(/WEB-CLI-RAN/);
-    expect(stdout, 'the manager did not').not.toMatch(/brand orchestration/);
+    assert.strictEqual(status, 0, stderr);
+    assert.match(stdout, /WEB-CLI-RAN/, 'the target\'s framework ran in place');
+    assert.doesNotMatch(stdout, /brand orchestration/, 'the manager did not');
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
@@ -179,10 +179,10 @@ describe('bin', () => {
 
     const { status, stdout, stderr } = spawnBin('omega', ['install', 'local'], targetDir);
 
-    expect(status, stderr).toBe(1);
-    expect(stdout, 'the target\'s framework never ran').not.toMatch(/WEB-CLI-RAN/);
-    expect(stdout, 'nor did the manager').not.toMatch(/brand orchestration/);
-    expect(stderr.includes(`cd ${scratch} && npx omega install local`), stderr).toBeTruthy();
+    assert.strictEqual(status, 1, stderr);
+    assert.doesNotMatch(stdout, /WEB-CLI-RAN/, 'the target\'s framework never ran');
+    assert.doesNotMatch(stdout, /brand orchestration/, 'nor did the manager');
+    assert.ok(stderr.includes(`cd ${scratch} && npx omega install local`), stderr);
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
@@ -194,9 +194,9 @@ describe('bin', () => {
 
     const { status, stdout, stderr } = spawnBin('omega', ['test', '--target=nope'], scratch);
 
-    expect(status).not.toBe(0);
-    expect(stdout).not.toMatch(/WEB-CLI-RAN/);
-    expect(`${stdout}${stderr}`).toMatch(/Unknown --target token "nope": this brand's targets are site\. Nothing ran\./);
+    assert.notStrictEqual(status, 0);
+    assert.doesNotMatch(stdout, /WEB-CLI-RAN/);
+    assert.match(`${stdout}${stderr}`, /Unknown --target token "nope": this brand's targets are site\. Nothing ran\./);
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
@@ -215,16 +215,16 @@ describe('bin', () => {
 
     const { status, stdout, stderr } = spawnBin('omega', ['migrate'], scratch);
 
-    expect(status, `${stdout}\n${stderr}`).toBe(1);
-    expect(stdout, 'the config pass reported the retired key').toMatch(/remove slapform/);
-    expect(stdout, 'the env pass reported the renamed key').toMatch(/rename OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID/);
-    expect(!`${stdout}${stderr}`.includes('bin-value-marker'), 'an env value never reaches the report').toBeTruthy();
-    expect(fs.readFileSync(path.join(scratch, '.env'), 'utf8'), 'a report writes no .env either').toBe(env);
-    expect(stdout, 'the walk visited the target, headed by its name').toMatch(/^site/m);
-    expect(stdout, 'a framework with no migrate entry is a loud error line, never a skip').toMatch(/error\s+@omega\.js\/web exposes no migrate entry \(update it\)/);
-    expect(stdout, 'no framework CLI started: the leg runs in-process').not.toMatch(/WEB-CLI-RAN/);
-    expect(stdout.trimEnd().split('\n').pop(), 'the report ends on the register line').toMatch(/docs\/shared\/breaking-changes\.md/);
-    expect(fs.readFileSync(path.join(scratch, 'config', 'omega.json5'), 'utf8'), 'a report writes nothing').toBe(before);
+    assert.strictEqual(status, 1, `${stdout}\n${stderr}`);
+    assert.match(stdout, /remove slapform/, 'the config pass reported the retired key');
+    assert.match(stdout, /rename OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID/, 'the env pass reported the renamed key');
+    assert.ok(!`${stdout}${stderr}`.includes('bin-value-marker'), 'an env value never reaches the report');
+    assert.strictEqual(fs.readFileSync(path.join(scratch, '.env'), 'utf8'), env, 'a report writes no .env either');
+    assert.match(stdout, /^site/m, 'the walk visited the target, headed by its name');
+    assert.match(stdout, /error\s+@omega\.js\/web exposes no migrate entry \(update it\)/, 'a framework with no migrate entry is a loud error line, never a skip');
+    assert.doesNotMatch(stdout, /WEB-CLI-RAN/, 'no framework CLI started: the leg runs in-process');
+    assert.match(stdout.trimEnd().split('\n').pop(), /docs\/shared\/breaking-changes\.md/, 'the report ends on the register line');
+    assert.strictEqual(fs.readFileSync(path.join(scratch, 'config', 'omega.json5'), 'utf8'), before, 'a report writes nothing');
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
@@ -234,11 +234,11 @@ describe('bin', () => {
 
     const { stdout, stderr } = spawnBin('omega', ['status', '--json'], targetDir);
 
-    expect(stdout, 'the target\'s framework never ran').not.toMatch(/WEB-CLI-RAN/);
-    expect(stderr, stderr).not.toMatch(/refusing|runs at the brand root/);
+    assert.doesNotMatch(stdout, /WEB-CLI-RAN/, 'the target\'s framework never ran');
+    assert.doesNotMatch(stderr, /refusing|runs at the brand root/, stderr);
     const report = JSON.parse(stdout);
-    expect(report.brandRoot).toBe(scratch);
-    expect(JSON.stringify(report.inTarget).includes('"site"'), `inTarget names the target: ${stdout}`).toBeTruthy();
+    assert.strictEqual(report.brandRoot, scratch);
+    assert.ok(JSON.stringify(report.inTarget).includes('"site"'), `inTarget names the target: ${stdout}`);
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
@@ -259,10 +259,10 @@ describe('bin', () => {
 
     const { stdout, stderr } = spawnBin('omega', ['status', '--json'], scratch, env);
 
-    expect(() => JSON.parse(stdout), `stdout is one JSON object:\n${stdout}\n${stderr}`).not.toThrow();
-    expect(git('remote', 'get-url', 'origin'), 'the origin heal never ran').toBe(origin);
-    expect(fs.existsSync(ghLog), 'gh was never asked').toBe(false);
-    expect(snapshot(scratch), 'no file under the brand changed').toStrictEqual(before);
+    assert.doesNotThrow(() => JSON.parse(stdout), `stdout is one JSON object:\n${stdout}\n${stderr}`);
+    assert.strictEqual(git('remote', 'get-url', 'origin'), origin, 'the origin heal never ran');
+    assert.strictEqual(fs.existsSync(ghLog), false, 'gh was never asked');
+    assert.deepStrictEqual(snapshot(scratch), before, 'no file under the brand changed');
 
     fs.rmSync(scratch, { recursive: true, force: true });
     fs.rmSync(ghDir, { recursive: true, force: true });
@@ -274,8 +274,8 @@ describe('bin', () => {
 
     const { stdout, stderr } = spawnBin('omega', ['status', '--json'], scratch);
 
-    expect(stderr).toMatch(/running @omega\.js\/manager/);
-    expect(JSON.parse(stdout).state, stdout).toBe('unrelated');
+    assert.match(stderr, /running @omega\.js\/manager/);
+    assert.strictEqual(JSON.parse(stdout).state, 'unrelated', stdout);
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
@@ -292,21 +292,21 @@ describe('bin', () => {
 
     const { status, stdout, stderr } = spawnBin('omega', ['onboard', '--dry-run'], targetDir);
 
-    expect(status, `${stdout}\n${stderr}`).toBe(0);
-    expect(stdout, 'the target\'s framework never ran').not.toMatch(/WEB-CLI-RAN/);
-    expect(stdout, 'the manager\'s wizard answered').toMatch(/Onboarding/);
-    expect(stdout, 'and wrote nothing').toMatch(/Dry run/);
+    assert.strictEqual(status, 0, `${stdout}\n${stderr}`);
+    assert.doesNotMatch(stdout, /WEB-CLI-RAN/, 'the target\'s framework never ran');
+    assert.match(stdout, /Onboarding/, 'the manager\'s wizard answered');
+    assert.match(stdout, /Dry run/, 'and wrote nothing');
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
 
   test('help: every verb the manager owns in the verb table is in its help list', () => {
     const scratch = scratchRepo('omega-manager-bin-help-');
-    const { stdout } = runBin(expect, 'omega', ['help'], scratch);
+    const { stdout } = runBin('omega', ['help'], scratch);
 
     const owned = VERBS.filter((row) => row.owners.includes('@omega.js/manager') && row.name !== 'help');
     const unlisted = owned.map((row) => row.name).filter((name) => !new RegExp(`omega ${name}\\b`).test(stdout));
-    expect(unlisted, `verbs the help list leaves out:\n${stdout}`).toStrictEqual([]);
+    assert.deepStrictEqual(unlisted, [], `verbs the help list leaves out:\n${stdout}`);
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });
@@ -316,10 +316,10 @@ describe('bin', () => {
 
     const { status, stdout, stderr } = spawnBin('omega', ['migrate'], targetDir);
 
-    expect(status, stderr).toBe(1);
-    expect(stdout).not.toMatch(/WEB-CLI-RAN/);
-    expect(stderr.includes(`cd ${scratch} && npx omega migrate`), stderr).toBeTruthy();
-    expect(stderr, 'a brand-wide verb picks no target').not.toMatch(/--target=/);
+    assert.strictEqual(status, 1, stderr);
+    assert.doesNotMatch(stdout, /WEB-CLI-RAN/);
+    assert.ok(stderr.includes(`cd ${scratch} && npx omega migrate`), stderr);
+    assert.doesNotMatch(stderr, /--target=/, 'a brand-wide verb picks no target');
 
     fs.rmSync(scratch, { recursive: true, force: true });
   });

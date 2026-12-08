@@ -10,7 +10,8 @@
  *
  * Run: node --test scripts/env-names.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -54,10 +55,10 @@ function namesRetired(file) {
 describe('env-names', () => {
   test('the pattern catches each retired name and nothing that merely shares a prefix', () => {
     for (const name of ['OMEGA_TEST_MODE', 'OMEGA_TEST_RUNNER', 'OMEGA_CASE_RUNNER']) {
-      expect(`process.env.${name} = '1';`, name).toMatch(RETIRED);
+      assert.match(`process.env.${name} = '1';`, RETIRED, name);
     }
-    expect("process.env.OMEGA_ENVIRONMENT = 'testing';").not.toMatch(RETIRED);
-    expect('OMEGA_TEST_MODES OMEGA_CASE_RUNNERS').not.toMatch(RETIRED);
+    assert.doesNotMatch("process.env.OMEGA_ENVIRONMENT = 'testing';", RETIRED);
+    assert.doesNotMatch('OMEGA_TEST_MODES OMEGA_CASE_RUNNERS', RETIRED);
   });
 
   test('no file outside the allow-list names a retired test env name', () => {
@@ -65,12 +66,12 @@ describe('env-names', () => {
       .filter((file) => !STANDING.has(file) && !ALLOWED.has(file))
       .filter(namesRetired);
 
-    expect(offenders, `these files name OMEGA_TEST_MODE, OMEGA_TEST_RUNNER or OMEGA_CASE_RUNNER; set and read OMEGA_ENVIRONMENT=testing / isTesting() instead:\n  ${offenders.join('\n  ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(offenders, [], `these files name OMEGA_TEST_MODE, OMEGA_TEST_RUNNER or OMEGA_CASE_RUNNER; set and read OMEGA_ENVIRONMENT=testing / isTesting() instead:\n  ${offenders.join('\n  ')}`);
   });
 
   test('every allow-list entry still names one, so a converted file leaves the list', () => {
     const stale = [...ALLOWED].filter((file) => !fs.existsSync(path.join(ROOT, file)) || !namesRetired(file));
 
-    expect(stale, `these allow-list entries name no retired env name any more; delete their lines:\n  ${stale.join('\n  ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(stale, [], `these allow-list entries name no retired env name any more; delete their lines:\n  ${stale.join('\n  ')}`);
   });
 });

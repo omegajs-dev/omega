@@ -16,7 +16,8 @@
  *   sentinels on both sides before the byte comparison
  * - deepStrictEqual for diffs + JSON.stringify equality for key-order parity
  */
-const { describe, test, before, after, expect, mock } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after, mock } = require('@omega.js/devkit/test');
 const path = require('path');
 
 const UserService = require(path.join(__dirname, '..', '..', 'backend', 'src', 'omega', 'services', 'user.js'));
@@ -49,15 +50,15 @@ const SENTINEL_GENERATORS = {
   apiKey: () => '<apiKey>',
 };
 
-function normalizeBem(expect, properties, fixture) {
+function normalizeBem(properties, fixture) {
   // Only generated values need normalizing — fixture-supplied api values pass
   // through both engines untouched and stay byte-comparable as-is.
   if (typeof fixture?.api?.clientId !== 'string') {
-    expect(properties.api.clientId, '@omega.js/backend api.clientId should be a v4 uuid').toMatch(UUID_RE);
+    assert.match(properties.api.clientId, UUID_RE, '@omega.js/backend api.clientId should be a v4 uuid');
     properties.api.clientId = '<uuid>';
   }
   if (typeof fixture?.api?.privateKey !== 'string') {
-    expect(properties.api.privateKey, '@omega.js/backend api.privateKey should be a uid-generator token').toMatch(API_KEY_RE);
+    assert.match(properties.api.privateKey, API_KEY_RE, '@omega.js/backend api.privateKey should be a uid-generator token');
     properties.api.privateKey = '<apiKey>';
   }
   return properties;
@@ -161,7 +162,7 @@ describe('golden-master', () => {
     new UserService({
       utilities: {
         randomId: (options) => {
-          expect(options, '@omega.js/backend should request an 8-char randomId').toStrictEqual({ size: 8 });
+          assert.deepStrictEqual(options, { size: 8 }, '@omega.js/backend should request an 8-char randomId');
           return RANDOM_ID;
         },
       },
@@ -179,11 +180,11 @@ describe('golden-master', () => {
       mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
       t.after(() => mock.timers.reset());
 
-      const bem = normalizeBem(expect, bemDocument(clone(fixture)), fixture);
+      const bem = normalizeBem(bemDocument(clone(fixture)), fixture);
       const ours = resolveAccount(clone(fixture), { generators: SENTINEL_GENERATORS });
 
-      expect(ours).toStrictEqual(bem);
-      expect(JSON.stringify(ours), 'key order must match too').toBe(JSON.stringify(bem));
+      assert.deepStrictEqual(ours, bem);
+      assert.strictEqual(JSON.stringify(ours), JSON.stringify(bem), 'key order must match too');
     });
 
     test(`golden master (subscription getters): ${name}`, (t) => {
@@ -193,7 +194,7 @@ describe('golden-master', () => {
       const bem = new User(clone(fixture));
       const ours = resolveAccount(clone(fixture), { generators: SENTINEL_GENERATORS });
 
-      expect(resolveSubscription(ours)).toStrictEqual(subscriptionOf(bem));
+      assert.deepStrictEqual(resolveSubscription(ours), subscriptionOf(bem));
     });
   }
 
@@ -202,11 +203,11 @@ describe('golden-master', () => {
     mock.timers.enable({ apis: ['Date'], now: FIXED_NOW_MS });
     t.after(() => mock.timers.reset());
 
-    const bem = normalizeBem(expect, new User().toJSON(), undefined);
+    const bem = normalizeBem(new User().toJSON(), undefined);
     const ours = resolveAccount(undefined, { generators: SENTINEL_GENERATORS });
 
-    expect(ours).toStrictEqual(bem);
-    expect(JSON.stringify(ours)).toBe(JSON.stringify(bem));
+    assert.deepStrictEqual(ours, bem);
+    assert.strictEqual(JSON.stringify(ours), JSON.stringify(bem));
   });
 
   // resolveSubscription reads a User instance the way it reads the plain document
@@ -216,7 +217,7 @@ describe('golden-master', () => {
 
     const user = new User(clone(FIXTURES['paid premium (everPaid)']));
 
-    expect(resolveSubscription(user)).toStrictEqual(subscriptionOf(user));
-    expect(user.everPaid).toBe(true);
+    assert.deepStrictEqual(resolveSubscription(user), subscriptionOf(user));
+    assert.strictEqual(user.everPaid, true);
   });
 });

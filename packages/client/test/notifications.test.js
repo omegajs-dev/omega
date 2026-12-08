@@ -10,7 +10,8 @@
  * messaging loader's answer and the service-worker registration, which are
  * exactly the surfaces the module treats as injected.
  */
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -102,13 +103,13 @@ describe('notifications', () => {
       t.after(afterEachHook);
       // serviceWorker is a declared key on the suite's navigator.
       installNotification('default');
-      expect(notifications.isSupported(), 'no Firebase app').toBe(false);
+      assert.strictEqual(notifications.isSupported(), false, 'no Firebase app');
 
       configureFirebase(omega);
-      expect(notifications.isSupported(), 'the browser and the app are support enough').toBe(true);
+      assert.strictEqual(notifications.isSupported(), true, 'the browser and the app are support enough');
 
       removeNotification();
-      expect(notifications.isSupported(), 'no Notification API').toBe(false);
+      assert.strictEqual(notifications.isSupported(), false, 'no Notification API');
     });
 
     test('Notifications Module > support gate > isSubscribed is false without support, and tracks the permission otherwise', async (t) => {
@@ -116,17 +117,17 @@ describe('notifications', () => {
       await beforeEachHook();
       beforeEachHook2();
       t.after(afterEachHook);
-      expect(await notifications.isSubscribed()).toBe(false);
+      assert.strictEqual(await notifications.isSubscribed(), false);
 
       configureFirebase(omega);
       installNotification('granted');
-      expect(await notifications.isSubscribed()).toBe(true);
+      assert.strictEqual(await notifications.isSubscribed(), true);
 
       installNotification('denied');
-      expect(await notifications.isSubscribed()).toBe(false);
+      assert.strictEqual(await notifications.isSubscribed(), false);
 
       installNotification('default');
-      expect(await notifications.isSubscribed()).toBe(false);
+      assert.strictEqual(await notifications.isSubscribed(), false);
     });
 
     test('Notifications Module > requestPermission > returns true only when the browser grants', async (t) => {
@@ -137,10 +138,10 @@ describe('notifications', () => {
       configureFirebase(omega);
 
       installNotification('granted');
-      expect(await notifications.requestPermission()).toBe(true);
+      assert.strictEqual(await notifications.requestPermission(), true);
 
       installNotification('denied');
-      expect(await notifications.requestPermission()).toBe(false);
+      assert.strictEqual(await notifications.requestPermission(), false);
     });
 
     test('Notifications Module > requestPermission > returns false rather than throwing when unsupported', async (t) => {
@@ -148,7 +149,7 @@ describe('notifications', () => {
       await beforeEachHook();
       beforeEachHook2();
       t.after(afterEachHook);
-      expect(await notifications.requestPermission()).toBe(false);
+      assert.strictEqual(await notifications.requestPermission(), false);
     });
 
     {
@@ -172,7 +173,7 @@ describe('notifications', () => {
 
           notifications.initialize({});
 
-          expect(notifications._vapidKey).toBe('CLOUD_KEY');
+          assert.strictEqual(notifications._vapidKey, 'CLOUD_KEY');
         });
 
         test('Notifications Module > initialize > falls back to the firebase.messaging bridge shape, then to null', async (t) => {
@@ -186,11 +187,11 @@ describe('notifications', () => {
 
           omega.config = { firebase: { messaging: { config: { vapidKey: 'BRIDGE_KEY' } } } };
           notifications.initialize({});
-          expect(notifications._vapidKey).toBe('BRIDGE_KEY');
+          assert.strictEqual(notifications._vapidKey, 'BRIDGE_KEY');
 
           omega.config = {};
           notifications.initialize({});
-          expect(notifications._vapidKey).toBe(null);
+          assert.strictEqual(notifications._vapidKey, null);
         });
 
         test('Notifications Module > initialize > clears a stored subscription the browser no longer backs', async (t) => {
@@ -207,7 +208,7 @@ describe('notifications', () => {
 
           notifications.initialize({});
 
-          expect(storage.get('notifications')).toStrictEqual({ subscribed: false, token: null });
+          assert.deepStrictEqual(storage.get('notifications'), { subscribed: false, token: null });
         });
 
         test('Notifications Module > initialize > leaves a granted subscription alone', async (t) => {
@@ -224,8 +225,8 @@ describe('notifications', () => {
 
           notifications.initialize({});
 
-          expect(storage.get('notifications').subscribed).toBe(true);
-          expect(storage.get('notifications').token).toBe('live-token-12345678');
+          assert.strictEqual(storage.get('notifications').subscribed, true);
+          assert.strictEqual(storage.get('notifications').token, 'live-token-12345678');
         });
 
         test('Notifications Module > initialize > arms the click-gated auto-request only when autoRequest is positive', async (t) => {
@@ -244,11 +245,11 @@ describe('notifications', () => {
             installNotification('default');
 
             notifications.initialize({ autoRequest: 5000 });
-            expect(listeners.map(([event]) => event)).toStrictEqual(['click']);
+            assert.deepStrictEqual(listeners.map(([event]) => event), ['click']);
 
             notifications.initialize({});
             notifications.initialize({ autoRequest: 0 });
-            expect(listeners.length, 'no autoRequest means no listener').toBe(1);
+            assert.strictEqual(listeners.length, 1, 'no autoRequest means no listener');
           } finally {
             global.document.addEventListener = original;
           }
@@ -260,7 +261,7 @@ describe('notifications', () => {
       await beforeEachHook();
       beforeEachHook2();
       t.after(afterEachHook);
-      await expect((() => notifications.subscribe())()).rejects.toThrow(/Push notifications are not supported/);
+      await assert.rejects((() => notifications.subscribe())(), { message: /Push notifications are not supported/ });
     });
 
     test('Notifications Module > subscribe > refuses a second concurrent request', async (t) => {
@@ -272,7 +273,7 @@ describe('notifications', () => {
       installNotification('granted');
       notifications._requestInProgress = true;
 
-      await expect((() => notifications.subscribe())()).rejects.toThrow(/Subscription request already in progress/);
+      await assert.rejects((() => notifications.subscribe())(), { message: /Subscription request already in progress/ });
     });
 
     test('Notifications Module > subscribe > refuses without a messaging handle, and releases the in-progress latch', async (t) => {
@@ -287,8 +288,8 @@ describe('notifications', () => {
 
       // Everything else is in place, so the loader's null is the one refusal,
       // and it says messaging is what is missing
-      await expect((() => notifications.subscribe())()).rejects.toThrow(/messaging/i);
-      expect(notifications._requestInProgress, 'a failure never wedges the latch').toBe(false);
+      await assert.rejects((() => notifications.subscribe())(), { message: /messaging/i });
+      assert.strictEqual(notifications._requestInProgress, false, 'a failure never wedges the latch');
     });
 
     test('Notifications Module > subscribe > refuses without a registered service worker', async (t) => {
@@ -300,7 +301,7 @@ describe('notifications', () => {
       omega.state.serviceWorker = null;
       installNotification('granted');
 
-      await expect((() => notifications.subscribe())()).rejects.toThrow(/Service Worker not registered/);
+      await assert.rejects((() => notifications.subscribe())(), { message: /Service Worker not registered/ });
     });
 
     test('Notifications Module > subscribe > refuses when the browser has already denied', async (t) => {
@@ -312,7 +313,7 @@ describe('notifications', () => {
       omega.state.serviceWorker = { scope: '/' };
       installNotification('denied');
 
-      await expect((() => notifications.subscribe())()).rejects.toThrow(/Notification permission denied/);
+      await assert.rejects((() => notifications.subscribe())(), { message: /Notification permission denied/ });
     });
 
     test('Notifications Module > subscribe > asks on first run, and refuses when the answer is not a grant', async (t) => {
@@ -326,8 +327,8 @@ describe('notifications', () => {
       const stub = installNotification('default', { onRequest: () => { asked += 1; } });
       stub.requestPermission = async () => { asked += 1; return 'denied'; };
 
-      await expect((() => notifications.subscribe())()).rejects.toThrow(/Notification permission denied/);
-      expect(asked, 'the prompt is shown exactly once').toBe(1);
+      await assert.rejects((() => notifications.subscribe())(), { message: /Notification permission denied/ });
+      assert.strictEqual(asked, 1, 'the prompt is shown exactly once');
     });
 
     test('Notifications Module > unsubscribe > returns false when push is unsupported', async (t) => {
@@ -335,7 +336,7 @@ describe('notifications', () => {
       await beforeEachHook();
       beforeEachHook2();
       t.after(afterEachHook);
-      expect(await notifications.unsubscribe()).toBe(false);
+      assert.strictEqual(await notifications.unsubscribe(), false);
     });
 
     test('Notifications Module > syncSubscription > clears localStorage when the permission is gone', async (t) => {
@@ -347,8 +348,8 @@ describe('notifications', () => {
       storage.set('notifications', { subscribed: true, token: 'stale-token-12345678' });
       installNotification('denied');
 
-      expect(await notifications.syncSubscription()).toBe(false);
-      expect(storage.get('notifications')).toStrictEqual({ subscribed: false, token: null });
+      assert.strictEqual(await notifications.syncSubscription(), false);
+      assert.deepStrictEqual(storage.get('notifications'), { subscribed: false, token: null });
     });
 
     test('Notifications Module > syncSubscription > does nothing when the permission is gone and nothing was stored', async (t) => {
@@ -359,8 +360,8 @@ describe('notifications', () => {
       const storage = omega.storage;
       installNotification('default');
 
-      expect(await notifications.syncSubscription()).toBe(false);
-      expect(storage.get('notifications')).toBe(undefined);
+      assert.strictEqual(await notifications.syncSubscription(), false);
+      assert.strictEqual(storage.get('notifications'), undefined);
     });
 
     test('Notifications Module > syncSubscription > clears localStorage when the token can no longer be fetched', async (t) => {
@@ -375,8 +376,8 @@ describe('notifications', () => {
       configureFirebase(omega);
       messagingResolves(omega, null);
 
-      expect(await notifications.syncSubscription()).toBe(false);
-      expect(storage.get('notifications')).toStrictEqual({ subscribed: false, token: null });
+      assert.strictEqual(await notifications.syncSubscription(), false);
+      assert.deepStrictEqual(storage.get('notifications'), { subscribed: false, token: null });
     });
 
     test('Notifications Module > getToken > answers null instead of throwing when unsupported or unwired', async (t) => {
@@ -384,12 +385,12 @@ describe('notifications', () => {
       await beforeEachHook();
       beforeEachHook2();
       t.after(afterEachHook);
-      expect(await notifications.getToken()).toBe(null);
+      assert.strictEqual(await notifications.getToken(), null);
 
       installNotification('granted');
       configureFirebase(omega);
       messagingResolves(omega, null);
-      expect(await notifications.getToken()).toBe(null);
+      assert.strictEqual(await notifications.getToken(), null);
     });
 
     test('Notifications Module > onMessage > answers a no-op unsubscriber when unsupported or unwired', async (t) => {
@@ -398,14 +399,14 @@ describe('notifications', () => {
       beforeEachHook2();
       t.after(afterEachHook);
       const unsupported = await notifications.onMessage(() => {});
-      expect(typeof unsupported).toBe('function');
-      expect(unsupported()).toBe(undefined);
+      assert.strictEqual(typeof unsupported, 'function');
+      assert.strictEqual(unsupported(), undefined);
 
       installNotification('granted');
       configureFirebase(omega);
       messagingResolves(omega, null);
       const unwired = await notifications.onMessage(() => {});
-      expect(typeof unwired).toBe('function');
+      assert.strictEqual(typeof unwired, 'function');
     });
   }
 });

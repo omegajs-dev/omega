@@ -7,7 +7,8 @@
  * terminal).
  */
 
-const { describe, test, before, after, expect, until } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after, SPAWN_DEADLINE } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -59,10 +60,11 @@ function publishedCopy() {
 /**
  * Start the copied router, handshake it, send one signal, and answer how it left.
  *
+ * @param {object} t - The calling case's context, whose `waitFor` the waits use
  * @param {string} signal - The signal the host sends
  * @returns {Promise<{ code: number|null, signal: string|null, stderr: string }>}
  */
-async function signalRouter(signal) {
+async function signalRouter(t, signal) {
   const router = spawn(process.execPath, [world.main], {
     env: { ...process.env, MCP_ROUTER_SERVERS_DIR: world.overlayDir },
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -84,11 +86,11 @@ async function signalRouter(signal) {
   })}\n`);
 
   // Ready is the answer to initialize; a router that died loading answers nothing.
-  expect(await until(() => stdout.includes('"id":1') || exit, 5000)).toBeTruthy();
-  expect(exit, `the published router did not start: ${stderr}`).toBe(null);
+  await t.waitFor(() => assert.ok(stdout.includes('"id":1') || exit, 'the router neither answered initialize nor exited'), { timeout: SPAWN_DEADLINE });
+  assert.strictEqual(exit, null, `the published router did not start: ${stderr}`);
 
   router.kill(signal);
-  expect(await until(() => exit, 5000)).toBeTruthy();
+  await t.waitFor(() => assert.ok(exit, `the router never exited on ${signal}`), { timeout: SPAWN_DEADLINE });
   return exit;
 }
 
@@ -103,10 +105,10 @@ describe('stop-signals', { skip: process.platform === 'win32' ? 'POSIX signals: 
     if (world) fs.rmSync(world.scratch, { recursive: true, force: true });
   });
 
-  test('SIGINT, SIGTERM and SIGHUP each run the shipped router\'s own shutdown and exit 0', async () => {
+  test('SIGINT, SIGTERM and SIGHUP each run the shipped router\'s own shutdown and exit 0', async (t) => {
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-      const left = await signalRouter(signal);
-      expect({ code: left.code, signal: left.signal }, `${signal} killed it outright, the trees left behind: ${left.stderr}`).toStrictEqual({ code: 0, signal: null });
+      const left = await signalRouter(t, signal);
+      assert.deepStrictEqual({ code: left.code, signal: left.signal }, { code: 0, signal: null }, `${signal} killed it outright, the trees left behind: ${left.stderr}`);
     }
   });
 });

@@ -5,8 +5,8 @@
  * answer before the first deploy, and the plan read that decides a website
  * repo's visibility.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 
 const { gh, getRepo, ensureRepo, getPages, ensurePages, ownerPlan, ghState, assertGhReady } = require('../src/github-repo.js');
 
@@ -64,11 +64,11 @@ describe('github-repo', () => {
   test('gh: one argv array, never a shell string, and the failure carries gh stderr', () => {
     const { calls, execFn } = ghStub({ 'api user': '{"login":"acme"}' });
 
-    expect(gh(['api', 'user'], { execFn })).toBe('{"login":"acme"}');
-    expect(calls[0]).toStrictEqual({ file: 'gh', args: ['api', 'user'] });
-    expect(calls.every((call) => Array.isArray(call.args)), 'the command is an argv array: a config value can never inject').toBeTruthy();
+    assert.strictEqual(gh(['api', 'user'], { execFn }), '{"login":"acme"}');
+    assert.deepStrictEqual(calls[0], { file: 'gh', args: ['api', 'user'] });
+    assert.ok(calls.every((call) => Array.isArray(call.args)), 'the command is an argv array: a config value can never inject');
 
-    expect(() => gh(['api', 'orgs/nope'], { execFn })).toThrow(/gh api orgs\/nope failed: .*Not Found/);
+    assert.throws(() => gh(['api', 'orgs/nope'], { execFn }), { message: /gh api orgs\/nope failed: .*Not Found/ });
   });
 
   test('gh: a timeout option bounds the call, and a call that hits it fails like any other', () => {
@@ -83,10 +83,10 @@ describe('github-repo', () => {
       return '{"login":"acme"}';
     };
 
-    expect(gh(['api', 'user'], { execFn })).toBe('{"login":"acme"}');
-    expect(seen[0], 'no timeout unless asked: an ensure may take as long as it takes').toBe(undefined);
-    expect(() => gh(['api', 'user'], { execFn, timeout: 5 })).toThrow(/gh api user failed: .*ETIMEDOUT/);
-    expect(seen[1], 'the timeout reaches the exec').toBe(5);
+    assert.strictEqual(gh(['api', 'user'], { execFn }), '{"login":"acme"}');
+    assert.strictEqual(seen[0], undefined, 'no timeout unless asked: an ensure may take as long as it takes');
+    assert.throws(() => gh(['api', 'user'], { execFn, timeout: 5 }), { message: /gh api user failed: .*ETIMEDOUT/ });
+    assert.strictEqual(seen[1], 5, 'the timeout reaches the exec');
   });
 
   test('getRepo/getPages: a 404 is the answer "it does not exist", never a failure', () => {
@@ -95,10 +95,10 @@ describe('github-repo', () => {
       'api repos/acme/acme-web/pages': JSON.stringify({ cname: 'acme.com', source: { branch: 'gh-pages' } }),
     });
 
-    expect(getRepo('acme', 'acme-web', { execFn }).full_name).toBe('acme/acme-web');
-    expect(getRepo('acme', 'missing', { execFn })).toBe(null);
-    expect(getPages('acme', 'acme-web', { execFn }).cname).toBe('acme.com');
-    expect(getPages('acme', 'missing', { execFn })).toBe(null);
+    assert.strictEqual(getRepo('acme', 'acme-web', { execFn }).full_name, 'acme/acme-web');
+    assert.strictEqual(getRepo('acme', 'missing', { execFn }), null);
+    assert.strictEqual(getPages('acme', 'acme-web', { execFn }).cname, 'acme.com');
+    assert.strictEqual(getPages('acme', 'missing', { execFn }), null);
   });
 
   test('ensureRepo: a missing repo is created at the declared visibility', () => {
@@ -109,8 +109,8 @@ describe('github-repo', () => {
       { execFn },
     );
 
-    expect(result).toStrictEqual({ created: true, changed: false, planned: ['create acme/acme-web (public)'] });
-    expect(calls[1].args).toStrictEqual([
+    assert.deepStrictEqual(result, { created: true, changed: false, planned: ['create acme/acme-web (public)'] });
+    assert.deepStrictEqual(calls[1].args, [
       'repo', 'create', 'acme/acme-web', '--public', '--description', 'Acme website', '--homepage', 'https://acme.com',
     ]);
   });
@@ -126,8 +126,8 @@ describe('github-repo', () => {
       { execFn, dryRun: true },
     );
 
-    expect(result.planned).toStrictEqual(['create acme/acme-web (public: free plan)']);
-    expect(ensureRepo({ owner: 'acme', name: 'acme-web', private: false }, { execFn, dryRun: true }).planned, 'no reason, no colon: the line is the plain one every other role prints').toStrictEqual(['create acme/acme-web (public)']);
+    assert.deepStrictEqual(result.planned, ['create acme/acme-web (public: free plan)']);
+    assert.deepStrictEqual(ensureRepo({ owner: 'acme', name: 'acme-web', private: false }, { execFn, dryRun: true }).planned, ['create acme/acme-web (public)'], 'no reason, no colon: the line is the plain one every other role prints');
   });
 
   test('ensureRepo: a repo that must carry a commit asks for one (the releases repo)', () => {
@@ -135,7 +135,7 @@ describe('github-repo', () => {
 
     ensureRepo({ owner: 'acme', name: 'acme-releases', private: false, autoInit: true }, { execFn });
 
-    expect(calls[1].args).toStrictEqual(['repo', 'create', 'acme/acme-releases', '--public', '--add-readme']);
+    assert.deepStrictEqual(calls[1].args, ['repo', 'create', 'acme/acme-releases', '--public', '--add-readme']);
   });
 
   test('ensureRepo: an existing repo is reconciled to the visibility and homepage it should have', () => {
@@ -149,11 +149,11 @@ describe('github-repo', () => {
       { execFn },
     );
 
-    expect(result.created).toBe(false);
-    expect(result.changed).toBe(true);
-    expect(result.planned).toStrictEqual(['acme/acme-web: private -> public', 'acme/acme-web: homepage -> https://acme.com']);
+    assert.strictEqual(result.created, false);
+    assert.strictEqual(result.changed, true);
+    assert.deepStrictEqual(result.planned, ['acme/acme-web: private -> public', 'acme/acme-web: homepage -> https://acme.com']);
     // Typed with -F so the boolean arrives as a real JSON boolean, not "false".
-    expect(calls[1].args).toStrictEqual([
+    assert.deepStrictEqual(calls[1].args, [
       'api', 'repos/acme/acme-web', '-X', 'PATCH', '-F', 'private=false', '-f', 'homepage=https://acme.com',
     ]);
   });
@@ -163,19 +163,19 @@ describe('github-repo', () => {
 
     const result = ensureRepo({ owner: 'acme', name: 'acme-web', private: true, homepage: 'https://old.acme.com' }, { execFn });
 
-    expect(result).toStrictEqual({ created: false, changed: false, planned: [] });
-    expect(calls.length, 'the read alone: nothing to write').toBe(1);
+    assert.deepStrictEqual(result, { created: false, changed: false, planned: [] });
+    assert.strictEqual(calls.length, 1, 'the read alone: nothing to write');
   });
 
   test('ensureRepo: a dry run is the PLAN, with nothing touched', () => {
     const create = ghStub({});
-    expect(ensureRepo({ owner: 'acme', name: 'acme-web', private: false }, { dryRun: true, execFn: create.execFn })).toStrictEqual({ created: false, changed: false, planned: ['create acme/acme-web (public)'] });
-    expect(create.calls.length, 'the existence read only').toBe(1);
+    assert.deepStrictEqual(ensureRepo({ owner: 'acme', name: 'acme-web', private: false }, { dryRun: true, execFn: create.execFn }), { created: false, changed: false, planned: ['create acme/acme-web (public)'] });
+    assert.strictEqual(create.calls.length, 1, 'the existence read only');
 
     const reconcile = ghStub({ 'api repos/acme/acme-web': REPO });
     const result = ensureRepo({ owner: 'acme', name: 'acme-web', private: false }, { dryRun: true, execFn: reconcile.execFn });
-    expect(result).toStrictEqual({ created: false, changed: false, planned: ['acme/acme-web: private -> public'] });
-    expect(reconcile.calls.length, 'no PATCH under a dry run').toBe(1);
+    assert.deepStrictEqual(result, { created: false, changed: false, planned: ['acme/acme-web: private -> public'] });
+    assert.strictEqual(reconcile.calls.length, 1, 'no PATCH under a dry run');
   });
 
   test('ensurePages: pending until the branch the first deploy pushes exists', () => {
@@ -187,9 +187,9 @@ describe('github-repo', () => {
       { execFn, logger: { log: (line) => heard.push(line) } },
     );
 
-    expect(result).toStrictEqual({ created: false, changed: false, planned: [], pending: true });
-    expect(heard.some((line) => line.includes('Pages configures after the first deploy')), heard.join(' | ')).toBeTruthy();
-    expect(calls.map((call) => call.args.join(' '))).toStrictEqual(['api repos/acme/acme-web/branches/gh-pages']);
+    assert.deepStrictEqual(result, { created: false, changed: false, planned: [], pending: true });
+    assert.ok(heard.some((line) => line.includes('Pages configures after the first deploy')), heard.join(' | '));
+    assert.deepStrictEqual(calls.map((call) => call.args.join(' ')), ['api repos/acme/acme-web/branches/gh-pages']);
   });
 
   test('ensurePages: the branch exists and Pages is off, so it is turned on at the custom domain', () => {
@@ -201,9 +201,9 @@ describe('github-repo', () => {
 
     const result = ensurePages({ owner: 'acme', name: 'acme-web', cname: 'acme.com' }, { execFn, logger: quiet });
 
-    expect(result.created).toBe(true);
-    expect(result.planned).toStrictEqual(['pages acme/acme-web: gh-pages -> acme.com']);
-    expect(calls.map((call) => call.args.join(' '))).toStrictEqual([
+    assert.strictEqual(result.created, true);
+    assert.deepStrictEqual(result.planned, ['pages acme/acme-web: gh-pages -> acme.com']);
+    assert.deepStrictEqual(calls.map((call) => call.args.join(' ')), [
       'api repos/acme/acme-web/branches/gh-pages',
       'api repos/acme/acme-web/pages',
       'api repos/acme/acme-web/pages -X POST -f source[branch]=gh-pages -f source[path]=/',
@@ -216,8 +216,8 @@ describe('github-repo', () => {
       'api repos/acme/acme-web/branches/gh-pages': '{"name":"gh-pages"}',
       'api repos/acme/acme-web/pages': JSON.stringify({ cname: 'acme.com', source: { branch: 'gh-pages' } }),
     });
-    expect(ensurePages({ owner: 'acme', name: 'acme-web', cname: 'acme.com' }, { execFn: converged.execFn, logger: quiet })).toStrictEqual({ created: false, changed: false, planned: [] });
-    expect(converged.calls.length, 'two reads, no writes').toBe(2);
+    assert.deepStrictEqual(ensurePages({ owner: 'acme', name: 'acme-web', cname: 'acme.com' }, { execFn: converged.execFn, logger: quiet }), { created: false, changed: false, planned: [] });
+    assert.strictEqual(converged.calls.length, 2, 'two reads, no writes');
 
     const drifted = ghStub({
       'api repos/acme/acme-web/branches/gh-pages': '{"name":"gh-pages"}',
@@ -225,46 +225,46 @@ describe('github-repo', () => {
       'api repos/acme/acme-web/pages -X PUT -f cname=acme.com': '{}',
     });
     const result = ensurePages({ owner: 'acme', name: 'acme-web', cname: 'acme.com' }, { execFn: drifted.execFn, logger: quiet });
-    expect(result.changed).toBe(true);
-    expect(result.planned).toStrictEqual(['pages acme/acme-web: domain -> acme.com']);
+    assert.strictEqual(result.changed, true);
+    assert.deepStrictEqual(result.planned, ['pages acme/acme-web: domain -> acme.com']);
 
     const dry = ghStub({
       'api repos/acme/acme-web/branches/gh-pages': '{"name":"gh-pages"}',
       'api repos/acme/acme-web/pages': JSON.stringify({ cname: 'old.acme.com', source: { branch: 'gh-pages' } }),
     });
     const plan = ensurePages({ owner: 'acme', name: 'acme-web', cname: 'acme.com' }, { dryRun: true, execFn: dry.execFn, logger: quiet });
-    expect(plan).toStrictEqual({ created: false, changed: false, planned: ['pages acme/acme-web: domain -> acme.com'] });
-    expect(dry.calls.length, 'no PUT under a dry run').toBe(2);
+    assert.deepStrictEqual(plan, { created: false, changed: false, planned: ['pages acme/acme-web: domain -> acme.com'] });
+    assert.strictEqual(dry.calls.length, 2, 'no PUT under a dry run');
   });
 
   test('ownerPlan: the paid plan reads through; a free org and a USER owner both read free', () => {
     const team = ghStub({ 'api orgs/acme': JSON.stringify({ plan: { name: 'team' } }) });
-    expect(ownerPlan('acme', { execFn: team.execFn })).toBe('team');
+    assert.strictEqual(ownerPlan('acme', { execFn: team.execFn }), 'team');
 
     const free = ghStub({ 'api orgs/acme': JSON.stringify({ plan: { name: 'free' } }) });
-    expect(ownerPlan('acme', { execFn: free.execFn })).toBe('free');
+    assert.strictEqual(ownerPlan('acme', { execFn: free.execFn }), 'free');
 
     // A user account is not an org, so `orgs/<owner>` 404s: it cannot host a
     // private Pages site either, and guessing the other way publishes a site the
     // brand meant to keep private.
     const user = ghStub({});
-    expect(ownerPlan('ianwieds', { execFn: user.execFn })).toBe('free');
+    assert.strictEqual(ownerPlan('ianwieds', { execFn: user.execFn }), 'free');
 
     const planless = ghStub({ 'api orgs/acme': '{}' });
-    expect(ownerPlan('acme', { execFn: planless.execFn })).toBe('free');
+    assert.strictEqual(ownerPlan('acme', { execFn: planless.execFn }), 'free');
   });
 
   test('ghState: a gh whose --version fails is missing, and assertGhReady throws the install line', () => {
     const { execFn } = probeStub({ version: false });
 
-    expect(ghState({ execFn })).toBe('missing');
+    assert.strictEqual(ghState({ execFn }), 'missing');
     assert.throws(() => assertGhReady({ execFn }), (error) => error.message.includes(INSTALL_LINE));
   });
 
   test('ghState: an installed gh whose `gh api user` fails is signed out, and assertGhReady names gh auth login and GH_TOKEN', () => {
     const { execFn } = probeStub({ apiUser: false });
 
-    expect(ghState({ execFn })).toBe('signed-out');
+    assert.strictEqual(ghState({ execFn }), 'signed-out');
     assert.throws(() => assertGhReady({ execFn }), (error) => error.message.includes('gh auth login (or set GH_TOKEN in the brand .env)'));
   });
 
@@ -281,17 +281,17 @@ describe('github-repo', () => {
   test('ghState: both probes passing is ready, and assertGhReady returns', () => {
     const { calls, execFn } = probeStub({});
 
-    expect(ghState({ execFn })).toBe('ready');
-    expect(() => assertGhReady({ execFn })).not.toThrow();
-    expect(calls.slice(0, 2), 'the two probes, in order').toStrictEqual([['gh', '--version'], ['gh', 'api', 'user']]);
+    assert.strictEqual(ghState({ execFn }), 'ready');
+    assert.doesNotThrow(() => assertGhReady({ execFn }));
+    assert.deepStrictEqual(calls.slice(0, 2), [['gh', '--version'], ['gh', 'api', 'user']], 'the two probes, in order');
   });
 
   test('ghState: a working GH_TOKEN that `gh auth status` refuses is ready, and auth status is never asked', () => {
     const { calls, execFn } = probeStub({ authStatus: false });
 
-    expect(ghState({ execFn })).toBe('ready');
+    assert.strictEqual(ghState({ execFn }), 'ready');
     assertGhReady({ execFn });
-    expect(calls.length > 0, 'the state was probed').toBeTruthy();
-    expect(!calls.some((call) => call.includes('auth') && call.includes('status')), JSON.stringify(calls)).toBeTruthy();
+    assert.ok(calls.length > 0, 'the state was probed');
+    assert.ok(!calls.some((call) => call.includes('auth') && call.includes('status')), JSON.stringify(calls));
   });
 });

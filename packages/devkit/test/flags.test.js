@@ -4,7 +4,8 @@
  * the work on a verb that reports by default. No other spelling of either
  * side is declared. The tables are the CLIs' real exports.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const path = require('path');
 
 const PACKAGES = path.join(__dirname, '..', '..');
@@ -23,22 +24,22 @@ const RETIRED = ['apply', 'write', 'check'];
 describe('flags', () => {
   test('flags: no CLI declares a retired switch spelling', () => {
     for (const [cli, flags] of Object.entries(TABLES)) {
-      expect(Array.isArray(flags) && flags.length > 0, `${cli} exports its BOOLEAN_FLAGS`).toBeTruthy();
+      assert.ok(Array.isArray(flags) && flags.length > 0, `${cli} exports its BOOLEAN_FLAGS`);
       for (const flag of RETIRED) {
-        expect(!flags.includes(flag), `${cli} declares --${flag}: the switches are --dry-run and --execute only`).toBeTruthy();
+        assert.ok(!flags.includes(flag), `${cli} declares --${flag}: the switches are --dry-run and --execute only`);
       }
     }
   });
 
   test('flags: --execute is the manager\'s alone (migrate and the --migration lane report by default)', () => {
     const declaring = Object.keys(TABLES).filter((cli) => TABLES[cli].includes('execute'));
-    expect(declaring).toStrictEqual(['@omega.js/manager']);
+    assert.deepStrictEqual(declaring, ['@omega.js/manager']);
   });
 
   test('flags: every CLI declares --dry-run (each owns a verb that acts by default and plans under it)', () => {
     // `update` is owned by all five, and each honors --dry-run for it
     for (const [cli, flags] of Object.entries(TABLES)) {
-      expect(flags.includes('dry-run'), `${cli} declares --dry-run`).toBeTruthy();
+      assert.ok(flags.includes('dry-run'), `${cli} declares --dry-run`);
     }
   });
 });

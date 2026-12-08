@@ -7,7 +7,8 @@
  *
  * Run: node --test scripts/package-docs.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,14 +25,14 @@ describe('package-docs', () => {
   test('no package but the manager has a docs/ folder on disk', () => {
     const folders = fs.readdirSync(path.join(ROOT, 'packages'))
       .filter((name) => name !== 'manager' && fs.existsSync(path.join(ROOT, 'packages', name, 'docs')));
-    expect(folders, 'a leftover generated docs/ from an old prepare: delete it (docs live in docs/<framework>/)').toStrictEqual([]);
+    assert.deepStrictEqual(folders, [], 'a leftover generated docs/ from an old prepare: delete it (docs live in docs/<framework>/)');
   });
 
   test('no package but the manager tracks a docs/ folder', () => {
     const tracked = git(['ls-files', '-z', '--', 'packages/*/docs/'])
       .split('\0')
       .filter((file) => PACKAGE_DOCS.test(file) && file.match(PACKAGE_DOCS)[1] !== 'manager');
-    expect(tracked, 'these docs belong in docs/<framework>/').toStrictEqual([]);
+    assert.deepStrictEqual(tracked, [], 'these docs belong in docs/<framework>/');
   });
 
   test('no tracked file outside CHANGELOG.md names a package docs/ path', () => {
@@ -42,6 +43,6 @@ describe('package-docs', () => {
       // git grep exits 1 when nothing matches, which is the passing case.
       if (error.status !== 1) throw error;
     }
-    expect(hits.split('\n').filter(Boolean), 'point these at docs/<framework>/').toStrictEqual([]);
+    assert.deepStrictEqual(hits.split('\n').filter(Boolean), [], 'point these at docs/<framework>/');
   });
 });

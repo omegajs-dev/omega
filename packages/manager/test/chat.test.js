@@ -8,7 +8,8 @@
  * management, agent diff-sync with leaf masks, the owner-plan
  * reconciliation through the shared lib, and the dry-run guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const { mkdtempSync, mkdirSync, writeFileSync } = fs;
 const { tmpdir } = require('node:os');
@@ -137,8 +138,8 @@ const WRITEBACK_CONFIG = `{
 describe('chat', () => {
   // ─── Registry / defaults pins ────────────────────────────────────────────────
   test('chat: registered after forms with the chat + user operations', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('forms') + 1]).toBe('chat');
-    expect(OPERATIONS.chat.map((o) => o.name)).toStrictEqual(['chat', 'user']);
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('forms') + 1], 'chat');
+    assert.deepStrictEqual(OPERATIONS.chat.map((o) => o.name), ['chat', 'user']);
   });
 
   // #23 D4 — ONE chatsy home. The dotted path pinned here is the SAME string
@@ -147,26 +148,26 @@ describe('chat', () => {
   test('chat: the agent id lands at inbound.chat.providers.chatsy.agentId — the path the client reads', () => {
     const source = fs.readFileSync(require.resolve('../src/services/chat/index.js'), 'utf8');
 
-    expect(source.includes("landValue(context, 'inbound.chat.providers.chatsy.agentId'"), 'the mint writeback lands the ONE path').toBeTruthy();
-    expect(source.includes("path: 'inbound.chat.providers.chatsy.agentId'"), 'the interactive flow lands the ONE path').toBeTruthy();
-    expect(source.includes("disablePath: 'inbound.chat.providers.chatsy'"), 'Disable writes false at the section, not at a stale top-level key').toBeTruthy();
-    expect(!/'chatsy\.agentId'/.test(source), 'no bare chatsy.* path survives').toBeTruthy();
+    assert.ok(source.includes("landValue(context, 'inbound.chat.providers.chatsy.agentId'"), 'the mint writeback lands the ONE path');
+    assert.ok(source.includes("path: 'inbound.chat.providers.chatsy.agentId'"), 'the interactive flow lands the ONE path');
+    assert.ok(source.includes("disablePath: 'inbound.chat.providers.chatsy'"), 'Disable writes false at the section, not at a stale top-level key');
+    assert.ok(!/'chatsy\.agentId'/.test(source), 'no bare chatsy.* path survives');
   });
 
   test('chat: the widget settings share the provisioning home — schema-declared, one place', () => {
     const { SHARED_SCHEMA } = require('@omega.js/config');
     const paths = SHARED_SCHEMA.map((entry) => entry.path);
 
-    expect(paths.includes('inbound.chat.providers.chatsy.agentId')).toBeTruthy();
-    expect(paths.includes('inbound.chat.providers.chatsy.settings')).toBeTruthy();
+    assert.ok(paths.includes('inbound.chat.providers.chatsy.agentId'));
+    assert.ok(paths.includes('inbound.chat.providers.chatsy.settings'));
   });
 
   test('chat: defaults carry no agentId, Chatsy\'s top tier, and no company sponsorship URL', () => {
-    expect(DEFAULTS.inbound.chat.providers.chatsy.enabled).toBe(true);
-    expect(DEFAULTS.inbound.chat.providers.chatsy.updateAgentInfo).toBe(true);
-    expect(DEFAULTS.inbound.chat.providers.chatsy.agentId).toBe(null);
-    expect(DEFAULTS.inbound.chat.providers.chatsy.plan).toStrictEqual({ id: 'max', name: 'Max' });
-    expect(DEFAULTS.inbound.chat.providers.chatsy.sponsorshipsUrl).toBe(null);
+    assert.strictEqual(DEFAULTS.inbound.chat.providers.chatsy.enabled, true);
+    assert.strictEqual(DEFAULTS.inbound.chat.providers.chatsy.updateAgentInfo, true);
+    assert.strictEqual(DEFAULTS.inbound.chat.providers.chatsy.agentId, null);
+    assert.deepStrictEqual(DEFAULTS.inbound.chat.providers.chatsy.plan, { id: 'max', name: 'Max' });
+    assert.strictEqual(DEFAULTS.inbound.chat.providers.chatsy.sponsorshipsUrl, null);
   });
 
   // ─── Baseline knowledge generation ───────────────────────────────────────────
@@ -175,10 +176,10 @@ describe('chat', () => {
 
     // omega-manager replaced {website} BEFORE inserting pricing, so agents
     // shipped with a literal "{website}/pricing" — the port replaces it last
-    expect(knowledge.match(/\{[a-zA-Z]+\}/g)).toStrictEqual(null);
-    expect(knowledge.includes(`Company Description: ${DESCRIPTION}`)).toBeTruthy();
-    expect(knowledge.includes(`${URL}/pricing`)).toBeTruthy();
-    expect(knowledge.includes('- Plus ($10/month or $100/year) (14-day free trial)')).toBeTruthy();
+    assert.deepStrictEqual(knowledge.match(/\{[a-zA-Z]+\}/g), null);
+    assert.ok(knowledge.includes(`Company Description: ${DESCRIPTION}`));
+    assert.ok(knowledge.includes(`${URL}/pricing`));
+    assert.ok(knowledge.includes('- Plus ($10/month or $100/year) (14-day free trial)'));
   });
 
   test('chat: pricing quotes the CATALOG\'s own words, formats free/unlimited, and skips archived ones', () => {
@@ -197,44 +198,44 @@ describe('chat', () => {
       ],
     }));
 
-    expect(knowledge.includes('- Free (free)')).toBeTruthy();
-    expect(knowledge.includes('- Pro ($5/month) - unlimited API Requests, 3 Seats, Priority support'), knowledge).toBeTruthy();
-    expect(!knowledge.includes('sso'), 'a value of false is not part of the tier and is never mentioned').toBeTruthy();
-    expect(!knowledge.includes('- Old')).toBeTruthy();
+    assert.ok(knowledge.includes('- Free (free)'));
+    assert.ok(knowledge.includes('- Pro ($5/month) - unlimited API Requests, 3 Seats, Priority support'), knowledge);
+    assert.ok(!knowledge.includes('sso'), 'a value of false is not part of the tier and is never mentioned');
+    assert.ok(!knowledge.includes('- Old'));
   });
 
   test('chat: the sponsorships URL is config — default {website}/contact, not the company page', () => {
     const defaulted = getBaselineKnowledge(brandConfig());
-    expect(defaulted.includes(`Direct users to submit requests at ${URL}/contact`)).toBeTruthy();
-    expect(!defaulted.includes('itwcreativeworks.com')).toBeTruthy();
+    assert.ok(defaulted.includes(`Direct users to submit requests at ${URL}/contact`));
+    assert.ok(!defaulted.includes('itwcreativeworks.com'));
 
     const overridden = getBaselineKnowledge(brandConfig({ chatsy: { sponsorshipsUrl: 'https://parent.test/sponsorship' } }));
-    expect(overridden.includes('Direct users to submit requests at https://parent.test/sponsorship')).toBeTruthy();
+    assert.ok(overridden.includes('Direct users to submit requests at https://parent.test/sponsorship'));
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('chat: chatsy.enabled = false skips the service', async () => {
     const result = await runService(brandConfig({ chatsy: { enabled: false } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/inbound\.chat\.providers\.chatsy\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /inbound\.chat\.providers\.chatsy\.enabled/);
   });
 
   test('chat: scalar chatsy: false skips the service', async () => {
     const result = await runService(brandConfig({ chatsy: false }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/inbound\.chat\.providers\.chatsy\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /inbound\.chat\.providers\.chatsy\.enabled/);
   });
 
   test('chat: a shared agent managed by another brand skips the service', async () => {
     const result = await runService(brandConfig({ chatsy: { updateAgentInfo: false } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/updateAgentInfo/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /updateAgentInfo/);
   });
 
   test('chat: skips without a web target (the widget lives on the website)', async () => {
     const result = await runService(brandConfig({ targets: { backend: { type: 'backend' } } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/no web target/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no web target/);
   });
 
   // The gate is by TYPE (#886): a brand may name its web target anything
@@ -242,19 +243,19 @@ describe('chat', () => {
     const config = brandConfig({ targets: { site: { type: 'web' }, api: { type: 'backend' } } });
     const result = await runService(config, { db: fakeDb(convergedResponses(config)) });
 
-    expect(result.status).not.toBe('skipped');
+    assert.notStrictEqual(result.status, 'skipped');
   });
 
   test('chat: skips without chatsy.agentId', async () => {
     const result = await runService(brandConfig({ chatsy: { agentId: null } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/inbound\.chat\.providers\.chatsy\.agentId/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /inbound\.chat\.providers\.chatsy\.agentId/);
   });
 
   test('chat: skips without CHATSY_SERVICE_ACCOUNT in .env', async () => {
     const result = await runService(brandConfig()); // no injected db → the creds check applies
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/CHATSY_SERVICE_ACCOUNT/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /CHATSY_SERVICE_ACCOUNT/);
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
@@ -264,13 +265,13 @@ describe('chat', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(db.reads()).toStrictEqual([`agents/${AGENT_ID}`, `agents/${AGENT_ID}`, `users/${OWNER_UID}`]);
-    expect(result.state.agentId).toBe(AGENT_ID);
-    expect(result.state.accountId).toBe(OWNER_UID);
-    expect(result.output.chat.synced).toBe(true);
-    expect(result.output.user.synced).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.deepStrictEqual(db.reads(), [`agents/${AGENT_ID}`, `agents/${AGENT_ID}`, `users/${OWNER_UID}`]);
+    assert.strictEqual(result.state.agentId, AGENT_ID);
+    assert.strictEqual(result.state.accountId, OWNER_UID);
+    assert.strictEqual(result.output.chat.synced, true);
+    assert.strictEqual(result.output.user.synced, true);
   });
 
   test('chat: Chatsy-owned agent fields (owner, id, metadata) do not count as drift', async () => {
@@ -280,8 +281,8 @@ describe('chat', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
   });
 
   // ─── chat ────────────────────────────────────────────────────────────────────
@@ -292,12 +293,12 @@ describe('chat', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const [path, data, fieldPaths] = db.mutations()[0].args;
-    expect(path).toBe(`agents/${AGENT_ID}`);
-    expect(data.name).toBe(`${BRAND_NAME} Support`);
-    expect(data.settings.agent.image).toBe(BRANDMARK);
-    expect(fieldPaths).toStrictEqual([
+    assert.strictEqual(path, `agents/${AGENT_ID}`);
+    assert.strictEqual(data.name, `${BRAND_NAME} Support`);
+    assert.strictEqual(data.settings.agent.image, BRANDMARK);
+    assert.deepStrictEqual(fieldPaths, [
       'name',
       'settings.welcomeMessage',
       'settings.agent.language',
@@ -308,7 +309,7 @@ describe('chat', () => {
       'settings.brand.website',
       'settings.brand.knowledge',
     ]);
-    expect(result.output.chat.updated).toBe(true);
+    assert.strictEqual(result.output.chat.updated, true);
   });
 
   test('chat: without a brandmark the agent image is not managed at all', async () => {
@@ -320,8 +321,8 @@ describe('chat', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
   });
 
   test('chat: config/chatsy.md is appended to the baseline with {website} replaced', async () => {
@@ -336,10 +337,10 @@ describe('chat', () => {
 
     const result = await runService(config, { db, brandRoot });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const [, data] = db.mutations()[0].args;
-    expect(data.settings.brand.knowledge).toBe(expected.settings.brand.knowledge);
-    expect(data.settings.brand.knowledge.endsWith(`Extra facts live at ${URL}/docs`)).toBeTruthy();
+    assert.strictEqual(data.settings.brand.knowledge, expected.settings.brand.knowledge);
+    assert.ok(data.settings.brand.knowledge.endsWith(`Extra facts live at ${URL}/docs`));
   });
 
   test('chat: an agentId pointing at no document errors instead of creating an orphan', async () => {
@@ -347,10 +348,10 @@ describe('chat', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('error');
-    expect(db.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(db.mutations(), []);
     // stopOnError: the user operation never runs after the chat error
-    expect(db.reads()).toStrictEqual([`agents/${AGENT_ID}`]);
+    assert.deepStrictEqual(db.reads(), [`agents/${AGENT_ID}`]);
   });
 
   // ─── user ────────────────────────────────────────────────────────────────────
@@ -363,8 +364,8 @@ describe('chat', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations().map((c) => c.args), [[
       `users/${OWNER_UID}`,
       { subscription: subscription() },
       [
@@ -378,8 +379,8 @@ describe('chat', () => {
         'subscription.payment.orderId',
       ],
     ]]);
-    expect(result.output.user.updated).toBe(true);
-    expect(result.state.accountId).toBe(OWNER_UID);
+    assert.strictEqual(result.output.user.updated, true);
+    assert.strictEqual(result.state.accountId, OWNER_UID);
   });
 
   test('chat: chatsy.plan overrides the default tier', async () => {
@@ -391,9 +392,9 @@ describe('chat', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()[0].args[1].subscription.product).toStrictEqual({ id: 'pro', name: 'Pro' });
-    expect(result.output.user.plan).toBe('pro');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations()[0].args[1].subscription.product, { id: 'pro', name: 'Pro' });
+    assert.strictEqual(result.output.user.plan, 'pro');
   });
 
   test('chat: an agent without an owner field errors the user operation', async () => {
@@ -404,9 +405,9 @@ describe('chat', () => {
 
     const result = await runService(config, { db });
 
-    expect(result.status).toBe('error');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(result.output.chat.synced).toBe(true); // the chat op itself passed
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.strictEqual(result.output.chat.synced, true); // the chat op itself passed
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
@@ -420,12 +421,12 @@ describe('chat', () => {
 
     const result = await runService(config, { db, options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(result.output.chat.planned).toBe('update');
-    expect(result.output.user.planned).toBe('max');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.strictEqual(result.output.chat.planned, 'update');
+    assert.strictEqual(result.output.user.planned, 'max');
     // no durable state lands in a dry run
-    expect(result.state).toBe(null);
+    assert.strictEqual(result.state, null);
   });
 
   test('setup: interactive run lands the pasted agent id in omega.json5 and proceeds', async () => {
@@ -442,11 +443,11 @@ describe('chat', () => {
       await tty.answer('Chatsy agent ID:', `${AGENT_ID}\r`);
       const result = await run;
 
-      expect(result.state.agentId).toBe(AGENT_ID); // the landed id drove the run
-      expect(opened).toStrictEqual(['https://chatsy.ai']);
+      assert.strictEqual(result.state.agentId, AGENT_ID); // the landed id drove the run
+      assert.deepStrictEqual(opened, ['https://chatsy.ai']);
       const written = readConfigSource(brandRoot);
-      expect(written.includes(`agentId: "${AGENT_ID}"`)).toBeTruthy();
-      expect(written.includes('// agentId lands here')).toBeTruthy(); // comment survived
+      assert.ok(written.includes(`agentId: "${AGENT_ID}"`));
+      assert.ok(written.includes('// agentId lands here')); // comment survived
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -463,8 +464,8 @@ describe('chat', () => {
       await tty.answer('Set up now?', `${DOWN_KEY}${DOWN_KEY}\r`); // Disable (stop prompting)
       const result = await run;
 
-      expect(result.status).toBe('skipped');
-      expect(readConfigSource(brandRoot).includes('inbound: { chat: { providers: { chatsy: false } } }, // agentId lands here')).toBeTruthy();
+      assert.strictEqual(result.status, 'skipped');
+      assert.ok(readConfigSource(brandRoot).includes('inbound: { chat: { providers: { chatsy: false } } }, // agentId lands here'));
     } finally {
       tty.close();
     }
@@ -506,12 +507,12 @@ describe('chat', () => {
       chatsyAuthAdmin: authAdmin,
     });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const agentId = result.state.agentId;
-    expect(agentId, 'minted id matches the product convention').toMatch(/^[A-Za-z0-9]{14}$/);
-    expect(docs[`agents/${agentId}`].owner, 'minted agent owned by the new user').toBe('uid_minted2');
-    expect(docs['users/uid_minted2'], 'product user doc written').toBeTruthy();
-    expect(docs['users/uid_minted2'].api.privateKey, 'real api key generated').toMatch(/^[A-Za-z0-9]{43}$/);
-    expect(readConfigSource(brandRoot).includes(`agentId: "${agentId}"`), 'minted id written back').toBeTruthy();
+    assert.match(agentId, /^[A-Za-z0-9]{14}$/, 'minted id matches the product convention');
+    assert.strictEqual(docs[`agents/${agentId}`].owner, 'uid_minted2', 'minted agent owned by the new user');
+    assert.ok(docs['users/uid_minted2'], 'product user doc written');
+    assert.match(docs['users/uid_minted2'].api.privateKey, /^[A-Za-z0-9]{43}$/, 'real api key generated');
+    assert.ok(readConfigSource(brandRoot).includes(`agentId: "${agentId}"`), 'minted id written back');
   });
 });

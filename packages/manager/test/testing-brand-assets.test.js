@@ -4,7 +4,8 @@
  * and brandmark asked for; a miss fails naming the URL, and a dry run lists
  * the probes instead of making them.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -33,30 +34,30 @@ describe('testing-brand-assets', () => {
   test('testing: a brandmark source → the live favicon and brandmark are probed after the homepage, 200 passes', async () => {
     const { report, fetch } = await runAssetProbes({ responses: { [FAVICON]: { status: 200 }, [BRANDMARK]: { status: 200 } } });
 
-    expect(report.status).toBe('success');
-    expect([fetch.calls[0], ...fetch.calls.slice(1).sort()], 'the homepage first').toStrictEqual([HOMEPAGE, BRANDMARK, FAVICON]);
+    assert.strictEqual(report.status, 'success');
+    assert.deepStrictEqual([fetch.calls[0], ...fetch.calls.slice(1).sort()], [HOMEPAGE, BRANDMARK, FAVICON], 'the homepage first');
   });
 
   test('testing: a live brand asset answering 404 fails the service, naming the URL', async () => {
     const { report } = await runAssetProbes({ responses: { [FAVICON]: { status: 200 }, [BRANDMARK]: { status: 404 } } });
 
-    expect(report.status).toBe('error');
+    assert.strictEqual(report.status, 'error');
     const { failed } = report.output.results;
-    expect(failed.length === 1 && failed[0].error.includes(BRANDMARK), JSON.stringify(failed)).toBeTruthy();
+    assert.ok(failed.length === 1 && failed[0].error.includes(BRANDMARK), JSON.stringify(failed));
   });
 
   test('testing: no logo sources → neither asset is probed', async () => {
     const { report, fetch } = await runAssetProbes({ logo: [] });
 
-    expect(report.status).toBe('success');
-    expect(fetch.calls).toStrictEqual([HOMEPAGE]);
+    assert.strictEqual(report.status, 'success');
+    assert.deepStrictEqual(fetch.calls, [HOMEPAGE]);
   });
 
   test('testing: a wordmark with no brandmark source → neither asset is probed', async () => {
     const { report, fetch } = await runAssetProbes({ logo: ['wordmark.svg'] });
 
-    expect(report.status).toBe('success');
-    expect(fetch.calls).toStrictEqual([HOMEPAGE]);
+    assert.strictEqual(report.status, 'success');
+    assert.deepStrictEqual(fetch.calls, [HOMEPAGE]);
   });
 
   test('testing: dry-run with a brandmark source lists both asset probes and fetches nothing', async () => {
@@ -70,9 +71,9 @@ describe('testing-brand-assets', () => {
       console.log = originalLog;
     }
 
-    expect(fetch.calls).toStrictEqual([]);
+    assert.deepStrictEqual(fetch.calls, []);
     for (const url of [FAVICON, BRANDMARK]) {
-      expect(lines.some((line) => line.includes('would') && line.includes(url)), `a would-line for ${url}`).toBeTruthy();
+      assert.ok(lines.some((line) => line.includes('would') && line.includes(url)), `a would-line for ${url}`);
     }
   });
 });

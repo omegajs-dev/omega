@@ -7,7 +7,8 @@
  * every caller at once.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { EMAIL_PROVIDERS, emailProvider, emailProviderForRole } = require('../src/index.js');
 
 const ROLES = ['campaigns', 'newsletter'];
@@ -19,62 +20,62 @@ describe('email-providers', () => {
     const sendgrid = emailProvider('sendgrid');
     const beehiiv = emailProvider('beehiiv');
 
-    expect({ id: sendgrid.id, role: sendgrid.role, envKey: sendgrid.envKey }).toStrictEqual({ id: 'sendgrid', role: 'campaigns', envKey: 'SENDGRID_API_KEY' });
-    expect({ id: beehiiv.id, role: beehiiv.role, envKey: beehiiv.envKey }).toStrictEqual({ id: 'beehiiv', role: 'newsletter', envKey: 'BEEHIIV_API_KEY' });
-    expect(rows().map((row) => row.id).sort()).toStrictEqual(['beehiiv', 'sendgrid']);
+    assert.deepStrictEqual({ id: sendgrid.id, role: sendgrid.role, envKey: sendgrid.envKey }, { id: 'sendgrid', role: 'campaigns', envKey: 'SENDGRID_API_KEY' });
+    assert.deepStrictEqual({ id: beehiiv.id, role: beehiiv.role, envKey: beehiiv.envKey }, { id: 'beehiiv', role: 'newsletter', envKey: 'BEEHIIV_API_KEY' });
+    assert.deepStrictEqual(rows().map((row) => row.id).sort(), ['beehiiv', 'sendgrid']);
   });
 
   test('the fields each provider stores natively are the lists today', () => {
     // SendGrid keeps first/last name in its reserved contact columns; Beehiiv
     // tracks country and UTM source itself.
-    expect([...emailProvider('sendgrid').nativeFields].sort()).toStrictEqual(['user_personal_name_first', 'user_personal_name_last']);
-    expect([...emailProvider('beehiiv').nativeFields].sort()).toStrictEqual(['user_attribution_utm_source', 'user_personal_country']);
+    assert.deepStrictEqual([...emailProvider('sendgrid').nativeFields].sort(), ['user_personal_name_first', 'user_personal_name_last']);
+    assert.deepStrictEqual([...emailProvider('beehiiv').nativeFields].sort(), ['user_attribution_utm_source', 'user_personal_country']);
   });
 
   test('every row names the operations its role\'s callers use', () => {
     for (const row of rows()) {
-      expect(Array.isArray(row.operations) && row.operations.length > 0, `${row.id} lists its operations`).toBeTruthy();
-      row.operations.forEach((name) => expect(typeof name, `${row.id} operation names are strings`).toBe('string'));
+      assert.ok(Array.isArray(row.operations) && row.operations.length > 0, `${row.id} lists its operations`);
+      row.operations.forEach((name) => assert.strictEqual(typeof name, 'string', `${row.id} operation names are strings`));
     }
   });
 
   test('each role is served by exactly one provider, and the role lookup answers that row', () => {
-    expect([...new Set(rows().map((row) => row.role))].sort()).toStrictEqual(ROLES);
+    assert.deepStrictEqual([...new Set(rows().map((row) => row.role))].sort(), ROLES);
 
     for (const role of ROLES) {
       const serving = rows().filter((row) => row.role === role);
 
-      expect(serving.length, `${role} has one provider`).toBe(1);
-      expect(emailProviderForRole(role), `${role} answers its one row`).toBe(serving[0]);
+      assert.strictEqual(serving.length, 1, `${role} has one provider`);
+      assert.strictEqual(emailProviderForRole(role), serving[0], `${role} answers its one row`);
     }
   });
 
   test('emailProvider() answers a known id with its row', () => {
     for (const row of rows()) {
-      expect(emailProvider(row.id)).toBe(row);
+      assert.strictEqual(emailProvider(row.id), row);
     }
   });
 
   test('an unknown id or role answers null', () => {
-    expect(emailProvider('mailchimp')).toBe(null);
-    expect(emailProvider(undefined)).toBe(null);
+    assert.strictEqual(emailProvider('mailchimp'), null);
+    assert.strictEqual(emailProvider(undefined), null);
     // A provider id is not a role word, and a role word is not a provider id
-    expect(emailProviderForRole('sendgrid')).toBe(null);
-    expect(emailProvider('campaigns')).toBe(null);
-    expect(emailProviderForRole('transactional')).toBe(null);
-    expect(emailProviderForRole(undefined)).toBe(null);
+    assert.strictEqual(emailProviderForRole('sendgrid'), null);
+    assert.strictEqual(emailProvider('campaigns'), null);
+    assert.strictEqual(emailProviderForRole('transactional'), null);
+    assert.strictEqual(emailProviderForRole(undefined), null);
     // A request names the provider, so an inherited property is never one
-    expect(emailProvider('constructor')).toBe(null);
-    expect(emailProviderForRole('__proto__')).toBe(null);
+    assert.strictEqual(emailProvider('constructor'), null);
+    assert.strictEqual(emailProviderForRole('__proto__'), null);
   });
 
   test('the rows are frozen: no caller can edit a provider at runtime', () => {
-    expect(Object.isFrozen(EMAIL_PROVIDERS)).toBeTruthy();
+    assert.ok(Object.isFrozen(EMAIL_PROVIDERS));
 
     for (const row of rows()) {
-      expect(Object.isFrozen(row), `${row.id} is frozen`).toBeTruthy();
-      expect(Object.isFrozen(row.nativeFields), `${row.id}.nativeFields is frozen`).toBeTruthy();
-      expect(Object.isFrozen(row.operations), `${row.id}.operations is frozen`).toBeTruthy();
+      assert.ok(Object.isFrozen(row), `${row.id} is frozen`);
+      assert.ok(Object.isFrozen(row.nativeFields), `${row.id}.nativeFields is frozen`);
+      assert.ok(Object.isFrozen(row.operations), `${row.id}.operations is frozen`);
     }
   });
 });

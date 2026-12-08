@@ -14,7 +14,8 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { SECRETS_DIR, SERVICE_ACCOUNT_REL, GOOGLE_OAUTH_REL } = require('../src/service-account.js');
 
@@ -55,9 +56,9 @@ function code(source) {
 
 describe('service-account', () => {
   test('the secrets folder and its two files have one spelling', () => {
-    expect(SECRETS_DIR).toBe(path.join('.omega', 'secrets'));
-    expect(SERVICE_ACCOUNT_REL).toBe(path.join(SECRETS_DIR, 'service-account.json'));
-    expect(GOOGLE_OAUTH_REL).toBe(path.join(SECRETS_DIR, 'google-oauth.json'));
+    assert.strictEqual(SECRETS_DIR, path.join('.omega', 'secrets'));
+    assert.strictEqual(SERVICE_ACCOUNT_REL, path.join(SECRETS_DIR, 'service-account.json'));
+    assert.strictEqual(GOOGLE_OAUTH_REL, path.join(SECRETS_DIR, 'google-oauth.json'));
   });
 
   test('no package builds the secrets path by hand', () => {
@@ -66,13 +67,13 @@ describe('service-account', () => {
       .map((entry) => path.join(PACKAGES_DIR, entry.name, 'src'))
       .filter((dir) => fs.existsSync(dir));
 
-    expect(packages.length > 3, `the packages' src trees were found (${packages.length})`).toBeTruthy();
+    assert.ok(packages.length > 3, `the packages' src trees were found (${packages.length})`);
 
     const offenders = packages
       .flatMap((dir) => sourceFiles(dir))
       .filter((file) => HAND_TYPED.some((shape) => shape.test(code(fs.readFileSync(file, 'utf8')))))
       .map((file) => path.relative(PACKAGES_DIR, file));
 
-    expect(offenders, `these build the secrets path by hand instead of importing @omega.js/devkit/service-account:\n  ${offenders.join('\n  ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(offenders, [], `these build the secrets path by hand instead of importing @omega.js/devkit/service-account:\n  ${offenders.join('\n  ')}`);
   });
 });

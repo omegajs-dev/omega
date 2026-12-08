@@ -2,7 +2,8 @@
  * Unit tests for @omega.js/config's merge module — the one agnostic deep
  * merge every config layer composes through.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { deepMerge } = require('../src/index.js');
 
@@ -13,7 +14,7 @@ describe('merge', () => {
       { brand: { name: 'B' } },
     );
 
-    expect(result).toStrictEqual({ brand: { id: 'a', name: 'B' }, theme: { id: 'classy' } });
+    assert.deepStrictEqual(result, { brand: { id: 'a', name: 'B' }, theme: { id: 'classy' } });
   });
 
   test('arrays replace whole — payment.products never concatenates', () => {
@@ -22,7 +23,7 @@ describe('merge', () => {
       { payment: { products: [{ id: 'ultimate' }] } },
     );
 
-    expect(result.payment.products).toStrictEqual([{ id: 'ultimate' }]);
+    assert.deepStrictEqual(result.payment.products, [{ id: 'ultimate' }]);
   });
 
   test('null replaces, undefined is skipped', () => {
@@ -31,14 +32,14 @@ describe('merge', () => {
       { monitoring: { providers: { sentry: { dsn: null } } }, theme: { id: undefined } },
     );
 
-    expect(result.monitoring.providers.sentry.dsn).toBe(null);
-    expect(result.theme.id).toBe('classy');
+    assert.strictEqual(result.monitoring.providers.sentry.dsn, null);
+    assert.strictEqual(result.theme.id, 'classy');
   });
 
   test('falsy layers are skipped — optional brand file / target section', () => {
     const result = deepMerge(null, { brand: { id: 'a' } }, undefined, { brand: { name: 'A' } });
 
-    expect(result).toStrictEqual({ brand: { id: 'a', name: 'A' } });
+    assert.deepStrictEqual(result, { brand: { id: 'a', name: 'A' } });
   });
 
   test('inputs are never mutated and share no references with the result', () => {
@@ -49,8 +50,8 @@ describe('merge', () => {
     result.brand.id = 'changed';
     result.payment.products[0].id = 'changed';
 
-    expect(base.brand.id).toBe('a');
-    expect(base.payment.products[0].id).toBe('basic');
-    expect(overlay).toStrictEqual({ brand: { name: 'A' } });
+    assert.strictEqual(base.brand.id, 'a');
+    assert.strictEqual(base.payment.products[0].id, 'basic');
+    assert.deepStrictEqual(overlay, { brand: { name: 'A' } });
   });
 });

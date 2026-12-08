@@ -6,7 +6,8 @@
 // emulator, which a unit test must never do. The pieces it stands on are proven
 // in boot-child.test.js, port-hold.test.js and browser.test.js.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -46,17 +47,17 @@ describe('e2e-harness', () => {
   test('a boot leg that throws rejects naming the leg, with the cause', async () => {
     const cause = new Error('port 9099 busy');
     const error = await bootLeg('the emulator', async () => { throw cause; }).then(() => null, (e) => e);
-    expect(error.message).toBe('boot failed at "the emulator": port 9099 busy');
-    expect(error.cause).toBe(cause);
-    expect(await bootLeg('the hold', async () => '5 ports')).toBeUndefined();
+    assert.strictEqual(error.message, 'boot failed at "the emulator": port 9099 busy');
+    assert.strictEqual(error.cause, cause);
+    assert.strictEqual(await bootLeg('the hold', async () => '5 ports'), undefined);
   });
 
   // ---- discoverTargets
   test('discoverTargets finds the backend and web target dirs', () => {
     const root = makeTempBrand(['targets/backend/package.json', 'targets/web/package.json']);
     const targets = discoverTargets(root);
-    expect(targets.backend).toBe(path.join(root, 'targets', 'backend'));
-    expect(targets.web).toBe(path.join(root, 'targets', 'web'));
+    assert.strictEqual(targets.backend, path.join(root, 'targets', 'backend'));
+    assert.strictEqual(targets.web, path.join(root, 'targets', 'web'));
   });
 
   test('discoverTargets finds the web leg by TYPE, whatever the brand named it (#886)', () => {
@@ -64,35 +65,35 @@ describe('e2e-harness', () => {
     write(path.join(root, 'config', 'omega.json5'), "{ targets: { storefront: { type: 'web' }, api: { type: 'backend' } } }\n");
 
     const targets = discoverTargets(root);
-    expect(targets.web).toBe(path.join(root, 'targets', 'storefront'));
-    expect(targets.backend).toBe(path.join(root, 'targets', 'api'));
+    assert.strictEqual(targets.web, path.join(root, 'targets', 'storefront'));
+    assert.strictEqual(targets.backend, path.join(root, 'targets', 'api'));
   });
 
   test('discoverTargets returns nulls for missing targets and a missing targets dir', () => {
     const partial = makeTempBrand(['targets/web/package.json']);
-    expect(discoverTargets(partial).backend).toBe(null);
-    expect(discoverTargets(partial).web).toBe(path.join(partial, 'targets', 'web'));
+    assert.strictEqual(discoverTargets(partial).backend, null);
+    assert.strictEqual(discoverTargets(partial).web, path.join(partial, 'targets', 'web'));
 
     const bare = makeTempBrand([]);
-    expect(discoverTargets(bare)).toStrictEqual({ backend: null, web: null });
+    assert.deepStrictEqual(discoverTargets(bare), { backend: null, web: null });
   });
 
   test('discoverTargets ignores dot-dirs and plain files in targets/', () => {
     const root = makeTempBrand(['targets/.DS_Store', 'targets/notes.md', 'targets/backend/package.json']);
     const targets = discoverTargets(root);
-    expect(targets.backend).toBe(path.join(root, 'targets', 'backend'));
-    expect(targets.web).toBe(null);
+    assert.strictEqual(targets.backend, path.join(root, 'targets', 'backend'));
+    assert.strictEqual(targets.web, null);
   });
 
   // ---- the ready markers (the contract with @omega.js/backend and @omega.js/web)
   test('the emulator marker is the POST-SEED line, not firebase-tools\' own', () => {
-    expect('\n  Emulator ready. Press Ctrl+C to shut down...\n').toMatch(EMULATOR_READY_MARKER);
-    expect(EMULATOR_READY_MARKER.test('All emulators ready! It is now safe to connect'), 'seeding runs AFTER that line and starts with a full wipe — waiting on it races the wipe').toBe(false);
+    assert.match('\n  Emulator ready. Press Ctrl+C to shut down...\n', EMULATOR_READY_MARKER);
+    assert.strictEqual(EMULATOR_READY_MARKER.test('All emulators ready! It is now safe to connect'), false, 'seeding runs AFTER that line and starts with a full wipe — waiting on it races the wipe');
   });
 
   test('the dev marker captures the ORIGIN, protocol included (omega dev serves mkcert HTTPS)', () => {
-    expect('Dev server: https://localhost:4001'.match(DEV_READY_MARKER)[1]).toBe('https://localhost:4001');
-    expect('Dev server: http://localhost:4002'.match(DEV_READY_MARKER)[1]).toBe('http://localhost:4002');
+    assert.strictEqual('Dev server: https://localhost:4001'.match(DEV_READY_MARKER)[1], 'https://localhost:4001');
+    assert.strictEqual('Dev server: http://localhost:4002'.match(DEV_READY_MARKER)[1], 'http://localhost:4002');
   });
 
   // ---- resolveLocalBin
@@ -102,7 +103,7 @@ describe('e2e-harness', () => {
     const targetDir = path.join(root, 'targets', 'backend');
     fs.mkdirSync(targetDir, { recursive: true });
 
-    expect(resolveLocalBin('mgr', targetDir)).toBe(path.join(root, 'node_modules', '.bin', 'mgr'));
+    assert.strictEqual(resolveLocalBin('mgr', targetDir), path.join(root, 'node_modules', '.bin', 'mgr'));
   });
 
   test('resolveLocalBin prefers the NEAREST install over an outer one', () => {
@@ -111,12 +112,12 @@ describe('e2e-harness', () => {
     const targetDir = path.join(root, 'targets', 'web');
     write(path.join(targetDir, 'node_modules', '.bin', 'omega'), '#!/bin/sh\n');
 
-    expect(resolveLocalBin('omega', targetDir)).toBe(path.join(targetDir, 'node_modules', '.bin', 'omega'));
+    assert.strictEqual(resolveLocalBin('omega', targetDir), path.join(targetDir, 'node_modules', '.bin', 'omega'));
   });
 
   test('a missing bin fails loudly, naming the install to run', () => {
     const root = makeTempBrand(['targets/backend/package.json']);
-    expect(() => resolveLocalBin('mgr', path.join(root, 'targets', 'backend'))).toThrow(/no node_modules\/\.bin\/mgr above .* — run npm install in the brand/);
+    assert.throws(() => resolveLocalBin('mgr', path.join(root, 'targets', 'backend')), { message: /no node_modules\/\.bin\/mgr above .* — run npm install in the brand/ });
   });
 
   // ---- resolveDevTarget: the web leg's precondition
@@ -128,8 +129,8 @@ describe('e2e-harness', () => {
     }));
 
     const target = resolveDevTarget(webDir, root);
-    expect(target.kind).toBe('framework');
-    expect(target.name).toBe('@omega.js/web');
+    assert.strictEqual(target.kind, 'framework');
+    assert.strictEqual(target.name, '@omega.js/web');
   });
 
   test('a web target declaring NO framework refuses by name (never a stray dispatch)', () => {
@@ -138,38 +139,38 @@ describe('e2e-harness', () => {
     const webDir = path.join(root, 'targets', 'web');
     write(path.join(webDir, 'package.json'), JSON.stringify({ name: 'web' }));
 
-    expect(() => resolveDevTarget(webDir, root)).toThrow(/^targets\/web declares no web framework dependency, so there is no `omega dev` to boot/);
+    assert.throws(() => resolveDevTarget(webDir, root), { message: /^targets\/web declares no web framework dependency, so there is no `omega dev` to boot/ });
   });
 
   // ---- the shape: a suite's setup boots, its cleanup tears down
   test('the step, exit and steps-log plumbing is gone: a lane is a defineCases suite', () => {
     for (const key of ['step', 'exit', 'stepsLog']) {
-      expect(key in E2eHarness.prototype, `E2eHarness.prototype.${key}`).toBe(false);
+      assert.strictEqual(key in E2eHarness.prototype, false, `E2eHarness.prototype.${key}`);
     }
     const harness = new E2eHarness(makeTempBrand([]));
-    expect('failures' in harness, 'an instance keeps no failures list').toBe(false);
+    assert.strictEqual('failures' in harness, false, 'an instance keeps no failures list');
   });
 
   test('boot, launchBrowser, capturePageConsole, preparePage and teardown stay', () => {
     for (const key of ['boot', 'launchBrowser', 'capturePageConsole', 'preparePage', 'teardown']) {
-      expect(E2eHarness.prototype[key], `E2eHarness.prototype.${key}`).toBeTypeOf('function');
+      assert.strictEqual(typeof E2eHarness.prototype[key], 'function', `E2eHarness.prototype.${key}`);
     }
   });
 
   test('the harness imports no steps-log', () => {
     const source = fs.readFileSync(require.resolve('../src/test/e2e-harness'), 'utf8');
-    expect(/steps-log/.test(source)).toBe(false);
+    assert.strictEqual(/steps-log/.test(source), false);
   });
 
   // ---- childEnv: the port both children need
   test('childEnv carries the resolved website port to both children', () => {
     const root = makeTempBrand([]);
     const harness = new E2eHarness(root);
-    expect(harness.childEnv.OMEGA_WEBSITE_PORT, 'nothing is claimed before allocation').toBe(undefined);
+    assert.strictEqual(harness.childEnv.OMEGA_WEBSITE_PORT, undefined, 'nothing is claimed before allocation');
 
     harness.sitePort = 4001;
-    expect(harness.childEnv.OMEGA_WEBSITE_PORT).toBe('4001');
-    expect(harness.childEnv.PATH, 'the rest of the environment rides along').toBe(process.env.PATH);
+    assert.strictEqual(harness.childEnv.OMEGA_WEBSITE_PORT, '4001');
+    assert.strictEqual(harness.childEnv.PATH, process.env.PATH, 'the rest of the environment rides along');
   });
 
   // ---- preparePage
@@ -187,9 +188,9 @@ describe('e2e-harness', () => {
 
     await harness.preparePage(fakePage);
 
-    expect(events.sort(), 'console capture wired').toStrictEqual(['console', 'pageerror']);
-    expect(injections.length).toBe(1);
-    expect(injections[0].ports).toStrictEqual({ auth: 9199, firestore: 8180, hosting: 5099 });
+    assert.deepStrictEqual(events.sort(), ['console', 'pageerror'], 'console capture wired');
+    assert.strictEqual(injections.length, 1);
+    assert.deepStrictEqual(injections[0].ports, { auth: 9199, firestore: 8180, hosting: 5099 });
     // The injected function must set the runtime channel the client reads for
     // the keys a page's own chrome does NOT carry
     const win = {};
@@ -200,7 +201,7 @@ describe('e2e-harness', () => {
     } finally {
       global.window = originalWindow;
     }
-    expect(win.__OMEGA_DEV_PORTS__).toStrictEqual({ auth: 9199, firestore: 8180, hosting: 5099 });
+    assert.deepStrictEqual(win.__OMEGA_DEV_PORTS__, { auth: 9199, firestore: 8180, hosting: 5099 });
   });
 
   // ---- teardown
@@ -219,12 +220,12 @@ describe('e2e-harness', () => {
     await harness.teardown();
 
     const pageLog = path.join(root, 'test', 'e2e', '.logs', 'page.log');
-    expect(fs.existsSync(pageLog), 'page.log must exist even with no console output').toBe(true);
-    expect(closed).toStrictEqual(['browser', 'port']);
-    expect(harness.browser).toBe(null);
-    expect(harness.dev).toBe(null);
-    expect(harness.emulator).toBe(null);
-    expect(harness.hold).toBe(null);
+    assert.strictEqual(fs.existsSync(pageLog), true, 'page.log must exist even with no console output');
+    assert.deepStrictEqual(closed, ['browser', 'port']);
+    assert.strictEqual(harness.browser, null);
+    assert.strictEqual(harness.dev, null);
+    assert.strictEqual(harness.emulator, null);
+    assert.strictEqual(harness.hold, null);
   });
 
   test('teardown stops every child it started, the emulator and the dev server alike', { timeout: 60000 }, async (t) => {
@@ -252,25 +253,25 @@ describe('e2e-harness', () => {
 
     await harness.teardown();
 
-    expect(children.filter(running).length, 'every child boot() started has exited').toBe(0);
-    expect(harness.emulator).toBe(null);
-    expect(harness.dev).toBe(null);
+    assert.strictEqual(children.filter(running).length, 0, 'every child boot() started has exited');
+    assert.strictEqual(harness.emulator, null);
+    assert.strictEqual(harness.dev, null);
   });
 
   test('teardown is safe on a harness that never booted', async () => {
     const root = makeTempBrand([]);
     const harness = new E2eHarness(root);
     await harness.teardown();
-    expect(fs.existsSync(path.join(root, 'test', 'e2e', '.logs', 'page.log'))).toBe(true);
+    assert.strictEqual(fs.existsSync(path.join(root, 'test', 'e2e', '.logs', 'page.log')), true);
   });
 
   // ---- siteUrl
   test('siteUrl is the origin the dev server REPORTED, not one composed from a port', () => {
     const root = makeTempBrand([]);
     const harness = new E2eHarness(root);
-    expect(harness.siteUrl, 'nothing is claimed before the dev server says so').toBe(null);
+    assert.strictEqual(harness.siteUrl, null, 'nothing is claimed before the dev server says so');
 
     harness._siteUrl = 'https://localhost:4001';
-    expect(harness.siteUrl).toBe('https://localhost:4001');
+    assert.strictEqual(harness.siteUrl, 'https://localhost:4001');
   });
 });

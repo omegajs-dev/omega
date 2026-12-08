@@ -7,7 +7,8 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { loadInitHooks, runInitSetups, InitHookError } = require('../../src/test/init-hooks.js');
 const { fixtureDir, tempPath, removeAll, runScenario, takeFile } = require('./_fixtures/helpers.js');
 
@@ -18,10 +19,10 @@ const hookFile = (name) => path.join(fixtureDir(path.join('init', name)), '_init
 
 // A wrong-form refusal holds the file and the ES module form it must take.
 function expectRefusal(t, error, file) {
-  expect(error).toBeInstanceOf(InitHookError);
-  expect(error.file).toBe(file);
-  expect(error.message).toContain(file);
-  expect(error.message).toContain('export default');
+  assert.ok(error instanceof InitHookError);
+  assert.strictEqual(error.file, file);
+  assert.ok(error.message.includes(file));
+  assert.ok(error.message.includes('export default'));
 }
 
 // The test/ folder each framework scaffolds into a new target.
@@ -58,7 +59,7 @@ describe('init hooks', () => {
     fs.mkdirSync(dir, { recursive: true });
     try {
       const hooks = await runInitSetups([{ dir, label: 'project' }], dir);
-      expect(hooks).toStrictEqual([]);
+      assert.deepStrictEqual(hooks, []);
     } finally {
       removeAll(dir);
     }
@@ -71,9 +72,9 @@ describe('init hooks', () => {
       setupContext: async () => ({ emulator: 'ready' }),
     });
 
-    expect(hooks.length).toBe(1);
-    expect(hooks[0].file).toBe(hookFile('valid'));
-    expect(record).toStrictEqual([
+    assert.strictEqual(hooks.length, 1);
+    assert.strictEqual(hooks[0].file, hookFile('valid'));
+    assert.deepStrictEqual(record, [
       { step: 'factory', keys: ['flavor', 'projectRoot', 'record'], projectRoot: PROJECT_ROOT, flavor: 'vanilla' },
       { step: 'setup', keys: ['emulator', 'projectRoot'], projectRoot: PROJECT_ROOT, emulator: 'ready' },
     ]);
@@ -82,16 +83,16 @@ describe('init hooks', () => {
   test('case-43 an _init.js that throws on load rejects with an InitHookError naming the file', async () => {
     const error = await rejectionOf(runInitSetups([root('throws-on-load')], PROJECT_ROOT));
 
-    expect(error).toBeInstanceOf(InitHookError);
-    expect(error.file).toBe(hookFile('throws-on-load'));
+    assert.ok(error instanceof InitHookError);
+    assert.strictEqual(error.file, hookFile('throws-on-load'));
   });
 
   test('a module.exports _init.js rejects with an InitHookError naming the file and the ES module form', async (t) => {
     const error = await rejectionOf(runInitSetups([root('commonjs')], PROJECT_ROOT));
 
     expectRefusal(t, error, hookFile('commonjs'));
-    expect(error.message).toContain('export default (...) => ({ ... })');
-    expect(error.message, 'the hint never names an async factory').not.toContain('async');
+    assert.ok(error.message.includes('export default (...) => ({ ... })'));
+    assert.ok(!error.message.includes('async'), 'the hint never names an async factory');
   });
 
   test('a default export that is not a function gets the same refusal', async (t) => {
@@ -103,38 +104,38 @@ describe('init hooks', () => {
   test('case-44 a factory returning undefined rejects with an InitHookError', async () => {
     const error = await rejectionOf(runInitSetups([root('returns-undefined')], PROJECT_ROOT));
 
-    expect(error).toBeInstanceOf(InitHookError);
-    expect(error.file).toBe(hookFile('returns-undefined'));
+    assert.ok(error instanceof InitHookError);
+    assert.strictEqual(error.file, hookFile('returns-undefined'));
   });
 
   test('an async factory rejects with an InitHookError saying it returned a promise, and setup never runs', async () => {
     const record = [];
     const error = await rejectionOf(runInitSetups([root('async-factory')], PROJECT_ROOT, { factoryArgs: { record } }));
 
-    expect(error).toBeInstanceOf(InitHookError);
-    expect(error.file).toBe(hookFile('async-factory'));
-    expect(error.message).toContain(hookFile('async-factory'));
-    expect(error.message).toContain('returned a promise');
-    expect(record).toStrictEqual([]);
+    assert.ok(error instanceof InitHookError);
+    assert.strictEqual(error.file, hookFile('async-factory'));
+    assert.ok(error.message.includes(hookFile('async-factory')));
+    assert.ok(error.message.includes('returned a promise'));
+    assert.deepStrictEqual(record, []);
   });
 
   test('case-45 a setup that rejects gives an InitHookError carrying the cause', async () => {
     const error = await rejectionOf(runInitSetups([root('setup-rejects')], PROJECT_ROOT));
 
-    expect(error).toBeInstanceOf(InitHookError);
-    expect(error.file).toBe(hookFile('setup-rejects'));
-    expect(error.message).toContain(hookFile('setup-rejects'));
-    expect(error.message).toContain('setup rejected boom');
+    assert.ok(error instanceof InitHookError);
+    assert.strictEqual(error.file, hookFile('setup-rejects'));
+    assert.ok(error.message.includes(hookFile('setup-rejects')));
+    assert.ok(error.message.includes('setup rejected boom'));
   });
 
   test('case-46 two roots run their setups in root order', async () => {
     const forward = [];
     await runInitSetups([root('order-first'), root('order-second')], PROJECT_ROOT, { factoryArgs: { record: forward } });
-    expect(forward).toStrictEqual(['first', 'second']);
+    assert.deepStrictEqual(forward, ['first', 'second']);
 
     const reverse = [];
     await runInitSetups([root('order-second'), root('order-first')], PROJECT_ROOT, { factoryArgs: { record: reverse } });
-    expect(reverse).toStrictEqual(['second', 'first']);
+    assert.deepStrictEqual(reverse, ['second', 'first']);
   });
 
   test('setupContext runs once, before the setups, whether or not any hook has a setup', async () => {
@@ -145,7 +146,7 @@ describe('init hooks', () => {
         return {};
       },
     });
-    expect(none).toStrictEqual([1]);
+    assert.deepStrictEqual(none, [1]);
 
     const record = [];
     await runInitSetups([root('order-first'), root('order-second')], PROJECT_ROOT, {
@@ -155,7 +156,7 @@ describe('init hooks', () => {
         return {};
       },
     });
-    expect(record).toStrictEqual(['context', 'first', 'second']);
+    assert.deepStrictEqual(record, ['context', 'first', 'second']);
   });
 
   test('an ES module _init.js setup runs once before the suites on a desktop and an extension run', () => {
@@ -164,16 +165,16 @@ describe('init hooks', () => {
       const { result, error, output } = runScenario('init-setup', framework, { env: { FIXTURE_OUT: out } });
       const marker = takeFile(out);
 
-      expect(error, `${framework}: ${output}`).toBeNull();
-      expect(result.passed, `${framework}: both suites read the marker`).toBe(2);
-      expect(result.failed, framework).toBe(0);
-      expect(marker, `${framework}: setup ran once`).toBe('setup\n');
+      assert.strictEqual(error, null, `${framework}: ${output}`);
+      assert.strictEqual(result.passed, 2, `${framework}: both suites read the marker`);
+      assert.strictEqual(result.failed, 0, framework);
+      assert.strictEqual(marker, 'setup\n', `${framework}: setup ran once`);
     }
   });
 
   test('every scaffold and brand test/_init.js in this repo loads through the loader', () => {
     const brandDirs = brandTestDirs();
-    expect(brandDirs.length > 0, 'the brand targets carry _init.js files').toBe(true);
+    assert.strictEqual(brandDirs.length > 0, true, 'the brand targets carry _init.js files');
 
     for (const rel of [...SCAFFOLD_TEST_DIRS, ...brandDirs]) {
       const dir = path.join(REPO, rel);
@@ -185,8 +186,8 @@ describe('init hooks', () => {
         failure = e;
       }
 
-      expect(failure && failure.message, rel).toBeNull();
-      expect(hooks.map((hook) => hook.file), rel).toStrictEqual([path.join(dir, '_init.js')]);
+      assert.strictEqual(failure && failure.message, null, rel);
+      assert.deepStrictEqual(hooks.map((hook) => hook.file), [path.join(dir, '_init.js')], rel);
     }
   });
 });

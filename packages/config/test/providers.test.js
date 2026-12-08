@@ -5,28 +5,29 @@
  * unset, `false` = disabled, object = chosen) is the contract every
  * single-provider role gates on, which is why it is pinned here.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { chosenProvider } = require('../src/index.js');
 
 describe('providers', () => {
   test('the present key is the chosen provider', () => {
-    expect(chosenProvider({ namecheap: {} })).toBe('namecheap');
-    expect(chosenProvider({ ghostii: { orgs: [] } })).toBe('ghostii');
+    assert.strictEqual(chosenProvider({ namecheap: {} }), 'namecheap');
+    assert.strictEqual(chosenProvider({ ghostii: { orgs: [] } }), 'ghostii');
     // An empty entry still opts in — presence is the pick, not the contents.
-    expect(chosenProvider({ chatgpt: {} })).toBe('chatgpt');
+    assert.strictEqual(chosenProvider({ chatgpt: {} }), 'chatgpt');
   });
 
   test('no block, an empty block, or a non-object is nothing chosen', () => {
-    expect(chosenProvider(undefined)).toBe(null);
-    expect(chosenProvider(null)).toBe(null);
-    expect(chosenProvider({})).toBe(null);
-    expect(chosenProvider('cloudflare')).toBe(null);
-    expect(chosenProvider([{ cloudflare: {} }])).toBe(null);
+    assert.strictEqual(chosenProvider(undefined), null);
+    assert.strictEqual(chosenProvider(null), null);
+    assert.strictEqual(chosenProvider({}), null);
+    assert.strictEqual(chosenProvider('cloudflare'), null);
+    assert.strictEqual(chosenProvider([{ cloudflare: {} }]), null);
   });
 
   test('false is the deliberate off switch, and the next live entry wins', () => {
-    expect(chosenProvider({ squarespace: false })).toBe(null);
-    expect(chosenProvider({ squarespace: false, namecheap: {} })).toBe('namecheap');
+    assert.strictEqual(chosenProvider({ squarespace: false }), null);
+    assert.strictEqual(chosenProvider({ squarespace: false, namecheap: {} }), 'namecheap');
   });
 });

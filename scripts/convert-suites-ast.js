@@ -1,8 +1,22 @@
 /**
  * The syntax-tree reads `scripts/convert-suites.js` stands on: a walk, the
  * bindings of a file and of its module scope, the scopes that rebind a name,
- * and the references a function makes to one. Read-only; nothing here edits.
+ * and the references a function makes to one, with `Left`, the error a file
+ * the converter leaves is thrown as. Read-only; nothing here edits.
  */
+
+/** A file the converter leaves for a hand: `why`, at the line of `node`. */
+class Left extends Error {
+  constructor(why, node) {
+    super(why);
+    this.line = node && node.loc ? node.loc.start.line : 1;
+    this.at = node ? node.start : 0;
+  }
+}
+
+// Whether `node` is a `require(...)` call of a specifier `accepts` takes.
+const requires = (node, accepts) => Boolean(node && node.type === 'CallExpression' && node.callee.name === 'require'
+  && node.arguments[0] && accepts(String(node.arguments[0].value)));
 
 function children(node) {
   const out = [];
@@ -150,28 +164,28 @@ function shadowAt(ast, parentOf, name, node, skip) {
   }) || null;
 }
 
-// Whether evaluating `node` cannot throw: no call, construction, property read, await or throw inside it.
-function cannotThrow(node) {
-  return !finds(node, (n) => /^(Call|New|Member|TaggedTemplate|Await|Yield|Chain)Expression$|^ThrowStatement$/.test(n.type));
-}
-
 const ERROR_CLASSES = ['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError'];
 
-// Whether the name `toThrow` is handed reads the same in the kit as in devkit's expect: a built-in error
-// class, a module-scope class extending one, or a constant every binding of which is a string, RegExp or template.
-function plainThrowMatcher(ast, name) {
-  if (ERROR_CLASSES.includes(name)) return true;
+// What a name a check is handed provably holds: `class` (a built-in error class or a module-scope class
+// extending one), `regex` or `string` (every binding of it that literal kind), else null.
+function matcherKind(ast, name) {
+  if (ERROR_CLASSES.includes(name)) return 'class';
   const own = ast.body.find((s) => s.type === 'ClassDeclaration' && s.id.name === name);
-  if (own) return Boolean(own.superClass && own.superClass.type === 'Identifier' && own.superClass.name !== name && plainThrowMatcher(ast, own.superClass.name));
+  if (own) {
+    const parent = own.superClass && own.superClass.type === 'Identifier' && own.superClass.name !== name && own.superClass.name;
+    return parent && matcherKind(ast, parent) === 'class' ? 'class' : null;
+  }
   const declared = [];
   walk(ast, (node) => {
     if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && node.id.name === name) declared.push(node.init);
   });
-  const plain = (init) => init && ((init.type === 'Literal' && (typeof init.value === 'string' || init.regex)) || init.type === 'TemplateLiteral');
+  const kindOf = (init) => (!init ? null : init.regex ? 'regex'
+    : (init.type === 'Literal' && typeof init.value === 'string') || init.type === 'TemplateLiteral' ? 'string' : null);
+  const kinds = new Set(declared.map(kindOf));
   const everyBinding = bindings(ast).filter((id) => id.name === name).length;
-  return declared.length > 0 && declared.length === everyBinding && declared.every(plain);
+  return declared.length > 0 && declared.length === everyBinding && kinds.size === 1 ? [...kinds][0] : null;
 }
 
 module.exports = {
-  walk, finds, parentMap, isFunction, patternNames, topBindings, topFunction, bindings, rebinds, refsOf, liftedNames, scopeOf, shadowAt, cannotThrow, plainThrowMatcher,
+  Left, requires, walk, finds, parentMap, isFunction, patternNames, topBindings, topFunction, rebinds, refsOf, liftedNames, shadowAt, matcherKind,
 };

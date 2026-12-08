@@ -3,7 +3,8 @@
  * fetcher is refused where no installed omega bin resolves.
  * Run: node --test scripts/agent-plugins-npx.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { execFileSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -60,14 +61,14 @@ describe('agent-plugins-npx', () => {
     const dir = npxDir();
     for (const command of NPX_FORMS) {
       const result = npx(command, dir);
-      expect(result.status, `${command} was let through`).toBe(2);
-      expect(result.stderr, `${command} refusal lacks the hook name`).toMatch(/omega:npx/);
-      expect(result.stderr, `${command} refusal lacks the bin it looked for`).toMatch(/node_modules\/\.bin\/omega/);
-      expect(result.stderr.includes(dir), `${command} refusal does not name the directory it searched`).toBeTruthy();
+      assert.strictEqual(result.status, 2, `${command} was let through`);
+      assert.match(result.stderr, /omega:npx/, `${command} refusal lacks the hook name`);
+      assert.match(result.stderr, /node_modules\/\.bin\/omega/, `${command} refusal lacks the bin it looked for`);
+      assert.ok(result.stderr.includes(dir), `${command} refusal does not name the directory it searched`);
       // The sibling hooks' message shape: the finding, where it looked, the fix,
       // then the doc that owns the rule.
-      expect(result.stderr, `${command} refusal lacks the fix`).toMatch(/run the install first, or run the package's own bin by path/);
-      expect(result.stderr, `${command} refusal lacks the doc pointer`).toMatch(/docs\/shared\/local-dev\.md/);
+      assert.match(result.stderr, /run the install first, or run the package's own bin by path/, `${command} refusal lacks the fix`);
+      assert.match(result.stderr, /docs\/shared\/local-dev\.md/, `${command} refusal lacks the doc pointer`);
     }
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -75,17 +76,17 @@ describe('agent-plugins-npx', () => {
   test('npx: the same forms pass once the bin is installed', () => {
     const dir = npxDir({ bin: true });
     for (const command of NPX_FORMS) {
-      expect(npx(command, dir).status, `${command} was refused with the bin present`).toBe(0);
+      assert.strictEqual(npx(command, dir).status, 0, `${command} was refused with the bin present`);
     }
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('npx: the walk reaches the bin at the root of a nested target', () => {
     const dir = npxDir({ bin: true, nested: path.join('targets', 'web', 'src') });
-    expect(npx('npx omega build', path.join(dir, 'targets', 'web', 'src')).status).toBe(0);
+    assert.strictEqual(npx('npx omega build', path.join(dir, 'targets', 'web', 'src')).status, 0);
 
     const bare = npxDir({ nested: path.join('targets', 'web', 'src') });
-    expect(npx('npx omega build', path.join(bare, 'targets', 'web', 'src')).status, 'a nested dir with no bin anywhere up was allowed').toBe(2);
+    assert.strictEqual(npx('npx omega build', path.join(bare, 'targets', 'web', 'src')).status, 2, 'a nested dir with no bin anywhere up was allowed');
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(bare, { recursive: true, force: true });
   });
@@ -97,7 +98,7 @@ describe('agent-plugins-npx', () => {
     fs.writeFileSync(path.join(outer, 'node_modules', '.bin', 'omega'), '#!/bin/sh\n');
     const inner = path.join(outer, 'checkout');
     fs.mkdirSync(path.join(inner, '.git'), { recursive: true });
-    expect(npx('npx omega build', inner).status, 'the walk climbed past the git root').toBe(2);
+    assert.strictEqual(npx('npx omega build', inner).status, 2, 'the walk climbed past the git root');
     fs.rmSync(outer, { recursive: true, force: true });
   });
 
@@ -105,10 +106,10 @@ describe('agent-plugins-npx', () => {
     const installed = npxDir({ bin: true });
     const bare = npxDir();
 
-    expect(npx(`cd ${installed} && npx omega build`, bare).status, 'the cd target with the bin was refused').toBe(0);
-    expect(npx(`cd ${bare} && npx omega build`, installed).status, 'the cd target without the bin was allowed').toBe(2);
+    assert.strictEqual(npx(`cd ${installed} && npx omega build`, bare).status, 0, 'the cd target with the bin was refused');
+    assert.strictEqual(npx(`cd ${bare} && npx omega build`, installed).status, 2, 'the cd target without the bin was allowed');
     // A relative hop cannot be resolved from here, so it fails open; the hop lands on a root, where every verb runs.
-    expect(npx('cd ../acme && npx omega build --target=web', bare).status, 'a relative cd did not fail open').toBe(0);
+    assert.strictEqual(npx('cd ../acme && npx omega build --target=web', bare).status, 0, 'a relative cd did not fail open');
     fs.rmSync(installed, { recursive: true, force: true });
     fs.rmSync(bare, { recursive: true, force: true });
   });
@@ -125,16 +126,16 @@ describe('agent-plugins-npx', () => {
       '',
     ];
     for (const command of free) {
-      expect(npx(command, dir).status, `${command || '<empty>'} was refused`).toBe(0);
+      assert.strictEqual(npx(command, dir).status, 0, `${command || '<empty>'} was refused`);
     }
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('npx: a missing command, garbage stdin, and no jq all fail open', () => {
     const dir = npxDir();
-    expect(npx(undefined, dir, { raw: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {} }) }).status, 'a payload with no command was refused').toBe(0);
-    expect(npx(undefined, dir, { raw: 'not json at all' }).status, 'garbage stdin was refused').toBe(0);
-    expect(npx(undefined, dir, { raw: '' }).status, 'empty stdin was refused').toBe(0);
+    assert.strictEqual(npx(undefined, dir, { raw: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: {} }) }).status, 0, 'a payload with no command was refused');
+    assert.strictEqual(npx(undefined, dir, { raw: 'not json at all' }).status, 0, 'garbage stdin was refused');
+    assert.strictEqual(npx(undefined, dir, { raw: '' }).status, 0, 'empty stdin was refused');
 
     // No jq: a PATH carrying every other tool the script uses, and not that one.
     const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-npx-bin-'));
@@ -143,7 +144,7 @@ describe('agent-plugins-npx', () => {
       fs.symlinkSync(real, path.join(bin, tool));
     }
     const jqless = npx('npx omega deploy', dir, { env: { PATH: bin } });
-    expect(jqless.status, `no jq did not fail open: ${jqless.stderr}`).toBe(0);
+    assert.strictEqual(jqless.status, 0, `no jq did not fail open: ${jqless.stderr}`);
     fs.rmSync(bin, { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -153,20 +154,20 @@ describe('agent-plugins-npx', () => {
     const result = npx(undefined, dir, {
       raw: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'npx omega deploy' } }),
     });
-    expect(result.status, 'the hook did not fall back to its own working directory').toBe(2);
+    assert.strictEqual(result.status, 2, 'the hook did not fall back to its own working directory');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
   test('npx: hooks.json wires the refusal as PreToolUse on Bash', () => {
     const hooks = readJson(path.join(ROOT, 'agent-plugins', 'claude', 'hooks', 'hooks.json')).hooks;
     const entry = hooks.PreToolUse.find((h) => h.matcher === 'Bash');
-    expect(entry, 'no PreToolUse Bash entry').toBeTruthy();
+    assert.ok(entry, 'no PreToolUse Bash entry');
     const commands = entry.hooks.map((hook) => hook.command);
-    expect(commands.some((command) => /hooks\/npx\/run\.sh/.test(command)), 'the npx hook is not registered').toBeTruthy();
+    assert.ok(commands.some((command) => /hooks\/npx\/run\.sh/.test(command)), 'the npx hook is not registered');
 
     // The Write|Edit entry keeps its three hooks, untouched by the new one.
     const writes = hooks.PreToolUse.find((h) => h.matcher === 'Write|Edit');
-    expect(writes, 'the Write|Edit entry is gone').toBeTruthy();
-    expect(writes.hooks.length, 'the Write|Edit entry changed shape').toBe(3);
+    assert.ok(writes, 'the Write|Edit entry is gone');
+    assert.strictEqual(writes.hooks.length, 3, 'the Write|Edit entry changed shape');
   });
 });

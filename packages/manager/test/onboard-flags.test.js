@@ -3,7 +3,8 @@
  * company brand and `--admins` the account list, typed on the command line and
  * read back from the written brand config.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -50,7 +51,7 @@ describe('onboard-flags', () => {
     ]);
 
     const config = readConfig(root);
-    expect(config.company).toStrictEqual({ id: 'acme-co' });
-    expect(config.account.admins.map((admin) => admin.email)).toStrictEqual(['a@x.com', 'b@x.com']);
+    assert.deepStrictEqual(config.company, { id: 'acme-co' });
+    assert.deepStrictEqual(config.account.admins.map((admin) => admin.email), ['a@x.com', 'b@x.com']);
   });
 });

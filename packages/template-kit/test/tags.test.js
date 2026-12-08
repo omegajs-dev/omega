@@ -6,7 +6,8 @@
  * getCollectionNames, fileExists }, options }.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const path = require('path');
 const { TAGS } = require('../src/tags/index.js');
 
@@ -44,86 +45,86 @@ describe('tags', () => {
   test('iftruthy / iffalsy follow the Ruby truthiness table (nil/false/""/0 falsy)', () => {
     const context = makeCtx({ yes: 'x', no: '', zero: 0, off: false, n: 5 });
 
-    expect(TAGS.iftruthy.render(context, 'yes', INNER)).toBe('INNER');
-    expect(TAGS.iftruthy.render(context, 'n', INNER)).toBe('INNER');
-    expect(TAGS.iftruthy.render(context, 'no', INNER)).toBe('');
-    expect(TAGS.iftruthy.render(context, 'zero', INNER)).toBe('');
-    expect(TAGS.iftruthy.render(context, 'off', INNER)).toBe('');
-    expect(TAGS.iftruthy.render(context, 'missing', INNER)).toBe('');
-    expect(TAGS.iftruthy.render(context, '"literal"', INNER)).toBe('INNER');
+    assert.strictEqual(TAGS.iftruthy.render(context, 'yes', INNER), 'INNER');
+    assert.strictEqual(TAGS.iftruthy.render(context, 'n', INNER), 'INNER');
+    assert.strictEqual(TAGS.iftruthy.render(context, 'no', INNER), '');
+    assert.strictEqual(TAGS.iftruthy.render(context, 'zero', INNER), '');
+    assert.strictEqual(TAGS.iftruthy.render(context, 'off', INNER), '');
+    assert.strictEqual(TAGS.iftruthy.render(context, 'missing', INNER), '');
+    assert.strictEqual(TAGS.iftruthy.render(context, '"literal"', INNER), 'INNER');
 
-    expect(TAGS.iffalsy.render(context, 'no', INNER)).toBe('INNER');
-    expect(TAGS.iffalsy.render(context, 'zero', INNER)).toBe('INNER');
-    expect(TAGS.iffalsy.render(context, 'missing', INNER)).toBe('INNER');
-    expect(TAGS.iffalsy.render(context, 'yes', INNER)).toBe('');
+    assert.strictEqual(TAGS.iffalsy.render(context, 'no', INNER), 'INNER');
+    assert.strictEqual(TAGS.iffalsy.render(context, 'zero', INNER), 'INNER');
+    assert.strictEqual(TAGS.iffalsy.render(context, 'missing', INNER), 'INNER');
+    assert.strictEqual(TAGS.iffalsy.render(context, 'yes', INNER), '');
   });
 
   test('iffile gates on the injected fileExists with leading-slash normalization', () => {
     const files = new Set(['/assets/images/hero.png']);
     const context = makeCtx({}, { fileExists: (p) => files.has(p) });
 
-    expect(TAGS.iffile.render(context, '"assets/images/hero.png"', INNER)).toBe('INNER');
-    expect(TAGS.iffile.render(context, '"/assets/images/hero.png"', INNER)).toBe('INNER');
-    expect(TAGS.iffile.render(context, '"/nope.png"', INNER)).toBe('');
+    assert.strictEqual(TAGS.iffile.render(context, '"assets/images/hero.png"', INNER), 'INNER');
+    assert.strictEqual(TAGS.iffile.render(context, '"/assets/images/hero.png"', INNER), 'INNER');
+    assert.strictEqual(TAGS.iffile.render(context, '"/nope.png"', INNER), '');
 
     // Bare token: falls back to the literal when the root is undefined in context
-    expect(TAGS.iffile.render(context, '/assets/images/hero.png', INNER)).toBe('INNER');
+    assert.strictEqual(TAGS.iffile.render(context, '/assets/images/hero.png', INNER), 'INNER');
   });
 
   test('urlmatches normalizes index.html and trailing slashes', () => {
     const context = makeCtx({ page: { url: '/about/index.html' } });
-    expect(TAGS.urlmatches.render(context, '"/about/"')).toBe('active');
-    expect(TAGS.urlmatches.render(context, '"/about"')).toBe('active');
-    expect(TAGS.urlmatches.render(context, '"/about/", "current"')).toBe('current');
-    expect(TAGS.urlmatches.render(context, '"/pricing"')).toBe('');
+    assert.strictEqual(TAGS.urlmatches.render(context, '"/about/"'), 'active');
+    assert.strictEqual(TAGS.urlmatches.render(context, '"/about"'), 'active');
+    assert.strictEqual(TAGS.urlmatches.render(context, '"/about/", "current"'), 'current');
+    assert.strictEqual(TAGS.urlmatches.render(context, '"/pricing"'), '');
 
     const root = makeCtx({ page: { url: '/' } });
-    expect(TAGS.urlmatches.render(root, '"/"')).toBe('active');
+    assert.strictEqual(TAGS.urlmatches.render(root, '"/"'), 'active');
   });
 
   test('omega_readtime: 269 wpm, min 1, page-content default, HTML stripped', () => {
     const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
 
     const short = makeCtx({ page: { content: words(100) } });
-    expect(TAGS.omega_readtime.render(short, '')).toBe('1');
+    assert.strictEqual(TAGS.omega_readtime.render(short, ''), '1');
 
     const long = makeCtx({ page: { content: words(600) } });
-    expect(TAGS.omega_readtime.render(long, '')).toBe('3'); // ceil(600/269) = 3
+    assert.strictEqual(TAGS.omega_readtime.render(long, ''), '3'); // ceil(600/269) = 3
 
     const html = makeCtx({ page: { content: `<script>junk junk</script><p>${words(10)}</p>` } });
-    expect(TAGS.omega_readtime.render(html, '')).toBe('1');
+    assert.strictEqual(TAGS.omega_readtime.render(html, ''), '1');
 
     const fromVar = makeCtx({ description: words(300) });
-    expect(TAGS.omega_readtime.render(fromVar, 'description')).toBe('2');
+    assert.strictEqual(TAGS.omega_readtime.render(fromVar, 'description'), '2');
 
-    expect(TAGS.omega_readtime.render(makeCtx({}), '')).toBe('1');
+    assert.strictEqual(TAGS.omega_readtime.render(makeCtx({}), ''), '1');
   });
 
   test('omega_fake_comments: words % 13', () => {
     const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
     const context = makeCtx({ page: { content: words(30) } });
-    expect(TAGS.omega_fake_comments.render(context, '')).toBe(String(30 % 13));
-    expect(TAGS.omega_fake_comments.render(makeCtx({}), '')).toBe('0');
+    assert.strictEqual(TAGS.omega_fake_comments.render(context, ''), String(30 % 13));
+    assert.strictEqual(TAGS.omega_fake_comments.render(makeCtx({}), ''), '0');
   });
 
   test('omega_external absolutizes against site.url, passes full URLs through', () => {
     const context = makeCtx({ pageref: 'pricing' }, { siteConfig: { url: 'https://somiibo.com/' } });
 
-    expect(TAGS.omega_external.render(context, '"pricing"')).toBe('https://somiibo.com/pricing');
-    expect(TAGS.omega_external.render(context, '"/pricing"')).toBe('https://somiibo.com/pricing');
-    expect(TAGS.omega_external.render(context, 'pageref')).toBe('https://somiibo.com/pricing');
-    expect(TAGS.omega_external.render(context, '"https://other.com/x"')).toBe('https://other.com/x');
-    expect(TAGS.omega_external.render(context, '"//cdn.com/x"')).toBe('//cdn.com/x');
-    expect(TAGS.omega_external.render(makeCtx({}), '')).toBe('');
+    assert.strictEqual(TAGS.omega_external.render(context, '"pricing"'), 'https://somiibo.com/pricing');
+    assert.strictEqual(TAGS.omega_external.render(context, '"/pricing"'), 'https://somiibo.com/pricing');
+    assert.strictEqual(TAGS.omega_external.render(context, 'pageref'), 'https://somiibo.com/pricing');
+    assert.strictEqual(TAGS.omega_external.render(context, '"https://other.com/x"'), 'https://other.com/x');
+    assert.strictEqual(TAGS.omega_external.render(context, '"//cdn.com/x"'), '//cdn.com/x');
+    assert.strictEqual(TAGS.omega_external.render(makeCtx({}), ''), '');
   });
 
   test('omega_social builds platform URLs from page.resolved.config.socials', () => {
     const context = makeCtx({ page: { resolved: { config: { socials: { twitter: 'somiibo', tumblr: 'myblog' } } } } });
 
-    expect(TAGS.omega_social.render(context, '"twitter"')).toBe('https://twitter.com/somiibo');
-    expect(TAGS.omega_social.render(context, '"tumblr"')).toBe('https://myblog.tumblr.com');
-    expect(TAGS.omega_social.render(context, '"github"')).toBe(''); // no handle
-    expect(TAGS.omega_social.render(makeCtx({ page: {} }), '"twitter"')).toBe('');
+    assert.strictEqual(TAGS.omega_social.render(context, '"twitter"'), 'https://twitter.com/somiibo');
+    assert.strictEqual(TAGS.omega_social.render(context, '"tumblr"'), 'https://myblog.tumblr.com');
+    assert.strictEqual(TAGS.omega_social.render(context, '"github"'), ''); // no handle
+    assert.strictEqual(TAGS.omega_social.render(makeCtx({ page: {} }), '"twitter"'), '');
   });
 
   test('omega_social reads the SSG\'s own `resolved` scope too, and the { handle, redirect } entry form (#429)', () => {
@@ -132,7 +133,7 @@ describe('tags', () => {
     // page-only lookup resolved nothing on every omega build — an empty href on
     // the footer's social row and an empty JSON-LD sameAs entry.
     const engineCtx = makeCtx({ page: { url: '/' }, resolved: { config: { socials: { twitter: 'somiibo' } } } });
-    expect(TAGS.omega_social.render(engineCtx, '"twitter"')).toBe('https://twitter.com/somiibo');
+    assert.strictEqual(TAGS.omega_social.render(engineCtx, '"twitter"'), 'https://twitter.com/somiibo');
 
     // The object form names a PROFILE with its handle; where its shortlink
     // redirects is the socials page lane's business, never sameAs's.
@@ -140,21 +141,21 @@ describe('tags', () => {
       page: { url: '/' },
       resolved: { config: { socials: { spotify: { handle: 'somiibo', redirect: 'https://open.spotify.com/artist/1k6' } } } },
     });
-    expect(TAGS.omega_social.render(objectCtx, '"spotify"')).toBe('https://open.spotify.com/user/somiibo');
+    assert.strictEqual(TAGS.omega_social.render(objectCtx, '"spotify"'), 'https://open.spotify.com/user/somiibo');
 
     // Redirect-only (a platform with no URL pattern): nothing to derive.
     const redirectOnly = makeCtx({ page: { url: '/' }, resolved: { config: { socials: { spotify: { redirect: 'https://open.spotify.com/artist/1k6' } } } } });
-    expect(TAGS.omega_social.render(redirectOnly, '"spotify"')).toBe('');
+    assert.strictEqual(TAGS.omega_social.render(redirectOnly, '"spotify"'), '');
   });
 
   test('omega_language resolves english/native names, echoes unknown codes', () => {
     const context = makeCtx({ lang: 'es' });
 
-    expect(TAGS.omega_language.render(context, '"es"')).toBe('Spanish');
-    expect(TAGS.omega_language.render(context, '"es", "native"')).toBe('español');
-    expect(TAGS.omega_language.render(context, 'lang')).toBe('Spanish');
-    expect(TAGS.omega_language.render(context, '"ZH", "native"')).toBe('中文');
-    expect(TAGS.omega_language.render(context, '"xx"')).toBe('xx');
+    assert.strictEqual(TAGS.omega_language.render(context, '"es"'), 'Spanish');
+    assert.strictEqual(TAGS.omega_language.render(context, '"es", "native"'), 'español');
+    assert.strictEqual(TAGS.omega_language.render(context, 'lang'), 'Spanish');
+    assert.strictEqual(TAGS.omega_language.render(context, '"ZH", "native"'), '中文');
+    assert.strictEqual(TAGS.omega_language.render(context, '"xx"'), 'xx');
   });
 
   // #858: the tag prefixes, and that is all it does. Exclusion left with
@@ -167,14 +168,14 @@ describe('tags', () => {
     };
     const context = makeCtx({ lang: 'es', pageUrl: '/pricing' }, { siteConfig });
 
-    expect(TAGS.omega_translation_url.render(context, '"es", "/pricing"')).toBe('/es/pricing');
-    expect(TAGS.omega_translation_url.render(context, '"en", "/pricing"')).toBe('/pricing');
-    expect(TAGS.omega_translation_url.render(context, '"es", "/"')).toBe('/es');
-    expect(TAGS.omega_translation_url.render(context, '"de", "/pricing"')).toBe('/pricing'); // unavailable -> default
-    expect(TAGS.omega_translation_url.render(context, '"es", "/blog/index.html"')).toBe('/es/blog');
-    expect(TAGS.omega_translation_url.render(context, '"es", "/blog/page/2.html"')).toBe('/es/blog/page/2');
-    expect(TAGS.omega_translation_url.render(context, 'lang, pageUrl')).toBe('/es/pricing');
-    expect(TAGS.omega_translation_url.render(makeCtx({}), '')).toBe('/');
+    assert.strictEqual(TAGS.omega_translation_url.render(context, '"es", "/pricing"'), '/es/pricing');
+    assert.strictEqual(TAGS.omega_translation_url.render(context, '"en", "/pricing"'), '/pricing');
+    assert.strictEqual(TAGS.omega_translation_url.render(context, '"es", "/"'), '/es');
+    assert.strictEqual(TAGS.omega_translation_url.render(context, '"de", "/pricing"'), '/pricing'); // unavailable -> default
+    assert.strictEqual(TAGS.omega_translation_url.render(context, '"es", "/blog/index.html"'), '/es/blog');
+    assert.strictEqual(TAGS.omega_translation_url.render(context, '"es", "/blog/page/2.html"'), '/es/blog/page/2');
+    assert.strictEqual(TAGS.omega_translation_url.render(context, 'lang, pageUrl'), '/es/pricing');
+    assert.strictEqual(TAGS.omega_translation_url.render(makeCtx({}), ''), '/');
   });
 
   test('omega_logo prefixes SVG ids uniquely per instance', () => {
@@ -184,65 +185,65 @@ describe('tags', () => {
     const first = TAGS.omega_logo.render(context, 'acme');
     const second = TAGS.omega_logo.render(context, 'acme');
 
-    expect(first).toMatch(/id="acme-\d+-grad"/);
-    expect(first).toMatch(/url\(#acme-\d+-grad\)/);
-    expect(first).toMatch(/href="#acme-\d+-grad"/);
-    expect(first).not.toBe(second); // unique prefix per render
+    assert.match(first, /id="acme-\d+-grad"/);
+    assert.match(first, /url\(#acme-\d+-grad\)/);
+    assert.match(first, /href="#acme-\d+-grad"/);
+    assert.notStrictEqual(first, second); // unique prefix per render
 
     // missing logo -> default
-    expect(TAGS.omega_logo.render(context, 'ghost').includes('M320 64')).toBeTruthy();
+    assert.ok(TAGS.omega_logo.render(context, 'ghost').includes('M320 64'));
     // no name -> empty
-    expect(TAGS.omega_logo.render(context, '')).toBe('');
+    assert.strictEqual(TAGS.omega_logo.render(context, ''), '');
   });
 
   test('omega_image builds the picture element (webp sources, max_width, webp=false, external)', () => {
     const context = makeCtx({ img: '/assets/pic.png' });
 
     const full = TAGS.omega_image.render(context, '"/assets/pic.png", alt="Hero", class="img-fluid"');
-    expect(full.startsWith('<picture>')).toBeTruthy();
-    expect(full.includes('data-lazy="@srcset /assets/pic-320px.webp" media="(max-width: 320px)" type="image/webp"')).toBeTruthy();
-    expect(full.includes('data-lazy="@srcset /assets/pic.webp" type="image/webp"')).toBeTruthy();
-    expect(full.includes('data-lazy="@srcset /assets/pic-1024px.png" media="(max-width: 1024px)"')).toBeTruthy();
-    expect(full.includes('alt="Hero"')).toBeTruthy();
-    expect(full.includes('class="img-fluid"')).toBeTruthy();
-    expect(full.includes('data-lazy="@src /assets/pic.png"')).toBeTruthy();
+    assert.ok(full.startsWith('<picture>'));
+    assert.ok(full.includes('data-lazy="@srcset /assets/pic-320px.webp" media="(max-width: 320px)" type="image/webp"'));
+    assert.ok(full.includes('data-lazy="@srcset /assets/pic.webp" type="image/webp"'));
+    assert.ok(full.includes('data-lazy="@srcset /assets/pic-1024px.png" media="(max-width: 1024px)"'));
+    assert.ok(full.includes('alt="Hero"'));
+    assert.ok(full.includes('class="img-fluid"'));
+    assert.ok(full.includes('data-lazy="@src /assets/pic.png"'));
 
     const capped = TAGS.omega_image.render(context, '"/assets/pic.png", max_width="640"');
-    expect(capped.includes('-640px.webp" type="image/webp"')).toBeTruthy();
-    expect(!capped.includes('-1024px')).toBeTruthy();
+    assert.ok(capped.includes('-640px.webp" type="image/webp"'));
+    assert.ok(!capped.includes('-1024px'));
 
     const noWebp = TAGS.omega_image.render(context, '"/assets/pic.png", webp="false"');
-    expect(!noWebp.includes('.webp')).toBeTruthy();
+    assert.ok(!noWebp.includes('.webp'));
 
     const external = TAGS.omega_image.render(context, '"https://cdn.com/pic.png", alt="X"');
-    expect(external.startsWith('<img')).toBeTruthy();
-    expect(!external.includes('<picture>')).toBeTruthy();
-    expect(external.includes('loading="lazy"')).toBeTruthy();
+    assert.ok(external.startsWith('<img'));
+    assert.ok(!external.includes('<picture>'));
+    assert.ok(external.includes('loading="lazy"'));
 
     // variable src
-    expect(TAGS.omega_image.render(context, 'img').includes('data-lazy="@src /assets/pic.png"')).toBeTruthy();
-    expect(TAGS.omega_image.render(makeCtx({}), '')).toBe('');
+    assert.ok(TAGS.omega_image.render(context, 'img').includes('data-lazy="@src /assets/pic.png"'));
+    assert.strictEqual(TAGS.omega_image.render(makeCtx({}), ''), '');
   });
 
   test('omega_video builds video element with flag attributes and mime types', () => {
     const context = makeCtx({});
 
     const local = TAGS.omega_video.render(context, '"/assets/demo.mp4", autoplay="true", muted="true"');
-    expect(local.startsWith('<div class="lazy-loading" data-lazy-load-container>')).toBeTruthy();
-    expect(local.includes('autoplay\n')).toBeTruthy();
-    expect(local.includes('muted\n')).toBeTruthy();
-    expect(local.includes('controls\n')).toBeTruthy(); // default on
-    expect(local.includes('preload="metadata"')).toBeTruthy();
-    expect(local.includes('type="video/mp4"')).toBeTruthy();
-    expect(local.includes('-640px.mp4" media="(max-width: 640px)"')).toBeTruthy();
+    assert.ok(local.startsWith('<div class="lazy-loading" data-lazy-load-container>'));
+    assert.ok(local.includes('autoplay\n'));
+    assert.ok(local.includes('muted\n'));
+    assert.ok(local.includes('controls\n')); // default on
+    assert.ok(local.includes('preload="metadata"'));
+    assert.ok(local.includes('type="video/mp4"'));
+    assert.ok(local.includes('-640px.mp4" media="(max-width: 640px)"'));
 
     const noControls = TAGS.omega_video.render(context, '"/a.webm", controls="false"');
-    expect(!noControls.includes('controls')).toBeTruthy();
-    expect(noControls.includes('type="video/webm"')).toBeTruthy();
+    assert.ok(!noControls.includes('controls'));
+    assert.ok(noControls.includes('type="video/webm"'));
 
     const external = TAGS.omega_video.render(context, '"https://cdn.com/demo.mov"');
-    expect(external.includes('type="video/quicktime"')).toBeTruthy();
-    expect(external.includes('data-lazy="@src https://cdn.com/demo.mov"')).toBeTruthy();
+    assert.ok(external.includes('type="video/quicktime"'));
+    assert.ok(external.includes('data-lazy="@src https://cdn.com/demo.mov"'));
   });
 
   test('omega_member resolves team docs: name/url/path/image/image-tag/dynamic', () => {
@@ -259,21 +260,21 @@ describe('tags', () => {
       { getCollection: (name) => (name === 'team' ? team : []), siteConfig: { url: 'https://somiibo.com' } }
     );
 
-    expect(TAGS.omega_member.render(context, '"ian-wieds"')).toBe('Ian Wieds');
-    expect(TAGS.omega_member.render(context, '"ian-wieds", "url"')).toBe('https://somiibo.com/team/ian-wieds');
-    expect(TAGS.omega_member.render(context, '"ian-wieds", "path"')).toBe('/team/ian-wieds');
-    expect(TAGS.omega_member.render(context, '"ian-wieds", "image"')).toBe('/assets/images/team/ian-wieds/profile.jpg');
-    expect(TAGS.omega_member.render(context, '"sam-okafor", "image"'), 'explicit member.image beats the team-assets convention').toBe('https://images.example.com/sam.jpg');
-    expect(TAGS.omega_member.render(context, '"ian-wieds", "role"')).toBe('Founder');
-    expect(TAGS.omega_member.render(context, 'who')).toBe('Ian Wieds'); // variable id
-    expect(TAGS.omega_member.render(context, '')).toBe('Ian Wieds'); // page.post.member default
+    assert.strictEqual(TAGS.omega_member.render(context, '"ian-wieds"'), 'Ian Wieds');
+    assert.strictEqual(TAGS.omega_member.render(context, '"ian-wieds", "url"'), 'https://somiibo.com/team/ian-wieds');
+    assert.strictEqual(TAGS.omega_member.render(context, '"ian-wieds", "path"'), '/team/ian-wieds');
+    assert.strictEqual(TAGS.omega_member.render(context, '"ian-wieds", "image"'), '/assets/images/team/ian-wieds/profile.jpg');
+    assert.strictEqual(TAGS.omega_member.render(context, '"sam-okafor", "image"'), 'https://images.example.com/sam.jpg', 'explicit member.image beats the team-assets convention');
+    assert.strictEqual(TAGS.omega_member.render(context, '"ian-wieds", "role"'), 'Founder');
+    assert.strictEqual(TAGS.omega_member.render(context, 'who'), 'Ian Wieds'); // variable id
+    assert.strictEqual(TAGS.omega_member.render(context, ''), 'Ian Wieds'); // page.post.member default
 
     const imageTag = TAGS.omega_member.render(context, '"ian-wieds", "image-tag", class="rounded"');
-    expect(imageTag.includes('<picture>')).toBeTruthy();
-    expect(imageTag.includes('alt="Ian Wieds"')).toBeTruthy(); // default alt from member name
-    expect(imageTag.includes('class="rounded"')).toBeTruthy();
+    assert.ok(imageTag.includes('<picture>'));
+    assert.ok(imageTag.includes('alt="Ian Wieds"')); // default alt from member name
+    assert.ok(imageTag.includes('class="rounded"'));
 
-    expect(TAGS.omega_member.render(context, '"ghost"')).toBe('');
+    assert.strictEqual(TAGS.omega_member.render(context, '"ghost"'), '');
   });
 
   test('omega_post finds docs by id / custom post.id across collections', () => {
@@ -301,18 +302,18 @@ describe('tags', () => {
 
     // UJM posts carry the real title in post.title (Jekyll only had data.title
     // because it derives one from the filename) — post.title wins when present.
-    expect(TAGS.omega_post.render(context, '"1732444329"')).toBe('Custom Title'); // custom post.id, default property
-    expect(TAGS.omega_post.render(context, '"my-slug", "url"')).toBe('https://somiibo.com/blog/my-slug');
-    expect(TAGS.omega_post.render(context, '"my-slug", "date"')).toBe('2024-01-15');
-    expect(TAGS.omega_post.render(context, '"my-slug", "author"')).toBe('rare-ivy'); // post.post.author wins
-    expect(TAGS.omega_post.render(context, '"my-slug", "categories"')).toBe('Tech, News');
-    expect(TAGS.omega_post.render(context, '"my-slug", "tags"')).toBe('a, b');
-    expect(TAGS.omega_post.render(context, '"my-slug", "image"')).toBe('/assets/images/blog/post-1732444329/my-slug.jpg');
+    assert.strictEqual(TAGS.omega_post.render(context, '"1732444329"'), 'Custom Title'); // custom post.id, default property
+    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "url"'), 'https://somiibo.com/blog/my-slug');
+    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "date"'), '2024-01-15');
+    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "author"'), 'rare-ivy'); // post.post.author wins
+    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "categories"'), 'Tech, News');
+    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "tags"'), 'a, b');
+    assert.strictEqual(TAGS.omega_post.render(context, '"my-slug", "image"'), '/assets/images/blog/post-1732444329/my-slug.jpg');
 
     const imageTag = TAGS.omega_post.render(context, '"my-slug", "image-tag"');
-    expect(imageTag.includes('alt="Custom Title"')).toBeTruthy(); // post.post.title preferred for alt
+    assert.ok(imageTag.includes('alt="Custom Title"')); // post.post.title preferred for alt
 
-    expect(TAGS.omega_post.render(context, '"ghost"')).toBe('');
+    assert.strictEqual(TAGS.omega_post.render(context, '"ghost"'), '');
   });
 
   test('omega_post media contract: explicit post.image wins, image:false renders nothing (cp189)', () => {
@@ -348,15 +349,15 @@ describe('tags', () => {
 
     // Explicit image (remote URL) wins for both properties — image-tag rides
     // buildImageHtml's external branch (lazy-loaded, no local variants)
-    expect(TAGS.omega_post.render(context, '"remote-hero", "image"')).toBe('https://images.example.com/hero.jpg');
-    expect(TAGS.omega_post.render(context, '"remote-hero", "image-tag"').includes('data-lazy="@src https://images.example.com/hero.jpg"')).toBeTruthy();
+    assert.strictEqual(TAGS.omega_post.render(context, '"remote-hero", "image"'), 'https://images.example.com/hero.jpg');
+    assert.ok(TAGS.omega_post.render(context, '"remote-hero", "image-tag"').includes('data-lazy="@src https://images.example.com/hero.jpg"'));
 
     // image: false = deliberately no media — nothing rendered, no 404 bait
-    expect(TAGS.omega_post.render(context, '"no-media", "image"')).toBe('');
-    expect(TAGS.omega_post.render(context, '"no-media", "image-tag"')).toBe('');
+    assert.strictEqual(TAGS.omega_post.render(context, '"no-media", "image"'), '');
+    assert.strictEqual(TAGS.omega_post.render(context, '"no-media", "image-tag"'), '');
 
     // No image key → the blog-assets convention stands
-    expect(TAGS.omega_post.render(context, '"conventional", "image"')).toBe('/assets/images/blog/post-9000003/conventional.jpg');
+    assert.strictEqual(TAGS.omega_post.render(context, '"conventional", "image"'), '/assets/images/blog/post-9000003/conventional.jpg');
   });
 
   // ─── wave-4 regressions (F13, F14, F17) ───
@@ -365,22 +366,22 @@ describe('tags', () => {
     const html = TAGS.omega_image.render(context, '"/assets/img/hero.png", max_width=640, webp=false');
 
     // webp=false → no webp sources at all
-    expect(!html.includes('.webp'), 'webp sources should be suppressed').toBeTruthy();
+    assert.ok(!html.includes('.webp'), 'webp sources should be suppressed');
     // max_width=640 → capped source set (no 1024px variant)
-    expect(html.includes('hero-640px.png'), '640px source expected').toBeTruthy();
-    expect(!html.includes('hero-1024px.png'), '1024px source should be capped away').toBeTruthy();
+    assert.ok(html.includes('hero-640px.png'), '640px source expected');
+    assert.ok(!html.includes('hero-1024px.png'), '1024px source should be capped away');
   });
 
   test('option parsers are unified: unresolvable unquoted values keep their literal text (F14)', () => {
     const context = makeCtx({});
     const html = TAGS.omega_image.render(context, '"/assets/img/hero.png", class=hero-img');
-    expect(html.includes('class="hero-img"'), 'unresolvable bare value should fall back to its literal text').toBeTruthy();
+    assert.ok(html.includes('class="hero-img"'), 'unresolvable bare value should fall back to its literal text');
   });
 
   test('caller-supplied attribute values are escaped (F17)', () => {
     const context = makeCtx({ title: 'He said "hi" & left' });
     const html = TAGS.omega_image.render(context, '"/assets/img/hero.png", alt=title');
-    expect(html.includes('alt="He said &quot;hi&quot; &amp; left"'), `alt should be attribute-escaped, got: ${html}`).toBeTruthy();
-    expect(!html.includes('alt="He said "hi"'), 'raw quote must not break out of the attribute').toBeTruthy();
+    assert.ok(html.includes('alt="He said &quot;hi&quot; &amp; left"'), `alt should be attribute-escaped, got: ${html}`);
+    assert.ok(!html.includes('alt="He said "hi"'), 'raw quote must not break out of the attribute');
   });
 });

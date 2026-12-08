@@ -9,7 +9,8 @@
  * author/committer), the loud per-item error surfacing omega-manager
  * swallowed, and the dry-run zero-mutation guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -144,65 +145,65 @@ function runService(config, { root, api, options = {} } = {}) {
 describe('seo', () => {
   // ─── Registry / defaults / template pins ─────────────────────────────────────
   test('seo: registered after disperse with the github-repos operation', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('disperse') + 1]).toBe('seo');
-    expect(OPERATIONS.seo.map((o) => o.name)).toStrictEqual(['github-repos']);
-    expect(DEFAULTS.seo).toStrictEqual({ enabled: true });
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('disperse') + 1], 'seo');
+    assert.deepStrictEqual(OPERATIONS.seo.map((o) => o.name), ['github-repos']);
+    assert.deepStrictEqual(DEFAULTS.seo, { enabled: true });
   });
 
   test('seo: the developer-tool template auto-discovers all six files', () => {
     const template = loadTemplate('developer-tool');
-    expect(template.files.map((f) => f.path).sort()).toStrictEqual(TEMPLATE_PATHS);
+    assert.deepStrictEqual(template.files.map((f) => f.path).sort(), TEMPLATE_PATHS);
     const generated = template.files.filter((f) => f.generate).map((f) => f.path).sort();
-    expect(generated).toStrictEqual(['README.md', 'package.json']);
+    assert.deepStrictEqual(generated, ['README.md', 'package.json']);
     const workflow = template.files.find((f) => f.path === '.github/workflows/maintenance.yml');
-    expect(workflow.content).toMatch(/cron: '0 1 \* \* \*'/);
-    expect(workflow.content).toMatch(/git push --force origin maintenance/);
+    assert.match(workflow.content, /cron: '0 1 \* \* \*'/);
+    assert.match(workflow.content, /git push --force origin maintenance/);
   });
 
   test('seo: an unknown template name throws with the available list', () => {
-    expect(() => loadTemplate('nope')).toThrow(/Unknown SEO template: "nope".*developer-tool/);
+    assert.throws(() => loadTemplate('nope'), { message: /Unknown SEO template: "nope".*developer-tool/ });
   });
 
   test('seo: the README generator renders hero, features, custom section, and star history', () => {
     const item = contentItem({ custom: '## Extra Section\n\nInjected markdown' });
     const readme = templateContents(item)['README.md'];
 
-    expect(readme).toMatch(/<h1>Fixture Tool<\/h1>/);
-    expect(readme).toMatch(/<img src="https:\/\/fixture-brand\.test\/brandmark\.png" width="60"/);
-    expect(readme).toMatch(/> A fixture brand for tests/);
-    expect(readme).toMatch(/- \*\*Fast:\*\* does things quickly/);
-    expect(readme).toMatch(/## Extra Section\n\nInjected markdown/);
-    expect(readme).toMatch(/fixture-brand\.test\/download\?download=windows/);
-    expect(readme).toMatch(/api\.star-history\.com\/svg\?repos=fixture-org\/fixture-tool/);
-    expect(readme).toMatch(/git clone https:\/\/github\.com\/fixture-org\/fixture-tool\.git/);
+    assert.match(readme, /<h1>Fixture Tool<\/h1>/);
+    assert.match(readme, /<img src="https:\/\/fixture-brand\.test\/brandmark\.png" width="60"/);
+    assert.match(readme, /> A fixture brand for tests/);
+    assert.match(readme, /- \*\*Fast:\*\* does things quickly/);
+    assert.match(readme, /## Extra Section\n\nInjected markdown/);
+    assert.match(readme, /fixture-brand\.test\/download\?download=windows/);
+    assert.match(readme, /api\.star-history\.com\/svg\?repos=fixture-org\/fixture-tool/);
+    assert.match(readme, /git clone https:\/\/github\.com\/fixture-org\/fixture-tool\.git/);
   });
 
   test('seo: the package.json generator derives name, keywords, and homepage', () => {
     const pkg = JSON.parse(templateContents(contentItem())['package.json']);
-    expect(pkg.name).toBe('fixture-org-fixture-tool');
-    expect(pkg.description).toBe('Fixture Tool automates fixture things');
-    expect(pkg.keywords).toStrictEqual(['fixture', 'automation']);
-    expect(pkg.homepage).toBe('https://fixture-brand.test/tool');
-    expect(pkg.repository.url).toBe('git+https://github.com/fixture-org/fixture-tool.git');
+    assert.strictEqual(pkg.name, 'fixture-org-fixture-tool');
+    assert.strictEqual(pkg.description, 'Fixture Tool automates fixture things');
+    assert.deepStrictEqual(pkg.keywords, ['fixture', 'automation']);
+    assert.strictEqual(pkg.homepage, 'https://fixture-brand.test/tool');
+    assert.strictEqual(pkg.repository.url, 'git+https://github.com/fixture-org/fixture-tool.git');
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('seo: seo.enabled = false skips the service', async () => {
     const result = await runService(brandConfig({ seo: { enabled: false } }));
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/seo\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /seo\.enabled/);
   });
 
   test('seo: scalar seo: false skips the service', async () => {
     const result = await runService(brandConfig({ seo: false }));
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/seo\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /seo\.enabled/);
   });
 
   test('seo: no content anywhere skips with sidecar guidance', async () => {
     const result = await runService(brandConfig({ seo: { enabled: true } }));
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/no SEO content configured.*seo\.json5/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no SEO content configured.*seo\.json5/);
   });
 
   test('#1037 seo: a headless walk with a signed-out gh skips, naming GH_TOKEN and gh auth login', async (t) => {
@@ -221,9 +222,9 @@ describe('seo', () => {
     // No seoApi: the service's real setup path, with content configured
     const result = await runService(brandConfig()).then((r) => r, (error) => ({ status: 'error', error: error.message }));
 
-    expect(result.status, JSON.stringify(result)).toBe('skipped');
-    expect(result.missingEnv).toStrictEqual(['GH_TOKEN']);
-    expect(result.reason).toMatch(/gh auth login/);
+    assert.strictEqual(result.status, 'skipped', JSON.stringify(result));
+    assert.deepStrictEqual(result.missingEnv, ['GH_TOKEN']);
+    assert.match(result.reason, /gh auth login/);
   });
 
   test('seo: the content of the loaded seo section runs, and the service never reads config/seo.json5', async () => {
@@ -238,22 +239,22 @@ describe('seo', () => {
     const api = fakeSeo(convergedResponses(item));
     const result = await runService(brandConfig({ seo: { enabled: true, github: { content: [item] } } }), { root, api });
 
-    expect(result.status, JSON.stringify(result)).toBe('success');
-    expect(result.output.githubRepos.repos).toStrictEqual([{ repo: 'fixture-org/fixture-tool', status: 'synced' }]);
-    expect(api.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success', JSON.stringify(result));
+    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'fixture-org/fixture-tool', status: 'synced' }]);
+    assert.deepStrictEqual(api.mutations(), []);
   });
 
   test('seo: the playground brand, loaded, plans its one repo from the sidecar the loader read', async () => {
     const root = join(__dirname, '..', '..', '..', 'brands', 'playground-omega');
     const { config, errors } = loadConfig(root);
-    expect(errors).toStrictEqual([]);
+    assert.deepStrictEqual(errors, []);
     const api = fakeSeo({ getRepo: null });
 
     const result = await runService(config, { root, api, options: { dryRun: true } });
 
-    expect(result.status, JSON.stringify(result)).toBe('success');
-    expect(result.output.githubRepos.repos).toStrictEqual([{ repo: 'Omega-JS-Stack/omega-playground-seo-demo', status: 'planned' }]);
-    expect(api.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success', JSON.stringify(result));
+    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'Omega-JS-Stack/omega-playground-seo-demo', status: 'planned' }]);
+    assert.deepStrictEqual(api.mutations(), []);
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
@@ -263,11 +264,11 @@ describe('seo', () => {
 
     const result = await runService(brandConfig(), { api });
 
-    expect(result.status).toBe('success');
-    expect(api.mutations()).toStrictEqual([]);
-    expect(result.output.githubRepos.repos).toStrictEqual([{ repo: 'fixture-org/fixture-tool', status: 'synced' }]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'fixture-org/fixture-tool', status: 'synced' }]);
     // no durable state — the repos ARE the sync target
-    expect(result.state).toBe(null);
+    assert.strictEqual(result.state, null);
   });
 
   // ─── Creation ────────────────────────────────────────────────────────────────
@@ -292,28 +293,28 @@ describe('seo', () => {
 
     const result = await runService(brandConfig(), { api });
 
-    expect(result.status).toBe('success');
-    expect(result.output.githubRepos.repos).toStrictEqual([{ repo: 'fixture-org/fixture-tool', status: 'created' }]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'fixture-org/fixture-tool', status: 'created' }]);
 
     // createRepo carried the description
-    expect(api.of('createRepo')[0].args).toStrictEqual(['fixture-org/fixture-tool', 'automates fixture things', null]);
+    assert.deepStrictEqual(api.of('createRepo')[0].args, ['fixture-org/fixture-tool', 'automates fixture things', null]);
 
     // All six template files pushed; the auto-init README updates in place
     const puts = api.of('putContents');
-    expect(puts.map((c) => c.args[1]).sort()).toStrictEqual(TEMPLATE_PATHS);
+    assert.deepStrictEqual(puts.map((c) => c.args[1]).sort(), TEMPLATE_PATHS);
     const readmePut = puts.find((c) => c.args[1] === 'README.md');
-    expect(readmePut.args[2].message).toBe('Update README.md');
-    expect(readmePut.args[2].sha).toBe('sha-init');
-    expect(Buffer.from(readmePut.args[2].content, 'base64').toString()).toMatch(/<h1>Fixture Tool<\/h1>/);
+    assert.strictEqual(readmePut.args[2].message, 'Update README.md');
+    assert.strictEqual(readmePut.args[2].sha, 'sha-init');
+    assert.match(Buffer.from(readmePut.args[2].content, 'base64').toString(), /<h1>Fixture Tool<\/h1>/);
     const nvmrcPut = puts.find((c) => c.args[1] === '.nvmrc');
-    expect(nvmrcPut.args[2].message).toBe('Add .nvmrc');
-    expect(nvmrcPut.args[2].sha).toBe(undefined);
-    expect(nvmrcPut.args[2].author).toBe(undefined);
+    assert.strictEqual(nvmrcPut.args[2].message, 'Add .nvmrc');
+    assert.strictEqual(nvmrcPut.args[2].sha, undefined);
+    assert.strictEqual(nvmrcPut.args[2].author, undefined);
 
     // Settings, topics, and the star all reconciled
-    expect(api.of('patchRepo')[0].args[1]).toStrictEqual({ description: 'automates fixture things', homepage: 'https://fixture-brand.test/tool' });
-    expect(api.of('putTopics')[0].args[1]).toStrictEqual(['fixture', 'automation']);
-    expect(api.of('starRepo').length).toBe(1);
+    assert.deepStrictEqual(api.of('patchRepo')[0].args[1], { description: 'automates fixture things', homepage: 'https://fixture-brand.test/tool' });
+    assert.deepStrictEqual(api.of('putTopics')[0].args[1], ['fixture', 'automation']);
+    assert.strictEqual(api.of('starRepo').length, 1);
   });
 
   test('seo: a repo that never appears after creation errors with owner guidance', async () => {
@@ -321,8 +322,8 @@ describe('seo', () => {
 
     const result = await runService(brandConfig(), { api });
 
-    expect(result.status).toBe('error');
-    expect(result.output.githubRepos.repos[0].error).toMatch(/is "fixture-org" an org/);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.output.githubRepos.repos[0].error, /is "fixture-org" an org/);
   });
 
   // ─── Updates ─────────────────────────────────────────────────────────────────
@@ -345,21 +346,21 @@ describe('seo', () => {
 
     const result = await runService(brandConfig(), { api });
 
-    expect(result.status).toBe('success');
-    expect(result.output.githubRepos.repos[0].status).toBe('updated');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.githubRepos.repos[0].status, 'updated');
 
     // Exactly ONE file rewritten (the drifted README, with its sha)
     const puts = api.of('putContents');
-    expect(puts.length).toBe(1);
-    expect(puts[0].args[1]).toBe('README.md');
-    expect(puts[0].args[2].sha).toBe('sha-readme');
+    assert.strictEqual(puts.length, 1);
+    assert.strictEqual(puts[0].args[1], 'README.md');
+    assert.strictEqual(puts[0].args[2].sha, 'sha-readme');
 
     // Exactly ONE stale file removed
     const deletes = api.of('deleteContents');
-    expect(deletes.map((c) => [c.args[1], c.args[2]])).toStrictEqual([['old-script.js', { message: 'Remove old-script.js', sha: 'sha-old' }]]);
+    assert.deepStrictEqual(deletes.map((c) => [c.args[1], c.args[2]]), [['old-script.js', { message: 'Remove old-script.js', sha: 'sha-old' }]]);
 
-    expect(api.of('patchRepo').length).toBe(0);
-    expect(api.of('putTopics').length).toBe(0);
+    assert.strictEqual(api.of('patchRepo').length, 0);
+    assert.strictEqual(api.of('putTopics').length, 0);
   });
 
   // ─── Collision guardrail ─────────────────────────────────────────────────────
@@ -383,13 +384,13 @@ describe('seo', () => {
     const result = await runService(brandConfig({ content: [collider, safe] }), { api });
 
     // The collision is a LOUD service error (omega-manager reported success)
-    expect(result.status).toBe('error');
-    expect(result.error).toMatch(/fixture-org\/free-proxy-list/);
-    expect(result.output.githubRepos.repos[0].error).toMatch(/refusing to manage: 11 non-template files exceed cap of 10/);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /fixture-org\/free-proxy-list/);
+    assert.match(result.output.githubRepos.repos[0].error, /refusing to manage: 11 non-template files exceed cap of 10/);
 
     // NOTHING was modified on either repo; the safe item still reconciled
-    expect(api.mutations()).toStrictEqual([]);
-    expect(result.output.githubRepos.repos[1].status).toBe('synced');
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.output.githubRepos.repos[1].status, 'synced');
   });
 
   // ─── Author identity ─────────────────────────────────────────────────────────
@@ -413,15 +414,15 @@ describe('seo', () => {
 
       const result = await runService(brandConfig({ content: [item] }), { api });
 
-      expect(result.status).toBe('success');
+      assert.strictEqual(result.status, 'success');
       // Every API call carried the resolved token
       for (const call of api.calls) {
-        expect(call.args[call.args.length - 1]).toBe('tok-123');
+        assert.strictEqual(call.args[call.args.length - 1], 'tok-123');
       }
       // The commit carried the git identity as author AND committer
       const body = api.of('putContents')[0].args[2];
-      expect(body.author).toStrictEqual({ name: 'sockpuppet', email: 'sock@example.test' });
-      expect(body.committer).toStrictEqual({ name: 'sockpuppet', email: 'sock@example.test' });
+      assert.deepStrictEqual(body.author, { name: 'sockpuppet', email: 'sock@example.test' });
+      assert.deepStrictEqual(body.committer, { name: 'sockpuppet', email: 'sock@example.test' });
     } finally {
       delete process.env.FIXTURE_GH_TOKEN;
     }
@@ -434,9 +435,9 @@ describe('seo', () => {
 
     const result = await runService(brandConfig({ content: [item] }), { api });
 
-    expect(result.status, JSON.stringify(result)).toBe('error');
-    expect(result.output.githubRepos.repos[0].error.includes('seo item fixture-tool: author.tokenEnv names FIXTURE_MISSING_TOKEN, which is not set in .env'), result.output.githubRepos.repos[0].error).toBeTruthy();
-    expect(api.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'error', JSON.stringify(result));
+    assert.ok(result.output.githubRepos.repos[0].error.includes('seo item fixture-tool: author.tokenEnv names FIXTURE_MISSING_TOKEN, which is not set in .env'), result.output.githubRepos.repos[0].error);
+    assert.deepStrictEqual(api.calls, []);
   });
 
   test('seo: an empty tokenEnv names no variable, so it fails the item like an unset one, with no API call', async () => {
@@ -445,9 +446,9 @@ describe('seo', () => {
 
     const result = await runService(brandConfig({ content: [item] }), { api });
 
-    expect(result.status, JSON.stringify(result)).toBe('error');
-    expect(result.output.githubRepos.repos[0].error.includes('seo item fixture-tool: author.tokenEnv names , which is not set in .env'), result.output.githubRepos.repos[0].error).toBeTruthy();
-    expect(api.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'error', JSON.stringify(result));
+    assert.ok(result.output.githubRepos.repos[0].error.includes('seo item fixture-tool: author.tokenEnv names , which is not set in .env'), result.output.githubRepos.repos[0].error);
+    assert.deepStrictEqual(api.calls, []);
   });
 
   // ─── Defaults ────────────────────────────────────────────────────────────────
@@ -465,10 +466,10 @@ describe('seo', () => {
 
     const result = await runService(brandConfig({ content: [item] }), { api });
 
-    expect(result.status).toBe('success');
-    expect(result.output.githubRepos.repos[0].repo).toBe('default-org/fixture-tool');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.githubRepos.repos[0].repo, 'default-org/fixture-tool');
     // Homepage fell back to brand.url → the empty-homepage repo gets patched
-    expect(api.of('patchRepo')[0].args[1]).toStrictEqual({ description: 'automates fixture things', homepage: 'https://fixture-brand.test' });
+    assert.deepStrictEqual(api.of('patchRepo')[0].args[1], { description: 'automates fixture things', homepage: 'https://fixture-brand.test' });
   });
 
   test('seo: an item with no owner anywhere errors without touching the API', async () => {
@@ -477,9 +478,9 @@ describe('seo', () => {
 
     const result = await runService(brandConfig({ content: [item], repo: null }), { api });
 
-    expect(result.status).toBe('error');
-    expect(result.output.githubRepos.repos[0].error).toMatch(/missing owner or name/);
-    expect(api.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.output.githubRepos.repos[0].error, /missing owner or name/);
+    assert.deepStrictEqual(api.calls, []);
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
@@ -488,9 +489,9 @@ describe('seo', () => {
 
     const result = await runService(brandConfig(), { api, options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(api.mutations()).toStrictEqual([]);
-    expect(result.output.githubRepos.repos).toStrictEqual([{ repo: 'fixture-org/fixture-tool', status: 'planned' }]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.deepStrictEqual(result.output.githubRepos.repos, [{ repo: 'fixture-org/fixture-tool', status: 'planned' }]);
   });
 
   test('seo: dry run on a fully drifted repo performs zero mutations', async () => {
@@ -506,9 +507,9 @@ describe('seo', () => {
 
     const result = await runService(brandConfig(), { api, options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(api.mutations()).toStrictEqual([]);
-    expect(result.output.githubRepos.repos[0].status).toBe('planned');
-    expect(result.state).toBe(null);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.output.githubRepos.repos[0].status, 'planned');
+    assert.strictEqual(result.state, null);
   });
 });

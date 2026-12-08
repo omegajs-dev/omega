@@ -17,7 +17,8 @@
  * rather than start a second one that exits over the top of it.
  */
 
-const { describe, test, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, after } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -166,23 +167,22 @@ const waitFor = async (condition, timeout) => {
 /**
  * Handshake a router and spawn all three fixture upstreams through it.
  *
- * @param {Function} expect - The door's `expect`
  * @param {object} session - What startRouter answered
  * @param {object} markers - The marker files buildOverlay named
  * @returns {Promise<object>} The pids the fixtures reported, all running
  */
-const spawnFixtures = async (expect, { request, notify }, markers) => {
+const spawnFixtures = async ({ request, notify }, markers) => {
   const initialized = await request('initialize', {
     protocolVersion: '2025-06-18',
     capabilities: {},
     clientInfo: { name: 'host-gone-e2e', version: '1.0.0' },
   });
-  expect(initialized.result, `initialize failed: ${JSON.stringify(initialized.error)}`).toBeTruthy();
+  assert.ok(initialized.result, `initialize failed: ${JSON.stringify(initialized.error)}`);
   notify('notifications/initialized');
 
   for (const name of ['fixture-host__ping', 'fixture-tree__ping', 'fixture-deep__ping']) {
     const called = await request('tools/call', { name, arguments: {} });
-    expect(called.result.content[0].text, `${name} did not answer`).toBe('pong');
+    assert.strictEqual(called.result.content[0].text, 'pong', `${name} did not answer`);
   }
 
   const child = Number(fs.readFileSync(markers.pidFile, 'utf8').trim());
@@ -191,12 +191,12 @@ const spawnFixtures = async (expect, { request, notify }, markers) => {
     () => (fs.existsSync(markers.deepMarker) ? JSON.parse(fs.readFileSync(markers.deepMarker, 'utf8')) : null),
     5000,
   );
-  expect(deep, 'the depth-2 fixture never reported its tree').toBeTruthy();
+  assert.ok(deep, 'the depth-2 fixture never reported its tree');
   started.push(child, tree.grandchild, deep.mid, deep.leaf);
 
-  expect(alive(child), 'the upstream child is running').toBeTruthy();
-  expect(alive(tree.grandchild), 'the grandchild an upstream started is running').toBeTruthy();
-  expect(alive(deep.leaf), 'the leaf two levels down is running').toBeTruthy();
+  assert.ok(alive(child), 'the upstream child is running');
+  assert.ok(alive(tree.grandchild), 'the grandchild an upstream started is running');
+  assert.ok(alive(deep.leaf), 'the leaf two levels down is running');
 
   return { child, tree, deep };
 };
@@ -204,16 +204,15 @@ const spawnFixtures = async (expect, { request, notify }, markers) => {
 /**
  * Assert nothing an upstream started outlived the router.
  *
- * @param {Function} expect - The door's `expect`
  * @param {object} pids - What spawnFixtures answered
  * @returns {Promise<void>} Resolves once every pid is gone
  */
-const assertTreesGone = async (expect, { child, tree, deep }) => {
-  expect(await waitFor(() => !alive(child), 2000), `the child ${child} outlived the router`).toBeTruthy();
+const assertTreesGone = async ({ child, tree, deep }) => {
+  assert.ok(await waitFor(() => !alive(child), 2000), `the child ${child} outlived the router`);
   // Nothing but the router knew these pids: a shutdown that skipped its grace,
   // or a capture that only went one level down, left them running for good.
-  expect(await waitFor(() => !alive(tree.grandchild), 2000), `the grandchild ${tree.grandchild} outlived the router`).toBeTruthy();
-  expect(await waitFor(() => !alive(deep.leaf), 2000), `the leaf ${deep.leaf} outlived the router`).toBeTruthy();
+  assert.ok(await waitFor(() => !alive(tree.grandchild), 2000), `the grandchild ${tree.grandchild} outlived the router`);
+  assert.ok(await waitFor(() => !alive(deep.leaf), 2000), `the leaf ${deep.leaf} outlived the router`);
 };
 
 describe('host-gone', () => {
@@ -230,7 +229,7 @@ describe('host-gone', () => {
   test('ending the router stdin shuts it down and takes every tree with it', async () => {
     const markers = buildOverlay('host-gone');
     const session = startRouter(markers.overlayDir);
-    const pids = await spawnFixtures(expect, session, markers);
+    const pids = await spawnFixtures(session, markers);
 
     const exited = new Promise((resolve) => session.router.once('exit', (code) => resolve(code)));
     session.router.stdin.end();
@@ -241,14 +240,14 @@ describe('host-gone', () => {
       exited,
       new Promise((resolve) => setTimeout(() => resolve('still running'), 8000)),
     ]);
-    expect(code, 'the router exits when the host goes away').toBe(0);
-    await assertTreesGone(expect, pids);
+    assert.strictEqual(code, 0, 'the router exits when the host goes away');
+    await assertTreesGone(pids);
   });
 
   test('a SIGTERM landing mid-shutdown joins it instead of exiting over it', async () => {
     const markers = buildOverlay('host-sigterm');
     const session = startRouter(markers.overlayDir);
-    const pids = await spawnFixtures(expect, session, markers);
+    const pids = await spawnFixtures(session, markers);
 
     const exited = new Promise((resolve) => session.router.once('exit', (code, signal) => resolve({ code, signal })));
     session.router.stdin.end();
@@ -264,7 +263,7 @@ describe('host-gone', () => {
       exited,
       new Promise((resolve) => setTimeout(() => resolve({ code: 'still running' }), 8000)),
     ]);
-    expect(result.code, `the router left on its own terms (signal ${result.signal})`).toBe(0);
-    await assertTreesGone(expect, pids);
+    assert.strictEqual(result.code, 0, `the router left on its own terms (signal ${result.signal})`);
+    await assertTreesGone(pids);
   });
 });

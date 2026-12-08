@@ -6,7 +6,8 @@
 // Fixtures build a miniature monorepo under packages/devkit/.temp/ (gitignored)
 // and vendor from it via the monorepoRoot seam, never the real docs tree.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -69,8 +70,8 @@ describe('vendor-docs', () => {
     const { root, web } = makeFixture('vendor-docs-other');
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-    expect(vendorDocs({ cwd: web, monorepoRoot: root })).toStrictEqual({ docs: [], removed: [] });
-    expect(fs.existsSync(path.join(web, 'docs'))).toBe(false);
+    assert.deepStrictEqual(vendorDocs({ cwd: web, monorepoRoot: root }), { docs: [], removed: [] });
+    assert.strictEqual(fs.existsSync(path.join(web, 'docs')), false);
   });
 
   test('vendor-docs: the whole docs tree lands in the manager with the same shape', (t) => {
@@ -79,11 +80,11 @@ describe('vendor-docs', () => {
 
     const result = vendorDocs({ cwd: manager, monorepoRoot: root });
 
-    expect([...result.docs].sort()).toStrictEqual([
+    assert.deepStrictEqual([...result.docs].sort(), [
       'omega.md', 'shared/config.md', 'web/classy-v2/DIRECTION.md', 'web/classy-v2/shot.png', 'web/index.md',
     ]);
-    expect(read(manager, 'docs', 'shared', 'config.md')).toBe('# config\n');
-    expect(fs.readFileSync(path.join(manager, 'docs', 'web', 'classy-v2', 'shot.png')).equals(PNG), 'binary files copy byte for byte').toBeTruthy();
+    assert.strictEqual(read(manager, 'docs', 'shared', 'config.md'), '# config\n');
+    assert.ok(fs.readFileSync(path.join(manager, 'docs', 'web', 'classy-v2', 'shot.png')).equals(PNG), 'binary files copy byte for byte');
   });
 
   test('vendor-docs: links inside docs keep their shape, links out of it are retargeted', (t) => {
@@ -93,18 +94,18 @@ describe('vendor-docs', () => {
     vendorDocs({ cwd: manager, monorepoRoot: root });
 
     const map = read(manager, 'docs', 'omega.md');
-    expect(map, 'a link inside docs is untouched').toMatch(/\]\(shared\/config\.md\)/);
-    expect(map, 'its anchor too').toMatch(/\]\(web\/index\.md#top\)/);
-    expect(map, 'a package source link reaches the sibling in the scope').toMatch(/\]\(\.\.\/\.\.\/account\/src\)/);
-    expect(map, 'the plugin does not ship, so a link into it keeps its words only').toMatch(/^Plugin: main skill$/m);
-    expect(map, 'a link with no shipped target keeps its words only').toMatch(/^Brand: sandbox$/m);
-    expect(map, 'a web link is untouched').toMatch(/\]\(https:\/\/github\.com\/Omega-JS-Stack\/omega\)/);
-    expect(map, 'a same-page anchor is untouched').toMatch(/\]\(#below\)/);
+    assert.match(map, /\]\(shared\/config\.md\)/, 'a link inside docs is untouched');
+    assert.match(map, /\]\(web\/index\.md#top\)/, 'its anchor too');
+    assert.match(map, /\]\(\.\.\/\.\.\/account\/src\)/, 'a package source link reaches the sibling in the scope');
+    assert.match(map, /^Plugin: main skill$/m, 'the plugin does not ship, so a link into it keeps its words only');
+    assert.match(map, /^Brand: sandbox$/m, 'a link with no shipped target keeps its words only');
+    assert.match(map, /\]\(https:\/\/github\.com\/Omega-JS-Stack\/omega\)/, 'a web link is untouched');
+    assert.match(map, /\]\(#below\)/, 'a same-page anchor is untouched');
 
     const guide = read(manager, 'docs', 'web', 'index.md');
-    expect(guide, 'depth is counted from the nested file').toMatch(/\]\(\.\.\/\.\.\/\.\.\/web\/README\.md#usage\)/);
-    expect(guide).toMatch(/\]\(\.\.\/omega\.md\)/);
-    expect(read(root, 'docs', 'omega.md').includes('](../packages/account/src)'), 'the monorepo source is never touched').toBeTruthy();
+    assert.match(guide, /\]\(\.\.\/\.\.\/\.\.\/web\/README\.md#usage\)/, 'depth is counted from the nested file');
+    assert.match(guide, /\]\(\.\.\/omega\.md\)/);
+    assert.ok(read(root, 'docs', 'omega.md').includes('](../packages/account/src)'), 'the monorepo source is never touched');
   });
 
   test('syncDocs: a re-run writes only what changed and removes what the source dropped', (t) => {
@@ -117,18 +118,18 @@ describe('vendor-docs', () => {
     fs.utimesSync(untouched, past, past);
     fs.writeFileSync(path.join(manager, 'docs', 'AGENTS.md'), '# a stale shipped file\n');
 
-    expect(syncDocs({ monorepoRoot: root, packageDir: manager })).toStrictEqual({ written: [], removed: ['AGENTS.md'] });
-    expect(fs.existsSync(path.join(manager, 'docs', 'AGENTS.md')), 'a file the source lacks is removed').toBe(false);
+    assert.deepStrictEqual(syncDocs({ monorepoRoot: root, packageDir: manager }), { written: [], removed: ['AGENTS.md'] });
+    assert.strictEqual(fs.existsSync(path.join(manager, 'docs', 'AGENTS.md')), false, 'a file the source lacks is removed');
 
     fs.writeFileSync(path.join(root, 'docs', 'omega.md'), '# OMEGA v2\n');
     fs.rmSync(path.join(root, 'docs', 'web', 'classy-v2'), { recursive: true });
 
     const result = syncDocs({ monorepoRoot: root, packageDir: manager });
-    expect(result.written, 'only the edited file is written').toStrictEqual(['omega.md']);
-    expect([...result.removed].sort()).toStrictEqual(['web/classy-v2/DIRECTION.md', 'web/classy-v2/shot.png']);
-    expect(read(manager, 'docs', 'omega.md')).toBe('# OMEGA v2\n');
-    expect(fs.existsSync(path.join(manager, 'docs', 'web', 'classy-v2')), 'the emptied folder is pruned').toBe(false);
-    expect(fs.statSync(untouched).mtime.getTime(), 'an unchanged file is never rewritten').toBe(past.getTime());
+    assert.deepStrictEqual(result.written, ['omega.md'], 'only the edited file is written');
+    assert.deepStrictEqual([...result.removed].sort(), ['web/classy-v2/DIRECTION.md', 'web/classy-v2/shot.png']);
+    assert.strictEqual(read(manager, 'docs', 'omega.md'), '# OMEGA v2\n');
+    assert.strictEqual(fs.existsSync(path.join(manager, 'docs', 'web', 'classy-v2')), false, 'the emptied folder is pruned');
+    assert.strictEqual(fs.statSync(untouched).mtime.getTime(), past.getTime(), 'an unchanged file is never rewritten');
   });
 
   test('syncDocs: a dry run reports the same changes and writes nothing', (t) => {
@@ -136,8 +137,8 @@ describe('vendor-docs', () => {
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
     const result = syncDocs({ monorepoRoot: root, packageDir: manager, dryRun: true });
-    expect(result.written.length).toBe(5);
-    expect(fs.existsSync(path.join(manager, 'docs'))).toBe(false);
+    assert.strictEqual(result.written.length, 5);
+    assert.strictEqual(fs.existsSync(path.join(manager, 'docs')), false);
   });
 
   test('syncDocs: a missing docs source fails loudly', (t) => {
@@ -145,7 +146,7 @@ describe('vendor-docs', () => {
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
     fs.rmSync(path.join(root, 'docs'), { recursive: true });
-    expect(() => vendorDocs({ cwd: manager, monorepoRoot: root })).toThrow(/Missing docs source/);
+    assert.throws(() => vendorDocs({ cwd: manager, monorepoRoot: root }), { message: /Missing docs source/ });
   });
 
   test('vendor-docs: the manager carries no plugin and no marketplace, though the monorepo has both', (t) => {
@@ -154,10 +155,10 @@ describe('vendor-docs', () => {
 
     vendorDocs({ cwd: manager, monorepoRoot: root });
 
-    expect(fs.existsSync(path.join(manager, 'claude-plugin'))).toBe(false);
-    expect(fs.existsSync(path.join(manager, '.claude-plugin'))).toBe(false);
+    assert.strictEqual(fs.existsSync(path.join(manager, 'claude-plugin')), false);
+    assert.strictEqual(fs.existsSync(path.join(manager, '.claude-plugin')), false);
     for (const gone of ['PLUGIN_SOURCE', 'PLUGIN_DIR', 'MARKETPLACE_FILE']) {
-      expect(vendorDocs[gone], `${gone} named the vendored plugin, which is gone`).toBe(undefined);
+      assert.strictEqual(vendorDocs[gone], undefined, `${gone} named the vendored plugin, which is gone`);
     }
   });
 });

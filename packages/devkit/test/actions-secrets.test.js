@@ -4,8 +4,8 @@
  * (value NOT in it), stdin delivery of the value, the loud failure when gh is
  * missing or signed out, and per-key failure isolation.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 
 const actionsSecrets = require('../src/actions-secrets.js');
 const { assertGhReady } = require('../src/github-repo.js');
@@ -16,12 +16,12 @@ const quiet = { log() {}, warn() {}, error() {} };
 
 describe('actions-secrets', () => {
   test('buildSecretArgs: gh argv carries the key and repo — never the value', () => {
-    expect(buildSecretArgs({ repo: 'acme/site', key: 'OPENAI_API_KEY' })).toStrictEqual(['secret', 'set', 'OPENAI_API_KEY', '--repo', 'acme/site']);
+    assert.deepStrictEqual(buildSecretArgs({ repo: 'acme/site', key: 'OPENAI_API_KEY' }), ['secret', 'set', 'OPENAI_API_KEY', '--repo', 'acme/site']);
 
-    expect(() => buildSecretArgs({ repo: 'site', key: 'A' })).toThrow(/repo must be "owner\/name"/);
-    expect(() => buildSecretArgs({ repo: '', key: 'A' })).toThrow(/repo must be "owner\/name"/);
-    expect(() => buildSecretArgs({ repo: 'acme/site', key: '9BAD' })).toThrow(/invalid secret name/);
-    expect(() => buildSecretArgs({ repo: 'acme/site' })).toThrow(/invalid secret name/);
+    assert.throws(() => buildSecretArgs({ repo: 'site', key: 'A' }), { message: /repo must be "owner\/name"/ });
+    assert.throws(() => buildSecretArgs({ repo: '', key: 'A' }), { message: /repo must be "owner\/name"/ });
+    assert.throws(() => buildSecretArgs({ repo: 'acme/site', key: '9BAD' }), { message: /invalid secret name/ });
+    assert.throws(() => buildSecretArgs({ repo: 'acme/site' }), { message: /invalid secret name/ });
   });
 
   test('setActionsSecret: the value is delivered on stdin, not argv', () => {
@@ -33,19 +33,19 @@ describe('actions-secrets', () => {
       execFn: (file, args, options) => { calls.push({ file, args, options }); return ''; },
     });
 
-    expect(calls.length).toBe(1);
-    expect(calls[0].file).toBe('gh');
-    expect(calls[0].args).toStrictEqual(['secret', 'set', 'GH_TOKEN', '--repo', 'acme/site']);
-    expect(calls[0].options.input, 'value rides stdin').toBe('ghp_supersecret');
-    expect(!calls[0].args.some((a) => a.includes('ghp_supersecret')), 'value never appears in argv').toBeTruthy();
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].file, 'gh');
+    assert.deepStrictEqual(calls[0].args, ['secret', 'set', 'GH_TOKEN', '--repo', 'acme/site']);
+    assert.strictEqual(calls[0].options.input, 'ghp_supersecret', 'value rides stdin');
+    assert.ok(!calls[0].args.some((a) => a.includes('ghp_supersecret')), 'value never appears in argv');
   });
 
   test('assertGhReady: its one home is github-repo.js, and it proves the login with `gh api user`', () => {
-    expect(actionsSecrets.assertGhReady, 'actions-secrets keeps no copy of its own').toBe(undefined);
+    assert.strictEqual(actionsSecrets.assertGhReady, undefined, 'actions-secrets keeps no copy of its own');
 
     const calls = [];
     assertGhReady({ execFn: (file, args) => { calls.push([file, ...args]); return ''; } });
-    expect(calls).toStrictEqual([['gh', '--version'], ['gh', 'api', 'user']]);
+    assert.deepStrictEqual(calls, [['gh', '--version'], ['gh', 'api', 'user']]);
   });
 
   test('publishActionsSecrets: every key set once, in order, each value on stdin', () => {
@@ -57,15 +57,15 @@ describe('actions-secrets', () => {
       execFn: (file, args, options) => { calls.push({ args, input: (options || {}).input }); return ''; },
     });
 
-    expect(result.published).toStrictEqual(['GH_TOKEN', 'OPENAI_API_KEY']);
-    expect(result.failed).toStrictEqual([]);
-    expect(calls.map((c) => c.args.join(' '))).toStrictEqual([
+    assert.deepStrictEqual(result.published, ['GH_TOKEN', 'OPENAI_API_KEY']);
+    assert.deepStrictEqual(result.failed, []);
+    assert.deepStrictEqual(calls.map((c) => c.args.join(' ')), [
       '--version',
       'api user',
       'secret set GH_TOKEN --repo acme/site',
       'secret set OPENAI_API_KEY --repo acme/site',
     ]);
-    expect(calls.slice(2).map((c) => c.input)).toStrictEqual(['tok', 'sk-1']);
+    assert.deepStrictEqual(calls.slice(2).map((c) => c.input), ['tok', 'sk-1']);
   });
 
   test('publishActionsSecrets: no gh → throws the install line before any secret is attempted', () => {
@@ -79,7 +79,7 @@ describe('actions-secrets', () => {
           throw new Error('spawnSync gh ENOENT');
         },
       }), (error) => /GitHub CLI \(gh\) is not installed/.test(error.message) && /--no-secrets/.test(error.message));
-    expect(calls, 'nothing was published').toStrictEqual(['--version']);
+    assert.deepStrictEqual(calls, ['--version'], 'nothing was published');
   });
 
   test('publishActionsSecrets: a signed-out gh throws the sign-in line before any secret is written', () => {
@@ -94,7 +94,7 @@ describe('actions-secrets', () => {
           return '';
         },
       }), (error) => /gh auth login \(or set GH_TOKEN in the brand \.env\)/.test(error.message) && /--no-secrets/.test(error.message));
-    expect(!calls.some((call) => call.startsWith('secret set')), `nothing was published: ${calls.join(' | ')}`).toBeTruthy();
+    assert.ok(!calls.some((call) => call.startsWith('secret set')), `nothing was published: ${calls.join(' | ')}`);
   });
 
   test('publishActionsSecrets: one bad key is reported, the rest still publish', () => {
@@ -108,9 +108,9 @@ describe('actions-secrets', () => {
       },
     });
 
-    expect(result.published).toStrictEqual(['GOOD', 'ALSO_GOOD']);
-    expect(result.failed.map((f) => f.key)).toStrictEqual(['BAD']);
-    expect(result.failed[0].message).toMatch(/403/);
+    assert.deepStrictEqual(result.published, ['GOOD', 'ALSO_GOOD']);
+    assert.deepStrictEqual(result.failed.map((f) => f.key), ['BAD']);
+    assert.match(result.failed[0].message, /403/);
   });
 
   test('publishActionsSecrets: an empty map is a no-op — gh is never even probed', () => {
@@ -120,6 +120,6 @@ describe('actions-secrets', () => {
       logger: quiet,
       execFn: () => { throw new Error('gh must not run'); },
     });
-    expect(result).toStrictEqual({ published: [], failed: [] });
+    assert.deepStrictEqual(result, { published: [], failed: [] });
   });
 });

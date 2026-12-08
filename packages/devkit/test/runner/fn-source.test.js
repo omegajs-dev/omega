@@ -3,7 +3,8 @@
  * Each subject's body text is rebuilt as an async function of `ctx` and must
  * give the result written beside it; a function with no readable source throws.
  */
-const { describe, test, expect: check } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const expect = require('../../src/test/expect.js');
 const { fnSource } = require('../../src/test/fn-source.js');
 
@@ -57,9 +58,9 @@ const SUBJECTS = [
 describe('fn-source: a function body as rebuildable text', () => {
   test('case-156 each function form gives body text that rebuilds to the same result', async () => {
     for (const { form, fn, expected } of SUBJECTS) {
-      check(typeof fnSource(fn), form).toBe('string');
-      check(await fn({ ...CTX }), form).toStrictEqual(expected);
-      check(await rebuild(fn)({ ...CTX }), form).toStrictEqual(expected);
+      assert.strictEqual(typeof fnSource(fn), 'string', form);
+      assert.deepStrictEqual(await fn({ ...CTX }), expected, form);
+      assert.deepStrictEqual(await rebuild(fn)({ ...CTX }), expected, form);
     }
   });
 
@@ -67,16 +68,16 @@ describe('fn-source: a function body as rebuildable text', () => {
     function boundSubject(input) {
       return input.a;
     }
-    check(() => fnSource(boundSubject.bind(null))).toThrow('boundSubject');
-    check(() => fnSource(Math.max)).toThrow('max');
+    assert.throws(() => fnSource(boundSubject.bind(null)), { message: /boundSubject/ });
+    assert.throws(() => fnSource(Math.max), { message: /max/ });
   });
 
   test('case-156 a function whose parameter is not ctx throws naming the parameter', () => {
-    check(() => fnSource(({ a }) => a)).toThrow('({ a })');
-    check(() => fnSource(async (c) => c.a)).toThrow('(c)');
-    check(() => fnSource((ctx, extra) => ctx.a + extra)).toThrow('(ctx, extra)');
-    check(fnSource(() => 1)).toBe('return (\n1\n);');
-    check(fnSource(async ctx => ctx.a)).toBe('return (\nctx.a\n);');
+    assert.throws(() => fnSource(({ a }) => a), { message: /\(\{ a \}\)/ });
+    assert.throws(() => fnSource(async (c) => c.a), { message: /\(c\)/ });
+    assert.throws(() => fnSource((ctx, extra) => ctx.a + extra), { message: /\(ctx, extra\)/ });
+    assert.strictEqual(fnSource(() => 1), 'return (\n1\n);');
+    assert.strictEqual(fnSource(async ctx => ctx.a), 'return (\nctx.a\n);');
   });
 
   test('an expression-bodied arrow whose body starts after a comment rebuilds to a body that runs it', async () => {
@@ -86,8 +87,8 @@ describe('fn-source: a function body as rebuildable text', () => {
       over two lines */ ctx.expect(ctx.a).toBe(3);
 
     for (const fn of [afterLineComment, afterBlockComment]) {
-      check(() => fn({ ...CTX, expect })).toThrow('3');
-      await check(rebuild(fn)({ ...CTX, expect })).rejects.toThrow('3');
+      assert.throws(() => fn({ ...CTX, expect }), { message: /3/ });
+      await assert.rejects(rebuild(fn)({ ...CTX, expect }), { message: /3/ });
     }
   });
 });

@@ -3,7 +3,8 @@
  * identity overlay and profile, the computed getters, the generators seam,
  * and byte parity with resolveAccount.
  */
-const { describe, test, expect, mock } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, mock } = require('@omega.js/devkit/test');
 
 const { User, resolveAccount } = require('../src/index.js');
 
@@ -20,17 +21,17 @@ describe('user', () => {
 
     const user = new User();
 
-    expect(user.authenticated).toBe(false);
-    expect(user.uid).toBe(null);
-    expect(user.email).toBe(null);
-    expect(user.plan).toBe('basic');
-    expect(user.active).toBe(false);
-    expect(user.trialing).toBe(false);
-    expect(user.cancelling).toBe(false);
-    expect(user.everPaid).toBe(false);
-    expect(user.profile).toStrictEqual({ displayName: null, photoURL: null, emailVerified: false });
-    expect(user.toJSON()).toStrictEqual(resolveAccount({}));
-    expect(JSON.stringify(user)).toBe(JSON.stringify(resolveAccount({})));
+    assert.strictEqual(user.authenticated, false);
+    assert.strictEqual(user.uid, null);
+    assert.strictEqual(user.email, null);
+    assert.strictEqual(user.plan, 'basic');
+    assert.strictEqual(user.active, false);
+    assert.strictEqual(user.trialing, false);
+    assert.strictEqual(user.cancelling, false);
+    assert.strictEqual(user.everPaid, false);
+    assert.deepStrictEqual(user.profile, { displayName: null, photoURL: null, emailVerified: false });
+    assert.deepStrictEqual(user.toJSON(), resolveAccount({}));
+    assert.strictEqual(JSON.stringify(user), JSON.stringify(resolveAccount({})));
   });
 
   // ─── Identity overlay & profile ───
@@ -44,20 +45,20 @@ describe('user', () => {
     };
 
     const fresh = new User({}, identity);
-    expect(fresh.authenticated).toBe(true);
-    expect(fresh.uid).toBe('fb-1');
-    expect(fresh.email).toBe('fb@example.com');
-    expect(fresh.auth.uid).toBe('fb-1');
-    expect(fresh.profile).toStrictEqual({
+    assert.strictEqual(fresh.authenticated, true);
+    assert.strictEqual(fresh.uid, 'fb-1');
+    assert.strictEqual(fresh.email, 'fb@example.com');
+    assert.strictEqual(fresh.auth.uid, 'fb-1');
+    assert.deepStrictEqual(fresh.profile, {
       displayName: 'Ada Lovelace',
       photoURL: 'https://example.com/ada.png',
       emailVerified: true,
     });
 
     const existing = new User({ auth: { uid: 'doc-1', email: 'doc@example.com' } }, identity);
-    expect(existing.uid).toBe('doc-1');
-    expect(existing.email).toBe('doc@example.com');
-    expect(existing.profile.displayName).toBe('Ada Lovelace');
+    assert.strictEqual(existing.uid, 'doc-1');
+    assert.strictEqual(existing.email, 'doc@example.com');
+    assert.strictEqual(existing.profile.displayName, 'Ada Lovelace');
   });
 
   test('profile and the getters never reach the own keys or the serialized shape', () => {
@@ -67,19 +68,19 @@ describe('user', () => {
     // 'active'), so the check is on the TOP-LEVEL keys the serialized shape carries
     const serializedKeys = Object.keys(JSON.parse(json));
 
-    expect(Object.keys(user).includes('profile')).toBe(false);
-    expect(serializedKeys.includes('profile')).toBe(false);
-    expect(json.includes('"displayName"')).toBe(false);
+    assert.strictEqual(Object.keys(user).includes('profile'), false);
+    assert.strictEqual(serializedKeys.includes('profile'), false);
+    assert.strictEqual(json.includes('"displayName"'), false);
     for (const name of GETTERS) {
-      expect(Object.keys(user).includes(name), `own key: ${name}`).toBe(false);
-      expect(serializedKeys.includes(name), `serialized: ${name}`).toBe(false);
+      assert.strictEqual(Object.keys(user).includes(name), false, `own key: ${name}`);
+      assert.strictEqual(serializedKeys.includes(name), false, `serialized: ${name}`);
     }
   });
 
   test('an identity with no profile fields still yields the one profile shape', () => {
     const user = new User({}, { uid: 'fb-1', email: 'fb@example.com' });
 
-    expect(user.profile).toStrictEqual({ displayName: null, photoURL: null, emailVerified: false });
+    assert.deepStrictEqual(user.profile, { displayName: null, photoURL: null, emailVerified: false });
   });
 
   // ─── Subscription getters ───
@@ -92,11 +93,11 @@ describe('user', () => {
       },
     });
 
-    expect(user.plan).toBe('premium');
-    expect(user.active).toBe(true);
-    expect(user.trialing).toBe(false);
-    expect(user.cancelling).toBe(false);
-    expect(user.everPaid).toBe(true);
+    assert.strictEqual(user.plan, 'premium');
+    assert.strictEqual(user.active, true);
+    assert.strictEqual(user.trialing, false);
+    assert.strictEqual(user.cancelling, false);
+    assert.strictEqual(user.everPaid, true);
   });
 
   test('an unexpired claimed trial is trialing, and stops at its expiry', (t) => {
@@ -112,14 +113,14 @@ describe('user', () => {
       },
     });
 
-    expect(user.trialing).toBe(true);
-    expect(user.cancelling, 'a pending cancel only counts once the trial is over').toBe(false);
-    expect(user.plan).toBe('premium');
+    assert.strictEqual(user.trialing, true);
+    assert.strictEqual(user.cancelling, false, 'a pending cancel only counts once the trial is over');
+    assert.strictEqual(user.plan, 'premium');
 
     // The getters read the clock on every access: past the expiry, the trial is over
     mock.timers.tick(86400 * 1000 + 1000);
-    expect(user.trialing).toBe(false);
-    expect(user.cancelling).toBe(true);
+    assert.strictEqual(user.trialing, false);
+    assert.strictEqual(user.cancelling, true);
   });
 
   test('a pending cancellation on a paid plan is cancelling', () => {
@@ -127,30 +128,30 @@ describe('user', () => {
       subscription: { product: { id: 'premium' }, status: 'active', cancellation: { pending: true } },
     });
 
-    expect(user.cancelling).toBe(true);
-    expect(user.active).toBe(true);
-    expect(user.plan).toBe('premium');
+    assert.strictEqual(user.cancelling, true);
+    assert.strictEqual(user.active, true);
+    assert.strictEqual(user.plan, 'premium');
   });
 
   test('a cancelled or suspended paid plan reads basic and inactive', () => {
     for (const status of ['cancelled', 'suspended']) {
       const user = new User({ subscription: { product: { id: 'premium' }, status } });
 
-      expect(user.plan, status).toBe('basic');
-      expect(user.active, status).toBe(false);
-      expect(user.trialing, status).toBe(false);
-      expect(user.cancelling, status).toBe(false);
+      assert.strictEqual(user.plan, 'basic', status);
+      assert.strictEqual(user.active, false, status);
+      assert.strictEqual(user.trialing, false, status);
+      assert.strictEqual(user.cancelling, false, status);
     }
   });
 
   test('the getters follow an in-place mutation of the subscription', () => {
     const user = new User({ subscription: { product: { id: 'premium' }, status: 'active' } });
-    expect(user.plan).toBe('premium');
+    assert.strictEqual(user.plan, 'premium');
 
     user.subscription.status = 'cancelled';
 
-    expect(user.plan).toBe('basic');
-    expect(user.active).toBe(false);
+    assert.strictEqual(user.plan, 'basic');
+    assert.strictEqual(user.active, false);
   });
 
   // ─── Generators ───
@@ -161,15 +162,15 @@ describe('user', () => {
 
     User.generators = { uuid: () => '<uuid>', randomId: () => '<randomId>', apiKey: () => '<apiKey>' };
     const generated = new User();
-    expect(generated.api.clientId).toBe('<uuid>');
-    expect(generated.api.privateKey).toBe('<apiKey>');
-    expect(generated.affiliate.code).toBe('<randomId>');
+    assert.strictEqual(generated.api.clientId, '<uuid>');
+    assert.strictEqual(generated.api.privateKey, '<apiKey>');
+    assert.strictEqual(generated.affiliate.code, '<randomId>');
 
     User.generators = {};
     const bare = new User();
-    expect(bare.api.clientId).toBe(null);
-    expect(bare.api.privateKey).toBe(null);
-    expect(bare.affiliate.code).toBe(null);
+    assert.strictEqual(bare.api.clientId, null);
+    assert.strictEqual(bare.api.privateKey, null);
+    assert.strictEqual(bare.affiliate.code, null);
   });
 
   // ─── Parity with resolveAccount ───
@@ -194,13 +195,13 @@ describe('user', () => {
     for (const fixture of fixtures) {
       const user = new User(fixture);
 
-      expect(Object.keys(user)).toStrictEqual(Object.keys(resolveAccount(fixture)));
-      expect(JSON.stringify(user)).toBe(JSON.stringify(resolveAccount(fixture)));
+      assert.deepStrictEqual(Object.keys(user), Object.keys(resolveAccount(fixture)));
+      assert.strictEqual(JSON.stringify(user), JSON.stringify(resolveAccount(fixture)));
     }
   });
 
   // ─── The cleared discount ───
   test('User.EMPTY_DISCOUNT is the schema\'s own cleared discount node', () => {
-    expect(User.EMPTY_DISCOUNT).toStrictEqual(resolveAccount({}).subscription.discount);
+    assert.deepStrictEqual(User.EMPTY_DISCOUNT, resolveAccount({}).subscription.discount);
   });
 });

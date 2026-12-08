@@ -9,7 +9,8 @@
  * company layer from resolving, so no answer depends on the machine.
  * Run: node --test scripts/env-needs-golden.test.js
  */
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -329,14 +330,13 @@ function formatKeysAnswer(view, type) {
 
 /**
  * Record one brand tree: one entry per caller, each holding its answer per env.
- * @param {Function} expect - The door's `expect`, handed in by the calling case.
  * @param {string} brandRoot - The scratch brand root.
  * @returns {object} The record.
  */
-function record(expect, brandRoot) {
+function record(brandRoot) {
   const brand = loadBrand(brandRoot);
-  expect(brand.configError, `the config at ${brandRoot} must load`).toBe(null);
-  expect(brand.configErrors, `the config at ${brandRoot} loads clean`).toStrictEqual([]);
+  assert.strictEqual(brand.configError, null, `the config at ${brandRoot} must load`);
+  assert.deepStrictEqual(brand.configErrors, [], `the config at ${brandRoot} loads clean`);
 
   const targets = targetEntries(brand.config)
     .filter((entry) => TARGETS.includes(entry.type))
@@ -494,70 +494,70 @@ describe('env-needs-golden', () => {
   });
 
   test('the fixture records exactly the configs this file builds', { skip: UPDATE || false }, () => {
-    expect(Object.keys(golden).sort()).toStrictEqual(Object.keys(CONFIGS).sort());
+    assert.deepStrictEqual(Object.keys(golden).sort(), Object.keys(CONFIGS).sort());
   });
 
   test('the fixture holds key names only, never a value', { skip: UPDATE || false }, () => {
     const strays = stringLeaves(golden).filter((leaf) => !SCHEMA_NAMES.has(leaf));
-    expect(strays).toStrictEqual([]);
+    assert.deepStrictEqual(strays, []);
   });
 
   test('the comparison lets through a named change and stops any other', () => {
     const deploy = (keys) => ({ 'devkit.missingRequiredSecrets@backend': { empty: keys } });
     const ga = 'GOOGLE_ANALYTICS_SECRET_BACKEND';
 
-    expect(unexplainedChanges('brand:playground-omega', deploy([]), deploy([ga])), 'the GA miss is now reported').toStrictEqual([]);
-    expect(unexplainedChanges('brand:playground-omega', deploy([ga]), deploy([])), 'dropping it again is no named change').toStrictEqual([
+    assert.deepStrictEqual(unexplainedChanges('brand:playground-omega', deploy([]), deploy([ga])), [], 'the GA miss is now reported');
+    assert.deepStrictEqual(unexplainedChanges('brand:playground-omega', deploy([ga]), deploy([])), [
       `brand:playground-omega: removed /devkit.missingRequiredSecrets@backend/empty ${ga}`,
-    ]);
-    expect(unexplainedChanges('synthetic:real-project', deploy(['OMEGA_ADMIN_KEY']), deploy([]))).toStrictEqual([
+    ], 'dropping it again is no named change');
+    assert.deepStrictEqual(unexplainedChanges('synthetic:real-project', deploy(['OMEGA_ADMIN_KEY']), deploy([])), [
       'synthetic:real-project: removed /devkit.missingRequiredSecrets@backend/empty OMEGA_ADMIN_KEY',
     ]);
 
     // Case 1's removal holds only for a brand with no backend target
     const preflight = (keys) => ({ 'manager.runPreflight': { empty: { captcha: keys } } });
-    expect(unexplainedChanges('synthetic:no-backend', preflight(['RECAPTCHA_SECRET_KEY']), preflight([]))).toStrictEqual([]);
-    expect(unexplainedChanges('synthetic:real-project', preflight(['SENDGRID_API_KEY']), preflight([]))).toStrictEqual([
+    assert.deepStrictEqual(unexplainedChanges('synthetic:no-backend', preflight(['RECAPTCHA_SECRET_KEY']), preflight([])), []);
+    assert.deepStrictEqual(unexplainedChanges('synthetic:real-project', preflight(['SENDGRID_API_KEY']), preflight([])), [
       'synthetic:real-project: removed /manager.runPreflight/empty/captcha SENDGRID_API_KEY',
     ]);
 
     // A default desktop format's keys may be added on the named configs only, never dropped
     const ship = (keys) => ({ 'devkit.missingShipKeys@desktop': { empty: keys } });
     const owed = ['SNAPCRAFT_STORE_CREDENTIALS', 'WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH'];
-    expect(unexplainedChanges('brand:playground-omega', ship([]), ship(owed))).toStrictEqual([]);
-    expect(unexplainedChanges('brand:playground-omega', ship(owed), ship([]))).toStrictEqual(owed.map((key) => `brand:playground-omega: removed /devkit.missingShipKeys@desktop/empty ${key}`));
-    expect(unexplainedChanges('synthetic:desktop-azure', ship([]), ship(['WIN_EV_TOKEN_PATH'])), 'the cloud strategy owes no self-hosted key').toStrictEqual([
+    assert.deepStrictEqual(unexplainedChanges('brand:playground-omega', ship([]), ship(owed)), []);
+    assert.deepStrictEqual(unexplainedChanges('brand:playground-omega', ship(owed), ship([])), owed.map((key) => `brand:playground-omega: removed /devkit.missingShipKeys@desktop/empty ${key}`));
+    assert.deepStrictEqual(unexplainedChanges('synthetic:desktop-azure', ship([]), ship(['WIN_EV_TOKEN_PATH'])), [
       'synthetic:desktop-azure: added /devkit.missingShipKeys@desktop/empty WIN_EV_TOKEN_PATH',
-    ]);
+    ], 'the cloud strategy owes no self-hosted key');
   });
 
   test('every named disagreement names schema keys', () => {
     for (const named of DISAGREEMENTS) {
-      expect(named.keys.filter((key) => !SCHEMA_NAMES.has(key)), named.why).toStrictEqual([]);
+      assert.deepStrictEqual(named.keys.filter((key) => !SCHEMA_NAMES.has(key)), [], named.why);
     }
   });
 
   for (const [name, build] of Object.entries(CONFIGS)) {
     test(`${name}: every caller answers as recorded, apart from the named disagreements`, () => {
-      recorded[name] = record(expect, build());
+      recorded[name] = record(build());
 
       if (!UPDATE) {
         const now = sortKeys(recorded[name]);
-        expect(Object.keys(now), 'the same callers answer').toStrictEqual(Object.keys(golden[name]));
-        expect(unexplainedChanges(name, golden[name], now)).toStrictEqual([]);
+        assert.deepStrictEqual(Object.keys(now), Object.keys(golden[name]), 'the same callers answer');
+        assert.deepStrictEqual(unexplainedChanges(name, golden[name], now), []);
       }
     });
   }
 
   test('brand:playground-omega ships the default desktop formats, so its desktop rows hold their three keys', () => {
     const answers = recorded['brand:playground-omega'];
-    expect(answers, 'the playground brand was recorded above').toBeTruthy();
+    assert.ok(answers, 'the playground brand was recorded above');
     const owed = ['SNAPCRAFT_STORE_CREDENTIALS', 'WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH'];
 
     for (const caller of ['desktop.assertShipKeys@desktop', 'devkit.missingShipKeys@desktop', 'devkit.missingRequiredSecrets@desktop', 'manager.publishing.keys']) {
-      expect(owed.filter((key) => !answers[caller].empty.includes(key)), caller).toStrictEqual([]);
+      assert.deepStrictEqual(owed.filter((key) => !answers[caller].empty.includes(key)), [], caller);
     }
-    expect(answers['config.formatKeys@desktop']['linux.snap']).toStrictEqual(['SNAPCRAFT_STORE_CREDENTIALS']);
-    expect(answers['config.formatKeys@desktop']['windows.nsis']).toStrictEqual(['WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH']);
+    assert.deepStrictEqual(answers['config.formatKeys@desktop']['linux.snap'], ['SNAPCRAFT_STORE_CREDENTIALS']);
+    assert.deepStrictEqual(answers['config.formatKeys@desktop']['windows.nsis'], ['WIN_CSC_KEY_PASSWORD', 'WIN_EV_TOKEN_PATH']);
   });
 });

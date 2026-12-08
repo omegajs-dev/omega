@@ -5,7 +5,8 @@
  * guard greps every surface that boots the client, so a reader added anywhere
  * fails here without needing a scenario that reaches it.
  */
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -56,7 +57,7 @@ describe('firebase-readers-guard', () => {
     const offenders = [];
 
     for (const root of ROOTS) {
-      expect(fs.existsSync(root), `the guarded root exists: ${path.relative(PACKAGES, root)}`).toBeTruthy();
+      assert.ok(fs.existsSync(root), `the guarded root exists: ${path.relative(PACKAGES, root)}`);
 
       for (const file of sourceFiles(root)) {
         fs.readFileSync(file, 'utf8').split('\n').forEach((line, index) => {
@@ -67,7 +68,7 @@ describe('firebase-readers-guard', () => {
       }
     }
 
-    expect(offenders, 'read through omega.loadFirebaseFirestore() / omega.loadFirebaseMessaging() instead').toStrictEqual([]);
+    assert.deepStrictEqual(offenders, [], 'read through omega.loadFirebaseFirestore() / omega.loadFirebaseMessaging() instead');
   });
 
   test('the removed Firebase getters > should carry neither getter on the instance, only the two loaders', async () => {
@@ -75,9 +76,9 @@ describe('firebase-readers-guard', () => {
     const { Omega } = await import('../src/index.js');
     const omega = new Omega();
 
-    expect('firebaseFirestore' in omega).toBe(false);
-    expect('firebaseMessaging' in omega).toBe(false);
-    expect(typeof omega.loadFirebaseFirestore).toBe('function');
-    expect(typeof omega.loadFirebaseMessaging).toBe('function');
+    assert.strictEqual('firebaseFirestore' in omega, false);
+    assert.strictEqual('firebaseMessaging' in omega, false);
+    assert.strictEqual(typeof omega.loadFirebaseFirestore, 'function');
+    assert.strictEqual(typeof omega.loadFirebaseMessaging, 'function');
   });
 });

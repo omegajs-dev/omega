@@ -23,7 +23,8 @@
  * Offline by construction: temp dirs, and every key it touches is deleted from
  * process.env before the case returns.
  */
-const { describe, test, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, after } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -96,13 +97,13 @@ describe('env-watch', () => {
     t.after(() => { delete process.env[key]; delete process.env[seed]; });
 
     const root = targetFixture(t, `${seed}="seed"\n`);
-    expect(process.env[key], 'the key must not exist before the reload, or the case proves nothing').toBe(undefined);
+    assert.strictEqual(process.env[key], undefined, 'the key must not exist before the reload, or the case proves nothing');
 
     await afterReload(root, () => {
       fs.writeFileSync(path.join(root, '.env'), `${seed}="seed"\n${key}="landed"\n`);
     });
 
-    expect(process.env[key], 'a key process.env did not already carry is claimed by the reload').toBe('landed');
+    assert.strictEqual(process.env[key], 'landed', 'a key process.env did not already carry is claimed by the reload');
   });
 
   test('an EDITED value lands — the file layer owns the key, so the reload rewrites it', async (t) => {
@@ -114,13 +115,13 @@ describe('env-watch', () => {
     // The boot load: what every dev lane's CLI/gulp start already did, and what
     // puts the key in process.env — as a FILE-owned key — in the first place.
     loadEnv(root);
-    expect(process.env[key], 'the boot load must have claimed the key, or the case proves nothing').toBe('original');
+    assert.strictEqual(process.env[key], 'original', 'the boot load must have claimed the key, or the case proves nothing');
 
     await afterReload(root, () => {
       fs.writeFileSync(path.join(root, '.env'), `${key}="edited"\n`);
     });
 
-    expect(process.env[key], 'a file layer owns what it loaded, so the reload drops it and re-reads the edit').toBe('edited');
+    assert.strictEqual(process.env[key], 'edited', 'a file layer owns what it loaded, so the reload drops it and re-reads the edit');
   });
 
   test('a SHELL-set key survives an edited file value untouched', async (t) => {
@@ -129,13 +130,13 @@ describe('env-watch', () => {
     // The boot load: the file loses to the shell, the same no-override rule that
     // has always made an exported value win.
     loadEnv(root);
-    expect(process.env[SHELL_KEY], 'the shell must still win at boot, or the case proves nothing').toBe('shell');
+    assert.strictEqual(process.env[SHELL_KEY], 'shell', 'the shell must still win at boot, or the case proves nothing');
 
     await afterReload(root, () => {
       fs.writeFileSync(path.join(root, '.env'), `${SHELL_KEY}="edited-in-file"\n`);
     });
 
-    expect(process.env[SHELL_KEY], 'the reload rewrites only file-owned keys — the shell owns this one forever').toBe('shell');
+    assert.strictEqual(process.env[SHELL_KEY], 'shell', 'the reload rewrites only file-owned keys — the shell owns this one forever');
   });
 
   test('a key DROPPED from the file is dropped from the process', async (t) => {
@@ -146,12 +147,12 @@ describe('env-watch', () => {
     const root = targetFixture(t, `${key}="original"\n${kept}="kept"\n`);
 
     loadEnv(root);
-    expect(process.env[key], 'the boot load must have claimed the key, or the case proves nothing').toBe('original');
+    assert.strictEqual(process.env[key], 'original', 'the boot load must have claimed the key, or the case proves nothing');
 
     await afterReload(root, () => {
       fs.writeFileSync(path.join(root, '.env'), `${kept}="kept"\n`);
     });
 
-    expect(process.env[key], 'a file-owned key the file no longer declares is gone — the reload re-reads the file, it does not merge onto the old set').toBe(undefined);
+    assert.strictEqual(process.env[key], undefined, 'a file-owned key the file no longer declares is gone — the reload re-reads the file, it does not merge onto the old set');
   });
 });

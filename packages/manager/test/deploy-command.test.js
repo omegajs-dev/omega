@@ -5,8 +5,8 @@
  * forwarding, filtering, and the stop-on-failure bail are asserted from what
  * actually got spawned.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -340,11 +340,11 @@ describe('deploy-command', () => {
     const code = await runDeployCommand(brand, { direct: false, platforms: 'mac' });
 
     const api = readCalls(brand).find((call) => call.name === 'api');
-    expect(api, 'the custom target deployed').toBeTruthy();
-    expect(api.argv, 'the brand\'s own script hears neither the root\'s --snapshot nor a brand flag').toStrictEqual(['deploy']);
+    assert.ok(api, 'the custom target deployed');
+    assert.deepStrictEqual(api.argv, ['deploy'], 'the brand\'s own script hears neither the root\'s --snapshot nor a brand flag');
     const web = readCalls(brand).find((call) => call.name === 'web');
-    expect(web.argv.includes('--snapshot=sha1234567890abcdef'), 'while the framework\'s own `omega deploy` still hears them').toBeTruthy();
-    expect(code).toBe(undefined);
+    assert.ok(web.argv.includes('--snapshot=sha1234567890abcdef'), 'while the framework\'s own `omega deploy` still hears them');
+    assert.strictEqual(code, undefined);
   });
 
   test('bare run fans out to every target, BACKEND FIRST, each spawned `deploy` in its own cwd', async () => {
@@ -352,17 +352,17 @@ describe('deploy-command', () => {
     const code = await runDeployCommand(brand);
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
+    assert.strictEqual(calls.length, 2);
     // Order is TARGET_ORDER (backend → web), not the directory listing
-    expect(calls.map((c) => c.name)).toStrictEqual(['backend', 'web']);
+    assert.deepStrictEqual(calls.map((c) => c.name), ['backend', 'web']);
     for (const call of calls) {
       // The only flag a bare run carries is the root's own word about the
       // delivery it performed for the whole run (#901), never a user flag.
-      expect(call.argv, 'bare per-target: the deploy command and the root delivery hand-off').toStrictEqual(['deploy', '--snapshot=sha1234567890abcdef']);
+      assert.deepStrictEqual(call.argv, ['deploy', '--snapshot=sha1234567890abcdef'], 'bare per-target: the deploy command and the root delivery hand-off');
     }
-    expect(calls[0].cwd).toBe(path.join(brand, 'targets', 'backend'));
-    expect(calls[1].cwd).toBe(path.join(brand, 'targets', 'web'));
-    expect(code, 'all targets green → no error exit code').toBe(undefined);
+    assert.strictEqual(calls[0].cwd, path.join(brand, 'targets', 'backend'));
+    assert.strictEqual(calls[1].cwd, path.join(brand, 'targets', 'web'));
+    assert.strictEqual(code, undefined, 'all targets green → no error exit code');
   });
 
   test('flags forward verbatim to every target; --target= is consumed here', async () => {
@@ -371,9 +371,9 @@ describe('deploy-command', () => {
     await runDeployCommand(brand, { 'dry-run': true, dryRun: true, direct: true });
 
     const calls = readCalls(brand);
-    expect(calls.length).toBe(2);
+    assert.strictEqual(calls.length, 2);
     for (const call of calls) {
-      expect(call.argv).toStrictEqual(['deploy', '--dry-run', '--direct']);
+      assert.deepStrictEqual(call.argv, ['deploy', '--dry-run', '--direct']);
     }
   });
 
@@ -382,13 +382,13 @@ describe('deploy-command', () => {
     await runDeployCommand(brand, { target: 'web' });
 
     let calls = readCalls(brand);
-    expect(calls.map((c) => c.name)).toStrictEqual(['web']);
-    expect(calls[0].argv, '--target= never forwards').toStrictEqual(['deploy', '--snapshot=sha1234567890abcdef']);
+    assert.deepStrictEqual(calls.map((c) => c.name), ['web']);
+    assert.deepStrictEqual(calls[0].argv, ['deploy', '--snapshot=sha1234567890abcdef'], '--target= never forwards');
 
     fs.rmSync(path.join(brand, 'calls.log'));
     await runDeployCommand(brand, { target: 'backend,web' });
     calls = readCalls(brand);
-    expect(calls.map((c) => c.name), 'order stays backend-first regardless of the flag order').toStrictEqual(['backend', 'web']);
+    assert.deepStrictEqual(calls.map((c) => c.name), ['backend', 'web'], 'order stays backend-first regardless of the flag order');
   });
 
   // The retired pickers (#780) — `--only` is firebase's own flag on the backend
@@ -397,30 +397,30 @@ describe('deploy-command', () => {
     const { brand } = stageBrand();
 
     await assert.rejects((() => runDeployCommand(brand, { only: 'web' }))(), (error) => {
-        expect(error.refusal, 'a refusal prints its message alone (no stack)').toBe(true);
-        expect(error.message).toMatch(/--only is retired: pick targets with --target=/);
-        expect(error.message, 'the sentence names where the firebase flag DOES belong').toMatch(/firebase's own --only hosting runs from targets\/backend/);
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone (no stack)');
+        assert.match(error.message, /--only is retired: pick targets with --target=/);
+        assert.match(error.message, /firebase's own --only hosting runs from targets\/backend/, 'the sentence names where the firebase flag DOES belong');
         return true;
       });
-    await expect((() => runDeployCommand(brand, { except: 'backend' }))()).rejects.toThrow(/--except is retired/);
+    await assert.rejects((() => runDeployCommand(brand, { except: 'backend' }))(), { message: /--except is retired/ });
 
-    expect(readCalls(brand, { all: true }), 'not even the delivery lane ran').toStrictEqual([]);
+    assert.deepStrictEqual(readCalls(brand, { all: true }), [], 'not even the delivery lane ran');
   });
 
   test('a --target= token matching nothing STOPS the run — never a matched subset, never deploy-everything', async () => {
     const { brand } = stageBrand();
 
     await assert.rejects((() => runDeployCommand(brand, { target: 'hosting' }))(), (error) => {
-        expect(error.refusal).toBe(true);
-        expect(error.message).toMatch(/Unknown --target token "hosting"/);
-        expect(error.message, 'the error names what the brand actually has').toMatch(/this brand's targets are backend, web/);
+        assert.strictEqual(error.refusal, true);
+        assert.match(error.message, /Unknown --target token "hosting"/);
+        assert.match(error.message, /this brand's targets are backend, web/, 'the error names what the brand actually has');
         return true;
       });
 
     // A typo BESIDE a real target must not quietly deploy the matched half
-    await expect((() => runDeployCommand(brand, { target: 'web,hosting' }))()).rejects.toThrow(/Unknown --target token "hosting"/);
+    await assert.rejects((() => runDeployCommand(brand, { target: 'web,hosting' }))(), { message: /Unknown --target token "hosting"/ });
 
-    expect(readCalls(brand, { all: true }), 'not even the delivery lane ran').toStrictEqual([]);
+    assert.deepStrictEqual(readCalls(brand, { all: true }), [], 'not even the delivery lane ran');
   });
 
   test('a failing backend STOPS the run before web (later targets depend on it) — exit 1', async () => {
@@ -428,8 +428,8 @@ describe('deploy-command', () => {
     fs.writeFileSync(path.join(brand, 'FAIL-backend'), '');
     const code = await runDeployCommand(brand);
 
-    expect(readCalls(brand).map((c) => c.name), 'web never deployed after the backend failure').toStrictEqual(['backend']);
-    expect(code).toBe(1);
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['backend'], 'web never deployed after the backend failure');
+    assert.strictEqual(code, 1);
   });
 
   test('a backend that SKIPS (one line, exit 0) never stops the group, and reads green (#882)', async () => {
@@ -442,9 +442,9 @@ describe('deploy-command', () => {
 
     const { code, printed } = await runCapturingLog(brand);
 
-    expect(readCalls(brand).map((c) => c.name), 'web still deploys after the skipped backend').toStrictEqual(['backend', 'web']);
-    expect(code, 'a skip is not a failure: the run stays green').toBe(undefined);
-    expect(printed.includes('✓ backend'), `the summary ticks the skipped target (printed: ${printed})`).toBeTruthy();
+    assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['backend', 'web'], 'web still deploys after the skipped backend');
+    assert.strictEqual(code, undefined, 'a skip is not a failure: the run stays green');
+    assert.ok(printed.includes('✓ backend'), `the summary ticks the skipped target (printed: ${printed})`);
   });
 
   test('--continue-on-error keeps going past the failure, still exit 1', async () => {
@@ -453,11 +453,11 @@ describe('deploy-command', () => {
     const code = await runDeployCommand(brand, { 'continue-on-error': true, continueOnError: true });
 
     const calls = readCalls(brand);
-    expect(calls.map((c) => c.name)).toStrictEqual(['backend', 'web']);
+    assert.deepStrictEqual(calls.map((c) => c.name), ['backend', 'web']);
     for (const call of calls) {
-      expect(call.argv, 'the brand-level bail switch never forwards').toStrictEqual(['deploy', '--snapshot=sha1234567890abcdef']);
+      assert.deepStrictEqual(call.argv, ['deploy', '--snapshot=sha1234567890abcdef'], 'the brand-level bail switch never forwards');
     }
-    expect(code).toBe(1);
+    assert.strictEqual(code, 1);
   });
 
   // ─── The summary: stepped aside versus never attempted ───────────────────────
@@ -467,10 +467,10 @@ describe('deploy-command', () => {
 
     const { code, printed, summary } = await runCapturingLog(brand);
 
-    expect(skippedRow('factory').test(summary), `the custom target reads as stepped aside, with its reason (printed: ${printed})`).toBeTruthy();
-    expect(printed.includes('✓ web'), `the web deploy passed (printed: ${printed})`).toBeTruthy();
-    expect(NOT_ATTEMPTED.test(printed), `nothing failed, so nothing went unattempted (printed: ${printed})`).toBe(false);
-    expect(code, 'the run exits 0').toBe(undefined);
+    assert.ok(skippedRow('factory').test(summary), `the custom target reads as stepped aside, with its reason (printed: ${printed})`);
+    assert.ok(printed.includes('✓ web'), `the web deploy passed (printed: ${printed})`);
+    assert.strictEqual(NOT_ATTEMPTED.test(printed), false, `nothing failed, so nothing went unattempted (printed: ${printed})`);
+    assert.strictEqual(code, undefined, 'the run exits 0');
   });
 
   test('a --dry-run plans a custom target\'s script: a skipped row, and no "not attempted" line', async () => {
@@ -479,8 +479,8 @@ describe('deploy-command', () => {
 
     const { printed, summary } = await runCapturingLog(brand, { 'dry-run': true, dryRun: true });
 
-    expect(skippedRow('api').test(summary), `the planned custom target reads as stepped aside (printed: ${printed})`).toBeTruthy();
-    expect(NOT_ATTEMPTED.test(printed), `a dry run stopped nothing (printed: ${printed})`).toBe(false);
+    assert.ok(skippedRow('api').test(summary), `the planned custom target reads as stepped aside (printed: ${printed})`);
+    assert.strictEqual(NOT_ATTEMPTED.test(printed), false, `a dry run stopped nothing (printed: ${printed})`);
   });
 
   test('a failing backend counts the group it stopped as not attempted, and exits 1', async () => {
@@ -489,8 +489,8 @@ describe('deploy-command', () => {
 
     const { code, printed } = await runCapturingLog(brand);
 
-    expect(/⊘ 2 targets? not attempted after the failure/.test(printed), `web and desktop never ran (printed: ${printed})`).toBeTruthy();
-    expect(code).toBe(1);
+    assert.ok(/⊘ 2 targets? not attempted after the failure/.test(printed), `web and desktop never ran (printed: ${printed})`);
+    assert.strictEqual(code, 1);
   });
 
   test('--continue-on-error past a failing backend: failed, passed and skipped rows, and no "not attempted" line', async () => {
@@ -500,23 +500,23 @@ describe('deploy-command', () => {
 
     const { code, printed, summary } = await runCapturingLog(brand, { 'continue-on-error': true, continueOnError: true });
 
-    expect(/^\s*✗ backend/m.test(summary), `the backend reads as failed (printed: ${printed})`).toBeTruthy();
-    expect(/^\s*✓ web/m.test(summary), `the web target reads as passed (printed: ${printed})`).toBeTruthy();
-    expect(skippedRow('factory').test(summary), `the custom target reads as stepped aside (printed: ${printed})`).toBeTruthy();
-    expect(NOT_ATTEMPTED.test(printed), `every target was attempted (printed: ${printed})`).toBe(false);
-    expect(code).toBe(1);
+    assert.ok(/^\s*✗ backend/m.test(summary), `the backend reads as failed (printed: ${printed})`);
+    assert.ok(/^\s*✓ web/m.test(summary), `the web target reads as passed (printed: ${printed})`);
+    assert.ok(skippedRow('factory').test(summary), `the custom target reads as stepped aside (printed: ${printed})`);
+    assert.strictEqual(NOT_ATTEMPTED.test(printed), false, `every target was attempted (printed: ${printed})`);
+    assert.strictEqual(code, 1);
   });
 
   test('outside any brand: errors with exit 1', async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-deploy-cmd-nobrand-'));
     const code = await runDeployCommand(scratch);
-    expect(code).toBe(1);
+    assert.strictEqual(code, 1);
   });
 
   test('cli routes `deploy` through ALIASES to the command file', () => {
     const Main = require('../src/cli.js');
-    expect(Object.prototype.hasOwnProperty.call(Main.config.aliases, 'deploy')).toBeTruthy();
-    expect(fs.existsSync(path.join(Main.config.commandsDir, 'deploy.js'))).toBeTruthy();
+    assert.ok(Object.prototype.hasOwnProperty.call(Main.config.aliases, 'deploy'));
+    assert.ok(fs.existsSync(path.join(Main.config.commandsDir, 'deploy.js')));
   });
 
   // ─── The delivery lane (#678) ────────────────────────────────────────────────
@@ -524,9 +524,9 @@ describe('deploy-command', () => {
     const { brand } = stageBrand();
     await runDeployCommand(brand);
 
-    expect(readSequence(brand)).toStrictEqual(['delivery-lane', 'backend:scaffold', 'web:scaffold', 'lockfile-gate', 'behind-check', 'compose-workflows', 'snapshot-push', 'snapshot-wait-ref', 'backend:deploy', 'web:deploy']);
-    expect(manageCalls.length, 'one lane pass for the whole fan-out, not one per target').toBe(1);
-    expect(manageCalls[0].startDir).toBe(brand);
+    assert.deepStrictEqual(readSequence(brand), ['delivery-lane', 'backend:scaffold', 'web:scaffold', 'lockfile-gate', 'behind-check', 'compose-workflows', 'snapshot-push', 'snapshot-wait-ref', 'backend:deploy', 'web:deploy']);
+    assert.strictEqual(manageCalls.length, 1, 'one lane pass for the whole fan-out, not one per target');
+    assert.strictEqual(manageCalls[0].startDir, brand);
   });
 
   test('the lane deploy runs IS the boot lane — one constant, two triggers', async () => {
@@ -536,16 +536,16 @@ describe('deploy-command', () => {
     // The lane is asked for BY NAME, so its service list can never be a second
     // copy of BOOT_SERVICES: manage resolves 'boot' to that constant
     // (manage.test.js pins the resolution), and deploy hand-picks nothing.
-    expect(manageCalls[0].options.lane).toBe('boot');
-    expect(manageCalls[0].options.service).toBe(undefined);
-    expect(BOOT_SERVICES.includes('disperse'), 'the delivery services are the boot lane\'s').toBeTruthy();
+    assert.strictEqual(manageCalls[0].options.lane, 'boot');
+    assert.strictEqual(manageCalls[0].options.service, undefined);
+    assert.ok(BOOT_SERVICES.includes('disperse'), 'the delivery services are the boot lane\'s');
   });
 
   test('--dry-run reaches the lane too — a planned deploy plans its delivery', async () => {
     const { brand } = stageBrand();
     await runDeployCommand(brand, { 'dry-run': true, dryRun: true });
 
-    expect(manageCalls[0].options.dryRun).toBe(true);
+    assert.strictEqual(manageCalls[0].options.dryRun, true);
   });
 
   test('a delivery lane with errors stops the deploy — nothing publishes on broken inputs', async () => {
@@ -555,8 +555,8 @@ describe('deploy-command', () => {
     try {
       const code = await runDeployCommand(brand);
 
-      expect(code).toBe(1);
-      expect(readCalls(brand), 'no target was spawned').toStrictEqual([]);
+      assert.strictEqual(code, 1);
+      assert.deepStrictEqual(readCalls(brand), [], 'no target was spawned');
     } finally {
       manageReport = { hasErrors: false, results: {}, brand: {} };
     }
@@ -567,27 +567,27 @@ describe('deploy-command', () => {
     const { brand } = stageBrand();
     const code = await runDeployCommand(brand);
 
-    expect(pushes.length, 'one push for the whole fan-out, never one per target').toBe(1);
-    expect(pushes[0].brandRoot, 'the BRAND folder is what rides').toBe(brand);
-    expect(pushes[0].ref, 'the one branch CI ever builds').toBe('omega-deploy');
-    expect({ owner: pushes[0].owner, repo: pushes[0].repo }, 'the push address is the brand repo the config names').toStrictEqual({ owner: 'Fixture-Org', repo: 'fixture-brand-omega' });
+    assert.strictEqual(pushes.length, 1, 'one push for the whole fan-out, never one per target');
+    assert.strictEqual(pushes[0].brandRoot, brand, 'the BRAND folder is what rides');
+    assert.strictEqual(pushes[0].ref, 'omega-deploy', 'the one branch CI ever builds');
+    assert.deepStrictEqual({ owner: pushes[0].owner, repo: pushes[0].repo }, { owner: 'Fixture-Org', repo: 'fixture-brand-omega' }, 'the push address is the brand repo the config names');
 
     // And the ref has to CARRY that push before a target dispatches against it
     // (#902): GitHub resolves the branch on its side, so a dispatch sent in the
     // same second can start a run on the snapshot before this one.
-    expect(refWaits.length, 'the root waits for the ref once, for the whole run').toBe(1);
-    expect({ ref: refWaits[0].ref, sha: refWaits[0].sha }, 'it waits for the very sha the root just pushed').toStrictEqual({ ref: 'omega-deploy', sha: 'sha1234567890abcdef' });
+    assert.strictEqual(refWaits.length, 1, 'the root waits for the ref once, for the whole run');
+    assert.deepStrictEqual({ ref: refWaits[0].ref, sha: refWaits[0].sha }, { ref: 'omega-deploy', sha: 'sha1234567890abcdef' }, 'it waits for the very sha the root just pushed');
 
     const sequence = readSequence(brand);
-    expect(sequence.indexOf('snapshot-push') < sequence.indexOf('snapshot-wait-ref')
-      && sequence.indexOf('snapshot-wait-ref') < sequence.indexOf('backend:deploy'), `the wait sits between the push and the first dispatch (got ${JSON.stringify(sequence)})`).toBeTruthy();
+    assert.ok(sequence.indexOf('snapshot-push') < sequence.indexOf('snapshot-wait-ref')
+      && sequence.indexOf('snapshot-wait-ref') < sequence.indexOf('backend:deploy'), `the wait sits between the push and the first dispatch (got ${JSON.stringify(sequence)})`);
 
     const calls = readCalls(brand);
-    expect(calls.map((call) => call.name)).toStrictEqual(['backend', 'web']);
+    assert.deepStrictEqual(calls.map((call) => call.name), ['backend', 'web']);
     for (const call of calls) {
-      expect(call.argv, 'every target is told the sha the root pushed').toStrictEqual(['deploy', '--snapshot=sha1234567890abcdef']);
+      assert.deepStrictEqual(call.argv, ['deploy', '--snapshot=sha1234567890abcdef'], 'every target is told the sha the root pushed');
     }
-    expect(code, 'all targets green → no error exit code').toBe(undefined);
+    assert.strictEqual(code, undefined, 'all targets green → no error exit code');
   });
 
   test('the snapshot address composes the PRODUCTION config, never the machine\'s (#856, #915)', async () => {
@@ -612,8 +612,8 @@ describe('deploy-command', () => {
       else process.env.OMEGA_ENVIRONMENT = ambient;
     }
 
-    expect(pushes[0].owner, 'the push goes to the production org').toBe('Prod-Org');
-    expect(composes[0].owner, 'and the composed workflows to the same repo').toBe('Prod-Org');
+    assert.strictEqual(pushes[0].owner, 'Prod-Org', 'the push goes to the production org');
+    assert.strictEqual(composes[0].owner, 'Prod-Org', 'and the composed workflows to the same repo');
   });
 
   test('the root checks it is current and composes the workflows ONCE, before the group, and commits nothing (#915)', async () => {
@@ -621,22 +621,22 @@ describe('deploy-command', () => {
 
     await runDeployCommand(brand);
 
-    expect(composes.length, 'one workflow compare for the whole fan-out, never one per target').toBe(1);
-    expect({ brandRoot: composes[0].brandRoot, branch: composes[0].branch, repo: composes[0].repo }, 'the composed files of THIS brand go to its repo\'s default branch').toStrictEqual({ brandRoot: brand, branch: 'main', repo: 'fixture-brand-omega' });
+    assert.strictEqual(composes.length, 1, 'one workflow compare for the whole fan-out, never one per target');
+    assert.deepStrictEqual({ brandRoot: composes[0].brandRoot, branch: composes[0].branch, repo: composes[0].repo }, { brandRoot: brand, branch: 'main', repo: 'fixture-brand-omega' }, 'the composed files of THIS brand go to its repo\'s default branch');
 
     // Both run before a single target is spawned, and in this order: a refusal
     // has to land before anything is written anywhere (#915).
     const sequence = readSequence(brand);
     const firstDeploy = sequence.findIndex((entry) => entry.endsWith(':deploy'));
-    expect(sequence.indexOf('lockfile-gate') !== -1
+    assert.ok(sequence.indexOf('lockfile-gate') !== -1
       && sequence.indexOf('lockfile-gate') < sequence.indexOf('behind-check')
       && sequence.indexOf('behind-check') < sequence.indexOf('compose-workflows')
       && sequence.indexOf('compose-workflows') < sequence.indexOf('snapshot-push')
-      && sequence.indexOf('snapshot-push') < firstDeploy, `gate the lockfile, check, compose, push, then the targets (got ${JSON.stringify(sequence)})`).toBeTruthy();
+      && sequence.indexOf('snapshot-push') < firstDeploy, `gate the lockfile, check, compose, push, then the targets (got ${JSON.stringify(sequence)})`);
 
     for (const call of readCalls(brand)) {
-      expect(call.argv, 'the root delivered: no child repeats it').toStrictEqual(['deploy', '--snapshot=sha1234567890abcdef']);
-      expect(!call.argv.includes('--no-sync'), 'the flag is retired with the push lane (#915)').toBeTruthy();
+      assert.deepStrictEqual(call.argv, ['deploy', '--snapshot=sha1234567890abcdef'], 'the root delivered: no child repeats it');
+      assert.ok(!call.argv.includes('--no-sync'), 'the flag is retired with the push lane (#915)');
     }
   });
 
@@ -644,13 +644,13 @@ describe('deploy-command', () => {
     const { brand } = stageBrand();
 
     await runDeployCommand(brand, { 'dry-run': true, dryRun: true });
-    expect(pushes.length, 'a dry run promises to send nothing at all').toBe(0);
-    expect(composes.length, 'the default branch is not touched either').toBe(0);
+    assert.strictEqual(pushes.length, 0, 'a dry run promises to send nothing at all');
+    assert.strictEqual(composes.length, 0, 'the default branch is not touched either');
 
     await runDeployCommand(brand, { direct: true });
-    expect(pushes.length, 'a --direct run publishes from this machine without dispatching').toBe(0);
+    assert.strictEqual(pushes.length, 0, 'a --direct run publishes from this machine without dispatching');
     for (const call of readCalls(brand, { verb: 'deploy' })) {
-      expect(!call.argv.includes('--snapshot=sha1234567890abcdef'), 'and neither forwards a sha for a delivery nobody ran').toBeTruthy();
+      assert.ok(!call.argv.includes('--snapshot=sha1234567890abcdef'), 'and neither forwards a sha for a delivery nobody ran');
     }
   });
 
@@ -659,9 +659,9 @@ describe('deploy-command', () => {
 
     await runDeployCommand(brand, { 'dry-run': true, dryRun: true });
 
-    expect(pushes.length).toBe(0);
+    assert.strictEqual(pushes.length, 0);
     for (const call of readCalls(brand)) {
-      expect(call.argv, 'and no sha is forwarded for a snapshot nobody pushed').toStrictEqual(['deploy', '--dry-run']);
+      assert.deepStrictEqual(call.argv, ['deploy', '--dry-run'], 'and no sha is forwarded for a snapshot nobody pushed');
     }
   });
 
@@ -674,20 +674,20 @@ describe('deploy-command', () => {
     const starts = calls.filter((entry) => entry.phase === 'start').map((entry) => entry.name);
     const ends = calls.filter((entry) => entry.phase === 'end').map((entry) => entry.name);
 
-    expect(starts[0], 'the API goes live before the surfaces that call it').toBe('backend');
-    expect(starts.slice(1).sort(), 'and the three surfaces all ran').toStrictEqual(['desktop', 'extension', 'web']);
-    expect(ends[0], 'the backend is finished before the group is spawned').toBe('backend');
+    assert.strictEqual(starts[0], 'backend', 'the API goes live before the surfaces that call it');
+    assert.deepStrictEqual(starts.slice(1).sort(), ['desktop', 'extension', 'web'], 'and the three surfaces all ran');
+    assert.strictEqual(ends[0], 'backend', 'the backend is finished before the group is spawned');
 
     // The group's three all START before the first of them ENDS: a sequential
     // fan-out could not produce this order.
     const groupStarts = calls.filter((entry) => entry.phase === 'start' && entry.name !== 'backend');
     const firstGroupEnd = calls.findIndex((entry) => entry.phase === 'end' && entry.name !== 'backend');
-    expect(groupStarts.length).toBe(3);
+    assert.strictEqual(groupStarts.length, 3);
     for (const start of groupStarts) {
-      expect(calls.indexOf(start) < firstGroupEnd, `${start.name} started before any of the group had finished`).toBeTruthy();
+      assert.ok(calls.indexOf(start) < firstGroupEnd, `${start.name} started before any of the group had finished`);
     }
 
-    expect(code).toBe(undefined);
+    assert.strictEqual(code, undefined);
   });
 
   test('a failing member of the group lets its siblings finish, then exits 1 naming it (#901)', async () => {
@@ -699,8 +699,8 @@ describe('deploy-command', () => {
     const code = await runDeployCommand(brand);
     const ended = readCalls(brand, { phases: true }).filter((entry) => entry.phase === 'end').map((entry) => entry.name);
 
-    expect(ended.sort(), 'every sibling ran to the end').toStrictEqual(['backend', 'desktop', 'extension', 'web']);
-    expect(code).toBe(1);
+    assert.deepStrictEqual(ended.sort(), ['backend', 'desktop', 'extension', 'web'], 'every sibling ran to the end');
+    assert.strictEqual(code, 1);
   });
 
   test('--target=web,desktop: no backend, and the two run together (#901)', async () => {
@@ -709,10 +709,10 @@ describe('deploy-command', () => {
     await runDeployCommand(brand, { target: 'web,desktop' });
 
     const calls = readCalls(brand, { phases: true }).filter((entry) => entry.name !== 'delivery-lane');
-    expect(calls.filter((entry) => entry.phase === 'start').map((entry) => entry.name).sort(), 'the picked set, and nothing else: no backend, no extension').toStrictEqual(['desktop', 'web']);
+    assert.deepStrictEqual(calls.filter((entry) => entry.phase === 'start').map((entry) => entry.name).sort(), ['desktop', 'web'], 'the picked set, and nothing else: no backend, no extension');
 
     const firstEnd = calls.findIndex((entry) => entry.phase === 'end');
-    expect(calls.slice(0, firstEnd).filter((entry) => entry.phase === 'start').length, 'both started before either finished').toBe(2);
+    assert.strictEqual(calls.slice(0, firstEnd).filter((entry) => entry.phase === 'start').length, 2, 'both started before either finished');
   });
 
   // ─── The scaffold, before the push (#901) ────────────────────────────────────
@@ -723,29 +723,29 @@ describe('deploy-command', () => {
     // A target's scaffold composes its workflow into the brand root, and the
     // snapshot is what carries it to the runner: scaffolding after the push
     // would dispatch a workflow the mirror does not hold yet.
-    expect(readSequence(brand).slice(0, 6), 'every scaffold ran, in TARGET_ORDER, before the run\'s one delivery').toStrictEqual([
+    assert.deepStrictEqual(readSequence(brand).slice(0, 6), [
       'delivery-lane',
       'backend:scaffold',
       'web:scaffold',
       'desktop:scaffold',
       'lockfile-gate',
       'behind-check',
-    ]);
+    ], 'every scaffold ran, in TARGET_ORDER, before the run\'s one delivery');
 
     for (const call of readCalls(brand, { verb: 'scaffold' })) {
-      expect(call.argv, 'the bare verb: no flags are forwarded to a scaffold').toStrictEqual(['scaffold']);
-      expect(call.cwd, 'each one runs in its own target dir').toBe(path.join(brand, 'targets', call.name));
+      assert.deepStrictEqual(call.argv, ['scaffold'], 'the bare verb: no flags are forwarded to a scaffold');
+      assert.strictEqual(call.cwd, path.join(brand, 'targets', call.name), 'each one runs in its own target dir');
     }
 
-    expect(code).toBe(undefined);
+    assert.strictEqual(code, undefined);
   });
 
   test('a --dry-run scaffolds too, and still pushes nothing (#901)', async () => {
     const { brand } = stageBrand();
     await runDeployCommand(brand, { 'dry-run': true, dryRun: true });
 
-    expect(readCalls(brand, { verb: 'scaffold' }).map((call) => call.name), 'a dry run of a deploy scaffolds, exactly as every verb does').toStrictEqual(['backend', 'web']);
-    expect(pushes.length).toBe(0);
+    assert.deepStrictEqual(readCalls(brand, { verb: 'scaffold' }).map((call) => call.name), ['backend', 'web'], 'a dry run of a deploy scaffolds, exactly as every verb does');
+    assert.strictEqual(pushes.length, 0);
   });
 
   test('a scaffold failure stops the run BEFORE the push: nothing pushed, nothing deployed (#901)', async () => {
@@ -754,18 +754,18 @@ describe('deploy-command', () => {
 
     const code = await runDeployCommand(brand);
 
-    expect(readCalls(brand, { verb: 'scaffold' }).map((call) => call.name), 'the run stops at the first failing scaffold').toStrictEqual(['backend']);
-    expect(pushes.length, 'nothing was pushed').toBe(0);
-    expect(readCalls(brand), 'and no target deployed').toStrictEqual([]);
-    expect(code).toBe(1);
+    assert.deepStrictEqual(readCalls(brand, { verb: 'scaffold' }).map((call) => call.name), ['backend'], 'the run stops at the first failing scaffold');
+    assert.strictEqual(pushes.length, 0, 'nothing was pushed');
+    assert.deepStrictEqual(readCalls(brand), [], 'and no target deployed');
+    assert.strictEqual(code, 1);
   });
 
   test('--target=web scaffolds web ONLY: the picked set is the scaffolded set (#901)', async () => {
     const { brand } = stageBrand(['desktop']);
     await runDeployCommand(brand, { target: 'web' });
 
-    expect(readCalls(brand, { verb: 'scaffold' }).map((call) => call.name)).toStrictEqual(['web']);
-    expect(readCalls(brand).map((call) => call.name)).toStrictEqual(['web']);
+    assert.deepStrictEqual(readCalls(brand, { verb: 'scaffold' }).map((call) => call.name), ['web']);
+    assert.deepStrictEqual(readCalls(brand).map((call) => call.name), ['web']);
   });
 
   // ─── Units ───────────────────────────────────────────────────────────────────
@@ -777,19 +777,19 @@ describe('deploy-command', () => {
       { name: 'backend', target: 'backend' },
     ];
     const { selected } = selectTargets({ targets });
-    expect(selected.map((entry) => entry.target)).toStrictEqual(['backend', 'web', 'extension', 'desktop']);
+    assert.deepStrictEqual(selected.map((entry) => entry.target), ['backend', 'web', 'extension', 'desktop']);
   });
 
   test('selectTargets: an unknown token throws — a matched subset is never returned', () => {
     const targets = [{ name: 'web', target: 'web' }];
 
     assert.throws(() => selectTargets({ targets, target: 'web,hosting' }), (error) => {
-        expect(error.refusal).toBe(true);
-        expect(error.message).toMatch(/Unknown --target token "hosting": this brand's targets are web\. Nothing ran\./);
+        assert.strictEqual(error.refusal, true);
+        assert.match(error.message, /Unknown --target token "hosting": this brand's targets are web\. Nothing ran\./);
         return true;
       });
 
-    expect(selectTargets({ targets, target: 'web' }).selected.map((entry) => entry.name)).toStrictEqual(['web']);
+    assert.deepStrictEqual(selectTargets({ targets, target: 'web' }).selected.map((entry) => entry.name), ['web']);
   });
 
   test('buildForwardedFlags: values, booleans, --no- forms; brand-level keys consumed', () => {
@@ -803,6 +803,6 @@ describe('deploy-command', () => {
       secrets: false,
       platforms: 'mac,win',
     });
-    expect(flags).toStrictEqual(['--dry-run', '--no-secrets', '--platforms=mac,win']);
+    assert.deepStrictEqual(flags, ['--dry-run', '--no-secrets', '--platforms=mac,win']);
   });
 });

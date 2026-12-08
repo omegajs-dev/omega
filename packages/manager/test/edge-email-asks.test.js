@@ -5,7 +5,8 @@
  * provider routes mail. Driven through real prompts on a fake terminal;
  * every answer lands in a real config/omega.json5.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { stripVTControlCharacters } = require('node:util');
 const JSON5 = require('json5');
 
@@ -165,11 +166,11 @@ describe('edge-email-asks', () => {
       const run = runService(config, api, {}, makeBrandRoot(EMAIL_ASK_CONFIG));
       await terminal.waitForPrompt();
 
-      expect(api.calls.filter((c) => c.endpoint.includes('/dns_records')), 'the ask came before any record call').toStrictEqual([]);
+      assert.deepStrictEqual(api.calls.filter((c) => c.endpoint.includes('/dns_records')), [], 'the ask came before any record call');
 
       await terminal.answerNext(SKIP);
       await run;
-      expect(api.call('GET', '/zones/zone-1/dns_records'), 'the dns-records op ran after the ask').toBeTruthy();
+      assert.ok(api.call('GET', '/zones/zone-1/dns_records'), 'the dns-records op ran after the ask');
     } finally {
       terminal.close();
     }
@@ -187,8 +188,8 @@ describe('edge-email-asks', () => {
       await terminal.answerNext('squa\r'); // squarespace, the mailgun.org provider
       await run;
 
-      expect(JSON5.parse(readConfigSource(brandRoot)).domain.email.providers).toStrictEqual({ squarespace: {} });
-      expect(deletedRecordIds(api)).toStrictEqual([]);
+      assert.deepStrictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.email.providers, { squarespace: {} });
+      assert.deepStrictEqual(deletedRecordIds(api), []);
     } finally {
       terminal.close();
     }
@@ -206,8 +207,8 @@ describe('edge-email-asks', () => {
       await terminal.answerNext('squa\r'); // squarespace, not the privateemail MX at the apex
       await run;
 
-      expect(deletedRecordIds(api)).toStrictEqual(['mx-private']);
-      expect(createdMx(api), 'the old MX blocks creation until its delete has cleared it').toStrictEqual([]);
+      assert.deepStrictEqual(deletedRecordIds(api), ['mx-private']);
+      assert.deepStrictEqual(createdMx(api), [], 'the old MX blocks creation until its delete has cleared it');
     } finally {
       terminal.close();
     }
@@ -223,7 +224,7 @@ describe('edge-email-asks', () => {
       terminal.close();
     }
 
-    expect(createdMx(nextApi)).toStrictEqual(['mxa.mailgun.org', 'mxb.mailgun.org']);
+    assert.deepStrictEqual(createdMx(nextApi), ['mxa.mailgun.org', 'mxb.mailgun.org']);
   });
 
   test('edge setup: with no MX at the apex, the picked provider\'s MX records land on that walk', async () => {
@@ -238,7 +239,7 @@ describe('edge-email-asks', () => {
       await terminal.answerNext('squa\r'); // squarespace
       await run;
 
-      expect(createdMx(api)).toStrictEqual(['mxa.mailgun.org', 'mxb.mailgun.org']);
+      assert.deepStrictEqual(createdMx(api), ['mxa.mailgun.org', 'mxb.mailgun.org']);
     } finally {
       terminal.close();
     }
@@ -262,9 +263,9 @@ describe('edge-email-asks', () => {
       await terminal.answerNext(SKIP);
       await run;
 
-      expect(deletedRecordIds(api)).toStrictEqual([]);
-      expect(createdMx(api)).toStrictEqual([]);
-      expect(readConfigSource(brandRoot)).toBe(before);
+      assert.deepStrictEqual(deletedRecordIds(api), []);
+      assert.deepStrictEqual(createdMx(api), []);
+      assert.strictEqual(readConfigSource(brandRoot), before);
     } finally {
       terminal.close();
     }
@@ -281,8 +282,8 @@ describe('edge-email-asks', () => {
       await terminal.answerNext(DISABLE);
       await run;
 
-      expect(JSON5.parse(readConfigSource(brandRoot)).domain.email.providers).toBe(false);
-      expect(deletedRecordIds(api)).toStrictEqual([]);
+      assert.strictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.email.providers, false);
+      assert.deepStrictEqual(deletedRecordIds(api), []);
     } finally {
       terminal.close();
     }
@@ -304,8 +305,8 @@ describe('edge-email-asks', () => {
     const headlessApi = walkApi(brandConfig(), [MAILGUN_MX]);
     try {
       const printed = await captureLogAsync(() => runService(brandConfig(), headlessApi, {}, makeBrandRoot(EMAIL_ASK_CONFIG)));
-      expect(printed.match(PROVIDER_LINE)?.length, `one provider line in: ${printed}`).toBe(1);
-      expect(deletedRecordIds(headlessApi)).toStrictEqual([]);
+      assert.strictEqual(printed.match(PROVIDER_LINE)?.length, 1, `one provider line in: ${printed}`);
+      assert.deepStrictEqual(deletedRecordIds(headlessApi), []);
     } finally {
       delete process.env.OMEGA_NON_INTERACTIVE;
     }
@@ -317,8 +318,8 @@ describe('edge-email-asks', () => {
       const printed = await captureLogAsync(() => terminal.noPromptDuring(
         runService(brandConfig(), dryApi, { dryRun: true }, makeBrandRoot(EMAIL_ASK_CONFIG)),
       ));
-      expect(printed.match(PROVIDER_LINE)?.length, `one provider line in: ${printed}`).toBe(1);
-      expect(deletedRecordIds(dryApi)).toStrictEqual([]);
+      assert.strictEqual(printed.match(PROVIDER_LINE)?.length, 1, `one provider line in: ${printed}`);
+      assert.deepStrictEqual(deletedRecordIds(dryApi), []);
     } finally {
       terminal.close();
     }
@@ -363,8 +364,8 @@ describe('edge-email-asks', () => {
       await terminal.answerNext('inbox@example.com\r'); // the inbox it goes to
       await run;
 
-      expect(JSON5.parse(readConfigSource(brandRoot)).domain.email.forwarding).toStrictEqual([{ from: 'support', to: 'inbox@example.com' }]);
-      expect(api.call('POST', '/zones/zone-1/email/routing/rules'), 'the pass went on to write the rule it just landed').toBeTruthy();
+      assert.deepStrictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.email.forwarding, [{ from: 'support', to: 'inbox@example.com' }]);
+      assert.ok(api.call('POST', '/zones/zone-1/email/routing/rules'), 'the pass went on to write the rule it just landed');
     } finally {
       terminal.close();
     }
@@ -382,7 +383,7 @@ describe('edge-email-asks', () => {
       await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
       await run;
 
-      expect(JSON5.parse(readConfigSource(brandRoot)).domain.email.forwarding).toBe(false);
+      assert.strictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.email.forwarding, false);
 
       const again = brandConfig();
       again.domain.email.providers = { cloudflare: {} };
@@ -390,8 +391,8 @@ describe('edge-email-asks', () => {
       const api = routingApi();
       const result = await ensureEmailRouting(askContext(again, api, brandRoot));
 
-      expect(result?.status).not.toBe('failed');
-      expect(api.call('POST', '/zones/zone-1/email/routing/rules'), 'false is "no forwarding rules"').toBe(undefined);
+      assert.notStrictEqual(result?.status, 'failed');
+      assert.strictEqual(api.call('POST', '/zones/zone-1/email/routing/rules'), undefined, 'false is "no forwarding rules"');
     } finally {
       tty.close();
     }
@@ -410,7 +411,7 @@ describe('edge-email-asks', () => {
 
     const result = await ensureDns(handlerContext(config, api));
 
-    expect(result.status).toBe('success');
-    expect(api.calls.filter((c) => c.method === 'POST' && c.body.type === 'MX')).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.calls.filter((c) => c.method === 'POST' && c.body.type === 'MX'), []);
   });
 });

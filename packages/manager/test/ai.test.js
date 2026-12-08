@@ -4,7 +4,8 @@
 // them mid-walk and a brand that does not answers Disable once. Both keys are
 // OPTIONAL (`gates: false`) — preflight never gates a run on them.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -50,20 +51,20 @@ describe('ai', () => {
     const declaration = REQUIRES.ai;
     const inputs = serviceInputs('ai');
 
-    expect(declaration.label).toBe('AI providers');
-    expect(declaration.disablePath).toBe('ai.enabled');
-    expect(inputs.map((entry) => entry.name)).toStrictEqual(KEYS);
+    assert.strictEqual(declaration.label, 'AI providers');
+    assert.strictEqual(declaration.disablePath, 'ai.enabled');
+    assert.deepStrictEqual(inputs.map((entry) => entry.name), KEYS);
 
     for (const entry of inputs) {
-      expect(entry.prompted, `${entry.name} is collected mid-run on a TTY`).toBe(true);
-      expect(entry.gates, `${entry.name} is optional — preflight never gates on it`).toBe(false);
+      assert.strictEqual(entry.prompted, true, `${entry.name} is collected mid-run on a TTY`);
+      assert.strictEqual(entry.gates, false, `${entry.name} is optional — preflight never gates on it`);
     }
 
     // What each key IS and where it is minted comes from the env SCHEMA, its one
     // home (#867); the spec is where the schema's half meets the registry's
     for (const input of serviceInputSpec('ai').inputs) {
-      expect(input.url, `${input.name} names the page that mints it`).toMatch(/^https:\/\//);
-      expect(input.hint, `${input.name} says what to make there`).toBeTruthy();
+      assert.match(input.url, /^https:\/\//, `${input.name} names the page that mints it`);
+      assert.ok(input.hint, `${input.name} says what to make there`);
     }
 
     // The ask mirrors the service's own gate: absence means ask
@@ -71,11 +72,11 @@ describe('ai', () => {
       .filter((row) => row.service === 'ai')
       .map((row) => row.key)
       .sort();
-    expect(asked({})).toStrictEqual([...KEYS].sort());
-    expect(asked({ ai: { enabled: false } })).toStrictEqual([]);
+    assert.deepStrictEqual(asked({}), [...KEYS].sort());
+    assert.deepStrictEqual(asked({ ai: { enabled: false } }), []);
 
-    expect(SERVICE_ORDER.includes('ai'), 'the walk runs it').toBeTruthy();
-    expect(serviceInputSpec('ai').inputs.map((entry) => entry.name)).toStrictEqual(KEYS);
+    assert.ok(SERVICE_ORDER.includes('ai'), 'the walk runs it');
+    assert.deepStrictEqual(serviceInputSpec('ai').inputs.map((entry) => entry.name), KEYS);
   });
 
   test('ai: both keys already in the environment → nothing asked', async () => {
@@ -84,8 +85,8 @@ describe('ai', () => {
 
     try {
       const result = await run(context(brandRoot));
-      expect(result.status).toBe('success');
-      expect(fs.existsSync(path.join(brandRoot, '.env')), 'nothing was written').toBe(false);
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false, 'nothing was written');
     } finally {
       cleanup();
       fs.rmSync(brandRoot, { recursive: true, force: true });
@@ -108,17 +109,17 @@ describe('ai', () => {
       await tty.answer('Paste ANTHROPIC_API_KEY', 'anthropic-fixture\r');
       const result = await running;
 
-      expect(result.status).toBe('success');
-      expect(process.env.OPENAI_API_KEY).toBe('openai-fixture');
-      expect(process.env.ANTHROPIC_API_KEY).toBe('anthropic-fixture');
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(process.env.OPENAI_API_KEY, 'openai-fixture');
+      assert.strictEqual(process.env.ANTHROPIC_API_KEY, 'anthropic-fixture');
 
       const env = fs.readFileSync(path.join(brandRoot, '.env'), 'utf8');
-      expect(env).toMatch(/EXISTING_KEY="keep-me"/);
-      expect(env).toMatch(/OPENAI_API_KEY="openai-fixture"/);
-      expect(env).toMatch(/ANTHROPIC_API_KEY="anthropic-fixture"/);
+      assert.match(env, /EXISTING_KEY="keep-me"/);
+      assert.match(env, /OPENAI_API_KEY="openai-fixture"/);
+      assert.match(env, /ANTHROPIC_API_KEY="anthropic-fixture"/);
       // Providing never disables anything
-      expect(readConfigSource(brandRoot)).not.toMatch(/enabled/);
-      expect(browser.opened).toStrictEqual([
+      assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
+      assert.deepStrictEqual(browser.opened, [
         'https://platform.openai.com/api-keys',
         'https://console.anthropic.com/settings/keys',
       ]);
@@ -141,15 +142,15 @@ describe('ai', () => {
       await tty.answer('Set up now?', `${DOWN}${DOWN}\r`);          // Disable
       const result = await running;
 
-      expect(result.status).toBe('skipped');
-      expect(result.reason).toMatch(/ai\.enabled/);
-      expect(result.missingEnv).toStrictEqual(KEYS);
+      assert.strictEqual(result.status, 'skipped');
+      assert.match(result.reason, /ai\.enabled/);
+      assert.deepStrictEqual(result.missingEnv, KEYS);
 
       const source = readConfigSource(brandRoot);
-      expect(source).toMatch(/enabled: false/);
-      expect(source).toMatch(/\/\/ keep me/);
-      expect(brandConfig.ai.enabled).toBe(false);
-      expect(process.env.OPENAI_API_KEY).toBe(undefined);
+      assert.match(source, /enabled: false/);
+      assert.match(source, /\/\/ keep me/);
+      assert.strictEqual(brandConfig.ai.enabled, false);
+      assert.strictEqual(process.env.OPENAI_API_KEY, undefined);
     } finally {
       tty.close();
       cleanup();
@@ -164,8 +165,8 @@ describe('ai', () => {
     const tty = openTtyPrompt();
     try {
       const result = await run(context(brandRoot, { ai: { enabled: false } }));
-      expect(result.status).toBe('skipped');
-      expect(result.reason).toMatch(/ai\.enabled/);
+      assert.strictEqual(result.status, 'skipped');
+      assert.match(result.reason, /ai\.enabled/);
     } finally {
       tty.close();
       fs.rmSync(brandRoot, { recursive: true, force: true });
@@ -178,9 +179,9 @@ describe('ai', () => {
 
     try {
       const result = await run(context(brandRoot, BACKEND_BRAND, { dryRun: true }));
-      expect(result.status).toBe('skipped');
-      expect(result.missingEnv).toStrictEqual(KEYS);
-      expect(fs.existsSync(path.join(brandRoot, '.env'))).toBe(false);
+      assert.strictEqual(result.status, 'skipped');
+      assert.deepStrictEqual(result.missingEnv, KEYS);
+      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
     } finally {
       fs.rmSync(brandRoot, { recursive: true, force: true });
     }

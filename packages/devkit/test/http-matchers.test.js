@@ -1,37 +1,39 @@
-// The two response matchers on the door's expect: toBeSuccess() reads a
-// response's success as truthy, toBeError(status?) as falsy and, given a
-// status, its status as that one.
+// The two response checks on the door: assertSuccess() reads a response's
+// success as truthy, assertError(status?) as falsy and, given a status, its
+// status as that one. A failure names what was wanted and shows the response.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, assertSuccess, assertError } = require('@omega.js/devkit/test');
 
 const ok = { success: true, status: 200, data: { uid: 'u1' } };
 const denied = { success: false, status: 401, error: 'Unauthorized' };
 const broken = { success: false, status: 500, error: 'Internal error' };
 
-describe('the response matchers', () => {
-  test('toBeSuccess() takes a response whose success is truthy and refuses one whose success is falsy', () => {
-    expect(ok).toBeSuccess();
-    expect(() => expect(denied).toBeSuccess()).toThrow();
+describe('the response checks', () => {
+  test('assertSuccess() takes a response whose success is truthy and refuses one whose success is falsy or none at all', () => {
+    assertSuccess(ok);
+    assert.throws(() => assertSuccess(denied), assert.AssertionError);
+    assert.throws(() => assertSuccess(null), assert.AssertionError);
   });
 
-  test('toBeError() takes any failed response and refuses a successful one', () => {
-    expect(denied).toBeError();
-    expect(broken).toBeError();
-    expect(() => expect(ok).toBeError()).toThrow();
+  test('assertError() takes any failed response and refuses a successful one or none at all', () => {
+    assertError(denied);
+    assertError(broken);
+    assert.throws(() => assertError(ok), assert.AssertionError);
+    assert.throws(() => assertError(undefined), assert.AssertionError);
   });
 
-  test('toBeError(status) takes a failed response with that status only', () => {
-    expect(denied).toBeError(401);
-    expect(() => expect(broken).toBeError(401)).toThrow();
-    expect(() => expect({ success: true, status: 401 }).toBeError(401)).toThrow();
+  test('assertError(status) takes a failed response with that status only', () => {
+    assertError(denied, 401);
+    assert.throws(() => assertError(broken, 401), assert.AssertionError);
+    assert.throws(() => assertError({ success: true, status: 401 }, 401), assert.AssertionError);
   });
 
-  test('under .not each one turns over', () => {
-    expect(denied).not.toBeSuccess();
-    expect(() => expect(ok).not.toBeSuccess()).toThrow();
-    expect(ok).not.toBeError();
-    expect(() => expect(denied).not.toBeError()).toThrow();
-    expect(broken).not.toBeError(401);
-    expect(() => expect(denied).not.toBeError(401)).toThrow();
+  test('a failure names what was wanted and shows the response, under the message when one is given', () => {
+    assert.throws(() => assertSuccess(denied), { message: /^expected response to be a success \(got: .*Unauthorized/ });
+    assert.throws(() => assertError(broken, 401, 'a guest is refused'), {
+      message: /^a guest is refused\nexpected response to be an error with status 401 \(got: .*status: 500/s,
+    });
+    assert.throws(() => assertError(ok, undefined, 'the call fails'), { message: /^the call fails\nexpected response to be an error \(got: / });
   });
 });

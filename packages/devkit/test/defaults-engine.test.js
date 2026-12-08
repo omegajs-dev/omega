@@ -4,7 +4,8 @@
 // (no committed fixtures — trees are tiny and per-test isolation matters), runs
 // applyDefaults, and asserts on the consumer tree + the returned summary.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -93,7 +94,7 @@ const LEGACY_GENERATED_DOC = [
 
 describe('defaults-engine', () => {
   test('throws without defaultsDir/outputDir', () => {
-    expect(() => applyDefaults({})).toThrow(/defaultsDir and outputDir are required/);
+    assert.throws(() => applyDefaults({}), { message: /defaultsDir and outputDir are required/ });
   });
 
   test('fresh scaffold: copies files, strips `_.`, skips archive dirs and .DS_Store, .gitkeep creates dir only', () => {
@@ -109,16 +110,16 @@ describe('defaults-engine', () => {
 
     const result = applyDefaults({ defaultsDir, outputDir, logger: quiet });
 
-    expect(jetpack.read(path.join(outputDir, 'README.md'))).toBe('readme');
-    expect(jetpack.read(path.join(outputDir, '.gitignore'))).toBe('node_modules/');
-    expect(jetpack.exists(path.join(outputDir, '.env'))).toBeTruthy();
-    expect(jetpack.exists(path.join(outputDir, '_mas'))).toBe(false);
-    expect(jetpack.exists(path.join(outputDir, 'src', '.DS_Store'))).toBe(false);
-    expect(jetpack.exists(path.join(outputDir, 'src', 'assets'))).toBe('dir');
-    expect(jetpack.exists(path.join(outputDir, 'src', 'assets', '.gitkeep'))).toBe(false);
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'README.md')), 'readme');
+    assert.strictEqual(jetpack.read(path.join(outputDir, '.gitignore')), 'node_modules/');
+    assert.ok(jetpack.exists(path.join(outputDir, '.env')));
+    assert.strictEqual(jetpack.exists(path.join(outputDir, '_mas')), false);
+    assert.strictEqual(jetpack.exists(path.join(outputDir, 'src', '.DS_Store')), false);
+    assert.strictEqual(jetpack.exists(path.join(outputDir, 'src', 'assets')), 'dir');
+    assert.strictEqual(jetpack.exists(path.join(outputDir, 'src', 'assets', '.gitkeep')), false);
     // `_`-prefixed FILENAMES are not archives — they ship.
-    expect(jetpack.read(path.join(outputDir, 'test', '_init.js'))).toBe('module.exports = {};');
-    expect(result.merged.length).toBe(0);
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'test', '_init.js')), 'module.exports = {};');
+    assert.strictEqual(result.merged.length, 0);
   });
 
   test('overwrite rules: default overwrites, `overwrite: false` preserves the consumer file', () => {
@@ -137,8 +138,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(jetpack.read(path.join(outputDir, 'always.txt'))).toBe('framework');
-    expect(jetpack.read(path.join(outputDir, 'docs', 'page.md'))).toBe('consumer');
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'always.txt')), 'framework');
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'docs', 'page.md')), 'consumer');
   });
 
   test('skip and overwrite accept functions receiving the item', () => {
@@ -154,8 +155,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(jetpack.read(path.join(outputDir, 'pages', 'a.html'))).toBe('a');
-    expect(jetpack.exists(path.join(outputDir, 'pages', 'b.html'))).toBe(false);
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'pages', 'a.html')), 'a');
+    assert.strictEqual(jetpack.exists(path.join(outputDir, 'pages', 'b.html')), false);
   });
 
   test('name and path rules rewrite the destination', () => {
@@ -173,7 +174,7 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(jetpack.read(path.join(outputDir, 'moved', 'renamed.txt'))).toBe('x');
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'moved', 'renamed.txt')), 'x');
   });
 
   test('template rule renders {{ key.path }}; unknown keys (GitHub ${{ }}) survive', () => {
@@ -189,8 +190,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(jetpack.read(path.join(outputDir, '.nvmrc'))).toBe('v22');
-    expect(jetpack.read(path.join(outputDir, 'wf.yml'))).toBe('node: 22\ntoken: ${{ secrets.GH_TOKEN }}');
+    assert.strictEqual(jetpack.read(path.join(outputDir, '.nvmrc')), 'v22');
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'wf.yml')), 'node: 22\ntoken: ${{ secrets.GH_TOKEN }}');
   });
 
   test('mergeLines rule: consumer custom values survive, new framework keys arrive, a retired line leaves', () => {
@@ -210,18 +211,18 @@ describe('defaults-engine', () => {
     });
 
     const env = jetpack.read(path.join(outputDir, '.env'));
-    expect(env).toMatch(/GH_TOKEN="mine"/);
-    expect(env).toMatch(/NEW_KEY=""/);
-    expect(env).toMatch(/CUSTOM="kept"/);
+    assert.match(env, /GH_TOKEN="mine"/);
+    assert.match(env, /NEW_KEY=""/);
+    assert.match(env, /CUSTOM="kept"/);
 
     // The framework block is fully managed (#926): a line the new block no longer
     // carries leaves the consumer instead of moving under the Custom marker.
     const gitignore = jetpack.read(path.join(outputDir, '.gitignore'));
-    expect(gitignore).not.toMatch(/^config\/certs\/$/m);
-    expect(gitignore).toMatch(/^config\/certs\/\*$/m);
-    expect(gitignore).toMatch(/my-secret-dir\//);
+    assert.doesNotMatch(gitignore, /^config\/certs\/$/m);
+    assert.match(gitignore, /^config\/certs\/\*$/m);
+    assert.match(gitignore, /my-secret-dir\//);
 
-    expect(result.merged.slice().sort()).toStrictEqual(['.env', '.gitignore']);
+    assert.deepStrictEqual(result.merged.slice().sort(), ['.env', '.gitignore']);
   });
 
   test('merge rule (JSON5): consumer values + consumer-only keys survive, `default` sentinel replaced', () => {
@@ -244,17 +245,17 @@ describe('defaults-engine', () => {
     });
 
     const merged = JSON5.parse(jetpack.read(path.join(outputDir, 'config', 'app.json5')));
-    expect(merged.theme.id).toBe('custom');
-    expect(merged.port).toBe(1000);
-    expect(merged.fresh).toBe(true);
-    expect(merged.consumerOnly).toStrictEqual({ nested: 1 });
+    assert.strictEqual(merged.theme.id, 'custom');
+    assert.strictEqual(merged.port, 1000);
+    assert.strictEqual(merged.fresh, true);
+    assert.deepStrictEqual(merged.consumerOnly, { nested: 1 });
 
     // A key the framework no longer declares whose value is the `default` sentinel
     // is the framework's own unset marker, so it drops at every level (#926); a key
     // holding a real value is the consumer's and stays.
-    expect('retiredSentinel' in merged).toBe(false);
-    expect('retiredSentinel' in merged.theme).toBe(false);
-    expect(merged.theme.retiredValue).toBe('keep-me');
+    assert.strictEqual('retiredSentinel' in merged, false);
+    assert.strictEqual('retiredSentinel' in merged.theme, false);
+    assert.strictEqual(merged.theme.retiredValue, 'keep-me');
   });
 
   test('merge rule (JSON5): comments, blank lines and formatting survive, the file ends with one newline', () => {
@@ -272,8 +273,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(jetpack.read(path.join(outputDir, 'config', 'app.json5'))).toBe(COMMENTED_MERGED);
-    expect(result.merged).toStrictEqual([path.join('config', 'app.json5')]);
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'config', 'app.json5')), COMMENTED_MERGED);
+    assert.deepStrictEqual(result.merged, [path.join('config', 'app.json5')]);
   });
 
   test('merge rule (JSON5): a rerun with nothing to change writes nothing', () => {
@@ -292,9 +293,9 @@ describe('defaults-engine', () => {
     applyDefaults(config);
     const second = applyDefaults(config);
 
-    expect(second.merged).toStrictEqual([]);
-    expect(second.skipped).toStrictEqual([path.join('config', 'app.json5')]);
-    expect(jetpack.read(path.join(outputDir, 'config', 'app.json5'))).toBe(COMMENTED_MERGED);
+    assert.deepStrictEqual(second.merged, []);
+    assert.deepStrictEqual(second.skipped, [path.join('config', 'app.json5')]);
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'config', 'app.json5')), COMMENTED_MERGED);
   });
 
   test('files subset (watch single-file mode) processes only the listed source', () => {
@@ -307,8 +308,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(jetpack.read(path.join(outputDir, 'a.txt'))).toBe('a');
-    expect(jetpack.exists(path.join(outputDir, 'b.txt'))).toBe(false);
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'a.txt')), 'a');
+    assert.strictEqual(jetpack.exists(path.join(outputDir, 'b.txt')), false);
   });
 
   test('global transform hook runs on text files, never on binaries', () => {
@@ -323,8 +324,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(jetpack.read(path.join(outputDir, 'page.md'))).toBe('Hello Acme');
-    expect(jetpack.read(path.join(outputDir, 'img.png'), 'buffer')).toStrictEqual(png);
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'page.md')), 'Hello Acme');
+    assert.deepStrictEqual(jetpack.read(path.join(outputDir, 'img.png'), 'buffer'), png);
   });
 
   test('idempotency: a second run writes and merges nothing', () => {
@@ -348,12 +349,12 @@ describe('defaults-engine', () => {
     applyDefaults(config);
     const second = applyDefaults(config);
 
-    expect(second.written.length).toBe(0);
-    expect(second.merged.length).toBe(0);
+    assert.strictEqual(second.written.length, 0);
+    assert.strictEqual(second.merged.length, 0);
   });
 
   test('mergeJson5Defaults is exported for direct use', () => {
-    expect(typeof mergeJson5Defaults).toBe('function');
+    assert.strictEqual(typeof mergeJson5Defaults, 'function');
   });
 
   test('template rule renders through the one token renderer: a number prints, an object prints as JSON', () => {
@@ -366,7 +367,7 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(jetpack.read(path.join(outputDir, 'wf.yml'))).toBe('v1 {"n":1}');
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'wf.yml')), 'v1 {"n":1}');
   });
 
   test('retire rule: never scaffolds the file when the consumer lacks it', () => {
@@ -379,9 +380,9 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(jetpack.exists(path.join(outputDir, 'CLAUDE.md'))).toBe(false);
-    expect(result.removed).toStrictEqual([]);
-    expect(result.skipped).toStrictEqual(['CLAUDE.md']);
+    assert.strictEqual(jetpack.exists(path.join(outputDir, 'CLAUDE.md')), false);
+    assert.deepStrictEqual(result.removed, []);
+    assert.deepStrictEqual(result.skipped, ['CLAUDE.md']);
   });
 
   test('retire rule: deletes a marker-less copy identical to the rendered template, pruning emptied dirs', () => {
@@ -398,8 +399,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(result.removed).toStrictEqual([path.join('docs', 'README.md')]);
-    expect(jetpack.exists(path.join(outputDir, 'docs')), 'emptied docs/ dir should be pruned').toBe(false);
+    assert.deepStrictEqual(result.removed, [path.join('docs', 'README.md')]);
+    assert.strictEqual(jetpack.exists(path.join(outputDir, 'docs')), false, 'emptied docs/ dir should be pruned');
   });
 
   test('retire rule: a marker-less copy the consumer edited is kept, with a warning', () => {
@@ -417,9 +418,9 @@ describe('defaults-engine', () => {
       logger: { ...quiet, warn: (m) => warnings.push(m) },
     });
 
-    expect(result.removed).toStrictEqual([]);
-    expect(jetpack.read(path.join(outputDir, 'CHANGELOG.md'))).toMatch(/consumer release notes/);
-    expect(warnings.some((m) => m.includes('consumer content')), 'should warn to move consumer content to the brand root').toBeTruthy();
+    assert.deepStrictEqual(result.removed, []);
+    assert.match(jetpack.read(path.join(outputDir, 'CHANGELOG.md')), /consumer release notes/);
+    assert.ok(warnings.some((m) => m.includes('consumer content')), 'should warn to move consumer content to the brand root');
   });
 
   test('retire rule: marker files are judged by their Custom section (pristine boilerplate or whitespace-only = framework-owned)', () => {
@@ -438,8 +439,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(result.removed).toStrictEqual(['CLAUDE.md']);
-    expect(jetpack.exists(path.join(outputDir, 'CLAUDE.md'))).toBe(false);
+    assert.deepStrictEqual(result.removed, ['CLAUDE.md']);
+    assert.strictEqual(jetpack.exists(path.join(outputDir, 'CLAUDE.md')), false);
 
     // Whitespace-only custom section is framework-owned too.
     const ws = stage({ 'CLAUDE.md': template }, {
@@ -451,7 +452,7 @@ describe('defaults-engine', () => {
       fileMap: { 'CLAUDE.md': { retire: true } },
       logger: quiet,
     });
-    expect(wsResult.removed).toStrictEqual(['CLAUDE.md']);
+    assert.deepStrictEqual(wsResult.removed, ['CLAUDE.md']);
   });
 
   test('retire rule: a marker file with real consumer notes is kept, with a warning', () => {
@@ -470,9 +471,9 @@ describe('defaults-engine', () => {
       logger: { ...quiet, warn: (m) => warnings.push(m) },
     });
 
-    expect(result.removed).toStrictEqual([]);
-    expect(jetpack.read(path.join(outputDir, 'CLAUDE.md'))).toMatch(/VPN/);
-    expect(warnings.some((m) => m.includes('consumer content'))).toBeTruthy();
+    assert.deepStrictEqual(result.removed, []);
+    assert.match(jetpack.read(path.join(outputDir, 'CLAUDE.md')), /VPN/);
+    assert.ok(warnings.some((m) => m.includes('consumer content')));
   });
 
   test('retire rule: a PRIOR-GENERATION marker file is swept even when the current template dropped the markers', () => {
@@ -492,8 +493,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(result.removed).toStrictEqual(['CLAUDE.md']);
-    expect(jetpack.exists(path.join(outputDir, 'CLAUDE.md'))).toBe(false);
+    assert.deepStrictEqual(result.removed, ['CLAUDE.md']);
+    assert.strictEqual(jetpack.exists(path.join(outputDir, 'CLAUDE.md')), false);
   });
 
   test('retire rule: a consumer-authored file with NO framework markers is kept against a marker-less template', () => {
@@ -511,9 +512,9 @@ describe('defaults-engine', () => {
       logger: { ...quiet, warn: (m) => warnings.push(m) },
     });
 
-    expect(result.removed).toStrictEqual([]);
-    expect(jetpack.read(path.join(outputDir, 'CLAUDE.md'))).toMatch(/VPN/);
-    expect(warnings.some((m) => m.includes('consumer content'))).toBeTruthy();
+    assert.deepStrictEqual(result.removed, []);
+    assert.match(jetpack.read(path.join(outputDir, 'CLAUDE.md')), /VPN/);
+    assert.ok(warnings.some((m) => m.includes('consumer content')));
   });
 
   test('overwrite:false heals a PRIOR-GENERATION marker file to the marker-less template', () => {
@@ -533,8 +534,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(result.written).toStrictEqual(['CLAUDE.md']);
-    expect(jetpack.read(path.join(outputDir, 'CLAUDE.md')).trim()).toBe('@AGENTS.md');
+    assert.deepStrictEqual(result.written, ['CLAUDE.md']);
+    assert.strictEqual(jetpack.read(path.join(outputDir, 'CLAUDE.md')).trim(), '@AGENTS.md');
   });
 
   test('overwrite:false still preserves a consumer file with no framework markers', () => {
@@ -551,8 +552,8 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(result.skipped).toStrictEqual(['CLAUDE.md']);
-    expect(jetpack.read(path.join(outputDir, 'CLAUDE.md'))).toMatch(/VPN/);
+    assert.deepStrictEqual(result.skipped, ['CLAUDE.md']);
+    assert.match(jetpack.read(path.join(outputDir, 'CLAUDE.md')), /VPN/);
   });
 
   test('retire rule: compares through the global transform (an untouched transformed copy is framework-owned)', () => {
@@ -570,6 +571,6 @@ describe('defaults-engine', () => {
       logger: quiet,
     });
 
-    expect(result.removed).toStrictEqual([path.join('docs', 'README.md')]);
+    assert.deepStrictEqual(result.removed, [path.join('docs', 'README.md')]);
   });
 });

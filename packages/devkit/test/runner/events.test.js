@@ -4,7 +4,8 @@
  * when its driver cannot run it, and the tracker every app driver reads its
  * events through.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { normalizeSpec } = require('../../src/test/run-case.js');
 const { eventLine, parseEventLine, reportEvery, createEventTracker } = require('../../src/test/events.js');
 
@@ -38,25 +39,25 @@ function trackFirst() {
 describe('events: the one envelope and a whole-row report', () => {
   test('case-179 eventLine is the prefix plus the JSON, and parseEventLine reads it back', () => {
     const line = '__OMEGA_TEST__{"id":"/fixtures/events-subject.test.js#0","name":"first case","status":"pass","durationMs":3}';
-    expect(eventLine(EVENT)).toBe(line);
-    expect(parseEventLine(line)).toStrictEqual(EVENT);
+    assert.strictEqual(eventLine(EVENT), line);
+    assert.deepStrictEqual(parseEventLine(line), EVENT);
   });
 
   test('case-179 parseEventLine is null for a line without the prefix', () => {
-    expect(parseEventLine('')).toBeNull();
-    expect(parseEventLine('[main] window ready')).toBeNull();
-    expect(parseEventLine('{"id":"a#0","status":"pass"}')).toBeNull();
+    assert.strictEqual(parseEventLine(''), null);
+    assert.strictEqual(parseEventLine('[main] window ready'), null);
+    assert.strictEqual(parseEventLine('{"id":"a#0","status":"pass"}'), null);
   });
 
   test('case-179 a prefixed line whose rest is not JSON parses to a failed event with no id', () => {
     const parsed = parseEventLine(MALFORMED);
-    expect(parsed.id).toBeNull();
-    expect(parsed.status).toBe('fail');
-    expect(parsed.error.message).toBeTypeOf('string');
+    assert.strictEqual(parsed.id, null);
+    assert.strictEqual(parsed.status, 'fail');
+    assert.strictEqual(typeof parsed.error.message, 'string');
   });
 
   test('case-180 a skip outcome reports every case skipped with the reason, in order', async () => {
-    expect(await reported({ status: 'skip', reason: 'no Electron' })).toStrictEqual([
+    assert.deepStrictEqual(await reported({ status: 'skip', reason: 'no Electron' }), [
       { id: `${FILE}#0`, name: 'first case', status: 'skip', durationMs: 0, reason: 'no Electron' },
       { id: `${FILE}#1`, name: 'second case', status: 'skip', durationMs: 0, reason: 'no Electron' },
     ]);
@@ -65,7 +66,7 @@ describe('events: the one envelope and a whole-row report', () => {
   test('case-180 a fail outcome reports every case failed with the error as plain data, in order', async () => {
     const error = new Error('boom');
     const plain = { name: 'Error', message: 'boom', stack: error.stack };
-    expect(await reported({ status: 'fail', error })).toStrictEqual([
+    assert.deepStrictEqual(await reported({ status: 'fail', error }), [
       { id: `${FILE}#0`, name: 'first case', status: 'fail', durationMs: 0, error: plain },
       { id: `${FILE}#1`, name: 'second case', status: 'fail', durationMs: 0, error: plain },
     ]);
@@ -75,10 +76,10 @@ describe('events: the one envelope and a whole-row report', () => {
     const parsed = parseEventLine(MALFORMED);
     const events = await reported({ status: 'fail', error: parsed.error });
 
-    expect(events.map((event) => event.id)).toStrictEqual([`${FILE}#0`, `${FILE}#1`]);
+    assert.deepStrictEqual(events.map((event) => event.id), [`${FILE}#0`, `${FILE}#1`]);
     for (const event of events) {
-      expect(event.error.message).toContain('a malformed test event line');
-      expect(event.error).toStrictEqual(parsed.error);
+      assert.ok(event.error.message.includes('a malformed test event line'));
+      assert.deepStrictEqual(event.error, parsed.error);
     }
   });
 
@@ -86,8 +87,8 @@ describe('events: the one envelope and a whole-row report', () => {
     const { events, tracker } = trackFirst();
     tracker.onEvent(parseEventLine(MALFORMED));
 
-    expect(events).toStrictEqual([EVENT]);
-    expect([...tracker.reported]).toStrictEqual([`${FILE}#0`]);
+    assert.deepStrictEqual(events, [EVENT]);
+    assert.deepStrictEqual([...tracker.reported], [`${FILE}#0`]);
   });
 
   test('the tracker settles the unreported cases with the kept malformed error, the reported ones untouched', () => {
@@ -97,7 +98,7 @@ describe('events: the one envelope and a whole-row report', () => {
     tracker.onEvent(parseEventLine('__OMEGA_TEST__not json either'));
     tracker.settle(CASES);
 
-    expect(events).toStrictEqual([
+    assert.deepStrictEqual(events, [
       EVENT,
       { id: `${FILE}#1`, name: 'second case', status: 'fail', durationMs: 0, error: malformed.error },
     ]);
@@ -106,13 +107,13 @@ describe('events: the one envelope and a whole-row report', () => {
   test('the tracker settles the unreported cases with a driver error first, and leaves them unreported with neither', () => {
     const quiet = trackFirst();
     quiet.tracker.settle(CASES);
-    expect(quiet.events).toStrictEqual([EVENT]);
+    assert.deepStrictEqual(quiet.events, [EVENT]);
 
     const { events, tracker } = trackFirst();
     tracker.onEvent(parseEventLine(MALFORMED));
     const error = new Error('the page crashed');
     tracker.settle(CASES, error);
-    expect(events).toStrictEqual([
+    assert.deepStrictEqual(events, [
       EVENT,
       { id: `${FILE}#1`, name: 'second case', status: 'fail', durationMs: 0, error: { name: 'Error', message: 'the page crashed', stack: error.stack } },
     ]);

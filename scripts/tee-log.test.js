@@ -5,7 +5,8 @@
  * helper and cannot be exercised without stopping the live watcher.
  * Run: node --test scripts/tee-log.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -33,8 +34,8 @@ function runTeed(label, body) {
 
 describe('tee-log', () => {
   test('tee-log: a lane label maps to a predictable filesystem-safe file', () => {
-    expect(logFilePath('test:packages')).toBe(path.join(__dirname, '..', '.temp', 'logs', 'test-packages.log'));
-    expect(logFilePath('watch-all')).toBe(path.join(__dirname, '..', '.temp', 'logs', 'watch-all.log'));
+    assert.strictEqual(logFilePath('test:packages'), path.join(__dirname, '..', '.temp', 'logs', 'test-packages.log'));
+    assert.strictEqual(logFilePath('watch-all'), path.join(__dirname, '..', '.temp', 'logs', 'watch-all.log'));
   });
 
   test('tee-log: console keeps its colors, the file gets the ANSI-stripped line', (t) => {
@@ -46,12 +47,12 @@ describe('tee-log', () => {
     console.error(${JSON.stringify(`${GREEN}broke${RESET}`)});
   `);
 
-    expect(run.status).toBe(0);
-    expect(run.stdout).toMatch(/\u001b\[32mhi\u001b\[0m/);
-    expect(run.stderr).toMatch(/\u001b\[32mbroke\u001b\[0m/);
-    expect(contents).toMatch(/^hi$/m);
-    expect(contents).toMatch(/^broke$/m);
-    expect(contents).not.toMatch(/\u001b\[/);
+    assert.strictEqual(run.status, 0);
+    assert.match(run.stdout, /\u001b\[32mhi\u001b\[0m/);
+    assert.match(run.stderr, /\u001b\[32mbroke\u001b\[0m/);
+    assert.match(contents, /^hi$/m);
+    assert.match(contents, /^broke$/m);
+    assert.doesNotMatch(contents, /\u001b\[/);
   });
 
   test('tee-log: a new run truncates the previous run\'s file', (t) => {
@@ -61,8 +62,8 @@ describe('tee-log', () => {
     runTeed(label, `console.log('first run only');`);
     const { contents } = runTeed(label, `console.log('second run');`);
 
-    expect(contents).not.toMatch(/first run only/);
-    expect(contents).toMatch(/^second run$/m);
+    assert.doesNotMatch(contents, /first run only/);
+    assert.match(contents, /^second run$/m);
   });
 
   test('tee-log: CI writes no file — the runner already captures the output', (t) => {
@@ -79,7 +80,7 @@ describe('tee-log', () => {
       env: { ...process.env, CI: 'true' },
     });
 
-    expect(run.stdout).toMatch(/ci run/);
-    expect(fs.existsSync(logFilePath(label))).toBe(false);
+    assert.match(run.stdout, /ci run/);
+    assert.strictEqual(fs.existsSync(logFilePath(label)), false);
   });
 });

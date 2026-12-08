@@ -4,7 +4,8 @@
  * one trailing newline), and the production trees reach disk through it alone.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -99,7 +100,7 @@ describe('write-json', () => {
 
     writeJson(file, { name: 'consumer', files: ['src/'], engines: { node: '>=24' } });
 
-    expect(fs.readFileSync(file, 'utf8')).toBe([
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), [
       '{',
       '  "name": "consumer",',
       '  "files": [',
@@ -118,6 +119,6 @@ describe('write-json', () => {
       .filter((file) => file !== WRITER && !NOT_JSON_DOCUMENTS.has(path.relative(PACKAGES_DIR, file)))
       .flatMap(stringifiedWrites);
 
-    expect(offenders, `route these writes through @omega.js/devkit/write-json:\n${offenders.join('\n')}`).toStrictEqual([]);
+    assert.deepStrictEqual(offenders, [], `route these writes through @omega.js/devkit/write-json:\n${offenders.join('\n')}`);
   });
 });

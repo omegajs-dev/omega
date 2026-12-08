@@ -26,7 +26,8 @@
  *
  * Real brand monorepos on disk; no script is ever spawned.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -69,16 +70,16 @@ describe('backend-custom-mode', () => {
   // ─── Discovery ───────────────────────────────────────────────────────────────
   test('discovery reads the project type off the brand config and marks the backend entry', () => {
     const custom = backendEntry(makeBrand({ projectType: 'custom' }));
-    expect(custom.target, 'a custom-MODE backend is still a framework target').toBe('backend');
-    expect(custom.custom, "and never a custom TARGET (#603's flag)").toBe(undefined);
-    expect(custom.projectType).toBe('custom');
+    assert.strictEqual(custom.target, 'backend', 'a custom-MODE backend is still a framework target');
+    assert.strictEqual(custom.custom, undefined, "and never a custom TARGET (#603's flag)");
+    assert.strictEqual(custom.projectType, 'custom');
 
-    expect(backendEntry(makeBrand({ projectType: 'firebase' })).projectType).toBe('firebase');
-    expect(backendEntry(makeBrand()).projectType, 'unset is the Cloud Functions default').toBe('firebase');
+    assert.strictEqual(backendEntry(makeBrand({ projectType: 'firebase' })).projectType, 'firebase');
+    assert.strictEqual(backendEntry(makeBrand()).projectType, 'firebase', 'unset is the Cloud Functions default');
 
     // The mode is a backend fact — nothing else carries it
     const web = discoverTargets(makeBrand({ projectType: 'custom' })).find((entry) => entry.target === 'web');
-    expect(web.projectType).toBe(undefined);
+    assert.strictEqual(web.projectType, undefined);
   });
 
   // ─── The verb lanes ──────────────────────────────────────────────────────────
@@ -87,9 +88,9 @@ describe('backend-custom-mode', () => {
 
     for (const verb of ['deploy', 'test']) {
       const run = resolveTargetRun(entry, verb, ['--snapshot=abc']);
-      expect(run.kind, 'a custom-MODE backend is still a framework target').toBe('framework');
-      expect(run.command).toBe('npm');
-      expect(run.args, 'the brand\'s own script hears no framework flags').toStrictEqual(['run', verb]);
+      assert.strictEqual(run.kind, 'framework', 'a custom-MODE backend is still a framework target');
+      assert.strictEqual(run.command, 'npm');
+      assert.deepStrictEqual(run.args, ['run', verb], 'the brand\'s own script hears no framework flags');
     }
   });
 
@@ -97,33 +98,33 @@ describe('backend-custom-mode', () => {
     const entry = backendEntry(makeBrand({ projectType: 'custom', scripts: { test: 'node --test' } }));
 
     const run = resolveTargetRun(entry, 'deploy', []);
-    expect(run.kind).toBe('skip');
-    expect(run.detail).toMatch(/deploy/);
-    expect(run.detail).toMatch(/targets\/backend/);
+    assert.strictEqual(run.kind, 'skip');
+    assert.match(run.detail, /deploy/);
+    assert.match(run.detail, /targets\/backend/);
   });
 
   test('a custom-mode backend stops at the PLAN on a dry run — its script cannot honor the flag', () => {
     const entry = backendEntry(makeBrand({ projectType: 'custom', scripts: { deploy: 'render deploys create' } }));
 
     const run = resolveTargetRun(entry, 'deploy', [], { dryRun: true });
-    expect(run.kind).toBe('plan');
-    expect(run.detail).toMatch(/npm run deploy/);
+    assert.strictEqual(run.kind, 'plan');
+    assert.match(run.detail, /npm run deploy/);
   });
 
   test('a firebase-mode backend runs the same lane, and its own `omega deploy` takes the dry-run flag', () => {
     const entry = backendEntry(makeBrand({ scripts: { deploy: 'omega deploy' } }));
 
     const run = resolveTargetRun(entry, 'deploy', ['--dry-run'], { dryRun: true });
-    expect(run.kind).toBe('framework');
-    expect(run.framework).toBe('@omega.js/backend');
-    expect(run.args, 'the framework verb plans itself').toStrictEqual(['run', 'deploy', '--', '--dry-run']);
+    assert.strictEqual(run.kind, 'framework');
+    assert.strictEqual(run.framework, '@omega.js/backend');
+    assert.deepStrictEqual(run.args, ['run', 'deploy', '--', '--dry-run'], 'the framework verb plans itself');
   });
 
   // ─── The dev leg ─────────────────────────────────────────────────────────────
   test('the dev leg for a custom-mode backend is its own start script, the one leg every target runs', () => {
-    expect(devCommand.DEV_LEG).toStrictEqual(['npm', 'run', 'start']);
-    expect(devCommand.devLegFor, 'no per-kind leg table: the mode decides what `start` runs, never the manager').toBe(undefined);
-    expect(devCommand.DEV_LEGS).toBe(undefined);
+    assert.deepStrictEqual(devCommand.DEV_LEG, ['npm', 'run', 'start']);
+    assert.strictEqual(devCommand.devLegFor, undefined, 'no per-kind leg table: the mode decides what `start` runs, never the manager');
+    assert.strictEqual(devCommand.DEV_LEGS, undefined);
   });
 
   // ─── The Firebase-only check ─────────────────────────────────────────────────
@@ -147,9 +148,9 @@ describe('backend-custom-mode', () => {
       console.log = originalLog;
     }
 
-    expect(recorder.failed, 'a custom backend has no firebase.json and that is correct').toStrictEqual([]);
-    expect(recorder.passed.includes('backend: staged dist/'), 'the build output is still checked — a custom backend still stages').toBeTruthy();
-    expect(recorder.notes.some((note) => note.includes('firebase.json') && note.includes('custom')), `the skipped check must say WHY it did not run: ${JSON.stringify(recorder.notes)}`).toBeTruthy();
+    assert.deepStrictEqual(recorder.failed, [], 'a custom backend has no firebase.json and that is correct');
+    assert.ok(recorder.passed.includes('backend: staged dist/'), 'the build output is still checked — a custom backend still stages');
+    assert.ok(recorder.notes.some((note) => note.includes('firebase.json') && note.includes('custom')), `the skipped check must say WHY it did not run: ${JSON.stringify(recorder.notes)}`);
   });
 
   test('a firebase-mode backend still fails without its firebase.json', () => {
@@ -170,6 +171,6 @@ describe('backend-custom-mode', () => {
       console.log = originalLog;
     }
 
-    expect(recorder.failed.some((entry) => entry.name === 'backend: firebase.json')).toBeTruthy();
+    assert.ok(recorder.failed.some((entry) => entry.name === 'backend: firebase.json'));
   });
 });

@@ -3,7 +3,8 @@
 // own .nvmrc Node). A fake $NVM_DIR with a shim "node" makes the tests
 // machine-independent — no real nvm installs are touched.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { withEnv } = require('@omega.js/devkit/test/with-env');
 const os = require('node:os');
 const path = require('node:path');
@@ -22,12 +23,12 @@ function makeFakeNvm(base, version, shimScript) {
 
 describe('node-version', () => {
   test('node-version: parseNvmrcMajor accepts every spec form', () => {
-    expect(parseNvmrcMajor('v24/*')).toBe(24);
-    expect(parseNvmrcMajor('v22')).toBe(22);
-    expect(parseNvmrcMajor('20')).toBe(20);
-    expect(parseNvmrcMajor('24.1.0')).toBe(24);
-    expect(parseNvmrcMajor('lts/iron')).toBe(null);
-    expect(parseNvmrcMajor('')).toBe(null);
+    assert.strictEqual(parseNvmrcMajor('v24/*'), 24);
+    assert.strictEqual(parseNvmrcMajor('v22'), 22);
+    assert.strictEqual(parseNvmrcMajor('20'), 20);
+    assert.strictEqual(parseNvmrcMajor('24.1.0'), 24);
+    assert.strictEqual(parseNvmrcMajor('lts/iron'), null);
+    assert.strictEqual(parseNvmrcMajor(''), null);
   });
 
   test('node-version: findInstalledNode picks the highest patch of the major', () => {
@@ -39,9 +40,9 @@ describe('node-version', () => {
 
     withEnv({ NVM_DIR: base }, () => {
       const found = findInstalledNode(99);
-      expect(found.version).toBe('v99.4.2');
-      expect(found.binDir.endsWith(path.join('v99.4.2', 'bin'))).toBeTruthy();
-      expect(findInstalledNode(97)).toBe(null);
+      assert.strictEqual(found.version, 'v99.4.2');
+      assert.ok(found.binDir.endsWith(path.join('v99.4.2', 'bin')));
+      assert.strictEqual(findInstalledNode(97), null);
     });
     jetpack.remove(base);
   });
@@ -56,28 +57,28 @@ describe('node-version', () => {
 
     withEnv({ NVM_DIR: base }, () => {
       // no .nvmrc → inherited PATH
-      expect(resolveTargetNode(targetDir)).toBe(null);
+      assert.strictEqual(resolveTargetNode(targetDir), null);
 
       // current major → resolved but binDir null (no PATH override needed)
       const currentMajor = process.versions.node.split('.')[0];
       jetpack.write(path.join(targetDir, '.nvmrc'), `v${currentMajor}/*`);
       const same = resolveTargetNode(targetDir);
-      expect(same.binDir).toBe(null);
-      expect(same.major).toBe(Number(currentMajor));
-      expect(nodeEnvFor(same)).toStrictEqual({});
+      assert.strictEqual(same.binDir, null);
+      assert.strictEqual(same.major, Number(currentMajor));
+      assert.deepStrictEqual(nodeEnvFor(same), {});
 
       // pinned different major → resolved from the nvm install (the target root
       // is the ONE .nvmrc home — src/dist pillar; dist/.nvmrc is a staged copy)
       jetpack.write(path.join(targetDir, '.nvmrc'), 'v99/*');
       const pinned = resolveTargetNode(targetDir);
-      expect(pinned.major).toBe(99);
-      expect(pinned.binDir.includes('v99.0.1')).toBeTruthy();
-      expect(nodeEnvFor(pinned).PATH.startsWith(pinned.binDir)).toBeTruthy();
+      assert.strictEqual(pinned.major, 99);
+      assert.ok(pinned.binDir.includes('v99.0.1'));
+      assert.ok(nodeEnvFor(pinned).PATH.startsWith(pinned.binDir));
 
       // pinned major with no install → hard error naming nvm install
       jetpack.write(path.join(targetDir, '.nvmrc'), 'v97/*');
       const missing = resolveTargetNode(targetDir);
-      expect(missing.error).toMatch(/nvm install 97/);
+      assert.match(missing.error, /nvm install 97/);
     });
     jetpack.remove(base);
     jetpack.remove(targetDir);
@@ -95,8 +96,8 @@ describe('node-version', () => {
 
     await withEnv({ NVM_DIR: base }, async () => {
       const result = await runCommand('node', ['-v'], targetDir);
-      expect(result.success).toBe(true);
-      expect((jetpack.read(marker) || '').trim()).toBe('shim');
+      assert.strictEqual(result.success, true);
+      assert.strictEqual((jetpack.read(marker) || '').trim(), 'shim');
     });
 
     jetpack.remove(base);
@@ -113,8 +114,8 @@ describe('node-version', () => {
 
     await withEnv({ NVM_DIR: base }, async () => {
       const result = await runCommand('node', ['-v'], targetDir);
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/nvm install 97/);
+      assert.strictEqual(result.success, false);
+      assert.match(result.error, /nvm install 97/);
     });
 
     jetpack.remove(base);
@@ -136,8 +137,8 @@ describe('node-version', () => {
 
     await withEnv({ NVM_DIR: base }, async () => {
       const result = await runCommand('node', ['setup'], targetDir);
-      expect(result.success).toBe(true);
-      expect((jetpack.read(marker) || '').trim().split('\n')).toStrictEqual(['v99', 'v98']);
+      assert.strictEqual(result.success, true);
+      assert.deepStrictEqual((jetpack.read(marker) || '').trim().split('\n'), ['v99', 'v98']);
     });
 
     jetpack.remove(base);

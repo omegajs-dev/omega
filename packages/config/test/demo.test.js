@@ -3,33 +3,34 @@
  * `demo-*` project ids are emulator-only, and every cloud-touching service
  * short-circuits on them, so the truth table is a wire-visible contract.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { isDemoProject } = require('../src/index.js');
 
 describe('demo', () => {
   test('demo-* project ids are demo projects', () => {
-    expect(isDemoProject('demo-omega')).toBe(true);
-    expect(isDemoProject('demo-sandbox-brand')).toBe(true);
+    assert.strictEqual(isDemoProject('demo-omega'), true);
+    assert.strictEqual(isDemoProject('demo-sandbox-brand'), true);
     // The bare prefix counts — Firebase accepts `demo-` as a valid emulator id.
-    expect(isDemoProject('demo-')).toBe(true);
+    assert.strictEqual(isDemoProject('demo-'), true);
   });
 
   test('real project ids are not demo projects', () => {
-    expect(isDemoProject('omegajs')).toBe(false);
-    expect(isDemoProject('omegajs-playground')).toBe(false);
+    assert.strictEqual(isDemoProject('omegajs'), false);
+    assert.strictEqual(isDemoProject('omegajs-playground'), false);
     // The prefix must LEAD — a mid-string match is a real project.
-    expect(isDemoProject('my-demo-project')).toBe(false);
+    assert.strictEqual(isDemoProject('my-demo-project'), false);
     // Case-sensitive: Firebase project ids are lowercase, so `Demo-` is real.
-    expect(isDemoProject('Demo-omega')).toBe(false);
-    expect(isDemoProject('demo')).toBe(false);
+    assert.strictEqual(isDemoProject('Demo-omega'), false);
+    assert.strictEqual(isDemoProject('demo'), false);
   });
 
   test('absent or non-string ids are not demo projects', () => {
-    expect(isDemoProject(undefined)).toBe(false);
-    expect(isDemoProject(null)).toBe(false);
-    expect(isDemoProject('')).toBe(false);
-    expect(isDemoProject(0)).toBe(false);
-    expect(isDemoProject({})).toBe(false);
+    assert.strictEqual(isDemoProject(undefined), false);
+    assert.strictEqual(isDemoProject(null), false);
+    assert.strictEqual(isDemoProject(''), false);
+    assert.strictEqual(isDemoProject(0), false);
+    assert.strictEqual(isDemoProject({}), false);
   });
 });

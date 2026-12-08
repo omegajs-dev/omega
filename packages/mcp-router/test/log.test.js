@@ -4,7 +4,8 @@
  * every router utterance must land on stderr with the tagged one-line shape.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { log, createLog } = require('../src/lib/log.js');
 
@@ -43,8 +44,8 @@ describe('log', () => {
   test('a line opens with the family tag and ends with one newline', (t) => {
     const written = capture(t, () => log('info', 'upstream ready'));
 
-    expect(written.stderr.endsWith('\n') && written.stderr.split('\n').length).toBe(2);
-    expect(tagged(written.stderr), `not the family tag: ${written.stderr}`).toMatch(/upstream ready\n$/);
+    assert.strictEqual(written.stderr.endsWith('\n') && written.stderr.split('\n').length, 2);
+    assert.match(tagged(written.stderr), /upstream ready\n$/, `not the family tag: ${written.stderr}`);
   });
 
   test('nothing ever reaches stdout — that is the MCP wire', (t) => {
@@ -55,30 +56,30 @@ describe('log', () => {
       log('fatal', 'dead');
     });
 
-    expect(written.stdout).toBe('');
+    assert.strictEqual(written.stdout, '');
     const lines = written.stderr.split('\n');
-    expect(lines.pop(), 'every line ends in a newline').toBe('');
-    expect(lines.map((line) => tagged(line) !== null), `untagged: ${lines.join(' | ')}`).toStrictEqual([true, true, true, true]);
-    expect(lines.map((line) => tagged(line).split(' ').pop())).toStrictEqual(['hello', 'careful', 'broken', 'dead']);
+    assert.strictEqual(lines.pop(), '', 'every line ends in a newline');
+    assert.deepStrictEqual(lines.map((line) => tagged(line) !== null), [true, true, true, true], `untagged: ${lines.join(' | ')}`);
+    assert.deepStrictEqual(lines.map((line) => tagged(line).split(' ').pop()), ['hello', 'careful', 'broken', 'dead']);
   });
 
   test('multiple message parts join with a single space', (t) => {
     const written = capture(t, () => log('warn', 'upstream', 'browser', 'exited', 1));
 
-    expect(tagged(written.stderr), `not the family tag: ${written.stderr}`).toMatch(/(^| )upstream browser exited 1\n$/);
+    assert.match(tagged(written.stderr), /(^| )upstream browser exited 1\n$/, `not the family tag: ${written.stderr}`);
   });
 
   test('a message-less call still writes one tagged line', (t) => {
     const written = capture(t, () => log('error'));
 
-    expect(written.stderr.split('\n').length, 'one line').toBe(2);
-    expect(tagged(written.stderr), `not the family tag: ${written.stderr}`).not.toBe(null);
+    assert.strictEqual(written.stderr.split('\n').length, 2, 'one line');
+    assert.notStrictEqual(tagged(written.stderr), null, `not the family tag: ${written.stderr}`);
   });
 
   test("the extension server's sink names its own module: [@omega.js/mcp-router:omega-extension] <level>: ...", (t) => {
     const written = capture(t, () => createLog('omega-extension')('warn', 'socket', 'closed'));
 
-    expect(written.stdout).toBe('');
-    expect(written.stderr).toBe('[@omega.js/mcp-router:omega-extension] warn: socket closed\n');
+    assert.strictEqual(written.stdout, '');
+    assert.strictEqual(written.stderr, '[@omega.js/mcp-router:omega-extension] warn: socket closed\n');
   });
 });

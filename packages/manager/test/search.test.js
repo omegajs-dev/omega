@@ -6,7 +6,8 @@
  * replacement, the no-API ga-link warn, missing-only sitemap submission
  * (omega-manager resubmitted every run), and the dry-run guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/search/index.js');
@@ -110,8 +111,8 @@ describe('search', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('search: skips without Google credentials', async () => {
     const result = await runService(brandConfig());
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/GOOGLE_CLIENT_ID/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /GOOGLE_CLIENT_ID/);
   });
 
   test('search: search.providers.searchConsole.enabled = false skips the service', async () => {
@@ -119,23 +120,23 @@ describe('search', () => {
     config.search.providers.searchConsole.enabled = false;
 
     const result = await runService(config, { gsc: fakeGsc() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/search\.providers\.searchConsole\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /search\.providers\.searchConsole\.enabled/);
   });
 
   test('search: skips without brand.url', async () => {
     const result = await runService(brandConfig({ url: '' }), { gsc: fakeGsc() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/brand\.url/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /brand\.url/);
   });
 
   test('search: a default Pages brand.url is no domain, so setup skips with the one reason before any property call', async () => {
     const gsc = fakeGsc();
     const result = await runService(brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }), { gsc });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toBe('brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
-    expect(gsc.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'skipped');
+    assert.strictEqual(result.reason, 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
+    assert.deepStrictEqual(gsc.calls, []);
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
@@ -147,11 +148,11 @@ describe('search', () => {
 
     const result = await runService(brandConfig({ gaLinked: true }), { gsc });
 
-    expect(result.status).toBe('success');
-    expect(gsc.mutations().length).toBe(0);
-    expect(result.state.propertyUrl).toBe(PROPERTY_URL);
-    expect(result.state.permissionLevel).toBe('siteOwner');
-    expect(result.output.sitemaps.existing).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(gsc.mutations().length, 0);
+    assert.strictEqual(result.state.propertyUrl, PROPERTY_URL);
+    assert.strictEqual(result.state.permissionLevel, 'siteOwner');
+    assert.strictEqual(result.output.sitemaps.existing, 1);
   });
 
   // ─── Property creation / verification ────────────────────────────────────────
@@ -170,19 +171,19 @@ describe('search', () => {
       cloudflare: cf,
     });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
 
     // TXT record posted at the apex with the quoted token
     const posts = cf.mutations().filter((c) => c.httpMethod === 'POST');
-    expect(posts.length).toBe(1);
-    expect(posts[0].body.type).toBe('TXT');
-    expect(posts[0].body.name).toBe('@');
-    expect(posts[0].body.content).toBe(`"${TOKEN}"`);
+    assert.strictEqual(posts.length, 1);
+    assert.strictEqual(posts[0].body.type, 'TXT');
+    assert.strictEqual(posts[0].body.name, '@');
+    assert.strictEqual(posts[0].body.content, `"${TOKEN}"`);
 
-    expect(gsc.callsTo('verifySite')[0].args).toStrictEqual([DOMAIN, 'DNS_TXT', 'INET_DOMAIN']);
-    expect(gsc.callsTo('addSite')[0].args).toStrictEqual([PROPERTY_URL]);
-    expect(result.state.propertyUrl).toBe(PROPERTY_URL);
-    expect(result.state.verificationMethod).toBe('DNS_TXT');
+    assert.deepStrictEqual(gsc.callsTo('verifySite')[0].args, [DOMAIN, 'DNS_TXT', 'INET_DOMAIN']);
+    assert.deepStrictEqual(gsc.callsTo('addSite')[0].args, [PROPERTY_URL]);
+    assert.strictEqual(result.state.propertyUrl, PROPERTY_URL);
+    assert.strictEqual(result.state.verificationMethod, 'DNS_TXT');
   });
 
   test('search: stale verification records are replaced, not accumulated', async () => {
@@ -206,9 +207,9 @@ describe('search', () => {
     });
 
     const deletes = cf.mutations().filter((c) => c.httpMethod === 'DELETE');
-    expect(deletes.length).toBe(1); // the stale google token — the SPF record is untouched
-    expect(deletes[0].endpoint).toMatch(/rec-old/);
-    expect(cf.mutations().filter((c) => c.httpMethod === 'POST').length).toBe(1);
+    assert.strictEqual(deletes.length, 1); // the stale google token — the SPF record is untouched
+    assert.match(deletes[0].endpoint, /rec-old/);
+    assert.strictEqual(cf.mutations().filter((c) => c.httpMethod === 'POST').length, 1);
   });
 
   test('search: verification still propagating warns and defers the add', async () => {
@@ -223,12 +224,12 @@ describe('search', () => {
 
     const result = await runService(brandConfig(), { gsc, cloudflare: cf });
 
-    expect(result.status).toBe('warned');
-    expect(gsc.callsTo('addSite').length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(gsc.callsTo('addSite').length, 0);
     // TXT was written — the rerun only needs to verify + add
-    expect(cf.mutations().filter((c) => c.httpMethod === 'POST').length).toBe(1);
+    assert.strictEqual(cf.mutations().filter((c) => c.httpMethod === 'POST').length, 1);
     // Downstream operations wait for the property (no listSitemaps either)
-    expect(gsc.callsTo('listSitemaps').length).toBe(0);
+    assert.strictEqual(gsc.callsTo('listSitemaps').length, 0);
   });
 
   test('search: an already-verified domain still gets the property added', async () => {
@@ -247,8 +248,8 @@ describe('search', () => {
       cloudflare: fakeCf({ txtRecords: [{ id: 'r1', type: 'TXT', name: DOMAIN, content: `"${TOKEN}"` }] }),
     });
 
-    expect(result.status).toBe('success');
-    expect(gsc.callsTo('addSite').length).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(gsc.callsTo('addSite').length, 1);
   });
 
   test('search: no Cloudflare token → manual TXT record + warned', async () => {
@@ -259,9 +260,9 @@ describe('search', () => {
 
     const result = await runService(brandConfig(), { gsc, cloudflare: null });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.property.manualRecord).toStrictEqual({ name: DOMAIN, type: 'TXT', content: TOKEN });
-    expect(gsc.callsTo('addSite').length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.output.property.manualRecord, { name: DOMAIN, type: 'TXT', content: TOKEN });
+    assert.strictEqual(gsc.callsTo('addSite').length, 0);
   });
 
   test('search: subdomain brands verify at the subdomain label in the apex zone', async () => {
@@ -279,10 +280,10 @@ describe('search', () => {
       cloudflare: cf,
     });
 
-    expect(cf.calls[0].name).toBe(DOMAIN); // zone lookup at the APEX
+    assert.strictEqual(cf.calls[0].name, DOMAIN); // zone lookup at the APEX
     const post = cf.mutations().find((c) => c.httpMethod === 'POST');
-    expect(post.body.name).toBe('app');
-    expect(result.state.propertyUrl).toBe(`sc-domain:app.${DOMAIN}`);
+    assert.strictEqual(post.body.name, 'app');
+    assert.strictEqual(result.state.propertyUrl, `sc-domain:app.${DOMAIN}`);
   });
 
   // ─── GA association ──────────────────────────────────────────────────────────
@@ -294,9 +295,9 @@ describe('search', () => {
 
     const result = await runService(brandConfig(), { gsc });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.gaLink.associationsUrl).toMatch(/resource_id=sc-domain%3A/);
-    expect(gsc.mutations().length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.output.gaLink.associationsUrl, /resource_id=sc-domain%3A/);
+    assert.strictEqual(gsc.mutations().length, 0);
   });
 
   test('search: interactive GA-association is Enter-gated, confirm stamps gaLinked, service passes', async () => {
@@ -319,11 +320,11 @@ describe('search', () => {
       await tty.answer(`Search Console associated with GA property ${GA_PROPERTY}?`, 'y\r');
       const result = await run;
 
-      expect(result.status).toBe('success');
+      assert.strictEqual(result.status, 'success');
       // The confirm's ONE home is omega.json5 (#434) — nothing can re-check it
-      expect(readConfigSource(brandRoot)).toMatch(/gaLinked: true/);
-      expect(opened[0]).toMatch(/search\.google\.com\/search-console\/settings\/associations/);
-      expect(gsc.mutations().length).toBe(0);
+      assert.match(readConfigSource(brandRoot), /gaLinked: true/);
+      assert.match(opened[0], /search\.google\.com\/search-console\/settings\/associations/);
+      assert.strictEqual(gsc.mutations().length, 0);
     } finally {
       promptModule.openInBrowser = realOpen;
       tty.close();
@@ -338,8 +339,8 @@ describe('search', () => {
 
     const result = await runService(brandConfig({ gaProperty: null }), { gsc });
 
-    expect(result.status).toBe('success');
-    expect(result.output?.gaLink).toBe(undefined);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output?.gaLink, undefined);
   });
 
   // ─── Sitemaps ────────────────────────────────────────────────────────────────
@@ -353,9 +354,9 @@ describe('search', () => {
     const result = await runService(brandConfig({ gaLinked: true }), { gsc });
 
     const submits = gsc.callsTo('submitSitemap');
-    expect(submits.length).toBe(1);
-    expect(submits[0].args).toStrictEqual([PROPERTY_URL, SITEMAP_URL]);
-    expect(result.output.sitemaps.submitted).toBe(1);
+    assert.strictEqual(submits.length, 1);
+    assert.deepStrictEqual(submits[0].args, [PROPERTY_URL, SITEMAP_URL]);
+    assert.strictEqual(result.output.sitemaps.submitted, 1);
   });
 
   test('search: submitSitemap = false skips submission without reading', async () => {
@@ -370,8 +371,8 @@ describe('search', () => {
       gsc,
     });
 
-    expect(result.status).toBe('success');
-    expect(gsc.callsTo('listSitemaps').length).toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(gsc.callsTo('listSitemaps').length, 0);
   });
 
   test('search: brands without a web target have no sitemap to submit', async () => {
@@ -383,9 +384,9 @@ describe('search', () => {
       gsc,
     });
 
-    expect(result.status).toBe('success');
-    expect(gsc.callsTo('listSitemaps').length).toBe(0);
-    expect(gsc.callsTo('submitSitemap').length).toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(gsc.callsTo('listSitemaps').length, 0);
+    assert.strictEqual(gsc.callsTo('submitSitemap').length, 0);
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
@@ -399,9 +400,9 @@ describe('search', () => {
       options: { dryRun: true },
     });
 
-    expect(gsc.mutations().length).toBe(0); // not even a verification token is minted
-    expect(cf.calls.length).toBe(0);
-    expect(result.output.property.planned).toBe('verify-and-add');
+    assert.strictEqual(gsc.mutations().length, 0); // not even a verification token is minted
+    assert.strictEqual(cf.calls.length, 0);
+    assert.strictEqual(result.output.property.planned, 'verify-and-add');
   });
 
   test('search: interactive run polls verification until DNS propagates, then adds the property', async () => {
@@ -428,10 +429,10 @@ describe('search', () => {
         cloudflare: cf,
         });
 
-      expect(result.status).toBe('success');
-      expect(verifies).toBe(2); // initial attempt + the poll's first re-check
-      expect(gsc.callsTo('addSite')[0].args).toStrictEqual([PROPERTY_URL]);
-      expect(result.state.propertyUrl).toBe(PROPERTY_URL);
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual(verifies, 2); // initial attempt + the poll's first re-check
+      assert.deepStrictEqual(gsc.callsTo('addSite')[0].args, [PROPERTY_URL]);
+      assert.strictEqual(result.state.propertyUrl, PROPERTY_URL);
     } finally {
       tty.close();
     }

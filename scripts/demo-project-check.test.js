@@ -5,7 +5,8 @@
  * what the source says.
  * Run: node --test scripts/demo-project-check.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -31,10 +32,10 @@ describe('demo-project-check', () => {
     test(`case 12: ${file} reads isDemoProject from @omega.js/config, with no demo- test of its own`, () => {
       const text = fs.readFileSync(path.join(PACKAGES, file), 'utf8');
 
-      expect(HAND_WRITTEN.filter((pattern) => pattern.test(text)).map(String), 'a hand-written demo- test').toStrictEqual([]);
-      expect(text, 'it requires @omega.js/config').toMatch(/require\(\s*['"]@omega\.js\/config['"]\s*\)/);
+      assert.deepStrictEqual(HAND_WRITTEN.filter((pattern) => pattern.test(text)).map(String), [], 'a hand-written demo- test');
+      assert.match(text, /require\(\s*['"]@omega\.js\/config['"]\s*\)/, 'it requires @omega.js/config');
       // Called with a project id: a getter of the same name is not a call
-      expect(text, 'it calls isDemoProject').toMatch(/\bisDemoProject\(\s*[^)\s]/);
+      assert.match(text, /\bisDemoProject\(\s*[^)\s]/, 'it calls isDemoProject');
     });
   }
 });

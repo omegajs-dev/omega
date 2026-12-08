@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -36,10 +37,10 @@ describe('config', () => {
       sentry: { enabled: false },
     });
 
-    expect(omega.config.brand?.id).toBe('test-brand');
-    expect(omega.config.brand?.name).toBe('Test Brand');
-    expect(omega.config.firebase?.app?.enabled).toBe(false);
-    expect(omega.config.firebase?.app?.config?.apiKey).toBe('test-key');
+    assert.strictEqual(omega.config.brand?.id, 'test-brand');
+    assert.strictEqual(omega.config.brand?.name, 'Test Brand');
+    assert.strictEqual(omega.config.firebase?.app?.enabled, false);
+    assert.strictEqual(omega.config.firebase?.app?.config?.apiKey, 'test-key');
   });
 
   test('Configuration & Initialization > should merge validRedirectHosts into config', async () => {
@@ -51,9 +52,9 @@ describe('config', () => {
     });
 
     const hosts = omega.config.validRedirectHosts;
-    expect(Array.isArray(hosts)).toBeTruthy();
-    expect(hosts.includes('app.example.com')).toBeTruthy();
-    expect(hosts.includes('admin.example.com')).toBeTruthy();
+    assert.ok(Array.isArray(hosts));
+    assert.ok(hosts.includes('app.example.com'));
+    assert.ok(hosts.includes('admin.example.com'));
   });
 
   test('Configuration & Initialization > should deep-merge defaults for missing keys', async () => {
@@ -61,8 +62,8 @@ describe('config', () => {
     const omega = getOmega();
     await omega.initialize(TEST_CONFIG);
 
-    expect(typeof omega.config.buildTime).toBe('number');
-    expect(omega.config.auth?.enabled).toBe(true);
+    assert.strictEqual(typeof omega.config.buildTime, 'number');
+    assert.strictEqual(omega.config.auth?.enabled, true);
   });
 
   test('Configuration & Initialization > #817: the environment has NO default here, it is the artifact\'s own baked fact', async () => {
@@ -71,8 +72,8 @@ describe('config', () => {
 
     // The config carries exactly what was baked, never a seeded 'production'.
     await omega.initialize({ ...TEST_CONFIG, environment: 'development' });
-    expect(omega.config.environment).toBe('development');
-    expect(omega.getEnvironment()).toBe('development');
+    assert.strictEqual(omega.config.environment, 'development');
+    assert.strictEqual(omega.getEnvironment(), 'development');
 
     // A config that carries none is a broken build, and the read says so by
     // name instead of quietly answering production and talking to LIVE Firebase.
@@ -81,9 +82,9 @@ describe('config', () => {
     // case is about the read, not about the registration.
     const { environment, ...withoutEnvironment } = TEST_CONFIG;
     await omega.initialize({ ...withoutEnvironment, serviceWorker: { enabled: false } });
-    expect(omega.config.environment, 'nothing seeded a default').toBe(undefined);
-    expect(() => omega.getEnvironment()).toThrow(/OMEGA_ENVIRONMENT/);
-    expect(() => omega.isDevelopment()).toThrow(/OMEGA_ENVIRONMENT/);
+    assert.strictEqual(omega.config.environment, undefined, 'nothing seeded a default');
+    assert.throws(() => omega.getEnvironment(), { message: /OMEGA_ENVIRONMENT/ });
+    assert.throws(() => omega.isDevelopment(), { message: /OMEGA_ENVIRONMENT/ });
   });
 
   test('Configuration & Initialization > #377: a nulled settings blob is omitted from the Chatsy options', async () => {
@@ -93,8 +94,8 @@ describe('config', () => {
     // it into the chatsy package crashed its constructor (reading 'button' of
     // null), so the widget silently never booted.
     const omega = getOmega();
-    expect(omega._chatsyOptions({ settings: null })).toStrictEqual({});
-    expect(omega._chatsyOptions({ settings: { button: { icon: 'default' } } })).toStrictEqual({ settings: { button: { icon: 'default' } } });
+    assert.deepStrictEqual(omega._chatsyOptions({ settings: null }), {});
+    assert.deepStrictEqual(omega._chatsyOptions({ settings: { button: { icon: 'default' } } }), { settings: { button: { icon: 'default' } } });
   });
 
   test('Configuration & Initialization > should skip Firebase when the nested config has only empty values (framework merge artifact)', async () => {
@@ -125,7 +126,7 @@ describe('config', () => {
       sentry: { enabled: false },
     });
 
-    expect(omega._resolveFirebaseConfig()).toBe(null);
+    assert.strictEqual(omega._resolveFirebaseConfig(), null);
   });
 
   test('Configuration & Initialization > should skip Firebase when cloud.config has an empty apiKey', async () => {
@@ -138,7 +139,7 @@ describe('config', () => {
       sentry: { enabled: false },
     });
 
-    expect(omega._resolveFirebaseConfig()).toBe(null);
+    assert.strictEqual(omega._resolveFirebaseConfig(), null);
   });
 
   test('Configuration & Initialization > should resolve Firebase configs that carry a real apiKey', async () => {
@@ -161,8 +162,8 @@ describe('config', () => {
     });
 
     const resolved = omega._resolveFirebaseConfig();
-    expect(resolved).toBeTruthy();
-    expect(resolved.apiKey).toBe('test-key');
+    assert.ok(resolved);
+    assert.strictEqual(resolved.apiKey, 'test-key');
   });
 
   // #894: every surface hands the client the SAME resolved subset now
@@ -184,14 +185,14 @@ describe('config', () => {
       monitoring: { enabled: true, providers: { sentry: {} } },
     });
 
-    expect(omega.config.auth.config.policy).toBe('authenticated');
-    expect(omega.config.auth.config.allowSubdomainAuth).toBe(false);
+    assert.strictEqual(omega.config.auth.config.policy, 'authenticated');
+    assert.strictEqual(omega.config.auth.config.allowSubdomainAuth, false);
     // The defaults still fill the rest of a blob key the brand only half-authored
-    expect(omega.config.auth.config.redirects.unauthenticated).toBe('/signup');
-    expect(omega.config.exitPopup.enabled).toBe(false);
-    expect(omega.config.env).toStrictEqual({ flavor: 'canary' });
+    assert.strictEqual(omega.config.auth.config.redirects.unauthenticated, '/signup');
+    assert.strictEqual(omega.config.exitPopup.enabled, false);
+    assert.deepStrictEqual(omega.config.env, { flavor: 'canary' });
     // …and the blob itself is not a second home for the same keys
-    expect(omega.config.client).toBe(undefined);
+    assert.strictEqual(omega.config.client, undefined);
   });
 
   // Read through _processConfiguration, not initialize(): a resolved `enabled`
@@ -203,9 +204,9 @@ describe('config', () => {
       monitoring: { enabled: true, providers: { sentry: { dsn: 'https://key@sentry.io/1', replaysSessionSampleRate: 0.5 } } },
     });
 
-    expect(config.sentry.enabled).toBe(true);
-    expect(config.sentry.config.dsn).toBe('https://key@sentry.io/1');
-    expect(config.sentry.config.replaysSessionSampleRate).toBe(0.5);
+    assert.strictEqual(config.sentry.enabled, true);
+    assert.strictEqual(config.sentry.config.dsn, 'https://key@sentry.io/1');
+    assert.strictEqual(config.sentry.config.replaysSessionSampleRate, 0.5);
   });
 
   test('Configuration & Initialization > #894: no canonical dsn means reporting OFF, and a legacy client.sentry blob still wins that', async () => {
@@ -214,7 +215,7 @@ describe('config', () => {
       brand: { id: 'test-brand' },
       monitoring: { enabled: true, providers: { sentry: {} } },
     });
-    expect(off.sentry.enabled).toBe(false);
+    assert.strictEqual(off.sentry.enabled, false);
 
     // #485 part 3: a brand still parked at the legacy home keeps reporting
     // until the one-time migration moves it.
@@ -223,8 +224,8 @@ describe('config', () => {
       client: { sentry: { enabled: true, config: { dsn: 'https://legacy@sentry.io/2' } } },
       monitoring: { enabled: true, providers: { sentry: {} } },
     });
-    expect(legacy.sentry.enabled).toBe(true);
-    expect(legacy.sentry.config.dsn).toBe('https://legacy@sentry.io/2');
+    assert.strictEqual(legacy.sentry.enabled, true);
+    assert.strictEqual(legacy.sentry.config.dsn, 'https://legacy@sentry.io/2');
   });
 
   test('Configuration & Initialization > #894: a canonical dsn OUTRANKS a legacy client.sentry blob', async () => {
@@ -235,8 +236,8 @@ describe('config', () => {
       monitoring: { enabled: true, providers: { sentry: { dsn: 'https://canonical@sentry.io/1' } } },
     });
 
-    expect(config.sentry.enabled).toBe(true);
-    expect(config.sentry.config.dsn).toBe('https://canonical@sentry.io/1');
+    assert.strictEqual(config.sentry.enabled, true);
+    assert.strictEqual(config.sentry.config.dsn, 'https://canonical@sentry.io/1');
   });
 
   // #896: a surface that CANNOT be sniffed bakes its own `runtime` fact, and
@@ -249,7 +250,7 @@ describe('config', () => {
     const omega = getOmega();
     await omega.initialize({ ...TEST_CONFIG, runtime: 'electron' });
 
-    expect(omega.utilities.getRuntime()).toBe('electron');
+    assert.strictEqual(omega.utilities.getRuntime(), 'electron');
   });
 
   test('Configuration & Initialization > #896: with no baked runtime, the sniff still answers (web in a plain browser)', async () => {
@@ -257,6 +258,6 @@ describe('config', () => {
     const omega = getOmega();
     await omega.initialize({ ...TEST_CONFIG });
 
-    expect(omega.utilities.getRuntime()).toBe('web');
+    assert.strictEqual(omega.utilities.getRuntime(), 'web');
   });
 });

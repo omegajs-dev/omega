@@ -3,7 +3,8 @@
  * receives, every function its body text (fn-source.js). The spec file below
  * is a fixed name, so every id and source is written out by hand.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { normalizeSpec } = require('../../src/test/run-case.js');
 const { serializeSuite } = require('../../src/test/serialize.js');
 
@@ -35,7 +36,7 @@ describe('serialize: a suite as data a page or a worker rebuilds', () => {
       ],
     });
 
-    expect(result).toStrictEqual({
+    assert.deepStrictEqual(result, {
       file: FILE,
       description: 'a serialized group',
       type: 'group',
@@ -69,7 +70,7 @@ describe('serialize: a suite as data a page or a worker rebuilds', () => {
       run: (ctx) => ctx.expect(ctx.page).toBeDefined(),
     });
 
-    expect(result).toStrictEqual({
+    assert.deepStrictEqual(result, {
       file: FILE,
       description: 'a standalone view suite',
       type: 'standalone',
@@ -96,8 +97,8 @@ describe('serialize: a suite as data a page or a worker rebuilds', () => {
     const [refused, intact] = result.cases;
     const rebuilt = new AsyncFunction('ctx', refused.runSource);
 
-    await expect(() => rebuilt({ page: {} })).rejects.toThrow(FILE);
-    await expect(() => rebuilt({ page: {} })).rejects.toThrow('reads the page');
-    expect(intact.runSource).toBe('return (\nctx.expect(1).toBe(1)\n);');
+    await assert.rejects(() => rebuilt({ page: {} }), { message: /\/fixtures\/serialized-subject\.test\.js/ });
+    await assert.rejects(() => rebuilt({ page: {} }), { message: /reads the page/ });
+    assert.strictEqual(intact.runSource, 'return (\nctx.expect(1).toBe(1)\n);');
   });
 });

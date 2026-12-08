@@ -5,7 +5,8 @@
  * brand, the manage handoff, and the manage pins: workspace green on a fresh
  * scaffold, testing honestly nudging toward the update service.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -111,17 +112,17 @@ const WIZARD_ANSWERS = {
 describe('onboard', () => {
   // ─── Derivation units ────────────────────────────────────────────────────────
   test('deriveId/deriveName/deriveUrl: dir names → wizard defaults', () => {
-    expect(deriveId('My Brand 2')).toBe('my-brand-2');
-    expect(deriveId('acme-demo')).toBe('acme-demo');
-    expect(deriveId('123-acme')).toBe('acme'); // ids start with a letter
-    expect(deriveId('!!!')).toBe(null);
+    assert.strictEqual(deriveId('My Brand 2'), 'my-brand-2');
+    assert.strictEqual(deriveId('acme-demo'), 'acme-demo');
+    assert.strictEqual(deriveId('123-acme'), 'acme'); // ids start with a letter
+    assert.strictEqual(deriveId('!!!'), null);
 
-    expect(deriveName('acme-demo')).toBe('Acme Demo');
-    expect(deriveUrl('acme-demo')).toBe('https://acmedemo.com'); // dashes drop out (omega-manager parity)
+    assert.strictEqual(deriveName('acme-demo'), 'Acme Demo');
+    assert.strictEqual(deriveUrl('acme-demo'), 'https://acmedemo.com'); // dashes drop out (omega-manager parity)
   });
 
   test('deriveEmail: a default Pages url derives no address, so the ask offers no support@<pages host>', () => {
-    expect(deriveEmail('https://ian.github.io')).toBe('');
+    assert.strictEqual(deriveEmail('https://ian.github.io'), '');
   });
 
   test('scaffold: a brand with no derived email writes no brand.contact block at all', () => {
@@ -134,8 +135,8 @@ describe('onboard', () => {
       targets: [{ name: 'web', type: 'web' }],
     });
     const config = JSON5.parse(plan.find((file) => file.path === 'config/omega.json5').contents);
-    expect(config.brand.url).toBe('https://ian.github.io');
-    expect('contact' in config.brand, 'no contact key, not an empty one').toBe(false);
+    assert.strictEqual(config.brand.url, 'https://ian.github.io');
+    assert.strictEqual('contact' in config.brand, false, 'no contact key, not an empty one');
   });
 
   // ─── Non-interactive (flags + derivation) ────────────────────────────────────
@@ -144,18 +145,18 @@ describe('onboard', () => {
 
     const report = await runOnboard(root, { id: 'gitful', manage: false });
 
-    expect(report.git.initialized).toBe(true);
-    expect(report.git.committed).toBe(true);
-    expect(fs.existsSync(path.join(root, '.git')), '.git exists').toBeTruthy();
+    assert.strictEqual(report.git.initialized, true);
+    assert.strictEqual(report.git.committed, true);
+    assert.ok(fs.existsSync(path.join(root, '.git')), '.git exists');
 
     const { spawnSync } = require('node:child_process');
     const count = spawnSync('git', ['-C', root, 'rev-list', '--count', 'HEAD'], { encoding: 'utf8' });
-    expect(count.stdout.trim(), 'exactly one commit').toBe('1');
+    assert.strictEqual(count.stdout.trim(), '1', 'exactly one commit');
 
     const tracked = spawnSync('git', ['-C', root, 'ls-files'], { encoding: 'utf8' }).stdout;
-    expect(tracked.includes('config/omega.json5'), 'config committed').toBeTruthy();
-    expect(tracked.includes('package.json'), 'manifest committed').toBeTruthy();
-    expect(!tracked.includes('.env'), '.env never committed (scaffolded .gitignore is live before the commit)').toBeTruthy();
+    assert.ok(tracked.includes('config/omega.json5'), 'config committed');
+    assert.ok(tracked.includes('package.json'), 'manifest committed');
+    assert.ok(!tracked.includes('.env'), '.env never committed (scaffolded .gitignore is live before the commit)');
   });
 
   test('onboard inside an existing work tree skips git init (cp196)', async () => {
@@ -165,10 +166,10 @@ describe('onboard', () => {
 
     const report = await runOnboard(root, { id: 'nested', manage: false });
 
-    expect(report.git.initialized).toBe(false);
-    expect(report.git.reason).toBe('existing repository');
+    assert.strictEqual(report.git.initialized, false);
+    assert.strictEqual(report.git.reason, 'existing repository');
     const count = spawnSync('git', ['-C', root, 'rev-list', '--count', 'HEAD'], { encoding: 'utf8' });
-    expect(count.stdout.trim(), 'no commit was made on the existing repo').not.toBe('1');
+    assert.notStrictEqual(count.stdout.trim(), '1', 'no commit was made on the existing repo');
   });
 
   test('non-interactive: full flags scaffold the complete brand monorepo', async () => {
@@ -185,10 +186,10 @@ describe('onboard', () => {
       execFn: toolProbe(),
     });
 
-    expect(report.mode).toBe('fresh');
-    expect(report.brandRoot).toBe(root);
-    expect(report.valid).toBe(true);
-    expect(report.created.sort()).toStrictEqual([
+    assert.strictEqual(report.mode, 'fresh');
+    assert.strictEqual(report.brandRoot, root);
+    assert.strictEqual(report.valid, true);
+    assert.deepStrictEqual(report.created.sort(), [
       '.env',
       '.env.development',
       '.env.production',
@@ -201,10 +202,10 @@ describe('onboard', () => {
       'targets/desktop/package.json',
       'targets/web/package.json',
     ]);
-    expect(report.kept).toStrictEqual([]);
+    assert.deepStrictEqual(report.kept, []);
 
     const config = readConfig(root);
-    expect(config.brand).toStrictEqual({
+    assert.deepStrictEqual(config.brand, {
       id: 'acme',
       name: 'Acme Inc',
       description: 'Rockets and anvils',
@@ -212,91 +213,91 @@ describe('onboard', () => {
       url: 'https://acme.io',
       contact: { email: 'support@acme.io' },
     });
-    expect(config.theme).toStrictEqual({ id: 'classy', appearance: 'system' });
+    assert.deepStrictEqual(config.theme, { id: 'classy', appearance: 'system' });
     // Socials seed EMPTY (#462): every surface that reads the block (the footer
     // row, sameAs, the /<platform> shortlinks) shows what the brand DECLARED —
     // a seeded platform key would print a link to a profile nobody owns
-    expect(config.socials).toStrictEqual({});
-    expect(Object.keys(config.targets)).toStrictEqual(['web', 'backend', 'desktop']);
+    assert.deepStrictEqual(config.socials, {});
+    assert.deepStrictEqual(Object.keys(config.targets), ['web', 'backend', 'desktop']);
     // Every entry declares its TYPE (#886): the key is the name and the folder,
     // the type says which framework runs there
-    expect(config.targets).toStrictEqual({ web: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' } });
+    assert.deepStrictEqual(config.targets, { web: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' } });
     // Desktop target → the reverse-DNS bundle prefix seeds (derived from the url)
-    expect(config.certificates).toStrictEqual({ providers: { apple: { bundleIdPrefix: 'io.acme' } } });
+    assert.deepStrictEqual(config.certificates, { providers: { apple: { bundleIdPrefix: 'io.acme' } } });
     // `targets` is the LAST top-level key in the seeded config (canonical order)
-    expect(Object.keys(config).at(-1)).toBe('targets');
+    assert.strictEqual(Object.keys(config).at(-1), 'targets');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    expect(pkg.name).toBe('acme');
-    expect(pkg.private).toBe(true);
+    assert.strictEqual(pkg.name, 'acme');
+    assert.strictEqual(pkg.private, true);
     // npm's own word for closed-source commercial code (#884). Every scaffolded
     // manifest states it, because a target's license field is what the Firefox
     // lane sends AMO when it creates the brand's listing (all-rights-reserved)
-    expect(pkg.license).toBe('UNLICENSED');
-    expect(pkg.workspaces).toStrictEqual(['targets/*']);
+    assert.strictEqual(pkg.license, 'UNLICENSED');
+    assert.deepStrictEqual(pkg.workspaces, ['targets/*']);
     // Brand-root verbs resolve the manager FROM the brand root (omega-bin) —
     // the scaffold must declare it or nothing installs it outside the monorepo
     // (cp195 journey catch)
     // Exact pin, the manager's own version — the family ships lockstep (#794)
-    expect(pkg.devDependencies).toStrictEqual({ '@omega.js/manager': MANAGER_VERSION });
+    assert.deepStrictEqual(pkg.devDependencies, { '@omega.js/manager': MANAGER_VERSION });
     // Scripts say `omega` — the ONE user-facing verb (the retired omega-manager
     // name never scaffolds; npm scripts put node_modules/.bin on PATH, cp251).
     // `npm start` boots the dev stack; the manage cycle is the NAMED verb (#229)
-    expect(pkg.scripts).toStrictEqual({
+    assert.deepStrictEqual(pkg.scripts, {
       start: 'omega dev', dev: 'omega dev', manage: 'omega manage', deploy: 'omega deploy',
     });
 
     // README speaks `npx omega` too — no user-facing surface names the old bin
     const readmeText = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-    expect(readmeText.includes('npx omega')).toBeTruthy();
-    expect(!readmeText.includes('omega-manager'), 'README never mentions the retired bin name').toBeTruthy();
+    assert.ok(readmeText.includes('npx omega'));
+    assert.ok(!readmeText.includes('omega-manager'), 'README never mentions the retired bin name');
 
     const targetPkg = JSON.parse(fs.readFileSync(path.join(root, 'targets', 'web', 'package.json'), 'utf8'));
-    expect(targetPkg.name).toBe('acme-web');
+    assert.strictEqual(targetPkg.name, 'acme-web');
 
     // Every target, not just the root: the license travels with the manifest a
     // store reads it from (#884)
     for (const target of ['web', 'backend', 'desktop']) {
       const manifest = JSON.parse(fs.readFileSync(path.join(root, 'targets', target, 'package.json'), 'utf8'));
-      expect(manifest.license, `targets/${target} states its license`).toBe('UNLICENSED');
+      assert.strictEqual(manifest.license, 'UNLICENSED', `targets/${target} states its license`);
     }
 
     // cp95a seeds: framework dep per target — the backend's is a RUNTIME
     // dependency on its ONE target manifest (src/dist pillar: the stage derives
     // dist/package.json from it), every other target's is a devDependency —
     // plus a bootable demo-* cloud project and the starter catalog as a comment
-    expect(targetPkg.devDependencies).toStrictEqual({ '@omega.js/web': MANAGER_VERSION });
+    assert.deepStrictEqual(targetPkg.devDependencies, { '@omega.js/web': MANAGER_VERSION });
     const backendPkg = JSON.parse(fs.readFileSync(path.join(root, 'targets', 'backend', 'package.json'), 'utf8'));
-    expect(backendPkg.dependencies).toStrictEqual({ '@omega.js/backend': MANAGER_VERSION });
-    expect(backendPkg.devDependencies, 'backend framework is a runtime dep, not dev').toBe(undefined);
-    expect(config.cloud).toStrictEqual({ provider: 'firebase', config: { projectId: 'demo-acme' } });
+    assert.deepStrictEqual(backendPkg.dependencies, { '@omega.js/backend': MANAGER_VERSION });
+    assert.strictEqual(backendPkg.devDependencies, undefined, 'backend framework is a runtime dep, not dev');
+    assert.deepStrictEqual(config.cloud, { provider: 'firebase', config: { projectId: 'demo-acme' } });
     const rawConfig = fs.readFileSync(path.join(root, 'config', 'omega.json5'), 'utf8');
-    expect(rawConfig, 'starter catalog ships commented').toMatch(/\/\/ payment: \{/);
-    expect(config.payment, 'catalog is a comment, not config').toBe(undefined);
+    assert.match(rawConfig, /\/\/ payment: \{/, 'starter catalog ships commented');
+    assert.strictEqual(config.payment, undefined, 'catalog is a comment, not config');
 
     // The .env stub documents the credential entry points: external keys
     // commented out, omega-owned keys provisioned with generated secrets
     const env = fs.readFileSync(path.join(root, '.env'), 'utf8');
-    expect(env.includes('# CLOUDFLARE_TOKEN=""')).toBeTruthy();
-    expect(env.includes('# STRIPE_SECRET_KEY=""')).toBeTruthy();
-    expect(env).toMatch(/^OMEGA_ADMIN_KEY="[A-Za-z0-9_-]{43}"$/m);
-    expect(env).toMatch(/^OMEGA_WEBHOOK_KEY="[A-Za-z0-9_-]{43}"$/m);
-    expect(env).toMatch(/^OMEGA_NAMESPACE="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"$/m);
+    assert.ok(env.includes('# CLOUDFLARE_TOKEN=""'));
+    assert.ok(env.includes('# STRIPE_SECRET_KEY=""'));
+    assert.match(env, /^OMEGA_ADMIN_KEY="[A-Za-z0-9_-]{43}"$/m);
+    assert.match(env, /^OMEGA_WEBHOOK_KEY="[A-Za-z0-9_-]{43}"$/m);
+    assert.match(env, /^OMEGA_NAMESPACE="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"$/m);
     // The email signing key is minted here too since #569 — a brand that never
     // gets one crashes on its first order email
-    expect(env).toMatch(/^UNSUBSCRIBE_HMAC_KEY="[0-9a-f]{64}"$/m);
-    expect(env.match(/^OMEGA_ADMIN_KEY=(.+)$/m)[1]).not.toBe(env.match(/^OMEGA_WEBHOOK_KEY=(.+)$/m)[1]);
+    assert.match(env, /^UNSUBSCRIBE_HMAC_KEY="[0-9a-f]{64}"$/m);
+    assert.notStrictEqual(env.match(/^OMEGA_ADMIN_KEY=(.+)$/m)[1], env.match(/^OMEGA_WEBHOOK_KEY=(.+)$/m)[1]);
     const uncommented = env.split('\n').filter((line) => line.trim() && !line.trim().startsWith('#'));
     const generated = Object.keys(require('@omega.js/config').generatedEnvKeys());
-    expect(uncommented.every((line) => generated.some((key) => line.startsWith(`${key}=`))), 'only omega-generated keys are provisioned').toBeTruthy();
+    assert.ok(uncommented.every((line) => generated.some((key) => line.startsWith(`${key}=`))), 'only omega-generated keys are provisioned');
 
     const gitignore = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
     // logs/ joins the list with #197 — every verb writes one there now.
     for (const entry of ['node_modules/', '.omega/', '.env', 'dist/', 'logs/']) {
-      expect(gitignore.includes(entry), `gitignore missing ${entry}`).toBeTruthy();
+      assert.ok(gitignore.includes(entry), `gitignore missing ${entry}`);
     }
-    expect(gitignore.startsWith('# ========== Default Values ==========\n'), 'the scaffold writes the marked file the workspace service heals').toBeTruthy();
-    expect(gitignore.endsWith('\n# ========== Custom Values ==========\n'), 'its Custom section is only its marker line').toBeTruthy();
+    assert.ok(gitignore.startsWith('# ========== Default Values ==========\n'), 'the scaffold writes the marked file the workspace service heals');
+    assert.ok(gitignore.endsWith('\n# ========== Custom Values ==========\n'), 'its Custom section is only its marker line');
   });
 
   test('non-interactive: everything derives from the directory name', async () => {
@@ -306,17 +307,17 @@ describe('onboard', () => {
 
     const report = await runOnboard(root, { manage: false });
 
-    expect(report.valid).toBe(true);
+    assert.strictEqual(report.valid, true);
     const config = readConfig(root);
-    expect(config.brand.id).toBe('sweet-saucy');
-    expect(config.brand.name).toBe('Sweet Saucy');
-    expect(config.brand.url).toBe('https://sweetsaucy.com');
-    expect(config.brand.contact.email).toBe('support@sweetsaucy.com');
+    assert.strictEqual(config.brand.id, 'sweet-saucy');
+    assert.strictEqual(config.brand.name, 'Sweet Saucy');
+    assert.strictEqual(config.brand.url, 'https://sweetsaucy.com');
+    assert.strictEqual(config.brand.contact.email, 'support@sweetsaucy.com');
     // Optional fields stay OUT of the config instead of landing as empty strings
-    expect(!('description' in config.brand)).toBeTruthy();
-    expect(!('tagline' in config.brand)).toBeTruthy();
+    assert.ok(!('description' in config.brand));
+    assert.ok(!('tagline' in config.brand));
     // Target default: the website alone
-    expect(Object.keys(config.targets)).toStrictEqual(['web']);
+    assert.deepStrictEqual(Object.keys(config.targets), ['web']);
   });
 
   test('non-interactive: --contactName is no longer a flag: no person is written', async () => {
@@ -324,8 +325,8 @@ describe('onboard', () => {
 
     const report = await runOnboard(root, { id: 'flagged', url: 'https://flagged.test', contactName: 'Wile E. Coyote, CEO', manage: false });
 
-    expect(report.valid).toBe(true);
-    expect(readConfig(root).brand.contact).toStrictEqual({ email: 'support@flagged.test' });
+    assert.strictEqual(report.valid, true);
+    assert.deepStrictEqual(readConfig(root).brand.contact, { email: 'support@flagged.test' });
   });
 
   test('non-interactive: underivable id is a clear error, bad flag values throw', async () => {
@@ -333,13 +334,13 @@ describe('onboard', () => {
     const root = path.join(parent, '№∆');
     fs.mkdirSync(root);
 
-    await expect((() => runOnboard(root, { manage: false }))()).rejects.toThrow(/--id=<id>/);
-    await expect((() => runOnboard(root, { id: 'Bad_Id', manage: false }))()).rejects.toThrow(/Invalid brand id/);
-    await expect((() => runOnboard(root, { id: 'ok', url: 'ftp://x', manage: false }))()).rejects.toThrow(/Invalid brand url/);
-    await expect((() => runOnboard(root, { id: 'ok', targets: 'web,gopher', manage: false }))()).rejects.toThrow(/Unknown target\(s\): gopher/);
+    await assert.rejects((() => runOnboard(root, { manage: false }))(), { message: /--id=<id>/ });
+    await assert.rejects((() => runOnboard(root, { id: 'Bad_Id', manage: false }))(), { message: /Invalid brand id/ });
+    await assert.rejects((() => runOnboard(root, { id: 'ok', url: 'ftp://x', manage: false }))(), { message: /Invalid brand url/ });
+    await assert.rejects((() => runOnboard(root, { id: 'ok', targets: 'web,gopher', manage: false }))(), { message: /Unknown target\(s\): gopher/ });
 
     // Nothing was written by any failed attempt
-    expect(fs.readdirSync(root)).toStrictEqual([]);
+    assert.deepStrictEqual(fs.readdirSync(root), []);
   });
 
   // ─── Interactive wizard (real prompts over fake TTY streams) ─────────────────
@@ -362,24 +363,24 @@ describe('onboard', () => {
 
       const report = await run;
 
-      expect(report.mode).toBe('fresh');
-      expect(report.valid).toBe(true);
-      expect(report.manageExitCode).toBe(null);
+      assert.strictEqual(report.mode, 'fresh');
+      assert.strictEqual(report.valid, true);
+      assert.strictEqual(report.manageExitCode, null);
 
       const config = readConfig(root);
-      expect(config.brand.id).toBe('wizard-brand');
-      expect(config.brand.name).toBe('Wizard Brand');
-      expect(config.brand.url).toBe('https://wizardbrand.com');
-      expect(config.brand.description).toBe('A wizard-made brand');
-      expect(!('tagline' in config.brand)).toBeTruthy();
+      assert.strictEqual(config.brand.id, 'wizard-brand');
+      assert.strictEqual(config.brand.name, 'Wizard Brand');
+      assert.strictEqual(config.brand.url, 'https://wizardbrand.com');
+      assert.strictEqual(config.brand.description, 'A wizard-made brand');
+      assert.ok(!('tagline' in config.brand));
       // No contact person is asked for, and none is written
-      await expect(tty.waitFor('Contact person', 0)).rejects.toThrow(/Timed out/);
-      expect(config.brand.contact).toStrictEqual({ email: 'support@wizardbrand.com' });
-      expect(Object.keys(config.targets)).toStrictEqual(['web']);
+      await assert.rejects(tty.waitFor('Contact person', 0), { message: /Timed out/ });
+      assert.deepStrictEqual(config.brand.contact, { email: 'support@wizardbrand.com' });
+      assert.deepStrictEqual(Object.keys(config.targets), ['web']);
       // Inherited account list stays unwritten — the source layer keeps owning it
-      expect(!('account' in config)).toBeTruthy();
+      assert.ok(!('account' in config));
       // A blank company answer is the standalone brand: no key at all (#677)
-      expect(!('company' in config)).toBeTruthy();
+      assert.ok(!('company' in config));
     } finally {
       tty.close();
     }
@@ -403,10 +404,10 @@ describe('onboard', () => {
       await tty.answer('Run manage now?', 'n\r');
 
       const report = await run;
-      expect(report.valid).toBe(true);
+      assert.strictEqual(report.valid, true);
 
       const config = readConfig(root);
-      expect(config.account).toStrictEqual({
+      assert.deepStrictEqual(config.account, {
         admins: [{ email: 'boss@{domain}', account: true, marketing: false }],
       });
     } finally {
@@ -424,9 +425,9 @@ describe('onboard', () => {
       // No tty.answer() calls — a prompt would hang this until the timeout
       const report = await runOnboard(root, { dryRun: true });
 
-      expect(report.created.length).toBe(0);
-      expect(report.planned.includes('config/omega.json5')).toBeTruthy();
-      expect(fs.readdirSync(root)).toStrictEqual([]);
+      assert.strictEqual(report.created.length, 0);
+      assert.ok(report.planned.includes('config/omega.json5'));
+      assert.deepStrictEqual(fs.readdirSync(root), []);
     } finally {
       tty.close();
     }
@@ -439,13 +440,13 @@ describe('onboard', () => {
     fs.writeFileSync(path.join(root, 'package.json'), custom);
 
     const first = await runOnboard(root, { id: 'keeper', manage: false });
-    expect(first.kept).toStrictEqual(['package.json']);
-    expect(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).toBe(custom);
+    assert.deepStrictEqual(first.kept, ['package.json']);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'package.json'), 'utf8'), custom);
 
     const second = await runOnboard(root, { manage: false });
-    expect(second.mode).toBe('resume');
-    expect(second.created.length).toBe(0);
-    expect(second.kept.length).toBe(first.created.length + 1);
+    assert.strictEqual(second.mode, 'resume');
+    assert.strictEqual(second.created.length, 0);
+    assert.strictEqual(second.kept.length, first.created.length + 1);
   });
 
   test('resume from inside an existing brand: answers come from its config, only gaps fill in', async () => {
@@ -461,13 +462,13 @@ describe('onboard', () => {
     // From INSIDE the target dir — the brand root resolves by walk-up
     const report = await runOnboard(path.join(root, 'targets', 'web'), { manage: false });
 
-    expect(report.mode).toBe('resume');
-    expect(report.brandRoot).toBe(root);
-    expect(report.created.sort()).toStrictEqual(['.env', '.env.development', '.env.production', '.env.testing', '.gitignore', 'README.md', 'package.json']);
+    assert.strictEqual(report.mode, 'resume');
+    assert.strictEqual(report.brandRoot, root);
+    assert.deepStrictEqual(report.created.sort(), ['.env', '.env.development', '.env.production', '.env.testing', '.gitignore', 'README.md', 'package.json']);
 
     // Scaffolded files carry the EXISTING brand's identity, not derived guesses
     const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-    expect(readme.startsWith('# Existing Brand')).toBeTruthy();
+    assert.ok(readme.startsWith('# Existing Brand'));
   });
 
   test('resume: a target NAMED admin scaffolds targets/admin around its declared type (#886)', async () => {
@@ -480,18 +481,18 @@ describe('onboard', () => {
 
     const report = await runOnboard(root, { manage: false });
 
-    expect(report.mode).toBe('resume');
-    expect(report.created.includes('targets/admin/package.json'), 'the NAME is the folder').toBeTruthy();
+    assert.strictEqual(report.mode, 'resume');
+    assert.ok(report.created.includes('targets/admin/package.json'), 'the NAME is the folder');
 
     // The TYPE picks the framework, so the admin target is a web target
     const adminPkg = JSON.parse(fs.readFileSync(path.join(root, 'targets', 'admin', 'package.json'), 'utf8'));
-    expect(adminPkg.name).toBe('named-admin');
-    expect(adminPkg.devDependencies).toStrictEqual({ '@omega.js/web': MANAGER_VERSION });
+    assert.strictEqual(adminPkg.name, 'named-admin');
+    assert.deepStrictEqual(adminPkg.devDependencies, { '@omega.js/web': MANAGER_VERSION });
 
     // README lists it by name, and the brand's own config is never rewritten
     const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-    expect(readme).toMatch(/`targets\/admin\/`/);
-    expect(Object.keys(readConfig(root).targets)).toStrictEqual(['web', 'admin']);
+    assert.match(readme, /`targets\/admin\/`/);
+    assert.deepStrictEqual(Object.keys(readConfig(root).targets), ['web', 'admin']);
   });
 
   // ─── Legacy port ─────────────────────────────────────────────────────────────
@@ -506,18 +507,18 @@ describe('onboard', () => {
 
     // The write gate holds: a dry run plans and converts nothing
     const dry = await runOnboard(root, { id: 'ported', manage: false, dryRun: true });
-    expect(dry.legacyOAuth).toBe(undefined);
-    expect(fs.existsSync(path.join(secrets, 'google-oauth.json'))).toBe(false);
+    assert.strictEqual(dry.legacyOAuth, undefined);
+    assert.strictEqual(fs.existsSync(path.join(secrets, 'google-oauth.json')), false);
 
     const report = await runOnboard(root, { id: 'ported', manage: false });
 
-    expect(report.legacyOAuth.converted).toBe(true);
-    expect(JSON.parse(fs.readFileSync(path.join(secrets, 'google-oauth.json'), 'utf8'))).toStrictEqual({ clientId: '1234-abc.apps.googleusercontent.com', clientSecret: 'legacy-secret' });
+    assert.strictEqual(report.legacyOAuth.converted, true);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(secrets, 'google-oauth.json'), 'utf8')), { clientId: '1234-abc.apps.googleusercontent.com', clientSecret: 'legacy-secret' });
     // One-time: the inert legacy file is gone, so nothing dual-reads it later
-    expect(fs.existsSync(path.join(secrets, 'oauth.json'))).toBe(false);
+    assert.strictEqual(fs.existsSync(path.join(secrets, 'oauth.json')), false);
 
     const rerun = await runOnboard(root, { manage: false });
-    expect(rerun.legacyOAuth.converted).toBe(false);
+    assert.strictEqual(rerun.legacyOAuth.converted, false);
   });
 
   // ─── The company field (#677) ────────────────────────────────────────────────
@@ -554,24 +555,24 @@ describe('onboard', () => {
 
     const report = await run;
 
-    expect(report.mode).toBe('fresh');
-    expect(report.valid).toBe(true);
+    assert.strictEqual(report.mode, 'fresh');
+    assert.strictEqual(report.valid, true);
 
     // The one key, outside `brand`, and nothing else about the relationship
     const config = readConfig(root);
-    expect(config.company).toStrictEqual({ id: 'fixture-co' });
-    expect(fs.existsSync(path.join(root, '.omega', 'company.json')), 'the stamp is retired (#677)').toBe(false);
+    assert.deepStrictEqual(config.company, { id: 'fixture-co' });
+    assert.strictEqual(fs.existsSync(path.join(root, '.omega', 'company.json')), false, 'the stamp is retired (#677)');
 
     // The signing prefix comes from the COMPANY's domain, not the brand's
-    expect(config.certificates?.providers?.apple?.bundleIdPrefix, 'no signing target, no prefix written').toBe(undefined);
+    assert.strictEqual(config.certificates?.providers?.apple?.bundleIdPrefix, undefined, 'no signing target, no prefix written');
 
     // Onboarding the same brand again converges and keeps the answer; Enter keeps the current targets
     const rerun = runOnboard(root, { manage: false });
     await tty.answer('Targets (', '\r');
     const again = await rerun;
-    expect(again.mode).toBe('resume');
-    expect(again.created.length).toBe(0);
-    expect(readConfig(root).company).toStrictEqual({ id: 'fixture-co' });
+    assert.strictEqual(again.mode, 'resume');
+    assert.strictEqual(again.created.length, 0);
+    assert.deepStrictEqual(readConfig(root).company, { id: 'fixture-co' });
   });
 
   // ─── Manage pins ─────────────────────────────────────────────────────────────
@@ -581,8 +582,8 @@ describe('onboard', () => {
 
     const report = await runManage(root, { service: 'workspace', execFn: toolProbe() });
 
-    expect(report.hasErrors).toBe(false);
-    expect(report.results.workspace.status).toBe('success');
+    assert.strictEqual(report.hasErrors, false);
+    assert.strictEqual(report.results.workspace.status, 'success');
   });
 
   test('full manage on a fresh brand: services skip cleanly, testing honestly nudges toward the frameworks', async () => {
@@ -595,21 +596,21 @@ describe('onboard', () => {
     const report = await runManage(root, { ...FAKE_FETCH_200, execFn: toolProbe() });
 
     // The scaffold itself is sound…
-    expect(report.results.workspace.status).toBe('success');
-    expect(report.results.update.status).toBe('success');
+    assert.strictEqual(report.results.workspace.status, 'success');
+    assert.strictEqual(report.results.update.status, 'success');
 
     // …every external service skips (no credentials, no config)…
     for (const [service, result] of Object.entries(report.results)) {
       if (service !== 'testing') {
-        expect(result.status, `${service} should not error on a fresh brand`).not.toBe('error');
+        assert.notStrictEqual(result.status, 'error', `${service} should not error on a fresh brand`);
       }
     }
 
     // …and testing names exactly what's missing: the targets' framework internals
-    expect(report.hasErrors).toBe(true);
-    expect(report.results.testing.status).toBe('error');
-    expect(report.results.testing.error).toMatch(/build output/);
-    expect(report.results.testing.error).toMatch(/firebase\.json/);
+    assert.strictEqual(report.hasErrors, true);
+    assert.strictEqual(report.results.testing.status, 'error');
+    assert.match(report.results.testing.error, /build output/);
+    assert.match(report.results.testing.error, /firebase\.json/);
   });
 
   test('manage handoff: --manage spawns the real CLI in the new brand', async () => {
@@ -627,14 +628,14 @@ describe('onboard', () => {
       manage: true,
     });
 
-    expect(report.manageExitCode).not.toBe(null);
-    expect(report.manageExitCode).toBe(1); // testing: build output missing — the designed nudge
+    assert.notStrictEqual(report.manageExitCode, null);
+    assert.strictEqual(report.manageExitCode, 1); // testing: build output missing — the designed nudge
 
     // The child actually ran manage: run output landed in .omega/runs/
     const runs = fs.readdirSync(path.join(root, '.omega', 'runs'));
-    expect(runs.length).toBe(1);
+    assert.strictEqual(runs.length, 1);
     const run = JSON.parse(fs.readFileSync(path.join(root, '.omega', 'runs', runs[0]), 'utf8'));
-    expect(run.brandId).toBe('handoff-brand');
+    assert.strictEqual(run.brandId, 'handoff-brand');
   });
 
   test('case 16: in a terminal with claude and no plugin, onboarding offers the install, and yes installs it for the user', async (t) => {
@@ -645,12 +646,12 @@ describe('onboard', () => {
 
     const { report, asked } = await driveWizard(tty, runOnboard(tempDir(), { id: 'offer-yes', ...OFFER_FLAGS }), { ...WIZARD_ANSWERS, Claude: 'y\r' });
 
-    expect(report.valid).toBe(true);
-    expect(asked.includes('Claude'), 'the install was offered').toBeTruthy();
+    assert.strictEqual(report.valid, true);
+    assert.ok(asked.includes('Claude'), 'the install was offered');
     const { records, installed, settings } = machine.state();
-    expect([records.omega.source.source, records.omega.source.repo]).toStrictEqual(['github', 'Omega-JS-Stack/omega']);
-    expect(installed['omega@omega'][0].scope).toBe('user');
-    expect(settings.enabledPlugins['omega@omega']).toBe(true);
+    assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'Omega-JS-Stack/omega']);
+    assert.strictEqual(installed['omega@omega'][0].scope, 'user');
+    assert.strictEqual(settings.enabledPlugins['omega@omega'], true);
   });
 
   test('case 16: no to the offer changes nothing on the machine', async (t) => {
@@ -661,10 +662,10 @@ describe('onboard', () => {
 
     const { report, asked } = await driveWizard(tty, runOnboard(tempDir(), { id: 'offer-no', ...OFFER_FLAGS }), { ...WIZARD_ANSWERS, Claude: 'n\r' });
 
-    expect(report.valid).toBe(true);
-    expect(asked.includes('Claude'), 'the install was offered').toBeTruthy();
-    expect(machine.mutations()).toStrictEqual([]);
-    expect(machine.state()).toStrictEqual({ records: {}, settings: {}, installed: {} });
+    assert.strictEqual(report.valid, true);
+    assert.ok(asked.includes('Claude'), 'the install was offered');
+    assert.deepStrictEqual(machine.mutations(), []);
+    assert.deepStrictEqual(machine.state(), { records: {}, settings: {}, installed: {} });
   });
 
   test('case 16: with no terminal, onboarding does not ask and installs nothing', async (t) => {
@@ -673,8 +674,8 @@ describe('onboard', () => {
 
     const report = await runOnboard(tempDir(), { id: 'offer-headless', ...OFFER_FLAGS });
 
-    expect(report.valid).toBe(true);
-    expect(machine.mutations()).toStrictEqual([]);
-    expect(machine.state().installed).toStrictEqual({});
+    assert.strictEqual(report.valid, true);
+    assert.deepStrictEqual(machine.mutations(), []);
+    assert.deepStrictEqual(machine.state().installed, {});
   });
 });

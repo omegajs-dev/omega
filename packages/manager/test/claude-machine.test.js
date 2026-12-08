@@ -5,7 +5,8 @@
 // call into `claude` goes through the injected execFn: here a fake machine in a
 // throwaway config folder (test/lib/fake-claude.js), never the real ~/.claude.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -47,14 +48,14 @@ const userScoped = (argv) => {
  * The local copy is registered for the user through the CLI (a source record a
  * session starts on), declared in the user settings, on, and the published copy off.
  */
-function assertLocalDefault(expect, fake) {
+function assertLocalDefault(fake) {
   const { records, settings } = fake.state();
   const local = { source: 'file', path: LOCAL_MANIFEST_PATH };
-  expect((records['omega-local'] || {}).source, `omega-local has a source record: ${JSON.stringify(fake.state())}`).toStrictEqual(local);
-  expect(((settings.extraKnownMarketplaces || {})['omega-local'] || {}).source, 'the user settings declare it').toStrictEqual(local);
-  expect(settings.enabledPlugins['omega@omega-local']).toBe(true);
-  expect(settings.enabledPlugins['omega@omega']).toBe(false);
-  expect(ran(fake.mutations(), ['marketplace', 'add', LOCAL_MANIFEST_PATH]), 'registered through the CLI add').toBeTruthy();
+  assert.deepStrictEqual((records['omega-local'] || {}).source, local, `omega-local has a source record: ${JSON.stringify(fake.state())}`);
+  assert.deepStrictEqual(((settings.extraKnownMarketplaces || {})['omega-local'] || {}).source, local, 'the user settings declare it');
+  assert.strictEqual(settings.enabledPlugins['omega@omega-local'], true);
+  assert.strictEqual(settings.enabledPlugins['omega@omega'], false);
+  assert.ok(ran(fake.mutations(), ['marketplace', 'add', LOCAL_MANIFEST_PATH]), 'registered through the CLI add');
 }
 
 describe('claude-machine', () => {
@@ -62,24 +63,24 @@ describe('claude-machine', () => {
   test('machinePluginState: reads the installed version and whether the local copy is the default', async (t) => {
     const consumer = machine(t, { marketplaces: { omega: PUBLISHED }, installed: { 'omega@omega': '0.9.0' } });
     const state = await machinePluginState({ execFn: consumer.exec });
-    expect(state.claude).toBe(true);
-    expect(state.version).toBe('0.9.0');
-    expect(state.localDefault).toBe(false);
+    assert.strictEqual(state.claude, true);
+    assert.strictEqual(state.version, '0.9.0');
+    assert.strictEqual(state.localDefault, false);
 
     const developer = machine(t, {
       marketplaces: { omega: PUBLISHED, 'omega-local': { source: 'file', path: LOCAL_MANIFEST_PATH } },
       installed: { 'omega@omega': '0.9.0', 'omega@omega-local': '0.9.0' },
       enabled: { 'omega@omega': false },
     });
-    expect((await machinePluginState({ execFn: developer.exec })).localDefault).toBe(true);
+    assert.strictEqual((await machinePluginState({ execFn: developer.exec })).localDefault, true);
   });
 
   test('machinePluginState: a machine with claude and no plugin reports no version', async (t) => {
     const bare = machine(t, {});
     const state = await machinePluginState({ execFn: bare.exec });
-    expect(state.claude).toBe(true);
-    expect(state.version === null || state.version === undefined, `no install reads as no version, got ${state.version}`).toBeTruthy();
-    expect(bare.mutations(), 'reading the state changes nothing').toStrictEqual([]);
+    assert.strictEqual(state.claude, true);
+    assert.ok(state.version === null || state.version === undefined, `no install reads as no version, got ${state.version}`);
+    assert.deepStrictEqual(bare.mutations(), [], 'reading the state changes nothing');
   });
 
   test('#1044 machinePluginState runs every call through execFn, the program named first', async (t) => {
@@ -92,8 +93,8 @@ describe('claude-machine', () => {
 
     await machinePluginState({ execFn });
 
-    expect(files.length > 0, 'the machine was read through the injected runner').toBeTruthy();
-    expect(files.every((file) => file === 'claude'), JSON.stringify(files)).toBeTruthy();
+    assert.ok(files.length > 0, 'the machine was read through the injected runner');
+    assert.ok(files.every((file) => file === 'claude'), JSON.stringify(files));
   });
 
   test('#1042 ensureMachinePlugin acts on the machine it is handed, without reading it again', async (t) => {
@@ -104,20 +105,20 @@ describe('claude-machine', () => {
     await ensureMachinePlugin({ execFn: behind.exec, familyVersion: '1.4.0', machine: state });
 
     const after = behind.calls().slice(read);
-    expect(after.length, `only the two update commands: ${JSON.stringify(after)}`).toBe(2);
-    expect(ran(after, ['marketplace', 'update', 'omega']), 'the marketplace is refreshed').toBeTruthy();
-    expect(after.some((argv) => !argv.includes('marketplace') && ran([argv], ['update', 'omega@omega'])), 'the plugin is updated').toBeTruthy();
+    assert.strictEqual(after.length, 2, `only the two update commands: ${JSON.stringify(after)}`);
+    assert.ok(ran(after, ['marketplace', 'update', 'omega']), 'the marketplace is refreshed');
+    assert.ok(after.some((argv) => !argv.includes('marketplace') && ran([argv], ['update', 'omega@omega'])), 'the plugin is updated');
   });
 
   // ─── Case 8: no claude ───────────────────────────────────────────────────────
   test('case 8: with claude not on the machine, the helper does nothing and reports no error', async (t) => {
     const none = machine(t, { missing: true });
 
-    expect((await machinePluginState({ execFn: none.exec })).claude).toBe(false);
+    assert.strictEqual((await machinePluginState({ execFn: none.exec })).claude, false);
     await ensureMachinePlugin({ execFn: none.exec, familyVersion: '1.0.0' });
     await ensureLocalDefault({ execFn: none.exec, monorepoRoot: MONOREPO });
 
-    expect(fs.readdirSync(none.configDir).filter((name) => name !== 'fake-claude.json'), 'nothing was written for a machine with no Claude Code').toStrictEqual([]);
+    assert.deepStrictEqual(fs.readdirSync(none.configDir).filter((name) => name !== 'fake-claude.json'), [], 'nothing was written for a machine with no Claude Code');
   });
 
   // ─── Case 9: register and install ────────────────────────────────────────────
@@ -131,9 +132,9 @@ describe('claude-machine', () => {
     await ensureMachinePlugin({ execFn: old.exec, familyVersion: '1.0.0' });
 
     const record = old.state().records.omega.source;
-    expect(record.source).toBe('github');
-    expect(record.repo).toBe('Omega-JS-Stack/omega');
-    expect(ran(old.mutations(), ['marketplace', 'add', 'Omega-JS-Stack/omega']), 'one add re-points the name').toBeTruthy();
+    assert.strictEqual(record.source, 'github');
+    assert.strictEqual(record.repo, 'Omega-JS-Stack/omega');
+    assert.ok(ran(old.mutations(), ['marketplace', 'add', 'Omega-JS-Stack/omega']), 'one add re-points the name');
   });
 
   test('case 9: a machine with no plugin gets omega registered from GitHub and omega@omega installed for the user', async (t) => {
@@ -142,11 +143,11 @@ describe('claude-machine', () => {
     await ensureMachinePlugin({ execFn: fresh.exec, familyVersion: '1.0.0' });
 
     const { records, installed, settings } = fresh.state();
-    expect([records.omega.source.source, records.omega.source.repo]).toStrictEqual(['github', 'Omega-JS-Stack/omega']);
-    expect(installed['omega@omega'][0].scope).toBe('user');
-    expect(settings.enabledPlugins['omega@omega']).toBe(true);
+    assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'Omega-JS-Stack/omega']);
+    assert.strictEqual(installed['omega@omega'][0].scope, 'user');
+    assert.strictEqual(settings.enabledPlugins['omega@omega'], true);
     const install = fresh.mutations().find((argv) => ran([argv], ['install', 'omega@omega']));
-    expect(install && userScoped(install), `installed for the user: ${JSON.stringify(fresh.mutations())}`).toBeTruthy();
+    assert.ok(install && userScoped(install), `installed for the user: ${JSON.stringify(fresh.mutations())}`);
   });
 
   test('case 9: a registered GitHub record with no install is installed, not re-added', async (t) => {
@@ -154,8 +155,8 @@ describe('claude-machine', () => {
 
     await ensureMachinePlugin({ execFn: half.exec, familyVersion: '1.0.0' });
 
-    expect(half.state().installed['omega@omega'][0].scope).toBe('user');
-    expect(ran(half.mutations(), ['marketplace', 'add']), 'a GitHub record is already right').toBe(false);
+    assert.strictEqual(half.state().installed['omega@omega'][0].scope, 'user');
+    assert.strictEqual(ran(half.mutations(), ['marketplace', 'add']), false, 'a GitHub record is already right');
   });
 
   // ─── Case 10: updates follow releases ────────────────────────────────────────
@@ -165,10 +166,10 @@ describe('claude-machine', () => {
     await ensureMachinePlugin({ execFn: behind.exec, familyVersion: '1.4.0' });
 
     const mutations = behind.mutations();
-    expect(mutations.length, JSON.stringify(mutations)).toBe(2);
-    expect(ran(mutations, ['marketplace', 'update', 'omega']), 'the marketplace is refreshed').toBeTruthy();
-    expect(mutations.some((argv) => !argv.includes('marketplace') && ran([argv], ['update', 'omega@omega'])), 'the plugin is updated').toBeTruthy();
-    expect(behind.state().installed['omega@omega'][0].version).toBe('1.4.0');
+    assert.strictEqual(mutations.length, 2, JSON.stringify(mutations));
+    assert.ok(ran(mutations, ['marketplace', 'update', 'omega']), 'the marketplace is refreshed');
+    assert.ok(mutations.some((argv) => !argv.includes('marketplace') && ran([argv], ['update', 'omega@omega'])), 'the plugin is updated');
+    assert.strictEqual(behind.state().installed['omega@omega'][0].version, '1.4.0');
   });
 
   test('case 10: an installed plugin equal to or newer than the brand\'s OMEGA runs no command', async (t) => {
@@ -178,7 +179,7 @@ describe('claude-machine', () => {
 
       await ensureMachinePlugin({ execFn: current.exec, familyVersion: family });
 
-      expect(current.mutations(), `installed ${installed}, family ${family}`).toStrictEqual([]);
+      assert.deepStrictEqual(current.mutations(), [], `installed ${installed}, family ${family}`);
     }
   });
 
@@ -187,8 +188,8 @@ describe('claude-machine', () => {
 
     await ensureLocalDefault({ execFn: consumer.exec, monorepoRoot: MONOREPO });
 
-    assertLocalDefault(expect, consumer);
-    expect(consumer.mutations().every(userScoped), 'every change is for the user, never a project').toBeTruthy();
+    assertLocalDefault(consumer);
+    assert.ok(consumer.mutations().every(userScoped), 'every change is for the user, never a project');
   });
 
   test('case 11: a machine with no plugin at all gets the same default', async (t) => {
@@ -196,7 +197,7 @@ describe('claude-machine', () => {
 
     await ensureLocalDefault({ execFn: bare.exec, monorepoRoot: MONOREPO });
 
-    assertLocalDefault(expect, bare);
+    assertLocalDefault(bare);
   });
 
   test('case 11: a second run on a developer machine adds nothing and changes nothing', async (t) => {
@@ -207,9 +208,9 @@ describe('claude-machine', () => {
 
     await ensureLocalDefault({ execFn: developer.exec, monorepoRoot: MONOREPO });
 
-    expect(JSON.stringify(developer.state())).toBe(before);
-    expect(developer.mutations().slice(settled), 'no add and no other command on a machine already switched').toStrictEqual([]);
-    assertLocalDefault(expect, developer);
+    assert.strictEqual(JSON.stringify(developer.state()), before);
+    assert.deepStrictEqual(developer.mutations().slice(settled), [], 'no add and no other command on a machine already switched');
+    assertLocalDefault(developer);
   });
 
   test('case 11: the switch heals an omega record that points at a folder: removed, then added from GitHub', async (t) => {
@@ -222,10 +223,10 @@ describe('claude-machine', () => {
 
     // The fake refuses a GitHub add over a folder declaration, as the real CLI does, so this passing proves the remove
     const { records, settings } = old.state();
-    expect([records.omega.source.source, records.omega.source.repo]).toStrictEqual(['github', 'Omega-JS-Stack/omega']);
-    expect(settings.extraKnownMarketplaces.omega.source.source).toBe('github');
-    expect(ran(old.mutations(), ['marketplace', 'remove', 'omega']), 'the folder record is removed first').toBeTruthy();
-    assertLocalDefault(expect, old);
+    assert.deepStrictEqual([records.omega.source.source, records.omega.source.repo], ['github', 'Omega-JS-Stack/omega']);
+    assert.strictEqual(settings.extraKnownMarketplaces.omega.source.source, 'github');
+    assert.ok(ran(old.mutations(), ['marketplace', 'remove', 'omega']), 'the folder record is removed first');
+    assertLocalDefault(old);
   });
 
   test('case 11: a claude failure in the switch is a warning, never a throw', async (t) => {
@@ -240,7 +241,7 @@ describe('claude-machine', () => {
       Object.assign(console, saved);
     }
 
-    expect(ran(broken.calls(), ['marketplace', 'add']), 'the add was tried').toBeTruthy();
-    expect(`${lines.join('\n')}\n${JSON.stringify(result)}`, 'the failure is reported, not swallowed').toMatch(/fails "marketplace add"|warn/i);
+    assert.ok(ran(broken.calls(), ['marketplace', 'add']), 'the add was tried');
+    assert.match(`${lines.join('\n')}\n${JSON.stringify(result)}`, /fails "marketplace add"|warn/i, 'the failure is reported, not swallowed');
   });
 });

@@ -5,8 +5,8 @@
  * Resolve only: requiring the root or ./cli starts the stdio server.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -20,12 +20,12 @@ function specifier(door) {
 
 describe('exports', () => {
   test('the map opens exactly the doors the siblings spell', () => {
-    expect(Object.keys(pkg.exports || {}).sort()).toStrictEqual(['.', './cli', './package.json']);
+    assert.deepStrictEqual(Object.keys(pkg.exports || {}).sort(), ['.', './cli', './package.json']);
   });
 
   test('every door resolves by package name to the file the map names', () => {
     for (const [door, target] of Object.entries(pkg.exports)) {
-      expect(require.resolve(specifier(door)), door).toBe(path.join(PACKAGE_ROOT, target));
+      assert.strictEqual(require.resolve(specifier(door)), path.join(PACKAGE_ROOT, target), door);
     }
   });
 

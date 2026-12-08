@@ -3,7 +3,8 @@
  * brand, or scaffolds into one) loads STRICTLY with zero errors, through each
  * target it declares: a consumer never inherits a legacy shape from us.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { takeScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -31,7 +32,7 @@ describe('framework-defaults', () => {
 
       for (const target of [undefined, ...types]) {
         const { errors } = loadConfig(dir, target);
-        expect(errors, `${relative} (${target || 'whole file'}): ${errors.join(' | ')}`).toStrictEqual([]);
+        assert.deepStrictEqual(errors, [], `${relative} (${target || 'whole file'}): ${errors.join(' | ')}`);
       }
     }
   });

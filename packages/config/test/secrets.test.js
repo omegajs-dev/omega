@@ -2,7 +2,8 @@
  * Unit tests for @omega.js/config's secrets module — secret-shaped-key
  * detection (secrets live in .env, never in config).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { findSecretKeys, SECRET_KEY_PATTERN } = require('../src/index.js');
 
@@ -15,7 +16,7 @@ describe('secrets', () => {
       GOOGLE_ANALYTICS_SECRET: 'x',
     });
 
-    expect(found.sort()).toStrictEqual([
+    assert.deepStrictEqual(found.sort(), [
       'GOOGLE_ANALYTICS_SECRET',
       'api.privateKey',
       'payment.providers.stripe.apiSecret',
@@ -29,7 +30,7 @@ describe('secrets', () => {
       payment: { products: [{ stripe: { productId: 'x' } }, { signingSecret: null }] },
     });
 
-    expect(found.sort()).toStrictEqual(['payment.products[1].signingSecret', 'webhookSecret']);
+    assert.deepStrictEqual(found.sort(), ['payment.products[1].signingSecret', 'webhookSecret']);
   });
 
   test('public credentials pass by design', () => {
@@ -40,8 +41,8 @@ describe('secrets', () => {
       brand: { secrets: 'not-a-match-plural' },
     });
 
-    expect(found).toStrictEqual([]);
-    expect(SECRET_KEY_PATTERN.test('publishableKey')).toBe(false);
+    assert.deepStrictEqual(found, []);
+    assert.strictEqual(SECRET_KEY_PATTERN.test('publishableKey'), false);
   });
 
   // ─── wave-4 regressions (F12, F15) ───
@@ -62,7 +63,7 @@ describe('secrets', () => {
       'auth.refresh_token',
       'integrations.github.token',
     ]) {
-      expect(found.includes(expected), `missing ${expected}`).toBeTruthy();
+      assert.ok(found.includes(expected), `missing ${expected}`);
     }
   });
 
@@ -71,6 +72,6 @@ describe('secrets', () => {
       cloud: { messaging: { vapidKey: 'B_public' }, config: { apiKey: 'public' } },
       captcha: { providers: { recaptcha: { siteKey: 'public' } } },
     });
-    expect(found).toStrictEqual([]);
+    assert.deepStrictEqual(found, []);
   });
 });

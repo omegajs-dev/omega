@@ -2,13 +2,16 @@
 // Each world is a scratch folder of input files; a converted world is then run
 // under the kit's runner, reaching the door through a link to devkit.
 
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test, before, expect, mkTmp, run } = require('@omega.js/devkit/test');
+const { describe, test, before, mkTmp, run } = require('@omega.js/devkit/test');
 
 const CONVERTER = path.join(__dirname, 'convert-suites.js');
 const DEVKIT = path.join(__dirname, '..', 'packages', 'devkit');
-const KIT_BIN = path.join(path.dirname(require.resolve('workkit-core/test')), '..', 'bin', 'workkit.js');
+const KIT = path.join(path.dirname(require.resolve('workkit-core/test')), '..');
+const KIT_BIN = path.join(KIT, 'bin', 'workkit.js');
+const ASSERT_LINE = "const assert = require('node:assert/strict');";
 
 const HEAD = "const defineCases = require('@omega.js/devkit/test/define-cases');\n";
 
@@ -307,12 +310,244 @@ module.exports = defineCases({
 });
 `;
 
-const MOVED = `const { describe, test, expect } = require('@omega.js/devkit/test');
+const MOVED = `const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 describe('already moved', () => {
   test('adds', () => {
-    expect(1 + 1).toBe(2);
+    assert.strictEqual(1 + 1, 2);
   });
+});
+`;
+
+// A pair per row of the expect-to-assert mapping: one that holds and one that breaks.
+const NODE_CHECKS = `${HEAD}
+const declined = () => { throw new Error('declined: $5 (net)'); };
+
+module.exports = defineCases({
+  type: 'group',
+  description: 'node checks',
+  tests: [
+    { name: 'toBe on equal values', run: ({ expect }) => { expect(1 + 2, 'the sum').toBe(3); } },
+    { name: 'toBe on unequal values', run: ({ expect }) => { expect(1 + 2, 'the sum').toBe(4); } },
+    { name: 'not.toBe on unequal values', run: ({ expect }) => { expect('paid').not.toBe('declined'); } },
+    { name: 'not.toBe on equal values', run: ({ expect }) => { expect('paid').not.toBe('paid'); } },
+    { name: 'toEqual on equal records', run: ({ expect }) => { expect({ a: [1, 2] }).toEqual({ a: [1, 2] }); } },
+    { name: 'toEqual on a number and its text', run: ({ expect }) => { expect({ n: 1 }).toEqual({ n: '1' }); } },
+    { name: 'toBeTruthy on text', run: ({ expect }) => { expect('x').toBeTruthy(); } },
+    { name: 'toBeTruthy on empty text', run: ({ expect }) => { expect('').toBeTruthy(); } },
+    { name: 'toBeFalsy on zero', run: ({ expect }) => { expect(0).toBeFalsy(); } },
+    { name: 'toBeFalsy on text', run: ({ expect }) => { expect('x').toBeFalsy(); } },
+    { name: 'toBeTruthy on an equality that holds', run: ({ expect }) => { expect(1 + 2 === 3, 'the sum').toBeTruthy(); } },
+    { name: 'toBeTruthy on an equality that does not', run: ({ expect }) => { expect(1 + 2 === 4, 'the sum').toBeTruthy(); } },
+    { name: 'toBeFalsy on an inequality of equal values', run: ({ expect }) => { expect('a' !== 'a').toBeFalsy(); } },
+    { name: 'toBeFalsy on an inequality of unequal values', run: ({ expect }) => { expect('a' !== 'b').toBeFalsy(); } },
+    { name: 'toBeTruthy on a typeof that holds', run: ({ expect }) => { expect(typeof 'x' === 'string').toBeTruthy(); } },
+    { name: 'toBeTruthy on a typeof that does not', run: ({ expect }) => { expect(typeof 'x' === 'number').toBeTruthy(); } },
+    { name: 'toMatch a regex that matches', run: ({ expect }) => { expect('omega').toMatch(/^om/); } },
+    { name: 'toMatch a regex that does not', run: ({ expect }) => { expect('omega').toMatch(/^meg/); } },
+    { name: 'toMatch text it holds', run: ({ expect }) => { expect('a.c').toMatch('a.c'); } },
+    { name: 'toMatch text only a pattern would find', run: ({ expect }) => { expect('abc').toMatch('a.c'); } },
+    { name: 'toContain an item of a list', run: ({ expect }) => { expect(['a', 'b']).toContain('b'); } },
+    { name: 'toContain text of a string', run: ({ expect }) => { expect('omega').toContain('meg'); } },
+    { name: 'toContain an item the list lacks', run: ({ expect }) => { expect(['a', 'b']).toContain('c'); } },
+    { name: 'toThrow text the error holds', run: ({ expect }) => { expect(declined).toThrow('$5 (net)'); } },
+    { name: 'toThrow text the error lacks', run: ({ expect }) => { expect(declined).toThrow('approved'); } },
+    { name: 'rejects.toThrow on a rejection', run: async ({ expect }) => { await expect(Promise.reject(new Error('declined'))).rejects.toThrow('declined'); } },
+    { name: 'rejects.toThrow on a resolve', run: async ({ expect }) => { await expect(Promise.resolve('paid')).rejects.toThrow('declined'); } },
+    { name: 'toBeSuccess on a success', run: ({ expect }) => { expect({ success: true, status: 200 }).toBeSuccess(); } },
+    { name: 'toBeSuccess on a failure', run: ({ expect }) => { expect({ success: false, status: 403 }).toBeSuccess(); } },
+    { name: 'toBeError with its status', run: ({ expect }) => { expect({ success: false, status: 403 }).toBeError(403); } },
+    { name: 'toBeError with another status', run: ({ expect }) => { expect({ success: false, status: 500 }).toBeError(403); } },
+  ],
+});
+`;
+
+// More rows, each a pair that holds and breaks: thrown errors whose name holds the text, the
+// argument-less and class forms of toThrow, the property, relation, type and nullish matchers,
+// and the .not forms.
+const MORE_CHECKS = `${HEAD}
+const boom = () => { throw new TypeError('boom'); };
+
+module.exports = defineCases({
+  type: 'group',
+  description: 'more checks',
+  tests: [
+    { name: 'toThrow text of the message', run: ({ expect }) => { expect(boom).toThrow('boo'); } },
+    { name: 'toThrow text of the name alone', run: ({ expect }) => { expect(boom).toThrow('Type'); } },
+    { name: 'toThrow a regex of the message', run: ({ expect }) => { expect(boom).toThrow(/BOOM/i); } },
+    { name: 'toThrow a regex of the name alone', run: ({ expect }) => { expect(boom).toThrow(/type/i); } },
+    { name: 'rejects.toThrow text of the message', run: async ({ expect }) => { await expect(Promise.reject(new TypeError('boom'))).rejects.toThrow('boom'); } },
+    { name: 'rejects.toThrow text of the name alone', run: async ({ expect }) => { await expect(Promise.reject(new TypeError('boom'))).rejects.toThrow('Type'); } },
+    { name: 'toThrow with nothing on a throw', run: ({ expect }) => { expect(boom).toThrow(); } },
+    { name: 'toThrow with nothing on a return', run: ({ expect }) => { expect(() => 'fine').toThrow(); } },
+    { name: 'toThrow the class thrown', run: ({ expect }) => { expect(boom).toThrow(TypeError); } },
+    { name: 'toThrow another class', run: ({ expect }) => { expect(boom).toThrow(RangeError); } },
+    { name: 'toHaveProperty on a record holding the key', run: ({ expect }) => { expect({ k: 1 }).toHaveProperty('k'); } },
+    { name: 'toHaveProperty on a record without the key', run: ({ expect }) => { expect({ j: 1 }).toHaveProperty('k'); } },
+    { name: 'toBeGreaterThan a smaller number', run: ({ expect }) => { expect(3).toBeGreaterThan(2); } },
+    { name: 'toBeGreaterThan an equal number', run: ({ expect }) => { expect(2).toBeGreaterThan(2); } },
+    { name: 'toBeInstanceOf its class', run: ({ expect }) => { expect(new Map()).toBeInstanceOf(Map); } },
+    { name: 'toBeInstanceOf another class', run: ({ expect }) => { expect({}).toBeInstanceOf(Map); } },
+    { name: 'toBeDefined on zero', run: ({ expect }) => { expect(0).toBeDefined(); } },
+    { name: 'toBeDefined on undefined', run: ({ expect }) => { expect(undefined).toBeDefined(); } },
+    { name: 'toBeUndefined on undefined', run: ({ expect }) => { expect(undefined).toBeUndefined(); } },
+    { name: 'toBeUndefined on null', run: ({ expect }) => { expect(null).toBeUndefined(); } },
+    { name: 'toBeNull on null', run: ({ expect }) => { expect(null).toBeNull(); } },
+    { name: 'toBeNull on undefined', run: ({ expect }) => { expect(undefined).toBeNull(); } },
+    { name: 'not.toContain an item the list lacks', run: ({ expect }) => { expect(['a']).not.toContain('b'); } },
+    { name: 'not.toContain an item of the list', run: ({ expect }) => { expect(['a']).not.toContain('a'); } },
+    { name: 'not.toMatch a regex that misses', run: ({ expect }) => { expect('omega').not.toMatch(/^x/); } },
+    { name: 'not.toMatch a regex that matches', run: ({ expect }) => { expect('omega').not.toMatch(/^om/); } },
+    { name: 'not.toThrow on a return', run: ({ expect }) => { expect(() => 'fine').not.toThrow(); } },
+    { name: 'not.toThrow on a throw', run: ({ expect }) => { expect(boom).not.toThrow(); } },
+  ],
+});
+`;
+
+// A sync toThrow no await holds: in a forEach callback, and in a callback a same-file helper calls.
+const UNAWAITED = `${HEAD}
+const withVar = (value, fn) => fn(value);
+const thrower = () => { throw new Error('x marks the spot'); };
+const returner = () => 'fine';
+
+module.exports = defineCases({
+  type: 'group',
+  description: 'unawaited',
+  tests: [
+    { name: 'a forEach toThrow on a throw', run: ({ expect }) => { const items = [thrower]; items.forEach((i) => expect(() => i()).toThrow(/x/)); } },
+    { name: 'a forEach toThrow on a return', run: ({ expect }) => { const items = [returner]; items.forEach((i) => expect(() => i()).toThrow(/x/)); } },
+    { name: 'a withVar toThrow on a throw', run: ({ expect }) => { withVar('', () => expect(() => thrower()).toThrow(/x/)); } },
+    { name: 'a withVar toThrow on a return', run: ({ expect }) => { withVar('', () => expect(() => returner()).toThrow(/x/)); } },
+  ],
+});
+`;
+
+// Same-file helpers handed the case's expect: one beside another parameter, one taking it alone, unparenthesized.
+const EXPECT_HELPER = `${HEAD}
+const checkTotal = (expect, total) => { expect(total, 'the total').toBe(3); };
+const checkPair = expect => { expect([1, 2], 'the pair').toHaveLength(2); };
+
+module.exports = defineCases({
+  type: 'group',
+  description: 'expect helper',
+  tests: [
+    { name: 'a helper given expect, on the total', run: ({ expect }) => { checkTotal(expect, 3); } },
+    { name: 'a helper given expect, on another total', run: ({ expect }) => { checkTotal(expect, 4); } },
+    { name: 'a helper given expect alone', run: ({ expect }) => { checkPair(expect); } },
+  ],
+});
+`;
+
+// A same-file helper handed expect by one case and another check by the next.
+const STRAY = `${HEAD}
+const checkTotal = (expect, total) => { expect(total).toBe(3); };
+const lenient = () => ({ toBe: () => {} });
+
+module.exports = defineCases({
+  type: 'group',
+  description: 'stray',
+  tests: [
+    { name: 'hands expect', run: ({ expect }) => { checkTotal(expect, 3); } },
+    { name: 'hands another check', run: () => { checkTotal(lenient, 4); } },
+  ],
+});
+`;
+
+// A new-shape file already taking Node's loose assert beside the door's expect.
+const LOOSE = `const assert = require('node:assert');
+const { describe, test, expect } = require('@omega.js/devkit/test');
+
+describe('loose assert', () => {
+  test('the file takes the strict assert', () => { assert.strictEqual(assert.strict, assert); });
+  test('toEqual on a number and its text', () => { expect({ n: 1 }).toEqual({ n: '1' }); });
+});
+`;
+
+// A case reading the old waitFor's answer, a value Node's t.waitFor does not give back the same way.
+const WAIT_ANSWER = `${HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'wait answer',
+  tests: [{ name: 'reads the answer', run: async ({ expect, waitFor }) => { expect(await waitFor(() => true)).toBe(true); } }],
+});
+`;
+
+// Waits on the old context's waitFor, each bound set against Node's default of 1000 ms.
+const NODE_WAITS = `${HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'node waits',
+  tests: [
+    {
+      name: 'a condition true on the third look',
+      run: async (ctx) => {
+        let looks = 0;
+        await ctx.waitFor(() => { looks += 1; return looks >= 3; }, 2000);
+        ctx.expect(looks, 'the looks').toBe(3);
+      },
+    },
+    { name: 'a condition never true', run: async ({ waitFor }) => { await waitFor(() => false, 200); } },
+    {
+      name: 'a condition true past Node default, inside its bound',
+      run: async ({ waitFor }) => {
+        const start = Date.now();
+        await waitFor(() => Date.now() - start >= 1200, 5000);
+      },
+    },
+    {
+      name: 'a condition true past Node default, with no bound',
+      run: async ({ waitFor }) => {
+        const start = Date.now();
+        await waitFor(() => Date.now() - start >= 1200);
+      },
+    },
+    {
+      name: 'a condition true past its bound, inside Node default',
+      run: async ({ waitFor }) => {
+        let ready = false;
+        setTimeout(() => { ready = true; }, 600).unref();
+        await waitFor(() => ready, 150);
+      },
+    },
+  ],
+});
+`;
+
+// New-shape files taking the door's expect, one under a renamed binding.
+const MOVED_DEVKIT = `const { describe, test, expect } = require('@omega.js/devkit/test');
+
+describe('moved onto devkit', () => {
+  test('toStrictEqual on equal records', () => { expect({ a: [1] }).toStrictEqual({ a: [1] }); });
+  test('toStrictEqual on unequal records', () => { expect({ a: 1 }, 'the record').toStrictEqual({ a: 2 }); });
+});
+`;
+
+const MOVED_KIT = `const { describe, test, expect: check } = require('workkit-core/test');
+
+describe('moved onto the kit', () => {
+  test('a renamed check that holds', () => { check(2 + 2, 'the total').toBe(4); });
+  test('a renamed check that breaks', () => { check(2 + 2, 'the total').toBe(5); });
+});
+`;
+
+// A check the mapping marks a hand line, in each shape.
+const PARTIAL = `${HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'partial',
+  tests: [
+    { name: 'a plain check', run: ({ expect }) => { expect(1).toBe(1); } },
+    { name: 'a partial record', run: ({ expect }) => { expect({ a: 1, b: 2 }).toMatchObject({ a: 1 }); } },
+  ],
+});
+`;
+
+const PARTIAL_MOVED = `const { describe, test, expect } = require('@omega.js/devkit/test');
+
+describe('partial moved', () => {
+  test('a plain check', () => { expect(1).toBe(1); });
+  test('a partial record', () => { expect({ a: 1, b: 2 }).toMatchObject({ a: 1 }); });
 });
 `;
 
@@ -354,6 +589,18 @@ function convert(dir) {
   return run(process.execPath, [CONVERTER, dir]).output;
 }
 
+/** Links devkit's door and the kit's into <dir>, so a converted file there loads either. */
+function linkDoors(dir) {
+  fs.mkdirSync(path.join(dir, 'node_modules', '@omega.js'), { recursive: true });
+  fs.symlinkSync(DEVKIT, path.join(dir, 'node_modules', '@omega.js', 'devkit'), 'dir');
+  fs.symlinkSync(KIT, path.join(dir, 'node_modules', 'workkit-core'), 'dir');
+}
+
+/** The kit's runner over <dir>: its whole output, uncolored. */
+function runKit(dir) {
+  return run(process.execPath, [KIT_BIN, 'test'], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } }).output;
+}
+
 /** The `@omega.js/*` modules <text> requires: a converted file's door. */
 function doorsOf(text) {
   return [...text.matchAll(/require\(['"](@omega\.js\/[^'"]+)['"]\)/g)].map((match) => match[1]);
@@ -382,6 +629,38 @@ function marksOf(output, suite) {
   return marks;
 }
 
+/** The marks of <suite> whose case is one of <names>, in run order. */
+function marksNamed(output, suite, names) {
+  return marksOf(output, suite).filter((mark) => names.includes(mark.slice(2)));
+}
+
+/**
+ * The lines the kit's runner printed under the failed case <name> of <suite>, trimmed.
+ * @param {string} output - the run's output
+ * @param {string} suite - the suite's printed name
+ * @param {string} name - the case's name
+ * @returns {string} those lines, joined; '' when the case shows no failure
+ */
+function failureOf(output, suite, name) {
+  const lines = output.split('\n');
+  const start = lines.indexOf(`▶ ${suite}`);
+  const at = lines.findIndex((line, index) => index > start && line.trim() === `✗ ${name}`);
+  if (start === -1 || at === -1) return '';
+  const indent = lines[at].search(/\S/);
+  const under = [];
+  for (const line of lines.slice(at + 1)) {
+    if (line.trim() && line.search(/\S/) <= indent) break;
+    under.push(line.trim());
+  }
+  return under.join('\n');
+}
+
+/** The names a file's door destructure binds, an `expect: check` read as `expect`. */
+function doorNamesOf(text) {
+  const destructure = text.match(/const \{([^}]*)\} = require\('(?:@omega\.js\/[a-z]+|workkit-core)\/test'\)/);
+  return destructure ? destructure[1].split(',').map((name) => name.split(':')[0].trim()) : [];
+}
+
 describe('a converted folder under the kit runner', () => {
   const inputs = {
     'group.test.js': GROUP,
@@ -405,113 +684,112 @@ describe('a converted folder under the kit runner', () => {
 
   before(() => {
     dir = world(inputs);
-    fs.mkdirSync(path.join(dir, 'node_modules', '@omega.js'), { recursive: true });
-    fs.symlinkSync(DEVKIT, path.join(dir, 'node_modules', '@omega.js', 'devkit'), 'dir');
+    linkDoors(dir);
     said = convert(dir);
-    output = `${said}\n${run(process.execPath, [KIT_BIN, 'test'], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } }).output}`;
+    output = `${said}\n${runKit(dir)}`;
   });
 
   test('each converted file keeps its case names in their order, and passes', () => {
-    expect(marksOf(output, 'group.test.js'), output).toEqual([
+    assert.deepStrictEqual(marksOf(output, 'group.test.js'), [
       '✓ zeta adds two numbers', '✓ alpha compares lists', '✓ mid reads a string',
-    ]);
-    expect(marksOf(output, 'flow.test.js'), output).toEqual([
+    ], output);
+    assert.deepStrictEqual(marksOf(output, 'flow.test.js'), [
       '✓ open the form', '✓ send the form', '✓ close the form',
-    ]);
+    ], output);
   });
 
   test('a suite file runs as steps: a failed second step skips the third', () => {
-    expect(marksOf(output, 'checkout-suite.test.js'), output).toEqual([
+    assert.deepStrictEqual(marksOf(output, 'checkout-suite.test.js'), [
       '✓ open the cart', '✗ pay', '⊘ send the receipt: an earlier step failed',
-    ]);
+    ], output);
   });
 
   test('a group file does not: a failed case leaves the later ones running', () => {
-    expect(marksOf(output, 'checkout-group.test.js'), output).toEqual([
+    assert.deepStrictEqual(marksOf(output, 'checkout-group.test.js'), [
       '✓ open the cart', '✗ pay', '✓ send the receipt',
-    ]);
+    ], output);
   });
 
   test('setup runs once before the cases and cleanup once after them', () => {
-    expect(marksOf(output, 'hooks.test.js'), output).toEqual(['✓ first case', '✓ second case']);
-    expect(fs.readFileSync(path.join(dir, 'hooks.log'), 'utf8')).toBe('setup\nfirst case\nsecond case\ncleanup\n');
+    assert.deepStrictEqual(marksOf(output, 'hooks.test.js'), ['✓ first case', '✓ second case'], output);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'hooks.log'), 'utf8'), 'setup\nfirst case\nsecond case\ncleanup\n');
   });
 
   test('a case that calls ctx.skip(reason) is skipped with that reason', () => {
-    expect(marksOf(output, 'skip.test.js'), output).toEqual([
+    assert.deepStrictEqual(marksOf(output, 'skip.test.js'), [
       '⊘ needs the network: no network in this run', '✓ runs offline',
-    ]);
+    ], output);
   });
 
   test('a function a case hands ctx.after runs after the case body', () => {
-    expect(marksOf(output, 'after.test.js'), output).toEqual(['✓ opens a handle']);
-    expect(fs.readFileSync(path.join(dir, 'after.log'), 'utf8')).toBe('body\nafter\n');
+    assert.deepStrictEqual(marksOf(output, 'after.test.js'), ['✓ opens a handle'], output);
+    assert.strictEqual(fs.readFileSync(path.join(dir, 'after.log'), 'utf8'), 'body\nafter\n');
   });
 
   test('ctx.state one case writes is the state the next case reads', () => {
-    expect(marksOf(output, 'state.test.js'), output).toEqual(['✓ writes the total', '✓ reads the total']);
+    assert.deepStrictEqual(marksOf(output, 'state.test.js'), ['✓ writes the total', '✓ reads the total'], output);
   });
 
   test('toEqual stays strict: an undefined key still differs from a missing one', () => {
     const marks = marksOf(output, 'checks.test.js');
-    expect(marks, output).toContain('✓ equal values are equal');
-    expect(marks, output).toContain('✗ an undefined key is not a missing one');
+    assert.ok(marks.includes('✓ equal values are equal'), output);
+    assert.ok(marks.includes('✗ an undefined key is not a missing one'), output);
   });
 
   test('toThrow(validator) passes only when the validator answers true', () => {
     const marks = marksOf(output, 'checks.test.js');
-    expect(marks, output).toContain('✓ a validator answering true');
-    expect(marks, output).toContain('✗ a validator answering false');
+    assert.ok(marks.includes('✓ a validator answering true'), output);
+    assert.ok(marks.includes('✗ a validator answering false'), output);
   });
 
   test('toThrow({ ... }) passes only when each listed property matches the thrown error', () => {
     const marks = marksOf(output, 'checks.test.js');
-    expect(marks, output).toContain('✓ an object the error matches');
-    expect(marks, output).toContain('✗ an object the error does not match');
+    assert.ok(marks.includes('✓ an object the error matches'), output);
+    assert.ok(marks.includes('✗ an object the error does not match'), output);
   });
 
   test('an awaited toThrow on an async function passes on a rejection and fails on a resolve', () => {
     const marks = marksOf(output, 'checks.test.js');
-    expect(marks, output).toContain('✓ an async function that rejects');
-    expect(marks, output).toContain('✗ an async function that resolves');
+    assert.ok(marks.includes('✓ an async function that rejects'), output);
+    assert.ok(marks.includes('✗ an async function that resolves'), output);
   });
 
   test('a check outside the three rewritten forms behaves as it did', () => {
     const marks = marksOf(output, 'checks.test.js');
-    expect(marks, output).toContain('✓ a list holding the value');
-    expect(marks, output).toContain('✗ a list without the value');
+    assert.ok(marks.includes('✓ a list holding the value'), output);
+    assert.ok(marks.includes('✗ a list without the value'), output);
   });
 
   test('ctx.waitFor still waits: a condition true on a later poll passes, one never true fails', () => {
-    expect(marksOf(output, 'waits.test.js'), output).toEqual([
+    assert.deepStrictEqual(marksOf(output, 'waits.test.js'), [
       '✓ a condition true on a later poll', '✗ a condition never true',
-    ]);
+    ], output);
   });
 
   test('a case skip option skips with its reason, and a body outlasting its timeout fails', () => {
-    expect(marksOf(output, 'options.test.js'), output).toEqual([
+    assert.deepStrictEqual(marksOf(output, 'options.test.js'), [
       '⊘ reads a card: needs a card reader', '✗ outlasts its limit', '✓ runs after them',
-    ]);
+    ], output);
   });
 
   test('a case list built in a loop converts with every name in order and passing', () => {
-    expect(fs.readFileSync(path.join(dir, 'loop.test.js'), 'utf8'), said).not.toBe(LOOP);
-    expect(marksOf(output, 'loop.test.js'), output).toEqual([
+    assert.notStrictEqual(fs.readFileSync(path.join(dir, 'loop.test.js'), 'utf8'), LOOP, said);
+    assert.deepStrictEqual(marksOf(output, 'loop.test.js'), [
       '✓ starts', '✓ reads gamma', '✓ reads alpha', '✓ reads beta', '✓ ends',
-    ]);
+    ], output);
   });
 
   test('a case handing its context to a same-file helper keeps the helper checks', () => {
-    expect(marksOf(output, 'helper.test.js'), output).toEqual([
+    assert.deepStrictEqual(marksOf(output, 'helper.test.js'), [
       '✓ a helper check that holds', '✗ a helper check that fails',
-    ]);
+    ], output);
   });
 
   test('an IIFE case list declaring a function the file binds nowhere else converts, in order and passing', () => {
-    expect(fs.readFileSync(path.join(dir, 'inner.test.js'), 'utf8'), said).not.toBe(hidden('label'));
-    expect(marksOf(output, 'inner.test.js'), output).toEqual([
+    assert.notStrictEqual(fs.readFileSync(path.join(dir, 'inner.test.js'), 'utf8'), hidden('label'), said);
+    assert.deepStrictEqual(marksOf(output, 'inner.test.js'), [
       '✓ the top-level function answers outer', '✓ reads gamma', '✓ reads alpha',
-    ]);
+    ], output);
   });
 });
 
@@ -538,18 +816,18 @@ describe('the door a converted file names', () => {
   });
 
   test('a suite under a target depending on one framework names that framework door', () => {
-    expect(afterFirst['targets/api/test/notes.test.js'], first).not.toBe(NOTES);
-    expect(doorsOf(afterFirst['targets/api/test/notes.test.js'])).toEqual(['@omega.js/backend/test']);
+    assert.notStrictEqual(afterFirst['targets/api/test/notes.test.js'], NOTES, first);
+    assert.deepStrictEqual(doorsOf(afterFirst['targets/api/test/notes.test.js']), ['@omega.js/backend/test']);
   });
 
   test('any other suite names devkit door', () => {
-    expect(doorsOf(afterFirst['targets/app/test/sums.test.js']), first).toEqual(['@omega.js/devkit/test']);
-    expect(doorsOf(afterFirst['test/e2e/flow.test.js']), first).toEqual(['@omega.js/devkit/test']);
+    assert.deepStrictEqual(doorsOf(afterFirst['targets/app/test/sums.test.js']), ['@omega.js/devkit/test'], first);
+    assert.deepStrictEqual(doorsOf(afterFirst['test/e2e/flow.test.js']), ['@omega.js/devkit/test'], first);
   });
 
   test('a file already on a framework door is left unchanged and not listed', () => {
-    expect(afterSecond['targets/api/test/notes.test.js']).toBe(afterFirst['targets/api/test/notes.test.js']);
-    expect(linesNaming(second, 'notes.test.js'), second).toEqual([]);
+    assert.strictEqual(afterSecond['targets/api/test/notes.test.js'], afterFirst['targets/api/test/notes.test.js']);
+    assert.deepStrictEqual(linesNaming(second, 'notes.test.js'), [], second);
   });
 });
 
@@ -567,6 +845,7 @@ describe('what the converter leaves', () => {
     'hidden.test.js': hidden('helper'),
     'twins.test.js': TWINS,
     'hoisted.test.js': HOISTED,
+    'stray.test.js': STRAY,
     ...Object.fromEntries(Object.entries(LATER).map(([name, spec]) => [name, `${HEAD}\nmodule.exports = defineCases(${spec});\n`])),
   };
   let first;
@@ -582,54 +861,322 @@ describe('what the converter leaves', () => {
   });
 
   test('a file it cannot convert, a loop variable named state beside ctx.state, is listed and left byte for byte', () => {
-    expect(afterFirst['group.test.js'], first).not.toBe(GROUP);
-    expect(afterFirst['clash.test.js']).toBe(CLASH);
-    expect(linesNaming(first, 'clash.test.js'), first).not.toHaveLength(0);
+    assert.notStrictEqual(afterFirst['group.test.js'], GROUP, first);
+    assert.strictEqual(afterFirst['clash.test.js'], CLASH);
+    assert.notStrictEqual(linesNaming(first, 'clash.test.js').length, 0, first);
   });
 
   test('an IIFE case list declaring a function the file also binds above it is listed naming the function, and left byte for byte', () => {
-    expect(afterFirst['hidden.test.js']).toBe(inputs['hidden.test.js']);
-    expect(linesNaming(first, 'hidden.test.js').join('\n'), first).toMatch(/\bhelper\b/);
+    assert.strictEqual(afterFirst['hidden.test.js'], inputs['hidden.test.js']);
+    assert.match(linesNaming(first, 'hidden.test.js').join('\n'), /\bhelper\b/, first);
   });
 
   test('two IIFE case lists each declaring a function of one name are listed and left byte for byte', () => {
-    expect(afterFirst['twins.test.js']).toBe(TWINS);
-    expect(linesNaming(first, 'twins.test.js'), first).not.toHaveLength(0);
+    assert.strictEqual(afterFirst['twins.test.js'], TWINS);
+    assert.notStrictEqual(linesNaming(first, 'twins.test.js').length, 0, first);
   });
 
   test('an IIFE case list declaring a var the file also binds above it is listed and left byte for byte', () => {
-    expect(afterFirst['hoisted.test.js']).toBe(HOISTED);
-    expect(linesNaming(first, 'hoisted.test.js'), first).not.toHaveLength(0);
+    assert.strictEqual(afterFirst['hoisted.test.js'], HOISTED);
+    assert.notStrictEqual(linesNaming(first, 'hoisted.test.js').length, 0, first);
   });
 
   test('a file passing the door expect beyond a same-file helper is listed and left byte for byte', () => {
-    expect(afterFirst['alias.test.js']).toBe(ALIAS);
-    expect(linesNaming(first, 'alias.test.js'), first).not.toHaveLength(0);
-    expect(afterFirst['handed.test.js']).toBe(HANDED);
-    expect(linesNaming(first, 'handed.test.js'), first).not.toHaveLength(0);
+    assert.strictEqual(afterFirst['alias.test.js'], ALIAS);
+    assert.notStrictEqual(linesNaming(first, 'alias.test.js').length, 0, first);
+    assert.strictEqual(afterFirst['handed.test.js'], HANDED);
+    assert.notStrictEqual(linesNaming(first, 'handed.test.js').length, 0, first);
+  });
+
+  test('a file calling a helper that takes expect without handing it expect is listed naming the helper, and left byte for byte', () => {
+    assert.strictEqual(afterFirst['stray.test.js'], STRAY);
+    assert.match(linesNaming(first, 'stray.test.js').join('\n'), /^left \S*stray\.test\.js\S* .*\bcheckTotal\b/m, first);
   });
 
   test('a file using layer, auth, view, context or secondLaunch is listed, its reason naming a later stage', () => {
     for (const name of Object.keys(LATER)) {
-      expect(afterFirst[name], name).toBe(inputs[name]);
-      expect(linesNaming(first, name).join('\n'), `${name} in\n${first}`).toMatch(/later stage/i);
+      assert.strictEqual(afterFirst[name], inputs[name], name);
+      assert.match(linesNaming(first, name).join('\n'), /later stage/i, `${name} in\n${first}`);
     }
   });
 
   test('a second run changes nothing', () => {
-    expect(afterFirst['flow.test.js'], first).not.toBe(FLOW);
-    expect(afterSecond).toEqual(afterFirst);
+    assert.notStrictEqual(afterFirst['flow.test.js'], FLOW, first);
+    assert.deepStrictEqual(afterSecond, afterFirst);
   });
 
   test('a file or folder whose name starts with _ is not touched', () => {
-    expect(afterFirst['_draft.test.js']).toBe(GROUP);
-    expect(afterFirst['_shared/kept.test.js']).toBe(FLOW);
-    expect(linesNaming(first, '_draft'), first).toEqual([]);
-    expect(linesNaming(first, '_shared'), first).toEqual([]);
+    assert.strictEqual(afterFirst['_draft.test.js'], GROUP);
+    assert.strictEqual(afterFirst['_shared/kept.test.js'], FLOW);
+    assert.deepStrictEqual(linesNaming(first, '_draft'), [], first);
+    assert.deepStrictEqual(linesNaming(first, '_shared'), [], first);
   });
 
   test('a file already in the new shape is left unchanged and not listed', () => {
-    expect(afterFirst['moved.test.js']).toBe(MOVED);
-    expect(linesNaming(first, 'moved.test.js'), first).toEqual([]);
+    assert.strictEqual(afterFirst['moved.test.js'], MOVED);
+    assert.deepStrictEqual(linesNaming(first, 'moved.test.js'), [], first);
+  });
+});
+
+describe('checks moved onto node:assert/strict, run under the kit runner', () => {
+  const inputs = {
+    'checks.test.js': NODE_CHECKS,
+    'waits.test.js': NODE_WAITS,
+    'moved-devkit.test.js': MOVED_DEVKIT,
+    'moved-kit.test.js': MOVED_KIT,
+    'partial.test.js': PARTIAL,
+    'partial-moved.test.js': PARTIAL_MOVED,
+    'more-checks.test.js': MORE_CHECKS,
+    'loose.test.js': LOOSE,
+    'wait-answer.test.js': WAIT_ANSWER,
+    'unawaited.test.js': UNAWAITED,
+    'expect-helper.test.js': EXPECT_HELPER,
+  };
+  let first;
+  let afterFirst;
+  let afterSecond;
+  let output;
+
+  before(() => {
+    const dir = world(inputs);
+    linkDoors(dir);
+    first = convert(dir);
+    afterFirst = snapshot(dir);
+    convert(dir);
+    afterSecond = snapshot(dir);
+    output = `${first}\n${runKit(dir)}`;
+  });
+
+  test('a converted file takes assert from Node once, above its door, and its door names neither expect nor until', () => {
+    for (const name of ['checks.test.js', 'more-checks.test.js', 'waits.test.js', 'moved-devkit.test.js', 'moved-kit.test.js', 'loose.test.js']) {
+      const lines = afterFirst[name].split('\n');
+      const door = lines.findIndex((line) => /require\('(@omega\.js\/devkit|workkit-core)\/test'\)/.test(line));
+      assert.strictEqual(lines.filter((line) => line === ASSERT_LINE).length, 1, `${name}:\n${afterFirst[name]}`);
+      assert.ok(lines.indexOf(ASSERT_LINE) < door, `${name}:\n${afterFirst[name]}`);
+      assert.ok(!doorNamesOf(afterFirst[name]).includes('expect'), `${name}:\n${afterFirst[name]}`);
+      assert.ok(!doorNamesOf(afterFirst[name]).includes('until'), `${name}:\n${afterFirst[name]}`);
+    }
+  });
+
+  test('a new-shape file taking expect from a door, under its own name or another, converts with its converted line', () => {
+    for (const name of ['moved-devkit.test.js', 'moved-kit.test.js']) {
+      const said = linesNaming(first, name);
+      assert.notStrictEqual(afterFirst[name], inputs[name], first);
+      assert.strictEqual(said.length, 1, first);
+      assert.ok(said[0].startsWith('converted ') && said[0].endsWith(`${name} (2 cases)`), first);
+    }
+  });
+
+  test('toBe holds on equal values and breaks on unequal ones with its message and Node comparison', () => {
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', ['toBe on equal values', 'toBe on unequal values']), [
+      '✓ toBe on equal values', '✗ toBe on unequal values',
+    ], output);
+    const failure = failureOf(output, 'checks.test.js', 'toBe on unequal values');
+    assert.ok(failure.includes('the sum'), output);
+    assert.ok(failure.includes('3 !== 4'), output);
+  });
+
+  test('not.toBe holds on unequal values and breaks on equal ones', () => {
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', ['not.toBe on unequal values', 'not.toBe on equal values']), [
+      '✓ not.toBe on unequal values', '✗ not.toBe on equal values',
+    ], output);
+  });
+
+  test('toEqual compares strictly: equal records hold, a number and its text differ', () => {
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', ['toEqual on equal records', 'toEqual on a number and its text']), [
+      '✓ toEqual on equal records', '✗ toEqual on a number and its text',
+    ], output);
+  });
+
+  test('toStrictEqual holds on equal records and breaks on unequal ones with Node diff', () => {
+    assert.deepStrictEqual(marksOf(output, 'moved-devkit.test.js'), [
+      '✓ toStrictEqual on equal records', '✗ toStrictEqual on unequal records',
+    ], output);
+    const failure = failureOf(output, 'moved-devkit.test.js', 'toStrictEqual on unequal records');
+    assert.ok(failure.includes('the record'), output);
+    assert.ok(failure.includes('+ actual - expected'), output);
+  });
+
+  test('toBeTruthy and toBeFalsy read a value as true or false', () => {
+    const names = ['toBeTruthy on text', 'toBeTruthy on empty text', 'toBeFalsy on zero', 'toBeFalsy on text'];
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', names), [
+      '✓ toBeTruthy on text', '✗ toBeTruthy on empty text', '✓ toBeFalsy on zero', '✗ toBeFalsy on text',
+    ], output);
+  });
+
+  test('toBeTruthy and toBeFalsy on an equality compare its two sides, breaking with Node comparison', () => {
+    const names = [
+      'toBeTruthy on an equality that holds', 'toBeTruthy on an equality that does not',
+      'toBeFalsy on an inequality of equal values', 'toBeFalsy on an inequality of unequal values',
+      'toBeTruthy on a typeof that holds', 'toBeTruthy on a typeof that does not',
+    ];
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', names), [
+      `✓ ${names[0]}`, `✗ ${names[1]}`, `✓ ${names[2]}`, `✗ ${names[3]}`, `✓ ${names[4]}`, `✗ ${names[5]}`,
+    ], output);
+    const sum = failureOf(output, 'checks.test.js', names[1]);
+    assert.ok(sum.includes('the sum') && sum.includes('3 !== 4'), output);
+    assert.ok(failureOf(output, 'checks.test.js', names[3]).includes("'a' !== 'b'"), output);
+    assert.ok(failureOf(output, 'checks.test.js', names[5]).includes("'string' !== 'number'"), output);
+  });
+
+  test('a sync toThrow outside an await, in a callback or a helper callback, holds on a throw and breaks on a return inside its case', () => {
+    const names = ['a forEach toThrow on a throw', 'a forEach toThrow on a return', 'a withVar toThrow on a throw', 'a withVar toThrow on a return'];
+    assert.deepStrictEqual(marksOf(output, 'unawaited.test.js'), [
+      `✓ ${names[0]}`, `✗ ${names[1]}`, `✓ ${names[2]}`, `✗ ${names[3]}`,
+    ], output);
+    assert.ok(failureOf(output, 'unawaited.test.js', names[1]).includes('Missing expected exception'), output);
+    assert.ok(failureOf(output, 'unawaited.test.js', names[3]).includes('Missing expected exception'), output);
+  });
+
+  test('a same-file helper handed expect loses that parameter and argument, and its checks hold and break', () => {
+    const text = afterFirst['expect-helper.test.js'];
+    assert.doesNotMatch(text, /[(,]\s*(assert|expect)\s*[,)]|\b(assert|expect)\s*=>/, text);
+    assert.deepStrictEqual(marksOf(output, 'expect-helper.test.js'), [
+      '✓ a helper given expect, on the total', '✗ a helper given expect, on another total', '✓ a helper given expect alone',
+    ], output);
+    assert.ok(failureOf(output, 'expect-helper.test.js', 'a helper given expect, on another total').includes('4 !== 3'), output);
+  });
+
+  test('toMatch with a regex holds where the pattern matches and breaks where it does not', () => {
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', ['toMatch a regex that matches', 'toMatch a regex that does not']), [
+      '✓ toMatch a regex that matches', '✗ toMatch a regex that does not',
+    ], output);
+  });
+
+  test('toMatch with a string matches it as text, never as a pattern', () => {
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', ['toMatch text it holds', 'toMatch text only a pattern would find']), [
+      '✓ toMatch text it holds', '✗ toMatch text only a pattern would find',
+    ], output);
+  });
+
+  test('toContain finds an item of a list and text of a string, and breaks on a missing item', () => {
+    const names = ['toContain an item of a list', 'toContain text of a string', 'toContain an item the list lacks'];
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', names), [
+      '✓ toContain an item of a list', '✓ toContain text of a string', '✗ toContain an item the list lacks',
+    ], output);
+  });
+
+  test('toThrow with a string holds only when the thrown message holds that text, regex characters and all', () => {
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', ['toThrow text the error holds', 'toThrow text the error lacks']), [
+      '✓ toThrow text the error holds', '✗ toThrow text the error lacks',
+    ], output);
+  });
+
+  test('an awaited rejects.toThrow holds on a rejection and breaks on a resolve', () => {
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', ['rejects.toThrow on a rejection', 'rejects.toThrow on a resolve']), [
+      '✓ rejects.toThrow on a rejection', '✗ rejects.toThrow on a resolve',
+    ], output);
+  });
+
+  test('toBeSuccess and toBeError check the response, toBeError its status too', () => {
+    const names = ['toBeSuccess on a success', 'toBeSuccess on a failure', 'toBeError with its status', 'toBeError with another status'];
+    assert.deepStrictEqual(marksNamed(output, 'checks.test.js', names), [
+      '✓ toBeSuccess on a success', '✗ toBeSuccess on a failure', '✓ toBeError with its status', '✗ toBeError with another status',
+    ], output);
+  });
+
+  test('a check under a renamed binding holds and breaks as its expect did, with its message and Node comparison', () => {
+    assert.deepStrictEqual(marksOf(output, 'moved-kit.test.js'), [
+      '✓ a renamed check that holds', '✗ a renamed check that breaks',
+    ], output);
+    const failure = failureOf(output, 'moved-kit.test.js', 'a renamed check that breaks');
+    assert.ok(failure.includes('the total'), output);
+    assert.ok(failure.includes('4 !== 5'), output);
+  });
+
+  test('a converted wait looks again until its condition turns true', () => {
+    assert.deepStrictEqual(marksNamed(output, 'waits.test.js', ['a condition true on the third look']), [
+      '✓ a condition true on the third look',
+    ], output);
+  });
+
+  test('a converted wait whose condition never turns true fails as Node waitFor timing out', () => {
+    assert.deepStrictEqual(marksNamed(output, 'waits.test.js', ['a condition never true']), ['✗ a condition never true'], output);
+    assert.ok(failureOf(output, 'waits.test.js', 'a condition never true').includes('waitFor() timed out'), output);
+  });
+
+  test('a converted wait keeps its own bound, above Node default and below it', () => {
+    const names = ['a condition true past Node default, inside its bound', 'a condition true past its bound, inside Node default'];
+    assert.deepStrictEqual(marksNamed(output, 'waits.test.js', names), [
+      '✓ a condition true past Node default, inside its bound', '✗ a condition true past its bound, inside Node default',
+    ], output);
+  });
+
+  test('a converted wait with no bound still waits past Node default of 1000 ms', () => {
+    assert.deepStrictEqual(marksNamed(output, 'waits.test.js', ['a condition true past Node default, with no bound']), [
+      '✓ a condition true past Node default, with no bound',
+    ], output);
+  });
+
+  test('a case reading the old waitFor answer is listed as left, and its file left byte for byte', () => {
+    assert.strictEqual(afterFirst['wait-answer.test.js'], WAIT_ANSWER);
+    assert.match(linesNaming(first, 'wait-answer.test.js').join('\n'), /^left \S*wait-answer\.test\.js\S* \S/m, first);
+  });
+
+  /** The marks of <held> and <broken> in more-checks.test.js are a pass then a failure. */
+  const holdsThenBreaks = (held, broken) => {
+    assert.deepStrictEqual(marksNamed(output, 'more-checks.test.js', [held, broken]), [`✓ ${held}`, `✗ ${broken}`], output);
+  };
+
+  test('toThrow with text or a regex reads the thrown message alone, never the error name', () => {
+    holdsThenBreaks('toThrow text of the message', 'toThrow text of the name alone');
+    holdsThenBreaks('toThrow a regex of the message', 'toThrow a regex of the name alone');
+  });
+
+  test('an awaited rejects.toThrow with text reads the rejection message alone, never the error name', () => {
+    holdsThenBreaks('rejects.toThrow text of the message', 'rejects.toThrow text of the name alone');
+  });
+
+  test('toThrow with nothing holds on any throw and breaks on a return', () => {
+    holdsThenBreaks('toThrow with nothing on a throw', 'toThrow with nothing on a return');
+  });
+
+  test('toThrow with a class holds on that class and breaks on another', () => {
+    holdsThenBreaks('toThrow the class thrown', 'toThrow another class');
+  });
+
+  test('toHaveProperty with one key holds on a record holding it and breaks on one without', () => {
+    holdsThenBreaks('toHaveProperty on a record holding the key', 'toHaveProperty on a record without the key');
+  });
+
+  test('toBeGreaterThan holds above the bound and breaks at it', () => {
+    holdsThenBreaks('toBeGreaterThan a smaller number', 'toBeGreaterThan an equal number');
+  });
+
+  test('toBeInstanceOf holds on its class and breaks on another', () => {
+    holdsThenBreaks('toBeInstanceOf its class', 'toBeInstanceOf another class');
+  });
+
+  test('toBeDefined, toBeUndefined and toBeNull tell zero, undefined and null apart', () => {
+    holdsThenBreaks('toBeDefined on zero', 'toBeDefined on undefined');
+    holdsThenBreaks('toBeUndefined on undefined', 'toBeUndefined on null');
+    holdsThenBreaks('toBeNull on null', 'toBeNull on undefined');
+  });
+
+  test('the .not forms of toContain, toMatch and toThrow hold and break the other way round', () => {
+    holdsThenBreaks('not.toContain an item the list lacks', 'not.toContain an item of the list');
+    holdsThenBreaks('not.toMatch a regex that misses', 'not.toMatch a regex that matches');
+    holdsThenBreaks('not.toThrow on a return', 'not.toThrow on a throw');
+  });
+
+  test('a file taking the loose node:assert converts onto the strict one, so a loose-only pass breaks', () => {
+    assert.ok(!afterFirst['loose.test.js'].includes("require('node:assert')"), afterFirst['loose.test.js']);
+    assert.deepStrictEqual(marksOf(output, 'loose.test.js'), [
+      '✓ the file takes the strict assert', '✗ toEqual on a number and its text',
+    ], output);
+  });
+
+  test('a defineCases file holding a check the converter cannot rewrite is listed as left with its reason, and left byte for byte', () => {
+    assert.strictEqual(afterFirst['partial.test.js'], PARTIAL);
+    assert.match(linesNaming(first, 'partial.test.js').join('\n'), /^left \S*partial\.test\.js\S* \S/m, first);
+  });
+
+  test('a new-shape file holding a check the converter cannot rewrite is listed as a note with its reason', () => {
+    assert.match(linesNaming(first, 'partial-moved.test.js').join('\n'), /^note \S*partial-moved\.test\.js\S* \S/m, first);
+  });
+
+  test('a second run over the converter output changes nothing', () => {
+    assert.notStrictEqual(afterFirst['checks.test.js'], NODE_CHECKS, first);
+    assert.deepStrictEqual(afterSecond, afterFirst);
   });
 });

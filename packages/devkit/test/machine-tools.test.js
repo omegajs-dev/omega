@@ -5,7 +5,8 @@
 // The probes run through an injected execFn that throws for a missing tool, the
 // way a failed child does, so no case here touches the real java or firebase.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { MACHINE_TOOLS, SNAPCRAFT, machineToolsFor, missingMachineTools, missingTool, machineToolLine } = require('../src/machine-tools.js');
 
 const PLATFORMS = ['darwin', 'win32', 'linux'];
@@ -32,53 +33,53 @@ function probeRunner(missing = []) {
 
 describe('machine-tools', () => {
   test('exports the expected surface', () => {
-    expect(typeof MACHINE_TOOLS).toBe('object');
-    expect(typeof machineToolsFor).toBe('function');
-    expect(typeof missingMachineTools).toBe('function');
-    expect(typeof machineToolLine).toBe('function');
+    assert.strictEqual(typeof MACHINE_TOOLS, 'object');
+    assert.strictEqual(typeof machineToolsFor, 'function');
+    assert.strictEqual(typeof missingMachineTools, 'function');
+    assert.strictEqual(typeof machineToolLine, 'function');
   });
 
   test('the list: a backend needs java and firebase, the other types need nothing npm does not bring', () => {
-    expect(Object.keys(MACHINE_TOOLS).sort()).toStrictEqual(['backend', 'desktop', 'extension', 'web']);
-    expect(MACHINE_TOOLS.backend.map((tool) => tool.name)).toStrictEqual(['java', 'firebase']);
-    for (const type of ['web', 'desktop', 'extension']) expect(MACHINE_TOOLS[type], type).toStrictEqual([]);
+    assert.deepStrictEqual(Object.keys(MACHINE_TOOLS).sort(), ['backend', 'desktop', 'extension', 'web']);
+    assert.deepStrictEqual(MACHINE_TOOLS.backend.map((tool) => tool.name), ['java', 'firebase']);
+    for (const type of ['web', 'desktop', 'extension']) assert.deepStrictEqual(MACHINE_TOOLS[type], [], type);
   });
 
   test('every entry carries a probe, a reason and an install command per platform', () => {
     for (const tool of Object.values(MACHINE_TOOLS).flat()) {
-      expect(Array.isArray(tool.probe) && tool.probe.length > 0, `${tool.name}: probe is [file, ...args]`).toBeTruthy();
-      expect(typeof tool.probe[0], `${tool.name}: the probe opens on the file to run`).toBe('string');
-      expect(typeof tool.why === 'string' && tool.why.length > 0, `${tool.name}: why`).toBeTruthy();
-      expect(Object.keys(tool.install).sort(), `${tool.name}: one command per platform`).toStrictEqual([...PLATFORMS].sort());
+      assert.ok(Array.isArray(tool.probe) && tool.probe.length > 0, `${tool.name}: probe is [file, ...args]`);
+      assert.strictEqual(typeof tool.probe[0], 'string', `${tool.name}: the probe opens on the file to run`);
+      assert.ok(typeof tool.why === 'string' && tool.why.length > 0, `${tool.name}: why`);
+      assert.deepStrictEqual(Object.keys(tool.install).sort(), [...PLATFORMS].sort(), `${tool.name}: one command per platform`);
       for (const platform of PLATFORMS) {
-        expect(typeof tool.install[platform] === 'string' && tool.install[platform].length > 0, `${tool.name} on ${platform}`).toBeTruthy();
+        assert.ok(typeof tool.install[platform] === 'string' && tool.install[platform].length > 0, `${tool.name} on ${platform}`);
       }
     }
   });
 
   test('machineToolsFor: a Firebase backend gets the backend list, a custom backend and every other type get none', () => {
-    expect(machineToolsFor({ type: 'backend' }).map((tool) => tool.name), 'firebase is the default project type').toStrictEqual(['java', 'firebase']);
-    expect(machineToolsFor({ type: 'backend', projectType: 'firebase' }).map((tool) => tool.name)).toStrictEqual(['java', 'firebase']);
-    expect(machineToolsFor({ type: 'backend', projectType: 'custom' })).toStrictEqual([]);
-    for (const type of ['web', 'desktop', 'extension']) expect(machineToolsFor({ type }), type).toStrictEqual([]);
+    assert.deepStrictEqual(machineToolsFor({ type: 'backend' }).map((tool) => tool.name), ['java', 'firebase'], 'firebase is the default project type');
+    assert.deepStrictEqual(machineToolsFor({ type: 'backend', projectType: 'firebase' }).map((tool) => tool.name), ['java', 'firebase']);
+    assert.deepStrictEqual(machineToolsFor({ type: 'backend', projectType: 'custom' }), []);
+    for (const type of ['web', 'desktop', 'extension']) assert.deepStrictEqual(machineToolsFor({ type }), [], type);
   });
 
   test('missingTool: the snapcraft row probes snapcraft, and a failed probe is a row with the platform\'s install command', () => {
     const target = { name: 'desktop', type: 'desktop' };
     const absent = probeRunner(['*']);
 
-    expect(missingTool(SNAPCRAFT, target, { platform: 'darwin', execFn: absent.execFn })).toStrictEqual({
+    assert.deepStrictEqual(missingTool(SNAPCRAFT, target, { platform: 'darwin', execFn: absent.execFn }), {
       target: 'desktop',
       type: 'desktop',
       name: 'snapcraft',
       why: SNAPCRAFT.why,
       install: SNAPCRAFT.install.darwin,
     });
-    expect(absent.calls).toStrictEqual([SNAPCRAFT.probe]);
-    expect(SNAPCRAFT.probe[0]).toBe('snapcraft');
-    expect(Object.keys(SNAPCRAFT.install).sort(), 'one command per platform').toStrictEqual([...PLATFORMS].sort());
+    assert.deepStrictEqual(absent.calls, [SNAPCRAFT.probe]);
+    assert.strictEqual(SNAPCRAFT.probe[0], 'snapcraft');
+    assert.deepStrictEqual(Object.keys(SNAPCRAFT.install).sort(), [...PLATFORMS].sort(), 'one command per platform');
 
-    expect(missingTool(SNAPCRAFT, target, { platform: 'linux', execFn: probeRunner([]).execFn }), 'installed: no row').toBe(null);
+    assert.strictEqual(missingTool(SNAPCRAFT, target, { platform: 'linux', execFn: probeRunner([]).execFn }), null, 'installed: no row');
   });
 
   test('#1032 case 1: a backend whose Java probe fails gets one java row, with the platform\'s install command', () => {
@@ -87,8 +88,8 @@ describe('machine-tools', () => {
 
       const missing = missingMachineTools([{ name: 'backend', type: 'backend' }], { platform, execFn });
 
-      expect(missing.length, `${platform}: ${JSON.stringify(missing)}`).toBe(1);
-      expect(missing[0]).toStrictEqual({
+      assert.strictEqual(missing.length, 1, `${platform}: ${JSON.stringify(missing)}`);
+      assert.deepStrictEqual(missing[0], {
         target: 'backend',
         type: 'backend',
         name: 'java',
@@ -96,7 +97,7 @@ describe('machine-tools', () => {
         install: backendTool('java').install[platform],
       });
     }
-    expect(backendTool('java').install.darwin, 'the install command is picked per platform').not.toBe(backendTool('java').install.win32);
+    assert.notStrictEqual(backendTool('java').install.darwin, backendTool('java').install.win32, 'the install command is picked per platform');
   });
 
   test('#1032 case 1: machineToolLine holds the name, the target and the install command', () => {
@@ -108,7 +109,7 @@ describe('machine-tools', () => {
       install: 'brew install openjdk',
     });
 
-    expect(line).toBe('java is not installed (the api target needs it: the Firebase emulators run on it). Install with: brew install openjdk');
+    assert.strictEqual(line, 'java is not installed (the api target needs it: the Firebase emulators run on it). Install with: brew install openjdk');
   });
 
   test('#1032 case 1: the row the helper returns reads as the one line', () => {
@@ -117,15 +118,15 @@ describe('machine-tools', () => {
 
     const line = machineToolLine(miss);
 
-    expect(line.startsWith('java is not installed (the backend target needs it: '), line).toBeTruthy();
-    expect(line.endsWith(`). Install with: ${backendTool('java').install.linux}`), line).toBeTruthy();
+    assert.ok(line.startsWith('java is not installed (the backend target needs it: '), line);
+    assert.ok(line.endsWith(`). Install with: ${backendTool('java').install.linux}`), line);
   });
 
   test('#1032 case 2: with both probes passing, nothing is missing', () => {
     const { execFn, calls } = probeRunner([]);
 
-    expect(missingMachineTools([{ name: 'backend', type: 'backend' }], { platform: 'darwin', execFn })).toStrictEqual([]);
-    expect(calls, 'each tool was probed with its own probe').toStrictEqual(MACHINE_TOOLS.backend.map((tool) => tool.probe));
+    assert.deepStrictEqual(missingMachineTools([{ name: 'backend', type: 'backend' }], { platform: 'darwin', execFn }), []);
+    assert.deepStrictEqual(calls, MACHINE_TOOLS.backend.map((tool) => tool.probe), 'each tool was probed with its own probe');
   });
 
   test('#1032 case 3: a custom backend, or a web, desktop or extension target, is missing nothing even with every probe failing', () => {
@@ -137,7 +138,7 @@ describe('machine-tools', () => {
     ];
     const { execFn } = probeRunner(['*']);
 
-    expect(missingMachineTools(targets, { platform: 'darwin', execFn })).toStrictEqual([]);
+    assert.deepStrictEqual(missingMachineTools(targets, { platform: 'darwin', execFn }), []);
   });
 
   test('#1032 case 4: a brand with no backend target runs no Java or Firebase probe at all', () => {
@@ -146,7 +147,7 @@ describe('machine-tools', () => {
     missingMachineTools([{ name: 'web', type: 'web' }, { name: 'desktop', type: 'desktop' }], { platform: 'darwin', execFn });
     missingMachineTools([], { platform: 'darwin', execFn });
 
-    expect(calls).toStrictEqual([]);
+    assert.deepStrictEqual(calls, []);
   });
 
   test('one row per missing tool per target, each naming its own target', () => {
@@ -158,7 +159,7 @@ describe('machine-tools', () => {
       { name: 'admin', type: 'backend' },
     ], { platform: 'darwin', execFn });
 
-    expect(missing.map((row) => `${row.target}:${row.name}`).sort()).toStrictEqual(['admin:firebase', 'admin:java', 'api:firebase', 'api:java']);
+    assert.deepStrictEqual(missing.map((row) => `${row.target}:${row.name}`).sort(), ['admin:firebase', 'admin:java', 'api:firebase', 'api:java']);
   });
 
   test('the probe\'s shell flag follows the host, never the platform passed in for the install line', () => {
@@ -167,6 +168,6 @@ describe('machine-tools', () => {
 
     missingMachineTools([{ name: 'backend', type: 'backend' }], { platform: process.platform === 'win32' ? 'linux' : 'win32', execFn });
 
-    expect(shells).toStrictEqual(MACHINE_TOOLS.backend.map(() => process.platform === 'win32'));
+    assert.deepStrictEqual(shells, MACHINE_TOOLS.backend.map(() => process.platform === 'win32'));
   });
 });

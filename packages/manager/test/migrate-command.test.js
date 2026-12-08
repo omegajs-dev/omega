@@ -9,12 +9,12 @@
  * Real files on disk, run through the real command. The brand's framework
  * packages are stubs whose `migrate` entry IS the framework's real library.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const { describe, test } = require('@omega.js/devkit/test');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
 require('@omega.js/devkit/test/temp-home');
 
-const assert = require('node:assert');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -247,11 +247,11 @@ describe('migrate-command', () => {
     const { text, code } = await runMigrate(brand, { execute: true });
 
     const parsed = JSON5.parse(readConfig(brand));
-    expect(parsed.targets.web.download).toBe(undefined);
-    expect(parsed.targets.web.extension).toBe(undefined);
-    expect(parsed.targets.web.redirects).toBe(undefined);
-    expect(parsed.slapform).toBe(undefined);
-    expect(code, 'a successful migrate exits clean').toBe(undefined);
+    assert.strictEqual(parsed.targets.web.download, undefined);
+    assert.strictEqual(parsed.targets.web.extension, undefined);
+    assert.strictEqual(parsed.targets.web.redirects, undefined);
+    assert.strictEqual(parsed.slapform, undefined);
+    assert.strictEqual(code, undefined, 'a successful migrate exits clean');
 
     // One line per removed key, each naming what replaced it
     for (const [key, replacement] of [
@@ -261,8 +261,8 @@ describe('migrate-command', () => {
       ['slapform', 'forms.providers.slapform'],
     ]) {
       const line = text.split('\n').find((entry) => entry.includes(key));
-      expect(line, `no line for ${key}`).toBeTruthy();
-      expect(line.includes(replacement), `the ${key} line does not name its replacement: ${line}`).toBeTruthy();
+      assert.ok(line, `no line for ${key}`);
+      assert.ok(line.includes(replacement), `the ${key} line does not name its replacement: ${line}`);
     }
   });
 
@@ -271,17 +271,17 @@ describe('migrate-command', () => {
     await runMigrate(brand, { execute: true });
     const written = readConfig(brand);
 
-    expect(written.includes('// Fixture Brand — brand-level omega.json5')).toBeTruthy();
-    expect(written.includes("id: 'fixture-brand',")).toBeTruthy();
-    expect(written.includes('imagemin: {}, // keep me')).toBeTruthy();
-    expect(written.includes("backend: { type: 'backend' }, // enabled, defaults")).toBeTruthy();
+    assert.ok(written.includes('// Fixture Brand — brand-level omega.json5'));
+    assert.ok(written.includes("id: 'fixture-brand',"));
+    assert.ok(written.includes('imagemin: {}, // keep me'));
+    assert.ok(written.includes("backend: { type: 'backend' }, // enabled, defaults"));
     // The removed keys took their own documentation with them
-    expect(!written.includes('The download page map')).toBeTruthy();
-    expect(!written.includes('Contact form provider')).toBeTruthy();
-    expect(!written.includes('store listings')).toBeTruthy();
-    expect(!written.includes('the QR short code')).toBeTruthy();
+    assert.ok(!written.includes('The download page map'));
+    assert.ok(!written.includes('Contact form provider'));
+    assert.ok(!written.includes('store listings'));
+    assert.ok(!written.includes('the QR short code'));
     // And the config still loads
-    expect(JSON5.parse(written).brand.name).toBe('Fixture Brand');
+    assert.strictEqual(JSON5.parse(written).brand.name, 'Fixture Brand');
   });
 
   test('migrate --execute: idempotent: the second run removes nothing and rewrites nothing', async () => {
@@ -290,19 +290,19 @@ describe('migrate-command', () => {
     const afterFirst = readConfig(brand);
 
     const { text, code } = await runMigrate(brand, { execute: true });
-    expect(readConfig(brand), 'the rerun rewrote the file').toBe(afterFirst);
-    expect(code).toBe(undefined);
-    expect(text).toMatch(/no retired keys/i);
+    assert.strictEqual(readConfig(brand), afterFirst, 'the rerun rewrote the file');
+    assert.strictEqual(code, undefined);
+    assert.match(text, /no retired keys/i);
   });
 
   test('migrate: a bare run reports the same plan, writes nothing, and exits 1 while a key is due', async () => {
     const brand = stageBrand();
     const { text, code } = await runMigrate(brand);
 
-    expect(readConfig(brand), 'a report wrote to the config').toBe(CONVERTED);
-    expect(code, 'a due step is a loud exit, never a quiet green').toBe(1);
-    expect(text.includes('targets.web.download')).toBeTruthy();
-    expect(text.includes('slapform')).toBeTruthy();
+    assert.strictEqual(readConfig(brand), CONVERTED, 'a report wrote to the config');
+    assert.strictEqual(code, 1, 'a due step is a loud exit, never a quiet green');
+    assert.ok(text.includes('targets.web.download'));
+    assert.ok(text.includes('slapform'));
   });
 
   test('migrate --execute: `translation.exclude` is CONVERTED to an include list, then removed', async () => {
@@ -310,15 +310,15 @@ describe('migrate-command', () => {
     const { text, code } = await runMigrate(brand, { execute: true });
 
     const parsed = JSON5.parse(readConfig(brand));
-    expect(code).toBe(undefined);
-    expect(parsed.translation.include, 'each excluded route became a negation').toStrictEqual(['**', '!docs', '!changelog']);
-    expect(parsed.translation.exclude, 'the retired key is gone').toBe(undefined);
-    expect(parsed.translation.languages, 'the rest of the block is untouched').toStrictEqual(['es']);
+    assert.strictEqual(code, undefined);
+    assert.deepStrictEqual(parsed.translation.include, ['**', '!docs', '!changelog'], 'each excluded route became a negation');
+    assert.strictEqual(parsed.translation.exclude, undefined, 'the retired key is gone');
+    assert.deepStrictEqual(parsed.translation.languages, ['es'], 'the rest of the block is untouched');
 
     // The line says both halves of the move
     const line = text.split('\n').find((entry) => entry.includes('translation.exclude'));
-    expect(line, `no line for translation.exclude: ${text}`).toBeTruthy();
-    expect(line.includes('translation.include'), `the line does not name its replacement: ${line}`).toBeTruthy();
+    assert.ok(line, `no line for translation.exclude: ${text}`);
+    assert.ok(line.includes('translation.include'), `the line does not name its replacement: ${line}`);
   });
 
   test('migrate --execute: a conversion never overwrites an authored value, it refuses the row', async () => {
@@ -326,12 +326,12 @@ describe('migrate-command', () => {
     const { text, code } = await runMigrate(brand, { execute: true });
 
     const parsed = JSON5.parse(readConfig(brand));
-    expect(parsed.translation.include, 'the authored include list was overwritten').toStrictEqual(['**', '!secret/**']);
-    expect(parsed.translation.exclude, 'the old key went away with the conflict unresolved').toStrictEqual(['docs']);
-    expect(code, 'a refused row must exit nonzero').toBe(1);
+    assert.deepStrictEqual(parsed.translation.include, ['**', '!secret/**'], 'the authored include list was overwritten');
+    assert.deepStrictEqual(parsed.translation.exclude, ['docs'], 'the old key went away with the conflict unresolved');
+    assert.strictEqual(code, 1, 'a refused row must exit nonzero');
 
-    expect(text.includes('translation.include'), `the refusal does not name the path: ${text}`).toBeTruthy();
-    expect(text.includes('delete one of the two by hand'), `the refusal does not say what to do: ${text}`).toBeTruthy();
+    assert.ok(text.includes('translation.include'), `the refusal does not name the path: ${text}`);
+    assert.ok(text.includes('delete one of the two by hand'), `the refusal does not say what to do: ${text}`);
   });
 
   test('migrate --execute: a conversion preserves the comments around it', async () => {
@@ -339,18 +339,18 @@ describe('migrate-command', () => {
     await runMigrate(brand, { execute: true });
     const written = readConfig(brand);
 
-    expect(written.includes('// Fixture Brand')).toBeTruthy();
-    expect(written.includes('// AI translation, the marketing surface only.')).toBeTruthy();
-    expect(written.includes("web: { type: 'web' }, // keep me")).toBeTruthy();
+    assert.ok(written.includes('// Fixture Brand'));
+    assert.ok(written.includes('// AI translation, the marketing surface only.'));
+    assert.ok(written.includes("web: { type: 'web' }, // keep me"));
   });
 
   test('migrate: a bare run prints both halves of a conversion and writes nothing', async () => {
     const brand = stageBrand(CARRIES_EXCLUDE);
     const { text } = await runMigrate(brand);
 
-    expect(readConfig(brand), 'a report wrote to the config').toBe(CARRIES_EXCLUDE);
-    expect(text.includes('translation.include'), `the plan names the write: ${text}`).toBeTruthy();
-    expect(text.includes('translation.exclude'), 'and the removal').toBeTruthy();
+    assert.strictEqual(readConfig(brand), CARRIES_EXCLUDE, 'a report wrote to the config');
+    assert.ok(text.includes('translation.include'), `the plan names the write: ${text}`);
+    assert.ok(text.includes('translation.exclude'), 'and the removal');
   });
 
   test('migrate --execute: a converted brand rerun is idempotent', async () => {
@@ -359,8 +359,8 @@ describe('migrate-command', () => {
     const afterFirst = readConfig(brand);
 
     const { text } = await runMigrate(brand, { execute: true });
-    expect(readConfig(brand), 'the rerun rewrote the file').toBe(afterFirst);
-    expect(text).toMatch(/no retired keys/i);
+    assert.strictEqual(readConfig(brand), afterFirst, 'the rerun rewrote the file');
+    assert.match(text, /no retired keys/i);
   });
 
   test('migrate: a clean brand says so, touches nothing, and exits clean', async () => {
@@ -368,9 +368,9 @@ describe('migrate-command', () => {
     const brand = stageBrand(clean);
     const { text, code } = await runMigrate(brand);
 
-    expect(readConfig(brand)).toBe(clean);
-    expect(text).toMatch(/no retired keys/i);
-    expect(code).toBe(undefined);
+    assert.strictEqual(readConfig(brand), clean);
+    assert.match(text, /no retired keys/i);
+    assert.strictEqual(code, undefined);
   });
 
   test('migrate: a config the loader refuses fails the run in a config load block, even with nothing due', async () => {
@@ -379,14 +379,14 @@ describe('migrate-command', () => {
     const brand = stageBrand(secret);
 
     const refused = await runMigrate(brand);
-    expect(block(refused.text, 'config/omega.json5'), refused.text).toMatch(/no retired keys/i);
-    expect(block(refused.text, 'config load'), refused.text).toMatch(/error\s+.*Secret-shaped keys in .*connections\.google\.clientSecret/);
-    expect(refused.code, 'a config the build refuses never reports clean').toBe(1);
+    assert.match(block(refused.text, 'config/omega.json5'), /no retired keys/i, refused.text);
+    assert.match(block(refused.text, 'config load'), /error\s+.*Secret-shaped keys in .*connections\.google\.clientSecret/, refused.text);
+    assert.strictEqual(refused.code, 1, 'a config the build refuses never reports clean');
 
     fs.writeFileSync(path.join(brand, 'config', 'omega.json5'), secret.replace("  connections: { google: { clientSecret: 'x' } },\n", ''));
     const clean = await runMigrate(brand);
-    expect(block(clean.text, 'config load'), clean.text).toMatch(/✓/);
-    expect(clean.code, clean.text).toBe(undefined);
+    assert.match(block(clean.text, 'config load'), /✓/, clean.text);
+    assert.strictEqual(clean.code, undefined, clean.text);
   });
 
   test('migrate: a retired config key AND retired env keys are reported by name, never a value, exit 1', async () => {
@@ -395,16 +395,16 @@ describe('migrate-command', () => {
 
     const { text, code } = await runMigrate(brand);
 
-    expect(code, 'steps are due').toBe(1);
-    expect(readEnv(brand), 'a report wrote to the .env').toBe(CARRIES_ENV);
-    expect(block(text, 'config/omega.json5')).toMatch(/due\s+remove slapform → forms\.providers\.slapform/);
+    assert.strictEqual(code, 1, 'steps are due');
+    assert.strictEqual(readEnv(brand), CARRIES_ENV, 'a report wrote to the .env');
+    assert.match(block(text, 'config/omega.json5'), /due\s+remove slapform → forms\.providers\.slapform/);
 
     const env = block(text, '.env');
-    expect(env, text).toMatch(/due\s+rename OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID/);
-    expect(env, text).toMatch(/due\s+move EDGE_PRODUCT_ID → targets\.<name>\.listings\.edge\.id in config\/omega\.json5 by hand/);
-    expect(env, text).toMatch(/due\s+delete OMEGA_TEST_USER_UID by hand: retired outright/);
-    expect(env, 'a live key is never mentioned').not.toMatch(/GH_TOKEN/);
-    for (const value of ENV_VALUES) expect(!text.includes(value), `the report printed an env value: ${value}`).toBeTruthy();
+    assert.match(env, /due\s+rename OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID/, text);
+    assert.match(env, /due\s+move EDGE_PRODUCT_ID → targets\.<name>\.listings\.edge\.id in config\/omega\.json5 by hand/, text);
+    assert.match(env, /due\s+delete OMEGA_TEST_USER_UID by hand: retired outright/, text);
+    assert.doesNotMatch(env, /GH_TOKEN/, 'a live key is never mentioned');
+    for (const value of ENV_VALUES) assert.ok(!text.includes(value), `the report printed an env value: ${value}`);
   });
 
   test('migrate --execute: a renamed env key is rewritten in place, value byte-identical, and a rerun is clean', async () => {
@@ -414,15 +414,15 @@ describe('migrate-command', () => {
 
     const first = await runMigrate(brand, { execute: true });
 
-    expect(first.code, first.text).toBe(undefined);
-    expect(readEnv(brand), 'only the two names changed, every other byte kept').toBe(source.replace('OAUTH2_GOOGLE_CLIENT_ID=', 'CONNECTIONS_GOOGLE_CLIENT_ID=').replace('OAUTH2_GOOGLE_CLIENT_SECRET=', 'CONNECTIONS_GOOGLE_CLIENT_SECRET='));
-    expect(block(first.text, '.env')).toMatch(/changed\s+renamed OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID in place, value untouched/);
-    expect(JSON5.parse(readConfig(brand)).slapform, 'the config converted in the same run').toBe(undefined);
-    for (const value of ENV_VALUES) expect(!first.text.includes(value), `the report printed an env value: ${value}`).toBeTruthy();
+    assert.strictEqual(first.code, undefined, first.text);
+    assert.strictEqual(readEnv(brand), source.replace('OAUTH2_GOOGLE_CLIENT_ID=', 'CONNECTIONS_GOOGLE_CLIENT_ID=').replace('OAUTH2_GOOGLE_CLIENT_SECRET=', 'CONNECTIONS_GOOGLE_CLIENT_SECRET='), 'only the two names changed, every other byte kept');
+    assert.match(block(first.text, '.env'), /changed\s+renamed OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID in place, value untouched/);
+    assert.strictEqual(JSON5.parse(readConfig(brand)).slapform, undefined, 'the config converted in the same run');
+    for (const value of ENV_VALUES) assert.ok(!first.text.includes(value), `the report printed an env value: ${value}`);
 
     const second = await runMigrate(brand);
-    expect(second.code, second.text).toBe(undefined);
-    expect(block(second.text, '.env')).toMatch(/no retired env keys/);
+    assert.strictEqual(second.code, undefined, second.text);
+    assert.match(block(second.text, '.env'), /no retired env keys/);
   });
 
   test('migrate --execute: an env rename never lands on a name the file already carries, and an overlay is its own block', async () => {
@@ -433,11 +433,11 @@ describe('migrate-command', () => {
 
     const { text, code } = await runMigrate(brand, { execute: true });
 
-    expect(code, 'a refused rename fails the run').toBe(1);
-    expect(readEnv(brand, '.env.production'), 'the refused file is untouched').toBe(overlay);
-    expect(block(text, '.env.production')).toMatch(/error\s+refused OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID/);
-    expect(block(text, '.env')).toMatch(/no retired env keys/);
-    for (const value of ENV_VALUES) expect(!text.includes(value), `the report printed an env value: ${value}`).toBeTruthy();
+    assert.strictEqual(code, 1, 'a refused rename fails the run');
+    assert.strictEqual(readEnv(brand, '.env.production'), overlay, 'the refused file is untouched');
+    assert.match(block(text, '.env.production'), /error\s+refused OAUTH2_GOOGLE_CLIENT_ID → CONNECTIONS_GOOGLE_CLIENT_ID/);
+    assert.match(block(text, '.env'), /no retired env keys/);
+    for (const value of ENV_VALUES) assert.ok(!text.includes(value), `the report printed an env value: ${value}`);
   });
 
   test('migrate: the live brand\'s leftover keys each report, and --execute leaves a config that loads clean', async () => {
@@ -452,21 +452,21 @@ describe('migrate-command', () => {
       /due\s+remove adsense → advertising\.providers\.adsense\.client/,
       /due\s+remove download → targets\.desktop\.releases/,
     ]) {
-      expect(config, report.text).toMatch(line);
+      assert.match(config, line, report.text);
     }
-    expect(report.code).toBe(1);
+    assert.strictEqual(report.code, 1);
 
     await runMigrate(brand, { execute: true });
     const { loadConfig } = require('@omega.js/config');
-    expect(loadConfig(brand).errors, 'the converted brand passes the strict schema').toStrictEqual([]);
+    assert.deepStrictEqual(loadConfig(brand).errors, [], 'the converted brand passes the strict schema');
   });
 
   test('migrate: outside a brand monorepo it refuses loudly instead of guessing', async () => {
     const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mgr-migrate-bare-')));
     const { text, code } = await runMigrate(scratch);
 
-    expect(code).toBe(1);
-    expect(text).toMatch(/brand monorepo/i);
+    assert.strictEqual(code, 1);
+    assert.match(text, /brand monorepo/i);
   });
 
   // ─── The target walk and the register line ─────────────────────────────────
@@ -476,12 +476,12 @@ describe('migrate-command', () => {
 
     const { text, code } = await runMigrate(brand);
 
-    expect(snapshot(brand), 'a report wrote to the brand').toStrictEqual(before);
-    expect(code, 'steps are due').toBe(1);
-    expect(block(text, 'config/omega.json5')).toMatch(/due\s+remove slapform → forms\.providers\.slapform/);
-    expect(block(text, 'web')).toMatch(/due\s+convert src\/_config\.yml into the brand root config\/omega\.json5/);
-    expect(block(text, 'web')).toMatch(/due\s+remove Gemfile/);
-    expect(block(text, 'extension')).toMatch(/due\s+move hooks\/build:pre\.js to hooks\/build\/pre\.js/);
+    assert.deepStrictEqual(snapshot(brand), before, 'a report wrote to the brand');
+    assert.strictEqual(code, 1, 'steps are due');
+    assert.match(block(text, 'config/omega.json5'), /due\s+remove slapform → forms\.providers\.slapform/);
+    assert.match(block(text, 'web'), /due\s+convert src\/_config\.yml into the brand root config\/omega\.json5/);
+    assert.match(block(text, 'web'), /due\s+remove Gemfile/);
+    assert.match(block(text, 'extension'), /due\s+move hooks\/build:pre\.js to hooks\/build\/pre\.js/);
   });
 
   test('migrate --execute: converts the config and every target in one run, then a rerun reports nothing', async () => {
@@ -489,20 +489,20 @@ describe('migrate-command', () => {
 
     const first = await runMigrate(brand, { execute: true });
 
-    expect(first.code, `a clean conversion exits 0:\n${first.text}`).toBe(undefined);
-    expect(JSON5.parse(readConfig(brand)).slapform, 'the retired key is gone').toBe(undefined);
-    expect(block(first.text, 'web'), 'the web target converted').toMatch(/changed\s+converted src\/_config\.yml into the brand root config\/omega\.json5/);
-    expect(!fs.existsSync(path.join(brand, 'targets', 'web', 'config', 'omega.json5')), 'into the brand root, never a config of its own').toBeTruthy();
-    expect(!fs.existsSync(path.join(brand, 'targets', 'web', 'Gemfile')), 'and its legacy files went').toBeTruthy();
-    expect(fs.existsSync(path.join(brand, 'targets', 'extension', 'hooks', 'build', 'pre.js')), 'the extension hook moved').toBeTruthy();
-    expect(block(first.text, 'extension')).toMatch(/changed\s+moved hooks\/build:pre\.js to hooks\/build\/pre\.js/);
+    assert.strictEqual(first.code, undefined, `a clean conversion exits 0:\n${first.text}`);
+    assert.strictEqual(JSON5.parse(readConfig(brand)).slapform, undefined, 'the retired key is gone');
+    assert.match(block(first.text, 'web'), /changed\s+converted src\/_config\.yml into the brand root config\/omega\.json5/, 'the web target converted');
+    assert.ok(!fs.existsSync(path.join(brand, 'targets', 'web', 'config', 'omega.json5')), 'into the brand root, never a config of its own');
+    assert.ok(!fs.existsSync(path.join(brand, 'targets', 'web', 'Gemfile')), 'and its legacy files went');
+    assert.ok(fs.existsSync(path.join(brand, 'targets', 'extension', 'hooks', 'build', 'pre.js')), 'the extension hook moved');
+    assert.match(block(first.text, 'extension'), /changed\s+moved hooks\/build:pre\.js to hooks\/build\/pre\.js/);
 
     const second = await runMigrate(brand, { execute: true });
-    expect(second.code, second.text).toBe(undefined);
-    expect(second.text, `the rerun has nothing to report:\n${second.text}`).not.toMatch(/^\s+(due|changed|error)\s/m);
+    assert.strictEqual(second.code, undefined, second.text);
+    assert.doesNotMatch(second.text, /^\s+(due|changed|error)\s/m, `the rerun has nothing to report:\n${second.text}`);
 
     const report = await runMigrate(brand);
-    expect(report.code, `a converted brand reports clean:\n${report.text}`).toBe(undefined);
+    assert.strictEqual(report.code, undefined, `a converted brand reports clean:\n${report.text}`);
   });
 
   test('migrate --target=web: narrows the walk to that target, the config pass still first', async () => {
@@ -510,10 +510,10 @@ describe('migrate-command', () => {
 
     const { text } = await runMigrate(brand, { target: 'web' });
 
-    expect(block(text, 'config/omega.json5') !== null, 'the brand config is always converted first').toBeTruthy();
-    expect(block(text, 'web') !== null, 'the picked target runs').toBeTruthy();
-    expect(block(text, 'extension'), 'an unpicked target never runs').toBe(null);
-    expect(block(text, 'api')).toBe(null);
+    assert.notStrictEqual(block(text, 'config/omega.json5'), null, 'the brand config is always converted first');
+    assert.notStrictEqual(block(text, 'web'), null, 'the picked target runs');
+    assert.strictEqual(block(text, 'extension'), null, 'an unpicked target never runs');
+    assert.strictEqual(block(text, 'api'), null);
   });
 
   test('migrate: the report ends with ONE line naming the breaking-changes register', async () => {
@@ -523,7 +523,7 @@ describe('migrate-command', () => {
     const last = text.trimEnd().split('\n').pop();
 
     const register = path.join(fs.realpathSync(path.join(__dirname, '..')), 'docs', 'shared', 'breaking-changes.md');
-    expect(last.includes(register), `the last line names the installed manager's register: ${last}`).toBeTruthy();
+    assert.ok(last.includes(register), `the last line names the installed manager's register: ${last}`);
   });
 
   test('migrate: a custom target steps aside with its line', async () => {
@@ -531,7 +531,7 @@ describe('migrate-command', () => {
 
     const { text } = await runMigrate(brand);
 
-    expect(block(text, 'api')).toMatch(/skip\s+a custom target has no framework migration/);
+    assert.match(block(text, 'api'), /skip\s+a custom target has no framework migration/);
   });
 
   test('migrate --execute: a leg that throws is that target\'s error line, and the walk goes on', async () => {
@@ -541,10 +541,10 @@ describe('migrate-command', () => {
 
     const { text, code } = await runMigrate(brand, { execute: true });
 
-    expect(code, 'a failed leg is a failed run').toBe(1);
-    expect(block(text, 'web'), text).toMatch(/error\s+@omega\.js\/web migrate failed: /);
-    expect(block(text, 'extension'), 'the later target still ran').toMatch(/changed\s+moved hooks\/build:pre\.js to hooks\/build\/pre\.js/);
-    expect(text.trimEnd().split('\n').pop(), 'and the report still ends on the register line').toMatch(/docs\/shared\/breaking-changes\.md/);
+    assert.strictEqual(code, 1, 'a failed leg is a failed run');
+    assert.match(block(text, 'web'), /error\s+@omega\.js\/web migrate failed: /, text);
+    assert.match(block(text, 'extension'), /changed\s+moved hooks\/build:pre\.js to hooks\/build\/pre\.js/, 'the later target still ran');
+    assert.match(text.trimEnd().split('\n').pop(), /docs\/shared\/breaking-changes\.md/, 'and the report still ends on the register line');
   });
 
   test('migrate: a retired key is reported once, by the config pass, never again as a web error', async () => {
@@ -557,29 +557,29 @@ describe('migrate-command', () => {
 
     const { text, code } = await runMigrate(brand, { target: 'web' });
 
-    expect(code, 'the retired key is due').toBe(1);
-    expect((text.match(/^\s+due\s/gm) || []).length, text).toBe(1);
-    expect(block(text, 'web'), text).not.toMatch(/^\s+error\s/m);
-    expect(block(text, 'config load'), 'the loader refuses it until it converts').toMatch(/error\s+brand: config\.slapform\.endpoint is not a key the schema declares/);
+    assert.strictEqual(code, 1, 'the retired key is due');
+    assert.strictEqual((text.match(/^\s+due\s/gm) || []).length, 1, text);
+    assert.doesNotMatch(block(text, 'web'), /^\s+error\s/m, text);
+    assert.match(block(text, 'config load'), /error\s+brand: config\.slapform\.endpoint is not a key the schema declares/, 'the loader refuses it until it converts');
   });
 
   test('migrate --execute: the web leg merges into the brand root, so every target resolves one brand id', async () => {
     const { brand, site } = stageSiteBrand();
 
     const report = await runMigrate(brand, { target: 'site' });
-    expect(block(report.text, 'site'), report.text).toMatch(/due\s+keep brand\.id = "realbrand" in the brand root config\/omega\.json5 over "sample"/);
-    expect(block(report.text, 'site'), report.text).toMatch(/due\s+add targets\.site\.client to the brand root config\/omega\.json5/);
+    assert.match(block(report.text, 'site'), /due\s+keep brand\.id = "realbrand" in the brand root config\/omega\.json5 over "sample"/, report.text);
+    assert.match(block(report.text, 'site'), /due\s+add targets\.site\.client to the brand root config\/omega\.json5/, report.text);
 
     const { text, code } = await runMigrate(brand, { execute: true, target: 'site' });
 
-    expect(code, `a clean conversion exits 0:\n${text}`).toBe(undefined);
-    expect(!fs.existsSync(path.join(site, 'config', 'omega.json5')), 'no target-level config').toBeTruthy();
+    assert.strictEqual(code, undefined, `a clean conversion exits 0:\n${text}`);
+    assert.ok(!fs.existsSync(path.join(site, 'config', 'omega.json5')), 'no target-level config');
     const web = loadConfig(site, 'web');
-    expect(web.errors, 'the site target loads clean').toStrictEqual([]);
-    expect(web.config.brand.id).toBe('realbrand');
-    expect(loadConfig(path.join(brand, 'targets', 'api'), 'backend').config.brand.id, 'the same id the backend resolves').toBe('realbrand');
-    expect(web.config.client.auth.enabled, 'the web-only sections reach the site target').toBe(true);
-    expect(Object.keys(web.config.targets).sort(), 'no phantom web target').toStrictEqual(['api', 'site']);
+    assert.deepStrictEqual(web.errors, [], 'the site target loads clean');
+    assert.strictEqual(web.config.brand.id, 'realbrand');
+    assert.strictEqual(loadConfig(path.join(brand, 'targets', 'api'), 'backend').config.brand.id, 'realbrand', 'the same id the backend resolves');
+    assert.strictEqual(web.config.client.auth.enabled, true, 'the web-only sections reach the site target');
+    assert.deepStrictEqual(Object.keys(web.config.targets).sort(), ['api', 'site'], 'no phantom web target');
   });
 
   test('migrate --execute: a root the web leg merged into is judged again, one line per finding, never twice', async () => {
@@ -588,9 +588,9 @@ describe('migrate-command', () => {
 
     const { text, code } = await runMigrate(brand, { execute: true, target: 'site' });
 
-    expect(code, 'a key the schema refuses still fails the run').toBe(1);
-    expect(JSON5.parse(readConfig(brand)).targets.site.client, 'the leg merged into the root').toBeTruthy();
-    expect((block(text, 'config/omega.json5').match(/config\.bogus\.flavor is not a key/g) || []).length, text).toBe(1);
+    assert.strictEqual(code, 1, 'a key the schema refuses still fails the run');
+    assert.ok(JSON5.parse(readConfig(brand)).targets.site.client, 'the leg merged into the root');
+    assert.strictEqual((block(text, 'config/omega.json5').match(/config\.bogus\.flavor is not a key/g) || []).length, 1, text);
   });
 
   test('migrate --execute: a hand-written target-level config survives byte for byte and overrides for its target alone', async () => {
@@ -601,15 +601,15 @@ describe('migrate-command', () => {
 
     const { text, code } = await runMigrate(brand, { execute: true, target: 'site' });
 
-    expect(code, text).toBe(undefined);
-    expect(fs.readFileSync(ownFile, 'utf8'), 'the override layer is never touched').toBe(own);
-    expect(JSON5.parse(readConfig(brand)).socials.github, 'the conversion still lands in the root').toBe('sample');
+    assert.strictEqual(code, undefined, text);
+    assert.strictEqual(fs.readFileSync(ownFile, 'utf8'), own, 'the override layer is never touched');
+    assert.strictEqual(JSON5.parse(readConfig(brand)).socials.github, 'sample', 'the conversion still lands in the root');
     const web = loadConfig(site, 'web').config;
     const backend = loadConfig(path.join(brand, 'targets', 'api'), 'backend').config;
-    expect(web.socials.twitter, 'it still overrides for site').toBe('site-handle');
-    expect(web.brand.url).toBe('https://site-only.test');
-    expect(backend.socials.twitter, 'the backend never sees the site override').toBe(undefined);
-    expect(backend.brand.url).toBe('https://realbrand.test');
+    assert.strictEqual(web.socials.twitter, 'site-handle', 'it still overrides for site');
+    assert.strictEqual(web.brand.url, 'https://site-only.test');
+    assert.strictEqual(backend.socials.twitter, undefined, 'the backend never sees the site override');
+    assert.strictEqual(backend.brand.url, 'https://realbrand.test');
   });
 
   test('migrate: an undeclared key no row covers is a by-hand line in both modes, and fails the run until removed', async () => {
@@ -618,17 +618,17 @@ describe('migrate-command', () => {
 
     const report = await runMigrate(brand);
     const planned = block(report.text, 'config/omega.json5');
-    for (const line of byHand) expect(planned, report.text).toMatch(line);
-    expect(planned, 'a key its row covers is that row\'s line only').not.toMatch(/config\.slapform/);
-    expect(planned, 'a custom target\'s keys are its own').not.toMatch(/port/);
-    expect(report.code).toBe(1);
+    for (const line of byHand) assert.match(planned, line, report.text);
+    assert.doesNotMatch(planned, /config\.slapform/, 'a key its row covers is that row\'s line only');
+    assert.doesNotMatch(planned, /port/, 'a custom target\'s keys are its own');
+    assert.strictEqual(report.code, 1);
 
     const converted = await runMigrate(brand, { execute: true });
     const residue = block(converted.text, 'config/omega.json5');
-    expect(residue, 'the row still converts').toMatch(/changed\s+removed slapform/);
-    for (const line of byHand) expect(residue, converted.text).toMatch(line);
-    expect(JSON5.parse(readConfig(brand)).bogus.flavor, 'a by-hand key is never deleted for you').toBe('house');
-    expect(converted.code, 'the residue still fails the brand\'s load, so it fails the run').toBe(1);
+    assert.match(residue, /changed\s+removed slapform/, 'the row still converts');
+    for (const line of byHand) assert.match(residue, line, converted.text);
+    assert.strictEqual(JSON5.parse(readConfig(brand)).bogus.flavor, 'house', 'a by-hand key is never deleted for you');
+    assert.strictEqual(converted.code, 1, 'the residue still fails the brand\'s load, so it fails the run');
   });
 
   test('migrate --target=nope: refuses before anything is written', async () => {
@@ -636,11 +636,11 @@ describe('migrate-command', () => {
     const before = snapshot(brand);
 
     await assert.rejects(runMigrate(brand, { target: 'nope', execute: true }), (error) => {
-      expect(error.refusal).toBe(true);
-      expect(error.message).toMatch(/Unknown --target token "nope"/);
+      assert.strictEqual(error.refusal, true);
+      assert.match(error.message, /Unknown --target token "nope"/);
       return true;
     });
-    expect(snapshot(brand), 'a refused run wrote to the brand').toStrictEqual(before);
+    assert.deepStrictEqual(snapshot(brand), before, 'a refused run wrote to the brand');
   });
 
   test('migrate --execute: a target whose framework has no migrate entry exits 1', async () => {
@@ -651,8 +651,8 @@ describe('migrate-command', () => {
 
     const { text, code } = await runMigrate(brand, { execute: true });
 
-    expect(block(text, 'desktop'), text).toMatch(/error\s+@omega\.js\/desktop exposes no migrate entry \(update it\)/);
-    expect(code).toBe(1);
+    assert.match(block(text, 'desktop'), /error\s+@omega\.js\/desktop exposes no migrate entry \(update it\)/, text);
+    assert.strictEqual(code, 1);
   });
 
   test('migrate: a framework whose migrate entry has no migrateTarget is one clear error line', async () => {
@@ -662,9 +662,9 @@ describe('migrate-command', () => {
 
     const { text, code } = await runMigrate(brand, { execute: true });
 
-    expect(block(text, 'extension'), text).toMatch(/error\s+@omega\.js\/extension exposes a migrate entry without migrateTarget \(update it\)/);
-    expect(text).not.toMatch(/is not a function/);
-    expect(code).toBe(1);
+    assert.match(block(text, 'extension'), /error\s+@omega\.js\/extension exposes a migrate entry without migrateTarget \(update it\)/, text);
+    assert.doesNotMatch(text, /is not a function/);
+    assert.strictEqual(code, 1);
   });
 
   test('migrate --execute: by-hand steps left due never fail the run', async () => {
@@ -673,7 +673,7 @@ describe('migrate-command', () => {
 
     const { text, code } = await runMigrate(brand, { execute: true });
 
-    expect(block(text, 'web'), text).toMatch(/due\s+src\/_layouts\/post\.html:1: Jekyll-only tag/);
-    expect(code, 'only a refusal fails an --execute run').toBe(undefined);
+    assert.match(block(text, 'web'), /due\s+src\/_layouts\/post\.html:1: Jekyll-only tag/, text);
+    assert.strictEqual(code, undefined, 'only a refusal fails an --execute run');
   });
 });

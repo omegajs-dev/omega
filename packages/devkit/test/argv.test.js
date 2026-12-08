@@ -4,114 +4,115 @@
  * shape the CLIs read (the four yargs conveniences node:util.parseArgs does
  * not ship, [#920](https://github.com/Omega-JS-Stack/omega/issues/920)).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { parseArgv } = require('../src/argv.js');
 
 describe('argv', () => {
   test('a kebab flag arrives under BOTH spellings (dozens of reads say options.dryRun)', () => {
     const argv = parseArgv(['--dry-run'], { booleans: ['dry-run'] });
-    expect(argv['dry-run']).toBe(true);
-    expect(argv.dryRun).toBe(true);
+    assert.strictEqual(argv['dry-run'], true);
+    assert.strictEqual(argv.dryRun, true);
   });
 
   test('a kebab VALUE flag arrives under both spellings too', () => {
     const argv = parseArgv(['--signed-dir', 'release/signed'], {});
-    expect(argv['signed-dir']).toBe('release/signed');
-    expect(argv.signedDir).toBe('release/signed');
+    assert.strictEqual(argv['signed-dir'], 'release/signed');
+    assert.strictEqual(argv.signedDir, 'release/signed');
   });
 
   test('--no-<x> is the flag set false, never a flag of its own', () => {
     // The live negations: --no-secrets, --no-seed, --no-merge, --no-https, each
     // read as `<x> !== false` by its consumer.
     const argv = parseArgv(['--no-secrets'], { booleans: ['secrets'] });
-    expect(argv.secrets).toBe(false);
-    expect('no-secrets' in argv, 'the negation spelling never survives as a key').toBe(false);
-    expect('noSecrets' in argv, 'and it never mints a camelCase twin of itself').toBe(false);
+    assert.strictEqual(argv.secrets, false);
+    assert.strictEqual('no-secrets' in argv, false, 'the negation spelling never survives as a key');
+    assert.strictEqual('noSecrets' in argv, false, 'and it never mints a camelCase twin of itself');
   });
 
   test('--no-<x> negates an UNDECLARED flag too, and mints the camel twin', () => {
     const argv = parseArgv(['--no-dry-run'], {});
-    expect(argv['dry-run']).toBe(false);
-    expect(argv.dryRun).toBe(false);
-    expect('no-dry-run' in argv).toBe(false);
+    assert.strictEqual(argv['dry-run'], false);
+    assert.strictEqual(argv.dryRun, false);
+    assert.strictEqual('no-dry-run' in argv, false);
   });
 
   test('--no-<x> NEVER takes a value, so the token after it is a positional', () => {
     // The live line: the brand root forwards a false boolean as `--no-extended`
     // BEFORE the positionals, so a swallowed token loses the test path itself.
     const declared = parseArgv(['--no-extended', 'build/config'], { booleans: ['extended'] });
-    expect(declared._, 'the path survives the negation').toStrictEqual(['build/config']);
-    expect(declared.extended).toBe(false);
+    assert.deepStrictEqual(declared._, ['build/config'], 'the path survives the negation');
+    assert.strictEqual(declared.extended, false);
 
     const undeclared = parseArgv(['--no-foo', 'bar'], {});
-    expect(undeclared._).toStrictEqual(['bar']);
-    expect(undeclared.foo).toBe(false);
+    assert.deepStrictEqual(undeclared._, ['bar']);
+    assert.strictEqual(undeclared.foo, false);
   });
 
   test('--target=a,b stays one string (the picker splits it, not the parse)', () => {
     const argv = parseArgv(['--target=a,b'], {});
-    expect(argv.target).toBe('a,b');
+    assert.strictEqual(argv.target, 'a,b');
   });
 
   test('an UNDECLARED flag takes the next token as its value, never a positional', () => {
     const argv = parseArgv(['deploy', '--only', 'hosting'], {});
-    expect(argv.only, 'nothing has to be declared for a value to survive').toBe('hosting');
-    expect(argv._).toStrictEqual(['deploy']);
+    assert.strictEqual(argv.only, 'hosting', 'nothing has to be declared for a value to survive');
+    assert.deepStrictEqual(argv._, ['deploy']);
   });
 
   test('a forwarded flag the receiving CLI never heard of keeps its value', () => {
     // The brand root forwards whatever it does not consume, so the target's own
     // parse is the one that must not drop `--filter foo`.
     const argv = parseArgv(['test', '--filter', 'foo'], {});
-    expect(argv.filter).toBe('foo');
-    expect(argv._).toStrictEqual(['test']);
+    assert.strictEqual(argv.filter, 'foo');
+    assert.deepStrictEqual(argv._, ['test']);
   });
 
   test('a flag followed by another FLAG is true, and the next flag is its own', () => {
     const argv = parseArgv(['test', '--filter', '--extended'], { booleans: ['extended'] });
-    expect(argv.filter, 'a dash-led token is never eaten as a value').toBe(true);
-    expect(argv.extended).toBe(true);
-    expect(argv._).toStrictEqual(['test']);
+    assert.strictEqual(argv.filter, true, 'a dash-led token is never eaten as a value');
+    assert.strictEqual(argv.extended, true);
+    assert.deepStrictEqual(argv._, ['test']);
   });
 
   test('a flag at the END of the line is true', () => {
-    expect(parseArgv(['test', '--filter'], {}).filter).toBe(true);
+    assert.strictEqual(parseArgv(['test', '--filter'], {}).filter, true);
   });
 
   test('a declared boolean never swallows the next token', () => {
     const argv = parseArgv(['test', '--extended', 'project:foo'], { booleans: ['extended'] });
-    expect(argv.extended).toBe(true);
-    expect(argv._, 'the scope stays a positional').toStrictEqual(['test', 'project:foo']);
+    assert.strictEqual(argv.extended, true);
+    assert.deepStrictEqual(argv._, ['test', 'project:foo'], 'the scope stays a positional');
   });
 
   test('--flag=value always wins, even for a declared boolean-looking name', () => {
-    expect(parseArgv(['--filter=foo bar'], {}).filter).toBe('foo bar');
-    expect(parseArgv(['--signed-dir=release/signed'], {}).signedDir).toBe('release/signed');
+    assert.strictEqual(parseArgv(['--filter=foo bar'], {}).filter, 'foo bar');
+    assert.strictEqual(parseArgv(['--signed-dir=release/signed'], {}).signedDir, 'release/signed');
   });
 
   test('a multiple accumulates into an array; ONE occurrence stays a string', () => {
     const many = parseArgv(['--where', 'a', '--where', 'b'], { multiples: ['where'] });
-    expect(many.where).toStrictEqual(['a', 'b']);
+    assert.deepStrictEqual(many.where, ['a', 'b']);
 
     const one = parseArgv(['--where', 'a'], { multiples: ['where'] });
-    expect(one.where, 'a single clause reads as a string, exactly as the firestore command expects').toBe('a');
+    assert.strictEqual(one.where, 'a', 'a single clause reads as a string, exactly as the firestore command expects');
   });
 
   test('short flags stay short (-v and -h are the router\'s own surface)', () => {
-    expect(parseArgv(['-v'], {}).v).toBe(true);
-    expect(parseArgv(['-h'], {}).h).toBe(true);
+    assert.strictEqual(parseArgv(['-v'], {}).v, true);
+    assert.strictEqual(parseArgv(['-h'], {}).h, true);
   });
 
   test('positionals land at _, in order, after a -- terminator too', () => {
-    expect(parseArgv(['test', 'mgr:build/foo'], {})._).toStrictEqual(['test', 'mgr:build/foo']);
-    expect(parseArgv(['--', '--raw', 'x'], {})._).toStrictEqual(['--raw', 'x']);
+    assert.deepStrictEqual(parseArgv(['test', 'mgr:build/foo'], {})._, ['test', 'mgr:build/foo']);
+    assert.deepStrictEqual(parseArgv(['--', '--raw', 'x'], {})._, ['--raw', 'x']);
   });
 
   test('a numeric value stays a STRING (the builtin never coerces; every consumer Number()s it)', () => {
     const argv = parseArgv(['--min-age', '0'], {});
-    expect(argv['min-age']).toBe('0');
-    expect(argv.minAge).toBe('0');
+    assert.strictEqual(argv['min-age'], '0');
+    assert.strictEqual(argv.minAge, '0');
   });
 
   test('the value rule is per OCCURRENCE, so one line carries both shapes', () => {
@@ -119,10 +120,10 @@ describe('argv', () => {
       ['sign-windows', '--in', 'release', '--out', 'release/signed', '--verify-only', '--smoke'],
       { booleans: ['smoke'] },
     );
-    expect(argv.in).toBe('release');
-    expect(argv.out).toBe('release/signed');
-    expect(argv.verifyOnly, 'a flag followed by another flag is true').toBe(true);
-    expect(argv.smoke).toBe(true);
-    expect(argv._).toStrictEqual(['sign-windows']);
+    assert.strictEqual(argv.in, 'release');
+    assert.strictEqual(argv.out, 'release/signed');
+    assert.strictEqual(argv.verifyOnly, true, 'a flag followed by another flag is true');
+    assert.strictEqual(argv.smoke, true);
+    assert.deepStrictEqual(argv._, ['sign-windows']);
   });
 });

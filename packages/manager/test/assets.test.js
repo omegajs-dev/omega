@@ -10,7 +10,8 @@
  * `--reset-assets` force refresh that clears the cache so a converged brand
  * rebuilds anyway (#214).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -226,37 +227,37 @@ const { resolveResetKinds, resetAssetsCache } = require('../src/services/assets/
 describe('assets', () => {
   // ─── Registry / defaults pins ────────────────────────────────────────────────
   test('assets: registered after directory with the six operations in dependency order', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('directory') + 1]).toBe('assets');
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('directory') + 1], 'assets');
     // templates before icons — icons prefers the composited icon.png it makes;
     // reconcile last, so everything this walk generated is already derived
-    expect(OPERATIONS.assets.map((o) => o.name)).toStrictEqual(['logo-gen', 'process', 'templates', 'icons', 'social-icons', 'reconcile']);
+    assert.deepStrictEqual(OPERATIONS.assets.map((o) => o.name), ['logo-gen', 'process', 'templates', 'icons', 'social-icons', 'reconcile']);
   });
 
   test('assets: defaults are enabled-only', () => {
-    expect(DEFAULTS.assets).toStrictEqual({ enabled: true });
+    assert.deepStrictEqual(DEFAULTS.assets, { enabled: true });
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('assets: assets.enabled = false skips the service', async () => {
     const root = stageBrand();
     const result = await runService(root, brandConfig({ assets: { enabled: false } }));
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/assets\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /assets\.enabled/);
   });
 
   test('assets: scalar assets: false skips the service', async () => {
     const root = stageBrand();
     const result = await runService(root, brandConfig({ assets: false }));
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/assets\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /assets\.enabled/);
   });
 
   test('assets: no brandmark.svg skips the service with guidance', async () => {
     const root = stageBrand({ brandmark: false });
     const result = await runService(root, brandConfig());
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/brandmark\.svg/);
-    expect(derivedFiles(root)).toStrictEqual([]);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /brandmark\.svg/);
+    assert.deepStrictEqual(derivedFiles(root), []);
   });
 
   // ─── Full real generation ────────────────────────────────────────────────────
@@ -264,36 +265,36 @@ describe('assets', () => {
     const root = stageBrand();
     const result = await runService(root, brandConfig());
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
 
     const files = derivedFiles(root);
     // 20 logo files (2 SVGs + 9 color + 9 black PNGs), 2 app icons,
     // 4 social icons; the favicon set is each web build's own now
-    expect(files.length).toBe(26);
+    assert.strictEqual(files.length, 26);
     for (const expected of [
       'logo/brandmark/color-x.svg', 'logo/brandmark/black-x.svg',
       'logo/brandmark/color-16.png', 'logo/brandmark/color-2048.png', 'logo/brandmark/black-1024.png',
       'app/macos/icon.icns', 'app/windows/icon.ico',
       'social/brandmark/color-x.svg', 'social/brandmark/color-2048.png',
     ]) {
-      expect(files.includes(expected), `missing ${expected}`).toBeTruthy();
+      assert.ok(files.includes(expected), `missing ${expected}`);
     }
 
     // No wordmark/combomark sources → no derived dirs for them
-    expect(!files.some((file) => file.startsWith('logo/wordmark/') || file.startsWith('logo/combomark/'))).toBeTruthy();
+    assert.ok(!files.some((file) => file.startsWith('logo/wordmark/') || file.startsWith('logo/combomark/')));
 
     // The black variant is actually black — the source color is gone
     const blackSvg = fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'black-x.svg'), 'utf8');
-    expect(blackSvg.includes('fill="#000000"')).toBeTruthy();
-    expect(!blackSvg.includes('#e63946')).toBeTruthy();
+    assert.ok(blackSvg.includes('fill="#000000"'));
+    assert.ok(!blackSvg.includes('#e63946'));
 
     // The color variant is the source verbatim
     const colorSvg = fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg'), 'utf8');
-    expect(colorSvg).toBe(BRANDMARK_SVG);
+    assert.strictEqual(colorSvg, BRANDMARK_SVG);
 
     // Container formats carry their magic bytes
     const icns = fs.readFileSync(path.join(root, '.omega', 'assets', 'app', 'macos', 'icon.icns'));
-    expect(icns.subarray(0, 4).toString('ascii')).toBe('icns');
+    assert.strictEqual(icns.subarray(0, 4).toString('ascii'), 'icns');
   });
 
   // ─── Idempotency (the upgrade that replaced the --onboarding gate) ───────────
@@ -306,11 +307,11 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig());
 
-    expect(result.status).toBe('success');
-    expect(mtimes(root, files)).toStrictEqual(before);
-    expect(result.output.process.synced).toBe(true);
-    expect(result.output.icons.synced).toBe(true);
-    expect(result.output.socialIcons.synced).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(mtimes(root, files), before);
+    assert.strictEqual(result.output.process.synced, true);
+    assert.strictEqual(result.output.icons.synced, true);
+    assert.strictEqual(result.output.socialIcons.synced, true);
   });
 
   test('assets: a touched brandmark regenerates its derived files', async () => {
@@ -326,11 +327,11 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig());
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const after = mtimes(root, files);
     const changed = files.filter((_, index) => after[index] !== before[index]);
     // Every derived file comes from the brandmark, so every one regenerates
-    expect(changed).toStrictEqual(files);
+    assert.deepStrictEqual(changed, files);
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
@@ -338,11 +339,11 @@ describe('assets', () => {
     const root = stageBrand();
     const result = await runService(root, brandConfig(), { options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(derivedFiles(root)).toStrictEqual([]);
-    expect(result.output.process.planned).toBe(20);
-    expect(result.output.icons.planned).toBe(2);
-    expect(result.output.socialIcons.planned).toBe(4);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(derivedFiles(root), []);
+    assert.strictEqual(result.output.process.planned, 20);
+    assert.strictEqual(result.output.icons.planned, 2);
+    assert.strictEqual(result.output.socialIcons.planned, 4);
   });
 
   // ─── logo-gen ────────────────────────────────────────────────────────────────
@@ -350,9 +351,9 @@ describe('assets', () => {
     const root = stageBrand();
     const result = await runService(root, brandConfig());
 
-    expect(result.status).toBe('success');
-    expect(result.output.logos).toStrictEqual({ skipped: 'no brand.font' });
-    expect(!fs.existsSync(path.join(root, 'assets', 'logo', 'wordmark.svg'))).toBeTruthy();
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.logos, { skipped: 'no brand.font' });
+    assert.ok(!fs.existsSync(path.join(root, 'assets', 'logo', 'wordmark.svg')));
   });
 
   test('assets: brand.font + a real font file generates wordmark and combomark', async () => {
@@ -361,19 +362,19 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig({ font: 'TestFont-Regular' }));
 
-    expect(result.status).toBe('success');
-    expect(result.output.logos.generated).toStrictEqual(['wordmark', 'combomark']);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.logos.generated, ['wordmark', 'combomark']);
 
     const wordmark = fs.readFileSync(path.join(root, 'assets', 'logo', 'wordmark.svg'), 'utf8');
-    expect(wordmark).toMatch(/<path d="M/); // text as path outlines
+    assert.match(wordmark, /<path d="M/); // text as path outlines
     const combomark = fs.readFileSync(path.join(root, 'assets', 'logo', 'combomark.svg'), 'utf8');
-    expect(combomark.includes('<rect')).toBeTruthy(); // the embedded brandmark content
-    expect(combomark).toMatch(/<path d="M/);
+    assert.ok(combomark.includes('<rect')); // the embedded brandmark content
+    assert.match(combomark, /<path d="M/);
 
     // …and process derived their variant sets too
     const files = derivedFiles(root);
-    expect(files.includes('logo/wordmark/color-x.svg')).toBeTruthy();
-    expect(files.includes('logo/combomark/black-2048.png')).toBeTruthy();
+    assert.ok(files.includes('logo/wordmark/color-x.svg'));
+    assert.ok(files.includes('logo/combomark/black-2048.png'));
   });
 
   test('assets: existing wordmark/combomark are never regenerated (missing-only)', async () => {
@@ -390,17 +391,17 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig({ font: 'TestFont-Regular' }));
 
-    expect(result.status).toBe('success');
-    expect(result.output.logos.synced).toBe(true);
-    expect(fs.statSync(wordmarkPath).mtimeMs).toBe(before);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.logos.synced, true);
+    assert.strictEqual(fs.statSync(wordmarkPath).mtimeMs, before);
   });
 
   test('assets: a configured font that cannot be found is an error', async () => {
     const root = stageBrand();
     const result = await runService(root, brandConfig({ font: 'Missing-Font' }));
 
-    expect(result.status).toBe('error');
-    expect(result.error).toMatch(/font "Missing-Font" not found/);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /font "Missing-Font" not found/);
   });
 
   test('assets: dry run reports the planned wordmark/combomark without a font file', async () => {
@@ -408,9 +409,9 @@ describe('assets', () => {
     const root = stageBrand();
     const result = await runService(root, brandConfig({ font: 'Missing-Font' }), { options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(result.output.logos.planned).toStrictEqual(['wordmark', 'combomark']);
-    expect(!fs.existsSync(path.join(root, 'assets', 'logo', 'wordmark.svg'))).toBeTruthy();
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.logos.planned, ['wordmark', 'combomark']);
+    assert.ok(!fs.existsSync(path.join(root, 'assets', 'logo', 'wordmark.svg')));
   });
 
   // ─── svg-to-black ────────────────────────────────────────────────────────────
@@ -426,12 +427,12 @@ describe('assets', () => {
 
     const black = convertSvgToBlack(svg);
 
-    expect(!black.includes('<defs>')).toBeTruthy();
-    expect(black.includes('fill="#000000" stroke="#000000"')).toBeTruthy();
-    expect(black.includes('style="fill:#000000;stroke:#000000"')).toBeTruthy();
+    assert.ok(!black.includes('<defs>'));
+    assert.ok(black.includes('fill="#000000" stroke="#000000"'));
+    assert.ok(black.includes('style="fill:#000000;stroke:#000000"'));
     // none is a deliberate absence, not a color
-    expect(black.includes('fill="none" stroke="none"')).toBeTruthy();
-    expect(!black.includes('ff0000') && !black.includes('00ff00')).toBeTruthy();
+    assert.ok(black.includes('fill="none" stroke="none"'));
+    assert.ok(!black.includes('ff0000') && !black.includes('00ff00'));
   });
 
   test('templates: seeded from the company, logo layer re-rastered, PNG exported, icons consume the composite', async () => {
@@ -439,36 +440,36 @@ describe('assets', () => {
     stageCompany(root, { 'app-macos-icon': fixturePsd(1024, 1024) });
 
     const result = await runService(root, brandConfig());
-    expect(result.status).toBe('success');
-    expect(result.output.templates.seeded).toBe(1);
-    expect(result.output.templates.processed).toBe(1);
-    expect(result.output.templates.missing.length).toBe(Object.keys(TEMPLATE_CONFIG).length - 1);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.templates.seeded, 1);
+    assert.strictEqual(result.output.templates.processed, 1);
+    assert.strictEqual(result.output.templates.missing.length, Object.keys(TEMPLATE_CONFIG).length - 1);
 
     // The seeded PSD is now brand collateral with the brandmark in its logo layer
     const psd = readBrandPsd(root, 'app-macos-icon');
     const logo = psd.children.find((l) => l.name === 'Main')
       .children.find((l) => l.name === 'Logo').children[0];
     const logoSize = Math.floor(0.575 * 1024);
-    expect(logo.canvas.width).toBe(logoSize);
-    expect(logo.canvas.height).toBe(logoSize);
+    assert.strictEqual(logo.canvas.width, logoSize);
+    assert.strictEqual(logo.canvas.height, logoSize);
     // Centered inside the configured bounds — not the fixture's 100,100
-    expect(logo.left > 79 && logo.top > 90, `logo at ${logo.left},${logo.top}`).toBeTruthy();
+    assert.ok(logo.left > 79 && logo.top > 90, `logo at ${logo.left},${logo.top}`);
     // The re-raster carries the brandmark's red, not the fixture's green
     const px = logo.canvas.getContext('2d').getImageData(logoSize / 2, logoSize / 2, 1, 1).data;
-    expect(px[0] > 200 && px[1] < 100, `center pixel rgb(${px[0]},${px[1]},${px[2]})`).toBeTruthy();
+    assert.ok(px[0] > 200 && px[1] < 100, `center pixel rgb(${px[0]},${px[1]},${px[2]})`);
 
     // The export composite exists at template dimensions
     const iconPng = path.join(root, '.omega', 'assets', 'app', 'macos', 'icon.png');
-    expect(fs.existsSync(iconPng)).toBeTruthy();
+    assert.ok(fs.existsSync(iconPng));
     const sharp = require('sharp');
     const meta = await sharp(iconPng).metadata();
-    expect(meta.width).toBe(1024);
-    expect(meta.height).toBe(1024);
+    assert.strictEqual(meta.width, 1024);
+    assert.strictEqual(meta.height, 1024);
 
     // The icons op ran AFTER templates and used the composited icon.png
     // (its .icns must be newer than the composite it derives from)
     const icns = path.join(root, '.omega', 'assets', 'app', 'macos', 'icon.icns');
-    expect(fs.statSync(icns).mtimeMs >= fs.statSync(iconPng).mtimeMs).toBeTruthy();
+    assert.ok(fs.statSync(icns).mtimeMs >= fs.statSync(iconPng).mtimeMs);
   });
 
   test('templates: text layers take brandConfig values and overflow shrinks the font', async () => {
@@ -481,23 +482,23 @@ describe('assets', () => {
     config.brand.tagline = 'A very long fixture tagline that cannot possibly fit inside seventy percent of the canvas width without shrinking quite a lot first';
 
     const result = await runService(root, config);
-    expect(result.status).toBe('success');
-    expect(result.output.templates.processed).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.templates.processed, 1);
 
     const psd = readBrandPsd(root, 'social-og-image');
     const textFolder = psd.children.find((l) => l.name === 'Main').children.find((l) => l.name === 'Text');
     const nameLayer = textFolder.children.find((l) => l.name === 'Brand Name');
     const taglineLayer = textFolder.children.find((l) => l.name === 'Brand Tagline');
 
-    expect(nameLayer.text.text).toBe('AB');
-    expect(taglineLayer.text.text).toBe(config.brand.tagline);
+    assert.strictEqual(nameLayer.text.text, 'AB');
+    assert.strictEqual(taglineLayer.text.text, config.brand.tagline);
     // 'AB' fits at 48pt; the long tagline had to shrink
-    expect(nameLayer.text.style.fontSize).toBe(48);
-    expect(taglineLayer.text.style.fontSize < 48, `tagline still ${taglineLayer.text.style.fontSize}pt`).toBeTruthy();
+    assert.strictEqual(nameLayer.text.style.fontSize, 48);
+    assert.ok(taglineLayer.text.style.fontSize < 48, `tagline still ${taglineLayer.text.style.fontSize}pt`);
 
     const meta = await require('sharp')(path.join(root, '.omega', 'assets', 'social', 'og-image.png')).metadata();
-    expect(meta.width).toBe(1200);
-    expect(meta.height).toBe(630);
+    assert.strictEqual(meta.width, 1200);
+    assert.strictEqual(meta.height, 630);
   });
 
   test('templates: converged rerun is zero-work; a touched PSD reprocesses', async () => {
@@ -510,17 +511,17 @@ describe('assets', () => {
     const before = [fs.statSync(psdPath).mtimeMs, fs.statSync(pngPath).mtimeMs];
 
     const rerun = await runService(root, brandConfig());
-    expect(rerun.output.templates.processed).toBe(0);
-    expect(rerun.output.templates.seeded).toBe(0);
-    expect(rerun.output.templates.fresh).toBe(1);
-    expect([fs.statSync(psdPath).mtimeMs, fs.statSync(pngPath).mtimeMs]).toStrictEqual(before);
+    assert.strictEqual(rerun.output.templates.processed, 0);
+    assert.strictEqual(rerun.output.templates.seeded, 0);
+    assert.strictEqual(rerun.output.templates.fresh, 1);
+    assert.deepStrictEqual([fs.statSync(psdPath).mtimeMs, fs.statSync(pngPath).mtimeMs], before);
 
     // A manual Photoshop edit (mtime bump) → the logo refresh + export rerun
     const future = new Date(Date.now() + 5000);
     fs.utimesSync(psdPath, future, future);
     const touched = await runService(root, brandConfig());
-    expect(touched.output.templates.processed).toBe(1);
-    expect(fs.statSync(pngPath).mtimeMs > before[1]).toBeTruthy();
+    assert.strictEqual(touched.output.templates.processed, 1);
+    assert.ok(fs.statSync(pngPath).mtimeMs > before[1]);
   });
 
   test('templates: dry-run plans the seed + process and writes nothing', async () => {
@@ -528,19 +529,19 @@ describe('assets', () => {
     stageCompany(root, { 'app-macos-icon': fixturePsd(1024, 1024) });
 
     const result = await runService(root, brandConfig(), { options: { dryRun: true } });
-    expect(result.status).toBe('success');
-    expect(result.output.templates.planned).toStrictEqual(['app-macos-icon (seed + process)']);
-    expect(!fs.existsSync(path.join(root, 'assets', 'templates'))).toBeTruthy();
-    expect(derivedFiles(root)).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.templates.planned, ['app-macos-icon (seed + process)']);
+    assert.ok(!fs.existsSync(path.join(root, 'assets', 'templates')));
+    assert.deepStrictEqual(derivedFiles(root), []);
   });
 
   test('templates: no PSDs anywhere is a quiet note, never a warn', async () => {
     const root = stageBrand(); // no company marker, no brand templates
     const result = await runService(root, brandConfig());
 
-    expect(result.status).toBe('success');
-    expect(result.output.templates.missing.length).toBe(Object.keys(TEMPLATE_CONFIG).length);
-    expect(result.output.templates.processed).toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.templates.missing.length, Object.keys(TEMPLATE_CONFIG).length);
+    assert.strictEqual(result.output.templates.processed, 0);
   });
 
   test('brandmark: interactive generation via the logo API roots the whole derived set', async () => {
@@ -557,22 +558,22 @@ describe('assets', () => {
       await tty.answer('Logo prompt', 'geometric fox\r');
       const result = await running;
 
-      expect(result.status).toBe('success');
+      assert.strictEqual(result.status, 'success');
 
       // The generated SVG landed as committed brand collateral
-      expect(fs.readFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), 'utf8')).toBe(GENERATED_SVG);
+      assert.strictEqual(fs.readFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), 'utf8'), GENERATED_SVG);
 
       // The request carried the token + the brand identity + the typed direction
       const post = api.requests.find((r) => r.method === 'POST');
-      expect(post.authorization).toBe('Bearer test-token-123');
-      expect(post.body.brandName).toBe('AB');
-      expect(post.body.mode).toBe('brandmark');
-      expect(post.body.description).toBe('A fixture brand. geometric fox');
-      expect(post.body.colors).toStrictEqual(['#000000']);
+      assert.strictEqual(post.authorization, 'Bearer test-token-123');
+      assert.strictEqual(post.body.brandName, 'AB');
+      assert.strictEqual(post.body.mode, 'brandmark');
+      assert.strictEqual(post.body.description, 'A fixture brand. geometric fox');
+      assert.deepStrictEqual(post.body.colors, ['#000000']);
 
       // And the rest of the service derived from it in the same run
       const colorSvg = fs.readFileSync(path.join(root, '.omega', 'assets', 'logo', 'brandmark', 'color-x.svg'), 'utf8');
-      expect(colorSvg).toBe(GENERATED_SVG);
+      assert.strictEqual(colorSvg, GENERATED_SVG);
     } finally {
       tty.close();
       delete process.env.MRLOGO_API_URL;
@@ -591,11 +592,11 @@ describe('assets', () => {
     try {
       const result = await runService(root, brandConfig());
 
-      expect(result.status).toBe('skipped');
-      expect(result.reason).toMatch(/brandmark\.svg/);
-      expect(result.reason).toMatch(/MRLOGO_SERVICE_ACCOUNT/);
-      expect(api.requests.length).toBe(0);
-      expect(!fs.existsSync(path.join(root, 'assets', 'logo', 'brandmark.svg'))).toBeTruthy();
+      assert.strictEqual(result.status, 'skipped');
+      assert.match(result.reason, /brandmark\.svg/);
+      assert.match(result.reason, /MRLOGO_SERVICE_ACCOUNT/);
+      assert.strictEqual(api.requests.length, 0);
+      assert.ok(!fs.existsSync(path.join(root, 'assets', 'logo', 'brandmark.svg')));
     } finally {
       tty.close();
       delete process.env.MRLOGO_API_URL;
@@ -612,8 +613,8 @@ describe('assets', () => {
       const tty = openTtyPrompt();
       try {
         const dry = await runService(stageBrand({ brandmark: false }), brandConfig(), { options: { dryRun: true } });
-        expect(dry.status).toBe('skipped');
-        expect(api.requests.length).toBe(0);
+        assert.strictEqual(dry.status, 'skipped');
+        assert.strictEqual(api.requests.length, 0);
       } finally {
         tty.close();
       }
@@ -621,10 +622,10 @@ describe('assets', () => {
       // Headless with a credential: setting it IS the consent — the brandmark
       // mints and the whole leg runs to success. This is the pipeline story.
       const headless = await runService(stageBrand({ brandmark: false }), brandConfig());
-      expect(headless.status).toBe('success');
+      assert.strictEqual(headless.status, 'success');
       const mint = api.requests.find((request) => request.url === '/logos');
-      expect(mint, 'the logo API was called').toBeTruthy();
-      expect(mint.body.brandName).toBe('AB');
+      assert.ok(mint, 'the logo API was called');
+      assert.strictEqual(mint.body.brandName, 'AB');
     } finally {
       delete process.env.MRLOGO_API_URL;
       delete process.env.LOGO_API_ID_TOKEN;
@@ -641,10 +642,10 @@ describe('assets', () => {
     try {
       const result = await runService(root, brandConfig());
 
-      expect(result.status).toBe('success');
+      assert.strictEqual(result.status, 'success');
       const post = api.requests.find((r) => r.method === 'POST');
-      expect(post.authorization).toBe(`Bearer ${'k'.repeat(43)}`);
-      expect(fs.readFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), 'utf8')).toBe(GENERATED_SVG);
+      assert.strictEqual(post.authorization, `Bearer ${'k'.repeat(43)}`);
+      assert.strictEqual(fs.readFileSync(path.join(root, 'assets', 'logo', 'brandmark.svg'), 'utf8'), GENERATED_SVG);
     } finally {
       delete process.env.MRLOGO_API_URL;
       delete process.env.MRLOGO_API_KEY;
@@ -653,11 +654,11 @@ describe('assets', () => {
   });
 
   test('reset: the flag resolves to kinds: bare = both, a value = that kind, unknown throws', () => {
-    expect(resolveResetKinds(undefined)).toStrictEqual([]);
-    expect(resolveResetKinds(true)).toStrictEqual(['logos', 'templates']);
-    expect(resolveResetKinds('templates')).toStrictEqual(['templates']);
-    expect(resolveResetKinds('templates,logos')).toStrictEqual(['logos', 'templates']);
-    expect(() => resolveResetKinds('logo')).toThrow(/Unknown --reset-assets kind\(s\): logo/);
+    assert.deepStrictEqual(resolveResetKinds(undefined), []);
+    assert.deepStrictEqual(resolveResetKinds(true), ['logos', 'templates']);
+    assert.deepStrictEqual(resolveResetKinds('templates'), ['templates']);
+    assert.deepStrictEqual(resolveResetKinds('templates,logos'), ['logos', 'templates']);
+    assert.throws(() => resolveResetKinds('logo'), { message: /Unknown --reset-assets kind\(s\): logo/ });
   });
 
   test('reset: clearing one kind leaves the other kind and the brand sources alone', async () => {
@@ -668,20 +669,20 @@ describe('assets', () => {
 
     const logos = resetAssetsCache({ outDir, kinds: ['logos'] });
 
-    expect(logos.removed.includes('logo/brandmark')).toBeTruthy();
-    expect(logos.removed.includes('social/brandmark')).toBeTruthy();
-    expect(logos.removed.includes(path.join('app', 'macos', 'icon.icns'))).toBeTruthy();
+    assert.ok(logos.removed.includes('logo/brandmark'));
+    assert.ok(logos.removed.includes('social/brandmark'));
+    assert.ok(logos.removed.includes(path.join('app', 'macos', 'icon.icns')));
     // The templates kind's export survives; only it is left
-    expect(derivedFiles(root)).toStrictEqual(['app/macos/icon.png']);
+    assert.deepStrictEqual(derivedFiles(root), ['app/macos/icon.png']);
 
     const templates = resetAssetsCache({ outDir, kinds: ['templates'] });
 
-    expect(templates.removed.includes(path.join('app', 'macos', 'icon.png'))).toBeTruthy();
-    expect(derivedFiles(root)).toStrictEqual([]);
+    assert.ok(templates.removed.includes(path.join('app', 'macos', 'icon.png')));
+    assert.deepStrictEqual(derivedFiles(root), []);
 
     // Only .omega/assets/ is cache: the brand's committed sources are never touched
-    expect(fs.existsSync(path.join(root, 'assets', 'logo', 'brandmark.svg'))).toBeTruthy();
-    expect(fs.existsSync(path.join(root, 'assets', 'templates', 'app-macos-icon.psd'))).toBeTruthy();
+    assert.ok(fs.existsSync(path.join(root, 'assets', 'logo', 'brandmark.svg')));
+    assert.ok(fs.existsSync(path.join(root, 'assets', 'templates', 'app-macos-icon.psd')));
   });
 
   test('assets: --reset-assets regenerates the derived set a converged rerun skips', async () => {
@@ -693,19 +694,19 @@ describe('assets', () => {
 
     // Timestamps alone: the rerun has nothing to do
     const converged = await runService(root, brandConfig());
-    expect(converged.output.process.synced).toBe(true);
-    expect(mtimes(root, files)).toStrictEqual(before);
+    assert.strictEqual(converged.output.process.synced, true);
+    assert.deepStrictEqual(mtimes(root, files), before);
 
     // Forced: the cache is cleared, so the same walk rebuilds every file
     const forced = await runService(root, brandConfig(), { options: { resetAssets: true } });
 
-    expect(forced.status).toBe('success');
-    expect(derivedFiles(root)).toStrictEqual(files);
-    expect(forced.output.process.generated).toBe(20);
-    expect(forced.output.icons.generated).toBe(2);
-    expect(forced.output.socialIcons.generated).toBe(4);
+    assert.strictEqual(forced.status, 'success');
+    assert.deepStrictEqual(derivedFiles(root), files);
+    assert.strictEqual(forced.output.process.generated, 20);
+    assert.strictEqual(forced.output.icons.generated, 2);
+    assert.strictEqual(forced.output.socialIcons.generated, 4);
     const after = mtimes(root, files);
-    expect(files.filter((_, index) => after[index] === before[index]).length).toBe(0);
+    assert.strictEqual(files.filter((_, index) => after[index] === before[index]).length, 0);
   });
 
   test('assets: --reset-assets=templates re-exports the PSD and leaves the logo variants fresh', async () => {
@@ -719,13 +720,13 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig(), { options: { resetAssets: 'templates' } });
 
-    expect(result.status).toBe('success');
-    expect(result.output.templates.processed).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.templates.processed, 1);
     // The PSD is brand collateral, not cache: it is re-processed, never re-seeded
-    expect(result.output.templates.seeded).toBe(0);
-    expect(result.output.process.synced).toBe(true);
-    expect(fs.statSync(logoSvg).mtimeMs).toBe(before.logo);
-    expect(fs.statSync(iconPng).mtimeMs > before.icon).toBeTruthy();
+    assert.strictEqual(result.output.templates.seeded, 0);
+    assert.strictEqual(result.output.process.synced, true);
+    assert.strictEqual(fs.statSync(logoSvg).mtimeMs, before.logo);
+    assert.ok(fs.statSync(iconPng).mtimeMs > before.icon);
   });
 
   test('assets: a dry run reports the reset and deletes nothing', async () => {
@@ -737,9 +738,9 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig(), { options: { resetAssets: true, dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(derivedFiles(root)).toStrictEqual(files);
-    expect(mtimes(root, files)).toStrictEqual(before);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(derivedFiles(root), files);
+    assert.deepStrictEqual(mtimes(root, files), before);
   });
 
   // ─── Reconcile: writes delete what the sources no longer derive (#636) ───────
@@ -754,9 +755,9 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig());
 
-    expect(result.status).toBe('success');
-    expect(result.output.reconcile.removed).toBe(2);
-    expect(derivedFiles(root)).toStrictEqual(files);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.reconcile.removed, 2);
+    assert.deepStrictEqual(derivedFiles(root), files);
   });
 
   test('reconcile: only the operations\' own output dirs are swept', async () => {
@@ -769,15 +770,15 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig());
 
-    expect(result.output.reconcile.removed).toBe(0);
-    expect(fs.existsSync(outside)).toBeTruthy();
+    assert.strictEqual(result.output.reconcile.removed, 0);
+    assert.ok(fs.existsSync(outside));
   });
 
   test('reconcile: dropping a logo source removes everything it derived, and only that', async () => {
     const root = stageBrand();
     stageFont(root);
     await runService(root, brandConfig({ font: 'TestFont-Regular' }));
-    expect(derivedFiles(root).some((file) => file.startsWith('logo/wordmark/'))).toBeTruthy();
+    assert.ok(derivedFiles(root).some((file) => file.startsWith('logo/wordmark/')));
 
     // The brand drops the wordmark source; no brand.font, so logo-gen (missing-only)
     // has nothing to regenerate it from
@@ -785,20 +786,20 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig());
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     // 2 SVGs + 5 sizes × 2 variants
-    expect(result.output.reconcile.removed).toBe(12);
+    assert.strictEqual(result.output.reconcile.removed, 12);
     const files = derivedFiles(root);
-    expect(!files.some((file) => file.startsWith('logo/wordmark/'))).toBeTruthy();
-    expect(files.some((file) => file.startsWith('logo/combomark/'))).toBeTruthy();
-    expect(files.includes('logo/brandmark/color-x.svg')).toBeTruthy();
+    assert.ok(!files.some((file) => file.startsWith('logo/wordmark/')));
+    assert.ok(files.some((file) => file.startsWith('logo/combomark/')));
+    assert.ok(files.includes('logo/brandmark/color-x.svg'));
   });
 
   test('reconcile: a removed PSD takes its exports with it, the app icon stays', async () => {
     const root = stageBrand();
     stageCompany(root, { 'app-macos-icon': fixturePsd(1024, 1024) });
     await runService(root, brandConfig());
-    expect(derivedFiles(root).includes('app/macos/icon.png')).toBeTruthy();
+    assert.ok(derivedFiles(root).includes('app/macos/icon.png'));
 
     // Drop the brand's PSD and the company key that would re-seed it
     fs.rmSync(path.join(root, 'assets', 'templates', 'app-macos-icon.psd'));
@@ -806,10 +807,10 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig());
 
-    expect(result.output.reconcile.removed).toBe(1);
+    assert.strictEqual(result.output.reconcile.removed, 1);
     const files = derivedFiles(root);
-    expect(!files.includes('app/macos/icon.png')).toBeTruthy();
-    expect(files.includes('app/macos/icon.icns')).toBeTruthy();
+    assert.ok(!files.includes('app/macos/icon.png'));
+    assert.ok(files.includes('app/macos/icon.icns'));
   });
 
   test('reconcile: set → unset → rerun converges once and stays converged', async () => {
@@ -819,15 +820,15 @@ describe('assets', () => {
 
     fs.rmSync(path.join(root, 'assets', 'logo', 'wordmark.svg'));
     const unset = await runService(root, brandConfig());
-    expect(unset.output.reconcile.removed).toBe(12);
+    assert.strictEqual(unset.output.reconcile.removed, 12);
 
     const files = derivedFiles(root);
     const before = mtimes(root, files);
     const rerun = await runService(root, brandConfig());
 
-    expect(rerun.output.reconcile.removed).toBe(0);
-    expect(derivedFiles(root)).toStrictEqual(files);
-    expect(mtimes(root, files)).toStrictEqual(before);
+    assert.strictEqual(rerun.output.reconcile.removed, 0);
+    assert.deepStrictEqual(derivedFiles(root), files);
+    assert.deepStrictEqual(mtimes(root, files), before);
   });
 
   test('reconcile: a dry run names the leftovers and deletes nothing', async () => {
@@ -839,8 +840,8 @@ describe('assets', () => {
 
     const result = await runService(root, brandConfig(), { options: { dryRun: true } });
 
-    expect(result.output.reconcile.planned).toBe(1);
-    expect(fs.existsSync(stray)).toBeTruthy();
+    assert.strictEqual(result.output.reconcile.planned, 1);
+    assert.ok(fs.existsSync(stray));
   });
 
   test('brandmark: operator SA ensures the brand\'s own product user and generates with ITS api key', async () => {
@@ -866,11 +867,11 @@ describe('assets', () => {
     try {
       const result = await runService(root, config, { context });
 
-      expect(result.status).toBe('success');
-      expect(lookups).toStrictEqual(['support@fixture-brand.test']);
-      expect(reads).toStrictEqual(['users/mrlogo-uid-1']);
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(lookups, ['support@fixture-brand.test']);
+      assert.deepStrictEqual(reads, ['users/mrlogo-uid-1']);
       const post = api.requests.find((r) => r.method === 'POST');
-      expect(post.authorization).toBe('Bearer pk-fixture-brand-key');
+      assert.strictEqual(post.authorization, 'Bearer pk-fixture-brand-key');
     } finally {
       delete process.env.MRLOGO_API_URL;
       api.server.close();

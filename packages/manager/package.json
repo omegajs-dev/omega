@@ -78,7 +78,7 @@
     "@omega.js/config": "*",
     "@omega.js/devkit": "*",
     "prepare-package": "^2.2.0",
-    "workkit-core": "^0.111.4"
+    "workkit-core": "^0.112.0"
   },
   "engines": {
     "node": ">=24"

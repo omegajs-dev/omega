@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { registerHooks } = require('node:module');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -110,8 +111,8 @@ describe('session-moments', () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
-      expect(listeners('document', 'visibilitychange').length, 'ONE registration per Omega instance').toBe(1);
-      expect(listeners('window', 'online').length >= 1, 'the network coming back is the second moment').toBeTruthy();
+      assert.strictEqual(listeners('document', 'visibilitychange').length, 1, 'ONE registration per Omega instance');
+      assert.ok(listeners('window', 'online').length >= 1, 'the network coming back is the second moment');
     });
 
     test('Omega: the session probe\'s moments of doubt (#798) > should probe when the tab comes back into view, and not while it is hidden', async () => {
@@ -121,15 +122,15 @@ describe('session-moments', () => {
       global.document.visibilityState = 'hidden';
       dispatch('document', 'visibilitychange');
       await flush();
-      expect(calls.getIdToken.length, 'a tab going away asks nothing').toBe(0);
+      assert.strictEqual(calls.getIdToken.length, 0, 'a tab going away asks nothing');
 
       global.document.visibilityState = 'visible';
       dispatch('document', 'visibilitychange');
       await flush();
 
-      expect(calls.getIdToken.length, 'the tab coming back re-asks the Auth server').toBe(1);
-      expect(calls.getIdToken[0].force, 'and it is the FORCED refresh').toBe(true);
-      expect(calls.signOut, 'a revoked session signs out, and the emission drives the policy listener').toBe(1);
+      assert.strictEqual(calls.getIdToken.length, 1, 'the tab coming back re-asks the Auth server');
+      assert.strictEqual(calls.getIdToken[0].force, true, 'and it is the FORCED refresh');
+      assert.strictEqual(calls.signOut, 1, 'a revoked session signs out, and the emission drives the policy listener');
     });
 
     test('Omega: the session probe\'s moments of doubt (#798) > should probe when the network comes back', async () => {
@@ -139,8 +140,8 @@ describe('session-moments', () => {
       dispatch('window', 'online');
       await flush();
 
-      expect(calls.getIdToken.length, 'exactly one of the online listeners is the probe').toBe(1);
-      expect(calls.signOut).toBe(1);
+      assert.strictEqual(calls.getIdToken.length, 1, 'exactly one of the online listeners is the probe');
+      assert.strictEqual(calls.signOut, 1);
     });
   }
 });

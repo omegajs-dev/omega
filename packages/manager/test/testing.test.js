@@ -8,7 +8,8 @@
  * working-tree and GitHub Actions outcomes, the dry-run zero-network
  * guarantee, and the honest error on missing build output.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -31,14 +32,14 @@ const GH_CMD = 'gh run list --repo sandbox-org/fixture-brand-omega --limit 1 --j
 describe('testing', () => {
   // ─── Registry / lib units ────────────────────────────────────────────────────
   test('testing: last in SERVICE_ORDER, with the target-checks operation', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.length - 1]).toBe('testing');
-    expect(OPERATIONS.testing).toStrictEqual([{ name: 'target-checks', ensure: true }]);
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.length - 1], 'testing');
+    assert.deepStrictEqual(OPERATIONS.testing, [{ name: 'target-checks', ensure: true }]);
   });
 
   test('compareVersions: numeric x.y.z ordering', () => {
-    expect(compareVersions('1.2.3', '1.2.3')).toBe(0);
-    expect(compareVersions('1.2.3', '1.10.0')).toBe(-1);
-    expect(compareVersions('2.0.0', '1.99.99')).toBe(1);
+    assert.strictEqual(compareVersions('1.2.3', '1.2.3'), 0);
+    assert.strictEqual(compareVersions('1.2.3', '1.10.0'), -1);
+    assert.strictEqual(compareVersions('2.0.0', '1.99.99'), 1);
   });
 
   test('installedVersion: resolves through the node_modules climb, null when absent', () => {
@@ -46,8 +47,8 @@ describe('testing', () => {
     const entry = stageWebTarget(root, { installed: '1.4.2' });
 
     // From a nested dir inside the target, the climb still finds it
-    expect(installedVersion(join(entry.path, 'dist'), '@omega.js/web')).toBe('1.4.2');
-    expect(installedVersion(entry.path, 'no-such-package')).toBe(null);
+    assert.strictEqual(installedVersion(join(entry.path, 'dist'), '@omega.js/web'), '1.4.2');
+    assert.strictEqual(installedVersion(entry.path, 'no-such-package'), null);
   });
 
   // ─── Full stack all-green ────────────────────────────────────────────────────
@@ -69,8 +70,8 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('success');
-    expect(report.output).toStrictEqual({
+    assert.strictEqual(report.status, 'success');
+    assert.deepStrictEqual(report.output, {
       results: {
         passed: [
           'web: package.json',
@@ -93,8 +94,8 @@ describe('testing', () => {
 
     // One fetch per URL, one npm view per package (deployed check hits the
     // cache), git scoped to the brand root
-    expect(fetch.calls).toStrictEqual([HOMEPAGE, API_URL]);
-    expect(exec.calls).toStrictEqual([
+    assert.deepStrictEqual(fetch.calls, [HOMEPAGE, API_URL]);
+    assert.deepStrictEqual(exec.calls, [
       ['npm view @omega.js/web version', null],
       ['npm view @omega.js/backend version', null],
       [GIT_CMD, root],
@@ -110,8 +111,8 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('warned');
-    expect(report.output.results.warned).toStrictEqual([
+    assert.strictEqual(report.status, 'warned');
+    assert.deepStrictEqual(report.output.results.warned, [
       { name: 'web: @omega.js/web', warning: 'outdated (1.0.0 → 1.2.0)' },
     ]);
   });
@@ -127,9 +128,9 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('success');
-    expect(!report.output.results.passed.includes('web: @omega.js/web')).toBeTruthy();
-    expect(report.output.results.warned).toStrictEqual([]);
+    assert.strictEqual(report.status, 'success');
+    assert.ok(!report.output.results.passed.includes('web: @omega.js/web'));
+    assert.deepStrictEqual(report.output.results.warned, []);
   });
 
   test('testing: framework declared via file: but not installed → dim note, npm never consulted', async () => {
@@ -140,8 +141,8 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('success');
-    expect(exec.calls).toStrictEqual([[GIT_CMD, root]]);
+    assert.strictEqual(report.status, 'success');
+    assert.deepStrictEqual(exec.calls, [[GIT_CMD, root]]);
   });
 
   // ─── Homepage ────────────────────────────────────────────────────────────────
@@ -154,12 +155,12 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('error');
-    expect(fetch.calls).toStrictEqual([HOMEPAGE, HOMEPAGE, HOMEPAGE]);
-    expect(report.output.results.failed).toStrictEqual([
+    assert.strictEqual(report.status, 'error');
+    assert.deepStrictEqual(fetch.calls, [HOMEPAGE, HOMEPAGE, HOMEPAGE]);
+    assert.deepStrictEqual(report.output.results.failed, [
       { name: 'web: homepage', error: `${HOMEPAGE} → getaddrinfo ENOTFOUND fixture-brand.test` },
     ]);
-    expect(report.error).toMatch(/web: homepage/);
+    assert.match(report.error, /web: homepage/);
   });
 
   test('testing: homepage 500 then 200 — non-2xx retries and recovers', async () => {
@@ -170,9 +171,9 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('success');
-    expect(fetch.calls).toStrictEqual([HOMEPAGE, HOMEPAGE]);
-    expect(report.output.results.passed.includes('web: homepage')).toBeTruthy();
+    assert.strictEqual(report.status, 'success');
+    assert.deepStrictEqual(fetch.calls, [HOMEPAGE, HOMEPAGE]);
+    assert.ok(report.output.results.passed.includes('web: homepage'));
   });
 
   // ─── API health ──────────────────────────────────────────────────────────────
@@ -184,8 +185,8 @@ describe('testing', () => {
 
     const report = await runService(brandConfig({ cloud: { shared: true }, targets: { backend: { type: 'backend' } } }), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('success');
-    expect(fetch.calls).toStrictEqual([]);
+    assert.strictEqual(report.status, 'success');
+    assert.deepStrictEqual(fetch.calls, []);
   });
 
   test('testing: a brand on a default Pages host probes its API at the project\'s Cloud Functions address', async () => {
@@ -202,8 +203,8 @@ describe('testing', () => {
 
     const report = await runService(config, { root, targets, fetch, exec });
 
-    expect(fetch.calls).toStrictEqual([healthUrl]);
-    expect(report.output.results.passed).toContain('backend: API health');
+    assert.deepStrictEqual(fetch.calls, [healthUrl]);
+    assert.ok(report.output.results.passed.includes('backend: API health'));
   });
 
   test('testing: a brand on a default Pages host with no project id skips the API health with the one reason, zero fetches', async () => {
@@ -226,8 +227,8 @@ describe('testing', () => {
       console.log = original;
     }
 
-    expect(fetch.calls).toStrictEqual([]);
-    expect(lines.some((line) => line.includes(PAGES_REASON)), 'the skip names the default-address reason').toBe(true);
+    assert.deepStrictEqual(fetch.calls, []);
+    assert.strictEqual(lines.some((line) => line.includes(PAGES_REASON)), true, 'the skip names the default-address reason');
   });
 
   test('testing: deployed backend older than npm latest → warned', async () => {
@@ -238,8 +239,8 @@ describe('testing', () => {
 
     const report = await runService(brandConfig({ targets: { backend: { type: 'backend' } } }), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('warned');
-    expect(report.output.results.warned).toStrictEqual([
+    assert.strictEqual(report.status, 'warned');
+    assert.deepStrictEqual(report.output.results.warned, [
       { name: 'backend: deployed backend', warning: 'outdated (5.0.0 → 5.9.0)' },
     ]);
   });
@@ -253,9 +254,9 @@ describe('testing', () => {
 
     const report = await runService(brandConfig({ targets: { backend: { type: 'backend' } } }), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('error');
-    expect(fetch.calls).toStrictEqual([API_URL, API_URL, API_URL]);
-    expect(report.output.results.failed).toStrictEqual([
+    assert.strictEqual(report.status, 'error');
+    assert.deepStrictEqual(fetch.calls, [API_URL, API_URL, API_URL]);
+    assert.deepStrictEqual(report.output.results.failed, [
       { name: 'backend: API health', error: `${API_URL} → 503` },
     ]);
   });
@@ -272,11 +273,11 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('warned');
-    expect(report.output.results.failed).toStrictEqual([]);
+    assert.strictEqual(report.status, 'warned');
+    assert.deepStrictEqual(report.output.results.failed, []);
     const nudges = report.output.results.warned.filter((w) => /not deployed yet/.test(w.warning));
-    expect(nudges.map((w) => w.name)).toStrictEqual(['web: homepage', 'backend: API health']);
-    expect(nudges[0].warning).toMatch(/omega deploy/);
+    assert.deepStrictEqual(nudges.map((w) => w.name), ['web: homepage', 'backend: API health']);
+    assert.match(nudges[0].warning, /omega deploy/);
   });
 
   test('testing: record-less brand with a LIVE site passes and ADOPTS the deploy record', async () => {
@@ -287,9 +288,9 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('success');
+    assert.strictEqual(report.status, 'success');
     const records = jetpack.read(join(root, '.omega', 'state.json'), 'json').deploy;
-    expect(records.web.adopted, 'live hit on a record-less brand writes the record (fresh clones self-heal)').toBe(true);
+    assert.strictEqual(records.web.adopted, true, 'live hit on a record-less brand writes the record (fresh clones self-heal)');
   });
 
   test('testing: no brand.url → homepage and API health warn, zero fetches', async () => {
@@ -302,9 +303,9 @@ describe('testing', () => {
     delete config.brand.url;
     const report = await runService(config, { root, targets, fetch, exec });
 
-    expect(report.status).toBe('warned');
-    expect(fetch.calls).toStrictEqual([]);
-    expect(report.output.results.warned.map((w) => w.name)).toStrictEqual([
+    assert.strictEqual(report.status, 'warned');
+    assert.deepStrictEqual(fetch.calls, []);
+    assert.deepStrictEqual(report.output.results.warned.map((w) => w.name), [
       'web: homepage',
       'backend: API health',
     ]);
@@ -319,8 +320,8 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('warned');
-    expect(report.output.results.warned).toStrictEqual([
+    assert.strictEqual(report.status, 'warned');
+    assert.deepStrictEqual(report.output.results.warned, [
       { name: 'working tree', warning: '2 uncommitted files' },
     ]);
   });
@@ -331,7 +332,7 @@ describe('testing', () => {
     // the first line's leading status column before the fixed-offset slice.
     const files = parseWorkingTree(' M targets/omega-brand/config/omega.json5\n?? notes.txt\nA  src/new.js\n');
 
-    expect(files).toStrictEqual([
+    assert.deepStrictEqual(files, [
       { status: 'M', file: 'targets/omega-brand/config/omega.json5' },
       { status: '??', file: 'notes.txt' },
       { status: 'A', file: 'src/new.js' },
@@ -346,13 +347,13 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('success');
+    assert.strictEqual(report.status, 'success');
     const names = [
       ...report.output.results.passed,
       ...report.output.results.warned.map((w) => w.name),
       ...report.output.results.failed.map((f) => f.name),
     ];
-    expect(!names.includes('working tree')).toBeTruthy();
+    assert.ok(!names.includes('working tree'));
   });
 
   test('testing: GitHub Actions success, the exact gh command on `<brand.id>-omega`', async () => {
@@ -366,9 +367,9 @@ describe('testing', () => {
 
     const report = await runService(brandConfig({ repo: { provider: 'github', owner: 'sandbox-org' } }), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('success');
-    expect(report.output.results.passed.includes('GitHub Actions')).toBeTruthy();
-    expect(exec.calls.some(([cmd]) => cmd === GH_CMD)).toBeTruthy();
+    assert.strictEqual(report.status, 'success');
+    assert.ok(report.output.results.passed.includes('GitHub Actions'));
+    assert.ok(exec.calls.some(([cmd]) => cmd === GH_CMD));
   });
 
   test('testing: the run list reads the brand\'s OWN owner, whichever it is (#883)', async () => {
@@ -386,8 +387,8 @@ describe('testing', () => {
       { root, targets, fetch, exec },
     );
 
-    expect(report.status).toBe('success');
-    expect(exec.calls.some(([c]) => c === cmd)).toBeTruthy();
+    assert.strictEqual(report.status, 'success');
+    assert.ok(exec.calls.some(([c]) => c === cmd));
   });
 
   test('testing: failed GitHub Actions run → error', async () => {
@@ -401,8 +402,8 @@ describe('testing', () => {
 
     const report = await runService(brandConfig({ repo: { provider: 'github', owner: 'sandbox-org' } }), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('error');
-    expect(report.output.results.failed).toStrictEqual([
+    assert.strictEqual(report.status, 'error');
+    assert.deepStrictEqual(report.output.results.failed, [
       { name: 'GitHub Actions', error: 'Build → failure' },
     ]);
   });
@@ -417,8 +418,8 @@ describe('testing', () => {
       fetch: fakeFetch({ [HOMEPAGE]: { status: 200 } }),
       exec: fakeExec({ [GIT_CMD]: '', [GH_CMD]: '[{"status":"in_progress","conclusion":null,"name":"Build"}]' }),
     });
-    expect(inProgress.status).toBe('warned');
-    expect(inProgress.output.results.warned).toStrictEqual([
+    assert.strictEqual(inProgress.status, 'warned');
+    assert.deepStrictEqual(inProgress.output.results.warned, [
       { name: 'GitHub Actions', warning: 'Build → in progress' },
     ]);
 
@@ -428,7 +429,7 @@ describe('testing', () => {
       fetch: fakeFetch({ [HOMEPAGE]: { status: 200 } }),
       exec: fakeExec({ [GIT_CMD]: '', [GH_CMD]: new Error('gh: command not found') }),
     });
-    expect(unavailable.status).toBe('success');
+    assert.strictEqual(unavailable.status, 'success');
   });
 
   // ─── Dry run / local failures ────────────────────────────────────────────────
@@ -446,11 +447,11 @@ describe('testing', () => {
       { root, targets, fetch, exec, options: { dryRun: true } },
     );
 
-    expect(report.status).toBe('success');
+    assert.strictEqual(report.status, 'success');
     // No fetches; the only subprocess is the local git status
-    expect(fetch.calls).toStrictEqual([]);
-    expect(exec.calls).toStrictEqual([[GIT_CMD, root]]);
-    expect(report.output.results.passed).toStrictEqual([
+    assert.deepStrictEqual(fetch.calls, []);
+    assert.deepStrictEqual(exec.calls, [[GIT_CMD, root]]);
+    assert.deepStrictEqual(report.output.results.passed, [
       'web: package.json',
       'web: build output',
       'backend: package.json',
@@ -468,8 +469,8 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('error');
-    expect(report.output.results.failed).toStrictEqual([
+    assert.strictEqual(report.status, 'error');
+    assert.deepStrictEqual(report.output.results.failed, [
       { name: 'web: build output', error: 'dist/index.html missing — run the update service' },
     ]);
   });
@@ -486,8 +487,8 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch, exec });
 
-    expect(report.status).toBe('warned');
-    expect(report.warned).toStrictEqual([
+    assert.strictEqual(report.status, 'warned');
+    assert.deepStrictEqual(report.warned, [
       {
         operation: 'target-checks',
         reason: 'web: @omega.js/web: outdated (1.0.0 → 1.2.0); working tree: 2 uncommitted files',

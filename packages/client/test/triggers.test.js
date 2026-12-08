@@ -11,7 +11,8 @@
  * convention: Node has no DOM and the package pulls in no jsdom), and the
  * closest() here is a real parent-chain walk, not a stub of a match.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 require('./setup.js');
 
 // ─── The minimum DOM the module touches ───
@@ -102,11 +103,11 @@ describe('triggers', () => {
       beforeEachHook();
       triggers.register('demo', () => {});
 
-      expect(typeof click, 'the delegated click handler is attached').toBe('function');
-      expect(listenerCount).toBe(1);
+      assert.strictEqual(typeof click, 'function', 'the delegated click handler is attached');
+      assert.strictEqual(listenerCount, 1);
 
       triggers.register('other', () => {});
-      expect(listenerCount, 'a second registration reuses the ONE listener').toBe(1);
+      assert.strictEqual(listenerCount, 1, 'a second registration reuses the ONE listener');
 
       console.warn = originalWarn;
     });
@@ -123,11 +124,11 @@ describe('triggers', () => {
 
       click(event);
 
-      expect(calls.length, 'the handler ran for a click on the child icon').toBe(1);
-      expect(calls[0][0], 'handler gets the event').toBe(event);
-      expect(calls[0][1], 'handler gets the TRIGGER element, not the click target').toBe(button);
-      expect(event.prevented, 'the framework owns the click: default suppressed').toBe(true);
-      expect(event.stopped, 'the framework owns the click: propagation stopped').toBe(true);
+      assert.strictEqual(calls.length, 1, 'the handler ran for a click on the child icon');
+      assert.strictEqual(calls[0][0], event, 'handler gets the event');
+      assert.strictEqual(calls[0][1], button, 'handler gets the TRIGGER element, not the click target');
+      assert.strictEqual(event.prevented, true, 'the framework owns the click: default suppressed');
+      assert.strictEqual(event.stopped, true, 'the framework owns the click: propagation stopped');
 
       console.warn = originalWarn;
     });
@@ -142,14 +143,14 @@ describe('triggers', () => {
       for (const classNames of [['uj-password-toggle'], ['password-toggle'], ['btn']]) {
         const event = makeClick(makeElement(classNames));
         click(event);
-        expect(event.prevented, `${classNames.join('.')} is not a trigger`).toBe(false);
+        assert.strictEqual(event.prevented, false, `${classNames.join('.')} is not a trigger`);
       }
 
-      expect(ran, 'no handler ran').toBe(0);
+      assert.strictEqual(ran, 0, 'no handler ran');
 
       const event = makeClick(makeElement(['omega-password-toggle']));
       click(event);
-      expect(ran, 'the omega- prefixed class does fire it').toBe(1);
+      assert.strictEqual(ran, 1, 'the omega- prefixed class does fire it');
 
       console.warn = originalWarn;
     });
@@ -159,14 +160,14 @@ describe('triggers', () => {
       beforeEachHook();
       const ran = [];
       triggers.register('replaceme', () => ran.push('first'));
-      expect(warnings, 'a fresh name warns about nothing').toStrictEqual([]);
+      assert.deepStrictEqual(warnings, [], 'a fresh name warns about nothing');
 
       triggers.register('replaceme', () => ran.push('second'));
-      expect(warnings.length, 'the replacement warns').toBe(1);
-      expect(warnings[0]).toMatch(/Trigger "replaceme" re-registered/);
+      assert.strictEqual(warnings.length, 1, 'the replacement warns');
+      assert.match(warnings[0], /Trigger "replaceme" re-registered/);
 
       click(makeClick(makeElement(['omega-replaceme'])));
-      expect(ran, 'only the new handler ran').toStrictEqual(['second']);
+      assert.deepStrictEqual(ran, ['second'], 'only the new handler ran');
 
       console.warn = originalWarn;
     });
@@ -174,7 +175,7 @@ describe('triggers', () => {
     test('triggers > rejects a non-function handler', async () => {
       await beforeHook();
       beforeEachHook();
-      expect(() => triggers.register('bogus', 'nope')).toThrow(/needs a handler function/);
+      assert.throws(() => triggers.register('bogus', 'nope'), { message: /needs a handler function/ });
 
       console.warn = originalWarn;
     });
@@ -196,9 +197,9 @@ describe('triggers', () => {
       console.error = originalError;
       console.warn = originalWarn;
 
-      expect(sibling, 'the sibling trigger on the same element still ran').toBe(1);
-      expect(errors.length).toBe(1);
-      expect(errors[0]).toMatch(/Trigger "boom" failed/);
+      assert.strictEqual(sibling, 1, 'the sibling trigger on the same element still ran');
+      assert.strictEqual(errors.length, 1);
+      assert.match(errors[0], /Trigger "boom" failed/);
     });
   }
 });

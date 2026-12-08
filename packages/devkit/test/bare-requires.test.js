@@ -4,7 +4,8 @@
  * both fixes: declare it, or load the framework's copy through the caller's
  * door. Never an error.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -44,12 +45,12 @@ describe('bare-requires: the framework flag and the nudge', () => {
     const root = project("const jetpack = require('fs-jetpack');\n");
 
     const findings = collectBareRequires(root, { srcDir: 'src', frameworkRoot });
-    expect(findings.length, 'one undeclared package, one finding').toBe(1);
-    expect(findings[0].framework, 'the framework declares it').toBe(true);
+    assert.strictEqual(findings.length, 1, 'one undeclared package, one finding');
+    assert.strictEqual(findings[0].framework, true, 'the framework declares it');
 
     const lines = [];
     await nudgeBareRequires({ root, srcDir: 'src', frameworkRoot, door: DOOR, warn: (line) => lines.push(line) });
-    expect(lines).toStrictEqual([
+    assert.deepStrictEqual(lines, [
       `${path.join('src', 'index.js')}:1: \`fs-jetpack\` is not declared in this project's package.json: declare it (\`npm install fs-jetpack\`), or load the framework's copy with omega.require('fs-jetpack')`,
     ]);
   });
@@ -59,15 +60,15 @@ describe('bare-requires: the framework flag and the nudge', () => {
     const root = project("const pad = require('left-pad');\n");
 
     const findings = collectBareRequires(root, { srcDir: 'src', frameworkRoot });
-    expect(findings.length).toBe(1);
-    expect(findings[0].framework, 'not the framework\'s package').toBeFalsy();
+    assert.strictEqual(findings.length, 1);
+    assert.ok(!findings[0].framework, 'not the framework\'s package');
 
     const lines = [];
     await nudgeBareRequires({ root, srcDir: 'src', frameworkRoot, door: DOOR, warn: (line) => lines.push(line) });
-    expect(lines.length).toBe(1);
-    expect(lines[0].startsWith(`${path.join('src', 'index.js')}:1: \`left-pad\``), lines[0]).toBe(true);
-    expect(lines[0], 'the fix is to declare it').toMatch(/npm install left-pad/);
-    expect(lines[0].includes('omega.require'), 'no framework copy to offer').toBe(false);
+    assert.strictEqual(lines.length, 1);
+    assert.strictEqual(lines[0].startsWith(`${path.join('src', 'index.js')}:1: \`left-pad\``), true, lines[0]);
+    assert.match(lines[0], /npm install left-pad/, 'the fix is to declare it');
+    assert.strictEqual(lines[0].includes('omega.require'), false, 'no framework copy to offer');
   });
 
   test('a declared package yields nothing, framework-declared or not', async () => {
@@ -77,12 +78,12 @@ describe('bare-requires: the framework flag and the nudge', () => {
       { 'fs-jetpack': '^4.0.0', 'left-pad': '^1.3.0' },
     );
 
-    expect(collectBareRequires(root, { srcDir: 'src', frameworkRoot }), 'a consumer-declared version always wins').toStrictEqual([]);
+    assert.deepStrictEqual(collectBareRequires(root, { srcDir: 'src', frameworkRoot }), [], 'a consumer-declared version always wins');
 
     const lines = [];
     const findings = await nudgeBareRequires({ root, srcDir: 'src', frameworkRoot, door: DOOR, warn: (line) => lines.push(line) });
-    expect(findings).toStrictEqual([]);
-    expect(lines).toStrictEqual([]);
+    assert.deepStrictEqual(findings, []);
+    assert.deepStrictEqual(lines, []);
   });
 
   test('the nudge warns once per finding and returns the findings', async () => {
@@ -92,11 +93,11 @@ describe('bare-requires: the framework flag and the nudge', () => {
     const lines = [];
     const findings = await nudgeBareRequires({ root, srcDir: 'src', frameworkRoot, door: DOOR, warn: (line) => lines.push(line) });
 
-    expect(findings.length, 'both undeclared packages').toBe(2);
-    expect(lines.length, 'one warning line per finding').toBe(2);
-    expect(findings.map((finding) => Boolean(finding.framework)).sort()).toStrictEqual([false, true]);
-    expect(lines.some((line) => line.includes("omega.require('fs-jetpack')"))).toBe(true);
-    expect(lines.some((line) => line.includes('`left-pad`'))).toBe(true);
+    assert.strictEqual(findings.length, 2, 'both undeclared packages');
+    assert.strictEqual(lines.length, 2, 'one warning line per finding');
+    assert.deepStrictEqual(findings.map((finding) => Boolean(finding.framework)).sort(), [false, true]);
+    assert.strictEqual(lines.some((line) => line.includes("omega.require('fs-jetpack')")), true);
+    assert.strictEqual(lines.some((line) => line.includes('`left-pad`')), true);
   });
 
   test('an ES module handler: each import form of a package is listed, a relative or node: import is not', async () => {
@@ -117,8 +118,8 @@ describe('bare-requires: the framework flag and the nudge', () => {
     const findings = await nudgeBareRequires({ root, srcDir: 'src', door: DOOR, warn: (line) => lines.push(line) });
     const file = path.join('src', 'index.js');
 
-    expect(findings.length, lines.join(' | ')).toBe(4);
-    expect(lines.map((line) => line.match(/^.*?:\d+: `[^`]+`/)[0]).sort()).toStrictEqual([
+    assert.strictEqual(findings.length, 4, lines.join(' | '));
+    assert.deepStrictEqual(lines.map((line) => line.match(/^.*?:\d+: `[^`]+`/)[0]).sort(), [
       `${file}:1: \`alpha-pkg\``,
       `${file}:2: \`@scope/beta-pkg\``,
       `${file}:3: \`gamma-pkg\``,
@@ -135,7 +136,7 @@ describe('bare-requires: the framework flag and the nudge', () => {
 
     const findings = collectBareRequires(root, { srcDir: 'src' });
 
-    expect(findings.map((finding) => `${finding.line} ${finding.module}`)).toStrictEqual([
+    assert.deepStrictEqual(findings.map((finding) => `${finding.line} ${finding.module}`), [
       '1 named-pkg',
       '2 star-pkg',
     ]);
@@ -153,7 +154,7 @@ describe('bare-requires: the framework flag and the nudge', () => {
 
     const findings = collectBareRequires(root, { srcDir: 'src' });
 
-    expect(findings.map((finding) => `${finding.line} ${finding.module}`)).toStrictEqual(['5 real-pkg']);
+    assert.deepStrictEqual(findings.map((finding) => `${finding.line} ${finding.module}`), ['5 real-pkg']);
   });
 
   test('the nudge never throws: an empty project warns nothing and returns no findings', async () => {
@@ -163,7 +164,7 @@ describe('bare-requires: the framework flag and the nudge', () => {
     const lines = [];
     const findings = await nudgeBareRequires({ root, srcDir: 'src', frameworkRoot, door: DOOR, warn: (line) => lines.push(line) });
 
-    expect(findings).toStrictEqual([]);
-    expect(lines).toStrictEqual([]);
+    assert.deepStrictEqual(findings, []);
+    assert.deepStrictEqual(lines, []);
   });
 });

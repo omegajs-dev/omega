@@ -3,7 +3,8 @@
  * `prices.amount` moves to `prices.once` inside its own product, the one key
  * every reader of a one-time price takes. Real files, the real command.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
 require('@omega.js/devkit/test/temp-home');
@@ -43,10 +44,10 @@ describe('migrate-prices', () => {
     const { text } = await runMigrate(brand, { execute: true });
 
     const parsed = JSON5.parse(readConfig(brand));
-    expect(parsed.payment.products[0].prices, 'the price moved, and the old key is gone').toStrictEqual({ once: 9.99 });
+    assert.deepStrictEqual(parsed.payment.products[0].prices, { once: 9.99 }, 'the price moved, and the old key is gone');
 
     const line = text.split('\n').find((entry) => entry.includes('prices.amount'));
-    expect(line && line.includes('prices.once'), `the line names both halves of the move: ${text}`).toBeTruthy();
+    assert.ok(line && line.includes('prices.once'), `the line names both halves of the move: ${text}`);
   });
 
   test('migrate --execute: a stray `amount` on a plan moves to `once` and the load then refuses it (#849)', async () => {
@@ -59,9 +60,9 @@ describe('migrate-prices', () => {
     await runMigrate(brand, { execute: true });
 
     const parsed = JSON5.parse(readConfig(brand));
-    expect(parsed.payment.products[0].prices, 'the row moved it like any other').toStrictEqual({ monthly: 9.99, once: 9.99 });
+    assert.deepStrictEqual(parsed.payment.products[0].prices, { monthly: 9.99, once: 9.99 }, 'the row moved it like any other');
 
     const { errors } = loadConfig(brand);
-    expect(errors.some((error) => error.includes('(plan) price "once"') && error.includes('monthly')), `the load refuses it, naming the cadence keys: ${errors.join(' | ')}`).toBeTruthy();
+    assert.ok(errors.some((error) => error.includes('(plan) price "once"') && error.includes('monthly')), `the load refuses it, naming the cadence keys: ${errors.join(' | ')}`);
   });
 });

@@ -6,7 +6,8 @@
  * and the browser proof. ESM like its siblings, required straight from dist
  * (require(esm)).
  */
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const path = require('path');
 const { createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -30,7 +31,7 @@ describe('motion', () => {
     test('motion > parseCountTarget > parses plain integers with grouping and suffixes', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(motion.parseCountTarget('12,400+')).toStrictEqual({
+      assert.deepStrictEqual(motion.parseCountTarget('12,400+'), {
         prefix: '',
         value: 12400,
         decimals: 0,
@@ -42,7 +43,7 @@ describe('motion', () => {
     test('motion > parseCountTarget > parses currency prefixes and decimals', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(motion.parseCountTarget('$1,234.56')).toStrictEqual({
+      assert.deepStrictEqual(motion.parseCountTarget('$1,234.56'), {
         prefix: '$',
         value: 1234.56,
         decimals: 2,
@@ -54,14 +55,14 @@ describe('motion', () => {
     test('motion > parseCountTarget > parses percentages and ratings', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(motion.parseCountTarget('99.98%')).toStrictEqual({
+      assert.deepStrictEqual(motion.parseCountTarget('99.98%'), {
         prefix: '',
         value: 99.98,
         decimals: 2,
         suffix: '%',
         grouped: false,
       });
-      expect(motion.parseCountTarget('4.9/5')).toStrictEqual({
+      assert.deepStrictEqual(motion.parseCountTarget('4.9/5'), {
         prefix: '',
         value: 4.9,
         decimals: 1,
@@ -73,8 +74,8 @@ describe('motion', () => {
     test('motion > parseCountTarget > returns null for text without a number', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(motion.parseCountTarget('Unlimited')).toBe(null);
-      expect(motion.parseCountTarget('')).toBe(null);
+      assert.strictEqual(motion.parseCountTarget('Unlimited'), null);
+      assert.strictEqual(motion.parseCountTarget(''), null);
     });
 
     test('motion > formatCount > round-trips the parsed target at full value', async () => {
@@ -82,7 +83,7 @@ describe('motion', () => {
       await beforeEachHook();
       for (const text of ['12,400+', '$1,234.56', '99.98%', '4.9/5', '200+', '2017', '120+']) {
         const target = motion.parseCountTarget(text);
-        expect(motion.formatCount(target, target.value)).toBe(text);
+        assert.strictEqual(motion.formatCount(target, target.value), text);
       }
     });
 
@@ -90,34 +91,34 @@ describe('motion', () => {
       await beforeHook();
       await beforeEachHook();
       const target = motion.parseCountTarget('50,000+');
-      expect(motion.formatCount(target, 12345.678)).toBe('12,346+');
+      assert.strictEqual(motion.formatCount(target, 12345.678), '12,346+');
     });
 
     test('motion > formatCount > never invents grouping the markup did not have (years stay years)', async () => {
       await beforeHook();
       await beforeEachHook();
       const year = motion.parseCountTarget('2017');
-      expect(motion.formatCount(year, 2017)).toBe('2017');
-      expect(motion.formatCount(year, 1234.5)).toBe('1235');
+      assert.strictEqual(motion.formatCount(year, 2017), '2017');
+      assert.strictEqual(motion.formatCount(year, 1234.5), '1235');
     });
 
     test('motion > marqueeCopies > clones the set until half the track covers the container', async () => {
       await beforeHook();
       await beforeEachHook();
       // 500px set in a 1400px container → 3 copies per half (1500 ≥ 1400)
-      expect(motion.marqueeCopies(500, 1400)).toBe(3);
+      assert.strictEqual(motion.marqueeCopies(500, 1400), 3);
       // exact fit needs no extra copy
-      expect(motion.marqueeCopies(700, 1400)).toBe(2);
+      assert.strictEqual(motion.marqueeCopies(700, 1400), 2);
       // a set already wider than the container needs one copy
-      expect(motion.marqueeCopies(1600, 1400)).toBe(1);
+      assert.strictEqual(motion.marqueeCopies(1600, 1400), 1);
     });
 
     test('motion > marqueeCopies > falls back to one copy when geometry is unmeasurable', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(motion.marqueeCopies(0, 1400)).toBe(1);
-      expect(motion.marqueeCopies(500, 0)).toBe(1);
-      expect(motion.marqueeCopies(NaN, 1400)).toBe(1);
+      assert.strictEqual(motion.marqueeCopies(0, 1400), 1);
+      assert.strictEqual(motion.marqueeCopies(500, 0), 1);
+      assert.strictEqual(motion.marqueeCopies(NaN, 1400), 1);
     });
 
     test('motion > rainbowColor > returns valid rgb channels and is deterministic', async () => {
@@ -126,9 +127,9 @@ describe('motion', () => {
       const a = motion.rainbowColor(100, 50, 1400, 2);
       const b = motion.rainbowColor(100, 50, 1400, 2);
 
-      expect(a).toStrictEqual(b);
+      assert.deepStrictEqual(a, b);
       a.forEach((channel) => {
-        expect(Number.isInteger(channel) && channel >= 0 && channel <= 255, `channel in range: ${channel}`).toBeTruthy();
+        assert.ok(Number.isInteger(channel) && channel >= 0 && channel <= 255, `channel in range: ${channel}`);
       });
     });
 
@@ -138,29 +139,29 @@ describe('motion', () => {
       // Same moment, positions a quarter-field apart → clearly different colors
       const left = motion.rainbowColor(0, 0, 1400, 0);
       const mid = motion.rainbowColor(700, 0, 1400, 0);
-      expect(left).not.toStrictEqual(mid);
+      assert.notDeepStrictEqual(left, mid);
     });
 
     test('motion > rainbowColor > lands exactly on the classy pastel stops at their positions', async () => {
       await beforeHook();
       await beforeEachHook();
       // pos = x / (width * 1.25) at t=0, y=0 → one segment every 1750/7 = 250px
-      expect(motion.rainbowColor(0, 0, 1400, 0), 'butter').toStrictEqual([0xf2, 0xd4, 0x78]);
-      expect(motion.rainbowColor(250, 0, 1400, 0), 'coral').toStrictEqual([0xf2, 0xa2, 0x88]);
-      expect(motion.rainbowColor(500, 0, 1400, 0), 'pink').toStrictEqual([0xf0, 0x94, 0xc2]);
-      expect(motion.rainbowColor(750, 0, 1400, 0), 'lavender').toStrictEqual([0xbd, 0x97, 0xf2]);
-      expect(motion.rainbowColor(1000, 0, 1400, 0), 'periwinkle').toStrictEqual([0x88, 0xb4, 0xf2]);
-      expect(motion.rainbowColor(1250, 0, 1400, 0), 'aqua').toStrictEqual([0x7f, 0xd9, 0xcf]);
-      expect(motion.rainbowColor(1500, 0, 1400, 0), 'soft green').toStrictEqual([0xa5, 0xe0, 0x8c]);
+      assert.deepStrictEqual(motion.rainbowColor(0, 0, 1400, 0), [0xf2, 0xd4, 0x78], 'butter');
+      assert.deepStrictEqual(motion.rainbowColor(250, 0, 1400, 0), [0xf2, 0xa2, 0x88], 'coral');
+      assert.deepStrictEqual(motion.rainbowColor(500, 0, 1400, 0), [0xf0, 0x94, 0xc2], 'pink');
+      assert.deepStrictEqual(motion.rainbowColor(750, 0, 1400, 0), [0xbd, 0x97, 0xf2], 'lavender');
+      assert.deepStrictEqual(motion.rainbowColor(1000, 0, 1400, 0), [0x88, 0xb4, 0xf2], 'periwinkle');
+      assert.deepStrictEqual(motion.rainbowColor(1250, 0, 1400, 0), [0x7f, 0xd9, 0xcf], 'aqua');
+      assert.deepStrictEqual(motion.rainbowColor(1500, 0, 1400, 0), [0xa5, 0xe0, 0x8c], 'soft green');
       // The last stop repeats the first, so the sweep wraps back to butter
-      expect(motion.rainbowColor(1750, 0, 1400, 0), 'wraps to butter').toStrictEqual([0xf2, 0xd4, 0x78]);
+      assert.deepStrictEqual(motion.rainbowColor(1750, 0, 1400, 0), [0xf2, 0xd4, 0x78], 'wraps to butter');
     });
 
     test('motion > rainbowColor > blends per channel between adjacent stops', async () => {
       await beforeHook();
       await beforeEachHook();
       // Halfway through the butter → coral segment
-      expect(motion.rainbowColor(125, 0, 1400, 0)).toStrictEqual([
+      assert.deepStrictEqual(motion.rainbowColor(125, 0, 1400, 0), [
         0xf2,
         Math.round((0xd4 + 0xa2) / 2),
         Math.round((0x78 + 0x88) / 2),
@@ -172,11 +173,11 @@ describe('motion', () => {
       await beforeEachHook();
       const now = motion.rainbowColor(300, 100, 1400, 0);
       const later = motion.rainbowColor(300, 100, 1400, 5);
-      expect(now, 'gradient moves over time').not.toStrictEqual(later);
+      assert.notDeepStrictEqual(now, later, 'gradient moves over time');
 
       // t*0.05 → a full hue cycle every 20s: same dot, same color again
       const cycled = motion.rainbowColor(300, 100, 1400, 20);
-      expect(now).toStrictEqual(cycled);
+      assert.deepStrictEqual(now, cycled);
     });
 
     test('motion > rainbowColor > fills a caller-supplied array without allocating (hot loop contract)', async () => {
@@ -184,7 +185,7 @@ describe('motion', () => {
       await beforeEachHook();
       const out = [0, 0, 0];
       const result = motion.rainbowColor(64, 64, 800, 1, out);
-      expect(result).toBe(out);
+      assert.strictEqual(result, out);
     });
 
     test('motion > createMotion > returns the engine surface and stays inert without a document', async () => {
@@ -192,9 +193,9 @@ describe('motion', () => {
       await beforeEachHook();
       const engine = motion.createMotion();
 
-      expect(typeof engine.start).toBe('function');
-      expect(typeof engine.stop).toBe('function');
-      expect(typeof engine.scan).toBe('function');
+      assert.strictEqual(typeof engine.start, 'function');
+      assert.strictEqual(typeof engine.stop, 'function');
+      assert.strictEqual(typeof engine.scan, 'function');
 
       // No document in the unit env — start()/scan()/stop() must not throw.
       engine.start();
@@ -252,11 +253,11 @@ describe('motion', () => {
           const video = makeVideo();
           scanWith(true, [video]);
 
-          expect(video.paused, 'the video is parked').toBe(true);
-          expect(video.pauseCalls, 'paused by the engine, not by luck').toBe(1);
-          expect(video.autoplay, 'and it will not restart itself').toBe(false);
-          expect(video.hasAttribute('autoplay'), 'the attribute goes with it').toBe(false);
-          expect(video.controls, 'the visitor gets the controls to start it themselves').toBe(true);
+          assert.strictEqual(video.paused, true, 'the video is parked');
+          assert.strictEqual(video.pauseCalls, 1, 'paused by the engine, not by luck');
+          assert.strictEqual(video.autoplay, false, 'and it will not restart itself');
+          assert.strictEqual(video.hasAttribute('autoplay'), false, 'the attribute goes with it');
+          assert.strictEqual(video.controls, true, 'the visitor gets the controls to start it themselves');
         });
 
         test('motion > reduced-motion video park (#499) > leaves an autoplaying video alone when the visitor asked for nothing', async () => {
@@ -265,10 +266,10 @@ describe('motion', () => {
           const video = makeVideo();
           scanWith(false, [video]);
 
-          expect(video.paused, 'the authored playback stands').toBe(false);
-          expect(video.pauseCalls, 'nothing paused it').toBe(0);
-          expect(video.autoplay, 'autoplay survives').toBe(true);
-          expect(video.controls, 'and a controls-off band stays clean').toBe(false);
+          assert.strictEqual(video.paused, false, 'the authored playback stands');
+          assert.strictEqual(video.pauseCalls, 0, 'nothing paused it');
+          assert.strictEqual(video.autoplay, true, 'autoplay survives');
+          assert.strictEqual(video.controls, false, 'and a controls-off band stays clean');
         });
 
         test('motion > reduced-motion video park (#499) > is idempotent — a rescan never pauses a video the visitor started', async () => {
@@ -280,8 +281,8 @@ describe('motion', () => {
           video.paused = false; // the visitor pressed play
           scanWith(true, [video]);
 
-          expect(video.pauseCalls, 'the second scan leaves it running').toBe(1);
-          expect(video.paused).toBe(false);
+          assert.strictEqual(video.pauseCalls, 1, 'the second scan leaves it running');
+          assert.strictEqual(video.paused, false);
         });
     }
 
@@ -459,16 +460,16 @@ describe('motion', () => {
             const field = makeField(env.readyState);
             motion.createMotion().scan(rootOf('[data-omega-dotfield]', field.el));
 
-            expect(field.ctx.clears, 'the scan itself paints nothing').toBe(0);
-            expect(env.pending(), 'and arms no animation frame at all').toBe(0);
+            assert.strictEqual(field.ctx.clears, 0, 'the scan itself paints nothing');
+            assert.strictEqual(env.pending(), 0, 'and arms no animation frame at all');
 
             env.frame(0);
-            expect(field.ctx.clears, 'a frame before the settle signal still paints nothing').toBe(0);
+            assert.strictEqual(field.ctx.clears, 0, 'a frame before the settle signal still paints nothing');
 
             env.idle();
             env.frame(0);
-            expect(field.ctx.clears, 'the first grid lands on the settle signal').toBe(1);
-            expect(field.ctx.dots > 0, 'and it is a real grid').toBeTruthy();
+            assert.strictEqual(field.ctx.clears, 1, 'the first grid lands on the settle signal');
+            assert.ok(field.ctx.dots > 0, 'and it is a real grid');
           });
         });
 
@@ -481,12 +482,12 @@ describe('motion', () => {
 
             env.idle();
             env.frame(0);
-            expect(field.ctx.clears, 'a document still loading paints nothing').toBe(0);
+            assert.strictEqual(field.ctx.clears, 0, 'a document still loading paints nothing');
 
             env.load();
             env.idle();
             env.frame(0);
-            expect(field.ctx.clears, 'the field starts once the page is loaded and idle').toBe(1);
+            assert.strictEqual(field.ctx.clears, 1, 'the field starts once the page is loaded and idle');
           });
         });
 
@@ -497,12 +498,12 @@ describe('motion', () => {
             const field = makeField(env.readyState);
             motion.createMotion().scan(rootOf('[data-omega-dotfield]', field.el));
 
-            expect(field.ctx.clears, 'nothing before load').toBe(0);
-            expect(env.pending(), 'and no frame is even armed before it').toBe(0);
+            assert.strictEqual(field.ctx.clears, 0, 'nothing before load');
+            assert.strictEqual(env.pending(), 0, 'and no frame is even armed before it');
 
             env.load();
             env.frame(0);
-            expect(field.ctx.clears, 'load alone is the signal on browsers without requestIdleCallback').toBe(1);
+            assert.strictEqual(field.ctx.clears, 1, 'load alone is the signal on browsers without requestIdleCallback');
           });
         });
 
@@ -515,14 +516,14 @@ describe('motion', () => {
 
             // `.omega-dotgrid[data-omega-dotfield-ready]::before` fades the CSS
             // dots out on this stamp, so an early one leaves the hero blank.
-            expect(field.el.dataset.omegaDotfieldReady, 'not at scan').toBe(undefined);
+            assert.strictEqual(field.el.dataset.omegaDotfieldReady, undefined, 'not at scan');
 
             env.idle();
-            expect(field.el.dataset.omegaDotfieldReady, 'not on the settle signal either').toBe(undefined);
+            assert.strictEqual(field.el.dataset.omegaDotfieldReady, undefined, 'not on the settle signal either');
 
             env.frame(0);
-            expect(field.ctx.clears, 'the first grid is painted').toBe(1);
-            expect(field.el.dataset.omegaDotfieldReady, 'and the CSS dots hand off to it').toBe('true');
+            assert.strictEqual(field.ctx.clears, 1, 'the first grid is painted');
+            assert.strictEqual(field.el.dataset.omegaDotfieldReady, 'true', 'and the CSS dots hand off to it');
           });
         });
 
@@ -537,11 +538,11 @@ describe('motion', () => {
             engine.scan(root);
             engine.scan(root); // a MutationObserver rescan, before the stamp exists
 
-            expect(field.el.prepended.length, 'one canvas, not two').toBe(1);
+            assert.strictEqual(field.el.prepended.length, 1, 'one canvas, not two');
 
             env.idle();
             env.frame(0);
-            expect(field.ctx.clears, 'and one field painting it').toBe(1);
+            assert.strictEqual(field.ctx.clears, 1, 'and one field painting it');
           });
         });
 
@@ -552,19 +553,19 @@ describe('motion', () => {
             const field = makeField(env.readyState);
             motion.createMotion().scan(rootOf('[data-omega-dotfield]', field.el));
 
-            expect(field.el.measures, 'the scan measures nothing').toBe(0);
+            assert.strictEqual(field.el.measures, 0, 'the scan measures nothing');
 
             env.resize(); // the observer's own first callback, a frame after scan
-            expect(field.el.measures, 'and neither does the observer, before settle').toBe(0);
-            expect(field.canvas.width, 'so nothing allocates a backing store either').toBe(0);
+            assert.strictEqual(field.el.measures, 0, 'and neither does the observer, before settle');
+            assert.strictEqual(field.canvas.width, 0, 'so nothing allocates a backing store either');
 
             env.idle();
-            expect(field.el.measures > 0, 'the settle callback is what measures').toBeTruthy();
-            expect(field.canvas.width, 'and sizes the canvas to the field').toBe(200);
+            assert.ok(field.el.measures > 0, 'the settle callback is what measures');
+            assert.strictEqual(field.canvas.width, 200, 'and sizes the canvas to the field');
 
             const settledMeasures = field.el.measures;
             env.resize();
-            expect(field.el.measures > settledMeasures, 'a resize after settle is honored as before').toBeTruthy();
+            assert.ok(field.el.measures > settledMeasures, 'a resize after settle is honored as before');
           });
         });
 
@@ -580,8 +581,8 @@ describe('motion', () => {
             for (let i = 0; i <= 60; i += 1) {
               env.frame((i * 1000) / 60);
             }
-            expect(field.ctx.clears <= 31, `capped at ~30 repaints/s, got ${field.ctx.clears}`).toBeTruthy();
-            expect(field.ctx.clears >= 29, `still animating, got ${field.ctx.clears}`).toBeTruthy();
+            assert.ok(field.ctx.clears <= 31, `capped at ~30 repaints/s, got ${field.ctx.clears}`);
+            assert.ok(field.ctx.clears >= 29, `still animating, got ${field.ctx.clears}`);
           });
 
           withMotionEnv({}, (env) => {
@@ -593,8 +594,8 @@ describe('motion', () => {
             for (let i = 0; i <= 120; i += 1) {
               env.frame((i * 1000) / 120);
             }
-            expect(field.ctx.clears <= 31, `120Hz stays capped, got ${field.ctx.clears}`).toBeTruthy();
-            expect(field.ctx.clears >= 29, `and still animates, got ${field.ctx.clears}`).toBeTruthy();
+            assert.ok(field.ctx.clears <= 31, `120Hz stays capped, got ${field.ctx.clears}`);
+            assert.ok(field.ctx.clears >= 29, `and still animates, got ${field.ctx.clears}`);
           });
         });
 
@@ -605,17 +606,17 @@ describe('motion', () => {
             const field = makeField(env.readyState);
             motion.createMotion().scan(rootOf('[data-omega-dotfield]', field.el));
 
-            expect(field.ctx.clears, 'not even the static grid competes with first paint').toBe(0);
-            expect(field.el.dataset.omegaDotfieldReady, 'and the CSS dots stay until there is a grid').toBe(undefined);
+            assert.strictEqual(field.ctx.clears, 0, 'not even the static grid competes with first paint');
+            assert.strictEqual(field.el.dataset.omegaDotfieldReady, undefined, 'and the CSS dots stay until there is a grid');
 
             env.idle();
-            expect(field.ctx.clears, 'one grid, drawn once').toBe(1);
-            expect(env.pending(), 'no animation frame was ever armed').toBe(0);
+            assert.strictEqual(field.ctx.clears, 1, 'one grid, drawn once');
+            assert.strictEqual(env.pending(), 0, 'no animation frame was ever armed');
 
             env.frame(16);
             env.frame(32);
-            expect(field.ctx.clears, 'and nothing repaints it').toBe(1);
-            expect(field.el.dataset.omegaDotfieldReady, 'the CSS handoff stamp lands with that grid').toBe('true');
+            assert.strictEqual(field.ctx.clears, 1, 'and nothing repaints it');
+            assert.strictEqual(field.el.dataset.omegaDotfieldReady, 'true', 'the CSS handoff stamp lands with that grid');
           });
         });
 
@@ -630,9 +631,9 @@ describe('motion', () => {
             const before = field.ctx.lastDot();
             env.themeFlip('#ffffff'); // dark → light: --omega-line-strong changes
 
-            expect(field.ctx.clears, 'the still grid is redrawn, once').toBe(2);
-            expect(field.ctx.lastDot(), 'in the color the new theme reads').not.toBe(before);
-            expect(env.pending(), 'and it still never armed a frame').toBe(0);
+            assert.strictEqual(field.ctx.clears, 2, 'the still grid is redrawn, once');
+            assert.notStrictEqual(field.ctx.lastDot(), before, 'in the color the new theme reads');
+            assert.strictEqual(env.pending(), 0, 'and it still never armed a frame');
           });
         });
 
@@ -648,8 +649,8 @@ describe('motion', () => {
             env.themeFlip('#ffffff');
             env.resize();
 
-            expect(field.ctx.clears, 'the resize redraws it').toBe(3);
-            expect(field.ctx.lastDot(), 'never in the color of the theme it left').not.toBe(before);
+            assert.strictEqual(field.ctx.clears, 3, 'the resize redraws it');
+            assert.notStrictEqual(field.ctx.lastDot(), before, 'never in the color of the theme it left');
           });
         });
 
@@ -720,14 +721,14 @@ describe('motion', () => {
                 track = makeTrack([makeItem(), makeItem()]);
                 motion.createMotion().scan(rootOf('[data-omega-marquee]', marqueeOf(track)));
 
-                expect(track.calls, 'the write lands alone, with no read behind it').toStrictEqual(['replaceChildren']);
-                expect(env.pending(), 'the read is queued for the next frame').toBe(1);
+                assert.deepStrictEqual(track.calls, ['replaceChildren'], 'the write lands alone, with no read behind it');
+                assert.strictEqual(env.pending(), 1, 'the read is queued for the next frame');
 
                 env.frame(0);
-                expect(track.calls, 'and lands after the frame').toStrictEqual(['replaceChildren', 'read']);
+                assert.deepStrictEqual(track.calls, ['replaceChildren', 'read'], 'and lands after the frame');
                 // 300px set, 900px container → 3 copies per half, doubled
-                expect(track.children.length, 'the clones still land, in that frame').toBe(12);
-                expect(track.speed, 'and the duration comes from the SET width').toBe('11s');
+                assert.strictEqual(track.children.length, 12, 'the clones still land, in that frame');
+                assert.strictEqual(track.speed, '11s', 'and the duration comes from the SET width');
               });
             });
 
@@ -745,8 +746,8 @@ describe('motion', () => {
                 images.forEach((image) => image.fire());
                 env.frame(16);
 
-                expect(track.children.length, 'one set of clones, not a doubling').toBe(12);
-                expect(track.speed, 'the duration is still the set width, not the whole track').toBe('11s');
+                assert.strictEqual(track.children.length, 12, 'one set of clones, not a doubling');
+                assert.strictEqual(track.speed, '11s', 'the duration is still the set width, not the whole track');
               });
             });
         }

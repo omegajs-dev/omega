@@ -13,7 +13,8 @@
  * outlives a leader-only signal. The proof is the symptom itself: a node
  * process that boots one, tears it down with the helper, and EXITS.
  */
-const { describe, test, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, after } = require('@omega.js/devkit/test');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { setTimeout: sleep } = require('node:timers/promises');
@@ -208,12 +209,12 @@ describe('emulator-teardown', () => {
       }
     }
 
-    expect(outcome, `node never exited after the teardown — a pipe is still held:\n${log}`).not.toBe('HUNG');
-    expect(outcome, `the driver died instead of exiting cleanly:\n${log}`).toBe(0);
-    expect(log, 'the teardown resolved').toMatch(/stopped/);
+    assert.notStrictEqual(outcome, 'HUNG', `node never exited after the teardown — a pipe is still held:\n${log}`);
+    assert.strictEqual(outcome, 0, `the driver died instead of exiting cleanly:\n${log}`);
+    assert.match(log, /stopped/, 'the teardown resolved');
 
     const group = Number(log.match(/group (\d+)/)[1]);
-    expect(await groupGone(group), 'the child that inherited the pipes was signalled too, not just the leader').toBe(true);
+    assert.strictEqual(await groupGone(group), true, 'the child that inherited the pipes was signalled too, not just the leader');
   });
 
   test('teardown: a group that ignores SIGTERM is SIGKILLed inside the backstop window', async () => {
@@ -226,10 +227,10 @@ describe('emulator-teardown', () => {
     await stopProcessGroup(child, { hardKillAfterMs: 300 });
     const elapsed = Date.now() - started;
 
-    expect(elapsed < 5000, `the teardown returned in ${elapsed}ms, not inside its backstop window`).toBeTruthy();
-    expect(child.stdout.destroyed, 'the readable pipe was released').toBe(true);
-    expect(child.stderr.destroyed, 'the error pipe was released').toBe(true);
-    expect(await groupGone(child.pid), 'SIGKILL reached the whole group').toBe(true);
+    assert.ok(elapsed < 5000, `the teardown returned in ${elapsed}ms, not inside its backstop window`);
+    assert.strictEqual(child.stdout.destroyed, true, 'the readable pipe was released');
+    assert.strictEqual(child.stderr.destroyed, true, 'the error pipe was released');
+    assert.strictEqual(await groupGone(child.pid), true, 'SIGKILL reached the whole group');
   });
 
   test('collection: the detached emulator a dead CLI left behind is collected', async () => {
@@ -250,12 +251,12 @@ describe('emulator-teardown', () => {
     spawned.add(strayPid);
 
     await once(cli, 'exit');
-    expect(alive(strayPid), 'the stub leaked its emulator, which is the shape under test').toBe(true);
+    assert.strictEqual(alive(strayPid), true, 'the stub leaked its emulator, which is the shape under test');
 
     const report = await stopProcessGroup(cli, { collect: { projectId, dir } });
 
-    expect(report.collected, 'the stop path reported the stray it collected').toStrictEqual([strayPid]);
-    expect(await processGone(strayPid), 'the leaked emulator is dead after the stop path ran').toBe(true);
+    assert.deepStrictEqual(report.collected, [strayPid], 'the stop path reported the stray it collected');
+    assert.strictEqual(await processGone(strayPid), true, 'the leaked emulator is dead after the stop path ran');
   });
 
   test('collection: a process this lane cannot prove is its own is spared, not killed', async () => {
@@ -271,10 +272,10 @@ describe('emulator-teardown', () => {
 
     const report = await collectStrayEmulators({ projectId, dir });
 
-    expect(report.collected, 'only the emulator this lane could prove was its own was collected').toStrictEqual([mine]);
-    expect(report.spared, 'the same project from another run was reported, not killed').toStrictEqual([otherLane]);
-    expect(await processGone(mine), 'this lane collected its own').toBe(true);
-    expect(alive(otherProject), 'a different project id survived the collection pass').toBe(true);
-    expect(alive(otherLane), 'a different lane dir survived the collection pass').toBe(true);
+    assert.deepStrictEqual(report.collected, [mine], 'only the emulator this lane could prove was its own was collected');
+    assert.deepStrictEqual(report.spared, [otherLane], 'the same project from another run was reported, not killed');
+    assert.strictEqual(await processGone(mine), true, 'this lane collected its own');
+    assert.strictEqual(alive(otherProject), true, 'a different project id survived the collection pass');
+    assert.strictEqual(alive(otherLane), true, 'a different lane dir survived the collection pass');
   });
 });

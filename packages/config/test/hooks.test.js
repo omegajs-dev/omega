@@ -10,7 +10,8 @@
  * Fixtures are built under packages/config/.temp/ (gitignored), matching the
  * env cascade tests.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -49,8 +50,8 @@ function useCompany(t, root, id = 'acme-co') {
   return path.join(root, 'parent', 'company');
 }
 
-// The refusal a hook of the wrong form gets, naming its file.
-const refusal = (file) => `${file} must be an ES module with one default export (`;
+// The refusal a hook of the wrong form gets, naming its file, as the regex that finds it.
+const refusal = (file) => new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} must be an ES module with one default export \\(`);
 
 describe('hooks', () => {
   // ─── Resolution ───
@@ -61,7 +62,7 @@ describe('hooks', () => {
     cleanup(t, root);
     const brandRoot = path.join(root, 'brand');
 
-    expect(resolveHook(brandRoot, 'account/password')).toBe(path.join(brandRoot, 'config', 'hooks', 'account', 'password.js'));
+    assert.strictEqual(resolveHook(brandRoot, 'account/password'), path.join(brandRoot, 'config', 'hooks', 'account', 'password.js'));
   });
 
   test('hooks: company hook applies when the brand has none, brand wins when both exist', (t) => {
@@ -79,13 +80,13 @@ describe('hooks', () => {
 
     // brand-a: no own hook, so the company's applies
     const fromCompany = loadHook(brandA, 'account/password');
-    expect(fromCompany.file).toBe(path.join(companyRoot, 'config', 'hooks', 'account', 'password.js'));
-    expect(fromCompany.fn({ email: 'x@y.z' })).toBe('company:x@y.z');
+    assert.strictEqual(fromCompany.file, path.join(companyRoot, 'config', 'hooks', 'account', 'password.js'));
+    assert.strictEqual(fromCompany.fn({ email: 'x@y.z' }), 'company:x@y.z');
 
     // brand-b: its own hook shadows the company's
     const fromBrand = loadHook(brandB, 'account/password');
-    expect(fromBrand.file).toBe(path.join(brandB, 'config', 'hooks', 'account', 'password.js'));
-    expect(fromBrand.fn({ email: 'x@y.z' })).toBe('brand:x@y.z');
+    assert.strictEqual(fromBrand.file, path.join(brandB, 'config', 'hooks', 'account', 'password.js'));
+    assert.strictEqual(fromBrand.fn({ email: 'x@y.z' }), 'brand:x@y.z');
   });
 
   test('hooks: absent everywhere returns null (callers fall through to defaults)', (t) => {
@@ -94,8 +95,8 @@ describe('hooks', () => {
     });
     cleanup(t, root);
 
-    expect(resolveHook(path.join(root, 'brand'), 'account/password')).toBe(null);
-    expect(loadHook(path.join(root, 'brand'), 'account/password')).toBe(null);
+    assert.strictEqual(resolveHook(path.join(root, 'brand'), 'account/password'), null);
+    assert.strictEqual(loadHook(path.join(root, 'brand'), 'account/password'), null);
   });
 
   // ─── Loud failures ───
@@ -106,7 +107,7 @@ describe('hooks', () => {
     cleanup(t, root);
     const file = path.join(root, 'brand', 'config', 'hooks', 'account', 'password.js');
 
-    expect(() => loadHook(path.join(root, 'brand'), 'account/password')).toThrow(refusal(file));
+    assert.throws(() => loadHook(path.join(root, 'brand'), 'account/password'), { message: refusal(file) });
   });
 
   test('hooks: a default export that is not a function gets the same refusal', (t) => {
@@ -116,7 +117,7 @@ describe('hooks', () => {
     cleanup(t, root);
     const file = path.join(root, 'brand', 'config', 'hooks', 'account', 'password.js');
 
-    expect(() => loadHook(path.join(root, 'brand'), 'account/password')).toThrow(refusal(file));
+    assert.throws(() => loadHook(path.join(root, 'brand'), 'account/password'), { message: refusal(file) });
   });
 
   test('hooks: a hook that fails to load surfaces the load error naming the file, never silent fallback', (t) => {
@@ -126,12 +127,14 @@ describe('hooks', () => {
     cleanup(t, root);
     const file = path.join(root, 'brand', 'config', 'hooks', 'account', 'password.js');
 
-    expect(() => loadHook(path.join(root, 'brand'), 'account/password')).toThrow(`Hook account/password failed to load (${file}): `);
+    assert.throws(() => loadHook(path.join(root, 'brand'), 'account/password'), {
+      message: new RegExp(`Hook account/password failed to load \\(${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\): `),
+    });
   });
 
   test('hooks: malformed hook paths are rejected (traversal, absolute, casing)', () => {
     for (const bad of ['../evil', '/etc/passwd', 'Account/Password', 'account//password', '']) {
-      expect(() => resolveHook('/tmp', bad)).toThrow(/Invalid hook path/);
+      assert.throws(() => resolveHook('/tmp', bad), { message: /Invalid hook path/ });
     }
   });
 });

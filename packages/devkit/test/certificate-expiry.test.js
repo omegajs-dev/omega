@@ -5,7 +5,8 @@
  * proves nothing about the parse that the manager walk and the desktop's
  * validate-certs step now both depend on.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -41,9 +42,9 @@ describe('certificate-expiry', () => {
 
     const { expiresAt, daysLeft } = certificateExpiry(certPath);
 
-    expect(expiresAt instanceof Date).toBeTruthy();
-    expect(daysLeft >= 363 && daysLeft <= 365, `daysLeft was ${daysLeft}`).toBeTruthy();
-    expect(Math.round((expiresAt - new Date()) / 86400000)).toBe(365);
+    assert.ok(expiresAt instanceof Date);
+    assert.ok(daysLeft >= 363 && daysLeft <= 365, `daysLeft was ${daysLeft}`);
+    assert.strictEqual(Math.round((expiresAt - new Date()) / 86400000), 365);
   });
 
   test('certificateExpiry: a .p12 reads through its password, the same answer as its .cer', (t) => {
@@ -52,8 +53,8 @@ describe('certificate-expiry', () => {
     const fromP12 = certificateExpiry(p12Path, { password: PASSWORD });
     const fromCer = certificateExpiry(certPath);
 
-    expect(fromP12.expiresAt.getTime()).toBe(fromCer.expiresAt.getTime());
-    expect(fromP12.daysLeft >= 88 && fromP12.daysLeft <= 90, `daysLeft was ${fromP12.daysLeft}`).toBeTruthy();
+    assert.strictEqual(fromP12.expiresAt.getTime(), fromCer.expiresAt.getTime());
+    assert.ok(fromP12.daysLeft >= 88 && fromP12.daysLeft <= 90, `daysLeft was ${fromP12.daysLeft}`);
   });
 
   test('certificateExpiry: an expired certificate reports negative days, never an error', (t) => {
@@ -61,19 +62,19 @@ describe('certificate-expiry', () => {
 
     const { daysLeft, expiresAt } = certificateExpiry(certPath);
 
-    expect(daysLeft < 0, `daysLeft was ${daysLeft}`).toBeTruthy();
-    expect(expiresAt < new Date()).toBeTruthy();
+    assert.ok(daysLeft < 0, `daysLeft was ${daysLeft}`);
+    assert.ok(expiresAt < new Date());
   });
 
   test('certificateExpiry: an unreadable file THROWS, it is never zero days left', (t) => {
     const { dir, p12Path } = stageCert(t);
 
-    expect(() => certificateExpiry(path.join(dir, 'nope.cer'))).toThrow(/no file at/);
+    assert.throws(() => certificateExpiry(path.join(dir, 'nope.cer')), { message: /no file at/ });
 
     const garbage = path.join(dir, 'garbage.cer');
     fs.writeFileSync(garbage, 'not a certificate');
-    expect(() => certificateExpiry(garbage)).toThrow(/could not read/);
+    assert.throws(() => certificateExpiry(garbage), { message: /could not read/ });
 
-    expect(() => certificateExpiry(p12Path, { password: 'wrong-password' })).toThrow(/could not read/);
+    assert.throws(() => certificateExpiry(p12Path, { password: 'wrong-password' }), { message: /could not read/ });
   });
 });

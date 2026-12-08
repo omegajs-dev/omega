@@ -6,7 +6,8 @@
  * without the Account Settings permissions warns without stopping the walk.
  * A source guard holds the edge service to one account id resolver.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { join, relative } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -49,9 +50,9 @@ async function walk(config, rum) {
 }
 
 /** The log lines the walk printed under the `web-analytics` operation. */
-function operationLog(expect, lines) {
+function operationLog(lines) {
   const start = lines.findIndex((line) => line.trim() === '→ web-analytics');
-  expect(start, 'the walk ran the web-analytics operation').not.toBe(-1);
+  assert.notStrictEqual(start, -1, 'the walk ran the web-analytics operation');
   const end = lines.findIndex((line, i) => i > start && /^\s*→ \S+$/.test(line));
   return lines.slice(start + 1, end === -1 ? undefined : end).join('\n');
 }
@@ -66,13 +67,13 @@ describe('edge-web-analytics', () => {
       sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: true })],
     });
 
-    expect(result.status).toBe('success');
-    expect(writes(api)).toStrictEqual([`POST ${RUM_SITES}`]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(writes(api), [`POST ${RUM_SITES}`]);
     const { body } = api.mutations()[0];
-    expect(body.zone_tag).toBe(ZONE.id);
-    expect(body.auto_install).toBe(true);
+    assert.strictEqual(body.zone_tag, ZONE.id);
+    assert.strictEqual(body.auto_install, true);
     // Cloudflare's create takes no `enabled`: a new site starts enabled
-    expect(body.enabled).not.toBe(false);
+    assert.notStrictEqual(body.enabled, false);
   });
 
   test('web-analytics: a site present and disabled with the key true gets one update to enabled', async () => {
@@ -80,9 +81,9 @@ describe('edge-web-analytics', () => {
       sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: true }), rumSite({ siteTag: 'site-1', enabled: false })],
     });
 
-    expect(result.status).toBe('success');
-    expect(writes(api)).toStrictEqual([`PUT ${RUM_SITES}/site-1`]);
-    expect(api.mutations()[0].body.enabled).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(writes(api), [`PUT ${RUM_SITES}/site-1`]);
+    assert.strictEqual(api.mutations()[0].body.enabled, true);
   });
 
   test('web-analytics: a site present and enabled with the key false gets one update to disabled', async () => {
@@ -90,9 +91,9 @@ describe('edge-web-analytics', () => {
       sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: false }), rumSite({ siteTag: 'site-1', enabled: true })],
     });
 
-    expect(result.status).toBe('success');
-    expect(writes(api)).toStrictEqual([`PUT ${RUM_SITES}/site-1`]);
-    expect(api.mutations()[0].body.enabled).toBe(false);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(writes(api), [`PUT ${RUM_SITES}/site-1`]);
+    assert.strictEqual(api.mutations()[0].body.enabled, false);
   });
 
   test('web-analytics: no site for the zone and the key false writes nothing', async () => {
@@ -100,9 +101,9 @@ describe('edge-web-analytics', () => {
       sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: true })],
     });
 
-    expect(result.status).toBe('success');
-    expect(readSites(api), "the operation read the account's sites").toBeTruthy();
-    expect(writes(api)).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.ok(readSites(api), "the operation read the account's sites");
+    assert.deepStrictEqual(writes(api), []);
   });
 
   test('web-analytics: a site already matching writes nothing and reports no change', async () => {
@@ -110,10 +111,10 @@ describe('edge-web-analytics', () => {
       sites: [rumSite({ ...OTHER_ZONE_SITE, enabled: false }), rumSite({ siteTag: 'site-1', enabled: true })],
     });
 
-    expect(result.status).toBe('success');
-    expect(readSites(api), "the operation read the account's sites").toBeTruthy();
-    expect(writes(api)).toStrictEqual([]);
-    expect(operationLog(expect, lines)).toMatch(/No changes needed/);
+    assert.strictEqual(result.status, 'success');
+    assert.ok(readSites(api), "the operation read the account's sites");
+    assert.deepStrictEqual(writes(api), []);
+    assert.match(operationLog(lines), /No changes needed/);
   });
 
   test('web-analytics: a 403 warns naming Account Settings Write and every other operation still runs', async () => {
@@ -124,12 +125,12 @@ describe('edge-web-analytics', () => {
     const baseline = await walk(config, { sites: [rumSite({ siteTag: 'site-1', enabled: true })] });
     const { api, result } = await walk(config, { sites: [], forbidden: true });
 
-    expect(result.status).toBe('warned');
-    expect(result.failed, 'the 403 is a warning, never a failed operation').toBe(undefined);
-    expect(result.warned.map((entry) => entry.operation)).toStrictEqual(['web-analytics']);
-    expect(result.warned[0].reason).toMatch(/Account Settings Write/);
-    expect(api.calls.some(isRum), 'the operation reached the Web Analytics endpoint').toBeTruthy();
-    expect(otherCalls(api), 'the walk made every call it makes when the token is allowed').toStrictEqual(otherCalls(baseline.api));
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.failed, undefined, 'the 403 is a warning, never a failed operation');
+    assert.deepStrictEqual(result.warned.map((entry) => entry.operation), ['web-analytics']);
+    assert.match(result.warned[0].reason, /Account Settings Write/);
+    assert.ok(api.calls.some(isRum), 'the operation reached the Web Analytics endpoint');
+    assert.deepStrictEqual(otherCalls(api), otherCalls(baseline.api), 'the walk made every call it makes when the token is allowed');
   });
 
   test('web-analytics: the zone\'s site on the list\'s second page is found, so it is updated and never created', async () => {
@@ -137,20 +138,20 @@ describe('edge-web-analytics', () => {
       pages: [[rumSite({ ...OTHER_ZONE_SITE, enabled: true })], [rumSite({ siteTag: 'site-1', enabled: false })]],
     });
 
-    expect(result.status).toBe('success');
-    expect(api.call('GET', `${RUM_SITES}/list?page=2`), 'the operation read the second page').toBeTruthy();
-    expect(writes(api)).toStrictEqual([`PUT ${RUM_SITES}/site-1`]);
-    expect(api.mutations()[0].body.enabled).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.ok(api.call('GET', `${RUM_SITES}/list?page=2`), 'the operation read the second page');
+    assert.deepStrictEqual(writes(api), [`PUT ${RUM_SITES}/site-1`]);
+    assert.strictEqual(api.mutations()[0].body.enabled, true);
   });
 
   test('web-analytics: a 403 known only by its HTTP status warns naming Account Settings Write', async () => {
     const { api, result } = await walk(configWith(true), { sites: [], forbidden: 'status' });
 
-    expect(result.status).toBe('warned');
-    expect(result.failed, 'the 403 is a warning, never a failed operation').toBe(undefined);
-    expect(result.warned.map((entry) => entry.operation)).toStrictEqual(['web-analytics']);
-    expect(result.warned[0].reason).toMatch(/Account Settings Write/);
-    expect(api.calls.some((call) => call.endpoint.startsWith(RUM_SITES)), 'the operation reached the Web Analytics endpoint').toBeTruthy();
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.failed, undefined, 'the 403 is a warning, never a failed operation');
+    assert.deepStrictEqual(result.warned.map((entry) => entry.operation), ['web-analytics']);
+    assert.match(result.warned[0].reason, /Account Settings Write/);
+    assert.ok(api.calls.some((call) => call.endpoint.startsWith(RUM_SITES)), 'the operation reached the Web Analytics endpoint');
   });
 
   test('web-analytics: a 500 on the update fails the operation instead of passing for converged', async () => {
@@ -159,10 +160,10 @@ describe('edge-web-analytics', () => {
       writeError: true,
     });
 
-    expect(api.call('PUT', `${RUM_SITES}/site-1`), 'the update was attempted').toBeTruthy();
-    expect(result.status).toBe('error');
-    expect(result.failed.map((entry) => entry.operation)).toStrictEqual(['web-analytics']);
-    expect(result.warned, 'a server error is never downgraded to a warning').toBe(undefined);
+    assert.ok(api.call('PUT', `${RUM_SITES}/site-1`), 'the update was attempted');
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(result.failed.map((entry) => entry.operation), ['web-analytics']);
+    assert.strictEqual(result.warned, undefined, 'a server error is never downgraded to a warning');
   });
 
   // ─── One account id resolver ─────────────────────────────────────────────────
@@ -174,21 +175,21 @@ describe('edge-web-analytics', () => {
     const filesMatching = (pattern) => Object.keys(sources).filter((file) => pattern.test(sources[file])).sort();
 
     const definers = filesMatching(/\b(?:async\s+)?function\s+accountId\s*\(|\b(?:const|let)\s+accountId\s*=\s*(?:async\b|function\b)/);
-    expect(definers.length, `one accountId definition, found in: ${definers.join(', ') || 'none'}`).toBe(1);
+    assert.strictEqual(definers.length, 1, `one accountId definition, found in: ${definers.join(', ') || 'none'}`);
 
     // The former private copies: a getAccountId per handler, zone.js's inline /accounts read
-    expect(filesMatching(/\bgetAccountId\b/), 'no handler keeps its own getAccountId').toStrictEqual([]);
+    assert.deepStrictEqual(filesMatching(/\bgetAccountId\b/), [], 'no handler keeps its own getAccountId');
     const lookups = filesMatching(/\.account\.id\b|makeRequest\(\s*['"`]\/accounts['"`]/);
-    expect(lookups, 'only the helper reads the account id from the API').toStrictEqual(definers);
+    assert.deepStrictEqual(lookups, definers, 'only the helper reads the account id from the API');
 
     // A caller may bind the helper under another name (`{ accountId: resolve }`)
     for (const caller of ['ensure/zone.js', 'ensure/email-routing.js', 'ensure/workers.js', 'ensure/web-analytics.js']) {
       const source = sources[caller];
-      expect(source, `${caller} exists`).toBeTruthy();
+      assert.ok(source, `${caller} exists`);
       const imported = source.match(/\{[^}]*\baccountId\b(?:\s*:\s*(\w+))?[^}]*\}\s*=\s*require\(/);
-      expect(imported, `${caller} imports the shared accountId`).toBeTruthy();
+      assert.ok(imported, `${caller} imports the shared accountId`);
       const binding = imported[1] || 'accountId';
-      expect(new RegExp(`\\b${binding}\\(`).test(source), `${caller} calls accountId (as ${binding})`).toBeTruthy();
+      assert.ok(new RegExp(`\\b${binding}\\(`).test(source), `${caller} calls accountId (as ${binding})`);
     }
   });
 });

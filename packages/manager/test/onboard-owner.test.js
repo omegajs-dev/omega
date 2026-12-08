@@ -4,7 +4,8 @@
  * signed-out GitHub CLI skips the question with one line. The CLI is the fake
  * `gh` the seams put first on PATH; nothing here reaches GitHub.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const {
   useGh, withoutGh, ghCalls, folder, withOrigin, readConfig, pluginInstalled, captureConsole, quietly, driveWizard, pressEnterThrough, sleep,
@@ -57,21 +58,21 @@ describe('onboard-owner', () => {
     };
     const { report } = await driveWizard(tty, runOnboard(root, { id: 'acme', ...FLAGS }), { ...ENTER_THE_REST, 'zz-holder': pickSecond });
 
-    expect(report.valid, 'the failed probe threw nothing').toBe(true);
-    expect(readConfig(root).repo).toStrictEqual({ owner: 'zz-holder' });
+    assert.strictEqual(report.valid, true, 'the failed probe threw nothing');
+    assert.deepStrictEqual(readConfig(root).repo, { owner: 'zz-holder' });
   });
 
   test('#889 case 3: an origin of someone/acme-omega makes someone the default, and a run with no terminal writes repo.owner: someone', async (t) => {
     const headless = withOrigin(folder('acme-omega'), 'someone/acme-omega');
     await quietly(() => runOnboard(headless, { id: 'acme', ...FLAGS }));
-    expect(readConfig(headless).repo).toStrictEqual({ owner: 'someone' });
+    assert.deepStrictEqual(readConfig(headless).repo, { owner: 'someone' });
 
     // In a terminal, Enter takes the default, ahead of the org named like the brand
     t.after(useGh({ user: 'jane', orgs: ['acme', 'someone', 'zeta'] }));
     const typed = withOrigin(folder('acme-omega'), 'someone/acme-omega');
     const { tty } = terminal(t);
     await pressEnterThrough(tty, runOnboard(typed, { id: 'acme', ...FLAGS }));
-    expect(readConfig(typed).repo).toStrictEqual({ owner: 'someone' });
+    assert.deepStrictEqual(readConfig(typed).repo, { owner: 'someone' });
   });
 
   test('#889 case 4: --owner=acme-co writes repo: { owner: \'acme-co\' }', async () => {
@@ -79,7 +80,7 @@ describe('onboard-owner', () => {
 
     await quietly(() => runOnboard(root, { id: 'acme', owner: 'acme-co', ...FLAGS }));
 
-    expect(readConfig(root).repo).toStrictEqual({ owner: 'acme-co' });
+    assert.deepStrictEqual(readConfig(root).repo, { owner: 'acme-co' });
   });
 
   test('--org is no alias: --org=acme-co writes no repo block', async () => {
@@ -87,13 +88,13 @@ describe('onboard-owner', () => {
 
     await quietly(() => runOnboard(root, { id: 'acme', org: 'acme-co', ...FLAGS }));
 
-    expect(!('repo' in readConfig(root)), 'the retired flag is unknown, so nothing names an owner').toBeTruthy();
+    assert.ok(!('repo' in readConfig(root)), 'the retired flag is unknown, so nothing names an owner');
   });
 
   test('a bare --owner is refused, naming the flag form', async () => {
     const root = folder('bare-owner');
 
-    await expect((() => quietly(() => runOnboard(root, { id: 'acme', owner: true, ...FLAGS })))()).rejects.toThrow(/Invalid --owner: pass the GitHub owner \(--owner=acme\)/);
+    await assert.rejects((() => quietly(() => runOnboard(root, { id: 'acme', owner: true, ...FLAGS })))(), { message: /Invalid --owner: pass the GitHub owner \(--owner=acme\)/ });
   });
 
   test('#889 case 5: no terminal, no flag and no origin writes no repo block', async () => {
@@ -101,7 +102,7 @@ describe('onboard-owner', () => {
 
     await quietly(() => runOnboard(root, { id: 'acme', ...FLAGS }));
 
-    expect(!('repo' in readConfig(root)), 'no repo block').toBeTruthy();
+    assert.ok(!('repo' in readConfig(root)), 'no repo block');
   });
 
   test('#889 case 6: with no origin, a missing or signed-out GitHub CLI skips the question with the skip line, and writes no repo block', async (t) => {
@@ -110,15 +111,15 @@ describe('onboard-owner', () => {
     await pressEnterThrough(first.tty, runOnboard(signedOut, { id: 'acme', ...FLAGS }));
     first.tty.close();
     first.capture.restore();
-    expect(first.capture.text().includes(SKIP_LINE), `signed out, the skip line: ${first.capture.text()}`).toBeTruthy();
-    expect(!('repo' in readConfig(signedOut))).toBeTruthy();
+    assert.ok(first.capture.text().includes(SKIP_LINE), `signed out, the skip line: ${first.capture.text()}`);
+    assert.ok(!('repo' in readConfig(signedOut)));
 
     t.after(withoutGh());
     const missing = folder('no-gh');
     const second = terminal(t);
     await pressEnterThrough(second.tty, runOnboard(missing, { id: 'acme', ...FLAGS }));
-    expect(second.capture.text().includes(SKIP_LINE), `no gh at all, the skip line: ${second.capture.text()}`).toBeTruthy();
-    expect(!('repo' in readConfig(missing))).toBeTruthy();
+    assert.ok(second.capture.text().includes(SKIP_LINE), `no gh at all, the skip line: ${second.capture.text()}`);
+    assert.ok(!('repo' in readConfig(missing)));
   });
 
   test('#889 case 6, with an origin: in a terminal, a GitHub CLI that cannot answer leaves the origin owner as the answer, and no skip line', async (t) => {
@@ -127,15 +128,15 @@ describe('onboard-owner', () => {
     await pressEnterThrough(first.tty, runOnboard(signedOut, { id: 'acme', ...FLAGS }));
     first.tty.close();
     first.capture.restore();
-    expect(readConfig(signedOut).repo, 'signed out').toStrictEqual({ owner: 'someone' });
-    expect(!first.capture.text().includes(SKIP_LINE), `no skip line when the origin answers: ${first.capture.text()}`).toBeTruthy();
+    assert.deepStrictEqual(readConfig(signedOut).repo, { owner: 'someone' }, 'signed out');
+    assert.ok(!first.capture.text().includes(SKIP_LINE), `no skip line when the origin answers: ${first.capture.text()}`);
 
     t.after(withoutGh());
     const missing = withOrigin(folder('acme-omega'), 'someone/acme-omega');
     const second = terminal(t);
     await pressEnterThrough(second.tty, runOnboard(missing, { id: 'acme', ...FLAGS }));
-    expect(readConfig(missing).repo, 'no gh at all').toStrictEqual({ owner: 'someone' });
-    expect(!second.capture.text().includes(SKIP_LINE)).toBeTruthy();
+    assert.deepStrictEqual(readConfig(missing).repo, { owner: 'someone' }, 'no gh at all');
+    assert.ok(!second.capture.text().includes(SKIP_LINE));
   });
 
   test('#889 case 6, an old GitHub CLI: when `gh api user/orgs` fails (no --slurp), the wizard skips the question and never throws', async (t) => {
@@ -145,8 +146,8 @@ describe('onboard-owner', () => {
 
     const report = await pressEnterThrough(tty, runOnboard(root, { id: 'acme', ...FLAGS }));
 
-    expect(report.valid).toBe(true);
-    expect(!('repo' in readConfig(root)), 'no repo block').toBeTruthy();
+    assert.strictEqual(report.valid, true);
+    assert.ok(!('repo' in readConfig(root)), 'no repo block');
   });
 
   test('#1044 one `execFn` passed to runOnboard runs both the owner question and the plugin offer', async (t) => {
@@ -171,11 +172,11 @@ describe('onboard-owner', () => {
     };
     const { asked } = await driveWizard(tty, runOnboard(root, { id: 'acme', ...FLAGS, execFn }), { ...ENTER_THE_REST, beta: pickSecond, Claude: 'n\r' });
 
-    expect(calls.some((call) => call[0] === 'gh' && call.includes('user/orgs')), `the owner question listed the orgs: ${JSON.stringify(calls)}`).toBeTruthy();
-    expect(calls.some((call) => call[0] === 'claude'), `the plugin offer read the machine: ${JSON.stringify(calls)}`).toBeTruthy();
-    expect(asked.includes('Claude'), 'the injected machine has no plugin, so the install was offered').toBeTruthy();
-    expect(ghCalls().slice(pathCalls), 'the gh on PATH was never called').toStrictEqual([]);
-    expect(readConfig(root).repo).toStrictEqual({ owner: 'acme' });
+    assert.ok(calls.some((call) => call[0] === 'gh' && call.includes('user/orgs')), `the owner question listed the orgs: ${JSON.stringify(calls)}`);
+    assert.ok(calls.some((call) => call[0] === 'claude'), `the plugin offer read the machine: ${JSON.stringify(calls)}`);
+    assert.ok(asked.includes('Claude'), 'the injected machine has no plugin, so the install was offered');
+    assert.deepStrictEqual(ghCalls().slice(pathCalls), [], 'the gh on PATH was never called');
+    assert.deepStrictEqual(readConfig(root).repo, { owner: 'acme' });
   });
 
   test('#889 case 7:picking "create a new org" prints the GitHub page for it and asks again', async (t) => {
@@ -200,7 +201,7 @@ describe('onboard-owner', () => {
 
     await driveWizard(tty, runOnboard(root, { id: 'acme', ...FLAGS }), { ...ENTER_THE_REST, zeta: pickOwner });
 
-    expect(await pageShown(), 'the GitHub page for a new org was printed').toBeTruthy();
-    expect(readConfig(root).repo, 'the question came back, and the second answer was written').toStrictEqual({ owner: 'acme' });
+    assert.ok(await pageShown(), 'the GitHub page for a new org was printed');
+    assert.deepStrictEqual(readConfig(root).repo, { owner: 'acme' }, 'the question came back, and the second answer was written');
   });
 });

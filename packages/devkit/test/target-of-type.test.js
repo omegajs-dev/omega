@@ -5,7 +5,8 @@
  *
  * Run: npm test -- test/target-of-type.test.js
  */
-const { describe, test, expect, mkTmp } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -31,7 +32,7 @@ describe('targetOfType', () => {
     t.after(giveBack);
     const root = brandWithSiteTarget();
 
-    expect(targetOfType(root, 'web')).toEqual({ name: 'site', dir: path.join(root, 'targets', 'site') });
-    expect(fs.existsSync(path.join(process.env.OMEGA_HOME, 'brands.json'))).toBe(false);
+    assert.deepStrictEqual(targetOfType(root, 'web'), { name: 'site', dir: path.join(root, 'targets', 'site') });
+    assert.strictEqual(fs.existsSync(path.join(process.env.OMEGA_HOME, 'brands.json')), false);
   });
 });

@@ -7,7 +7,8 @@
 // The docs live in the MONOREPO's docs/manager/ (the SSOT); prepare vendors
 // them into the package at publish time, so this reads the source tree.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -38,13 +39,13 @@ describe('service-docs', () => {
   test('every service folder has a docs/manager/<service>.md', () => {
     const missing = serviceNames().filter((service) => !fs.existsSync(path.join(DOCS_DIR, `${service}.md`)));
 
-    expect(missing, `services with no doc: ${missing.join(', ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(missing, [], `services with no doc: ${missing.join(', ')}`);
   });
 
   test('every service doc names a service that exists', () => {
     const services = new Set(serviceNames());
     const orphans = serviceDocNames().filter((doc) => !services.has(doc));
 
-    expect(orphans, `docs naming no service: ${orphans.join(', ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(orphans, [], `docs naming no service: ${orphans.join(', ')}`);
   });
 });

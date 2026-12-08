@@ -2,7 +2,8 @@
 // persona address and the authDomain check derive from. The rows live in
 // _brand-host-cases.js, shared with the web dev palette's suite.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { resolvedBrandHost } = require('../src/brand-host.js');
 const CASES = require('./_brand-host-cases.js');
@@ -10,7 +11,7 @@ const CASES = require('./_brand-host-cases.js');
 describe('brand-host', () => {
   test('resolvedBrandHost answers every row of the shared case table', () => {
     for (const row of CASES) {
-      expect(resolvedBrandHost(row.config), row.name).toBe(row.host);
+      assert.strictEqual(resolvedBrandHost(row.config), row.host, row.name);
     }
   });
 });

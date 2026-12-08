@@ -9,7 +9,8 @@
  *
  * Run: node --test scripts/docs-links.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -57,7 +58,7 @@ describe('docs-links', () => {
       '[gone](missing.md) `[code](nope.md)` ```` ``` ```` [site](/pricing) [alias](@post/a.jpg)',
       '```', '[fenced](nope.md)', '```',
     ].join('\n'));
-    expect(danglingLinks(path.join(dir, 'page.md'))).toStrictEqual(['missing.md']);
+    assert.deepStrictEqual(danglingLinks(path.join(dir, 'page.md')), ['missing.md']);
     fs.rmSync(dir, { recursive: true });
   });
 
@@ -67,6 +68,6 @@ describe('docs-links', () => {
       .filter((file) => file.endsWith('.md') && fs.existsSync(path.join(ROOT, file)));
     const dangling = files.flatMap((file) => danglingLinks(path.join(ROOT, file))
       .map((target) => `${file}: ${target}`));
-    expect(dangling).toStrictEqual([]);
+    assert.deepStrictEqual(dangling, []);
   });
 });

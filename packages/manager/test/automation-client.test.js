@@ -6,8 +6,8 @@
  * progress messages ignored, command timeout, and disconnect cleanup.
  * Every test binds an ephemeral port so parallel runs never collide.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const net = require('node:net');
 const WebSocket = require('ws');
 
@@ -47,11 +47,11 @@ function connectFakeExtension(port, respond) {
 describe('automation-client', () => {
   test('automation-client: resolveExtensionPort defaults to 9876 and honors OMEGA_EXTENSION_PORT', () => {
     delete process.env.OMEGA_EXTENSION_PORT;
-    expect(resolveExtensionPort()).toBe(DEFAULT_PORT);
+    assert.strictEqual(resolveExtensionPort(), DEFAULT_PORT);
 
     process.env.OMEGA_EXTENSION_PORT = '4242';
     try {
-      expect(resolveExtensionPort()).toBe(4242);
+      assert.strictEqual(resolveExtensionPort(), 4242);
     } finally {
       delete process.env.OMEGA_EXTENSION_PORT;
     }
@@ -71,14 +71,14 @@ describe('automation-client', () => {
 
     try {
       const result = await client.evaluate('document.title');
-      expect(result).toStrictEqual({ value: 'Example Title' });
+      assert.deepStrictEqual(result, { value: 'Example Title' });
 
       // The wire message carries the full protocol envelope
-      expect(seen.length).toBe(1);
-      expect(seen[0].type).toBe('OMEGA_AUTOMATE');
-      expect(seen[0].command).toBe('evaluate');
-      expect(seen[0].params).toStrictEqual({ expression: 'document.title' });
-      expect(seen[0].id.startsWith('cmd_')).toBeTruthy();
+      assert.strictEqual(seen.length, 1);
+      assert.strictEqual(seen[0].type, 'OMEGA_AUTOMATE');
+      assert.strictEqual(seen[0].command, 'evaluate');
+      assert.deepStrictEqual(seen[0].params, { expression: 'document.title' });
+      assert.ok(seen[0].id.startsWith('cmd_'));
     } finally {
       ext.close();
       await client.disconnect();
@@ -123,7 +123,7 @@ describe('automation-client', () => {
       setTimeout(() => {
         ext.send(JSON.stringify({ type: 'OMEGA_AUTOMATE_RESULT', id: [...client.pending.keys()][0], success: true, result: { loaded: true } }));
       }, 50);
-      expect(await pending).toStrictEqual({ loaded: true });
+      assert.deepStrictEqual(await pending, { loaded: true });
     } finally {
       ext.close();
       await client.disconnect();
@@ -139,8 +139,8 @@ describe('automation-client', () => {
     await connecting;
 
     try {
-      await expect(client.read({ selector: 'body' })).rejects.toThrow(/timed out after 100ms/);
-      expect(client.pending.size).toBe(0); // timed-out entry cleaned up
+      await assert.rejects(client.read({ selector: 'body' }), { message: /timed out after 100ms/ });
+      assert.strictEqual(client.pending.size, 0); // timed-out entry cleaned up
     } finally {
       ext.close();
       await client.disconnect();
@@ -151,7 +151,7 @@ describe('automation-client', () => {
     const port = await freePort();
     const client = new AutomationClient({ port, connectTimeout: 100 });
 
-    await expect(client.connect()).rejects.toThrow(/did not connect/);
+    await assert.rejects(client.connect(), { message: /did not connect/ });
   });
 
   test('automation-client: extension disconnect rejects in-flight commands', async () => {
@@ -165,9 +165,9 @@ describe('automation-client', () => {
     try {
       const pending = client.wait({ delay: 5000 });
       ext.terminate();
-      await expect(pending).rejects.toThrow(/Extension disconnected/);
-      expect(client.pending.size).toBe(0);
-      expect(client.ws).toBe(null);
+      await assert.rejects(pending, { message: /Extension disconnected/ });
+      assert.strictEqual(client.pending.size, 0);
+      assert.strictEqual(client.ws, null);
     } finally {
       await client.disconnect();
     }

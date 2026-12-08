@@ -9,7 +9,8 @@
  *
  * Run: npm test -- test/scratch-home.test.js
  */
-const { describe, test, expect, mkTmp } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -41,7 +42,7 @@ function fixtureFrom(project, bundled) {
   delete env.OMEGA_HOME;
 
   const result = spawnSync(process.execPath, ['-e', script], { env, encoding: 'utf8' });
-  expect(result.status, result.stderr).toBe(0);
+  assert.strictEqual(result.status, 0, result.stderr);
   return JSON.parse(result.stderr);
 }
 
@@ -54,15 +55,15 @@ describe('scratch-home', () => {
     const giveBack = takeScratchHome();
     const scratch = process.env.OMEGA_HOME;
 
-    expect(scratch, 'the home moved off the earlier one').not.toBe(earlier);
-    expect(underTmp(scratch), `${scratch} is under the OS temp folder`).toBe(true);
-    expect(path.basename(scratch), 'the folder carries the scratch home prefix').toMatch(/^omega-test-home-/);
-    expect(fs.statSync(scratch).isDirectory(), `${scratch} exists while taken`).toBe(true);
+    assert.notStrictEqual(scratch, earlier, 'the home moved off the earlier one');
+    assert.strictEqual(underTmp(scratch), true, `${scratch} is under the OS temp folder`);
+    assert.match(path.basename(scratch), /^omega-test-home-/, 'the folder carries the scratch home prefix');
+    assert.strictEqual(fs.statSync(scratch).isDirectory(), true, `${scratch} exists while taken`);
 
     giveBack();
 
-    expect(process.env.OMEGA_HOME).toBe(earlier);
-    expect(fs.existsSync(scratch), `${scratch} is left behind`).toBe(false);
+    assert.strictEqual(process.env.OMEGA_HOME, earlier);
+    assert.strictEqual(fs.existsSync(scratch), false, `${scratch} is left behind`);
   });
 
   test('takeScratchHome over an unset home: the home is unset again after the give-back', (t) => {
@@ -72,28 +73,28 @@ describe('scratch-home', () => {
     const giveBack = takeScratchHome();
     const scratch = process.env.OMEGA_HOME;
 
-    expect(underTmp(scratch), `${scratch} is under the OS temp folder`).toBe(true);
-    expect(path.basename(scratch), 'the folder carries the scratch home prefix').toMatch(/^omega-test-home-/);
+    assert.strictEqual(underTmp(scratch), true, `${scratch} is under the OS temp folder`);
+    assert.match(path.basename(scratch), /^omega-test-home-/, 'the folder carries the scratch home prefix');
 
     giveBack();
 
-    expect('OMEGA_HOME' in process.env, `OMEGA_HOME is still ${process.env.OMEGA_HOME}`).toBe(false);
-    expect(fs.existsSync(scratch), `${scratch} is left behind`).toBe(false);
+    assert.strictEqual('OMEGA_HOME' in process.env, false, `OMEGA_HOME is still ${process.env.OMEGA_HOME}`);
+    assert.strictEqual(fs.existsSync(scratch), false, `${scratch} is left behind`);
   });
 
   test('fixtureScratchHome with the bundled fixture takes a scratch home for the process', () => {
     const bundled = mkTmp('devkit-scratch-bundled-');
     const { answer, home } = fixtureFrom(`${bundled}${path.sep}`, bundled);
 
-    expect(answer, 'the bundled fixture takes the scratch home').toBe(true);
-    expect(home && underTmp(home) && path.basename(home).startsWith('omega-test-home-'), `the home is ${home}`).toBe(true);
+    assert.strictEqual(answer, true, 'the bundled fixture takes the scratch home');
+    assert.strictEqual(home && underTmp(home) && path.basename(home).startsWith('omega-test-home-'), true, `the home is ${home}`);
   });
 
   test('fixtureScratchHome with any other project leaves the home alone and answers false', () => {
     const root = mkTmp('devkit-scratch-other-');
     const { answer, home } = fixtureFrom(path.join(root, 'brand'), path.join(root, 'bundled'));
 
-    expect(answer).toBe(false);
-    expect(home, 'the home is still unset').toBe(null);
+    assert.strictEqual(answer, false);
+    assert.strictEqual(home, null, 'the home is still unset');
   });
 });

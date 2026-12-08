@@ -2,7 +2,8 @@
 // headless Chrome (skipped where none is installed), since Chrome's debugger
 // holds an awaited page promise only weakly and only a real collection shows it.
 
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 
 const { callPage, evaluateHeld } = require('../src/test/page-call');
 const { launchBrowser, resolvePuppeteer } = require('../src/test/browser');
@@ -53,19 +54,19 @@ describe('page-call', { skip: chromeMissing }, () => {
   describe('callPage', () => {
     test('a settled promise survives a collection before the debugger reads it', async () => {
       const outcome = await underCollection(() => callPage(page, settlesThenAllocates, 'the charts are drawn'));
-      expect(outcome.error, 'callPage must keep the promise reachable until its value arrives').toBe(undefined);
-      expect(outcome.value).toBe('the charts are drawn');
+      assert.strictEqual(outcome.error, undefined, 'callPage must keep the promise reachable until its value arrives');
+      assert.strictEqual(outcome.value, 'the charts are drawn');
     });
 
     test('a plain page.evaluate of the same function loses its promise to a collection that lands in the window', async (t) => {
       const outcome = await underCollection(() => page.evaluate(settlesThenAllocates, 'the charts are drawn'));
       if ('value' in outcome) return t.skip('the forced collection missed the window this run');
-      expect(outcome.error.message).toMatch(/Promise was collected/);
+      assert.match(outcome.error.message, /Promise was collected/);
     });
 
     test('the page function receives the arguments', async () => {
       const received = await callPage(page, async (word, list, options) => ({ word, list, options }), 'chart', [1, 2], { kind: 'bar' });
-      expect(received).toStrictEqual({ word: 'chart', list: [1, 2], options: { kind: 'bar' } });
+      assert.deepStrictEqual(received, { word: 'chart', list: [1, 2], options: { kind: 'bar' } });
     });
 
     test('a promise that rejects in the page rejects the call with its message', async () => {
@@ -73,12 +74,12 @@ describe('page-call', { skip: chromeMissing }, () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         throw new Error('the chart chunk failed to load');
       }).then(() => null, (e) => e);
-      expect(error.message).toBe('the chart chunk failed to load');
+      assert.strictEqual(error.message, 'the chart chunk failed to load');
     });
 
     test('a page function returning a plain value answers it unchanged', async () => {
       const answer = await callPage(page, () => ({ count: 4, kinds: ['line', 'bar'], empty: null }));
-      expect(answer).toStrictEqual({ count: 4, kinds: ['line', 'bar'], empty: null });
+      assert.deepStrictEqual(answer, { count: 4, kinds: ['line', 'bar'], empty: null });
     });
 
     test('once the call has answered, the page holds its promise no more', async () => {
@@ -87,11 +88,11 @@ describe('page-call', { skip: chromeMissing }, () => {
         window.__callPagePromise = new WeakRef(promise);
         return promise;
       }, 'answered');
-      expect(answer).toBe('answered');
+      assert.strictEqual(answer, 'answered');
 
       await cdp.send('HeapProfiler.collectGarbage');
       const released = await page.evaluate(() => window.__callPagePromise.deref() === undefined);
-      expect(released, 'a hold left in the page keeps every answered promise alive').toBe(true);
+      assert.strictEqual(released, true, 'a hold left in the page keeps every answered promise alive');
     });
 
     test('once a call has rejected, the page holds its promise no more', async () => {
@@ -100,11 +101,11 @@ describe('page-call', { skip: chromeMissing }, () => {
         window.__callPageRejected = new WeakRef(promise);
         return promise;
       }, 'rejected').then(() => null, (e) => e);
-      expect(error.message).toBe('rejected');
+      assert.strictEqual(error.message, 'rejected');
 
       await cdp.send('HeapProfiler.collectGarbage');
       const released = await page.evaluate(() => window.__callPageRejected.deref() === undefined);
-      expect(released, 'a hold left in the page keeps every rejected promise alive').toBe(true);
+      assert.strictEqual(released, true, 'a hold left in the page keeps every rejected promise alive');
     });
   });
 
@@ -140,35 +141,35 @@ describe('page-call', { skip: chromeMissing }, () => {
 
     test('a settled promise survives a collection before the debugger reads it', async () => {
       const outcome = await underCollection(() => evaluateHeld(collectingSend, { expression: settles, returnByValue: true }));
-      expect(outcome.error, 'evaluateHeld must keep the promise reachable until its value arrives').toBe(undefined);
-      expect(outcome.value.exceptionDetails).toBe(undefined);
-      expect(outcome.value.result.value).toBe('the charts are drawn');
+      assert.strictEqual(outcome.error, undefined, 'evaluateHeld must keep the promise reachable until its value arrives');
+      assert.strictEqual(outcome.value.exceptionDetails, undefined);
+      assert.strictEqual(outcome.value.result.value, 'the charts are drawn');
     });
 
     test('a raw awaited Runtime.evaluate of the same script loses its promise to a collection that lands in the window', async (t) => {
       const outcome = await underCollection(() => cdp.send('Runtime.evaluate', { expression: settles, awaitPromise: true, returnByValue: true }));
       if ('value' in outcome) return t.skip('the forced collection missed the window this run');
-      expect(outcome.error.message).toMatch(/Promise was collected/);
+      assert.match(outcome.error.message, /Promise was collected/);
     });
 
     test('once a call has answered, and once one has failed, the page can collect its promise', async () => {
       const answered = await evaluateHeld(send, { expression: watchedPromise('__heldAnswered', "resolve('answered')"), returnByValue: true });
-      expect(answered.result.value).toBe('answered');
-      expect(await collected('__heldAnswered'), 'a handle left unreleased keeps every answered promise alive').toBe(true);
+      assert.strictEqual(answered.result.value, 'answered');
+      assert.strictEqual(await collected('__heldAnswered'), true, 'a handle left unreleased keeps every answered promise alive');
 
       const failed = await evaluateHeld(send, { expression: watchedPromise('__heldFailed', "reject(new Error('failed'))"), returnByValue: true });
-      expect(failed.exceptionDetails.exception.description.split('\n')[0]).toBe('Error: failed');
-      expect(await collected('__heldFailed'), 'a handle left unreleased keeps every failed promise alive').toBe(true);
+      assert.strictEqual(failed.exceptionDetails.exception.description.split('\n')[0], 'Error: failed');
+      assert.strictEqual(await collected('__heldFailed'), true, 'a handle left unreleased keeps every failed promise alive');
     });
 
     test('once a call on an object that is not a promise has answered, and once one has failed, the page can collect the object', async () => {
       const answered = await evaluateHeld(send, { expression: watchedValue('__heldObject', '{ count: 4 }'), returnByValue: true });
-      expect(answered.result.value).toStrictEqual({ count: 4 });
-      expect(await collected('__heldObject'), 'a handle left unreleased keeps every answered object alive').toBe(true);
+      assert.deepStrictEqual(answered.result.value, { count: 4 });
+      assert.strictEqual(await collected('__heldObject'), true, 'a handle left unreleased keeps every answered object alive');
 
       const failed = await evaluateHeld(send, { expression: watchedValue('__heldThenable', "{ then() { throw new Error('then failed'); } }"), returnByValue: true });
-      expect(failed.exceptionDetails.exception.description.split('\n')[0]).toBe('Error: then failed');
-      expect(await collected('__heldThenable'), 'a handle left unreleased keeps every failed object alive').toBe(true);
+      assert.strictEqual(failed.exceptionDetails.exception.description.split('\n')[0], 'Error: then failed');
+      assert.strictEqual(await collected('__heldThenable'), true, 'a handle left unreleased keeps every failed object alive');
     });
 
     test('a thenable answers the value it resolves to, as the plain call does', async () => {
@@ -176,8 +177,8 @@ describe('page-call', { skip: chromeMissing }, () => {
         expression: "({ then(resolve) { setTimeout(() => resolve('thenable-value'), 0); } })",
         returnByValue: true,
       });
-      expect(reply.exceptionDetails).toBe(undefined);
-      expect(reply.result).toStrictEqual({ type: 'string', value: 'thenable-value' });
+      assert.strictEqual(reply.exceptionDetails, undefined);
+      assert.deepStrictEqual(reply.result, { type: 'string', value: 'thenable-value' });
     });
 
     test('a promise that rejects answers the page\'s error as exceptionDetails', async () => {
@@ -185,7 +186,7 @@ describe('page-call', { skip: chromeMissing }, () => {
         expression: `new Promise((resolve, reject) => setTimeout(() => reject(new Error('the chart chunk failed to load')), 0))`,
         returnByValue: true,
       });
-      expect(reply.exceptionDetails.exception.description.split('\n')[0]).toBe('Error: the chart chunk failed to load');
+      assert.strictEqual(reply.exceptionDetails.exception.description.split('\n')[0], 'Error: the chart chunk failed to load');
     });
 
     test('a list of statements whose last value is a promise answers its value', async () => {
@@ -193,20 +194,20 @@ describe('page-call', { skip: chromeMissing }, () => {
         expression: 'let chartCount = 41; new Promise((resolve) => setTimeout(() => resolve(chartCount + 1), 0))',
         returnByValue: true,
       });
-      expect(reply.exceptionDetails).toBe(undefined);
-      expect(reply.result.value).toBe(42);
+      assert.strictEqual(reply.exceptionDetails, undefined);
+      assert.strictEqual(reply.result.value, 42);
     });
 
     test('a value that is not a promise answers as the plain call does, by value when asked', async () => {
       const expression = "({ count: 4, kinds: ['line', 'bar'], empty: null })";
       const byValue = await evaluateHeld(send, { expression, returnByValue: true });
-      expect(byValue.result).toStrictEqual({ type: 'object', value: { count: 4, kinds: ['line', 'bar'], empty: null } });
-      expect((await evaluateHeld(send, { expression: '6 * 7' })).result.value).toBe(42);
+      assert.deepStrictEqual(byValue.result, { type: 'object', value: { count: 4, kinds: ['line', 'bar'], empty: null } });
+      assert.strictEqual((await evaluateHeld(send, { expression: '6 * 7' })).result.value, 42);
 
       const byHandle = await evaluateHeld(send, { expression });
-      expect(byHandle.result.className).toBe('Object');
+      assert.strictEqual(byHandle.result.className, 'Object');
       const read = await cdp.send('Runtime.callFunctionOn', { objectId: byHandle.result.objectId, functionDeclaration: 'function () { return this.count; }', returnByValue: true });
-      expect(read.result.value, 'a handle the caller asked for is the caller\'s until it releases it').toBe(4);
+      assert.strictEqual(read.result.value, 4, 'a handle the caller asked for is the caller\'s until it releases it');
       await cdp.send('Runtime.releaseObject', { objectId: byHandle.result.objectId });
     });
   });

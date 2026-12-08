@@ -4,7 +4,8 @@
  * so the defects cannot silently revert; the behavioral coverage lives in
  * the cross-stack e2e once those SDK paths run for real.
  */
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const fs = require('fs');
 const path = require('path');
@@ -22,32 +23,32 @@ describe('wave4-pins', () => {
   test('Wave-4 source pins > sentry beforeSend never derefs config.page and reads the auth storage paths auth actually writes (F1/F4)', async () => {
     await beforeEachHook();
     const source = read('sentry.js');
-    expect(!source.includes('config.page.startTime'), 'the config.page.startTime deref is gone — nothing ever writes config.page').toBeTruthy();
+    assert.ok(!source.includes('config.page.startTime'), 'the config.page.startTime deref is gone — nothing ever writes config.page');
     // auth stores { user, denied } with the User serialized to its stored
     // document, so identity sits under the document's `auth` branch
-    expect(source.includes("get('auth.user.auth.email'"), 'user email comes from the auth storage key').toBeTruthy();
-    expect(source.includes("get('auth.user.auth.uid'"), 'uid comes from the auth storage key').toBeTruthy();
-    expect(!source.includes("get('user.auth."), 'legacy user.auth.* paths are gone').toBeTruthy();
+    assert.ok(source.includes("get('auth.user.auth.email'"), 'user email comes from the auth storage key');
+    assert.ok(source.includes("get('auth.user.auth.uid'"), 'uid comes from the auth storage key');
+    assert.ok(!source.includes("get('user.auth."), 'legacy user.auth.* paths are gone');
   });
 
   test('Wave-4 source pins > auth.listen guards on the same condition initialize() boots Firebase with (F3)', async () => {
     await beforeEachHook();
     const source = read('auth.js');
-    expect(source.includes('_resolveFirebaseConfig()?.apiKey'), 'listen() must not proceed when Firebase cannot boot').toBeTruthy();
+    assert.ok(source.includes('_resolveFirebaseConfig()?.apiKey'), 'listen() must not proceed when Firebase cannot boot');
   });
 
   test('Wave-4 source pins > firestore onSnapshot closures are cancellation-safe in both implementations (F5)', async () => {
     await beforeEachHook();
     const source = read('firestore.js');
     const cancelledDecls = source.match(/let cancelled = false;/g) || [];
-    expect(cancelledDecls.length, 'doc AND query onSnapshot carry the cancellation flag').toBe(2);
-    expect(!source.includes('let unsubscribe = function () {};'), 'the undetachable placeholder-noop pattern is gone').toBeTruthy();
+    assert.strictEqual(cancelledDecls.length, 2, 'doc AND query onSnapshot carry the cancellation flag');
+    assert.ok(!source.includes('let unsubscribe = function () {};'), 'the undetachable placeholder-noop pattern is gone');
   });
 
   test('Wave-4 source pins > account-fetch failures reach Sentry from the catch that actually sees them (F9)', async () => {
     await beforeEachHook();
     const source = read('auth.js');
     const catchBlock = source.slice(source.indexOf('Get account data error'));
-    expect(catchBlock.slice(0, 400).includes('captureException'), 'capture lives in _getAccountData\'s own catch').toBeTruthy();
+    assert.ok(catchBlock.slice(0, 400).includes('captureException'), 'capture lives in _getAccountData\'s own catch');
   });
 });

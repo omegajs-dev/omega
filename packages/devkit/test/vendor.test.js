@@ -6,7 +6,8 @@
 // their deps (chalk, node-powertools) by walking up to the monorepo root node_modules —
 // which only works for paths inside the repo tree.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -72,24 +73,24 @@ describe('vendor', () => {
 
     // Vendored modules exist — index.js pulls the other three via its relative requires
     for (const file of ['index.js', 'logger.js', 'safe-install.js', 'attach-log-file.js']) {
-      expect(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', file)), `missing vendored ${file}`).toBeTruthy();
+      assert.ok(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', file)), `missing vendored ${file}`);
     }
     // Selective: unused modules (e.g. the test runner) are NOT vendored
-    expect(!fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'test')), 'test/ should not be vendored').toBeTruthy();
+    assert.ok(!fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'test')), 'test/ should not be vendored');
 
     // Requires rewritten to relative paths, both quote styles, no @omega.js refs left
     const rewritten = fs.readFileSync(path.join(root, 'dist', 'lib', 'thing.js'), 'utf8');
-    expect(rewritten).toMatch(/require\('\.\.\/vendor\/devkit\/logger\.js'\)/);
-    expect(rewritten).toMatch(/require\("\.\.\/vendor\/devkit\/index\.js"\)/);
-    expect(!rewritten.includes('@omega.js')).toBeTruthy();
-    expect(result.rewritten).toBe(1); // untouched.js stays untouched
+    assert.match(rewritten, /require\('\.\.\/vendor\/devkit\/logger\.js'\)/);
+    assert.match(rewritten, /require\("\.\.\/vendor\/devkit\/index\.js"\)/);
+    assert.ok(!rewritten.includes('@omega.js'));
+    assert.strictEqual(result.rewritten, 1); // untouched.js stays untouched
 
     // The rewritten file actually loads and works (deps resolve up the monorepo tree)
     const thing = require(path.join(root, 'dist', 'lib', 'thing.js'));
     const logger = new thing.Logger('fixture');
-    expect(typeof logger.log).toBe('function');
-    expect(typeof thing.safeInstall).toBe('function');
-    expect(thing.devkit.Logger).toBe(thing.Logger);
+    assert.strictEqual(typeof logger.log, 'function');
+    assert.strictEqual(typeof thing.safeInstall, 'function');
+    assert.strictEqual(thing.devkit.Logger, thing.Logger);
   });
 
   test('dist/defaults is consumer-template content: never scanned, rewritten, or vendored', (t) => {
@@ -108,12 +109,12 @@ describe('vendor', () => {
 
     // The consumer template keeps its package specifier verbatim
     const template = fs.readFileSync(path.join(root, 'dist', 'defaults', 'src', 'component.js'), 'utf8');
-    expect(template.includes(`'@omega.js/fixture-fw/background'`)).toBeTruthy();
-    expect(!fs.existsSync(path.join(root, 'dist', 'vendor', 'fixture-fw'))).toBeTruthy();
+    assert.ok(template.includes(`'@omega.js/fixture-fw/background'`));
+    assert.ok(!fs.existsSync(path.join(root, 'dist', 'vendor', 'fixture-fw')));
 
     // Host code is still vendored + rewritten as usual
-    expect(result.rewritten).toBe(1);
-    expect(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'logger.js'))).toBeTruthy();
+    assert.strictEqual(result.rewritten, 1);
+    assert.ok(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'logger.js')));
   });
 
   test("the host's own name is never vendored or rewritten (boot harnesses + fixtures reference it at consumer runtime)", (t) => {
@@ -134,11 +135,11 @@ describe('vendor', () => {
 
     // Self-reference survives verbatim; the sibling ref is still rewritten
     const harness = fs.readFileSync(path.join(root, 'dist', 'test', 'harness', 'preload.js'), 'utf8');
-    expect(harness.includes(`'@omega.js/fixture-self/renderer'`)).toBeTruthy();
-    expect(!harness.includes(`'@omega.js/devkit/logger'`)).toBeTruthy();
-    expect(!fs.existsSync(path.join(root, 'dist', 'vendor', 'fixture-self'))).toBeTruthy();
-    expect(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'logger.js'))).toBeTruthy();
-    expect(result.rewritten).toBe(1);
+    assert.ok(harness.includes(`'@omega.js/fixture-self/renderer'`));
+    assert.ok(!harness.includes(`'@omega.js/devkit/logger'`));
+    assert.ok(!fs.existsSync(path.join(root, 'dist', 'vendor', 'fixture-self')));
+    assert.ok(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'logger.js')));
+    assert.strictEqual(result.rewritten, 1);
   });
 
   test('dep-guard ignores comment prose that reads like an ESM from-clause', (t) => {
@@ -154,7 +155,7 @@ describe('vendor', () => {
 
     vendorDevkit({ cwd: root }); // must NOT throw about a phantom 'a b' dep
 
-    expect(fs.existsSync(path.join(root, 'dist', 'vendor', 'config', 'edit.js'))).toBeTruthy();
+    assert.ok(fs.existsSync(path.join(root, 'dist', 'vendor', 'config', 'edit.js')));
   });
 
   test('the closure walk ignores relative requires inside comments (#354)', (t) => {
@@ -185,8 +186,8 @@ describe('vendor', () => {
     const result = vendorDevkit({ cwd: root });
 
     // Only the real require walks — the commented paths never become dependencies
-    expect(result.vendored).toStrictEqual({ account: ['index.js', 'real.js'] });
-    expect(require(path.join(root, 'dist', 'a.js'))).toBe('real');
+    assert.deepStrictEqual(result.vendored, { account: ['index.js', 'real.js'] });
+    assert.strictEqual(require(path.join(root, 'dist', 'a.js')), 'real');
   });
 
   test('the comment strip is string-literal aware: // and /* inside strings hide nothing (#354)', (t) => {
@@ -215,11 +216,11 @@ describe('vendor', () => {
 
     const result = vendorDevkit({ cwd: root });
 
-    expect(result.vendored).toStrictEqual({ account: ['closer.js', 'index.js', 'inline.js', 'opener.js', 'templated.js'] });
+    assert.deepStrictEqual(result.vendored, { account: ['closer.js', 'index.js', 'inline.js', 'opener.js', 'templated.js'] });
     const loaded = require(path.join(root, 'dist', 'a.js'));
-    expect(loaded.sep).toBe('//');
-    expect(loaded.inline).toBe('inline');
-    expect(loaded.closer).toBe('closer');
+    assert.strictEqual(loaded.sep, '//');
+    assert.strictEqual(loaded.inline, 'inline');
+    assert.strictEqual(loaded.closer, 'closer');
   });
 
   test('a .json subpath vendors that file, and the rewritten require loads it', (t) => {
@@ -238,7 +239,7 @@ describe('vendor', () => {
 
     vendorDevkit({ cwd: root });
 
-    expect(require(path.join(root, 'dist', 'a.js'))).toStrictEqual({ name: 'stand-in', version: '9.9.9' });
+    assert.deepStrictEqual(require(path.join(root, 'dist', 'a.js')), { name: 'stand-in', version: '9.9.9' });
   });
 
   test("a vendored module's relative .json require vendors that file, and the host loads it", (t) => {
@@ -255,7 +256,7 @@ describe('vendor', () => {
 
     vendorDevkit({ cwd: root });
 
-    expect(require(path.join(root, 'dist', 'a.js'))).toStrictEqual({ name: 'stand-in', version: '9.9.9' });
+    assert.deepStrictEqual(require(path.join(root, 'dist', 'a.js')), { name: 'stand-in', version: '9.9.9' });
   });
 
   test('is idempotent: running twice leaves dist identical, dist/vendor included (#393)', (t) => {
@@ -275,10 +276,10 @@ describe('vendor', () => {
     const first = snapshot(path.join(root, 'dist'));
     const second = vendorDevkit({ cwd: root });
 
-    expect(snapshot(path.join(root, 'dist')), 'the whole dist, vendored modules included, survives byte-identical').toStrictEqual(first);
-    expect(second.rewritten).toBe(0);
+    assert.deepStrictEqual(snapshot(path.join(root, 'dist')), first, 'the whole dist, vendored modules included, survives byte-identical');
+    assert.strictEqual(second.rewritten, 0);
     // And it still loads: the rewritten require resolves to a vendored file
-    expect(typeof require(path.join(root, 'dist', 'a.js'))).toBe('function');
+    assert.strictEqual(typeof require(path.join(root, 'dist', 'a.js')), 'function');
   });
 
   test('a MIXED dist (one watch-mode raw specifier beside rewritten files) keeps the already-vendored modules (#393)', (t) => {
@@ -299,12 +300,12 @@ describe('vendor', () => {
     vendorDevkit({ cwd: root });
 
     // Both the pre-existing vendored module and the new seed survive
-    expect(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'logger.js')), 'the already-vendored logger was wiped').toBeTruthy();
-    expect(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'safe-install.js')), 'the new seed was not vendored').toBeTruthy();
+    assert.ok(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'logger.js')), 'the already-vendored logger was wiped');
+    assert.ok(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'safe-install.js')), 'the new seed was not vendored');
 
     // And both dist files load: neither require dangles
-    expect(typeof require(path.join(root, 'dist', 'a.js'))).toBe('function');
-    expect(typeof require(path.join(root, 'dist', 'b.js')).safeInstall).toBe('function');
+    assert.strictEqual(typeof require(path.join(root, 'dist', 'a.js')), 'function');
+    assert.strictEqual(typeof require(path.join(root, 'dist', 'b.js')).safeInstall, 'function');
   });
 
   test('throws when the host is missing a runtime dep the vendored modules need', (t) => {
@@ -314,12 +315,12 @@ describe('vendor', () => {
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-    expect(() => vendorDevkit({ cwd: root })).toThrow(/node-powertools/);
+    assert.throws(() => vendorDevkit({ cwd: root }), { message: /node-powertools/ });
 
     // Transactional: the after-hook runner can't block prepare, so a guard
     // failure must leave ZERO half-state — dist JS unrewritten, vendor dir gone
-    expect(fs.readFileSync(path.join(root, 'dist', 'a.js'), 'utf8'), 'dist stays exactly as prepare wrote it').toBe(`module.exports = require('@omega.js/devkit/safe-install');`);
-    expect(!fs.existsSync(path.join(root, 'dist', 'vendor')), 'no orphaned vendor dir').toBeTruthy();
+    assert.strictEqual(fs.readFileSync(path.join(root, 'dist', 'a.js'), 'utf8'), `module.exports = require('@omega.js/devkit/safe-install');`, 'dist stays exactly as prepare wrote it');
+    assert.ok(!fs.existsSync(path.join(root, 'dist', 'vendor')), 'no orphaned vendor dir');
   });
 
   test('throws on a require of a devkit module that does not exist', (t) => {
@@ -329,7 +330,7 @@ describe('vendor', () => {
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-    expect(() => vendorDevkit({ cwd: root })).toThrow(/has no module/);
+    assert.throws(() => vendorDevkit({ cwd: root }), { message: /has no module/ });
   });
 
   test('rewrites require.resolve() forms too (used to inline devkit module source)', (t) => {
@@ -341,10 +342,10 @@ describe('vendor', () => {
 
     vendorDevkit({ cwd: root });
     const rewritten = fs.readFileSync(path.join(root, 'dist', 'deep', 'reader.js'), 'utf8');
-    expect(rewritten).toMatch(/require\.resolve\('\.\.\/vendor\/devkit\/logger\.js'\)/);
+    assert.match(rewritten, /require\.resolve\('\.\.\/vendor\/devkit\/logger\.js'\)/);
     // And the resolved path actually points at a real vendored file
     const resolved = require(path.join(root, 'dist', 'deep', 'reader.js'));
-    expect(fs.existsSync(resolved)).toBeTruthy();
+    assert.ok(fs.existsSync(resolved));
   });
 
   test('vendors selectively: a safe-install-only host ships one module and needs only its deps', (t) => {
@@ -355,8 +356,8 @@ describe('vendor', () => {
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
     const result = vendorDevkit({ cwd: root }); // must NOT throw about chalk/glob/fs-jetpack
-    expect(result.vendored).toStrictEqual({ devkit: ['safe-install.js'] });
-    expect(!fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'logger.js'))).toBeTruthy();
+    assert.deepStrictEqual(result.vendored, { devkit: ['safe-install.js'] });
+    assert.ok(!fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'logger.js')));
   });
 
   test('rewrites ESM import forms and vendors multiple packages (devkit + account)', async (t) => {
@@ -382,21 +383,21 @@ describe('vendor', () => {
 
     // Every ESM reference form rewritten, nothing @omega.js left behind
     const rewritten = fs.readFileSync(path.join(root, 'dist', 'module.js'), 'utf8');
-    expect(rewritten).toMatch(/from '\.\/vendor\/account\/index\.js'/);
-    expect(rewritten).toMatch(/from '\.\/vendor\/devkit\/logger\.js'/);
-    expect(rewritten).toMatch(/from '\.\/vendor\/account\/engine\.js'/);
-    expect(rewritten).toMatch(/import '\.\/vendor\/account\/subscription\.js'/);
-    expect(rewritten).toMatch(/import\('\.\/vendor\/account\/schema\.js'\)/);
-    expect(!rewritten.includes('@omega.js')).toBeTruthy();
-    expect(Object.keys(result.vendored).sort()).toStrictEqual(['account', 'devkit']);
+    assert.match(rewritten, /from '\.\/vendor\/account\/index\.js'/);
+    assert.match(rewritten, /from '\.\/vendor\/devkit\/logger\.js'/);
+    assert.match(rewritten, /from '\.\/vendor\/account\/engine\.js'/);
+    assert.match(rewritten, /import '\.\/vendor\/account\/subscription\.js'/);
+    assert.match(rewritten, /import\('\.\/vendor\/account\/schema\.js'\)/);
+    assert.ok(!rewritten.includes('@omega.js'));
+    assert.deepStrictEqual(Object.keys(result.vendored).sort(), ['account', 'devkit']);
 
     // The rewritten ESM file actually loads — named imports from the vendored
     // CommonJS account modules must work through Node's CJS/ESM interop
     const mod = await import(pathToFileURL(path.join(root, 'dist', 'module.js')));
-    expect(mod.account.subscription.product.id).toBe('basic');
-    expect(mod.resolved.everPaid).toBe(false);
-    expect(mod.hasAuthBranch).toBe(true);
-    expect(typeof mod.logger.log).toBe('function');
+    assert.strictEqual(mod.account.subscription.product.id, 'basic');
+    assert.strictEqual(mod.resolved.everPaid, false);
+    assert.strictEqual(mod.hasAuthBranch, true);
+    assert.strictEqual(typeof mod.logger.log, 'function');
   });
 
   test('host scan skips node_modules and never follows symlinks (@omega.js/backend fixture tree)', (t) => {
@@ -416,10 +417,10 @@ describe('vendor', () => {
 
     const result = vendorDevkit({ cwd: root }); // used to die with ENAMETOOLONG
 
-    expect(result.vendored).toStrictEqual({ devkit: ['logger.js'] }); // fixture dep's safe-install ref NOT honored
-    expect(result.rewritten).toBe(1);
+    assert.deepStrictEqual(result.vendored, { devkit: ['logger.js'] }); // fixture dep's safe-install ref NOT honored
+    assert.strictEqual(result.rewritten, 1);
     const untouched = fs.readFileSync(path.join(root, 'dist', 'test', 'fixtures', 'project', 'node_modules', 'dep', 'index.js'), 'utf8');
-    expect(untouched.includes(`require('@omega.js/devkit/safe-install')`), 'node_modules content must not be rewritten').toBeTruthy();
+    assert.ok(untouched.includes(`require('@omega.js/devkit/safe-install')`), 'node_modules content must not be rewritten');
   });
 
   test('throws when dist does not exist yet', (t) => {
@@ -429,7 +430,7 @@ describe('vendor', () => {
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-    expect(() => vendorDevkit({ cwd: root })).toThrow(/run prepare first/);
+    assert.throws(() => vendorDevkit({ cwd: root }), { message: /run prepare first/ });
   });
 
   test('omega.vendorAssets copies declared cross-package assets into dist (with or without JS refs)', (t) => {
@@ -458,10 +459,10 @@ describe('vendor', () => {
     const result = vendorDevkit({ cwd: root });
 
     const copied = path.join(root, 'dist', 'assets', 'css', 'tokens', '_index.scss');
-    expect(fs.existsSync(copied), 'declared asset copied into dist').toBeTruthy();
-    expect(fs.readFileSync(copied, 'utf8'), 'byte-identical to the source').toBe(`:root { --omega-fixture: 1; }`);
-    expect(result.assets.length).toBe(1);
-    expect(result.rewritten).toBe(0);
+    assert.ok(fs.existsSync(copied), 'declared asset copied into dist');
+    assert.strictEqual(fs.readFileSync(copied, 'utf8'), `:root { --omega-fixture: 1; }`, 'byte-identical to the source');
+    assert.strictEqual(result.assets.length, 1);
+    assert.strictEqual(result.rewritten, 0);
   });
 
   test('omega.vendorAssets resolves a source package whose own dist is not built yet', (t) => {
@@ -491,8 +492,8 @@ describe('vendor', () => {
     const result = vendorDevkit({ cwd: root });
 
     const copied = path.join(root, 'dist', 'assets', 'css', 'tokens', '_index.scss');
-    expect(fs.readFileSync(copied, 'utf8'), 'copied from the unbuilt package').toBe(`:root { --omega-unbuilt: 1; }`);
-    expect(result.assets.length).toBe(1);
+    assert.strictEqual(fs.readFileSync(copied, 'utf8'), `:root { --omega-unbuilt: 1; }`, 'copied from the unbuilt package');
+    assert.strictEqual(result.assets.length, 1);
   });
 
   test('omega.vendorAssets fails loud on a missing source and on dist-escaping targets', (t) => {
@@ -507,11 +508,11 @@ describe('vendor', () => {
 
     const missing = host([{ package: '@omega.js/fakeweb', from: 'core/css/nope.scss', to: 'assets/x.scss' }]);
     t.after(() => fs.rmSync(missing, { recursive: true, force: true }));
-    expect(() => vendorDevkit({ cwd: missing })).toThrow(/Asset source not found/);
+    assert.throws(() => vendorDevkit({ cwd: missing }), { message: /Asset source not found/ });
 
     const escaping = host([{ package: '@omega.js/fakeweb', from: 'src/index.js', to: '../outside.js' }]);
     t.after(() => fs.rmSync(escaping, { recursive: true, force: true }));
-    expect(() => vendorDevkit({ cwd: escaping })).toThrow(/must stay inside the output dir/);
+    assert.throws(() => vendorDevkit({ cwd: escaping }), { message: /must stay inside the output dir/ });
   });
 
   test('a dist reference to a publishable @omega.js package (not a runtime dep) fails loud', (t) => {
@@ -523,7 +524,7 @@ describe('vendor', () => {
     });
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-    expect(() => vendorDevkit({ cwd: root })).toThrow(/not a vendorable private utility.*declare it as a runtime dependency/);
+    assert.throws(() => vendorDevkit({ cwd: root }), { message: /not a vendorable private utility.*declare it as a runtime dependency/ });
   });
 
   test('template-kit vendors private-clean', (t) => {
@@ -549,9 +550,9 @@ describe('vendor', () => {
     // Requires rewritten to the vendored copies (tags is a directory module —
     // exports "./tags" → src/tags/index.js, the subpath→file mapping's job)
     const rewritten = fs.readFileSync(path.join(root, 'dist', 'lib', 'render.js'), 'utf8');
-    expect(rewritten).toMatch(/require\('\.\.\/vendor\/template-kit\/register-liquid\.js'\)/);
-    expect(rewritten).toMatch(/require\('\.\.\/vendor\/template-kit\/filters\.js'\)/);
-    expect(!rewritten.includes('@omega.js/template-kit')).toBeTruthy();
+    assert.match(rewritten, /require\('\.\.\/vendor\/template-kit\/register-liquid\.js'\)/);
+    assert.match(rewritten, /require\('\.\.\/vendor\/template-kit\/filters\.js'\)/);
+    assert.ok(!rewritten.includes('@omega.js/template-kit'));
 
     // The vendored closure carries no raw reference to a private package. (It
     // carries none to @omega.js/client either since #619 moved icon-core's
@@ -559,7 +560,7 @@ describe('vendor', () => {
     // survive as a PACKAGE require, client being a published runtime dep of
     // every host, but template-kit no longer makes one.)
     const vendorRoot = path.join(root, 'dist', 'vendor', 'template-kit');
-    expect(fs.existsSync(vendorRoot), 'missing vendored template-kit tree').toBeTruthy();
+    assert.ok(fs.existsSync(vendorRoot), 'missing vendored template-kit tree');
     const walk = (dir) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const abs = path.join(dir, entry.name);
@@ -568,7 +569,7 @@ describe('vendor', () => {
           continue;
         }
         const contents = fs.readFileSync(abs, 'utf8');
-        expect(!RAW_PRIVATE_REF.test(contents), `raw private ref left in ${abs}`).toBeTruthy();
+        assert.ok(!RAW_PRIVATE_REF.test(contents), `raw private ref left in ${abs}`);
       }
     };
     walk(vendorRoot);
@@ -579,7 +580,7 @@ describe('vendor', () => {
     // alternation was written, so a raw require of either could have ridden a
     // published dist out undetected and broken the install on `npm i`.
     for (const name of vendorDevkit.VENDORABLE_PACKAGES) {
-      expect(`const x = require('@omega.js/${name}');`, `${name} is invisible to the scan`).toMatch(RAW_PRIVATE_REF);
+      assert.match(`const x = require('@omega.js/${name}');`, RAW_PRIVATE_REF, `${name} is invisible to the scan`);
     }
 
     // And the real lane: a dist that references analytics vendors private-clean.
@@ -602,7 +603,7 @@ describe('vendor', () => {
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
     const planted = fs.readFileSync(path.join(root, 'dist', 'lib', 'track.js'), 'utf8');
-    expect(planted, 'the planted raw reference is what the gate must catch').toMatch(RAW_PRIVATE_REF);
+    assert.match(planted, RAW_PRIVATE_REF, 'the planted raw reference is what the gate must catch');
 
     vendorDevkit({ cwd: root });
 
@@ -613,7 +614,7 @@ describe('vendor', () => {
           walk(abs);
           continue;
         }
-        expect(!RAW_PRIVATE_REF.test(fs.readFileSync(abs, 'utf8')), `raw private ref left in ${abs}`).toBeTruthy();
+        assert.ok(!RAW_PRIVATE_REF.test(fs.readFileSync(abs, 'utf8')), `raw private ref left in ${abs}`);
       }
     };
     walk(path.join(root, 'dist'));
@@ -621,7 +622,7 @@ describe('vendor', () => {
     // The shipped copy loads on what was vendored beside it, one adapter per provider row
     const { ANALYTICS_PROVIDERS } = require('@omega.js/config');
     const vendored = require(path.join(root, 'dist', 'vendor', 'analytics', 'index.js'));
-    expect(Object.keys(vendored.adapters).sort()).toStrictEqual(Object.values(ANALYTICS_PROVIDERS).map((row) => row.id).sort());
+    assert.deepStrictEqual(Object.keys(vendored.adapters).sort(), Object.values(ANALYTICS_PROVIDERS).map((row) => row.id).sort());
   });
 
   test('#739: cross-vendor requires INSIDE dist/vendor are rewritten, and a vendorable only a vendored file needs is vendored too', (t) => {
@@ -658,26 +659,26 @@ describe('vendor', () => {
     const result = vendorDevkit({ cwd: root });
 
     // Closure: neither package is referenced by the host, both ship anyway
-    expect(result.vendored.config, 'config was never vendored').toBeTruthy();
-    expect(result.vendored.account, 'account was never vendored').toBeTruthy();
+    assert.ok(result.vendored.config, 'config was never vendored');
+    assert.ok(result.vendored.account, 'account was never vendored');
 
     // The vendored devkit copies point at their siblings, subpath preserved
     const vendorDevkitDir = path.join(root, 'dist', 'vendor', 'devkit');
     const secrets = fs.readFileSync(path.join(vendorDevkitDir, 'target-secrets.js'), 'utf8');
-    expect(secrets).toMatch(/require\('\.\.\/config\/index\.js'\)/);
-    expect(secrets).toMatch(/require\('\.\.\/config\/env-delivery\.js'\)/);
+    assert.match(secrets, /require\('\.\.\/config\/index\.js'\)/);
+    assert.match(secrets, /require\('\.\.\/config\/env-delivery\.js'\)/);
     const license = fs.readFileSync(path.join(vendorDevkitDir, 'license.js'), 'utf8');
-    expect(license).toMatch(/require\('\.\.\/config\/index\.js'\)/);
-    expect(license).toMatch(/require\('\.\.\/account\/index\.js'\)/);
+    assert.match(license, /require\('\.\.\/config\/index\.js'\)/);
+    assert.match(license, /require\('\.\.\/account\/index\.js'\)/);
 
     // Those relative paths resolve from the vendored file's own directory
     for (const specifier of ['../config/index.js', '../config/env-delivery.js', '../account/index.js']) {
-      expect(require.resolve(specifier, { paths: [vendorDevkitDir] }), `${specifier} does not resolve`).toBeTruthy();
+      assert.ok(require.resolve(specifier, { paths: [vendorDevkitDir] }), `${specifier} does not resolve`);
     }
 
     // And the vendored module actually loads through them
     const loaded = require(path.join(vendorDevkitDir, 'license.js'));
-    expect(typeof loaded.resolveLicenseVerdict).toBe('function');
+    assert.strictEqual(typeof loaded.resolveLicenseVerdict, 'function');
 
     // Nothing raw survives anywhere in the shipped tree
     const walk = (dir) => {
@@ -687,7 +688,7 @@ describe('vendor', () => {
           walk(abs);
           continue;
         }
-        expect(!RAW_PRIVATE_REF.test(fs.readFileSync(abs, 'utf8')), `raw private ref left in ${abs}`).toBeTruthy();
+        assert.ok(!RAW_PRIVATE_REF.test(fs.readFileSync(abs, 'utf8')), `raw private ref left in ${abs}`);
       }
     };
     walk(path.join(root, 'dist'));

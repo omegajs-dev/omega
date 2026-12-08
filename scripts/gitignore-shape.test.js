@@ -8,7 +8,8 @@
  *
  * Run: node --test scripts/gitignore-shape.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
 const path = require('path');
@@ -37,7 +38,7 @@ describe('gitignore-shape', () => {
     const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'gitignore-shape-'));
     const file = path.join(tmp, '.gitignore');
     fs.writeFileSync(file, '# note\n/.cache/\n.temp\n!keep.me\n\n*.log\n');
-    expect(patterns(file)).toStrictEqual(['.cache', '.temp', '*.log']);
+    assert.deepStrictEqual(patterns(file), ['.cache', '.temp', '*.log']);
     fs.rmSync(tmp, { recursive: true });
   });
 
@@ -46,7 +47,7 @@ describe('gitignore-shape', () => {
     const repeats = packageIgnores().flatMap(({ name, file }) => patterns(file)
       .filter((pattern) => root.has(pattern))
       .map((pattern) => `packages/${name}/.gitignore: ${pattern}`));
-    expect(repeats, 'these lines already live in the root .gitignore').toStrictEqual([]);
+    assert.deepStrictEqual(repeats, [], 'these lines already live in the root .gitignore');
   });
 
   test('no two package .gitignores share a pattern', () => {
@@ -58,7 +59,7 @@ describe('gitignore-shape', () => {
     }
     const shared = [...owners].filter(([, names]) => names.length > 1)
       .map(([pattern, names]) => `${pattern}: ${names.join(', ')}`);
-    expect(shared, 'a line more than one package needs lives in the root .gitignore').toStrictEqual([]);
+    assert.deepStrictEqual(shared, [], 'a line more than one package needs lives in the root .gitignore');
   });
 
   test('every package build output is ignored, and a tracked fixture dist is not', () => {
@@ -71,15 +72,15 @@ describe('gitignore-shape', () => {
       }
     };
     for (const name of fs.readdirSync(PACKAGES_DIR)) {
-      expect(ignored(`packages/${name}/dist/index.js`), `packages/${name}/dist is ignored`).toBeTruthy();
+      assert.ok(ignored(`packages/${name}/dist/index.js`), `packages/${name}/dist is ignored`);
     }
-    expect(ignored('packages/extension/src/test/fixtures/consumer-extension/dist/new.js')).toBe(false);
+    assert.strictEqual(ignored('packages/extension/src/test/fixtures/consumer-extension/dist/new.js'), false);
   });
 
   test('only the manager ignores docs: it is the one package the docs lane writes into', () => {
     const docsLines = packageIgnores().flatMap(({ name, file }) => patterns(file)
       .filter((pattern) => pattern === 'docs' || pattern.startsWith('docs/'))
       .map((pattern) => `${name}: ${pattern}`));
-    expect(docsLines).toStrictEqual(['manager: docs']);
+    assert.deepStrictEqual(docsLines, ['manager: docs']);
   });
 });

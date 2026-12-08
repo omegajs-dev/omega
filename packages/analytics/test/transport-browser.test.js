@@ -6,7 +6,8 @@
  * The globals are set on globalThis and deleted again, so each case runs
  * against the state a real page would be in.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { ANALYTICS_PROVIDERS } = require('@omega.js/config');
 
 const browser = require('../src/transports/browser.js');
@@ -25,8 +26,8 @@ describe('transport-browser', () => {
     const rows = Object.values(ANALYTICS_PROVIDERS);
     const withSender = rows.filter((row) => row.browserSender).map((row) => row.id).sort();
 
-    expect(Object.keys(browser.SENDERS).sort(), 'a sender for every row that says it has one, and none for a row that does not').toStrictEqual(withSender);
-    expect(withSender, 'every provider has a page pixel').toStrictEqual(['google', 'meta', 'tiktok']);
+    assert.deepStrictEqual(Object.keys(browser.SENDERS).sort(), withSender, 'a sender for every row that says it has one, and none for a row that does not');
+    assert.deepStrictEqual(withSender, ['google', 'meta', 'tiktok'], 'every provider has a page pixel');
   });
 
   test('no globals at all: every provider no-ops without throwing', (t) => {
@@ -35,7 +36,7 @@ describe('transport-browser', () => {
 
     for (const adapter of [google, meta, tiktok]) {
       const descriptor = adapter.resolve('sign_up', { method: 'email' });
-      expect(browser.send(descriptor), `${adapter.provider} reports it could not deliver`).toBe(false);
+      assert.strictEqual(browser.send(descriptor), false, `${adapter.provider} reports it could not deliver`);
     }
   });
 
@@ -46,8 +47,8 @@ describe('transport-browser', () => {
     const calls = [];
     globalThis.gtag = (...args) => calls.push(args);
 
-    expect(browser.send(google.resolve('sign_up', { method: 'email' }))).toBe(true);
-    expect(calls).toStrictEqual([['event', 'sign_up', { method: 'email' }]]);
+    assert.strictEqual(browser.send(google.resolve('sign_up', { method: 'email' })), true);
+    assert.deepStrictEqual(calls, [['event', 'sign_up', { method: 'email' }]]);
   });
 
   test('fbq picks track or trackCustom by the mapping kind', (t) => {
@@ -60,8 +61,8 @@ describe('transport-browser', () => {
     browser.send(meta.resolve('sign_up', { method: 'email' }));        // standard
     browser.send(meta.resolve('login', { method: 'email' }));          // custom
 
-    expect(calls[0]).toStrictEqual(['track', 'CompleteRegistration', { method: 'email' }]);
-    expect(calls[1]).toStrictEqual(['trackCustom', 'Login', { method: 'email' }]);
+    assert.deepStrictEqual(calls[0], ['track', 'CompleteRegistration', { method: 'email' }]);
+    assert.deepStrictEqual(calls[1], ['trackCustom', 'Login', { method: 'email' }]);
   });
 
   test('ttq.track takes the native name and payload', (t) => {
@@ -71,8 +72,8 @@ describe('transport-browser', () => {
     const calls = [];
     globalThis.ttq = { track: (...args) => calls.push(args) };
 
-    expect(browser.send(tiktok.resolve('search', { search_term: 'omega' }))).toBe(true);
-    expect(calls).toStrictEqual([['Search', { search_string: 'omega' }]]);
+    assert.strictEqual(browser.send(tiktok.resolve('search', { search_term: 'omega' })), true);
+    assert.deepStrictEqual(calls, [['Search', { search_string: 'omega' }]]);
   });
 
   test('a mapping that names a pixel METHOD calls it instead of ttq.track', (t) => {
@@ -90,8 +91,8 @@ describe('transport-browser', () => {
       track: (...args) => calls.push(['track', ...args]),
     };
 
-    expect(browser.send(tiktok.resolve('page_view', { page_path: '/pricing' }))).toBe(true);
-    expect(calls, 'the pixel method takes no name and no payload').toStrictEqual([['page']]);
+    assert.strictEqual(browser.send(tiktok.resolve('page_view', { page_path: '/pricing' })), true);
+    assert.deepStrictEqual(calls, [['page']], 'the pixel method takes no name and no payload');
   });
 
   test('a named method the pixel does not have is a no-op, not a throw', (t) => {
@@ -102,7 +103,7 @@ describe('transport-browser', () => {
     // pixel build, or a stub an extension left behind, has no `page`.
     globalThis.ttq = { track: () => {} };
 
-    expect(browser.send(tiktok.resolve('page_view', { page_path: '/' }))).toBe(false);
+    assert.strictEqual(browser.send(tiktok.resolve('page_view', { page_path: '/' })), false);
   });
 
   test('a dedupe id rides in each platform\'s own option slot', (t) => {
@@ -121,9 +122,9 @@ describe('transport-browser', () => {
     browser.send(withId(tiktok.resolve('purchase', params)));
     browser.send(withId(google.resolve('purchase', params)));
 
-    expect(calls[0].at(-1), 'Meta reads eventID from the fourth argument').toStrictEqual({ eventID: 'purchase.ORD-1' });
-    expect(calls[1].at(-1), 'TikTok reads event_id from the third').toStrictEqual({ event_id: 'purchase.ORD-1' });
-    expect(calls[2].length, 'gtag takes no dedupe option — GA4 has no cross-source dedupe').toBe(4);
+    assert.deepStrictEqual(calls[0].at(-1), { eventID: 'purchase.ORD-1' }, 'Meta reads eventID from the fourth argument');
+    assert.deepStrictEqual(calls[1].at(-1), { event_id: 'purchase.ORD-1' }, 'TikTok reads event_id from the third');
+    assert.strictEqual(calls[2].length, 4, 'gtag takes no dedupe option — GA4 has no cross-source dedupe');
   });
 
   test('a half-present ttq (object without track) still no-ops', (t) => {
@@ -132,7 +133,7 @@ describe('transport-browser', () => {
 
     globalThis.ttq = {};
 
-    expect(browser.send(tiktok.resolve('search', { search_term: 'omega' }))).toBe(false);
+    assert.strictEqual(browser.send(tiktok.resolve('search', { search_term: 'omega' })), false);
   });
 
   test('blockers are per-list: Google allowed still counts while Meta is gone', (t) => {
@@ -142,12 +143,12 @@ describe('transport-browser', () => {
     const calls = [];
     globalThis.gtag = (...args) => calls.push(args);
 
-    expect(browser.send(google.resolve('sign_up', { method: 'email' }))).toBe(true);
-    expect(browser.send(meta.resolve('sign_up', { method: 'email' }))).toBe(false);
-    expect(calls.length).toBe(1);
+    assert.strictEqual(browser.send(google.resolve('sign_up', { method: 'email' })), true);
+    assert.strictEqual(browser.send(meta.resolve('sign_up', { method: 'email' })), false);
+    assert.strictEqual(calls.length, 1);
   });
 
   test('an unknown provider is a no-op, not a crash', () => {
-    expect(browser.send({ provider: 'pinterest', name: 'X', kind: 'standard', payload: {} })).toBe(false);
+    assert.strictEqual(browser.send({ provider: 'pinterest', name: 'X', kind: 'standard', payload: {} }), false);
   });
 });

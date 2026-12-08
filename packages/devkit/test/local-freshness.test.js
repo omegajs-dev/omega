@@ -9,7 +9,8 @@
 // `npm run prepare` (offline — the prepare script is a local node build).
 // Staleness is driven with explicit utimes, never sleeps.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -318,20 +319,20 @@ describe('local-freshness', () => {
   // ---- vendorable-list parity pin
   test('FRESHNESS_VENDORABLES matches tools/vendor.js VENDORABLE_PACKAGES (the SSOT)', () => {
     beforeEachHook();
-    expect(local.FRESHNESS_VENDORABLES).toStrictEqual(require('../tools/vendor').VENDORABLE_PACKAGES);
+    assert.deepStrictEqual(local.FRESHNESS_VENDORABLES, require('../tools/vendor').VENDORABLE_PACKAGES);
   });
 
   // ---- env seams
   test('OMEGA_SKIP_FRESHNESS short-circuits to skipped', (t) => {
     beforeEachHook();
     process.env.OMEGA_SKIP_FRESHNESS = '1';
-    expect(local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: makeScratch(t) }).status).toBe('skipped');
+    assert.strictEqual(local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: makeScratch(t) }).status, 'skipped');
   });
 
   test('OMEGA_FRESH_REEXEC short-circuits to reexec-guard', (t) => {
     beforeEachHook();
     process.env.OMEGA_FRESH_REEXEC = '1';
-    expect(local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: makeScratch(t) }).status).toBe('reexec-guard');
+    assert.strictEqual(local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: makeScratch(t) }).status, 'reexec-guard');
   });
 
   // ---- resolution shapes
@@ -345,12 +346,12 @@ describe('local-freshness', () => {
     makePkg(installed); // a REAL directory under node_modules, src+prepare and all
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('registry');
+    assert.strictEqual(result.status, 'registry');
   });
 
   test('an unresolvable package (bootstrap dir) is skipped as registry', (t) => {
     beforeEachHook();
-    expect(local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: makeScratch(t) }).status).toBe('registry');
+    assert.strictEqual(local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: makeScratch(t) }).status, 'registry');
   });
 
   test('a linked package without src or prepare is not-buildable', (t) => {
@@ -362,8 +363,8 @@ describe('local-freshness', () => {
     makeConsumer(consumer, pkgDir);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('not-buildable');
-    expect(result.dir).toBe(pkgDir);
+    assert.strictEqual(result.status, 'not-buildable');
+    assert.strictEqual(result.dir, pkgDir);
   });
 
   // ---- staleness
@@ -378,8 +379,8 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('fresh');
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(false);
+    assert.strictEqual(result.status, 'fresh');
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
   test('src newer than dist triggers a real prepare and reports rebuilt', (t) => {
@@ -393,8 +394,8 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 2000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('rebuilt');
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(true);
+    assert.strictEqual(result.status, 'rebuilt');
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), true);
   });
 
   test('a missing dist is stale and rebuilds', (t) => {
@@ -406,8 +407,8 @@ describe('local-freshness', () => {
     makeConsumer(consumer, pkgDir);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('rebuilt');
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(true);
+    assert.strictEqual(result.status, 'rebuilt');
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), true);
   });
 
   test('a stale vendored copy (monorepo package) is stale even with a fresh own-src dist', (t) => {
@@ -429,9 +430,9 @@ describe('local-freshness', () => {
 
     // A monorepo link under a live watch: detected, reported, and left alone (#281)
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('stale-linked');
-    expect(result.reason).toBe('dist/vendor/devkit is older than packages/devkit/src');
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(false);
+    assert.strictEqual(result.status, 'stale-linked');
+    assert.strictEqual(result.reason, 'dist/vendor/devkit is older than packages/devkit/src');
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
   // ---- per-file evidence (#195: the whole-tree mtime compare could be fooled)
@@ -453,8 +454,8 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist', 'vendor', 'devkit'), 3000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('rebuilt');
-    expect(fs.existsSync(path.join(pkgDir, 'dist', 'new.js'))).toBe(true);
+    assert.strictEqual(result.status, 'rebuilt');
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'new.js')), true);
   });
 
   test('a src file missing its dist counterpart is stale regardless of mtimes', (t) => {
@@ -470,8 +471,8 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 5000); // every existing dist file is newer
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('rebuilt');
-    expect(fs.existsSync(path.join(pkgDir, 'dist', 'commands', 'setup.js'))).toBe(true);
+    assert.strictEqual(result.status, 'rebuilt');
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'commands', 'setup.js')), true);
   });
 
   test('a dist leftover from a deleted src file is stale', (t) => {
@@ -486,8 +487,8 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('rebuilt');
-    expect(fs.existsSync(path.join(pkgDir, 'dist', 'removed.js'))).toBe(false);
+    assert.strictEqual(result.status, 'rebuilt');
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'removed.js')), false);
   });
 
   test('runtime-mutable state under dist/test/fixtures/ is never an orphan (#352)', (t) => {
@@ -506,8 +507,8 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('fresh');
-    expect(fs.existsSync(seeded)).toBe(true);
+    assert.strictEqual(result.status, 'fresh');
+    assert.strictEqual(fs.existsSync(seeded), true);
   });
 
   test('the fixture-state exemption is narrow — an extra dist/test/ file outside fixtures is stale', (t) => {
@@ -524,8 +525,8 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('rebuilt');
-    expect(fs.existsSync(leftover)).toBe(false);
+    assert.strictEqual(result.status, 'rebuilt');
+    assert.strictEqual(fs.existsSync(leftover), false);
   });
 
   test('the extras prepare generates (vendor, declared assets) stay fresh', (t) => {
@@ -546,8 +547,8 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('fresh');
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(false);
+    assert.strictEqual(result.status, 'fresh');
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
   test('a dist/docs or dist/package.json leftover is stale — nothing generates them in dist', (t) => {
@@ -568,9 +569,9 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'dist'), 2000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('rebuilt');
-    expect(fs.existsSync(path.join(pkgDir, 'dist', 'package.json'))).toBe(false);
-    expect(fs.existsSync(path.join(pkgDir, 'dist', 'docs'))).toBe(false);
+    assert.strictEqual(result.status, 'rebuilt');
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'package.json')), false);
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist', 'docs')), false);
   });
 
   test('a vendorAssets source newer than its vendored dist copy is stale', (t) => {
@@ -592,9 +593,9 @@ describe('local-freshness', () => {
     writeWatchLock(root);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('stale-linked'); // a monorepo link under a live watch: reported, never built here (#281)
-    expect(result.reason).toBe(`dist/assets/themes is older than ${ASSET_SOURCE}'s themes`);
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(false);
+    assert.strictEqual(result.status, 'stale-linked'); // a monorepo link under a live watch: reported, never built here (#281)
+    assert.strictEqual(result.reason, `dist/assets/themes is older than ${ASSET_SOURCE}'s themes`);
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
   test('a vendorAssets source older than its vendored dist copy is fresh', (t) => {
@@ -615,8 +616,8 @@ describe('local-freshness', () => {
     setTreeTimes(sourcePkgDir(root), 2000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('fresh');
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(false);
+    assert.strictEqual(result.status, 'fresh');
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
   test('a single-FILE vendorAssets entry compares that file, not a tree', (t) => {
@@ -642,9 +643,9 @@ describe('local-freshness', () => {
     writeWatchLock(root);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('stale-linked');
-    expect(result.reason).toBe(`dist/assets/js/app-shell.js is older than ${ASSET_SOURCE}'s core/js/core/app-shell.js`);
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(false);
+    assert.strictEqual(result.status, 'stale-linked');
+    assert.strictEqual(result.reason, `dist/assets/js/app-shell.js is older than ${ASSET_SOURCE}'s core/js/core/app-shell.js`);
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
   test('a vendorAssets destination that was never vendored is stale', (t) => {
@@ -665,9 +666,9 @@ describe('local-freshness', () => {
     writeWatchLock(root);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('stale-linked');
-    expect(result.reason).toBe(`dist/assets/themes was never vendored from ${ASSET_SOURCE}'s themes`);
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(false);
+    assert.strictEqual(result.status, 'stale-linked');
+    assert.strictEqual(result.reason, `dist/assets/themes was never vendored from ${ASSET_SOURCE}'s themes`);
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
   test('a foreign-scope vendorAssets entry is skipped, not mismapped', (t) => {
@@ -689,7 +690,7 @@ describe('local-freshness', () => {
     setTreeTimes(sourcePkgDir(root), 3000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('fresh');
+    assert.strictEqual(result.status, 'fresh');
   });
 
   // ---- the live watch: bounded grace, then the verdict
@@ -707,9 +708,9 @@ describe('local-freshness', () => {
     writeWatchLock(root);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('stale-linked'); // the grace expired, and a WATCHED monorepo link is still read-only
-    expect(result.monorepoRoot).toBe(root); // the monorepo whose watch the message says to wait for
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(false);
+    assert.strictEqual(result.status, 'stale-linked'); // the grace expired, and a WATCHED monorepo link is still read-only
+    assert.strictEqual(result.monorepoRoot, root); // the monorepo whose watch the message says to wait for
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
   test('a watcher copy landing inside the grace window is a heal by the watch (rebuilt/watch)', (t) => {
@@ -738,10 +739,10 @@ describe('local-freshness', () => {
     t.after(() => watcher.kill());
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('rebuilt'); // a heal is a heal — the caller re-execs
-    expect(result.by).toBe('watch');
-    expect(buildCount(pkgDir)).toBe(0); // the watch built it, not us
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(false);
+    assert.strictEqual(result.status, 'rebuilt'); // a heal is a heal — the caller re-execs
+    assert.strictEqual(result.by, 'watch');
+    assert.strictEqual(buildCount(pkgDir), 0); // the watch built it, not us
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
   });
 
   // ---- the per-package heal lock
@@ -777,9 +778,9 @@ describe('local-freshness', () => {
     return Promise.all([run(), run()]).then((statuses) => {
       // The loser re-checked instead of rebuilding — but it booted from the
       // stale dist too, so it reports a heal (by: peer) and re-execs like the winner
-      expect(statuses.sort()).toStrictEqual(['rebuilt:peer', 'rebuilt:self']);
-      expect(buildCount(pkgDir)).toBe(1);
-      expect(fs.existsSync(path.join(pkgDir, local.HEAL_LOCK))).toBe(false); // released
+      assert.deepStrictEqual(statuses.sort(), ['rebuilt:peer', 'rebuilt:self']);
+      assert.strictEqual(buildCount(pkgDir), 1);
+      assert.strictEqual(fs.existsSync(path.join(pkgDir, local.HEAL_LOCK)), false); // released
     });
   });
 
@@ -799,8 +800,8 @@ describe('local-freshness', () => {
     fs.writeFileSync(path.join(lockDir, 'owner.json'), JSON.stringify({ pid: deadPid, startedAt: new Date().toISOString() }));
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('rebuilt');
-    expect(fs.existsSync(lockDir)).toBe(false);
+    assert.strictEqual(result.status, 'rebuilt');
+    assert.strictEqual(fs.existsSync(lockDir), false);
   });
 
   // ---- watcher liveness
@@ -829,14 +830,14 @@ describe('local-freshness', () => {
     delete env.OMEGA_SKIP_FRESHNESS;
     delete env.OMEGA_FRESH_REEXEC;
     const withoutWatch = spawnSync(process.execPath, [cliPath], { cwd: consumer, env, encoding: 'utf8' });
-    expect(withoutWatch.stdout.includes('STATUS fresh fresh'), withoutWatch.stderr).toBe(true);
-    expect((withoutWatch.stderr.match(/watch is not running/g) || []).length).toBe(1);
-    expect(withoutWatch.stderr).toMatch(/npm start/);
+    assert.strictEqual(withoutWatch.stdout.includes('STATUS fresh fresh'), true, withoutWatch.stderr);
+    assert.strictEqual((withoutWatch.stderr.match(/watch is not running/g) || []).length, 1);
+    assert.match(withoutWatch.stderr, /npm start/);
 
     // Same boot with the watch alive (this test process owns the lock): silent.
     writeWatchLock(root);
     const withWatch = spawnSync(process.execPath, [cliPath], { cwd: consumer, env, encoding: 'utf8' });
-    expect(withWatch.stderr.includes('watch is not running')).toBe(false);
+    assert.strictEqual(withWatch.stderr.includes('watch is not running'), false);
   });
 
   test('a registry install never warns about the watch', (t) => {
@@ -859,8 +860,8 @@ describe('local-freshness', () => {
     delete env.OMEGA_SKIP_FRESHNESS;
     delete env.OMEGA_FRESH_REEXEC;
     const result = spawnSync(process.execPath, [cliPath], { cwd: consumer, env, encoding: 'utf8' });
-    expect(result.stdout.includes('STATUS registry'), result.stderr).toBe(true);
-    expect(result.stderr.includes('watch is not running')).toBe(false);
+    assert.strictEqual(result.stdout.includes('STATUS registry'), true, result.stderr);
+    assert.strictEqual(result.stderr.includes('watch is not running'), false);
   });
 
   test('a failing prepare reports rebuild-failed and continues', (t) => {
@@ -875,7 +876,7 @@ describe('local-freshness', () => {
     setTreeTimes(path.join(pkgDir, 'src'), 2000);
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
-    expect(result.status).toBe('rebuild-failed');
+    assert.strictEqual(result.status, 'rebuild-failed');
   });
 
   // ---- freshnessBoot
@@ -884,8 +885,8 @@ describe('local-freshness', () => {
     process.env.OMEGA_SKIP_FRESHNESS = '1'; // safe path — never rebuilds/re-execs in-process
     const first = local.freshnessBoot({ packageName: PKG_NAME, fromDir: makeScratch(t) });
     const second = local.freshnessBoot({ packageName: PKG_NAME, fromDir: makeScratch(t) });
-    expect(first.status).toBe('skipped');
-    expect(second.status).toBe('already-checked');
+    assert.strictEqual(first.status, 'skipped');
+    assert.strictEqual(second.status, 'already-checked');
   });
 
   test('integration: a wired CLI on a stale link rebuilds and re-execs exactly once', (t) => {
@@ -914,10 +915,10 @@ describe('local-freshness', () => {
     delete env.OMEGA_FRESH_REEXEC;
     const result = spawnSync(process.execPath, [cliPath], { cwd: consumer, env, encoding: 'utf8' });
 
-    expect(result.status, result.stderr).toBe(0);
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(true); // rebuilt
-    expect((result.stderr.match(/rebuilding/g) || []).length).toBe(1); // one loud rebuild line
-    expect(result.stdout.match(/CLI_RAN reexec=\d/g)).toStrictEqual(['CLI_RAN reexec=1']); // the command ran ONCE, in the re-exec
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), true); // rebuilt
+    assert.strictEqual((result.stderr.match(/rebuilding/g) || []).length, 1); // one loud rebuild line
+    assert.deepStrictEqual(result.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=1']); // the command ran ONCE, in the re-exec
   });
 
   test('a stale @omega.js/* runtime dep of the host heals too (#198)', (t) => {
@@ -940,10 +941,10 @@ describe('local-freshness', () => {
 
     const result = runWiredCli(consumer, HOST_NAME);
 
-    expect(result.status, result.stderr).toBe(0);
-    expect(fs.existsSync(builtSentinel(depDir)), result.stdout).toBe(true); // the DEP got healed
-    expect(buildCount(hostDir)).toBe(0); // the host was fresh — nothing to build
-    expect(result.stdout.match(/CLI_RAN reexec=\d/g)).toStrictEqual(['CLI_RAN reexec=1']); // a dep heal re-execs like any other
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.strictEqual(fs.existsSync(builtSentinel(depDir)), true, result.stdout); // the DEP got healed
+    assert.strictEqual(buildCount(hostDir), 0); // the host was fresh — nothing to build
+    assert.deepStrictEqual(result.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=1']); // a dep heal re-execs like any other
   });
 
   test('a fresh dep leaves the boot alone and returns the host result', (t) => {
@@ -964,10 +965,10 @@ describe('local-freshness', () => {
 
     const result = runWiredCli(consumer, HOST_NAME);
 
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout.includes('STATUS fresh'), result.stdout).toBe(true); // the HOST's result
-    expect(result.stdout.match(/CLI_RAN reexec=\d/g)).toStrictEqual(['CLI_RAN reexec=0']); // no re-exec
-    expect(buildCount(hostDir) + buildCount(depDir)).toBe(0);
+    assert.strictEqual(result.status, 0, result.stderr);
+    assert.strictEqual(result.stdout.includes('STATUS fresh'), true, result.stdout); // the HOST's result
+    assert.deepStrictEqual(result.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=0']); // no re-exec
+    assert.strictEqual(buildCount(hostDir) + buildCount(depDir), 0);
   });
 
   test('the check list is deps-first, host-last, and a dependency cycle terminates', (t) => {
@@ -984,8 +985,8 @@ describe('local-freshness', () => {
     linkPkg(consumer, HOST_NAME, hostDir);
 
     const list = local.freshnessCheckList({ packageName: HOST_NAME, fromDir: consumer });
-    expect(list.map((entry) => entry.packageName)).toStrictEqual([DEP_NAME, HOST_NAME]);
-    expect(list[0].fromDir).toBe(hostDir); // each dep resolves from ITS depender
+    assert.deepStrictEqual(list.map((entry) => entry.packageName), [DEP_NAME, HOST_NAME]);
+    assert.strictEqual(list[0].fromDir, hostDir); // each dep resolves from ITS depender
   });
 
   test('a dep that resolves to a registry install is checked but not walked', (t) => {
@@ -1003,8 +1004,8 @@ describe('local-freshness', () => {
     linkPkg(consumer, HOST_NAME, hostDir);
 
     const list = local.freshnessCheckList({ packageName: HOST_NAME, fromDir: consumer });
-    expect(list.map((entry) => entry.packageName)).toStrictEqual([DEP_NAME, HOST_NAME]); // no granddep
-    expect(local.ensureFreshLocalDist(list[0]).status).toBe('registry');
+    assert.deepStrictEqual(list.map((entry) => entry.packageName), [DEP_NAME, HOST_NAME]); // no granddep
+    assert.strictEqual(local.ensureFreshLocalDist(list[0]).status, 'registry');
   });
 
   test('the walk is transitive through dependencies and never through devDependencies', (t) => {
@@ -1028,8 +1029,8 @@ describe('local-freshness', () => {
     linkPkg(consumer, HOST_NAME, hostDir);
 
     const list = local.freshnessCheckList({ packageName: HOST_NAME, fromDir: consumer });
-    expect(list.map((entry) => entry.packageName)).toStrictEqual([GRANDDEP_NAME, DEP_NAME, HOST_NAME]);
-    expect(list[0].fromDir).toBe(depDir); // the granddep resolved from ITS depender
+    assert.deepStrictEqual(list.map((entry) => entry.packageName), [GRANDDEP_NAME, DEP_NAME, HOST_NAME]);
+    assert.strictEqual(list[0].fromDir, depDir); // the granddep resolved from ITS depender
   });
 
   // ---- linked into the monorepo is READ-ONLY to consumer builds WHILE THE WATCH
@@ -1050,15 +1051,15 @@ describe('local-freshness', () => {
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
 
-    expect(result.status).toBe('stale-linked');
-    expect(result.reason).toBe('dist/index.js is older than src/index.js');
-    expect(result.monorepoRoot).toBe(root);
+    assert.strictEqual(result.status, 'stale-linked');
+    assert.strictEqual(result.reason, 'dist/index.js is older than src/index.js');
+    assert.strictEqual(result.monorepoRoot, root);
     // The whole point: no prepare ran, so no dist purge and no cache refetch, and
     // the package dir is byte-for-byte what the watch left there.
-    expect(buildCount(pkgDir)).toBe(0);
-    expect(fs.statSync(path.join(pkgDir, 'dist', 'index.js')).mtimeMs).toBe(distMtime);
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(false);
-    expect(fs.existsSync(path.join(pkgDir, '.omega'))).toBe(false); // not even a lock is written
+    assert.strictEqual(buildCount(pkgDir), 0);
+    assert.strictEqual(fs.statSync(path.join(pkgDir, 'dist', 'index.js')).mtimeMs, distMtime);
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), false);
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, '.omega')), false); // not even a lock is written
   });
 
   test('a stale monorepo link with the watch DOWN heals in place under the heal lock (#398)', (t) => {
@@ -1075,11 +1076,11 @@ describe('local-freshness', () => {
 
     const result = local.ensureFreshLocalDist({ packageName: PKG_NAME, fromDir: consumer });
 
-    expect(result.status).toBe('rebuilt');
-    expect(result.by).toBe('self');
-    expect(buildCount(pkgDir)).toBe(1);
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(true);
-    expect(fs.existsSync(path.join(pkgDir, local.HEAL_LOCK))).toBe(false); // taken like any heal, and released
+    assert.strictEqual(result.status, 'rebuilt');
+    assert.strictEqual(result.by, 'self');
+    assert.strictEqual(buildCount(pkgDir), 1);
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), true);
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, local.HEAL_LOCK)), false); // taken like any heal, and released
   });
 
   test('the watch-down heal re-execs the invocation and still warns about the dead watch (#398)', (t) => {
@@ -1094,14 +1095,14 @@ describe('local-freshness', () => {
 
     const run = runWiredCli(consumer, PKG_NAME);
 
-    expect(run.status, run.stderr).toBe(0); // no loud stop — the boot fixed it
-    expect(fs.existsSync(builtSentinel(pkgDir))).toBe(true);
-    expect(run.stdout.match(/CLI_RAN reexec=\d/g)).toStrictEqual(['CLI_RAN reexec=1']); // the verb ran ONCE, past the heal
+    assert.strictEqual(run.status, 0, run.stderr); // no loud stop — the boot fixed it
+    assert.strictEqual(fs.existsSync(builtSentinel(pkgDir)), true);
+    assert.deepStrictEqual(run.stdout.match(/CLI_RAN reexec=\d/g), ['CLI_RAN reexec=1']); // the verb ran ONCE, past the heal
     // The heal freshens this boot; a src edit made during the session still needs
     // the watch, so the once-per-process warning stays on this path.
-    expect((run.stderr.match(/watch is not running/g) || []).length, run.stderr).toBe(1);
-    expect(run.stderr).toMatch(/npm start/);
-    expect(run.stderr.includes('read-only to consumer builds')).toBe(false);
+    assert.strictEqual((run.stderr.match(/watch is not running/g) || []).length, 1, run.stderr);
+    assert.match(run.stderr, /npm start/);
+    assert.strictEqual(run.stderr.includes('read-only to consumer builds'), false);
   });
 
   test('a watch-down heal whose prepare FAILS is heal-failed, not a continue-on-stale (#398)', (t) => {
@@ -1121,11 +1122,11 @@ describe('local-freshness', () => {
 
     // The heal was this dist's ONLY chance — nothing else rebuilds it, so the
     // outcome is a stop for the boot, never a plain checkout's warn-and-continue
-    expect(result.status).toBe('heal-failed');
-    expect(result.reason).toBe('dist/index.js is older than src/index.js');
-    expect(result.monorepoRoot).toBe(root);
-    expect(result.failure).toMatch(/npm run prepare exited 3/);
-    expect(fs.existsSync(path.join(pkgDir, local.HEAL_LOCK))).toBe(false); // released, failure and all
+    assert.strictEqual(result.status, 'heal-failed');
+    assert.strictEqual(result.reason, 'dist/index.js is older than src/index.js');
+    assert.strictEqual(result.monorepoRoot, root);
+    assert.match(result.failure, /npm run prepare exited 3/);
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, local.HEAL_LOCK)), false); // released, failure and all
   });
 
   test('a failed watch-down heal stops the boot, naming the prepare to run by hand (#398)', (t) => {
@@ -1141,11 +1142,11 @@ describe('local-freshness', () => {
 
     const run = runWiredCli(consumer, PKG_NAME);
 
-    expect(run.status, run.stdout).not.toBe(0); // before #398 this booted on the stale dist
-    expect(run.stderr).toMatch(new RegExp(PKG_NAME.replace('/', '\\/')));
-    expect(run.stderr).toMatch(/npm run prepare/); // what to run
-    expect(run.stderr.includes(pkgDir), run.stderr).toBe(true); // and where
-    expect(run.stdout.includes('CLI_RAN')).toBe(false); // the command never ran
+    assert.notStrictEqual(run.status, 0, run.stdout); // before #398 this booted on the stale dist
+    assert.match(run.stderr, new RegExp(PKG_NAME.replace('/', '\\/')));
+    assert.match(run.stderr, /npm run prepare/); // what to run
+    assert.strictEqual(run.stderr.includes(pkgDir), true, run.stderr); // and where
+    assert.strictEqual(run.stdout.includes('CLI_RAN'), false); // the command never ran
   });
 
   test('the sweep unions the lanes\' check lists and heals a shared dep ONCE (#340)', (t) => {
@@ -1163,11 +1164,11 @@ describe('local-freshness', () => {
 
     // The dep is in BOTH lanes' closures and is checked once — two lanes checking
     // it themselves is what let two prepares overlap
-    expect(sweep.checked.map((entry) => entry.packageName)).toStrictEqual([DEP_NAME, HOST_NAME, HOST_B_NAME]);
-    expect(sweep.healed).toStrictEqual([DEP_NAME]);
-    expect(sweep.staleLinked).toStrictEqual([]);
-    expect(buildCount(depDir)).toBe(1);
-    expect(fs.existsSync(builtSentinel(depDir))).toBe(true); // and the dist a lane spawned now would load is complete
+    assert.deepStrictEqual(sweep.checked.map((entry) => entry.packageName), [DEP_NAME, HOST_NAME, HOST_B_NAME]);
+    assert.deepStrictEqual(sweep.healed, [DEP_NAME]);
+    assert.deepStrictEqual(sweep.staleLinked, []);
+    assert.strictEqual(buildCount(depDir), 1);
+    assert.strictEqual(fs.existsSync(builtSentinel(depDir)), true); // and the dist a lane spawned now would load is complete
   });
 
   test('the sweep still checks under the boot re-exec guard — a re-execed dev hands the lanes nothing (#340)', (t) => {
@@ -1182,9 +1183,9 @@ describe('local-freshness', () => {
 
     const sweep = local.freshnessSweep({ hosts });
 
-    expect(sweep.healed).toStrictEqual([DEP_NAME]);
-    expect(buildCount(depDir)).toBe(1);
-    expect(process.env.OMEGA_FRESH_REEXEC, 'and the guard is put back for whatever runs next').toBe('1');
+    assert.deepStrictEqual(sweep.healed, [DEP_NAME]);
+    assert.strictEqual(buildCount(depDir), 1);
+    assert.strictEqual(process.env.OMEGA_FRESH_REEXEC, '1', 'and the guard is put back for whatever runs next');
   });
 
   test('the sweep honours OMEGA_SKIP_FRESHNESS — the test/CI hatch is not a fan-out loophole (#340)', (t) => {
@@ -1197,8 +1198,8 @@ describe('local-freshness', () => {
 
     const sweep = local.freshnessSweep({ hosts });
 
-    expect(sweep.healed).toStrictEqual([]);
-    expect(buildCount(depDir)).toBe(0);
+    assert.deepStrictEqual(sweep.healed, []);
+    assert.strictEqual(buildCount(depDir), 0);
   });
 
   test('a monorepo-linked stale dist under a live watch comes back from the sweep as the loud stop, nothing built (#340)', (t) => {
@@ -1219,10 +1220,10 @@ describe('local-freshness', () => {
       sweep = local.freshnessSweep({ hosts: [{ packageName: PKG_NAME, fromDir: consumer }] });
     });
 
-    expect(sweep.staleLinked.length).toBe(1);
-    expect(sweep.staleLinked[0].packageName).toBe(PKG_NAME);
-    expect(stderr).toMatch(/read-only to consumer builds/); // the caller stops the boot; the sweep says why
-    expect(buildCount(pkgDir)).toBe(0);
+    assert.strictEqual(sweep.staleLinked.length, 1);
+    assert.strictEqual(sweep.staleLinked[0].packageName, PKG_NAME);
+    assert.match(stderr, /read-only to consumer builds/); // the caller stops the boot; the sweep says why
+    assert.strictEqual(buildCount(pkgDir), 0);
   });
 
   test('a monorepo-linked heal that FAILS comes back from the sweep as a loud stop too (#398)', (t) => {
@@ -1243,10 +1244,10 @@ describe('local-freshness', () => {
       sweep = local.freshnessSweep({ hosts: [{ packageName: PKG_NAME, fromDir: consumer }] });
     });
 
-    expect(sweep.healFailed.length).toBe(1);
-    expect(sweep.healFailed[0].packageName).toBe(PKG_NAME);
-    expect(sweep.failed).toStrictEqual([]); // a monorepo failure is never the continue-on-stale bucket
-    expect(stderr).toMatch(/npm run prepare/); // the lanes never spawn; the sweep says what to fix
+    assert.strictEqual(sweep.healFailed.length, 1);
+    assert.strictEqual(sweep.healFailed[0].packageName, PKG_NAME);
+    assert.deepStrictEqual(sweep.failed, []); // a monorepo failure is never the continue-on-stale bucket
+    assert.match(stderr, /npm run prepare/); // the lanes never spawn; the sweep says what to fix
   });
 
   test('RED baseline: an unswept fan-out kills the sibling lane — its dispatcher requires a purged dist (#340)', async (t) => {
@@ -1259,10 +1260,10 @@ describe('local-freshness', () => {
     await awaitPurged(pkgDir);
     const laneTwo = await runLane(binPath, consumer);
 
-    expect(laneTwo.status, laneTwo.stdout).not.toBe(0);
-    expect(laneTwo.stderr).toMatch(/Cannot find module/);
-    expect(laneTwo.stdout.includes('LANE_OK'), 'the lane died before its CLI ever ran').toBe(false);
-    expect((await laneOne).status, 'while the rebuilding lane finished fine').toBe(0);
+    assert.notStrictEqual(laneTwo.status, 0, laneTwo.stdout);
+    assert.match(laneTwo.stderr, /Cannot find module/);
+    assert.strictEqual(laneTwo.stdout.includes('LANE_OK'), false, 'the lane died before its CLI ever ran');
+    assert.strictEqual((await laneOne).status, 0, 'while the rebuilding lane finished fine');
   });
 
   test('swept first, both lanes boot on a complete dist and neither rebuilds (#340)', async (t) => {
@@ -1272,11 +1273,11 @@ describe('local-freshness', () => {
     const sweep = local.freshnessSweep({ hosts: [{ packageName: PKG_NAME, fromDir: consumer }] });
     const [laneOne, laneTwo] = await Promise.all([runLane(binPath, consumer), runLane(binPath, consumer)]);
 
-    expect(sweep.healed).toStrictEqual([PKG_NAME]);
-    expect(laneOne.status, laneOne.stderr).toBe(0);
-    expect(laneTwo.status, laneTwo.stderr).toBe(0);
-    expect(laneOne.stdout.includes('LANE_OK') && laneTwo.stdout.includes('LANE_OK')).toBe(true);
-    expect(buildCount(pkgDir), 'the ONE rebuild happened before the fan-out — no lane ran a second prepare').toBe(1);
+    assert.deepStrictEqual(sweep.healed, [PKG_NAME]);
+    assert.strictEqual(laneOne.status, 0, laneOne.stderr);
+    assert.strictEqual(laneTwo.status, 0, laneTwo.stderr);
+    assert.strictEqual(laneOne.stdout.includes('LANE_OK') && laneTwo.stdout.includes('LANE_OK'), true);
+    assert.strictEqual(buildCount(pkgDir), 1, 'the ONE rebuild happened before the fan-out — no lane ran a second prepare');
   });
 
   test('a monorepo-linked dep with no dist fails the build loudly under a live watch, naming it (#281)', (t) => {
@@ -1292,14 +1293,14 @@ describe('local-freshness', () => {
 
     const run = runWiredCli(consumer, PKG_NAME);
 
-    expect(run.status, run.stdout).toBe(1);
-    expect(run.stderr).toMatch(/read-only to consumer builds/);
-    expect(run.stderr).toMatch(/dist\/ is missing/);
-    expect(run.stderr).toMatch(/is running but has not landed that build yet/); // wait for that watch, do not build over it
-    expect(run.stderr).toMatch(/npm start/);
-    expect(run.stderr.includes(root), run.stderr).toBe(true); // named, so you know which watch
-    expect(buildCount(pkgDir)).toBe(0);
-    expect(fs.existsSync(path.join(pkgDir, 'dist'))).toBe(false);
-    expect(run.stdout.includes('CLI_RAN')).toBe(false); // the command never ran
+    assert.strictEqual(run.status, 1, run.stdout);
+    assert.match(run.stderr, /read-only to consumer builds/);
+    assert.match(run.stderr, /dist\/ is missing/);
+    assert.match(run.stderr, /is running but has not landed that build yet/); // wait for that watch, do not build over it
+    assert.match(run.stderr, /npm start/);
+    assert.strictEqual(run.stderr.includes(root), true, run.stderr); // named, so you know which watch
+    assert.strictEqual(buildCount(pkgDir), 0);
+    assert.strictEqual(fs.existsSync(path.join(pkgDir, 'dist')), false);
+    assert.strictEqual(run.stdout.includes('CLI_RAN'), false); // the command never ran
   });
 });

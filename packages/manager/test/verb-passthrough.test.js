@@ -7,8 +7,8 @@
  * child_process.spawn is replaced (before run-command.js binds it), so nothing
  * real starts.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -108,91 +108,91 @@ describe('verb-passthrough', () => {
       process.argv = argv0;
     }
 
-    expect(spawned.length).toBe(1);
-    expect(spawned[0].command).toBe('npm');
-    expect(spawned[0].args).toStrictEqual(['run', 'translate', '--', '--lang', 'de', 'framework:']);
-    expect(spawned[0].cwd).toBe(path.join(root, 'targets', 'web'));
-    expect(spawned[0].env.OMEGA_ROOT_DISPATCH, 'the child needs no marker inside the target').toBe(undefined);
+    assert.strictEqual(spawned.length, 1);
+    assert.strictEqual(spawned[0].command, 'npm');
+    assert.deepStrictEqual(spawned[0].args, ['run', 'translate', '--', '--lang', 'de', 'framework:']);
+    assert.strictEqual(spawned[0].cwd, path.join(root, 'targets', 'web'));
+    assert.strictEqual(spawned[0].env.OMEGA_ROOT_DISPATCH, undefined, 'the child needs no marker inside the target');
   });
 
   test('translate with no picker runs every web target and every custom target, and no other framework', async () => {
     const root = stageBrand();
     await atRoot(root, () => runPassThrough('translate', ['translate']));
 
-    expect(spawned.map((call) => path.basename(call.cwd)).sort(), 'a fan-out verb is each target\'s own script, custom included').toStrictEqual(['admin', 'api', 'web']);
-    expect(spawned.every((call) => call.command === 'npm' && call.args.join(' ') === 'run translate')).toBeTruthy();
+    assert.deepStrictEqual(spawned.map((call) => path.basename(call.cwd)).sort(), ['admin', 'api', 'web'], 'a fan-out verb is each target\'s own script, custom included');
+    assert.ok(spawned.every((call) => call.command === 'npm' && call.args.join(' ') === 'run translate'));
   });
 
   test('a single-target command passes through to the framework CLI with the alias as typed, never an npm script', async () => {
     const root = stageBrand();
     await atRoot(root, () => runPassThrough('firestore:set', ['firestore:set', '--target=backend', 'users/abc', '{"a":1}']));
 
-    expect(spawned.length).toBe(1);
-    expect(spawned[0].command).toBe(process.execPath);
-    expect(spawned[0].args).toStrictEqual([binOf(root, 'backend'), 'firestore:set', 'users/abc', '{"a":1}']);
-    expect(spawned[0].cwd).toBe(path.join(root, 'targets', 'backend'));
+    assert.strictEqual(spawned.length, 1);
+    assert.strictEqual(spawned[0].command, process.execPath);
+    assert.deepStrictEqual(spawned[0].args, [binOf(root, 'backend'), 'firestore:set', 'users/abc', '{"a":1}']);
+    assert.strictEqual(spawned[0].cwd, path.join(root, 'targets', 'backend'));
   });
 
   test('a single-target command on a custom target steps aside loudly, and nothing fails', async () => {
     const root = stageBrand();
     const { lines, exitCode } = await atRoot(root, () => runPassThrough('emulators', ['emulators', '--target=api']));
 
-    expect(spawned.length).toBe(0);
-    expect(lines).toMatch(/emulators is a @omega\.js\/backend command; api is custom/);
-    expect(exitCode).toBe(undefined);
+    assert.strictEqual(spawned.length, 0);
+    assert.match(lines, /emulators is a @omega\.js\/backend command; api is custom/);
+    assert.strictEqual(exitCode, undefined);
   });
 
   test('launch with no picker refuses, naming the desktop targets; with one it runs there', async () => {
     const root = stageBrand();
     await atRoot(root, () => assert.rejects(runPassThrough('launch', ['launch']), (error) => {
-      expect(error.refusal).toBe(true);
-      expect(error.message).toMatch(/"launch" runs on one target: npx omega launch --target=<name>, the name one of desktop\. Nothing ran\./);
+      assert.strictEqual(error.refusal, true);
+      assert.match(error.message, /"launch" runs on one target: npx omega launch --target=<name>, the name one of desktop\. Nothing ran\./);
       return true;
     }));
-    expect(spawned.length).toBe(0);
+    assert.strictEqual(spawned.length, 0);
 
     await atRoot(root, () => runPassThrough('launch', ['launch', '--target', 'desktop']));
-    expect(spawned.map((call) => call.args)).toStrictEqual([[binOf(root, 'desktop'), 'launch']]);
+    assert.deepStrictEqual(spawned.map((call) => call.args), [[binOf(root, 'desktop'), 'launch']]);
   });
 
   test('--dry-run on a fan-out verb reaches the walk: a brand-owned script plans, the framework\'s own hears the flag', async () => {
     const root = stageBrand();
     const { lines } = await atRoot(root, () => runPassThrough('translate', ['translate', '--dry-run']));
 
-    expect(spawned.map((call) => path.basename(call.cwd)).sort(), 'only the framework scripts ran').toStrictEqual(['admin', 'web']);
-    expect(spawned.every((call) => call.args.join(' ') === 'run translate -- --dry-run')).toBeTruthy();
-    expect(lines, 'the custom target stopped at its plan').toMatch(/api: dry run .*would run npm run translate in targets\/api/);
+    assert.deepStrictEqual(spawned.map((call) => path.basename(call.cwd)).sort(), ['admin', 'web'], 'only the framework scripts ran');
+    assert.ok(spawned.every((call) => call.args.join(' ') === 'run translate -- --dry-run'));
+    assert.match(lines, /api: dry run .*would run npm run translate in targets\/api/, 'the custom target stopped at its plan');
   });
 
   test('--dry-run on a single-target command prints the plan and spawns nothing', async () => {
     const root = stageBrand();
     const { lines, exitCode } = await atRoot(root, () => runPassThrough('firestore:set', ['firestore:set', '--target=backend', 'users/abc', '--dry-run']));
 
-    expect(spawned.length).toBe(0);
-    expect(lines).toMatch(/would run @omega\.js\/backend firestore:set users\/abc --dry-run in targets\/backend/);
-    expect(exitCode).toBe(undefined);
+    assert.strictEqual(spawned.length, 0);
+    assert.match(lines, /would run @omega\.js\/backend firestore:set users\/abc --dry-run in targets\/backend/);
+    assert.strictEqual(exitCode, undefined);
   });
 
   test('audit --target=backend refuses by name: the backend does not own audit', async () => {
     const root = stageBrand();
     await atRoot(root, () => assert.rejects(runPassThrough('audit', ['audit', '--target=backend']), (error) => {
-      expect(error.refusal).toBe(true);
-      expect(error.message).toMatch(/"audit" is @omega\.js\/web's verb, and backend \(@omega\.js\/backend\) cannot run it\. Nothing ran\./);
+      assert.strictEqual(error.refusal, true);
+      assert.match(error.message, /"audit" is @omega\.js\/web's verb, and backend \(@omega\.js\/backend\) cannot run it\. Nothing ran\./);
       return true;
     }));
-    expect(spawned.length).toBe(0);
+    assert.strictEqual(spawned.length, 0);
   });
 
   test('the manager\'s ALIASES are the registry\'s, and clean:npm stays the backend\'s pass-through, never the clean fan-out', async () => {
     const aliases = Main.config.aliases;
     const registryAliases = (row) => row.aliases.filter((alias) => !(row.passThrough || []).includes(alias));
     for (const row of VERBS.filter((entry) => entry.owners.includes('@omega.js/manager'))) {
-      expect(aliases[row.name] || [], `${row.name}'s aliases are its registry row's`).toStrictEqual(registryAliases(row));
+      assert.deepStrictEqual(aliases[row.name] || [], registryAliases(row), `${row.name}'s aliases are its registry row's`);
     }
     for (const [verb, list] of Object.entries(aliases)) {
       const row = VERBS.find((entry) => entry.name === verb);
-      expect(row, `ALIASES carries "${verb}", which has no registry row`).toBeTruthy();
-      expect(list, `${verb}'s aliases are its registry row's`).toStrictEqual(registryAliases(row));
+      assert.ok(row, `ALIASES carries "${verb}", which has no registry row`);
+      assert.deepStrictEqual(list, registryAliases(row), `${verb}'s aliases are its registry row's`);
     }
 
     const root = stageBrand();
@@ -207,18 +207,18 @@ describe('verb-passthrough', () => {
       process.argv = argv0;
     }
 
-    expect(cleanCommandCalls.length, 'clean:npm never reaches the manager\'s clean fan-out').toBe(0);
-    expect(spawned.map((call) => [path.basename(call.cwd), call.command, ...call.args])).toStrictEqual([['backend', 'npm', 'run', 'clean']]);
+    assert.strictEqual(cleanCommandCalls.length, 0, 'clean:npm never reaches the manager\'s clean fan-out');
+    assert.deepStrictEqual(spawned.map((call) => [path.basename(call.cwd), call.command, ...call.args]), [['backend', 'npm', 'run', 'clean']]);
   });
 
   test('a verb no row knows gets the manager\'s unknown-verb answer', async () => {
     const root = stageBrand();
-    expect(passThroughRow('notaverb')).toBe(null);
-    expect(passThroughRow('dev'), 'a root row is the manager\'s own command, never passed through').toBe(null);
+    assert.strictEqual(passThroughRow('notaverb'), null);
+    assert.strictEqual(passThroughRow('dev'), null, 'a root row is the manager\'s own command, never passed through');
 
     const { lines, exitCode } = await atRoot(root, () => new Main().process(parseArgv(['notaverb'], { booleans: BOOLEAN_FLAGS })));
-    expect(lines).toMatch(/Unknown command "notaverb"\. Available: /);
-    expect(exitCode).toBe(1);
-    expect(spawned.length).toBe(0);
+    assert.match(lines, /Unknown command "notaverb"\. Available: /);
+    assert.strictEqual(exitCode, 1);
+    assert.strictEqual(spawned.length, 0);
   });
 });

@@ -12,7 +12,8 @@
 // module this one generalizes) are the first four; the workspace-root and
 // two-hop cases are what a BRAND root and the runner's second stage need.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -90,18 +91,18 @@ describe('pack-local', () => {
 
     const staging = await stageLocalPackages({ dir });
 
-    expect(staging.staged).toStrictEqual(['@omega.js/fakepkg']);
-    expect(read(path.join(dir, 'package.json')).dependencies['@omega.js/fakepkg']).toBe('file:omega_modules/omega.js-fakepkg-1.0.0.tgz');
-    expect(jetpack.exists(path.join(dir, 'omega_modules', 'omega.js-fakepkg-1.0.0.tgz'))).toBe('file');
+    assert.deepStrictEqual(staging.staged, ['@omega.js/fakepkg']);
+    assert.strictEqual(read(path.join(dir, 'package.json')).dependencies['@omega.js/fakepkg'], 'file:omega_modules/omega.js-fakepkg-1.0.0.tgz');
+    assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules', 'omega.js-fakepkg-1.0.0.tgz')), 'file');
 
     const lock = read(path.join(dir, 'package-lock.json'));
-    expect(lock, 'lockfile generated for the staged shape').toBeTruthy();
-    expect(lock.packages['node_modules/@omega.js/fakepkg'], 'lockfile resolves the staged tarball').toBeTruthy();
+    assert.ok(lock, 'lockfile generated for the staged shape');
+    assert.ok(lock.packages['node_modules/@omega.js/fakepkg'], 'lockfile resolves the staged tarball');
 
     await staging.restore();
-    expect(read(path.join(dir, 'package.json')).dependencies['@omega.js/fakepkg']).toBe('file:../fakepkg');
-    expect(jetpack.exists(path.join(dir, 'package-lock.json')), 'lockfile absent again (none existed before)').toBe(false);
-    expect(jetpack.exists(path.join(dir, 'omega_modules')), 'staging dir removed').toBe(false);
+    assert.strictEqual(read(path.join(dir, 'package.json')).dependencies['@omega.js/fakepkg'], 'file:../fakepkg');
+    assert.strictEqual(jetpack.exists(path.join(dir, 'package-lock.json')), false, 'lockfile absent again (none existed before)');
+    assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'staging dir removed');
 
     jetpack.remove(tmp);
   });
@@ -119,9 +120,9 @@ describe('pack-local', () => {
 
     const staging = await stageLocalPackages({ dir });
 
-    expect(staging.staged).toStrictEqual([]);
-    expect(jetpack.exists(path.join(dir, 'omega_modules')), 'nothing staged').toBe(false);
-    expect(jetpack.exists(path.join(dir, 'package-lock.json')), 'no lockfile regenerated for a no-op').toBe(false);
+    assert.deepStrictEqual(staging.staged, []);
+    assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'nothing staged');
+    assert.strictEqual(jetpack.exists(path.join(dir, 'package-lock.json')), false, 'no lockfile regenerated for a no-op');
     await staging.restore(); // harmless no-op
 
     jetpack.remove(tmp);
@@ -157,23 +158,23 @@ describe('pack-local', () => {
 
     const staging = await stageLocalPackages({ dir });
 
-    expect(staging.staged).toStrictEqual(['@omega.js/fakeframework', '@omega.js/faketransitive']);
-    expect(jetpack.exists(path.join(dir, 'omega_modules', 'omega.js-fakeframework-1.0.0.tgz'))).toBe('file');
-    expect(jetpack.exists(path.join(dir, 'omega_modules', 'omega.js-faketransitive-0.1.0.tgz'))).toBe('file');
+    assert.deepStrictEqual(staging.staged, ['@omega.js/fakeframework', '@omega.js/faketransitive']);
+    assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules', 'omega.js-fakeframework-1.0.0.tgz')), 'file');
+    assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules', 'omega.js-faketransitive-0.1.0.tgz')), 'file');
 
     // The framework tarball still declares `^0.1.0` internally, so only an
     // override redirects that NESTED resolution to the artifact beside it
     const staged = read(path.join(dir, 'package.json'));
-    expect(staged.dependencies['@omega.js/fakeframework']).toBe('file:omega_modules/omega.js-fakeframework-1.0.0.tgz');
-    expect(staged.overrides['@omega.js/faketransitive']).toBe('file:omega_modules/omega.js-faketransitive-0.1.0.tgz');
+    assert.strictEqual(staged.dependencies['@omega.js/fakeframework'], 'file:omega_modules/omega.js-fakeframework-1.0.0.tgz');
+    assert.strictEqual(staged.overrides['@omega.js/faketransitive'], 'file:omega_modules/omega.js-faketransitive-0.1.0.tgz');
 
     const locked = read(path.join(dir, 'package-lock.json')).packages['node_modules/@omega.js/faketransitive'];
-    expect(locked, 'the linked dependency is in the lockfile').toBeTruthy();
-    expect(locked.resolved).toBe('file:omega_modules/omega.js-faketransitive-0.1.0.tgz');
+    assert.ok(locked, 'the linked dependency is in the lockfile');
+    assert.strictEqual(locked.resolved, 'file:omega_modules/omega.js-faketransitive-0.1.0.tgz');
 
     await staging.restore();
-    expect(read(path.join(dir, 'package.json')).overrides, 'staging overrides never survive the restore').toBe(undefined);
-    expect(jetpack.exists(path.join(dir, 'omega_modules')), 'staging dir removed').toBe(false);
+    assert.strictEqual(read(path.join(dir, 'package.json')).overrides, undefined, 'staging overrides never survive the restore');
+    assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'staging dir removed');
 
     jetpack.remove(tmp);
   });
@@ -205,11 +206,11 @@ describe('pack-local', () => {
       message = e.message;
     }
 
-    expect(message, 'a failing stage throws, and the deploy stops').toBeTruthy();
-    expect(message, `the error names the staging lane: ${message}`).toMatch(/staging failed/i);
-    expect(jetpack.read(path.join(dir, 'package.json')), 'manifest restored verbatim').toBe(original);
-    expect(jetpack.exists(path.join(dir, 'omega_modules')), 'no half-staged tarballs left behind').toBe(false);
-    expect(jetpack.exists(path.join(dir, 'package-lock.json')), 'no half-written lockfile left behind').toBe(false);
+    assert.ok(message, 'a failing stage throws, and the deploy stops');
+    assert.match(message, /staging failed/i, `the error names the staging lane: ${message}`);
+    assert.strictEqual(jetpack.read(path.join(dir, 'package.json')), original, 'manifest restored verbatim');
+    assert.strictEqual(jetpack.exists(path.join(dir, 'omega_modules')), false, 'no half-staged tarballs left behind');
+    assert.strictEqual(jetpack.exists(path.join(dir, 'package-lock.json')), false, 'no half-written lockfile left behind');
 
     jetpack.remove(tmp);
   });
@@ -222,29 +223,29 @@ describe('pack-local', () => {
 
     const staging = await stageLocalPackages({ dir: brandRoot });
 
-    expect(staging.staged).toStrictEqual(['@omega.js/liba', '@omega.js/libb']);
-    expect(jetpack.exists(path.join(brandRoot, 'omega_modules', 'omega.js-liba-1.0.0.tgz'))).toBe('file');
-    expect(jetpack.exists(path.join(brandRoot, 'omega_modules', 'omega.js-libb-0.1.0.tgz'))).toBe('file');
+    assert.deepStrictEqual(staging.staged, ['@omega.js/liba', '@omega.js/libb']);
+    assert.strictEqual(jetpack.exists(path.join(brandRoot, 'omega_modules', 'omega.js-liba-1.0.0.tgz')), 'file');
+    assert.strictEqual(jetpack.exists(path.join(brandRoot, 'omega_modules', 'omega.js-libb-0.1.0.tgz')), 'file');
 
     const root = read(path.join(brandRoot, 'package.json'));
-    expect(root.devDependencies['@omega.js/liba']).toBe('file:omega_modules/omega.js-liba-1.0.0.tgz');
-    expect(root.overrides['@omega.js/libb']).toBe('file:omega_modules/omega.js-libb-0.1.0.tgz');
+    assert.strictEqual(root.devDependencies['@omega.js/liba'], 'file:omega_modules/omega.js-liba-1.0.0.tgz');
+    assert.strictEqual(root.overrides['@omega.js/libb'], 'file:omega_modules/omega.js-libb-0.1.0.tgz');
 
     // The member's spec is relative to the MEMBER, never to the staged root
     const member = read(path.join(web, 'package.json'));
-    expect(member.dependencies['@omega.js/liba']).toBe('file:../../omega_modules/omega.js-liba-1.0.0.tgz');
-    expect(member.overrides, 'overrides belong to the install root only').toBe(undefined);
+    assert.strictEqual(member.dependencies['@omega.js/liba'], 'file:../../omega_modules/omega.js-liba-1.0.0.tgz');
+    assert.strictEqual(member.overrides, undefined, 'overrides belong to the install root only');
 
     const lock = read(path.join(brandRoot, 'package-lock.json'));
-    expect(lock, 'the install root carries the regenerated lockfile').toBeTruthy();
-    expect(lock.packages['node_modules/@omega.js/liba'].resolved).toBe('file:omega_modules/omega.js-liba-1.0.0.tgz');
-    expect(lock.packages['node_modules/@omega.js/libb'].resolved).toBe('file:omega_modules/omega.js-libb-0.1.0.tgz');
+    assert.ok(lock, 'the install root carries the regenerated lockfile');
+    assert.strictEqual(lock.packages['node_modules/@omega.js/liba'].resolved, 'file:omega_modules/omega.js-liba-1.0.0.tgz');
+    assert.strictEqual(lock.packages['node_modules/@omega.js/libb'].resolved, 'file:omega_modules/omega.js-libb-0.1.0.tgz');
 
     await staging.restore();
-    expect(jetpack.read(path.join(brandRoot, 'package.json')), 'root manifest restored byte-for-byte').toBe(rootManifest);
-    expect(jetpack.read(path.join(web, 'package.json')), 'member manifest restored byte-for-byte').toBe(memberManifest);
-    expect(jetpack.exists(path.join(brandRoot, 'omega_modules')), 'staging dir removed').toBe(false);
-    expect(jetpack.exists(path.join(brandRoot, 'package-lock.json')), 'lockfile absent again').toBe(false);
+    assert.strictEqual(jetpack.read(path.join(brandRoot, 'package.json')), rootManifest, 'root manifest restored byte-for-byte');
+    assert.strictEqual(jetpack.read(path.join(web, 'package.json')), memberManifest, 'member manifest restored byte-for-byte');
+    assert.strictEqual(jetpack.exists(path.join(brandRoot, 'omega_modules')), false, 'staging dir removed');
+    assert.strictEqual(jetpack.exists(path.join(brandRoot, 'package-lock.json')), false, 'lockfile absent again');
 
     jetpack.remove(tmp);
   });
@@ -266,22 +267,22 @@ describe('pack-local', () => {
     const web = path.join(snapshot, 'targets', 'web');
     const staging = await stageLocalPackages({ dir: web });
 
-    expect(staging.staged).toStrictEqual(['@omega.js/liba', '@omega.js/libb']);
-    expect(jetpack.exists(path.join(web, 'omega_modules', 'omega.js-liba-1.0.0.tgz'))).toBe('file');
-    expect(jetpack.exists(path.join(web, 'omega_modules', 'omega.js-libb-0.1.0.tgz')), 'the ROOT override travelled with the member').toBe('file');
+    assert.deepStrictEqual(staging.staged, ['@omega.js/liba', '@omega.js/libb']);
+    assert.strictEqual(jetpack.exists(path.join(web, 'omega_modules', 'omega.js-liba-1.0.0.tgz')), 'file');
+    assert.strictEqual(jetpack.exists(path.join(web, 'omega_modules', 'omega.js-libb-0.1.0.tgz')), 'file', 'the ROOT override travelled with the member');
 
     const member = read(path.join(web, 'package.json'));
-    expect(member.dependencies['@omega.js/liba']).toBe('file:omega_modules/omega.js-liba-1.0.0.tgz');
-    expect(member.overrides['@omega.js/libb']).toBe('file:omega_modules/omega.js-libb-0.1.0.tgz');
+    assert.strictEqual(member.dependencies['@omega.js/liba'], 'file:omega_modules/omega.js-liba-1.0.0.tgz');
+    assert.strictEqual(member.overrides['@omega.js/libb'], 'file:omega_modules/omega.js-libb-0.1.0.tgz');
 
     const lock = read(path.join(web, 'package-lock.json'));
-    expect(lock, 'the member is its own install root now').toBeTruthy();
-    expect(lock.packages['node_modules/@omega.js/liba'].resolved).toBe('file:omega_modules/omega.js-liba-1.0.0.tgz');
-    expect(lock.packages['node_modules/@omega.js/libb'].resolved).toBe('file:omega_modules/omega.js-libb-0.1.0.tgz');
+    assert.ok(lock, 'the member is its own install root now');
+    assert.strictEqual(lock.packages['node_modules/@omega.js/liba'].resolved, 'file:omega_modules/omega.js-liba-1.0.0.tgz');
+    assert.strictEqual(lock.packages['node_modules/@omega.js/libb'].resolved, 'file:omega_modules/omega.js-libb-0.1.0.tgz');
 
     await staging.restore();
-    expect(read(path.join(web, 'package.json')).dependencies['@omega.js/liba'], 'the first hop\'s spelling is back').toBe('file:../../omega_modules/omega.js-liba-1.0.0.tgz');
-    expect(jetpack.exists(path.join(web, 'omega_modules')), 'staging dir removed').toBe(false);
+    assert.strictEqual(read(path.join(web, 'package.json')).dependencies['@omega.js/liba'], 'file:../../omega_modules/omega.js-liba-1.0.0.tgz', 'the first hop\'s spelling is back');
+    assert.strictEqual(jetpack.exists(path.join(web, 'omega_modules')), false, 'staging dir removed');
 
     jetpack.remove(tmp);
   });

@@ -14,8 +14,8 @@
  * built (the key is deliberately unreadable, which is what proves it was the
  * file the service opened).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -51,8 +51,8 @@ describe('secrets-paths', () => {
   test('secrets paths: the migrations service names the devkit key path when none is minted', async () => {
     const result = await runMigrations(stageBrand());
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason.includes(SERVICE_ACCOUNT_REL), `the skip reason names ${SERVICE_ACCOUNT_REL}: ${result.reason}`).toBeTruthy();
+    assert.strictEqual(result.status, 'skipped');
+    assert.ok(result.reason.includes(SERVICE_ACCOUNT_REL), `the skip reason names ${SERVICE_ACCOUNT_REL}: ${result.reason}`);
   });
 
   test('secrets paths: the migrations service reads the key from the devkit path', async () => {
@@ -62,7 +62,7 @@ describe('secrets-paths', () => {
     jetpack.write(join(brandRoot, SERVICE_ACCOUNT_REL), 'not json');
 
     await assert.rejects(runMigrations(brandRoot), (error) => {
-      expect(error.message.includes(join(brandRoot, SERVICE_ACCOUNT_REL)), error.message).toBeTruthy();
+      assert.ok(error.message.includes(join(brandRoot, SERVICE_ACCOUNT_REL)), error.message);
       return true;
     });
   });
@@ -74,8 +74,8 @@ describe('secrets-paths', () => {
       googleClientSecret: 'client-secret',
     });
 
-    expect(convertLegacyOAuthSecret(brandRoot)).toStrictEqual({ converted: true });
-    expect(jetpack.read(join(brandRoot, GOOGLE_OAUTH_REL), 'json')).toStrictEqual({
+    assert.deepStrictEqual(convertLegacyOAuthSecret(brandRoot), { converted: true });
+    assert.deepStrictEqual(jetpack.read(join(brandRoot, GOOGLE_OAUTH_REL), 'json'), {
       clientId: 'client-id',
       clientSecret: 'client-secret',
     });

@@ -4,7 +4,8 @@
  * then the best match, then the rest alphabetically. The CLI is an injected
  * exec answering canned output; nothing here reaches GitHub.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -33,7 +34,7 @@ describe('github-owners', () => {
     const owners = listOwners({ execFn: createGh({ user: 'jane', orgs: ['zeta', 'acme'] }) });
 
     const byLogin = [...owners].sort((a, b) => a.login.localeCompare(b.login));
-    expect(byLogin).toStrictEqual([
+    assert.deepStrictEqual(byLogin, [
       { login: 'acme', kind: 'org' },
       { login: 'jane', kind: 'user' },
       { login: 'zeta', kind: 'org' },
@@ -45,7 +46,7 @@ describe('github-owners', () => {
 
     const ordered = orderOwners(owners, { brandId: 'acme' });
 
-    expect(labels(ordered, owners)).toStrictEqual(['create', 'acme', 'beta', 'zeta']);
+    assert.deepStrictEqual(labels(ordered, owners), ['create', 'acme', 'beta', 'zeta']);
   });
 
   test('#889 case 2: the org that already holds <brand id>-omega is the best match, ahead of the alphabetical rest', () => {
@@ -53,7 +54,7 @@ describe('github-owners', () => {
 
     const ordered = orderOwners(owners, { brandId: 'acme', repoHolder: 'zz-holder' });
 
-    expect(labels(ordered, owners)).toStrictEqual(['create', 'zz-holder', 'alpha', 'beta']);
+    assert.deepStrictEqual(labels(ordered, owners), ['create', 'zz-holder', 'alpha', 'beta']);
   });
 
   // ─── One runner seam: execFn(file, args) ─────────────────────────────────────
@@ -70,17 +71,17 @@ describe('github-owners', () => {
     const asked = askOwner({ brandId: 'acme', execFn });
     await tty.answer('beta', '\r');
 
-    expect(await asked, 'Enter takes the best match from the injected runner\'s list').toBe('acme');
-    expect(files.length > 0, 'the owners came through the injected runner').toBeTruthy();
-    expect(files.every((file) => file === 'gh'), JSON.stringify(files)).toBeTruthy();
+    assert.strictEqual(await asked, 'acme', 'Enter takes the best match from the injected runner\'s list');
+    assert.ok(files.length > 0, 'the owners came through the injected runner');
+    assert.ok(files.every((file) => file === 'gh'), JSON.stringify(files));
   });
 
   test('#1044 the fake gh takes (file, args) only: called with the words alone, it throws', () => {
     const gh = createGh({ user: 'jane' });
 
-    expect(() => gh(['api', 'user'])).toThrow(/call as \('gh', args\)/);
-    expect(gh.calls, 'the wrong form answers nothing').toStrictEqual([]);
-    expect(JSON.parse(gh('gh', ['api', 'user'])).login).toBe('jane');
+    assert.throws(() => gh(['api', 'user']), { message: /call as \('gh', args\)/ });
+    assert.deepStrictEqual(gh.calls, [], 'the wrong form answers nothing');
+    assert.strictEqual(JSON.parse(gh('gh', ['api', 'user'])).login, 'jane');
   });
 
   test('#1044 no file under packages/manager/src names ghExec, claudeExec or runGh', () => {
@@ -88,14 +89,14 @@ describe('github-owners', () => {
 
     const naming = src.find({ matching: '**/*' }).filter((file) => /\b(ghExec|claudeExec|runGh)\b/.test(src.read(file)));
 
-    expect(naming).toStrictEqual([]);
+    assert.deepStrictEqual(naming, []);
   });
 
   test('#1044 repo.test.js uses the one fake gh and defines none of its own', () => {
     const text = jetpack.read(path.join(MANAGER, 'test', 'repo.test.js'));
 
-    expect(text).toMatch(/require\('\.\/lib\/fake-gh\.js'\)/);
-    expect(text).not.toMatch(/function\s+fakeGh\s*\(/);
-    expect(text, 'no runner of its own records calls').not.toMatch(/\.calls\s*=\s*\[\]/);
+    assert.match(text, /require\('\.\/lib\/fake-gh\.js'\)/);
+    assert.doesNotMatch(text, /function\s+fakeGh\s*\(/);
+    assert.doesNotMatch(text, /\.calls\s*=\s*\[\]/, 'no runner of its own records calls');
   });
 });

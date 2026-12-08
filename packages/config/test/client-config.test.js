@@ -10,8 +10,8 @@
  * once, off the schema's own `client` flag.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const { clientConfig, CLIENT_SECTIONS, ANALYTICS_PROVIDERS } = require('../src/index.js');
 
 // A resolved config with one key in every shape the gate has to judge.
@@ -78,16 +78,16 @@ describe('client-config', () => {
   test('the client sections ride whole', () => {
     const client = clientConfig(RESOLVED());
 
-    expect(client.brand).toStrictEqual({ id: 'acme', name: 'Acme', url: 'https://acme.com' });
-    expect(client.theme).toStrictEqual({ id: 'classy', appearance: 'dark' });
-    expect(client.analytics.providers).toStrictEqual({ google: { id: 'G-1' } });
-    expect(client.advertising).toStrictEqual({ providers: { adsense: { client: 'ca-pub-1' } } });
-    expect(client.captcha).toStrictEqual({ providers: { recaptcha: { siteKey: 'site-key' } } });
-    expect(client.monitoring).toStrictEqual({ enabled: true, providers: { sentry: { dsn: 'https://dsn' } } });
-    expect(client.connections).toStrictEqual({ twitch: { clientId: 'twitch-client' } });
-    expect(client.features).toStrictEqual({ requests: { name: 'Requests' } });
-    expect(client.client).toStrictEqual({ consent: { enabled: true }, auth: { config: { policy: 'authenticated' } } });
-    expect(client.listings).toStrictEqual({ chrome: { id: 'abcdefghijklmnopqrstuvwxyzabcdef' } });
+    assert.deepStrictEqual(client.brand, { id: 'acme', name: 'Acme', url: 'https://acme.com' });
+    assert.deepStrictEqual(client.theme, { id: 'classy', appearance: 'dark' });
+    assert.deepStrictEqual(client.analytics.providers, { google: { id: 'G-1' } });
+    assert.deepStrictEqual(client.advertising, { providers: { adsense: { client: 'ca-pub-1' } } });
+    assert.deepStrictEqual(client.captcha, { providers: { recaptcha: { siteKey: 'site-key' } } });
+    assert.deepStrictEqual(client.monitoring, { enabled: true, providers: { sentry: { dsn: 'https://dsn' } } });
+    assert.deepStrictEqual(client.connections, { twitch: { clientId: 'twitch-client' } });
+    assert.deepStrictEqual(client.features, { requests: { name: 'Requests' } });
+    assert.deepStrictEqual(client.client, { consent: { enabled: true }, auth: { config: { policy: 'authenticated' } } });
+    assert.deepStrictEqual(client.listings, { chrome: { id: 'abcdefghijklmnopqrstuvwxyzabcdef' } });
   });
 
   test('every bake carries one capability entry per provider row, and providers only when configured', () => {
@@ -99,14 +99,14 @@ describe('client-config', () => {
     for (const analytics of [configured, bare]) {
       const baked = Object.values(analytics.capabilities);
 
-      expect(baked.map((entry) => entry.id).sort(), 'one entry per row').toStrictEqual(rows.map((row) => row.id).sort());
+      assert.deepStrictEqual(baked.map((entry) => entry.id).sort(), rows.map((row) => row.id).sort(), 'one entry per row');
       for (const row of rows) {
-        expect(baked.find((entry) => entry.id === row.id), `${row.id} carries its row's fields`).toStrictEqual(JSON.parse(JSON.stringify(row)));
+        assert.deepStrictEqual(baked.find((entry) => entry.id === row.id), JSON.parse(JSON.stringify(row)), `${row.id} carries its row's fields`);
       }
     }
 
-    expect(configured.providers).toStrictEqual({ google: { id: 'G-1' } });
-    expect(bare.providers, 'no analytics section, no providers').toBe(undefined);
+    assert.deepStrictEqual(configured.providers, { google: { id: 'G-1' } });
+    assert.strictEqual(bare.providers, undefined, 'no analytics section, no providers');
   });
 
   test('a non-client section NEVER passes', () => {
@@ -117,7 +117,7 @@ describe('client-config', () => {
       'platforms', 'releases', 'restartManager', 'remoteScripts', 'hosting', 'purgecss',
       'collections', 'categories', 'targets', 'type',
     ]) {
-      expect(client[section], `${section} must never reach a browser`).toBe(undefined);
+      assert.strictEqual(client[section], undefined, `${section} must never reach a browser`);
     }
   });
 
@@ -125,27 +125,27 @@ describe('client-config', () => {
     const client = clientConfig(RESOLVED());
 
     // The Firebase web config is public by design, and the client boots from it
-    expect(client.cloud.config).toStrictEqual({ apiKey: 'public-web-key', projectId: 'acme' });
-    expect(client.cloud.messaging).toStrictEqual({ vapidKey: 'vapid' });
+    assert.deepStrictEqual(client.cloud.config, { apiKey: 'public-web-key', projectId: 'acme' });
+    assert.deepStrictEqual(client.cloud.messaging, { vapidKey: 'vapid' });
     // The provisioning facts stay in the build
-    expect(client.cloud.billingAccount).toBe(undefined);
-    expect(client.cloud.organizationId).toBe(undefined);
-    expect(client.cloud.apiSubdomain).toBe(undefined);
-    expect(client.cloud.provider).toBe(undefined);
+    assert.strictEqual(client.cloud.billingAccount, undefined);
+    assert.strictEqual(client.cloud.organizationId, undefined);
+    assert.strictEqual(client.cloud.apiSubdomain, undefined);
+    assert.strictEqual(client.cloud.provider, undefined);
   });
 
   test('the resolved company carries its Firebase block to the browser', () => {
     const client = clientConfig(RESOLVED());
 
     // The client derives a Pages-hosted company's API address from this projectId
-    expect(client.company.cloud.config).toStrictEqual({ apiKey: 'itw-web-key', projectId: 'itw-prod' });
+    assert.deepStrictEqual(client.company.cloud.config, { apiKey: 'itw-web-key', projectId: 'itw-prod' });
   });
 
   test('forms and inbound ride the LEAVES the runtime reads, never their provisioning siblings', () => {
     const client = clientConfig(RESOLVED());
 
-    expect(client.forms).toStrictEqual({ providers: { slapform: { formId: 'form-1' } } });
-    expect(client.inbound).toStrictEqual({
+    assert.deepStrictEqual(client.forms, { providers: { slapform: { formId: 'form-1' } } });
+    assert.deepStrictEqual(client.inbound, {
       chat: { providers: { chatsy: { enabled: true, agentId: 'agent-1', settings: { button: {} } } } },
     });
   });
@@ -154,15 +154,15 @@ describe('client-config', () => {
     const resolved = RESOLVED();
     const client = clientConfig(resolved);
 
-    expect(client.runtime).toBe('browser-extension');
-    expect(client.environment).toBe('production');
-    expect(client.version).toBe('3.1.4');
-    expect(client.buildTime).toBe(1757000000000);
-    expect(client.target).toBe('extension');
-    expect(client.url).toBe('https://acme.com');
-    expect(client.dev).toStrictEqual(resolved.dev);
+    assert.strictEqual(client.runtime, 'browser-extension');
+    assert.strictEqual(client.environment, 'production');
+    assert.strictEqual(client.version, '3.1.4');
+    assert.strictEqual(client.buildTime, 1757000000000);
+    assert.strictEqual(client.target, 'extension');
+    assert.strictEqual(client.url, 'https://acme.com');
+    assert.deepStrictEqual(client.dev, resolved.dev);
     // The resolved company (#677) is a config section, and the browser reads it
-    expect(client.company).toStrictEqual(resolved.company);
+    assert.deepStrictEqual(client.company, resolved.company);
   });
 
   test('a secret-shaped key inside a client section FAILS the build', () => {
@@ -170,8 +170,8 @@ describe('client-config', () => {
     resolved.connections.twitch.clientSecret = 'never-in-a-bundle';
 
     assert.throws(() => clientConfig(resolved), (error) => {
-        expect(error.message).toMatch(/connections\.twitch\.clientSecret/);
-        expect(error.message).toMatch(/\.env/);
+        assert.match(error.message, /connections\.twitch\.clientSecret/);
+        assert.match(error.message, /\.env/);
         return true;
       });
   });
@@ -180,23 +180,23 @@ describe('client-config', () => {
     const resolved = RESOLVED();
     resolved.edge.providers.cloudflare.apiToken = 'stays-in-the-build';
 
-    expect(clientConfig(resolved).edge).toBe(undefined);
+    assert.strictEqual(clientConfig(resolved).edge, undefined);
   });
 
   test('payment rides with its winback offer RESOLVED, so the dialog and the coupon agree', () => {
     const client = clientConfig(RESOLVED());
 
-    expect(client.payment.providers).toStrictEqual({ stripe: { publishableKey: 'pk_live' } });
+    assert.deepStrictEqual(client.payment.providers, { stripe: { publishableKey: 'pk_live' } });
     // The framework default (@omega.js/config's one home) is materialized here
-    expect(client.payment.winback.enabled).toBe(true);
-    expect(client.payment.winback.percent).toBe(50);
-    expect(client.payment.winback.duration).toBe('once');
+    assert.strictEqual(client.payment.winback.enabled, true);
+    assert.strictEqual(client.payment.winback.percent, 50);
+    assert.strictEqual(client.payment.winback.duration, 'once');
   });
 
   test('an empty resolved config answers the provider capabilities alone, never a throw', () => {
     for (const client of [clientConfig({}), clientConfig()]) {
-      expect(Object.keys(client), 'nothing but the bake every page needs').toStrictEqual(['analytics']);
-      expect(Object.keys(client.analytics)).toStrictEqual(['capabilities']);
+      assert.deepStrictEqual(Object.keys(client), ['analytics'], 'nothing but the bake every page needs');
+      assert.deepStrictEqual(Object.keys(client.analytics), ['capabilities']);
     }
   });
 
@@ -205,12 +205,12 @@ describe('client-config', () => {
     const client = clientConfig(resolved);
 
     client.brand.name = 'Mutated';
-    expect(resolved.brand.name).toBe('Acme');
+    assert.strictEqual(resolved.brand.name, 'Acme');
   });
 
   test('the flag is DECLARED once, in the schema', () => {
-    expect(CLIENT_SECTIONS.brand).toBe(true);
-    expect(CLIENT_SECTIONS.account).toBe(undefined);
-    expect(Array.isArray(CLIENT_SECTIONS.cloud)).toBeTruthy();
+    assert.strictEqual(CLIENT_SECTIONS.brand, true);
+    assert.strictEqual(CLIENT_SECTIONS.account, undefined);
+    assert.ok(Array.isArray(CLIENT_SECTIONS.cloud));
   });
 });

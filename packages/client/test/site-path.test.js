@@ -8,7 +8,8 @@
  * refused row below is a way of leaving the site with a value that starts out
  * looking like a path.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { isSitePath } = require('../src/modules/site-path.js');
 
 // [value, verdict, what the row proves]
@@ -29,7 +30,7 @@ const TABLE = [
 describe('site-path', () => {
   for (const [value, verdict, proves] of TABLE) {
     test(`${typeof value === 'string' ? JSON.stringify(value) : String(value)} -> ${verdict}: ${proves}`, () => {
-      expect(isSitePath(value)).toBe(verdict);
+      assert.strictEqual(isSitePath(value), verdict);
     });
   }
 });

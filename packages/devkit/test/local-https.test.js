@@ -6,7 +6,8 @@
 // those tests skip cleanly when it's absent (the module's own no-mkcert
 // fallback is exactly `null`). The pure checks always run.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -42,12 +43,12 @@ function once(emitter, event) {
 
 describe('local-https', () => {
   test('exports the expected surface', () => {
-    expect(typeof ensureLocalHttpsCerts).toBe('function');
-    expect(typeof startLocalHttpsProxy).toBe('function');
-    expect(typeof checkCertProblem).toBe('function');
-    expect(typeof findCertPair).toBe('function');
-    expect(typeof mkcertInstallHint).toBe('function');
-    expect(typeof mkcertCaRootPem).toBe('function');
+    assert.strictEqual(typeof ensureLocalHttpsCerts, 'function');
+    assert.strictEqual(typeof startLocalHttpsProxy, 'function');
+    assert.strictEqual(typeof checkCertProblem, 'function');
+    assert.strictEqual(typeof findCertPair, 'function');
+    assert.strictEqual(typeof mkcertInstallHint, 'function');
+    assert.strictEqual(typeof mkcertCaRootPem, 'function');
   });
 
   // The root CA path is what a spawned process trusts through
@@ -56,20 +57,20 @@ describe('local-https', () => {
   test('mkcertCaRootPem: no mkcert on the host → null', () => {
     const answer = mkcertCaRootPem({ exec: () => { throw new Error('command not found: mkcert'); } });
 
-    expect(answer).toBe(null);
+    assert.strictEqual(answer, null);
   });
 
   test('mkcertCaRootPem: a CAROOT holding rootCA.pem → the joined path', () => {
     const dir = tmpDir('caroot');
     fs.writeFileSync(path.join(dir, 'rootCA.pem'), 'root-ca-bytes');
 
-    expect(mkcertCaRootPem({ exec: () => `${dir}\n` })).toBe(path.join(dir, 'rootCA.pem'));
+    assert.strictEqual(mkcertCaRootPem({ exec: () => `${dir}\n` }), path.join(dir, 'rootCA.pem'));
   });
 
   test('mkcertCaRootPem: a CAROOT without the root file → null', () => {
     const dir = tmpDir('caroot-empty');
 
-    expect(mkcertCaRootPem({ exec: () => `${dir}\n` })).toBe(null);
+    assert.strictEqual(mkcertCaRootPem({ exec: () => `${dir}\n` }), null);
   });
 
   test('mkcertCaRootPem: memoised — three call sites, one shell call', () => {
@@ -79,33 +80,33 @@ describe('local-https', () => {
     let calls = 0;
     const exec = () => { calls += 1; return `${dir}\n`; };
 
-    expect(mkcertCaRootPem({ exec })).toBe(path.join(dir, 'rootCA.pem'));
-    expect(mkcertCaRootPem({ exec })).toBe(path.join(dir, 'rootCA.pem'));
-    expect(calls, 'the second call answers from the memo').toBe(1);
+    assert.strictEqual(mkcertCaRootPem({ exec }), path.join(dir, 'rootCA.pem'));
+    assert.strictEqual(mkcertCaRootPem({ exec }), path.join(dir, 'rootCA.pem'));
+    assert.strictEqual(calls, 1, 'the second call answers from the memo');
   });
 
   // The hint is the ONLY thing a host without mkcert gets, so it has to name a
   // manager that host actually has. Platform is an argument so all three branches
   // are pinned from one machine.
   test('mkcertInstallHint: every platform gets its own manager', () => {
-    expect(mkcertInstallHint('darwin')).toBe('brew install mkcert && mkcert -install');
+    assert.strictEqual(mkcertInstallHint('darwin'), 'brew install mkcert && mkcert -install');
 
     // Windows: Chocolatey IS the command; scoop is named after it, not spliced in.
-    expect(mkcertInstallHint('win32').split('.')[0]).toBe('choco install mkcert && mkcert -install');
-    expect(mkcertInstallHint('win32'), 'scoop is still named').toMatch(/scoop/i);
+    assert.strictEqual(mkcertInstallHint('win32').split('.')[0], 'choco install mkcert && mkcert -install');
+    assert.match(mkcertInstallHint('win32'), /scoop/i, 'scoop is still named');
 
     // Linux, per mkcert's README: certutil from apt, mkcert from the release binary.
-    expect(mkcertInstallHint('linux')).toMatch(/apt install libnss3-tools/);
-    expect(mkcertInstallHint('linux')).toMatch(/github\.com\/FiloSottile\/mkcert\/releases/);
+    assert.match(mkcertInstallHint('linux'), /apt install libnss3-tools/);
+    assert.match(mkcertInstallHint('linux'), /github\.com\/FiloSottile\/mkcert\/releases/);
 
     for (const platform of ['darwin', 'win32', 'linux', 'freebsd']) {
       const hint = mkcertInstallHint(platform);
-      expect(hint, `${platform} must still trust the CA`).toMatch(/mkcert -install/);
+      assert.match(hint, /mkcert -install/, `${platform} must still trust the CA`);
     }
 
     // The bug this replaces: every host was told `brew install mkcert`.
     for (const platform of ['win32', 'linux', 'freebsd']) {
-      expect(mkcertInstallHint(platform), `${platform} has no Homebrew`).not.toMatch(/brew install/);
+      assert.doesNotMatch(mkcertInstallHint(platform), /brew install/, `${platform} has no Homebrew`);
     }
   });
 
@@ -114,45 +115,45 @@ describe('local-https', () => {
     // command is a command that does not run.
     for (const platform of ['darwin', 'win32', 'linux']) {
       const head = mkcertInstallHint(platform).split('.')[0];
-      expect(head, `${platform} splices an alternative into the command`).not.toMatch(/\(or\b|\bor:/);
+      assert.doesNotMatch(head, /\(or\b|\bor:/, `${platform} splices an alternative into the command`);
     }
   });
 
   test('mkcertInstallHint: defaults to the host platform', () => {
-    expect(mkcertInstallHint()).toBe(mkcertInstallHint(process.platform));
+    assert.strictEqual(mkcertInstallHint(), mkcertInstallHint(process.platform));
   });
 
   test('findCertPair: empty dir → null', () => {
     const dir = tmpDir('empty');
-    expect(findCertPair(dir)).toBe(null);
+    assert.strictEqual(findCertPair(dir), null);
   });
 
   test('checkCertProblem: garbage file → unreadable', () => {
     const dir = tmpDir('garbage');
     const file = path.join(dir, 'localhost.pem');
     fs.writeFileSync(file, 'not a certificate');
-    expect(checkCertProblem(file)).toBe('unreadable certificate');
+    assert.strictEqual(checkCertProblem(file), 'unreadable certificate');
   });
 
   test('ensureLocalHttpsCerts: generates then reuses a pair', { skip: !hasMkcert }, async () => {
     const dir = tmpDir('gen');
 
     const first = await ensureLocalHttpsCerts({ certsDir: dir });
-    expect(first, 'pair generated').toBeTruthy();
-    expect(fs.existsSync(first.key), 'key file exists').toBeTruthy();
-    expect(fs.existsSync(first.cert), 'cert file exists').toBeTruthy();
-    expect(checkCertProblem(first.cert), 'fresh cert is usable').toBe(null);
+    assert.ok(first, 'pair generated');
+    assert.ok(fs.existsSync(first.key), 'key file exists');
+    assert.ok(fs.existsSync(first.cert), 'cert file exists');
+    assert.strictEqual(checkCertProblem(first.cert), null, 'fresh cert is usable');
 
     const logs = [];
     const second = await ensureLocalHttpsCerts({ certsDir: dir, log: (line) => logs.push(line) });
-    expect(second.cert, 'same cert reused').toBe(first.cert);
-    expect(logs.some((line) => line.includes('existing mkcert certificates')), 'reuse logged').toBeTruthy();
+    assert.strictEqual(second.cert, first.cert, 'same cert reused');
+    assert.ok(logs.some((line) => line.includes('existing mkcert certificates')), 'reuse logged');
   });
 
   test('proxy round-trip: TLS in, plain http out, x-forwarded headers set', { skip: !hasMkcert }, async () => {
     const dir = tmpDir('proxy');
     const certs = await ensureLocalHttpsCerts({ certsDir: dir });
-    expect(certs, 'certs available').toBeTruthy();
+    assert.ok(certs, 'certs available');
 
     // Upstream plain-http server echoing what it saw
     const seen = {};
@@ -179,10 +180,10 @@ describe('local-https', () => {
       }).on('error', reject);
     });
 
-    expect(body).toBe('upstream-ok');
-    expect(seen.url).toBe('/hello?x=1');
-    expect(seen.proto).toBe('https');
-    expect(seen.host).toBe(`localhost:${proxyPort}`);
+    assert.strictEqual(body, 'upstream-ok');
+    assert.strictEqual(seen.url, '/hello?x=1');
+    assert.strictEqual(seen.proto, 'https');
+    assert.strictEqual(seen.host, `localhost:${proxyPort}`);
 
     proxy.close();
     proxy.closeAllConnections?.();
@@ -193,7 +194,7 @@ describe('local-https', () => {
   test('plain http on the TLS port → 307 redirect to https (same host + path)', { skip: !hasMkcert }, async () => {
     const dir = tmpDir('redirect');
     const certs = await ensureLocalHttpsCerts({ certsDir: dir });
-    expect(certs, 'certs available').toBeTruthy();
+    assert.ok(certs, 'certs available');
 
     // No upstream needed — the redirect answers at the front door
     const proxy = startLocalHttpsProxy({ port: 0, targetPort: 9, certs });
@@ -204,8 +205,8 @@ describe('local-https', () => {
       http.get(`http://localhost:${proxyPort}/payment/checkout?product=premium`, resolve).on('error', reject);
     });
 
-    expect(res.statusCode, 'temporary, method-preserving redirect').toBe(307);
-    expect(res.headers.location).toBe(`https://localhost:${proxyPort}/payment/checkout?product=premium`);
+    assert.strictEqual(res.statusCode, 307, 'temporary, method-preserving redirect');
+    assert.strictEqual(res.headers.location, `https://localhost:${proxyPort}/payment/checkout?product=premium`);
     res.resume();
 
     proxy.close();
@@ -214,7 +215,7 @@ describe('local-https', () => {
   test('proxy tunnels WebSocket upgrades (dev-server live-reload)', { skip: !hasMkcert }, async () => {
     const dir = tmpDir('ws');
     const certs = await ensureLocalHttpsCerts({ certsDir: dir });
-    expect(certs, 'certs available').toBeTruthy();
+    assert.ok(certs, 'certs available');
 
     // Upstream that accepts the upgrade and echoes raw bytes back
     const upstream = http.createServer();

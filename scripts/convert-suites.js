@@ -2,55 +2,40 @@
  * convert-suites: `node scripts/convert-suites.js <folder>` rewrites every
  * `defineCases` suite under the folder, in place, to the kit's shape: `describe`
  * and `test` from the suite's door, each case's context turned into what it now
- * imports or holds. Only the checks the kit reads differently change form. A file
- * it cannot convert safely is left byte for byte and listed with the reason; a
- * file already in the new shape is neither. Prints `converted <path> (<n> cases)`
- * or `left <path>:<line> <why>` per file, and `note <path>:<line> <what>` to check.
+ * imports or holds, each `expect` check its `node:assert/strict` call. A
+ * new-shape file taking `expect` from a door gets the checks pass alone. A file
+ * it cannot convert safely is left byte for byte and listed with the reason.
+ * Prints `converted <path> (<n> cases)` or `left <path>:<line> <why>` per file,
+ * and `note <path>:<line> <what>` to check.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const acorn = require('acorn');
 const {
-  walk, finds, parentMap, isFunction, patternNames, topBindings, topFunction, bindings, rebinds, refsOf, liftedNames, shadowAt, cannotThrow, plainThrowMatcher,
+  Left, requires, walk, finds, parentMap, isFunction, patternNames, topBindings, topFunction, rebinds, refsOf, liftedNames, shadowAt,
 } = require('./convert-suites-ast.js');
-const { doorFor, stageFor, LATER_KEYS, HELPERS } = require('./convert-suites-doors.js');
+const {
+  doorFor, stageFor, LATER_KEYS, HELPERS, FRAMEWORK_DOORS,
+} = require('./convert-suites-doors.js');
+const {
+  mapChecks, convertDoorChecks, strictAssert, expectRequires, moduleRefs, par, GONE,
+} = require('./convert-suites-checks.js');
 
 const DEFINE_CASES = /(^|\/)define-cases(\.js)?$/;
-const OLD_IMPORT = /(^|\/)define-cases(\.js)?$|^@omega\.js\/(web|backend|desktop|extension)\/test$/;
-const IMPORT_ORDER = ['describe', 'test', 'before', 'after', 'expect', 'until', 'steps'];
+const isDefineCases = (spec) => DEFINE_CASES.test(spec);
+// The old shape's require: devkit's define-cases module, or a framework door.
+const isOldImport = (spec) => isDefineCases(spec) || FRAMEWORK_DOORS.includes(spec);
+const IMPORT_ORDER = ['describe', 'test', 'before', 'after', 'assertSuccess', 'assertError', 'SPAWN_DEADLINE', 'steps'];
 const SPEC_KEYS = ['type', 'description', 'tests', 'setup', 'cleanup', 'timeout', 'skip', 'stopOnFailure', 'run'];
 const CASE_KEYS = ['name', 'run', 'skip', 'timeout'];
 
-// waitFor's own default bound, kept when a call states none: until's is longer.
-const WAIT_FOR_DEFAULT = '5000';
-
-/** A file the converter leaves for a hand: `why`, at the line of `node`. */
-class Left extends Error {
-  constructor(why, node) {
-    super(why);
-    this.line = node && node.loc ? node.loc.start.line : 1;
-  }
-}
-
-/** One file's text in the new shape and its case count; null when it is not a `defineCases` suite. */
-function convertText(text, file) {
-  const comments = [];
-  const ast = acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true, locations: true, onComment: comments });
-  // Old is what a file does, `defineCases`, never which door it imports: a new-shape file takes a framework door too.
-  const old = finds(ast, (node) => (node.type === 'Identifier' && node.name === 'defineCases')
-    || (node.type === 'CallExpression' && node.callee.name === 'require' && node.arguments[0] && DEFINE_CASES.test(String(node.arguments[0].value))));
-  if (!old) return null;
-
-  const door = doorFor(file);
+/** The edits a conversion writes and their rendering: a range's text with the edits inside it, each line start shifted by `shift` spaces. */
+function editor(text, ast) {
   const edits = [];
-  const uses = new Set();
-  const removed = new Set();
   const quasis = [];
   walk(ast, (node) => {
     if (node.type === 'TemplateElement') quasis.push(node);
   });
-
-  // ---- text: a range rendered with the edits inside it, each line start shifted by `shift` spaces ----
   const indentAt = (pos) => text.slice(text.lastIndexOf('\n', pos - 1) + 1).match(/^ */)[0].length;
   const shiftText = (from, to, shift) => {
     let out = '';
@@ -73,14 +58,33 @@ function convertText(text, file) {
     }
     return out + shiftText(pos, to, shift);
   };
+  // `fn` builds the text from `s(node)`, a node's own text rendered at the same shift.
+  const edit = (node, fn) => edits.push({ start: node.start, end: node.end, text: (shift) => fn((n) => render(n.start, n.end, shift)) });
+  // A statement and its line end replaced by `words`.
+  const drop = (s, words) => edits.push({ start: s.start, end: text[s.end] === '\n' ? s.end + 1 : s.end, text: () => words });
+  return { edits, indentAt, shiftText, render, edit, drop };
+}
+
+/** One file's text in the new shape and its case count; null when it is neither a `defineCases` suite nor takes `expect` from a door. */
+function convertText(text, file) {
+  const comments = [];
+  const ast = acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true, locations: true, onComment: comments });
+  // Old is what a file does, `defineCases`, never which door it imports: a new-shape file takes a framework door too.
+  const old = finds(ast, (node) => (node.type === 'Identifier' && node.name === 'defineCases')
+    || requires(node, isDefineCases));
+  if (!old) return convertDoorChecks(text, ast, editor(text, ast));
+
+  const door = doorFor(file);
+  const uses = new Set();
+  const removed = new Set();
+  const { edits, indentAt, shiftText, render, edit, drop } = editor(text, ast);
   const replace = (node, words) => edits.push({ start: node.start, end: node.end, text: () => words });
   const commentsIn = (from, to, outside, indent) => comments
     .filter((c) => c.start >= from && c.end <= to && !outside.some((v) => c.start >= v.start && c.end <= v.end))
     .map((c) => shiftText(c.start, c.end, indent - indentAt(c.start)));
 
   // ---- the require line and the export ----
-  const isOldRequire = (init) => init && init.type === 'CallExpression' && init.callee.name === 'require' && OLD_IMPORT.test(String((init.arguments[0] || {}).value));
-  const importDecl = ast.body.find((s) => s.type === 'VariableDeclaration' && s.declarations.length === 1 && isOldRequire(s.declarations[0].init));
+  const importDecl = ast.body.find((s) => s.type === 'VariableDeclaration' && s.declarations.length === 1 && requires(s.declarations[0].init, isOldImport));
   if (!importDecl) throw new Left('no `require` of defineCases to replace', ast);
   const importId = importDecl.declarations[0].id;
   const kept = [];
@@ -98,10 +102,6 @@ function convertText(text, file) {
   if (!binding || !exportStmt) throw new Left('no `module.exports = defineCases(...)` to rewrite', importDecl);
   const exportCall = exportStmt.expression.right;
 
-  // A file whose module scope binds an `expect` of its own (one it tests) reads the door's as `check`, or
-  // `kitExpect` where the file binds a `check` too.
-  const bound = new Set(bindings(ast).filter((id) => !removed.has(id)).map((id) => id.name));
-  const expectAs = !topBindings(ast).some((id) => id.name === 'expect' && !removed.has(id)) ? 'expect' : bound.has('check') ? 'kitExpect' : 'check';
   walk(ast, (node, parents) => {
     const parent = parents[parents.length - 1];
     if (node.type === 'Identifier' && node.name === binding && !removed.has(node) && node !== exportCall.callee
@@ -114,7 +114,7 @@ function convertText(text, file) {
   if (exportCall.arguments.length !== 1 || !/^(Object|Array)Expression$/.test(spec.type)) throw new Left('a spec that is not written in place', exportStmt);
 
   // ---- a case or hook function: its context turned into imports, `t` and the file's own `state` ----
-  const flags = { state: false, step: false };
+  const flags = { state: false, step: false, wait: false };
   const converted = [];
   const doorExpects = [];
   const notes = [];
@@ -135,15 +135,16 @@ function convertText(text, file) {
     patternNames(param).forEach((id) => removed.add(id));
     const tSites = [];
     let afters = 0;
+    // The context's own `expect` as a callee: `ctx.expect`, or a destructured `expect`.
+    const isExpect = (n) => (param.type === 'Identifier'
+      ? n.type === 'MemberExpression' && !n.computed && n.object.type === 'Identifier' && n.object.name === param.name && n.property.name === 'expect'
+      : n.type === 'Identifier' && n.name === 'expect' && patternNames(param).some((id) => id.name === 'expect'));
 
     // `target` reads the context's `name` (`ctx.name`, or a destructured `name`); `parents` are its ancestors.
     const mapped = (name, target, parents, nested) => {
       const parent = parents[parents.length - 1];
       if (name === 'expect') {
-        uses.add('expect');
         doorExpects.push(target);
-        wrote(expectAs, target);
-        if (target.type === 'MemberExpression' || expectAs !== 'expect') replace(target, expectAs);
       } else if (name === 'state') {
         flags.state = true;
         wrote('state', target);
@@ -163,7 +164,9 @@ function convertText(text, file) {
         else if (holder.type === 'ReturnStatement' || holder === fn) replace(target, 't.skip');
         else throw new Left('calls skip where t.skip would not end the case', target);
       } else if (name === 'waitFor') {
-        mapWaitFor(target, parents);
+        if (kind !== 'case') throw new Left(`waits in a suite ${kind}, where Node's before and after have no t.waitFor`, target);
+        tSites.push(target);
+        mapWaitFor(target, parents, isExpect);
       } else if (name in HELPERS) {
         throw new Left(`reads ${name}, whose door comes in ${stageFor(name, door, HELPERS)}`, target);
       } else if (name in LATER_KEYS) {
@@ -215,7 +218,7 @@ function convertText(text, file) {
   }
 
   // A case's context handed to a module-scope helper, which now gets the case's `t`: its own
-  // `<param>.expect` reads become the door's, its `<param>.after(...)` calls stay as Node's.
+  // `<param>.expect` reads become Node's checks, its `<param>.after(...)` calls stay as Node's.
   const helpersDone = new Set();
   function handedToHelper(node, call) {
     if (call.type !== 'CallExpression' || call.callee.type !== 'Identifier' || !call.arguments.includes(node)) return null;
@@ -238,53 +241,72 @@ function convertText(text, file) {
       const name = parent.type === 'MemberExpression' && parent.object === ref.node && !parent.computed ? parent.property.name : null;
       const called = name === 'after' && ref.parents[ref.parents.length - 2].type === 'CallExpression';
       if (name === 'expect') {
-        uses.add('expect');
         doorExpects.push(parent);
-        wrote(expectAs, parent);
-        replace(parent, expectAs);
       } else if (called) {
         afterCounts.set(helper, (afterCounts.get(helper) || 0) + (ref.nested || inLoop(ref.parents) ? 2 : 1));
       } else {
         throw new Left(`hands its context to ${call.callee.name}, which reads ${name || 'it whole'}`, ref.node);
       }
     }
-    for (const node of named || []) replace(node, 't');
+    for (const n of named || []) replace(n, 't');
     converted.push(helper);
     return helper;
   }
 
-  // The door's `expect` handed to a module-scope helper: the reads of that helper's parameter (none when
-  // already followed), else null.
-  const expectHelpers = new Set();
-  function handedExpect(node, call) {
-    if (!call || call.type !== 'CallExpression' || call.callee.type !== 'Identifier' || !call.arguments.includes(node)) return null;
-    const helper = topFunction(ast, call.callee.name);
-    const param = helper && helper.params[call.arguments.indexOf(node)];
-    if (!param || param.type !== 'Identifier') return null;
-    if (expectHelpers.has(param)) return [];
-    expectHelpers.add(param);
-    return refsOf(helper, param.name).map((ref) => ref.node);
-  }
-
-  // `await <waitFor>(check, ms)` as a statement, its check plain: `expect(await until(check, ms)).toBeTruthy()`.
-  function mapWaitFor(target, parents) {
-    const [stmt, wait, call] = parents.slice(-3);
-    const [check, ms, interval] = call && call.type === 'CallExpression' ? call.arguments : [];
-    const plain = check && isFunction(check) && !check.async && !finds(check.body, (n) => n.type === 'AwaitExpression');
-    if (!stmt || stmt.type !== 'ExpressionStatement' || wait.type !== 'AwaitExpression' || call.callee !== target || interval || !plain) {
-      throw new Left('uses waitFor in a form until does not answer the same way (its value, an async check, or a poll interval)', target);
+  // `await <waitFor>(check, ms?, interval?)` as a statement, or its answer checked truthy: the case's own
+  // `t.waitFor` on a check whose every answer asserts. Both look again on a throw and reject on a timeout.
+  const waitDone = new Set();
+  const booleanish = (n) => /^(Identifier|MemberExpression|Literal)$/.test(n.type) || (n.type === 'UnaryExpression' && n.operator === '!')
+    || (n.type === 'BinaryExpression' && /^([<>]=?|[!=]==?|in|instanceof)$/.test(n.operator))
+    || (n.type === 'LogicalExpression' && booleanish(n.left) && booleanish(n.right));
+  function mapWaitFor(target, parents, isExpect) {
+    const [stmt, matcherCall, member, expectCall, wait, call] = [null, null, null, null, ...parents].slice(-6);
+    const [check, ms, interval, extra] = call.type === 'CallExpression' && call.callee === target ? call.arguments : [];
+    const fnCheck = check && /^(ArrowFunction|Function)Expression$/.test(check.type) && !check.generator && check.params.length === 0 ? check : null;
+    // A block's answers are its returns, the last statement one of them, so no path ends without answering;
+    // a `try` in it could catch the assert a return became, so a block holding one is no form.
+    const returns = [];
+    let caught = false;
+    if (fnCheck && !fnCheck.expression) {
+      walk(fnCheck.body, (n) => {
+        if (n.type === 'ReturnStatement') returns.push(n);
+        if (n.type === 'TryStatement') caught = true;
+        return !isFunction(n);
+      });
     }
-    uses.add('expect');
-    uses.add('until');
-    wrote(expectAs, wait);
-    wrote('until', wait);
-    if (!cannotThrow(check.body)) {
-      notes.push(new Left('a waitFor whose check may throw: the old waitFor read a throw as not ready, the kit\'s until lets it end the case', target));
+    const block = fnCheck && !fnCheck.expression ? fnCheck.body.body : [];
+    const lastReturn = block[block.length - 1];
+    const answers = !fnCheck ? [] : fnCheck.expression ? [fnCheck.body] : returns.map((r) => r.argument);
+    const body = fnCheck && !caught && (fnCheck.expression || (lastReturn && lastReturn.type === 'ReturnStatement' && answers.every(Boolean))) ? fnCheck : null;
+    // Only `.toBeTruthy()`: the old waitFor answered its first truthy value, which `.toBe(true)` failed unless it was `true`.
+    const truthy = matcherCall && matcherCall.type === 'CallExpression' && member.type === 'MemberExpression' && matcherCall.callee === member && !member.computed
+      && member.property.name === 'toBeTruthy' && matcherCall.arguments.length === 0;
+    const checked = truthy && expectCall.type === 'CallExpression' && member.object === expectCall && isExpect(expectCall.callee)
+      && expectCall.arguments[0] === wait && expectCall.arguments.length <= 2 && stmt.type === 'ExpressionStatement';
+    const statement = parents[parents.length - 3];
+    if (!body || extra || (ms && /^(ObjectExpression|SpreadElement)$/.test(ms.type)) || (interval && interval.type === 'SpreadElement')
+      || wait.type !== 'AwaitExpression' || !(checked || statement.type === 'ExpressionStatement')) {
+      throw new Left('uses waitFor in a form t.waitFor does not answer the same way (its value read or checked other than truthy, '
+        + 'a named or parameterized check, a block holding a try or not ending on its answer)', target);
     }
-    edits.push({
-      start: wait.start,
-      end: wait.end,
-      text: (shift) => `${expectAs}(await until(${render(check.start, check.end, shift)}, ${ms ? render(ms.start, ms.end, shift) : WAIT_FOR_DEFAULT})).toBeTruthy()`,
+    const whole = checked ? matcherCall : wait;
+    const message = checked ? expectCall.arguments[1] : null;
+    if (checked) waitDone.add(expectCall.callee);
+    // An answer that may be a promise is awaited, as the old waitFor awaited it.
+    const awaits = (n) => !booleanish(n);
+    const asserted = (n, s) => `assert.ok(${[awaits(n) ? `await ${par(n, s)}` : s(n), ...(message ? [s(message)] : [])].join(', ')})`;
+    const asyncWord = !body.async && answers.some(awaits) ? 'async ' : '';
+    for (const r of returns) edit(r, (s) => (r === lastReturn ? `${asserted(r.argument, s)};` : `return ${asserted(r.argument, s)};`));
+    flags.wait = true;
+    wrote('assert', whole);
+    if (!ms) {
+      uses.add('SPAWN_DEADLINE');
+      wrote('SPAWN_DEADLINE', whole);
+    }
+    edit(whole, (s) => {
+      const condition = body.expression ? `${body.async ? 'async ' : asyncWord}() => ${asserted(body.body, s)}` : `${asyncWord}${s(body)}`;
+      const options = [`timeout: ${ms ? s(ms) : 'SPAWN_DEADLINE'}`, ...(interval ? [`interval: ${s(interval)}`] : [])].join(', ');
+      return `await t.waitFor(${condition}, { ${options} })`;
     });
   }
 
@@ -420,77 +442,35 @@ function convertText(text, file) {
   }
   if (flags.step) uses.add('steps');
 
-  // ---- the checks the kit's expect reads differently from devkit's; every other call stays as written ----
-  // `toEqual` was strict: `toStrictEqual`. `toThrow` given a function (a validator) or an object becomes Node's
-  // `assert.throws`, or `assert.rejects` when awaited or under `.rejects`. An awaited `toThrow` takes `.rejects`.
+  // ---- the checks: each `expect` call its `node:assert/strict` call, a door's or devkit's `expect` the module reads among them ----
   const parentOf = parentMap(ast);
-
-  // A door `expect` read any other way than called, `.fail`, or handed to a module-scope helper (each
-  // followed in turn) is a check the rules cannot follow, so the file is left.
-  if (kept.includes('expect')) doorExpects.push(...refsOf({ body: ast }, 'expect').map((ref) => ref.node));
-  let assertUsed = false;
-  for (let i = 0; i < doorExpects.length; i++) {
-    const callee = doorExpects[i];
-    const call = parentOf.get(callee);
-    if (call.type === 'MemberExpression' && call.object === callee && !call.computed && call.property.name === 'fail') continue;
-    if (call.type !== 'CallExpression' || call.callee !== callee) {
-      const handed = handedExpect(callee, call);
-      if (!handed) throw new Left('hands the door\'s expect on where its checks cannot be followed (an alias, another file, a computed call)', callee);
-      doorExpects.push(...handed);
-      continue;
-    }
-    const forms = [];
-    let node = call;
-    let member = parentOf.get(node);
-    while (member && member.type === 'MemberExpression' && member.object === node && !member.computed && ['not', 'resolves', 'rejects'].includes(member.property.name)) {
-      forms.push(member.property.name);
-      node = member;
-      member = parentOf.get(node);
-    }
-    const matcherCall = member && member.type === 'MemberExpression' && member.object === node ? parentOf.get(member) : null;
-    if (!matcherCall || matcherCall.type !== 'CallExpression' || matcherCall.callee !== member || member.computed) continue;
-    if (member.property.name === 'toEqual') replace(member.property, 'toStrictEqual');
-    if (member.property.name !== 'toThrow') continue;
-    const awaited = parentOf.get(matcherCall).type === 'AwaitExpression';
-    const [arg] = matcherCall.arguments;
-    const kind = arg && (isFunction(arg) ? 'validator' : arg.type === 'ObjectExpression' ? 'object' : null);
-    const named = arg && (arg.type === 'MemberExpression' || (arg.type === 'Identifier' && !plainThrowMatcher(ast, arg.name)));
-    if (named) throw new Left('a toThrow given a name not provably an error class, a string or a RegExp: the kit reads a function as a class', arg);
-    if (!kind) {
-      if (awaited && forms.length === 0) edits.push({ start: call.end, end: call.end, text: () => '.rejects' });
-      continue;
-    }
-    const word = forms.length === 0 && !awaited ? 'throws' : (forms.length === 0 || forms.join('.') === 'rejects') ? 'rejects' : null;
-    if (!word || call.arguments.length === 0 || (kind === 'object' && arg.properties.length === 0)) {
-      throw new Left(`a toThrow given ${kind === 'object' ? 'an object' : 'a validator'}${forms.length ? ` under .${forms.join('.')}` : ''}, with no Node form that proves the same`, matcherCall);
-    }
-    assertUsed = true;
-    wrote('assert', matcherCall);
-    const [actual, message] = call.arguments;
-    edits.push({
-      start: matcherCall.start,
-      end: matcherCall.end,
-      text: (shift) => `assert.${word}(${[actual, arg, message].filter(Boolean).map((n) => render(n.start, n.end, shift)).join(', ')})`,
-    });
+  if (kept.includes('expect')) doorExpects.push(...moduleRefs(ast, 'expect', importDecl));
+  for (const s of expectRequires(ast)) {
+    doorExpects.push(...moduleRefs(ast, s.declarations[0].id.name, s));
+    removed.add(s.declarations[0].id);
+    drop(s, '');
   }
-  const assertBinding = topBindings(ast).find((id) => id.name === 'assert');
-  const assertDecl = assertBinding && parentOf.get(assertBinding);
-  const nodeAssert = assertDecl && assertDecl.type === 'VariableDeclarator' && assertDecl.init
-    && /^require\(['"](node:)?assert['"]\)$/.test(text.slice(assertDecl.init.start, assertDecl.init.end));
-  if (assertUsed && assertBinding && !nodeAssert) {
-    throw new Left('binds its own assert, which the converted checks need for node:assert', assertBinding);
-  }
+  const leave = (why, node) => {
+    throw new Left(why, node);
+  };
+  const reads = mapChecks({
+    text, ast, parentOf, callees: doorExpects, skip: removed, done: waitDone, edit, hand: leave, note: (why, node) => notes.push(new Left(why, node)),
+  });
+  reads.forEach((name) => name !== 'assert' && uses.add(name));
+  const assertUsed = reads.has('assert') || flags.wait;
+  const assertLine = strictAssert({
+    ast, parentOf, used: assertUsed, edit, note: (why, node) => notes.push(new Left(why, node)),
+  });
 
   // ---- names the converted file reads, which nothing in reach of where it reads them may bind ----
   // Every name binds at the module scope, and each spot inside the file that writes one has no scope rebinding it.
   const top = topBindings(ast).filter((id) => !removed.has(id));
-  const wanted = [...IMPORT_ORDER.filter((name) => uses.has(name)), ...kept.filter((name) => !uses.has(name))];
+  const wanted = [...IMPORT_ORDER.filter((name) => uses.has(name)), ...kept.filter((name) => !uses.has(name) && !GONE.includes(name))];
   const outer = new Set([...top.map((id) => id.name), ...(assertUsed ? ['assert'] : [])]);
   for (const name of [...wanted, ...(flags.state ? ['state'] : []), ...(flags.step ? ['step'] : [])]) {
-    const local = name === 'expect' ? expectAs : name;
-    outer.add(local);
-    const clash = top.find((id) => id.name === local);
-    if (clash) throw new Left(`binds its own ${local}, a name the converted file needs`, clash);
+    outer.add(name);
+    const clash = top.find((id) => id.name === name);
+    if (clash) throw new Left(`binds its own ${name}, a name the converted file needs`, clash);
   }
   for (const { name, node } of sites) {
     const clash = shadowAt(ast, parentOf, name, node, removed);
@@ -505,10 +485,8 @@ function convertText(text, file) {
       lifted.set(id.name, statements);
     }
   }
-  const imported = wanted.map((name) => (name === 'expect' && expectAs !== 'expect' ? `expect: ${expectAs}` : name));
-  const assertLine = assertUsed && !assertBinding ? `\nconst assert = require('node:assert');` : '';
 
-  edits.push({ start: importDecl.start, end: importDecl.end, text: () => `const { ${imported.join(', ')} } = require('${door}');${assertLine}` });
+  edits.push({ start: importDecl.start, end: importDecl.end, text: () => `${assertLine}const { ${wanted.join(', ')} } = require('${door}');` });
   edits.push({
     start: exportStmt.start,
     end: exportStmt.end,
@@ -549,7 +527,7 @@ function convertFolder(folder, { cwd = process.cwd() } = {}) {
       if (!result) continue;
       fs.writeFileSync(file, result.text);
       lines.push(`converted ${rel} (${result.cases} case${result.cases === 1 ? '' : 's'})`);
-      for (const note of result.notes) lines.push(`note ${rel}:${note.line} ${note.message}`);
+      for (const note of [...result.notes].sort((a, b) => a.line - b.line)) lines.push(`note ${rel}:${note.line} ${note.message}`);
     } catch (error) {
       if (error instanceof Left) lines.push(`left ${rel}:${error.line} ${error.message}`);
       else if (error instanceof SyntaxError) lines.push(`left ${rel}:${error.loc ? error.loc.line : 1} does not parse: ${error.message}`);

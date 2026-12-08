@@ -6,7 +6,8 @@
  * brands edit it by hand), and a converged file rewrites nothing (idempotence
  * proven by bytes).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -99,34 +100,34 @@ describe('workspace-scripts', () => {
   // ─── The heal lib (pure) ─────────────────────────────────────────────────────
   test('healPackageScripts: adds deploy when absent, keeps an existing deploy, never rewrites an unrelated value', () => {
     const healed = healPackageScripts({ scripts: { start: 'omega-manager', build: 'echo hi' } });
-    expect(healed.scripts, 'the retired bin name is left verbatim — it is not the legacy shape this migration knows; manage is minted beside it').toStrictEqual({ start: 'omega-manager', build: 'echo hi', manage: MANAGE_SCRIPT, deploy: DEPLOY_SCRIPT });
-    expect(healed.changes).toStrictEqual([`manage: '${MANAGE_SCRIPT}'`, `deploy: '${DEPLOY_SCRIPT}'`]);
+    assert.deepStrictEqual(healed.scripts, { start: 'omega-manager', build: 'echo hi', manage: MANAGE_SCRIPT, deploy: DEPLOY_SCRIPT }, 'the retired bin name is left verbatim — it is not the legacy shape this migration knows; manage is minted beside it');
+    assert.deepStrictEqual(healed.changes, [`manage: '${MANAGE_SCRIPT}'`, `deploy: '${DEPLOY_SCRIPT}'`]);
 
     const kept = healPackageScripts({ scripts: { start: START_SCRIPT, manage: MANAGE_SCRIPT, deploy: 'my-own-deploy' } });
-    expect(kept.scripts.deploy, 'an existing deploy script is never overwritten').toBe('my-own-deploy');
-    expect(kept.changes).toStrictEqual([]);
+    assert.strictEqual(kept.scripts.deploy, 'my-own-deploy', 'an existing deploy script is never overwritten');
+    assert.deepStrictEqual(kept.changes, []);
   });
 
   test('healPackageScripts: migrates the legacy `start: omega` shape to the dev stack + a manage script', () => {
     const migrated = healPackageScripts({
       scripts: { start: 'omega', dev: 'omega dev', deploy: DEPLOY_SCRIPT, pipeline: 'omega pipeline' },
     });
-    expect(migrated.scripts, 'npm start boots the dev stack; the bare manage cycle moves to `manage`; every other script survives').toStrictEqual({
+    assert.deepStrictEqual(migrated.scripts, {
       start: START_SCRIPT,
       dev: 'omega dev',
       deploy: DEPLOY_SCRIPT,
       pipeline: 'omega pipeline',
       manage: MANAGE_SCRIPT,
-    });
-    expect(migrated.changes).toStrictEqual([`start: '${START_SCRIPT}'`, `manage: '${MANAGE_SCRIPT}'`]);
+    }, 'npm start boots the dev stack; the bare manage cycle moves to `manage`; every other script survives');
+    assert.deepStrictEqual(migrated.changes, [`start: '${START_SCRIPT}'`, `manage: '${MANAGE_SCRIPT}'`]);
 
     // Second pass over the migrated shape: nothing left to do
-    expect(healPackageScripts({ scripts: migrated.scripts }).changes).toStrictEqual([]);
+    assert.deepStrictEqual(healPackageScripts({ scripts: migrated.scripts }).changes, []);
 
     // An existing manage script is never overwritten
     const ownManage = healPackageScripts({ scripts: { start: 'omega', manage: 'my-own-manage', deploy: DEPLOY_SCRIPT } });
-    expect(ownManage.scripts.manage).toBe('my-own-manage');
-    expect(ownManage.changes).toStrictEqual([`start: '${START_SCRIPT}'`]);
+    assert.strictEqual(ownManage.scripts.manage, 'my-own-manage');
+    assert.deepStrictEqual(ownManage.changes, [`start: '${START_SCRIPT}'`]);
   });
 
   test('healPackageScripts: migrates the legacy `manage: omega` to the named verb (#229), idempotently', () => {
@@ -134,26 +135,26 @@ describe('workspace-scripts', () => {
       scripts: { start: START_SCRIPT, manage: 'omega', deploy: DEPLOY_SCRIPT },
     });
 
-    expect(MANAGE_SCRIPT, 'a bare `omega` prints help now — the script must name the verb').toBe('omega manage');
-    expect(migrated.scripts.manage).toBe(MANAGE_SCRIPT);
-    expect(migrated.changes).toStrictEqual([`manage: '${MANAGE_SCRIPT}'`]);
+    assert.strictEqual(MANAGE_SCRIPT, 'omega manage', 'a bare `omega` prints help now — the script must name the verb');
+    assert.strictEqual(migrated.scripts.manage, MANAGE_SCRIPT);
+    assert.deepStrictEqual(migrated.changes, [`manage: '${MANAGE_SCRIPT}'`]);
 
     // Second pass over the migrated shape: nothing left to do
-    expect(healPackageScripts({ scripts: migrated.scripts }).changes).toStrictEqual([]);
+    assert.deepStrictEqual(healPackageScripts({ scripts: migrated.scripts }).changes, []);
 
     // A brand that customized its manage script keeps it
     const own = healPackageScripts({ scripts: { start: START_SCRIPT, manage: 'node tools/manage.js', deploy: DEPLOY_SCRIPT } });
-    expect(own.scripts.manage).toBe('node tools/manage.js');
-    expect(own.changes).toStrictEqual([]);
+    assert.strictEqual(own.scripts.manage, 'node tools/manage.js');
+    assert.deepStrictEqual(own.changes, []);
   });
 
   test('healPackageScripts: a customized start value is left alone; manage is still minted so the retry hints answer', () => {
     const custom = healPackageScripts({ scripts: { start: 'node server.js', deploy: DEPLOY_SCRIPT } });
-    expect(custom.scripts, 'the customized start survives verbatim; the new manage key overwrites nothing').toStrictEqual({ start: 'node server.js', deploy: DEPLOY_SCRIPT, manage: MANAGE_SCRIPT });
-    expect(custom.changes).toStrictEqual([`manage: '${MANAGE_SCRIPT}'`]);
+    assert.deepStrictEqual(custom.scripts, { start: 'node server.js', deploy: DEPLOY_SCRIPT, manage: MANAGE_SCRIPT }, 'the customized start survives verbatim; the new manage key overwrites nothing');
+    assert.deepStrictEqual(custom.changes, [`manage: '${MANAGE_SCRIPT}'`]);
 
     // Second pass: converged
-    expect(healPackageScripts({ scripts: custom.scripts }).changes).toStrictEqual([]);
+    assert.deepStrictEqual(healPackageScripts({ scripts: custom.scripts }).changes, []);
   });
 
   // ─── The ensure op ───────────────────────────────────────────────────────────
@@ -171,12 +172,12 @@ describe('workspace-scripts', () => {
     });
 
     const result = await scriptsOp({ brandRoot: root });
-    expect(result.output.scripts).toStrictEqual({
+    assert.deepStrictEqual(result.output.scripts, {
       changed: [`start: '${START_SCRIPT}'`, `manage: '${MANAGE_SCRIPT}'`, `deploy: '${DEPLOY_SCRIPT}'`],
     });
 
     const pkg = readPkg(root);
-    expect(pkg.scripts).toStrictEqual({
+    assert.deepStrictEqual(pkg.scripts, {
       start: START_SCRIPT,
       dev: 'omega dev',
       pipeline: 'omega pipeline --require=analytics,disperse,update,bookmark',
@@ -184,26 +185,26 @@ describe('workspace-scripts', () => {
       deploy: DEPLOY_SCRIPT,
     });
     // Everything else survives verbatim
-    expect(pkg.name).toBe('omegajs.dev');
-    expect(pkg.workspaces).toStrictEqual(['targets/*']);
-    expect(pkg.devDependencies).toStrictEqual({ '@omega.js/manager': '*' });
+    assert.strictEqual(pkg.name, 'omegajs.dev');
+    assert.deepStrictEqual(pkg.workspaces, ['targets/*']);
+    assert.deepStrictEqual(pkg.devDependencies, { '@omega.js/manager': '*' });
   });
 
   test('scripts op: converged file is a no-op — null return, byte-identical bytes', async () => {
     const root = tmpBrand({ name: 'x', scripts: { start: START_SCRIPT, manage: MANAGE_SCRIPT, deploy: DEPLOY_SCRIPT } });
 
     const first = await scriptsOp({ brandRoot: root });
-    expect(first).toBe(null);
+    assert.strictEqual(first, null);
     const before = fs.readFileSync(path.join(root, 'package.json'), 'utf8');
 
     // Heal then rerun — the second pass changes nothing (idempotence)
     const healRoot = tmpBrand({ name: 'y', scripts: { start: 'omega' } });
     await scriptsOp({ brandRoot: healRoot });
     const healedBytes = fs.readFileSync(path.join(healRoot, 'package.json'), 'utf8');
-    expect(await scriptsOp({ brandRoot: healRoot })).toBe(null);
-    expect(fs.readFileSync(path.join(healRoot, 'package.json'), 'utf8')).toBe(healedBytes);
+    assert.strictEqual(await scriptsOp({ brandRoot: healRoot }), null);
+    assert.strictEqual(fs.readFileSync(path.join(healRoot, 'package.json'), 'utf8'), healedBytes);
 
-    expect(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).toBe(before);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'package.json'), 'utf8'), before);
   });
 
   test('scripts op: dry run plans and writes nothing', async () => {
@@ -211,24 +212,24 @@ describe('workspace-scripts', () => {
     const before = fs.readFileSync(path.join(root, 'package.json'), 'utf8');
 
     const result = await scriptsOp({ brandRoot: root, options: { dryRun: true } });
-    expect(result.output).toStrictEqual({ scripts: 'planned' });
-    expect(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).toBe(before);
+    assert.deepStrictEqual(result.output, { scripts: 'planned' });
+    assert.strictEqual(fs.readFileSync(path.join(root, 'package.json'), 'utf8'), before);
   });
 
   test('scripts op: missing package.json is a note (structure scaffolds it), unparseable warns', async () => {
     const missing = await scriptsOp({ brandRoot: tmpBrand() });
-    expect(missing.output).toStrictEqual({ scripts: 'missing' });
+    assert.deepStrictEqual(missing.output, { scripts: 'missing' });
 
     const broken = tmpBrand('{ not json');
     const warned = await scriptsOp({ brandRoot: broken });
-    expect(warned.status).toBe('warned');
-    expect(warned.output).toStrictEqual({ scripts: 'unparseable' });
-    expect(fs.readFileSync(path.join(broken, 'package.json'), 'utf8'), 'never touched').toBe('{ not json');
+    assert.strictEqual(warned.status, 'warned');
+    assert.deepStrictEqual(warned.output, { scripts: 'unparseable' });
+    assert.strictEqual(fs.readFileSync(path.join(broken, 'package.json'), 'utf8'), '{ not json', 'never touched');
   });
 
   test('scripts op is registered in the workspace OPERATIONS', () => {
     const { OPERATIONS } = require('../src/config.js');
-    expect(OPERATIONS.workspace.some((op) => op.name === 'scripts' && op.ensure === true)).toBeTruthy();
+    assert.ok(OPERATIONS.workspace.some((op) => op.name === 'scripts' && op.ensure === true));
   });
 
   test('syncTargetScripts: rewrites every standard key to its default, keeps every consumer-added key (#689)', () => {
@@ -236,17 +237,17 @@ describe('workspace-scripts', () => {
       { scripts: { test: 'node --test my-own', lint: 'eslint .' } },
       FRAMEWORK_SCRIPTS,
     );
-    expect(synced.scripts, 'a standard key is FRAMEWORK-owned — the hand-edited value is rewritten to the default; a key the framework never declares is the consumer\'s own').toStrictEqual({
+    assert.deepStrictEqual(synced.scripts, {
       test: 'omega test',
       lint: 'eslint .',
       start: 'omega serve',
       emulator: 'omega emulator',
-    });
-    expect(synced.changes).toStrictEqual(["start: 'omega serve'", "emulator: 'omega emulator'", "test: 'omega test'"]);
-    expect(synced.skipped).toStrictEqual([]);
+    }, 'a standard key is FRAMEWORK-owned — the hand-edited value is rewritten to the default; a key the framework never declares is the consumer\'s own');
+    assert.deepStrictEqual(synced.changes, ["start: 'omega serve'", "emulator: 'omega emulator'", "test: 'omega test'"]);
+    assert.deepStrictEqual(synced.skipped, []);
 
     // Converged: a second pass rewrites nothing
-    expect(syncTargetScripts({ scripts: synced.scripts }, FRAMEWORK_SCRIPTS).changes).toStrictEqual([]);
+    assert.deepStrictEqual(syncTargetScripts({ scripts: synced.scripts }, FRAMEWORK_SCRIPTS).changes, []);
   });
 
   test('syncTargetScripts: brand-owned keys are never written and never scaffolded — reported as skipped (#689)', () => {
@@ -255,15 +256,15 @@ describe('workspace-scripts', () => {
       FRAMEWORK_SCRIPTS,
       ['start', 'emulator'],
     );
-    expect(synced.scripts, "the brand's own start survives verbatim, the missing emulator is never scaffolded, and the framework-owned test is rewritten").toStrictEqual({
+    assert.deepStrictEqual(synced.scripts, {
       start: 'node server.js',
       test: 'omega test',
-    });
-    expect(synced.changes).toStrictEqual(["test: 'omega test'"]);
-    expect(synced.skipped, 'the walk reports per key what it left to the brand').toStrictEqual(['start', 'emulator']);
+    }, "the brand's own start survives verbatim, the missing emulator is never scaffolded, and the framework-owned test is rewritten");
+    assert.deepStrictEqual(synced.changes, ["test: 'omega test'"]);
+    assert.deepStrictEqual(synced.skipped, ['start', 'emulator'], 'the walk reports per key what it left to the brand');
 
     // Converged: a second pass rewrites nothing
-    expect(syncTargetScripts({ scripts: synced.scripts }, FRAMEWORK_SCRIPTS, ['start', 'emulator']).changes).toStrictEqual([]);
+    assert.deepStrictEqual(syncTargetScripts({ scripts: synced.scripts }, FRAMEWORK_SCRIPTS, ['start', 'emulator']).changes, []);
   });
 
   test('scripts op: a script-less scaffolded target gets its framework\'s scripts, the verb table\'s and its declared ones', async () => {
@@ -276,18 +277,18 @@ describe('workspace-scripts', () => {
 
     const result = await scriptsOp(opInput(root));
     const expected = projectScripts(framework);
-    expect(result.output.targetScripts.backend).toStrictEqual(Object.entries(expected).map(([key, value]) => `${key}: '${value}'`));
+    assert.deepStrictEqual(result.output.targetScripts.backend, Object.entries(expected).map(([key, value]) => `${key}: '${value}'`));
 
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'targets', 'backend', 'package.json'), 'utf8'));
-    expect(pkg.scripts).toStrictEqual(expected);
-    expect(pkg.scripts.emulator, 'the dev fan-out leg exists before any verb ever ran').toBe('omega emulator');
-    expect(pkg.scripts.deploy, 'and so does every verb script the table derives').toBe('omega deploy');
-    expect(pkg.name, 'everything else survives verbatim').toBe('fresh-brand-backend');
+    assert.deepStrictEqual(pkg.scripts, expected);
+    assert.strictEqual(pkg.scripts.emulator, 'omega emulator', 'the dev fan-out leg exists before any verb ever ran');
+    assert.strictEqual(pkg.scripts.deploy, 'omega deploy', 'and so does every verb script the table derives');
+    assert.strictEqual(pkg.name, 'fresh-brand-backend', 'everything else survives verbatim');
 
     // Second pass: converged, byte-identical
     const bytes = fs.readFileSync(path.join(root, 'targets', 'backend', 'package.json'), 'utf8');
-    expect(await scriptsOp(opInput(root))).toBe(null);
-    expect(fs.readFileSync(path.join(root, 'targets', 'backend', 'package.json'), 'utf8')).toBe(bytes);
+    assert.strictEqual(await scriptsOp(opInput(root)), null);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'targets', 'backend', 'package.json'), 'utf8'), bytes);
   });
 
   test('scripts op: the walk OVERWRITES a hand-edited standard script back to the default, one policy with the verbs (#689)', async () => {
@@ -298,17 +299,17 @@ describe('workspace-scripts', () => {
       { name: '@omega.js/web', projectScripts: { start: 'omega dev' } });
 
     const result = await scriptsOp(opInput(root));
-    expect(result.output.targetScripts.web.includes("start: 'omega dev'")).toBeTruthy();
-    expect(result.output.targetScripts.web.includes("build: 'omega build'")).toBeTruthy();
+    assert.ok(result.output.targetScripts.web.includes("start: 'omega dev'"));
+    assert.ok(result.output.targetScripts.web.includes("build: 'omega build'"));
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'targets', 'web', 'package.json'), 'utf8'));
-    expect(pkg.scripts.start, 'the framework owns its own script keys: an edited one is rewritten, hooks are the customization seam').toBe('omega dev');
-    expect(pkg.scripts.build, 'a derived verb script is framework-owned the same way').toBe('omega build');
-    expect(pkg.scripts.lint, 'a key the framework never writes is the consumer\'s own').toBe('eslint .');
+    assert.strictEqual(pkg.scripts.start, 'omega dev', 'the framework owns its own script keys: an edited one is rewritten, hooks are the customization seam');
+    assert.strictEqual(pkg.scripts.build, 'omega build', 'a derived verb script is framework-owned the same way');
+    assert.strictEqual(pkg.scripts.lint, 'eslint .', 'a key the framework never writes is the consumer\'s own');
 
     // Second pass: converged, byte-identical
     const bytes = fs.readFileSync(path.join(root, 'targets', 'web', 'package.json'), 'utf8');
-    expect(await scriptsOp(opInput(root))).toBe(null);
-    expect(fs.readFileSync(path.join(root, 'targets', 'web', 'package.json'), 'utf8')).toBe(bytes);
+    assert.strictEqual(await scriptsOp(opInput(root)), null);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'targets', 'web', 'package.json'), 'utf8'), bytes);
   });
 
   test('scripts op: an uninstalled framework is skipped quietly; one that declares no projectScripts still gets its verb scripts', async () => {
@@ -317,9 +318,9 @@ describe('workspace-scripts', () => {
     plantTarget(root, 'web', { name: 'c-web' }, '@omega.js/web', { name: '@omega.js/web' }); // no projectScripts
 
     const result = await scriptsOp(opInput(root));
-    expect(Object.keys(result.output.targetScripts), 'the uninstalled backend has nothing to heal from').toStrictEqual(['web']);
+    assert.deepStrictEqual(Object.keys(result.output.targetScripts), ['web'], 'the uninstalled backend has nothing to heal from');
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'targets', 'web', 'package.json'), 'utf8'));
-    expect(pkg.scripts).toStrictEqual(verbScripts('@omega.js/web'));
+    assert.deepStrictEqual(pkg.scripts, verbScripts('@omega.js/web'));
   });
 
   test('scripts op: a custom TARGET owns every script — no framework maps to it, so it is skipped whole (#603)', async () => {
@@ -332,8 +333,8 @@ describe('workspace-scripts', () => {
       brandRoot: root,
       targets: [{ name: 'server', dir: 'targets/server', path: serverPath, target: null, custom: true }],
     });
-    expect(result, 'skipped — converged').toBe(null);
-    expect(fs.readFileSync(path.join(serverPath, 'package.json'), 'utf8')).toBe(before);
+    assert.strictEqual(result, null, 'skipped — converged');
+    assert.strictEqual(fs.readFileSync(path.join(serverPath, 'package.json'), 'utf8'), before);
   });
 
   test('scripts op: a custom-server backend is PER-KEY: the framework-owned subset syncs, its own verbs are left alone (#689)', async () => {
@@ -352,20 +353,20 @@ describe('workspace-scripts', () => {
     const result = await scriptsOp({ brandRoot: root, targets: entries });
 
     const owned = Object.entries(projectScripts(REAL_BACKEND)).filter(([key]) => !CUSTOM_OWNED_SCRIPTS.includes(key));
-    expect(result.output.targetScripts.backend.sort(), 'only the keys whose verbs still work in custom mode are written').toStrictEqual(owned.map(([key, value]) => `${key}: '${value}'`).sort());
+    assert.deepStrictEqual(result.output.targetScripts.backend.sort(), owned.map(([key, value]) => `${key}: '${value}'`).sort(), 'only the keys whose verbs still work in custom mode are written');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(backendPath, 'package.json'), 'utf8'));
-    expect(pkg.scripts.start, 'the brand names its own server command (#584)').toBe('node server.js');
-    expect([...CUSTOM_OWNED_SCRIPTS].sort(), 'the keys whose verbs this mode refuses').toStrictEqual(['deploy', 'start']);
-    expect(pkg.scripts.deploy, 'deploy runs a verb this mode refuses: brand-owned, never scaffolded').toBe(undefined);
-    expect(pkg.scripts.test, 'a hand-edited framework-owned key is rewritten to the default: test runs in custom mode').toBe('omega test');
-    expect(pkg.scripts.indexes, 'a derived verb that works in this mode is framework-owned').toBe('omega indexes');
-    expect(pkg.scripts.render, 'a consumer-added key is untouched').toBe('render deploy');
+    assert.strictEqual(pkg.scripts.start, 'node server.js', 'the brand names its own server command (#584)');
+    assert.deepStrictEqual([...CUSTOM_OWNED_SCRIPTS].sort(), ['deploy', 'start'], 'the keys whose verbs this mode refuses');
+    assert.strictEqual(pkg.scripts.deploy, undefined, 'deploy runs a verb this mode refuses: brand-owned, never scaffolded');
+    assert.strictEqual(pkg.scripts.test, 'omega test', 'a hand-edited framework-owned key is rewritten to the default: test runs in custom mode');
+    assert.strictEqual(pkg.scripts.indexes, 'omega indexes', 'a derived verb that works in this mode is framework-owned');
+    assert.strictEqual(pkg.scripts.render, 'render deploy', 'a consumer-added key is untouched');
 
     // Second pass: converged, byte-identical
     const bytes = fs.readFileSync(path.join(backendPath, 'package.json'), 'utf8');
-    expect(await scriptsOp({ brandRoot: root, targets: entries })).toBe(null);
-    expect(fs.readFileSync(path.join(backendPath, 'package.json'), 'utf8')).toBe(bytes);
+    assert.strictEqual(await scriptsOp({ brandRoot: root, targets: entries }), null);
+    assert.strictEqual(fs.readFileSync(path.join(backendPath, 'package.json'), 'utf8'), bytes);
   });
 
   test('scripts op: an unparseable target manifest WARNS the run instead of reporting converged', async () => {
@@ -375,9 +376,9 @@ describe('workspace-scripts', () => {
       { name: '@omega.js/web', projectScripts: { start: 'omega dev' } });
 
     const result = await scriptsOp(opInput(root));
-    expect(result.status).toBe('warned');
-    expect(result.reason).toMatch(/targets\/web\/package\.json doesn't parse/);
-    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), 'never touched').toBe('{ not json');
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.reason, /targets\/web\/package\.json doesn't parse/);
+    assert.strictEqual(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), '{ not json', 'never touched');
   });
 
   test('scripts op: a dry run whose only finding is an unreadable target manifest reports warned, never an empty plan', async () => {
@@ -389,16 +390,16 @@ describe('workspace-scripts', () => {
     // There is nothing to PLAN (no heal, no sync), so the dry run reports exactly
     // what a real run would rather than a plan with no parts in it.
     const result = await scriptsOp(opInput(root, { options: { dryRun: true } }));
-    expect(result.status).toBe('warned');
-    expect(result.reason).toMatch(/targets\/web\/package\.json doesn't parse/);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.reason, /targets\/web\/package\.json doesn't parse/);
   });
 
   test('syncTargetScripts: rewrites pre-#675 `npx omega setup` residue to the manifest value, drops the retired key', () => {
     const healed = syncTargetScripts({ scripts: { ...STALE_BACKEND_SCRIPTS } }, BACKEND_PROJECT_SCRIPTS);
 
-    expect(healed.scripts, 'every stale value takes its manifest value; `setup` (no manifest entry, nothing left to run) goes').toStrictEqual(BACKEND_PROJECT_SCRIPTS);
-    expect(JSON.stringify(healed.scripts).includes('omega setup'), 'the boot-after-walk proof: no script still names the retired command').toBe(false);
-    expect(healed.changes).toStrictEqual([
+    assert.deepStrictEqual(healed.scripts, BACKEND_PROJECT_SCRIPTS, 'every stale value takes its manifest value; `setup` (no manifest entry, nothing left to run) goes');
+    assert.strictEqual(JSON.stringify(healed.scripts).includes('omega setup'), false, 'the boot-after-walk proof: no script still names the retired command');
+    assert.deepStrictEqual(healed.changes, [
       "start: 'omega serve' (was 'npx omega setup')",
       "deploy: 'omega deploy' (was 'npx omega setup')",
       "emulator: 'omega emulator' (was 'npx omega setup')",
@@ -407,7 +408,7 @@ describe('workspace-scripts', () => {
     ]);
 
     // One-time: the healed shape matches nothing on a second pass
-    expect(syncTargetScripts({ scripts: healed.scripts }, BACKEND_PROJECT_SCRIPTS).changes).toStrictEqual([]);
+    assert.deepStrictEqual(syncTargetScripts({ scripts: healed.scripts }, BACKEND_PROJECT_SCRIPTS).changes, []);
   });
 
   test('syncTargetScripts: a mid-chain retired leg loses just that leg when the manifest no longer names the key', () => {
@@ -417,13 +418,13 @@ describe('workspace-scripts', () => {
       { scripts: { bundle: 'omega clean && npx omega setup && npm run gulp --' } },
       { start: 'omega clean && npm run gulp --' },
     );
-    expect(healed.scripts.bundle, 'the consumer-named key keeps its own chain minus the retired leg').toBe('omega clean && npm run gulp --');
-    expect(healed.changes).toStrictEqual([
+    assert.strictEqual(healed.scripts.bundle, 'omega clean && npm run gulp --', 'the consumer-named key keeps its own chain minus the retired leg');
+    assert.deepStrictEqual(healed.changes, [
       "bundle: 'omega clean && npm run gulp --' (was 'npx omega setup')",
       "start: 'omega clean && npm run gulp --'",
     ]);
 
-    expect(syncTargetScripts({ scripts: healed.scripts }, { start: 'omega clean && npm run gulp --' }).changes).toStrictEqual([]);
+    assert.deepStrictEqual(syncTargetScripts({ scripts: healed.scripts }, { start: 'omega clean && npm run gulp --' }).changes, []);
   });
 
   test('syncTargetScripts: a value that never named the retired command is not MIGRATED — the standard keys still sync (#689)', () => {
@@ -431,10 +432,10 @@ describe('workspace-scripts', () => {
       { scripts: { start: 'node my-own-dev.js', emulator: 'npx omega emulator --only firestore', setups: 'npx omega setups' } },
       BACKEND_PROJECT_SCRIPTS,
     );
-    expect(healed.scripts.start, 'a standard key is framework-owned in every mode but custom').toBe(BACKEND_PROJECT_SCRIPTS.start);
-    expect(healed.scripts.emulator, 'a customized flag on a standard key goes too — hooks are the seam').toBe(BACKEND_PROJECT_SCRIPTS.emulator);
-    expect(healed.scripts.setups, 'a different command that merely starts the same way survives').toBe('npx omega setups');
-    expect(healed.changes.some((c) => c.includes("(was 'npx omega setup')")), 'nothing migrated').toBe(false);
+    assert.strictEqual(healed.scripts.start, BACKEND_PROJECT_SCRIPTS.start, 'a standard key is framework-owned in every mode but custom');
+    assert.strictEqual(healed.scripts.emulator, BACKEND_PROJECT_SCRIPTS.emulator, 'a customized flag on a standard key goes too — hooks are the seam');
+    assert.strictEqual(healed.scripts.setups, 'npx omega setups', 'a different command that merely starts the same way survives');
+    assert.strictEqual(healed.changes.some((c) => c.includes("(was 'npx omega setup')")), false, 'nothing migrated');
   });
 
   test('scripts op: a pre-#675 target is healed on the walk — the boot leg lives again, idempotently', async () => {
@@ -446,7 +447,7 @@ describe('workspace-scripts', () => {
 
     const result = await scriptsOp(opInput(root));
     const migrated = result.output.targetScripts.backend.filter((change) => change.endsWith("(was 'npx omega setup')"));
-    expect(migrated).toStrictEqual([
+    assert.deepStrictEqual(migrated, [
       "start: 'omega serve' (was 'npx omega setup')",
       "deploy: 'omega deploy' (was 'npx omega setup')",
       "emulator: 'omega emulator' (was 'npx omega setup')",
@@ -456,14 +457,14 @@ describe('workspace-scripts', () => {
 
     const manifestPath = path.join(root, 'targets', 'backend', 'package.json');
     const pkg = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    expect(pkg.scripts.emulator, 'the dev fan-out leg no longer runs the retired command').toBe('omega emulator');
-    expect(JSON.stringify(pkg.scripts).includes('omega setup')).toBe(false);
-    expect(pkg.name, 'everything else survives verbatim').toBe('legacy-brand-backend');
+    assert.strictEqual(pkg.scripts.emulator, 'omega emulator', 'the dev fan-out leg no longer runs the retired command');
+    assert.strictEqual(JSON.stringify(pkg.scripts).includes('omega setup'), false);
+    assert.strictEqual(pkg.name, 'legacy-brand-backend', 'everything else survives verbatim');
 
     // Second pass: converged, byte-identical
     const bytes = fs.readFileSync(manifestPath, 'utf8');
-    expect(await scriptsOp(opInput(root))).toBe(null);
-    expect(fs.readFileSync(manifestPath, 'utf8')).toBe(bytes);
+    assert.strictEqual(await scriptsOp(opInput(root)), null);
+    assert.strictEqual(fs.readFileSync(manifestPath, 'utf8'), bytes);
   });
 
   test('scripts op: dry run plans the target heal and writes nothing', async () => {
@@ -475,7 +476,7 @@ describe('workspace-scripts', () => {
     const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
 
     const result = await scriptsOp(opInput(root, { options: { dryRun: true } }));
-    expect(result.output.targetScripts).toStrictEqual('planned');
-    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
+    assert.deepStrictEqual(result.output.targetScripts, 'planned');
+    assert.strictEqual(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), before);
   });
 });

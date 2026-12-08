@@ -14,8 +14,8 @@
  *
  * Real files in a throwaway tree: nothing here is stubbed.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -154,10 +154,10 @@ describe('brand-version', () => {
     const root = makeBrand();
     const before = fs.readFileSync(path.join(root, 'package.json'), 'utf8');
 
-    expect(readBrandVersion({ dir: root })).toStrictEqual({ brandRoot: root, version: '0.0.2' });
-    expect(readBrandVersion({ dir: path.join(root, 'targets', 'desktop') }), 'a target resolves to its brand').toStrictEqual({ brandRoot: root, version: '0.0.2' });
+    assert.deepStrictEqual(readBrandVersion({ dir: root }), { brandRoot: root, version: '0.0.2' });
+    assert.deepStrictEqual(readBrandVersion({ dir: path.join(root, 'targets', 'desktop') }), { brandRoot: root, version: '0.0.2' }, 'a target resolves to its brand');
 
-    expect(fs.readFileSync(path.join(root, 'package.json'), 'utf8'), 'a read is a read').toBe(before);
+    assert.strictEqual(fs.readFileSync(path.join(root, 'package.json'), 'utf8'), before, 'a read is a read');
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -166,8 +166,8 @@ describe('brand-version', () => {
     const loose = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'brand-version-loose-')));
     fs.writeFileSync(path.join(loose, 'package.json'), '{"name":"standalone","version":"1.2.3"}\n');
 
-    expect(readBrandVersion({ dir: loose })).toBe(null);
-    expect(assertBrandVersion({ dir: loose }), 'nothing to compare, so nothing to refuse').toBe(null);
+    assert.strictEqual(readBrandVersion({ dir: loose }), null);
+    assert.strictEqual(assertBrandVersion({ dir: loose }), null, 'nothing to compare, so nothing to refuse');
 
     fs.rmSync(loose, { recursive: true, force: true });
   });
@@ -176,16 +176,16 @@ describe('brand-version', () => {
     const root = makeBrand({ version: null });
 
     assert.throws(() => readBrandVersion({ dir: root }), (error) => {
-        expect(error.refusal, 'a refusal prints its message alone').toBe(true);
-        expect(error.message, 'names the file').toMatch(/package\.json/);
-        expect(error.message, 'names the fix').toMatch(/add "version"/);
-        expect(error.message, 'and the verb that moves it from there').toMatch(/omega bump/);
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone');
+        assert.match(error.message, /package\.json/, 'names the file');
+        assert.match(error.message, /add "version"/, 'names the fix');
+        assert.match(error.message, /omega bump/, 'and the verb that moves it from there');
         return true;
       });
 
     // The deploy gate reads through the same rule, so an unseeded brand is loud
     // there too rather than deploying whatever each target happens to carry.
-    expect(() => assertBrandVersion({ dir: path.join(root, 'targets', 'desktop') })).toThrow(/add "version"/);
+    assert.throws(() => assertBrandVersion({ dir: path.join(root, 'targets', 'desktop') }), { message: /add "version"/ });
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -197,8 +197,8 @@ describe('brand-version', () => {
 
     const targets = listTargetPackages({ brandRoot: root });
 
-    expect(targets.map((entry) => entry.name), 'named, sorted, manifest-carrying').toStrictEqual(['desktop', 'extension', 'web']);
-    expect(targets[0].manifest).toBe(path.join(root, 'targets', 'desktop', 'package.json'));
+    assert.deepStrictEqual(targets.map((entry) => entry.name), ['desktop', 'extension', 'web'], 'named, sorted, manifest-carrying');
+    assert.strictEqual(targets[0].manifest, path.join(root, 'targets', 'desktop', 'package.json'));
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -207,9 +207,9 @@ describe('brand-version', () => {
     const root = makeBrand();
     const { result, lines } = capture(() => bumpBrandVersion({ brandRoot: root, kind: 'patch' }));
 
-    expect(result.previous).toBe('0.0.2');
-    expect(result.next).toBe('0.0.3');
-    expect(result.files).toStrictEqual([
+    assert.strictEqual(result.previous, '0.0.2');
+    assert.strictEqual(result.next, '0.0.3');
+    assert.deepStrictEqual(result.files, [
       'package.json',
       path.join('targets', 'desktop', 'package.json'),
       path.join('targets', 'extension', 'package.json'),
@@ -217,7 +217,7 @@ describe('brand-version', () => {
       'package-lock.json',
     ]);
 
-    expect(versions(root), 'one number everywhere the brand carries one; the stale lock entry is nobody\'s target').toStrictEqual({
+    assert.deepStrictEqual(versions(root), {
       root: '0.0.3',
       desktop: '0.0.3',
       extension: '0.0.3',
@@ -226,18 +226,18 @@ describe('brand-version', () => {
       lockExtension: '0.0.3',
       lockWeb: '0.0.3',
       lockStale: '0.0.1',
-    });
+    }, 'one number everywhere the brand carries one; the stale lock entry is nobody\'s target');
 
-    expect(lines.length, 'one line per file written').toBe(result.files.length);
-    expect(lines[0], 'the log-tag convention').toMatch(/\[@omega\.js\/devkit:brand-version\]/);
-    expect(lines[0]).toMatch(/package\.json 0\.0\.2 -> 0\.0\.3/);
-    expect(lines.join('\n'), 'a target that had no version says so').toMatch(/targets[\\/]web[\\/]package\.json \(none\) -> 0\.0\.3/);
+    assert.strictEqual(lines.length, result.files.length, 'one line per file written');
+    assert.match(lines[0], /\[@omega\.js\/devkit:brand-version\]/, 'the log-tag convention');
+    assert.match(lines[0], /package\.json 0\.0\.2 -> 0\.0\.3/);
+    assert.match(lines.join('\n'), /targets[\\/]web[\\/]package\.json \(none\) -> 0\.0\.3/, 'a target that had no version says so');
 
     // Written the way npm writes them: 2-space JSON, trailing newline, and the
     // gained key sits after `name` rather than at the end of the file.
     const raw = fs.readFileSync(path.join(root, 'targets', 'web', 'package.json'), 'utf8');
-    expect(raw.endsWith('\n')).toBe(true);
-    expect(raw).toMatch(/"name": "fixture-website",\n {2}"version": "0\.0\.3"/);
+    assert.strictEqual(raw.endsWith('\n'), true);
+    assert.match(raw, /"name": "fixture-website",\n {2}"version": "0\.0\.3"/);
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -246,13 +246,13 @@ describe('brand-version', () => {
     const root = makeBrand({ version: '1.2.3' });
 
     capture(() => bumpBrandVersion({ brandRoot: root, kind: 'minor' }));
-    expect(versions(root).root, 'minor zeroes the patch').toBe('1.3.0');
+    assert.strictEqual(versions(root).root, '1.3.0', 'minor zeroes the patch');
 
     capture(() => bumpBrandVersion({ brandRoot: root, kind: 'major' }));
-    expect(versions(root).root, 'major zeroes both').toBe('2.0.0');
+    assert.strictEqual(versions(root).root, '2.0.0', 'major zeroes both');
 
-    expect(() => bumpBrandVersion({ brandRoot: root, kind: 'build' })).toThrow(/patch, minor, major/);
-    expect(versions(root).root, 'a refused kind writes nothing').toBe('2.0.0');
+    assert.throws(() => bumpBrandVersion({ brandRoot: root, kind: 'build' }), { message: /patch, minor, major/ });
+    assert.strictEqual(versions(root).root, '2.0.0', 'a refused kind writes nothing');
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -261,9 +261,9 @@ describe('brand-version', () => {
     const root = makeBrand({ version: '1.0.0-beta.2' });
 
     assert.throws(() => bumpBrandVersion({ brandRoot: root, kind: 'patch' }), (error) => {
-        expect(error.refusal).toBe(true);
-        expect(error.message, 'names the version it will not move').toMatch(/1\.0\.0-beta\.2/);
-        expect(error.message).toMatch(/prerelease/);
+        assert.strictEqual(error.refusal, true);
+        assert.match(error.message, /1\.0\.0-beta\.2/, 'names the version it will not move');
+        assert.match(error.message, /prerelease/);
         return true;
       });
 
@@ -276,13 +276,13 @@ describe('brand-version', () => {
 
     for (const name of ['desktop', 'extension', 'web']) {
       const { lines } = capture(() => assertBrandVersion({ dir: path.join(root, 'targets', name) }));
-      expect(lines, `${name}: a match says nothing`).toStrictEqual([]);
+      assert.deepStrictEqual(lines, [], `${name}: a match says nothing`);
     }
 
     // And the read is stable: a second bump's `previous` is the first one's `next`.
     const second = capture(() => bumpBrandVersion({ brandRoot: root, kind: 'patch' }));
-    expect(second.result.previous).toBe('0.0.3');
-    expect(second.result.next).toBe('0.0.4');
+    assert.strictEqual(second.result.previous, '0.0.3');
+    assert.strictEqual(second.result.next, '0.0.4');
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -291,17 +291,17 @@ describe('brand-version', () => {
     const root = makeBrand({ version: '0.0.3' });
 
     assert.throws(() => assertBrandVersion({ dir: path.join(root, 'targets', 'desktop') }), (error) => {
-        expect(error.refusal, 'a refusal prints its message alone').toBe(true);
-        expect(error.message).toMatch(/targets\/desktop is 0\.0\.2 but the brand is 0\.0\.3/);
-        expect(error.message, 'names the fix').toMatch(/omega bump/);
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone');
+        assert.match(error.message, /targets\/desktop is 0\.0\.2 but the brand is 0\.0\.3/);
+        assert.match(error.message, /omega bump/, 'names the fix');
         return true;
       });
 
     // A target with no version at all is drift too, said in its own words.
-    expect(() => assertBrandVersion({ dir: path.join(root, 'targets', 'web') })).toThrow(/targets\/web has no version but the brand is 0\.0\.3/);
+    assert.throws(() => assertBrandVersion({ dir: path.join(root, 'targets', 'web') }), { message: /targets\/web has no version but the brand is 0\.0\.3/ });
 
     // The brand ROOT itself is not a target: there is nothing to compare there.
-    expect(assertBrandVersion({ dir: root })).toBe(null);
+    assert.strictEqual(assertBrandVersion({ dir: root }), null);
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -309,7 +309,7 @@ describe('brand-version', () => {
   test('#938: a lock that matches the manifests at registry versions passes the gate', () => {
     const root = makeRegistryBrand(lockWith(REGISTRY_MANAGER, REGISTRY_WEB));
 
-    expect(() => assertBrandLockfile({ root })).not.toThrow();
+    assert.doesNotThrow(() => assertBrandLockfile({ root }));
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -319,7 +319,7 @@ describe('brand-version', () => {
     lock.packages['targets/web/node_modules/@omega.js/web'] = REGISTRY_WEB;
     const root = makeRegistryBrand(lock);
 
-    expect(() => assertBrandLockfile({ root })).not.toThrow();
+    assert.doesNotThrow(() => assertBrandLockfile({ root }));
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -331,10 +331,10 @@ describe('brand-version', () => {
     ));
 
     assert.throws(() => assertBrandLockfile({ root }), (error) => {
-        expect(error.refusal, 'a refusal prints its message alone').toBe(true);
-        expect(error.message).toMatch(/package\.json: @omega\.js\/manager 0\.51\.0 is locked as a link to \.\.\/\.\.\/packages\/manager/);
-        expect(error.message).toMatch(/targets\/web: @omega\.js\/web 0\.51\.0 is locked as a link to \.\.\/\.\.\/packages\/web/);
-        expect(error.message, 'names the fix').toMatch(/omega i live/);
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone');
+        assert.match(error.message, /package\.json: @omega\.js\/manager 0\.51\.0 is locked as a link to \.\.\/\.\.\/packages\/manager/);
+        assert.match(error.message, /targets\/web: @omega\.js\/web 0\.51\.0 is locked as a link to \.\.\/\.\.\/packages\/web/);
+        assert.match(error.message, /omega i live/, 'names the fix');
         return true;
       });
 
@@ -348,9 +348,9 @@ describe('brand-version', () => {
     ));
 
     assert.throws(() => assertBrandLockfile({ root }), (error) => {
-        expect(error.message).toMatch(/targets\/web: @omega\.js\/web 0\.51\.0 is locked at 0\.50\.0/);
-        expect(error.message, 'the entry that agrees is not named').not.toMatch(/@omega\.js\/manager/);
-        expect(error.message).toMatch(/omega i live/);
+        assert.match(error.message, /targets\/web: @omega\.js\/web 0\.51\.0 is locked at 0\.50\.0/);
+        assert.doesNotMatch(error.message, /@omega\.js\/manager/, 'the entry that agrees is not named');
+        assert.match(error.message, /omega i live/);
         return true;
       });
 
@@ -361,11 +361,11 @@ describe('brand-version', () => {
     const lock = lockWith(REGISTRY_MANAGER, { version: '0.51.0', resolved: 'file:omega_modules/omega.js-web-0.51.0.tgz' });
     const root = makeRegistryBrand(lock);
 
-    expect(() => assertBrandLockfile({ root })).toThrow(/@omega\.js\/web 0\.51\.0 is locked at the path file:omega_modules\/omega\.js-web-0\.51\.0\.tgz/);
+    assert.throws(() => assertBrandLockfile({ root }), { message: /@omega\.js\/web 0\.51\.0 is locked at the path file:omega_modules\/omega\.js-web-0\.51\.0\.tgz/ });
 
     delete lock.packages['node_modules/@omega.js/manager'];
     writeJson(path.join(root, 'package-lock.json'), lock);
-    expect(() => assertBrandLockfile({ root })).toThrow(/package\.json: @omega\.js\/manager 0\.51\.0 is not in the lock/);
+    assert.throws(() => assertBrandLockfile({ root }), { message: /package\.json: @omega\.js\/manager 0\.51\.0 is not in the lock/ });
 
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -374,9 +374,9 @@ describe('brand-version', () => {
     const root = makeRegistryBrand(null);
 
     assert.throws(() => assertBrandLockfile({ root }), (error) => {
-        expect(error.refusal).toBe(true);
-        expect(error.message).toMatch(/has no package-lock\.json/);
-        expect(error.message).toMatch(/omega i live/);
+        assert.strictEqual(error.refusal, true);
+        assert.match(error.message, /has no package-lock\.json/);
+        assert.match(error.message, /omega i live/);
         return true;
       });
 
@@ -389,21 +389,21 @@ describe('brand-version', () => {
     const root = makeRegistryBrand(lock);
 
     assert.throws(() => assertBrandLockfile({ root }), (error) => {
-        expect(error.message).toMatch(/targets\/website: @omega\.js\/web file:\.\.\/\.\.\/\.\.\/\.\.\/packages\/web is declared by a stale lock entry \(targets\/website is not on disk\)/);
-        expect(error.message).toMatch(/omega i live/);
+        assert.match(error.message, /targets\/website: @omega\.js\/web file:\.\.\/\.\.\/\.\.\/\.\.\/packages\/web is declared by a stale lock entry \(targets\/website is not on disk\)/);
+        assert.match(error.message, /omega i live/);
         return true;
       });
 
     // The shape `omega i live` met: the stale entry re-created the link, which is refused on its own too.
     lock.packages['node_modules/@omega.js/web'] = { resolved: '../../packages/web', link: true };
     writeJson(path.join(root, 'package-lock.json'), lock);
-    expect(() => assertBrandLockfile({ root })).toThrow(/targets\/web: @omega\.js\/web 0\.51\.0 is locked as a link to \.\.\/\.\.\/packages\/web/);
+    assert.throws(() => assertBrandLockfile({ root }), { message: /targets\/web: @omega\.js\/web 0\.51\.0 is locked as a link to \.\.\/\.\.\/packages\/web/ });
 
     // A stale entry declaring only registry specs is not the gate's business.
     lock.packages['node_modules/@omega.js/web'] = REGISTRY_WEB;
     lock.packages['targets/website'].dependencies = { '@omega.js/web': '0.51.0' };
     writeJson(path.join(root, 'package-lock.json'), lock);
-    expect(() => assertBrandLockfile({ root })).not.toThrow();
+    assert.doesNotThrow(() => assertBrandLockfile({ root }));
 
     fs.rmSync(root, { recursive: true, force: true });
   });

@@ -7,7 +7,8 @@
  *
  * Run: node --test scripts/release-lockstep.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -39,7 +40,7 @@ function writePlugin(root, version) {
 describe('release-lockstep', () => {
   test('lockstep: passes when the root and every publishable share one version', () => {
     const root = familyTree('1.2.3');
-    expect(checkLockstepVersions(root)).toStrictEqual({ ok: true, detail: '1.2.3' });
+    assert.deepStrictEqual(checkLockstepVersions(root), { ok: true, detail: '1.2.3' });
     fs.rmSync(root, { recursive: true });
   });
 
@@ -49,8 +50,8 @@ describe('release-lockstep', () => {
     fs.writeFileSync(file, JSON.stringify({ name: '@omega.js/web', version: '1.2.2' }));
 
     const verdict = checkLockstepVersions(root);
-    expect(verdict.ok).toBe(false);
-    expect(verdict.detail).toMatch(/web 1\.2\.2/);
+    assert.strictEqual(verdict.ok, false);
+    assert.match(verdict.detail, /web 1\.2\.2/);
     fs.rmSync(root, { recursive: true });
   });
 
@@ -58,7 +59,7 @@ describe('release-lockstep', () => {
     const root = familyTree('1.2.3');
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'omega', version: '1.3.0' }));
 
-    expect(checkLockstepVersions(root).ok).toBe(false);
+    assert.strictEqual(checkLockstepVersions(root).ok, false);
     fs.rmSync(root, { recursive: true });
   });
 
@@ -67,15 +68,15 @@ describe('release-lockstep', () => {
     writePlugin(root, '0.1.0');
 
     const verdict = checkLockstepVersions(root);
-    expect(verdict.ok).toBe(false);
-    expect(verdict.detail, 'names the plugin version').toMatch(/0\.1\.0/);
-    expect(verdict.detail, 'names the family version').toMatch(/1\.2\.3/);
-    expect(verdict.detail, 'says which file is off').toMatch(/plugin/i);
+    assert.strictEqual(verdict.ok, false);
+    assert.match(verdict.detail, /0\.1\.0/, 'names the plugin version');
+    assert.match(verdict.detail, /1\.2\.3/, 'names the family version');
+    assert.match(verdict.detail, /plugin/i, 'says which file is off');
     fs.rmSync(root, { recursive: true });
   });
 
   test('lockstep: the real tree is on one version', () => {
     const verdict = checkLockstepVersions();
-    expect(verdict.ok, `the family is not on one version: ${verdict.detail}`).toBe(true);
+    assert.strictEqual(verdict.ok, true, `the family is not on one version: ${verdict.detail}`);
   });
 });

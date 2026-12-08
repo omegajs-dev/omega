@@ -5,12 +5,12 @@
  */
 
 // Console bytes on a suite's result pipe can end its file under node 24. A suite
-// on the kit's runner is guarded because it loads the door, `@omega.js/devkit/test`,
-// which applies the stdout guard.
+// on the kit's runner is guarded by the kit's own door and runner.
 
 // The four frameworks are own entries: their `test` script runs the package's own
 // CLI file (its `omega test`), never devkit's cli.js, and spells no `--test`.
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
@@ -69,7 +69,7 @@ describe('stdout-guard-wiring', () => {
       else if (ON_THE_KIT.includes(name) ? !KIT_RUNS.includes(command) : !runsCli(path.join(PACKAGES_DIR, name), command) || RUNS_NODE_TEST.test(command)) offenders.push(`packages/${name}: ${command}`);
     }
 
-    expect(offenders, `these test scripts run neither packages/devkit/src/test/cli.js alone nor, on the kit, ${KIT_RUN}:\n  ${offenders.join('\n  ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(offenders, [], `these test scripts run neither packages/devkit/src/test/cli.js alone nor, on the kit, ${KIT_RUN}:\n  ${offenders.join('\n  ')}`);
   });
 
   test('every own entry\'s test script runs its own CLI file, never the devkit cli, and spells no --test', () => {
@@ -81,7 +81,7 @@ describe('stdout-guard-wiring', () => {
       else if (!runsOwnCli(name, command) || runsCli(path.join(PACKAGES_DIR, name), command) || RUNS_NODE_TEST.test(command)) offenders.push(`packages/${name}: ${command}`);
     }
 
-    expect(offenders, `these own entries do not run their own CLI file alone:\n  ${offenders.join('\n  ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(offenders, [], `these own entries do not run their own CLI file alone:\n  ${offenders.join('\n  ')}`);
   });
 
   test('the root test:packages lane runs scripts/ through the kit\'s runner and spells no --test', () => {
@@ -89,6 +89,6 @@ describe('stdout-guard-wiring', () => {
     // `node scripts/lane.js <label> "<command>" ...`: the first quoted command is the scripts/ run
     const command = (lane.match(/"([^"]*)"/) || [])[1] || '';
 
-    expect(command, `test:packages does not run scripts/ through the kit's runner: ${command}`).toBe(`${KIT_RUN} scripts`);
+    assert.strictEqual(command, `${KIT_RUN} scripts`, `test:packages does not run scripts/ through the kit's runner: ${command}`);
   });
 });

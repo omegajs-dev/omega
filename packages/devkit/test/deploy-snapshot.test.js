@@ -9,8 +9,8 @@
 // API the re-root calls, answered from the bare repo itself, and the remote URL,
 // rewritten to the bare repo by the injected exec).
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -175,8 +175,8 @@ function forcedPush(calls) {
 /** Expect the recorded `verb` call to carry the credential and never the temporary index. */
 function expectAuthed(t, calls, verb) {
   const call = calls.find((each) => each.args[0] === verb);
-  expect(call.options.env.GIT_CONFIG_VALUE_0, `the ${verb} carries the credential`).toBe(`AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`);
-  expect('GIT_INDEX_FILE' in call.options.env, `the ${verb} carries the temporary index`).toBe(false);
+  assert.strictEqual(call.options.env.GIT_CONFIG_VALUE_0, `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`, `the ${verb} carries the credential`);
+  assert.strictEqual('GIT_INDEX_FILE' in call.options.env, false, `the ${verb} carries the temporary index`);
 }
 
 /**
@@ -351,11 +351,11 @@ describe('deploy-snapshot', () => {
       fetchFn: mirrorApi(bare).fetchFn,
     });
 
-    expect(sha, 'the pushed sha comes back').toMatch(/^[0-9a-f]{40}$/);
-    expect(run('git', ['rev-parse', 'main'], bare).trim(), 'the mirror ref points at it').toBe(sha);
+    assert.match(sha, /^[0-9a-f]{40}$/, 'the pushed sha comes back');
+    assert.strictEqual(run('git', ['rev-parse', 'main'], bare).trim(), sha, 'the mirror ref points at it');
 
     // The brand folder is the ROOT of the pushed tree: no brands/playground prefix
-    expect(treeOf(bare, 'main')).toStrictEqual([
+    assert.deepStrictEqual(treeOf(bare, 'main'), [
       '.gitignore',
       'omega_modules/omega.js-liba-1.0.0.tgz',
       'package-lock.json',
@@ -364,18 +364,18 @@ describe('deploy-snapshot', () => {
     ]);
 
     // A mirror carries no history of the repo it was cut from
-    expect(run('git', ['rev-list', '--count', 'main'], bare).trim()).toBe('1');
+    assert.strictEqual(run('git', ['rev-list', '--count', 'main'], bare).trim(), '1');
 
     // Nothing local moved: no branch, no index change, no working-tree change
-    expect(status(), 'the working tree is exactly as it was').toBe(before);
-    expect(run('git', ['branch', '--list'], repo).trim(), 'no snapshot branch was created').toBe('* main');
+    assert.strictEqual(status(), before, 'the working tree is exactly as it was');
+    assert.strictEqual(run('git', ['branch', '--list'], repo).trim(), '* main', 'no snapshot branch was created');
 
     // The token travels in the env, never in argv
     for (const call of calls) {
-      expect(call.args.some((arg) => String(arg).includes(TOKEN)), `a ${call.file} argument carried the token`).toBe(false);
+      assert.strictEqual(call.args.some((arg) => String(arg).includes(TOKEN)), false, `a ${call.file} argument carried the token`);
     }
     const push = calls.find((call) => call.args[0] === 'push');
-    expect(push.options.env.GIT_CONFIG_VALUE_0, 'the basic form git over https accepts').toBe(`AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`);
+    assert.strictEqual(push.options.env.GIT_CONFIG_VALUE_0, `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`, 'the basic form git over https accepts');
     expectAuthed(t, calls, 'ls-remote');
   });
 
@@ -384,20 +384,20 @@ describe('deploy-snapshot', () => {
   // the redaction itself. One helper, so a credential cannot leak out of the lane
   // that forgot a rule the other one kept.
   test('git-auth: the credential travels as config env, and a scrub covers both its forms', () => {
-    expect(gitAuthEnv(TOKEN)).toStrictEqual({
+    assert.deepStrictEqual(gitAuthEnv(TOKEN), {
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
       GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`,
     });
 
     // No token, no half-set config: git asks for credentials itself.
-    expect(gitAuthEnv(null)).toStrictEqual({});
-    expect(gitAuthEnv('')).toStrictEqual({});
+    assert.deepStrictEqual(gitAuthEnv(null), {});
+    assert.deepStrictEqual(gitAuthEnv(''), {});
 
     const said = scrubToken(`fatal: https://x-access-token:${TOKEN}@github.com (${gitAuthValue(TOKEN)})`, TOKEN);
-    expect(said.includes(TOKEN), 'the raw token is scrubbed').toBe(false);
-    expect(said.includes(gitAuthValue(TOKEN)), 'and so is the base64 the header carries').toBe(false);
-    expect(scrubToken('fatal: nothing secret here', null), 'no token, nothing to scrub').toBe('fatal: nothing secret here');
+    assert.strictEqual(said.includes(TOKEN), false, 'the raw token is scrubbed');
+    assert.strictEqual(said.includes(gitAuthValue(TOKEN)), false, 'and so is the base64 the header carries');
+    assert.strictEqual(scrubToken('fatal: nothing secret here', null), 'fatal: nothing secret here', 'no token, nothing to scrub');
   });
 
   test('a failed snapshot push is rethrown with the token scrubbed out of git\'s message', async () => {
@@ -418,9 +418,9 @@ describe('deploy-snapshot', () => {
       thrown = error;
     }
 
-    expect(thrown.message, 'the failure names the mirror it was pushing to').toMatch(/Pushing the snapshot to acme\/acme-omega failed/);
-    expect(thrown.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
-    expect(thrown.message.includes(gitAuthValue(TOKEN)), 'and neither does its base64').toBe(false);
+    assert.match(thrown.message, /Pushing the snapshot to acme\/acme-omega failed/, 'the failure names the mirror it was pushing to');
+    assert.strictEqual(thrown.message.includes(TOKEN), false, 'the raw token never reaches the message');
+    assert.strictEqual(thrown.message.includes(gitAuthValue(TOKEN)), false, 'and neither does its base64');
   });
 
   test('a second snapshot parents on the first and fast-forwards the mirror, with no force push', async (t) => {
@@ -431,11 +431,11 @@ describe('deploy-snapshot', () => {
     jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// edited after the first snapshot\n');
     const second = await pushTo(brandRoot, bare, 'main', calls);
 
-    expect(second, 'a new tree is a new commit').not.toBe(first);
-    expect(revOf(bare, 'main'), 'the mirror moved to it').toBe(second);
-    expect(revOf(bare, 'main^'), 'its parent is the first snapshot').toBe(first);
-    expect(countOf(bare, 'main')).toBe('2');
-    expect(forcedPush(calls), 'a push argv carried a force').toBe(false);
+    assert.notStrictEqual(second, first, 'a new tree is a new commit');
+    assert.strictEqual(revOf(bare, 'main'), second, 'the mirror moved to it');
+    assert.strictEqual(revOf(bare, 'main^'), first, 'its parent is the first snapshot');
+    assert.strictEqual(countOf(bare, 'main'), '2');
+    assert.strictEqual(forcedPush(calls), false, 'a push argv carried a force');
     // Only a chained snapshot fetches: the first found no tip to fetch
     expectAuthed(t, calls, 'fetch');
   });
@@ -458,16 +458,16 @@ describe('deploy-snapshot', () => {
     } catch {
       held = false;
     }
-    expect(held, 'the clone already held the remote tip').toBe(false);
+    assert.strictEqual(held, false, 'the clone already held the remote tip');
 
     const api = mirrorApi(bare);
     const third = await pushTo(cloneBrand, bare, 'omega-deploy', [], api);
 
-    expect(revOf(bare, 'omega-deploy'), 'the mirror moved to it').toBe(third);
-    expect(revOf(bare, 'omega-deploy^'), 'its parent is the root the re-root created').toBe(api.created[0]);
-    expect(revOf(bare, 'omega-deploy^^{tree}'), 'a root carrying the remote tip\'s tree').toBe(revOf(bare, `${tip}^{tree}`));
-    expect(countOf(bare, 'omega-deploy')).toBe('2');
-    expect(treeOf(bare, 'omega-deploy'), 'the clone\'s brand folder is the root').toStrictEqual(['.gitignore', 'package.json', 'src/app.js']);
+    assert.strictEqual(revOf(bare, 'omega-deploy'), third, 'the mirror moved to it');
+    assert.strictEqual(revOf(bare, 'omega-deploy^'), api.created[0], 'its parent is the root the re-root created');
+    assert.strictEqual(revOf(bare, 'omega-deploy^^{tree}'), revOf(bare, `${tip}^{tree}`), 'a root carrying the remote tip\'s tree');
+    assert.strictEqual(countOf(bare, 'omega-deploy'), '2');
+    assert.deepStrictEqual(treeOf(bare, 'omega-deploy'), ['.gitignore', 'package.json', 'src/app.js'], 'the clone\'s brand folder is the root');
   });
 
   test('a tip left by an older parentless snapshot becomes the next snapshot\'s parent', async () => {
@@ -488,11 +488,11 @@ describe('deploy-snapshot', () => {
     const next = await pushTo(brandRoot, bare, 'omega-deploy', calls, api);
 
     // A parentless tip is already a root: read, never rewritten
-    expect(routesOf(api)).toStrictEqual(['GET /git/ref/heads/omega-deploy', `GET /git/commits/${old}`]);
-    expect(revOf(bare, 'omega-deploy'), 'the mirror moved to it').toBe(next);
-    expect(revOf(bare, 'omega-deploy^'), 'its parent is the old parentless tip').toBe(old);
-    expect(countOf(bare, 'omega-deploy')).toBe('2');
-    expect(forcedPush(calls), 'a push argv carried a force').toBe(false);
+    assert.deepStrictEqual(routesOf(api), ['GET /git/ref/heads/omega-deploy', `GET /git/commits/${old}`]);
+    assert.strictEqual(revOf(bare, 'omega-deploy'), next, 'the mirror moved to it');
+    assert.strictEqual(revOf(bare, 'omega-deploy^'), old, 'its parent is the old parentless tip');
+    assert.strictEqual(countOf(bare, 'omega-deploy'), '2');
+    assert.strictEqual(forcedPush(calls), false, 'a push argv carried a force');
   });
 
   test('a remote tip with a parent is re-rooted on its own tree server-side, and the snapshot chains on that root, unforced (#1147)', async () => {
@@ -500,7 +500,7 @@ describe('deploy-snapshot', () => {
     const first = await pushTo(brandRoot, bare, 'omega-deploy');
     jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the second snapshot\n');
     const tip = await pushTo(brandRoot, bare, 'omega-deploy');
-    expect(revOf(bare, 'omega-deploy^'), 'the fixture tip has a parent').toBe(first);
+    assert.strictEqual(revOf(bare, 'omega-deploy^'), first, 'the fixture tip has a parent');
     const tipTree = revOf(bare, `${tip}^{tree}`);
 
     jetpack.write(path.join(brandRoot, 'src', 'app.js'), '// the third snapshot\n');
@@ -508,7 +508,7 @@ describe('deploy-snapshot', () => {
     const api = mirrorApi(bare);
     const next = await pushTo(brandRoot, bare, 'omega-deploy', calls, api);
 
-    expect(routesOf(api)).toStrictEqual([
+    assert.deepStrictEqual(routesOf(api), [
       'GET /git/ref/heads/omega-deploy',
       `GET /git/commits/${tip}`,
       'POST /git/commits',
@@ -517,14 +517,14 @@ describe('deploy-snapshot', () => {
       'GET /git/ref/heads/omega-deploy',
     ]);
     const create = api.calls[2].body;
-    expect(create.parents, 'the root has no parent').toStrictEqual([]);
-    expect(create.tree, 'and the tip\'s own tree: no bytes move').toBe(tipTree);
-    expect(api.calls[3].body, 'the ref is forced onto the root').toStrictEqual({ sha: api.created[0], force: true });
+    assert.deepStrictEqual(create.parents, [], 'the root has no parent');
+    assert.strictEqual(create.tree, tipTree, 'and the tip\'s own tree: no bytes move');
+    assert.deepStrictEqual(api.calls[3].body, { sha: api.created[0], force: true }, 'the ref is forced onto the root');
 
-    expect(revOf(bare, 'omega-deploy'), 'the mirror moved to the new snapshot').toBe(next);
-    expect(revOf(bare, 'omega-deploy^'), 'its parent is the created root').toBe(api.created[0]);
-    expect(countOf(bare, 'omega-deploy'), 'the ref holds the root and the new snapshot').toBe('2');
-    expect(forcedPush(calls), 'a push argv carried a force').toBe(false);
+    assert.strictEqual(revOf(bare, 'omega-deploy'), next, 'the mirror moved to the new snapshot');
+    assert.strictEqual(revOf(bare, 'omega-deploy^'), api.created[0], 'its parent is the created root');
+    assert.strictEqual(countOf(bare, 'omega-deploy'), '2', 'the ref holds the root and the new snapshot');
+    assert.strictEqual(forcedPush(calls), false, 'a push argv carried a force');
   });
 
   test('no deploy ref on the mirror (a 404, or an empty repo\'s 409): the re-root writes nothing, and the first snapshot is parentless (#1147)', async () => {
@@ -534,9 +534,9 @@ describe('deploy-snapshot', () => {
 
       const sha = await pushTo(brandRoot, bare, 'omega-deploy', [], api);
 
-      expect(routesOf(api), `one ref read, answered ${answered}, and no write`).toStrictEqual(['GET /git/ref/heads/omega-deploy']);
-      expect(revOf(bare, 'omega-deploy'), `the push after the ${answered} landed`).toBe(sha);
-      expect(countOf(bare, 'omega-deploy'), `with no parent after the ${answered}`).toBe('1');
+      assert.deepStrictEqual(routesOf(api), ['GET /git/ref/heads/omega-deploy'], `one ref read, answered ${answered}, and no write`);
+      assert.strictEqual(revOf(bare, 'omega-deploy'), sha, `the push after the ${answered} landed`);
+      assert.strictEqual(countOf(bare, 'omega-deploy'), '1', `with no parent after the ${answered}`);
     }
   });
 
@@ -551,15 +551,15 @@ describe('deploy-snapshot', () => {
       const calls = [];
       await assert.rejects(pushTo(brandRoot, bare, 'omega-deploy', calls, mirrorApi(bare, { refuse: step })), (error) => {
         said[step] = error.message;
-        expect(error.message, `the refused ${step} is named`).toMatch(named);
-        expect(error.message.includes(TOKEN), `the raw token never reaches the ${step} message`).toBe(false);
+        assert.match(error.message, named, `the refused ${step} is named`);
+        assert.strictEqual(error.message.includes(TOKEN), false, `the raw token never reaches the ${step} message`);
         return true;
       });
 
-      expect(calls.some((call) => call.args[0] === 'push'), `a push ran after the refused ${step}`).toBe(false);
-      expect(revOf(bare, 'omega-deploy'), `the ref still holds the tip after the refused ${step}`).toBe(tip);
+      assert.strictEqual(calls.some((call) => call.args[0] === 'push'), false, `a push ran after the refused ${step}`);
+      assert.strictEqual(revOf(bare, 'omega-deploy'), tip, `the ref still holds the tip after the refused ${step}`);
     }
-    expect(said.create, 'each refusal names its own step').not.toBe(said.patch);
+    assert.notStrictEqual(said.create, said.patch, 'each refusal names its own step');
   });
 
   test('a ref read that trails the re-root is polled until it answers the root, and only then fetched (#1147)', async () => {
@@ -580,11 +580,11 @@ describe('deploy-snapshot', () => {
 
     const routes = routesOf(api);
     const between = routes.slice(routes.indexOf('PATCH /git/refs/heads/omega-deploy'), routes.indexOf('git fetch'));
-    expect(routes.includes('git fetch'), 'the root was fetched').toBe(true);
-    expect(between.filter((route) => route === 'GET /git/ref/heads/omega-deploy').length >= 3, `two stale reads and the one that answers the root, before the fetch (got ${JSON.stringify(routes)})`).toBe(true);
-    expect(revOf(bare, 'omega-deploy'), 'the mirror moved to the new snapshot').toBe(next);
-    expect(revOf(bare, 'omega-deploy^'), 'its parent is the created root').toBe(api.created[0]);
-    expect(countOf(bare, 'omega-deploy')).toBe('2');
+    assert.strictEqual(routes.includes('git fetch'), true, 'the root was fetched');
+    assert.strictEqual(between.filter((route) => route === 'GET /git/ref/heads/omega-deploy').length >= 3, true, `two stale reads and the one that answers the root, before the fetch (got ${JSON.stringify(routes)})`);
+    assert.strictEqual(revOf(bare, 'omega-deploy'), next, 'the mirror moved to the new snapshot');
+    assert.strictEqual(revOf(bare, 'omega-deploy^'), api.created[0], 'its parent is the created root');
+    assert.strictEqual(countOf(bare, 'omega-deploy'), '2');
   });
 
   test('a ref that never answers the re-rooted root rejects naming the ref and the root it waited for, and pushes nothing (#1147)', async () => {
@@ -599,13 +599,13 @@ describe('deploy-snapshot', () => {
       brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN,
       execFn: localRemote(bare, calls), fetchFn: api.fetchFn, refWait: { attempts: 3, delayMs: 0 },
     }), (error) => {
-      expect(error.message, 'the ref it waited on').toMatch(/acme\/acme-omega#omega-deploy/);
-      expect(error.message.includes(api.created[0].slice(0, 7)), `the root it waited for (got ${error.message})`).toBe(true);
-      expect(error.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
+      assert.match(error.message, /acme\/acme-omega#omega-deploy/, 'the ref it waited on');
+      assert.strictEqual(error.message.includes(api.created[0].slice(0, 7)), true, `the root it waited for (got ${error.message})`);
+      assert.strictEqual(error.message.includes(TOKEN), false, 'the raw token never reaches the message');
       return true;
     });
 
-    expect(calls.some((call) => call.args[0] === 'push'), 'a push ran after the wait ran out').toBe(false);
+    assert.strictEqual(calls.some((call) => call.args[0] === 'push'), false, 'a push ran after the wait ran out');
   });
 
   test('an unchanged brand still lands a new snapshot and returns its sha', async () => {
@@ -614,9 +614,9 @@ describe('deploy-snapshot', () => {
     const first = await pushTo(brandRoot, bare, 'main');
     const second = await pushTo(brandRoot, bare, 'main');
 
-    expect(second, 'the same tree is still a new commit').not.toBe(first);
-    expect(revOf(bare, 'main'), 'the returned sha is the one that landed').toBe(second);
-    expect(revOf(bare, 'main^'), 'chained on the first').toBe(first);
+    assert.notStrictEqual(second, first, 'the same tree is still a new commit');
+    assert.strictEqual(revOf(bare, 'main'), second, 'the returned sha is the one that landed');
+    assert.strictEqual(revOf(bare, 'main^'), first, 'chained on the first');
   });
 
   test('a ref moved between the tip read and the push fails naming the mirror, and the foreign commit stands', async () => {
@@ -644,10 +644,10 @@ describe('deploy-snapshot', () => {
       thrown = error;
     }
 
-    expect(thrown && thrown.message, 'the push failed naming the mirror').toMatch(/Pushing the snapshot to acme\/acme-omega failed/);
-    expect(thrown.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
-    expect(thrown.message.includes(gitAuthValue(TOKEN)), 'and neither does its base64').toBe(false);
-    expect(revOf(bare, 'main'), 'the concurrent deploy\'s commit was not overwritten').toBe(foreign);
+    assert.match(thrown && thrown.message, /Pushing the snapshot to acme\/acme-omega failed/, 'the push failed naming the mirror');
+    assert.strictEqual(thrown.message.includes(TOKEN), false, 'the raw token never reaches the message');
+    assert.strictEqual(thrown.message.includes(gitAuthValue(TOKEN)), false, 'and neither does its base64');
+    assert.strictEqual(revOf(bare, 'main'), foreign, 'the concurrent deploy\'s commit was not overwritten');
   });
 
   test('chained pushes leave the developer\'s tree, index, branches and refs exactly as they were', async () => {
@@ -663,7 +663,7 @@ describe('deploy-snapshot', () => {
     await pushTo(brandRoot, bare, 'omega-deploy');
     await pushTo(brandRoot, bare, 'omega-deploy');
 
-    expect(state()).toStrictEqual(before);
+    assert.deepStrictEqual(state(), before);
   });
 
   test('a tip read that fails for any reason but a missing ref is rethrown naming the mirror, token scrubbed', async () => {
@@ -684,9 +684,9 @@ describe('deploy-snapshot', () => {
       thrown = error;
     }
 
-    expect(thrown && thrown.message, 'the failure names the mirror and ref it was reading').toMatch(/Reading acme\/acme-omega#main failed/);
-    expect(thrown.message.includes(TOKEN), 'the raw token never reaches the message').toBe(false);
-    expect(thrown.message.includes(gitAuthValue(TOKEN)), 'and neither does its base64').toBe(false);
+    assert.match(thrown && thrown.message, /Reading acme\/acme-omega#main failed/, 'the failure names the mirror and ref it was reading');
+    assert.strictEqual(thrown.message.includes(TOKEN), false, 'the raw token never reaches the message');
+    assert.strictEqual(thrown.message.includes(gitAuthValue(TOKEN)), false, 'and neither does its base64');
   });
 
   test('a brand that IS its own repo snapshots its whole tree', async () => {
@@ -696,8 +696,8 @@ describe('deploy-snapshot', () => {
       brandRoot: repo, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn,
     });
 
-    expect(run('git', ['rev-parse', 'omega-deploy'], bare).trim(), 'the snapshot branch carries it').toBe(sha);
-    expect(treeOf(bare, 'omega-deploy')).toStrictEqual([
+    assert.strictEqual(run('git', ['rev-parse', 'omega-deploy'], bare).trim(), sha, 'the snapshot branch carries it');
+    assert.deepStrictEqual(treeOf(bare, 'omega-deploy'), [
       '.gitignore',
       'brands/playground/.gitignore',
       'brands/playground/omega_modules/omega.js-liba-1.0.0.tgz',
@@ -729,8 +729,8 @@ describe('deploy-snapshot', () => {
     await pushSnapshot({ brandRoot, owner: 'acme', repo: 'acme-omega', ref: 'omega-deploy', token: TOKEN, execFn: localRemote(bare, []), fetchFn: mirrorApi(bare).fetchFn });
 
     const tree = treeOf(bare, 'omega-deploy');
-    expect(tree.includes('assets/logo/brandmark.svg'), 'the brandmark rides as a tracked file').toBeTruthy();
-    expect(tree.filter((file) => file.startsWith('.omega/'))).toStrictEqual([]);
+    assert.ok(tree.includes('assets/logo/brandmark.svg'), 'the brandmark rides as a tracked file');
+    assert.deepStrictEqual(tree.filter((file) => file.startsWith('.omega/')), []);
   });
 
   test('a brand whose own ignore rules hide the staged tarballs and lockfile still pushes them', async () => {
@@ -741,11 +741,11 @@ describe('deploy-snapshot', () => {
 
     const sha = await pushStaged(brandRoot, bare);
 
-    expect(run('git', ['rev-parse', 'main'], bare).trim(), 'the push landed').toBe(sha);
+    assert.strictEqual(run('git', ['rev-parse', 'main'], bare).trim(), sha, 'the push landed');
     const tree = treeOf(bare, 'main');
-    expect(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'the staged tarball rode').toBeTruthy();
-    expect(tree.includes('package-lock.json'), 'and the regenerated lockfile').toBeTruthy();
-    expect(status(), 'the forced adds stayed in the temporary index').toBe(before);
+    assert.ok(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'the staged tarball rode');
+    assert.ok(tree.includes('package-lock.json'), 'and the regenerated lockfile');
+    assert.strictEqual(status(), before, 'the forced adds stayed in the temporary index');
   });
 
   test('a nested brand whose enclosing repo ignores *.tgz still pushes its staged tarballs', async () => {
@@ -755,7 +755,7 @@ describe('deploy-snapshot', () => {
 
     await pushStaged(brandRoot, bare);
 
-    expect(treeOf(bare, 'main').includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'the staged tarball rode').toBeTruthy();
+    assert.ok(treeOf(bare, 'main').includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'the staged tarball rode');
   });
 
   test('a required path that does not exist is skipped, and the push still lands', async () => {
@@ -765,10 +765,10 @@ describe('deploy-snapshot', () => {
 
     const sha = await pushStaged(brandRoot, bare);
 
-    expect(run('git', ['rev-parse', 'main'], bare).trim(), 'the push landed').toBe(sha);
+    assert.strictEqual(run('git', ['rev-parse', 'main'], bare).trim(), sha, 'the push landed');
     const tree = treeOf(bare, 'main');
-    expect(tree.includes('package-lock.json'), 'the tree simply lacks the missing path').toBe(false);
-    expect(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'and the present one still rode').toBeTruthy();
+    assert.strictEqual(tree.includes('package-lock.json'), false, 'the tree simply lacks the missing path');
+    assert.ok(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'and the present one still rode');
   });
 
   test('an ignored file nobody required stays home', async () => {
@@ -779,9 +779,9 @@ describe('deploy-snapshot', () => {
     await pushStaged(brandRoot, bare);
 
     const tree = treeOf(bare, 'main');
-    expect(tree.includes('secret.txt'), 'the brand\'s own ignore rule still decides').toBe(false);
-    expect(tree.includes('dist/out.js'), 'and so does every other one').toBe(false);
-    expect(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'beside the forced staged set').toBeTruthy();
+    assert.strictEqual(tree.includes('secret.txt'), false, 'the brand\'s own ignore rule still decides');
+    assert.strictEqual(tree.includes('dist/out.js'), false, 'and so does every other one');
+    assert.ok(tree.includes('omega_modules/omega.js-liba-1.0.0.tgz'), 'beside the forced staged set');
   });
 
   test('the resolved company layer is generated for the push and gone after it', async () => {
@@ -791,23 +791,23 @@ describe('deploy-snapshot', () => {
     await pushWithCompany(fixture);
 
     // It rode the mirror...
-    expect(treeOf(bare, 'main').includes('config/company-resolved.json5'), 'the runner receives what this machine resolved').toBeTruthy();
+    assert.ok(treeOf(bare, 'main').includes('config/company-resolved.json5'), 'the runner receives what this machine resolved');
 
     const carried = JSON5.parse(run('git', ['show', 'main:config/company-resolved.json5'], bare));
     // `webhooks` rides too (#677): the runner's readers need the brand's opt-out
     // statement as much as its public facts.
     // So does the parent's Firebase block: a runner has no parent repo to load it from.
-    expect(carried.company).toStrictEqual({
+    assert.deepStrictEqual(carried.company, {
       id: 'acme-co', name: 'Acme Co', url: 'https://acme.test', images: { wordmark: '/wordmark.png' },
       credit: true,
       cloud: { config: { apiKey: 'acme-co-web-key', projectId: 'acme-co-prod' } },
       webhooks: true,
     });
-    expect(carried.config.monitoring.providers.sentry.org, 'the company CONFIG layer rides too').toBe('acme-co');
+    assert.strictEqual(carried.config.monitoring.providers.sentry.org, 'acme-co', 'the company CONFIG layer rides too');
 
     // ...and the developer's tree is clean again.
-    expect(jetpack.exists(path.join(brandRoot, 'config', 'company-resolved.json5'))).toBe(false);
-    expect(run('git', ['status', '--porcelain'], repo).includes('company-resolved')).toBe(false);
+    assert.strictEqual(jetpack.exists(path.join(brandRoot, 'config', 'company-resolved.json5')), false);
+    assert.strictEqual(run('git', ['status', '--porcelain'], repo).includes('company-resolved'), false);
   });
 
   test('the resolved company layer rides even when an ignore rule hides it', async () => {
@@ -816,7 +816,7 @@ describe('deploy-snapshot', () => {
 
     await pushWithCompany(fixture);
 
-    expect(treeOf(fixture.bare, 'main').includes('config/company-resolved.json5'), 'the runner still receives what this machine resolved').toBeTruthy();
+    assert.ok(treeOf(fixture.bare, 'main').includes('config/company-resolved.json5'), 'the runner still receives what this machine resolved');
   });
 
   test('a brand with no company generates nothing', async () => {
@@ -833,7 +833,7 @@ describe('deploy-snapshot', () => {
       else process.env.OMEGA_HOME = previousHome;
     }
 
-    expect(treeOf(bare, 'main').includes('config/company-resolved.json5')).toBe(false);
+    assert.strictEqual(treeOf(bare, 'main').includes('config/company-resolved.json5'), false);
   });
 
   test('pushWorkflowFiles: every file already matches, so the default branch is NOT touched (#915)', async () => {
@@ -852,10 +852,10 @@ describe('deploy-snapshot', () => {
       logger: { log: (line) => lines.push(line) },
     });
 
-    expect(result.pushed, 'nothing was written').toStrictEqual([]);
-    expect(github.calls.every((call) => call.method === 'GET'), 'the branch was READ and nothing more').toBe(true);
-    expect(lines.length, 'one line says so').toBe(1);
-    expect(lines[0]).toMatch(/already carries/);
+    assert.deepStrictEqual(result.pushed, [], 'nothing was written');
+    assert.strictEqual(github.calls.every((call) => call.method === 'GET'), true, 'the branch was READ and nothing more');
+    assert.strictEqual(lines.length, 1, 'one line says so');
+    assert.match(lines[0], /already carries/);
 
     fs.rmSync(brandRoot, { recursive: true, force: true });
   });
@@ -876,16 +876,16 @@ describe('deploy-snapshot', () => {
       brandRoot, owner: 'acme', repo: 'acme-omega', branch: 'main', token: TOKEN, fetchFn: github.fetchFn,
     });
 
-    expect(result.pushed, 'exactly the two that differ').toStrictEqual(['desktop-build.yml', 'web-build.yml']);
-    expect(github.written.blobs, 'and only their bytes became blobs').toStrictEqual(['name: desktop v2\n', 'name: web\n']);
-    expect(github.written.tree.tree.map((entry) => entry.path)).toStrictEqual([
+    assert.deepStrictEqual(result.pushed, ['desktop-build.yml', 'web-build.yml'], 'exactly the two that differ');
+    assert.deepStrictEqual(github.written.blobs, ['name: desktop v2\n', 'name: web\n'], 'and only their bytes became blobs');
+    assert.deepStrictEqual(github.written.tree.tree.map((entry) => entry.path), [
       '.github/workflows/desktop-build.yml',
       '.github/workflows/web-build.yml',
     ]);
-    expect(github.written.tree.base_tree, 'on top of the branch\'s own tree: nothing else changes').toBe('tree-of-head');
-    expect(github.written.commit.message).toBe('chore(ci): compose desktop-build.yml, web-build.yml');
-    expect(github.written.commit.parents, 'a commit on the branch\'s head, never a rewrite of it').toStrictEqual(['head0000000000']);
-    expect(github.written.ref).toStrictEqual({
+    assert.strictEqual(github.written.tree.base_tree, 'tree-of-head', 'on top of the branch\'s own tree: nothing else changes');
+    assert.strictEqual(github.written.commit.message, 'chore(ci): compose desktop-build.yml, web-build.yml');
+    assert.deepStrictEqual(github.written.commit.parents, ['head0000000000'], 'a commit on the branch\'s head, never a rewrite of it');
+    assert.deepStrictEqual(github.written.ref, {
       method: 'PATCH',
       route: '/git/refs/heads/main',
       body: { sha: 'commit-new-0000' },
@@ -901,10 +901,10 @@ describe('deploy-snapshot', () => {
       brandRoot, owner: 'acme', repo: 'acme-omega', branch: 'main', token: TOKEN, fetchFn: github.fetchFn,
     });
 
-    expect(result.pushed).toStrictEqual(['web-build.yml']);
-    expect(github.written.tree.base_tree, 'there is no tree to build on').toBe(undefined);
-    expect(github.written.commit.parents, 'and no head to parent it to').toStrictEqual([]);
-    expect(github.written.ref).toStrictEqual({
+    assert.deepStrictEqual(result.pushed, ['web-build.yml']);
+    assert.strictEqual(github.written.tree.base_tree, undefined, 'there is no tree to build on');
+    assert.deepStrictEqual(github.written.commit.parents, [], 'and no head to parent it to');
+    assert.deepStrictEqual(github.written.ref, {
       method: 'POST',
       route: '/git/refs',
       body: { ref: 'refs/heads/main', sha: 'commit-new-0000' },
@@ -931,15 +931,15 @@ describe('deploy-snapshot', () => {
       brandRoot, owner: 'acme', repo: 'acme-omega', branch: 'main', token: TOKEN, fetchFn: github.fetchFn,
     });
 
-    expect(result.pushed).toStrictEqual(['web-build.yml']);
-    expect(result.removed, 'the retired composed file, and only it').toStrictEqual(['website-build.yml']);
-    expect(github.written.tree.tree, 'a null sha deletes the file; release.yml is never in the tree').toStrictEqual([
+    assert.deepStrictEqual(result.pushed, ['web-build.yml']);
+    assert.deepStrictEqual(result.removed, ['website-build.yml'], 'the retired composed file, and only it');
+    assert.deepStrictEqual(github.written.tree.tree, [
       { path: '.github/workflows/web-build.yml', mode: '100644', type: 'blob', sha: 'blob-1' },
       { path: '.github/workflows/website-build.yml', mode: '100644', type: 'blob', sha: null },
-    ]);
-    expect(github.written.tree.base_tree).toBe('tree-of-head');
-    expect(github.written.commit.message).toBe('chore(ci): compose web-build.yml, retire website-build.yml');
-    expect(github.written.ref).toStrictEqual({
+    ], 'a null sha deletes the file; release.yml is never in the tree');
+    assert.strictEqual(github.written.tree.base_tree, 'tree-of-head');
+    assert.strictEqual(github.written.commit.message, 'chore(ci): compose web-build.yml, retire website-build.yml');
+    assert.deepStrictEqual(github.written.ref, {
       method: 'PATCH',
       route: '/git/refs/heads/main',
       body: { sha: 'commit-new-0000' },

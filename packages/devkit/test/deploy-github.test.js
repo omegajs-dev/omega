@@ -2,8 +2,8 @@
 // heal and the two waits that follow a snapshot push. Only the network is
 // injected (fetchFn), so every call is pinned by URL and method.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const { healDefaultBranch, waitForWorkflow, waitForRef } = require('../src/deploy-snapshot.js');
 
 const TOKEN = 'ghp_fixture_token';
@@ -27,9 +27,9 @@ describe('deploy-github', () => {
       },
     });
 
-    expect(seen.length, 'it stopped at the first 200').toBe(3);
-    expect(seen[0].url).toBe('https://api.github.com/repos/acme/acme-omega/actions/workflows/desktop-build.yml');
-    expect(seen[0].authorization).toBe(`Bearer ${TOKEN}`);
+    assert.strictEqual(seen.length, 3, 'it stopped at the first 200');
+    assert.strictEqual(seen[0].url, 'https://api.github.com/repos/acme/acme-omega/actions/workflows/desktop-build.yml');
+    assert.strictEqual(seen[0].authorization, `Bearer ${TOKEN}`);
   });
 
   test('healDefaultBranch: a gh-pages DEFAULT branch moves back to main (#922)', async () => {
@@ -57,12 +57,12 @@ describe('deploy-github', () => {
       },
     });
 
-    expect(calls, 'main is already there, so nothing is created').toStrictEqual([
+    assert.deepStrictEqual(calls, [
       'GET https://api.github.com/repos/acme/acme-omega/git/ref/heads/main',
       'PATCH https://api.github.com/repos/acme/acme-omega',
-    ]);
-    expect(branch, 'the lane composes onto main from here on').toBe('main');
-    expect(lines.filter((line) => line.includes('default branch')).length, 'one line says so').toBe(1);
+    ], 'main is already there, so nothing is created');
+    assert.strictEqual(branch, 'main', 'the lane composes onto main from here on');
+    assert.strictEqual(lines.filter((line) => line.includes('default branch')).length, 1, 'one line says so');
   });
 
   test('healDefaultBranch: no main at all, so it is created from gh-pages first (#922)', async () => {
@@ -94,14 +94,14 @@ describe('deploy-github', () => {
       },
     });
 
-    expect(calls).toStrictEqual([
+    assert.deepStrictEqual(calls, [
       'GET https://api.github.com/repos/acme/acme-omega/git/ref/heads/main',
       'GET https://api.github.com/repos/acme/acme-omega/git/ref/heads/gh-pages',
       'POST https://api.github.com/repos/acme/acme-omega/git/refs',
       'PATCH https://api.github.com/repos/acme/acme-omega',
     ]);
-    expect(created, 'main starts at the head gh-pages carries').toStrictEqual({ ref: 'refs/heads/main', sha: 'bbbb2222' });
-    expect(branch).toBe('main');
+    assert.deepStrictEqual(created, { ref: 'refs/heads/main', sha: 'bbbb2222' }, 'main starts at the head gh-pages carries');
+    assert.strictEqual(branch, 'main');
   });
 
   test('healDefaultBranch: an ordinary default branch is not touched at all (#922)', async () => {
@@ -118,12 +118,12 @@ describe('deploy-github', () => {
       },
     });
 
-    expect(calls, 'the heal is once per repo: a healthy default costs no call').toStrictEqual([]);
-    expect(branch, 'and the lane keeps the branch it read').toBe('main');
+    assert.deepStrictEqual(calls, [], 'the heal is once per repo: a healthy default costs no call');
+    assert.strictEqual(branch, 'main', 'and the lane keeps the branch it read');
   });
 
   test('healDefaultBranch: a flip that FAILS refuses instead of composing onto gh-pages (#922)', async () => {
-    await expect((() => healDefaultBranch({
+    await assert.rejects((() => healDefaultBranch({
         owner: 'acme',
         repo: 'acme-omega',
         current: 'gh-pages',
@@ -131,14 +131,14 @@ describe('deploy-github', () => {
         fetchFn: async (url) => (url.endsWith('/git/ref/heads/main')
           ? { status: 200, json: async () => ({ object: { sha: 'aaaa1111' } }) }
           : { status: 403, ok: false, text: async () => '', json: async () => ({}) }),
-      }))()).rejects.toThrow(/set the default branch by hand and re-run the deploy/i);
+      }))(), { message: /set the default branch by hand and re-run the deploy/i });
   });
 
   test('healDefaultBranch: a refused flip carries the GitHub response body', async () => {
     // A token without admin scope is the usual 403; the body is what says so.
     const body = JSON.stringify({ message: 'Resource not accessible by personal access token', status: '403' });
 
-    await expect((() => healDefaultBranch({
+    await assert.rejects((() => healDefaultBranch({
         owner: 'acme',
         repo: 'acme-omega',
         current: 'gh-pages',
@@ -146,13 +146,13 @@ describe('deploy-github', () => {
         fetchFn: async (url) => (url.endsWith('/git/ref/heads/main')
           ? { status: 200, json: async () => ({ object: { sha: 'aaaa1111' } }) }
           : { status: 403, ok: false, text: async () => body, json: async () => JSON.parse(body) }),
-      }))()).rejects.toThrow(/Resource not accessible by personal access token/);
+      }))(), { message: /Resource not accessible by personal access token/ });
   });
 
   test('waitForWorkflow: the wait heals nothing, and never reads the repo (#922)', async () => {
     const calls = [];
 
-    await expect((() => waitForWorkflow({
+    await assert.rejects((() => waitForWorkflow({
         owner: 'acme',
         repo: 'acme-omega',
         workflow: 'website-build.yml',
@@ -164,15 +164,15 @@ describe('deploy-github', () => {
           calls.push(url);
           return { status: 404 };
         },
-      }))()).rejects.toThrow(/website-build\.yml/);
+      }))(), { message: /website-build\.yml/ });
 
-    expect(calls.every((url) => url.includes('/actions/workflows/')), 'only the workflow listing was ever read').toBe(true);
+    assert.strictEqual(calls.every((url) => url.includes('/actions/workflows/')), true, 'only the workflow listing was ever read');
   });
 
   test('waitForWorkflow gives up loudly, naming the workflow and the ref', async () => {
     let attempts = 0;
 
-    await expect((() => waitForWorkflow({
+    await assert.rejects((() => waitForWorkflow({
         owner: 'acme',
         repo: 'acme-omega',
         workflow: 'desktop-build.yml',
@@ -184,8 +184,8 @@ describe('deploy-github', () => {
           attempts++;
           return { status: 404 };
         },
-      }))()).rejects.toThrow(/desktop-build\.yml[\s\S]*omega-deploy/);
-    expect(attempts, 'the whole budget was spent').toBe(3);
+      }))(), { message: /desktop-build\.yml[\s\S]*omega-deploy/ });
+    assert.strictEqual(attempts, 3, 'the whole budget was spent');
   });
 
   test('waitForRef polls until the ref RESOLVES to the pushed sha (#902)', async () => {
@@ -211,11 +211,11 @@ describe('deploy-github', () => {
       },
     });
 
-    expect(seen.length, 'it stopped at the poll that carried this deploy\'s sha').toBe(3);
-    expect(seen[0].url).toBe('https://api.github.com/repos/Omega-JS-Stack/playground-omega/git/ref/heads/main');
-    expect(seen[0].authorization).toBe(`Bearer ${TOKEN}`);
-    expect(lines.length, 'one line per stale answer').toBe(2);
-    expect(lines[0]).toMatch(/Omega-JS-Stack\/playground-omega#main still resolves to cf6718c, waiting for d09a588/);
+    assert.strictEqual(seen.length, 3, 'it stopped at the poll that carried this deploy\'s sha');
+    assert.strictEqual(seen[0].url, 'https://api.github.com/repos/Omega-JS-Stack/playground-omega/git/ref/heads/main');
+    assert.strictEqual(seen[0].authorization, `Bearer ${TOKEN}`);
+    assert.strictEqual(lines.length, 2, 'one line per stale answer');
+    assert.match(lines[0], /Omega-JS-Stack\/playground-omega#main still resolves to cf6718c, waiting for d09a588/);
   });
 
   test('waitForRef gives up loudly, naming the ref, the pushed sha and what GitHub reported (#902)', async () => {
@@ -234,12 +234,12 @@ describe('deploy-github', () => {
           return { status: 200, json: async () => ({ object: { sha: 'cf6718cdaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } }) };
         },
       }))(), (error) => {
-        expect(error.message, 'the ref it waited on').toMatch(/acme\/acme-omega#main/);
-        expect(error.message, 'the sha this deploy pushed').toMatch(/d09a5882bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/);
-        expect(error.message, 'and the one GitHub kept reporting').toMatch(/cf6718cdaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/);
+        assert.match(error.message, /acme\/acme-omega#main/, 'the ref it waited on');
+        assert.match(error.message, /d09a5882bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/, 'the sha this deploy pushed');
+        assert.match(error.message, /cf6718cdaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/, 'and the one GitHub kept reporting');
         return true;
       });
-    expect(attempts, 'the whole budget was spent').toBe(2);
+    assert.strictEqual(attempts, 2, 'the whole budget was spent');
   });
 
   test('waitForRef: a ref GitHub has not created yet counts as a miss, never a throw (#902)', async () => {
@@ -263,6 +263,6 @@ describe('deploy-github', () => {
       },
     });
 
-    expect(statuses, 'the miss was polled through, and the 200 that carried the sha resolved it').toStrictEqual([404, 200]);
+    assert.deepStrictEqual(statuses, [404, 200], 'the miss was polled through, and the 200 that carried the sha resolved it');
   });
 });

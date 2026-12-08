@@ -5,7 +5,8 @@
  * a first run, onboard prints the next steps and offers manage as it always has.
  * The install and the dev stack go through the process seam and never really run.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 
 const {
@@ -42,8 +43,8 @@ describe('onboard-first-run', () => {
 
     const { report } = await quietly(() => runOnboard(root, { dev: false }));
 
-    expect(report.firstRun).toBe(true);
-    expect(readConfig(root).brand.id).toBe('acme');
+    assert.strictEqual(report.firstRun, true);
+    assert.strictEqual(readConfig(root).brand.id, 'acme');
   });
 
   test('#1023 case 6: an origin of someone/acme-omega makes the brand acme', async () => {
@@ -51,8 +52,8 @@ describe('onboard-first-run', () => {
 
     const { report } = await quietly(() => runOnboard(root, { dev: false }));
 
-    expect(report.firstRun).toBe(true);
-    expect(readConfig(root).brand.id).toBe('acme');
+    assert.strictEqual(report.firstRun, true);
+    assert.strictEqual(readConfig(root).brand.id, 'acme');
   });
 
   test('#1023 case 7: an origin repo named my-site with the id acme prints the mismatch line and carries on', async () => {
@@ -60,9 +61,9 @@ describe('onboard-first-run', () => {
 
     const { report, output } = await quietly(() => runOnboard(root, { id: 'acme', dev: false }));
 
-    expect(output.includes('Your repo is named my-site. OMEGA expects acme-omega. Rename it: gh repo rename acme-omega'), `the mismatch line: ${output}`).toBeTruthy();
-    expect(report.valid, 'the run carried on').toBe(true);
-    expect(readConfig(root).brand.id).toBe('acme');
+    assert.ok(output.includes('Your repo is named my-site. OMEGA expects acme-omega. Rename it: gh repo rename acme-omega'), `the mismatch line: ${output}`);
+    assert.strictEqual(report.valid, true, 'the run carried on');
+    assert.strictEqual(readConfig(root).brand.id, 'acme');
   });
 
   // ─── The handover ────────────────────────────────────────────────────────────
@@ -72,19 +73,19 @@ describe('onboard-first-run', () => {
 
     const { report } = await quietly(() => runOnboard(root, { id: 'acme' }));
 
-    expect(report.firstRun).toBe(true);
+    assert.strictEqual(report.firstRun, true);
     const kinds = calls.slice(mark).map((call) => call.kind);
-    expect(kinds.includes('install'), `dependencies were installed: ${JSON.stringify(kinds)}`).toBeTruthy();
-    expect(since(mark, 'dev').length, 'the dev stack was asked to start once').toBe(1);
-    expect(kinds.indexOf('install') < kinds.indexOf('dev'), 'the install comes before the dev stack').toBeTruthy();
+    assert.ok(kinds.includes('install'), `dependencies were installed: ${JSON.stringify(kinds)}`);
+    assert.strictEqual(since(mark, 'dev').length, 1, 'the dev stack was asked to start once');
+    assert.ok(kinds.indexOf('install') < kinds.indexOf('dev'), 'the install comes before the dev stack');
 
     const install = since(mark, 'install')[0];
-    expect(fs.realpathSync(install.cwd), 'the install runs at the brand root').toBe(root);
+    assert.strictEqual(fs.realpathSync(install.cwd), root, 'the install runs at the brand root');
     const atInstall = JSON.parse(install.packageJson);
-    expect(atInstall.name, 'the project was written before the install').toBe('acme');
-    expect(!('omega' in atInstall), 'the template package.json was already replaced').toBeTruthy();
-    expect(fs.realpathSync(since(mark, 'dev')[0].cwd), 'the dev stack starts at the brand root').toBe(root);
-    expect(report.devExitCode).toBe(0);
+    assert.strictEqual(atInstall.name, 'acme', 'the project was written before the install');
+    assert.ok(!('omega' in atInstall), 'the template package.json was already replaced');
+    assert.strictEqual(fs.realpathSync(since(mark, 'dev')[0].cwd), root, 'the dev stack starts at the brand root');
+    assert.strictEqual(report.devExitCode, 0);
   });
 
   test('#1023 case 8: --no-dev stops before the dev stack', async () => {
@@ -93,10 +94,10 @@ describe('onboard-first-run', () => {
 
     const { report } = await quietly(() => runOnboard(root, { id: 'acme', dev: false }));
 
-    expect(report.firstRun).toBe(true);
-    expect(readConfig(root).brand.id, 'the project is written').toBe('acme');
-    expect(since(mark, 'dev'), 'no dev stack').toStrictEqual([]);
-    expect(typeof report.devExitCode).not.toBe('number');
+    assert.strictEqual(report.firstRun, true);
+    assert.strictEqual(readConfig(root).brand.id, 'acme', 'the project is written');
+    assert.deepStrictEqual(since(mark, 'dev'), [], 'no dev stack');
+    assert.notStrictEqual(typeof report.devExitCode, 'number');
   });
 
   test('#1023 case 8: a first run with zero targets starts no dev stack and prints the command that adds one', async () => {
@@ -105,9 +106,9 @@ describe('onboard-first-run', () => {
 
     const { report, output } = await quietly(() => runOnboard(root, { id: 'acme', targets: 'none' }));
 
-    expect(report.firstRun).toBe(true);
-    expect(since(mark, 'dev'), 'no dev stack').toStrictEqual([]);
-    expect(output.includes('npx omega onboard --targets=web'), `the command that adds a target: ${output}`).toBeTruthy();
+    assert.strictEqual(report.firstRun, true);
+    assert.deepStrictEqual(since(mark, 'dev'), [], 'no dev stack');
+    assert.ok(output.includes('npx omega onboard --targets=web'), `the command that adds a target: ${output}`);
   });
 
   test('#1023 case 9: a folder with no marker prints the next steps and offers manage, as today', async (t) => {
@@ -123,11 +124,11 @@ describe('onboard-first-run', () => {
     const run = runOnboard(root, { id: 'plain', name: 'Plain', url: 'https://plain.test', targets: 'web' });
     const { report, asked } = await driveWizard(tty, run, { ...ENTER_THE_REST, 'Run manage now?': 'n\r' });
 
-    expect(report.firstRun).toBe(false);
-    expect(asked.includes('Run manage now?'), 'manage was offered').toBeTruthy();
-    expect(report.manageExitCode).toBe(null);
-    expect(capture.text()).toMatch(/next steps/i);
-    expect(calls.slice(mark), 'no install and no dev stack outside a first run').toStrictEqual([]);
+    assert.strictEqual(report.firstRun, false);
+    assert.ok(asked.includes('Run manage now?'), 'manage was offered');
+    assert.strictEqual(report.manageExitCode, null);
+    assert.match(capture.text(), /next steps/i);
+    assert.deepStrictEqual(calls.slice(mark), [], 'no install and no dev stack outside a first run');
   });
 
   // ─── No contact person ───────────────────────────────────────────────────────
@@ -138,13 +139,13 @@ describe('onboard-first-run', () => {
     const tty = openTtyPrompt();
     t.after(() => tty.close());
     await driveWizard(tty, runOnboard(typed, { id: 'typed', ...flags }), ENTER_THE_REST);
-    await expect(tty.waitFor('Contact person', 0), 'the wizard asks for no contact person').rejects.toThrow(/Timed out/);
+    await assert.rejects(tty.waitFor('Contact person', 0), { message: /Timed out/ }, 'the wizard asks for no contact person');
     tty.close();
-    expect(readConfig(typed).brand.contact).toStrictEqual({ email: 'support@graceful.test' });
+    assert.deepStrictEqual(readConfig(typed).brand.contact, { email: 'support@graceful.test' });
 
     const headless = gitIdentity(t, folder('headless'), 'Grace Hopper');
     await quietly(() => runOnboard(headless, { id: 'headless', ...flags }));
-    expect(readConfig(headless).brand.contact, 'no terminal writes none either').toStrictEqual({ email: 'support@graceful.test' });
+    assert.deepStrictEqual(readConfig(headless).brand.contact, { email: 'support@graceful.test' }, 'no terminal writes none either');
   });
 
   // ─── Help ────────────────────────────────────────────────────────────────────
@@ -158,9 +159,9 @@ describe('onboard-first-run', () => {
 
     const text = capture.text();
     const block = text.slice(text.indexOf('New here?'));
-    expect(text.includes('New here?'), `the block is there: ${text}`).toBeTruthy();
-    expect(block, 'it starts from the template').toMatch(/brand-template/);
-    expect(block, 'and ends on npm start').toMatch(/npm start/);
-    expect(block, 'the old five-step path is gone').not.toMatch(/npm run manage/);
+    assert.ok(text.includes('New here?'), `the block is there: ${text}`);
+    assert.match(block, /brand-template/, 'it starts from the template');
+    assert.match(block, /npm start/, 'and ends on npm start');
+    assert.doesNotMatch(block, /npm run manage/, 'the old five-step path is gone');
   });
 });

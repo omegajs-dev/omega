@@ -10,7 +10,8 @@
  * number.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { resolveWinbackOffer, WINBACK_OFFER_DEFAULTS } = require('../src/winback.js');
 const { validateConfig, runSchema } = require('../src/validate.js');
 const { SHARED_SCHEMA } = require('../src/schema.js');
@@ -29,38 +30,38 @@ describe('winback', () => {
   test('a brand that configures nothing gets 50% off the next cycle, once', () => {
     const offer = resolveWinbackOffer(undefined);
 
-    expect(offer).toStrictEqual({ enabled: true, percent: 50, duration: 'once' });
-    expect(offer).toStrictEqual({ ...WINBACK_OFFER_DEFAULTS });
+    assert.deepStrictEqual(offer, { enabled: true, percent: 50, duration: 'once' });
+    assert.deepStrictEqual(offer, { ...WINBACK_OFFER_DEFAULTS });
   });
 
   test('an empty payment section resolves the same default', () => {
-    expect(resolveWinbackOffer({})).toStrictEqual({ enabled: true, percent: 50, duration: 'once' });
-    expect(resolveWinbackOffer({ winback: {} })).toStrictEqual({ enabled: true, percent: 50, duration: 'once' });
+    assert.deepStrictEqual(resolveWinbackOffer({}), { enabled: true, percent: 50, duration: 'once' });
+    assert.deepStrictEqual(resolveWinbackOffer({ winback: {} }), { enabled: true, percent: 50, duration: 'once' });
   });
 
   test('enabled: false is the whole off switch, and keeps the numbers readable', () => {
     const offer = resolveWinbackOffer({ winback: { enabled: false } });
 
-    expect(offer.enabled).toBe(false);
-    expect(offer.percent, 'one shape, one switch — the offer still resolves, it is just not made').toBe(50);
+    assert.strictEqual(offer.enabled, false);
+    assert.strictEqual(offer.percent, 50, 'one shape, one switch — the offer still resolves, it is just not made');
   });
 
   test('a brand percent overrides the default', () => {
-    expect(resolveWinbackOffer({ winback: { percent: 25 } })).toStrictEqual({ enabled: true, percent: 25, duration: 'once' });
+    assert.deepStrictEqual(resolveWinbackOffer({ winback: { percent: 25 } }), { enabled: true, percent: 25, duration: 'once' });
   });
 
   test('an amount offer carries amount ONLY — the absent shape is omitted, never undefined', () => {
     const offer = resolveWinbackOffer({ winback: { amount: 10 } });
 
-    expect(offer).toStrictEqual({ enabled: true, amount: 10, duration: 'once' });
+    assert.deepStrictEqual(offer, { enabled: true, amount: 10, duration: 'once' });
     // Same rule discount-codes.validate() follows: a caller writing this object
     // into Firestore must not carry an undefined field.
-    expect(!('percent' in offer), 'an amount offer declares no percent at all').toBeTruthy();
+    assert.ok(!('percent' in offer), 'an amount offer declares no percent at all');
   });
 
   test('duration is one cycle unless the brand says otherwise', () => {
-    expect(resolveWinbackOffer({ winback: {} }).duration).toBe('once');
-    expect(resolveWinbackOffer({ winback: { duration: 'forever' } }).duration).toBe('forever');
+    assert.strictEqual(resolveWinbackOffer({ winback: {} }).duration, 'once');
+    assert.strictEqual(resolveWinbackOffer({ winback: { duration: 'forever' } }).duration, 'forever');
   });
 
   test('the resolver never mutates the config it reads', () => {
@@ -69,21 +70,21 @@ describe('winback', () => {
 
     resolveWinbackOffer(payment);
 
-    expect(JSON.stringify(payment)).toBe(before);
+    assert.strictEqual(JSON.stringify(payment), before);
   });
 
   test('the schema accepts every winback key a brand may write', () => {
     const errors = runSchema(brandConfig({ winback: { enabled: true, percent: 25, duration: 'forever' } }), SHARED_SCHEMA);
 
-    expect(errors.filter((e) => e.includes('winback'))).toStrictEqual([]);
+    assert.deepStrictEqual(errors.filter((e) => e.includes('winback')), []);
   });
 
   test('the schema rejects a percent that is not a percentage', () => {
     const tooLow = runSchema(brandConfig({ winback: { percent: 0 } }), SHARED_SCHEMA);
     const tooHigh = runSchema(brandConfig({ winback: { percent: 101 } }), SHARED_SCHEMA);
 
-    expect(tooLow.some((e) => e.includes('payment.winback.percent')), `expected a percent error, got ${JSON.stringify(tooLow)}`).toBeTruthy();
-    expect(tooHigh.some((e) => e.includes('payment.winback.percent')), `expected a percent error, got ${JSON.stringify(tooHigh)}`).toBeTruthy();
+    assert.ok(tooLow.some((e) => e.includes('payment.winback.percent')), `expected a percent error, got ${JSON.stringify(tooLow)}`);
+    assert.ok(tooHigh.some((e) => e.includes('payment.winback.percent')), `expected a percent error, got ${JSON.stringify(tooHigh)}`);
   });
 
   test('the schema rejects a fractional percent', () => {
@@ -92,13 +93,13 @@ describe('winback', () => {
     // brand asked for and nothing downstream reads back.
     const errors = runSchema(brandConfig({ winback: { percent: 12.5 } }), SHARED_SCHEMA);
 
-    expect(errors.some((e) => e.includes('payment.winback.percent')), `expected a percent error, got ${JSON.stringify(errors)}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('payment.winback.percent')), `expected a percent error, got ${JSON.stringify(errors)}`);
   });
 
   test('the schema rejects a duration the providers cannot build a coupon for', () => {
     const errors = runSchema(brandConfig({ winback: { duration: 'repeating' } }), SHARED_SCHEMA);
 
-    expect(errors.some((e) => e.includes('payment.winback.duration')), `expected a duration error, got ${JSON.stringify(errors)}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('payment.winback.duration')), `expected a duration error, got ${JSON.stringify(errors)}`);
   });
 
   test('the validator refuses an offer that is both percent and amount', () => {
@@ -107,12 +108,12 @@ describe('winback', () => {
     // than letting a provider pick one.
     const { errors } = validateConfig(brandConfig({ winback: { percent: 50, amount: 10 } }), { target: 'web' });
 
-    expect(errors.some((e) => e.includes('payment.winback')), `expected a winback error, got ${JSON.stringify(errors)}`).toBeTruthy();
+    assert.ok(errors.some((e) => e.includes('payment.winback')), `expected a winback error, got ${JSON.stringify(errors)}`);
   });
 
   test('the validator passes a brand that configures one shape', () => {
-    expect(validateConfig(brandConfig({ winback: { percent: 50 } }), { target: 'web' }).errors).toStrictEqual([]);
-    expect(validateConfig(brandConfig({ winback: { amount: 10 } }), { target: 'web' }).errors).toStrictEqual([]);
-    expect(validateConfig(brandConfig({ winback: { enabled: false } }), { target: 'web' }).errors).toStrictEqual([]);
+    assert.deepStrictEqual(validateConfig(brandConfig({ winback: { percent: 50 } }), { target: 'web' }).errors, []);
+    assert.deepStrictEqual(validateConfig(brandConfig({ winback: { amount: 10 } }), { target: 'web' }).errors, []);
+    assert.deepStrictEqual(validateConfig(brandConfig({ winback: { enabled: false } }), { target: 'web' }).errors, []);
   });
 });

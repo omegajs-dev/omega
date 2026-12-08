@@ -3,7 +3,8 @@
 // scopes). When a key is asked, and which keys exist, live in the env schema
 // of @omega.js/config, and the one function there answers what is missing.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { ENV_SCHEMA, missingEnvKeys, validateConfig, setAtPath } = require('@omega.js/config');
 const { REQUIRES, serviceInputs } = require('../src/config.js');
@@ -30,9 +31,9 @@ describe('requires', () => {
     for (const [service, row] of Object.entries(REQUIRES)) {
       const found = properties(row);
 
-      expect(found.filter(([, key]) => key === 'when').map(([at]) => at), `REQUIRES.${service}: "when" lives in the env schema now`).toStrictEqual([]);
-      expect(found.filter(([, , value]) => typeof value === 'function').map(([at]) => at), `REQUIRES.${service}: the registry is data, no rule`).toStrictEqual([]);
-      expect(found.filter(([, key, value]) => keyNames.has(key) || (typeof value === 'string' && keyNames.has(value))).map(([at]) => at), `REQUIRES.${service}: key names live in the env schema now`).toStrictEqual([]);
+      assert.deepStrictEqual(found.filter(([, key]) => key === 'when').map(([at]) => at), [], `REQUIRES.${service}: "when" lives in the env schema now`);
+      assert.deepStrictEqual(found.filter(([, , value]) => typeof value === 'function').map(([at]) => at), [], `REQUIRES.${service}: the registry is data, no rule`);
+      assert.deepStrictEqual(found.filter(([, key, value]) => keyNames.has(key) || (typeof value === 'string' && keyNames.has(value))).map(([at]) => at), [], `REQUIRES.${service}: key names live in the env schema now`);
     }
   });
 
@@ -51,19 +52,19 @@ describe('requires', () => {
     };
 
     const asked = missingEnvKeys(config, {}, { verb: 'manage' }).filter((row) => row.need === 'asked');
-    expect(asked.length > 10, `expected many asked keys, found ${asked.length}`).toBeTruthy();
+    assert.ok(asked.length > 10, `expected many asked keys, found ${asked.length}`);
 
     for (const row of asked) {
       const declaration = REQUIRES[row.service];
-      expect(declaration, `${row.key}: its service "${row.service}" has a REQUIRES row`).toBeTruthy();
-      expect(typeof declaration.label, `REQUIRES.${row.service} has a label`).toBe('string');
-      expect(typeof declaration.disablePath, `REQUIRES.${row.service} has a Disable path`).toBe('string');
+      assert.ok(declaration, `${row.key}: its service "${row.service}" has a REQUIRES row`);
+      assert.strictEqual(typeof declaration.label, 'string', `REQUIRES.${row.service} has a label`);
+      assert.strictEqual(typeof declaration.disablePath, 'string', `REQUIRES.${row.service} has a Disable path`);
     }
 
     // Every key the schema says manage asks for is reached by that brand
     const reached = new Set(asked.map((row) => row.key));
     const unreached = ENV_SCHEMA.filter((entry) => entry.askedWhen && !reached.has(entry.name)).map((entry) => entry.name);
-    expect(unreached).toStrictEqual([]);
+    assert.deepStrictEqual(unreached, []);
   });
 
   test('every Disable path in REQUIRES is a key the config schema accepts', () => {
@@ -73,7 +74,7 @@ describe('requires', () => {
     const paths = [...new Set(Object.keys(REQUIRES).flatMap((service) => properties({ row: REQUIRES[service], inputs: serviceInputs(service) })
       .filter(([, key, value]) => key === 'disablePath' && typeof value === 'string')
       .map(([, , value]) => value)))];
-    expect(paths.length >= Object.keys(REQUIRES).length, `expected a Disable path per service, found ${paths.length}`).toBeTruthy();
+    assert.ok(paths.length >= Object.keys(REQUIRES).length, `expected a Disable path per service, found ${paths.length}`);
 
     const rejected = {};
     for (const disablePath of paths) {
@@ -84,6 +85,6 @@ describe('requires', () => {
       if (errors.length > 0) rejected[disablePath] = errors;
     }
 
-    expect(rejected).toStrictEqual({});
+    assert.deepStrictEqual(rejected, {});
   });
 });

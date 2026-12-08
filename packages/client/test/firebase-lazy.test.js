@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { registerHooks } = require('node:module');
 const { TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
@@ -224,13 +225,13 @@ describe('firebase-lazy', () => {
       t.after(afterEachHook);
       const { omega, app } = await boot();
 
-      expect(app, 'the boot created the Firebase app').toBeTruthy();
+      assert.ok(app, 'the boot created the Firebase app');
       await emitAuth(omega, app, null);
 
-      expect(asked['firebase/firestore'], 'firebase/firestore was never imported').toBe(0);
-      expect(asked['firebase/messaging'], 'firebase/messaging was never imported').toBe(0);
-      expect(globalThis.__omegaFirebase.firestoreCalls, 'and no Firestore instance was asked for').toBe(0);
-      expect(globalThis.__omegaFirebase.messagingCreated, 'nor a messaging instance').toBe(0);
+      assert.strictEqual(asked['firebase/firestore'], 0, 'firebase/firestore was never imported');
+      assert.strictEqual(asked['firebase/messaging'], 0, 'firebase/messaging was never imported');
+      assert.strictEqual(globalThis.__omegaFirebase.firestoreCalls, 0, 'and no Firestore instance was asked for');
+      assert.strictEqual(globalThis.__omegaFirebase.messagingCreated, 0, 'nor a messaging instance');
     });
 
     test('Omega: Firestore and messaging load on first use > should attempt no Firestore load on the account path of a brand with no Firebase config (case 5)', async (t) => {
@@ -243,10 +244,10 @@ describe('firebase-lazy', () => {
 
       const state = await withTimeout(omega.auth._handleAuthStateChange(USER).then(() => omega.auth.state), 'the account path');
 
-      expect(loader.calls, 'the loader is never asked').toBe(0);
-      expect(asked['firebase/firestore'], 'and firebase/firestore is never imported').toBe(0);
-      expect(state.denied).toBe(false);
-      expect(state.user.uid, 'the identity still lands').toBe('user-1');
+      assert.strictEqual(loader.calls, 0, 'the loader is never asked');
+      assert.strictEqual(asked['firebase/firestore'], 0, 'and firebase/firestore is never imported');
+      assert.strictEqual(state.denied, false);
+      assert.strictEqual(state.user.uid, 'user-1', 'the identity still lands');
     });
 
     test('Omega: Firestore and messaging load on first use > should answer isSupported() true with no messaging import, then load messaging once on subscribe (case 6)', async (t) => {
@@ -260,16 +261,16 @@ describe('firebase-lazy', () => {
       installNotification('granted');
       omega.state.serviceWorker = { scope: '/' };
 
-      expect(omega.notifications.isSupported(), 'service worker, push and the Firebase app are support enough').toBe(true);
-      expect(asked['firebase/messaging'], 'and answering imported nothing').toBe(0);
+      assert.strictEqual(omega.notifications.isSupported(), true, 'service worker, push and the Firebase app are support enough');
+      assert.strictEqual(asked['firebase/messaging'], 0, 'and answering imported nothing');
 
       const result = await omega.notifications.subscribe();
 
-      expect(result).toStrictEqual({ subscribed: true, token: 'fcm-token-12345678' });
-      expect(globalThis.__omegaFirebase.messagingCreated, 'the subscribe created messaging').toBe(1);
+      assert.deepStrictEqual(result, { subscribed: true, token: 'fcm-token-12345678' });
+      assert.strictEqual(globalThis.__omegaFirebase.messagingCreated, 1, 'the subscribe created messaging');
 
-      expect(await omega.notifications.getToken()).toBe('fcm-token-12345678');
-      expect(globalThis.__omegaFirebase.messagingCreated, 'a later reader reuses the one instance').toBe(1);
+      assert.strictEqual(await omega.notifications.getToken(), 'fcm-token-12345678');
+      assert.strictEqual(globalThis.__omegaFirebase.messagingCreated, 1, 'a later reader reuses the one instance');
     });
 
     test('Omega: Firestore and messaging load on first use > should resolve the messaging loader to null where the browser has no push support', async (t) => {
@@ -279,9 +280,9 @@ describe('firebase-lazy', () => {
       t.after(afterEachHook);
       const { omega } = await boot();
 
-      expect('PushManager' in global.window, 'this browser has no push').toBe(false);
-      expect(await omega.loadFirebaseMessaging()).toBe(null);
-      expect(globalThis.__omegaFirebase.messagingCreated, 'and no messaging instance was made').toBe(0);
+      assert.strictEqual('PushManager' in global.window, false, 'this browser has no push');
+      assert.strictEqual(await omega.loadFirebaseMessaging(), null);
+      assert.strictEqual(globalThis.__omegaFirebase.messagingCreated, 0, 'and no messaging instance was made');
     });
 
     test('Omega: Firestore and messaging load on first use > should read a signed-in account through the Firestore loader, resolving as before (case 2)', async (t) => {
@@ -294,15 +295,15 @@ describe('firebase-lazy', () => {
 
       const state = await emitAuth(omega, app, USER);
 
-      expect(loader.calls >= 1, 'the account read asked the loader').toBeTruthy();
-      expect(state.denied).toBe(false);
-      expect(state.user.uid).toBe('user-1');
-      expect(state.user.plan, 'the account document resolved into the User').toBe('pro');
+      assert.ok(loader.calls >= 1, 'the account read asked the loader');
+      assert.strictEqual(state.denied, false);
+      assert.strictEqual(state.user.uid, 'user-1');
+      assert.strictEqual(state.user.plan, 'pro', 'the account document resolved into the User');
 
       const read = globalThis.__omegaFirebase.log.find((entry) => entry.op === 'getDoc');
-      expect(read, 'the account document was read').toBeTruthy();
-      expect(read.ref.path).toBe('users/user-1');
-      expect(read.ref.db, 'on the instance the loader holds').toBe(await omega.loadFirebaseFirestore());
+      assert.ok(read, 'the account document was read');
+      assert.strictEqual(read.ref.path, 'users/user-1');
+      assert.strictEqual(read.ref.db, await omega.loadFirebaseFirestore(), 'on the instance the loader holds');
     });
 
     test('Omega: Firestore and messaging load on first use > should create one Firestore instance for two callers asking at once (case 3)', async (t) => {
@@ -314,10 +315,10 @@ describe('firebase-lazy', () => {
 
       const [first, second] = await Promise.all([omega.loadFirebaseFirestore(), omega.loadFirebaseFirestore()]);
 
-      expect(first, 'the loader resolves an instance').toBeTruthy();
-      expect(first, 'both callers hold the same instance').toBe(second);
-      expect(globalThis.__omegaFirebase.firestoreCalls, 'the SDK was asked for an instance once').toBe(1);
-      expect(globalThis.__omegaFirebase.firestoreCreated).toBe(1);
+      assert.ok(first, 'the loader resolves an instance');
+      assert.strictEqual(first, second, 'both callers hold the same instance');
+      assert.strictEqual(globalThis.__omegaFirebase.firestoreCalls, 1, 'the SDK was asked for an instance once');
+      assert.strictEqual(globalThis.__omegaFirebase.firestoreCreated, 1);
     });
 
     test('Omega: Firestore and messaging load on first use > should connect the Firestore emulator once, before any read, on the local stack (case 4)', async (t) => {
@@ -329,22 +330,22 @@ describe('firebase-lazy', () => {
       const log = globalThis.__omegaFirebase.log;
       const connects = () => log.filter((entry) => entry.op === 'connectFirestoreEmulator');
 
-      expect(connects().length, 'the boot connects no Firestore it did not create').toBe(0);
+      assert.strictEqual(connects().length, 0, 'the boot connects no Firestore it did not create');
 
       const [db] = await Promise.all([omega.loadFirebaseFirestore(), omega.loadFirebaseFirestore()]);
 
-      expect(connects().length, 'connected by the time the loader resolves').toBe(1);
-      expect(connects()[0].db, 'on the one instance').toBe(db);
-      expect(connects()[0].port, 'at the resolved firestore port').toBe(8080);
+      assert.strictEqual(connects().length, 1, 'connected by the time the loader resolves');
+      assert.strictEqual(connects()[0].db, db, 'on the one instance');
+      assert.strictEqual(connects()[0].port, 8080, 'at the resolved firestore port');
 
       await emitAuth(omega, app, USER);
       await omega.firestore.doc('users/user-1').get();
       await omega.loadFirebaseFirestore();
 
       const firstRead = log.findIndex((entry) => entry.op === 'getDoc');
-      expect(firstRead !== -1, 'the reads happened').toBeTruthy();
-      expect(log.indexOf(connects()[0]) < firstRead, 'the connect came before the first read').toBeTruthy();
-      expect(connects().length, 'and never again').toBe(1);
+      assert.notStrictEqual(firstRead, -1, 'the reads happened');
+      assert.ok(log.indexOf(connects()[0]) < firstRead, 'the connect came before the first read');
+      assert.strictEqual(connects().length, 1, 'and never again');
     });
 
     test('Omega: Firestore and messaging load on first use > should not cache a failed Firestore load: the next call retries and resolves', async (t) => {
@@ -355,13 +356,13 @@ describe('firebase-lazy', () => {
       const { omega } = await boot();
 
       failNextFirestore = true;
-      await expect(omega.loadFirebaseFirestore(), 'the first caller gets the failure').rejects.toThrow(/the Firestore chunk failed to load/);
+      await assert.rejects(omega.loadFirebaseFirestore(), { message: /the Firestore chunk failed to load/ }, 'the first caller gets the failure');
 
       const db = await omega.loadFirebaseFirestore();
 
-      expect(db, 'a second call retries and resolves an instance').toBeTruthy();
-      expect(globalThis.__omegaFirebase.firestoreCreated, 'made once, by the retry').toBe(1);
-      expect(await omega.loadFirebaseFirestore(), 'and the success is the one kept').toBe(db);
+      assert.ok(db, 'a second call retries and resolves an instance');
+      assert.strictEqual(globalThis.__omegaFirebase.firestoreCreated, 1, 'made once, by the retry');
+      assert.strictEqual(await omega.loadFirebaseFirestore(), db, 'and the success is the one kept');
     });
   }
 });

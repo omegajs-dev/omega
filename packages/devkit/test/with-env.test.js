@@ -2,7 +2,8 @@
  * `withEnv` against the real process: the named vars hold inside `fn`, for a
  * sync, async or throwing body, and each is back as it was afterwards.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { spawnSync } = require('node:child_process');
 
 const { withEnv } = require('../src/test/with-env.js');
@@ -18,13 +19,13 @@ describe('withEnv', () => {
     process.env.OMEGA_WITH_CLEAR = 'before';
     try {
       const inside = withEnv({ OMEGA_WITH_SET: 'set', OMEGA_WITH_CLEAR: undefined }, () => {
-        expect('OMEGA_WITH_CLEAR' in process.env).toBe(false);
+        assert.strictEqual('OMEGA_WITH_CLEAR' in process.env, false);
         return seen();
       });
 
-      expect(inside).toEqual(['set', undefined]);
-      expect(seen()).toEqual([undefined, 'before']);
-      expect('OMEGA_WITH_SET' in process.env).toBe(false);
+      assert.deepStrictEqual(inside, ['set', undefined]);
+      assert.deepStrictEqual(seen(), [undefined, 'before']);
+      assert.strictEqual('OMEGA_WITH_SET' in process.env, false);
     } finally {
       delete process.env.OMEGA_WITH_CLEAR;
     }
@@ -37,16 +38,16 @@ describe('withEnv', () => {
       return process.env.OMEGA_WITH_SET;
     });
 
-    expect(process.env.OMEGA_WITH_SET).toBe('async');
-    expect(await pending).toBe('async');
-    expect('OMEGA_WITH_SET' in process.env).toBe(false);
+    assert.strictEqual(process.env.OMEGA_WITH_SET, 'async');
+    assert.strictEqual(await pending, 'async');
+    assert.strictEqual('OMEGA_WITH_SET' in process.env, false);
   });
 
   test('a throwing fn puts the vars back and the error reaches the caller', () => {
     process.env.OMEGA_WITH_SET = 'kept';
     try {
-      expect(() => withEnv({ OMEGA_WITH_SET: 'thrown' }, () => { throw new Error('boom'); })).toThrow('boom');
-      expect(process.env.OMEGA_WITH_SET).toBe('kept');
+      assert.throws(() => withEnv({ OMEGA_WITH_SET: 'thrown' }, () => { throw new Error('boom'); }), { message: /boom/ });
+      assert.strictEqual(process.env.OMEGA_WITH_SET, 'kept');
     } finally {
       delete process.env.OMEGA_WITH_SET;
     }
@@ -56,6 +57,6 @@ describe('withEnv', () => {
     const script = 'process.stdout.write(String(process.env.OMEGA_WITH_SET))';
     const child = withEnv({ OMEGA_WITH_SET: 'child' }, () => spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' }).stdout);
 
-    expect(child).toBe('child');
+    assert.strictEqual(child, 'child');
   });
 });

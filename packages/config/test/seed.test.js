@@ -2,7 +2,8 @@
  * Layer-aware seeding tests — the seed-mode resolution the four framework
  * setups branch on (friction #1: a brand target scaffolds NO local-layer config).
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -34,12 +35,12 @@ describe('seed', () => {
     const brandRoot = path.join(root, 'brand');
 
     const inBrand = resolveSeedMode(path.join(brandRoot, 'targets', 'site'));
-    expect(inBrand).toStrictEqual({ standalone: false, brandRoot });
+    assert.deepStrictEqual(inBrand, { standalone: false, brandRoot });
 
     const fromFunctions = resolveSeedMode(path.join(brandRoot, 'targets', 'backend', 'functions'));
-    expect(fromFunctions).toStrictEqual({ standalone: false, brandRoot });
+    assert.deepStrictEqual(fromFunctions, { standalone: false, brandRoot });
 
     const standalone = resolveSeedMode(path.join(root, 'standalone'));
-    expect(standalone).toStrictEqual({ standalone: true, brandRoot: null });
+    assert.deepStrictEqual(standalone, { standalone: true, brandRoot: null });
   });
 });

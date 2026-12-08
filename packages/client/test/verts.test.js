@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -52,59 +53,59 @@ describe('verts', () => {
       await beforeHook();
       await beforeEachHook();
       const verts = getOmega().verts;
-      expect(typeof verts.render === 'function').toBeTruthy();
-      expect(typeof verts.renderHouse === 'function').toBeTruthy();
-      expect(typeof verts.resolveSource === 'function').toBeTruthy();
+      assert.strictEqual(typeof verts.render, 'function');
+      assert.strictEqual(typeof verts.renderHouse, 'function');
+      assert.strictEqual(typeof verts.resolveSource, 'function');
     });
 
     test('Verts Module > size + clamp helpers > resolveSizePx resolves presets from the one table', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(vertsModule.resolveSizePx('banner')).toBe(150);
-      expect(vertsModule.resolveSizePx('leaderboard')).toBe(90);
-      expect(vertsModule.resolveSizePx('rectangle')).toBe(250);
-      expect(vertsModule.resolveSizePx('large-rectangle')).toBe(600);
-      expect(vertsModule.resolveSizePx('skyscraper')).toBe(600);
+      assert.strictEqual(vertsModule.resolveSizePx('banner'), 150);
+      assert.strictEqual(vertsModule.resolveSizePx('leaderboard'), 90);
+      assert.strictEqual(vertsModule.resolveSizePx('rectangle'), 250);
+      assert.strictEqual(vertsModule.resolveSizePx('large-rectangle'), 600);
+      assert.strictEqual(vertsModule.resolveSizePx('skyscraper'), 600);
     });
 
     test('Verts Module > size + clamp helpers > resolveSizePx accepts raw px and rejects junk', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(vertsModule.resolveSizePx('300')).toBe(300);
-      expect(vertsModule.resolveSizePx('')).toBe(null);
-      expect(vertsModule.resolveSizePx('huge')).toBe(null);
-      expect(vertsModule.resolveSizePx('-5')).toBe(null);
+      assert.strictEqual(vertsModule.resolveSizePx('300'), 300);
+      assert.strictEqual(vertsModule.resolveSizePx(''), null);
+      assert.strictEqual(vertsModule.resolveSizePx('huge'), null);
+      assert.strictEqual(vertsModule.resolveSizePx('-5'), null);
     });
 
     test('Verts Module > size + clamp helpers > clampHeight clamps to the unit max and the global ceiling', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(vertsModule.clampHeight(120, 250)).toBe(120);
-      expect(vertsModule.clampHeight(9000, 250)).toBe(250);
-      expect(vertsModule.clampHeight(99999, null)).toBe(1200);
-      expect(vertsModule.clampHeight('nope', 250)).toBe(null);
-      expect(vertsModule.clampHeight(0, 250)).toBe(null);
+      assert.strictEqual(vertsModule.clampHeight(120, 250), 120);
+      assert.strictEqual(vertsModule.clampHeight(9000, 250), 250);
+      assert.strictEqual(vertsModule.clampHeight(99999, null), 1200);
+      assert.strictEqual(vertsModule.clampHeight('nope', 250), null);
+      assert.strictEqual(vertsModule.clampHeight(0, 250), null);
     });
 
     test('Verts Module > source resolution > full URL passes through with trailing slashes stripped', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(getOmega().verts.resolveSource()).toBe('https://verts.example.com');
-      expect(getOmega().verts.resolveSource('https://other.example.com///')).toBe('https://other.example.com');
+      assert.strictEqual(getOmega().verts.resolveSource(), 'https://verts.example.com');
+      assert.strictEqual(getOmega().verts.resolveSource('https://other.example.com///'), 'https://other.example.com');
     });
 
     test('Verts Module > source resolution > \'self\' resolves through the brand api-URL derivation', async () => {
       await beforeHook();
       await beforeEachHook();
       const url = getOmega().verts.resolveSource('self');
-      expect(url).toBe(getOmega().getApiUrl());
-      expect(url.includes('api.')).toBeTruthy();
+      assert.strictEqual(url, getOmega().getApiUrl());
+      assert.ok(url.includes('api.'));
     });
 
     test('Verts Module > source resolution > \'company\' resolves the RESOLVED company url through the api derivation', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(getOmega().verts.resolveSource('company')).toBe('https://api.parentco.example.com');
+      assert.strictEqual(getOmega().verts.resolveSource('company'), 'https://api.parentco.example.com');
     });
 
     test('Verts Module > source resolution > \'company\' on a default Pages host resolves the company project\'s functions address', async () => {
@@ -113,7 +114,7 @@ describe('verts', () => {
       const saved = getOmega().config.company;
       getOmega().config.company = { ...saved, url: 'https://parentco.github.io/parentco-web' };
       try {
-        expect(getOmega().verts.resolveSource('company')).toBe('https://us-central1-parentco-prod.cloudfunctions.net/omega_api');
+        assert.strictEqual(getOmega().verts.resolveSource('company'), 'https://us-central1-parentco-prod.cloudfunctions.net/omega_api');
       } finally {
         getOmega().config.company = saved;
       }
@@ -124,7 +125,7 @@ describe('verts', () => {
       await beforeEachHook();
       const saved = getOmega().config.company;
       getOmega().config.company = undefined;
-      expect(getOmega().verts.resolveSource('company')).toBe(null);
+      assert.strictEqual(getOmega().verts.resolveSource('company'), null);
       getOmega().config.company = saved;
     });
 
@@ -133,9 +134,9 @@ describe('verts', () => {
       await beforeEachHook();
       const saved = getOmega().config.advertising;
       getOmega().config.advertising = undefined;
-      expect(getOmega().verts.resolveSource()).toBe(null);
+      assert.strictEqual(getOmega().verts.resolveSource(), null);
       getOmega().config.advertising = saved;
-      expect(getOmega().verts.resolveSource('sideways')).toBe(null);
+      assert.strictEqual(getOmega().verts.resolveSource('sideways'), null);
     });
 
     test('Verts Module > the ladder (render) > type \'house\' mounts the fallback lane directly', async () => {
@@ -143,7 +144,7 @@ describe('verts', () => {
       await beforeEachHook();
       const $host = makeHost();
       const result = await getOmega().verts.render($host, { type: 'house', fillTimeout: 60000 });
-      expect(result.lane).toBe('house');
+      assert.strictEqual(result.lane, 'house');
       result.unit.destroy();
     });
 
@@ -152,7 +153,7 @@ describe('verts', () => {
       await beforeEachHook();
       const $host = makeHost();
       const result = await getOmega().verts.render($host, { type: 'display', fillTimeout: 60000 });
-      expect(result.lane).toBe('house');
+      assert.strictEqual(result.lane, 'house');
       result.unit.destroy();
     });
 
@@ -168,8 +169,8 @@ describe('verts', () => {
         onNoFill: () => { order.push('no-fill'); },
         onPromo: () => { order.push('promo'); },
       });
-      expect(result.lane).toBe('promo');
-      expect(order, 'no-fill still reports first, nothing was sold').toStrictEqual(['no-fill', 'promo']);
+      assert.strictEqual(result.lane, 'promo');
+      assert.deepStrictEqual(order, ['no-fill', 'promo'], 'no-fill still reports first, nothing was sold');
       result.unit.destroy();
       getOmega().config.advertising = saved;
     });
@@ -197,10 +198,10 @@ describe('verts', () => {
       const $host = makeHost();
       const result = await verts.render($host, { type: 'display', fillTimeout: 10 });
 
-      expect($host.children.some(($child) => String($child.className || '').includes('adsbygoogle')), 'the ad unit is built for every site that names a client id').toBe(true);
+      assert.strictEqual($host.children.some(($child) => String($child.className || '').includes('adsbygoogle')), true, 'the ad unit is built for every site that names a client id');
       // Nothing fills a mock <ins>, so the ladder still falls through — the
       // proof here is that it went THROUGH the provider lane to get there.
-      expect(result.lane).toBe('house');
+      assert.strictEqual(result.lane, 'house');
 
       result.unit.destroy();
       verts._adsenseScript = savedScript;
@@ -212,7 +213,7 @@ describe('verts', () => {
       await beforeEachHook();
       const $host = makeHost();
       const result = await getOmega().verts.render($host, { type: 'sideways', fillTimeout: 60000 });
-      expect(result.lane).toBe('house');
+      assert.strictEqual(result.lane, 'house');
       result.unit.destroy();
     });
 
@@ -232,12 +233,12 @@ describe('verts', () => {
           await beforeHook();
           await beforeEachHook();
           const { $host, unit } = mountUnit({ vertId: 'vert123', tags: ['dev'] });
-          expect($host.children.length).toBe(1);
-          expect(unit.$iframe.src.startsWith('https://verts.example.com/omega/verts/serve?')).toBeTruthy();
-          expect(unit.$iframe.src.includes('tags=dev')).toBeTruthy();
-          expect(unit.$iframe.src.includes('vertId=vert123')).toBeTruthy();
-          expect(unit.$iframe.src.includes('height=250')).toBeTruthy();
-          expect($host.styles['max-height']).toBe('250px');
+          assert.strictEqual($host.children.length, 1);
+          assert.ok(unit.$iframe.src.startsWith('https://verts.example.com/omega/verts/serve?'));
+          assert.ok(unit.$iframe.src.includes('tags=dev'));
+          assert.ok(unit.$iframe.src.includes('vertId=vert123'));
+          assert.ok(unit.$iframe.src.includes('height=250'));
+          assert.strictEqual($host.styles['max-height'], '250px');
           unit.destroy();
         });
 
@@ -251,7 +252,7 @@ describe('verts', () => {
             size: 'rectangle',
             fillTimeout: 60000,
           });
-          expect(result.unit.$iframe.src.includes('width=344')).toBeTruthy();
+          assert.ok(result.unit.$iframe.src.includes('width=344'));
           result.unit.destroy();
         });
 
@@ -259,7 +260,7 @@ describe('verts', () => {
           await beforeHook();
           await beforeEachHook();
           const { unit } = mountUnit();
-          expect(unit.$iframe.src.includes(encodeURIComponent('music,audio-tools'))).toBeTruthy();
+          assert.ok(unit.$iframe.src.includes(encodeURIComponent('music,audio-tools')));
           unit.destroy();
         });
 
@@ -271,8 +272,8 @@ describe('verts', () => {
             origin: 'https://evil.example.com',
             data: { type: 'omega-vert:set-dimensions', height: 300 },
           });
-          expect(unit.filled).toBe(false);
-          expect(unit.$iframe.style.height).toBe(undefined);
+          assert.strictEqual(unit.filled, false);
+          assert.strictEqual(unit.$iframe.style.height, undefined);
           unit.destroy();
         });
 
@@ -284,8 +285,8 @@ describe('verts', () => {
             origin: 'https://verts.example.com',
             data: { type: 'omega-vert:set-dimensions', height: 9000 },
           });
-          expect(unit.filled).toBe(true);
-          expect(unit.$iframe.style.height).toBe('250px');
+          assert.strictEqual(unit.filled, true);
+          assert.strictEqual(unit.$iframe.style.height, '250px');
           unit.destroy();
         });
 
@@ -295,7 +296,7 @@ describe('verts', () => {
           const { unit } = mountUnit();
           unit.handleMessage({ origin: 'https://verts.example.com', data: { type: 'omega-vert:set-dimensions', height: 'NaN' } });
           unit.handleMessage({ origin: 'https://verts.example.com', data: { type: 'omega-vert:self-destruct' } });
-          expect(unit.filled).toBe(false);
+          assert.strictEqual(unit.filled, false);
           unit.destroy();
         });
 
@@ -305,7 +306,7 @@ describe('verts', () => {
           let clicked = null;
           const { unit } = mountUnit({ onClick: (detail) => { clicked = detail; } });
           unit.handleMessage({ origin: 'https://verts.example.com', data: { type: 'omega-vert:click', id: 'vert123' } });
-          expect(clicked).toStrictEqual({ id: 'vert123' });
+          assert.deepStrictEqual(clicked, { id: 'vert123' });
           unit.destroy();
         });
     }
@@ -323,13 +324,13 @@ describe('verts', () => {
       });
 
       await new Promise((resolve) => setTimeout(resolve, 80));
-      expect(noFill).toBe(true);
-      expect(unit.destroyed).toBe(true);
-      expect($host.styles.display, 'the host stays visible').toBe(undefined);
+      assert.strictEqual(noFill, true);
+      assert.strictEqual(unit.destroyed, true);
+      assert.strictEqual($host.styles.display, undefined, 'the host stays visible');
       const $promo = $host.children[$host.children.length - 1];
-      expect($promo.className).toBe('omega-vert-promo');
-      expect($promo.tag).toBe('iframe');
-      expect($promo.style.height, 'the promo fills the reserved size').toBe('250px');
+      assert.strictEqual($promo.className, 'omega-vert-promo');
+      assert.strictEqual($promo.tag, 'iframe');
+      assert.strictEqual($promo.style.height, '250px', 'the promo fills the reserved size');
     });
 
     test('Verts Module > house unit — no fill > a filled unit never no-fill collapses', async () => {
@@ -345,8 +346,8 @@ describe('verts', () => {
       unit.handleMessage({ origin: 'https://verts.example.com', data: { type: 'omega-vert:set-dimensions', height: 100 } });
 
       await new Promise((resolve) => setTimeout(resolve, 80));
-      expect(noFill).toBe(false);
-      expect(unit.destroyed).toBe(false);
+      assert.strictEqual(noFill, false);
+      assert.strictEqual(unit.destroyed, false);
       unit.destroy();
     });
 
@@ -358,9 +359,9 @@ describe('verts', () => {
       const $host = makeHost();
       let noFill = false;
       const result = getOmega().verts.renderHouse($host, { onNoFill: () => { noFill = true; } });
-      expect(result.lane).toBe('promo');
-      expect(noFill).toBe(true);
-      expect($host.children[0].className).toBe('omega-vert-promo');
+      assert.strictEqual(result.lane, 'promo');
+      assert.strictEqual(noFill, true);
+      assert.strictEqual($host.children[0].className, 'omega-vert-promo');
       getOmega().config.advertising = saved;
     });
 
@@ -380,7 +381,7 @@ describe('verts', () => {
             'data-omega-vert-id': 'promo1',
             'data-omega-vert-tags': ' dev, news ,',
           });
-          expect(getOmega().verts.parseElementOptions($el)).toStrictEqual({
+          assert.deepStrictEqual(getOmega().verts.parseElementOptions($el), {
             type: 'house',
             size: 'banner',
             vertId: 'promo1',
@@ -392,7 +393,7 @@ describe('verts', () => {
         test('Verts Module > element binding (data-omega-vert) > parseElementOptions defaults a bare element to a display unit', async () => {
           await beforeHook();
           await beforeEachHook();
-          expect(getOmega().verts.parseElementOptions(makeAdElement())).toStrictEqual({
+          assert.deepStrictEqual(getOmega().verts.parseElementOptions(makeAdElement()), {
             type: 'display',
             size: '',
             vertId: '',
@@ -407,12 +408,12 @@ describe('verts', () => {
           const verts = getOmega().verts;
           document.documentElement.setAttribute('data-bs-theme', 'dark');
 
-          expect(verts.pageTheme()).toBe('dark');
-          expect(verts.parseElementOptions(makeAdElement()).theme, 'the page theme reaches the frame').toBe('dark');
-          expect(verts.parseElementOptions(makeAdElement({ 'data-omega-vert-theme': 'light' })).theme, 'a host that pins its own theme keeps it').toBe('light');
+          assert.strictEqual(verts.pageTheme(), 'dark');
+          assert.strictEqual(verts.parseElementOptions(makeAdElement()).theme, 'dark', 'the page theme reaches the frame');
+          assert.strictEqual(verts.parseElementOptions(makeAdElement({ 'data-omega-vert-theme': 'light' })).theme, 'light', 'a host that pins its own theme keeps it');
 
           document.documentElement.removeAttribute('data-bs-theme');
-          expect(verts.pageTheme(), 'nothing stamped leaves the frame on the OS branch').toBe('');
+          assert.strictEqual(verts.pageTheme(), '', 'nothing stamped leaves the frame on the OS branch');
         });
 
         test('Verts Module > element binding (data-omega-vert) > the page theme rides BOTH lanes: the house serve URL and the promo document', async () => {
@@ -422,16 +423,16 @@ describe('verts', () => {
 
           const $house = makeAdElement({ 'data-omega-vert': 'house' });
           const house = await getOmega().verts.mount($house, { fillTimeout: 60000 });
-          expect(house.lane).toBe('house');
-          expect(house.unit.$iframe.src.includes('theme=dark'), 'the serve URL carries the page theme').toBeTruthy();
+          assert.strictEqual(house.lane, 'house');
+          assert.ok(house.unit.$iframe.src.includes('theme=dark'), 'the serve URL carries the page theme');
           house.unit.destroy();
 
           const saved = getOmega().config.advertising;
           getOmega().config.advertising = {}; // no source → the terminal promo lane
           const $promo = makeAdElement({ 'data-omega-vert': 'display' });
           const promo = await getOmega().verts.mount($promo, {});
-          expect(promo.lane).toBe('promo');
-          expect(promo.unit.$iframe.srcdoc.includes('<html lang="en" data-theme="dark">'), 'the promo document is stamped dark').toBeTruthy();
+          assert.strictEqual(promo.lane, 'promo');
+          assert.ok(promo.unit.$iframe.srcdoc.includes('<html lang="en" data-theme="dark">'), 'the promo document is stamped dark');
 
           getOmega().config.advertising = saved;
           promo.unit.destroy();
@@ -457,15 +458,15 @@ describe('verts', () => {
           const $pinned = makeAdElement({ 'data-omega-vert': 'display', 'data-omega-vert-theme': 'light' });
           const free = await getOmega().verts.mount($free, {});
           const pinned = await getOmega().verts.mount($pinned, {});
-          expect(free.unit.$iframe.srcdoc.includes('data-theme="light"')).toBeTruthy();
+          assert.ok(free.unit.$iframe.srcdoc.includes('data-theme="light"'));
 
           // the user flips the page to dark
           document.documentElement.setAttribute('data-bs-theme', 'dark');
           observers.forEach((observer) => observer.callback([]));
 
-          expect(free.unit.$iframe.srcdoc.includes('<html lang="en" data-theme="dark">'), 'the live frame re-stamps, no network').toBeTruthy();
-          expect(pinned.unit.$iframe.srcdoc.includes('<html lang="en" data-theme="light">'), 'the pinned frame is untouched').toBeTruthy();
-          expect(observers[0].options.attributeFilter[0], 'one attribute is watched').toBe('data-bs-theme');
+          assert.ok(free.unit.$iframe.srcdoc.includes('<html lang="en" data-theme="dark">'), 'the live frame re-stamps, no network');
+          assert.ok(pinned.unit.$iframe.srcdoc.includes('<html lang="en" data-theme="light">'), 'the pinned frame is untouched');
+          assert.strictEqual(observers[0].options.attributeFilter[0], 'data-bs-theme', 'one attribute is watched');
 
           free.unit.destroy();
           pinned.unit.destroy();
@@ -483,13 +484,13 @@ describe('verts', () => {
             'data-omega-vert-tags': 'dev',
           });
           const result = await getOmega().verts.mount($el, { fillTimeout: 60000 });
-          expect(result.lane).toBe('house');
-          expect(result.unit.$iframe.src.includes('tags=dev'), 'attribute tags ride the serve URL').toBeTruthy();
-          expect(result.unit.$iframe.src.includes('height=150'), 'attribute size resolves the preset').toBeTruthy();
+          assert.strictEqual(result.lane, 'house');
+          assert.ok(result.unit.$iframe.src.includes('tags=dev'), 'attribute tags ride the serve URL');
+          assert.ok(result.unit.$iframe.src.includes('height=150'), 'attribute size resolves the preset');
 
           // Second mount is a no-op — the element never double-mounts
-          expect(await getOmega().verts.mount($el, { fillTimeout: 60000 })).toBe(null);
-          expect($el.children.length).toBe(1);
+          assert.strictEqual(await getOmega().verts.mount($el, { fillTimeout: 60000 }), null);
+          assert.strictEqual($el.children.length, 1);
           result.unit.destroy();
         });
 
@@ -498,7 +499,7 @@ describe('verts', () => {
           await beforeEachHook();
           const $el = makeAdElement({ 'data-omega-vert': 'house', 'data-omega-vert-id': 'attr-ad' });
           const result = await getOmega().verts.mount($el, { vertId: 'opt-ad', fillTimeout: 60000 });
-          expect(result.unit.$iframe.src.includes('vertId=opt-ad'), 'passed option beats the attribute').toBeTruthy();
+          assert.ok(result.unit.$iframe.src.includes('vertId=opt-ad'), 'passed option beats the attribute');
           result.unit.destroy();
         });
 
@@ -512,13 +513,13 @@ describe('verts', () => {
           const root = { querySelectorAll: () => [$a, $b] };
 
           const mounted = getOmega().verts.bind(root);
-          expect(mounted).toStrictEqual([$a, $b]);
+          assert.deepStrictEqual(mounted, [$a, $b]);
 
           // Re-bind mounts nothing new
-          expect(getOmega().verts.bind(root)).toStrictEqual([]);
+          assert.deepStrictEqual(getOmega().verts.bind(root), []);
 
           await new Promise((resolve) => setTimeout(resolve, 5));
-          expect($a.children[0].className, 'the exhausted ladder rendered the promo').toBe('omega-vert-promo');
+          assert.strictEqual($a.children[0].className, 'omega-vert-promo', 'the exhausted ladder rendered the promo');
           getOmega().config.advertising = saved;
         });
 
@@ -538,18 +539,18 @@ describe('verts', () => {
 
           try {
             const $el = makeAdElement({ 'data-omega-vert': 'house' });
-            expect(getOmega().verts.mount($el), 'lazy mounts return nothing yet').toBe(null);
-            expect(observed, 'the host is observed, not rendered').toBe($el);
-            expect($el.children.length, 'no lane ran, not even the promo').toBe(0);
+            assert.strictEqual(getOmega().verts.mount($el), null, 'lazy mounts return nothing yet');
+            assert.strictEqual(observed, $el, 'the host is observed, not rendered');
+            assert.strictEqual($el.children.length, 0, 'no lane ran, not even the promo');
 
             // Out of view → still nothing
             callback([{ isIntersecting: false }]);
-            expect($el.children.length).toBe(0);
+            assert.strictEqual($el.children.length, 0);
 
             // Near the viewport → the ladder runs and ends at the promo
             callback([{ isIntersecting: true }]);
             await new Promise((resolve) => setTimeout(resolve, 5));
-            expect($el.children[0].className).toBe('omega-vert-promo');
+            assert.strictEqual($el.children[0].className, 'omega-vert-promo');
           } finally {
             delete global.IntersectionObserver;
             getOmega().config.advertising = saved;
@@ -578,7 +579,7 @@ describe('verts', () => {
           $host.clientWidth = 200;
           const result = getOmega().verts.renderPromo($host, { size: 'skyscraper' });
 
-          expect(result.unit.$iframe.srcdoc.includes('flex-direction: column;'), 'the skyscraper promo stacks').toBeTruthy();
+          assert.ok(result.unit.$iframe.srcdoc.includes('flex-direction: column;'), 'the skyscraper promo stacks');
           result.unit.destroy();
         });
 
@@ -587,21 +588,21 @@ describe('verts', () => {
           await beforeEachHook();
           const { $host, unit, result } = mountPromo({ size: 'leaderboard' });
 
-          expect(result.lane).toBe('promo');
+          assert.strictEqual(result.lane, 'promo');
           const $promo = $host.children[0];
-          expect($promo).toBe(unit.$iframe);
-          expect($promo.tag).toBe('iframe');
-          expect($promo.className).toBe('omega-vert-promo');
-          expect($promo.getAttribute('src'), 'never a network src').toBe(null);
-          expect($promo.getAttribute('title')).toBe('Sponsored');
-          expect($promo.getAttribute('frameborder')).toBe('0');
-          expect($promo.getAttribute('scrolling')).toBe('no');
-          expect($promo.getAttribute('allowtransparency')).toBe('true');
-          expect($promo.getAttribute('sandbox')).toBe(vertsModule.PROMO_SANDBOX);
-          expect(!vertsModule.PROMO_SANDBOX.includes('allow-same-origin'), 'a srcdoc frame never gets this origin').toBeTruthy();
-          expect(vertsModule.IFRAME_SANDBOX.includes('allow-same-origin'), 'the house lane keeps its set').toBeTruthy();
-          expect($promo.style.height, 'fills the reserved size').toBe('90px');
-          expect($host.styles['max-height'], 'the host is capped like a real unit').toBe('90px');
+          assert.strictEqual($promo, unit.$iframe);
+          assert.strictEqual($promo.tag, 'iframe');
+          assert.strictEqual($promo.className, 'omega-vert-promo');
+          assert.strictEqual($promo.getAttribute('src'), null, 'never a network src');
+          assert.strictEqual($promo.getAttribute('title'), 'Sponsored');
+          assert.strictEqual($promo.getAttribute('frameborder'), '0');
+          assert.strictEqual($promo.getAttribute('scrolling'), 'no');
+          assert.strictEqual($promo.getAttribute('allowtransparency'), 'true');
+          assert.strictEqual($promo.getAttribute('sandbox'), vertsModule.PROMO_SANDBOX);
+          assert.ok(!vertsModule.PROMO_SANDBOX.includes('allow-same-origin'), 'a srcdoc frame never gets this origin');
+          assert.ok(vertsModule.IFRAME_SANDBOX.includes('allow-same-origin'), 'the house lane keeps its set');
+          assert.strictEqual($promo.style.height, '90px', 'fills the reserved size');
+          assert.strictEqual($host.styles['max-height'], '90px', 'the host is capped like a real unit');
           unit.destroy();
         });
 
@@ -613,21 +614,21 @@ describe('verts', () => {
           // The destination is the UTM-tagged promo url, escaped for the attribute
           const href = vertsModule.promoHref('rectangle', 'test').replace(/&/g, '&amp;');
 
-          expect(doc.startsWith('<!DOCTYPE html>'), 'a complete document').toBeTruthy();
-          expect(doc.includes('Built with OMEGA')).toBeTruthy();
-          expect(doc.includes('omegajs.dev')).toBeTruthy();
-          expect(doc.includes('<svg'), 'the mark is inline svg').toBeTruthy();
-          expect(doc.includes(`href="${href}"`)).toBeTruthy();
-          expect(doc.includes('target="_blank"')).toBeTruthy();
-          expect(doc.includes('rel="noopener noreferrer sponsored"'), 'the served unit link contract').toBeTruthy();
-          expect(doc.includes(vertsModule.MESSAGE_DIMENSIONS), 'reports its height').toBeTruthy();
-          expect(doc.includes(vertsModule.MESSAGE_CLICK), 'forwards clicks').toBeTruthy();
-          expect(doc.includes('window.parent.postMessage')).toBeTruthy();
-          expect(doc.includes(JSON.stringify(global.window.location.origin)), 'messages are aimed at the host origin').toBeTruthy();
+          assert.ok(doc.startsWith('<!DOCTYPE html>'), 'a complete document');
+          assert.ok(doc.includes('Built with OMEGA'));
+          assert.ok(doc.includes('omegajs.dev'));
+          assert.ok(doc.includes('<svg'), 'the mark is inline svg');
+          assert.ok(doc.includes(`href="${href}"`));
+          assert.ok(doc.includes('target="_blank"'));
+          assert.ok(doc.includes('rel="noopener noreferrer sponsored"'), 'the served unit link contract');
+          assert.ok(doc.includes(vertsModule.MESSAGE_DIMENSIONS), 'reports its height');
+          assert.ok(doc.includes(vertsModule.MESSAGE_CLICK), 'forwards clicks');
+          assert.ok(doc.includes('window.parent.postMessage'));
+          assert.ok(doc.includes(JSON.stringify(global.window.location.origin)), 'messages are aimed at the host origin');
 
           // The promo link is the ONLY url in the document: nothing loads
           const urls = doc.match(/(?:src|href)="(https?:[^"]*)"/g) || [];
-          expect(urls, 'no external asset, no request').toStrictEqual([`href="${href}"`]);
+          assert.deepStrictEqual(urls, [`href="${href}"`], 'no external asset, no request');
           unit.destroy();
         });
 
@@ -640,10 +641,10 @@ describe('verts', () => {
           // (the mount already set 250px, so the clamp assertion alone could pass
           // against a handler that does nothing)
           speak(unit, { type: vertsModule.MESSAGE_DIMENSIONS, id: vertsModule.PROMO_ID, height: 120 });
-          expect(unit.$iframe.style.height, 'an in-range report resizes').toBe('120px');
+          assert.strictEqual(unit.$iframe.style.height, '120px', 'an in-range report resizes');
 
           speak(unit, { type: vertsModule.MESSAGE_DIMENSIONS, id: vertsModule.PROMO_ID, height: 9000 });
-          expect(unit.$iframe.style.height, 'an oversized report clamps to the preset').toBe('250px');
+          assert.strictEqual(unit.$iframe.style.height, '250px', 'an oversized report clamps to the preset');
           unit.destroy();
         });
 
@@ -654,7 +655,7 @@ describe('verts', () => {
 
           speak(unit, { type: vertsModule.MESSAGE_DIMENSIONS, height: 120 }, { name: 'other-frame' });
           unit.handleMessage({ origin: 'null', data: { type: vertsModule.MESSAGE_DIMENSIONS, height: 120 } });
-          expect(unit.$iframe.style.height, 'the mount height stands').toBe('250px');
+          assert.strictEqual(unit.$iframe.style.height, '250px', 'the mount height stands');
           unit.destroy();
         });
 
@@ -670,13 +671,13 @@ describe('verts', () => {
           result.unit.$iframe.contentWindow = { name: 'promo-frame' };
 
           speak(result.unit, { type: vertsModule.MESSAGE_CLICK, id: vertsModule.PROMO_ID });
-          expect(clicked).toStrictEqual({ id: vertsModule.PROMO_ID });
+          assert.deepStrictEqual(clicked, { id: vertsModule.PROMO_ID });
 
           // A destroyed unit is inert
           clicked = null;
           result.unit.destroy();
           speak(result.unit, { type: vertsModule.MESSAGE_CLICK, id: vertsModule.PROMO_ID });
-          expect(clicked).toBe(null);
+          assert.strictEqual(clicked, null);
         });
 
         test('Verts Module > the terminal promo lane > a short slot drops the pitch line so the copy never overflows', async () => {
@@ -684,10 +685,10 @@ describe('verts', () => {
           await beforeEachHook();
           const short = vertsModule.buildPromo(90).srcdoc;
           const tall = vertsModule.buildPromo(250).srcdoc;
-          expect(!short.includes('full-stack JavaScript framework')).toBeTruthy();
-          expect(short.includes('Built with OMEGA')).toBeTruthy();
-          expect(short.includes('omegajs.dev')).toBeTruthy();
-          expect(tall.includes('full-stack JavaScript framework')).toBeTruthy();
+          assert.ok(!short.includes('full-stack JavaScript framework'));
+          assert.ok(short.includes('Built with OMEGA'));
+          assert.ok(short.includes('omegajs.dev'));
+          assert.ok(tall.includes('full-stack JavaScript framework'));
         });
 
         test('Verts Module > the terminal promo lane > carries the resolved theme across the frame boundary, literals either way', async () => {
@@ -696,19 +697,19 @@ describe('verts', () => {
           const dark = vertsModule.buildPromo(250, 'dark').srcdoc;
           const unthemed = vertsModule.buildPromo(250).srcdoc;
 
-          expect(dark.includes('<html lang="en" data-theme="dark">')).toBeTruthy();
-          expect(unthemed.includes('<html lang="en">'), 'no theme follows the OS').toBeTruthy();
-          expect(unthemed.includes('prefers-color-scheme: dark')).toBeTruthy();
-          expect(!dark.includes('var(--omega-surface'), 'page tokens do not cross the boundary').toBeTruthy();
-          expect(dark.includes('#16181d'), 'literal colours only').toBeTruthy();
+          assert.ok(dark.includes('<html lang="en" data-theme="dark">'));
+          assert.ok(unthemed.includes('<html lang="en">'), 'no theme follows the OS');
+          assert.ok(unthemed.includes('prefers-color-scheme: dark'));
+          assert.ok(!dark.includes('var(--omega-surface'), 'page tokens do not cross the boundary');
+          assert.ok(dark.includes('#16181d'), 'literal colours only');
         });
 
         test('Verts Module > the terminal promo lane > an unsized unit gets the minimum promo height', async () => {
           await beforeHook();
           await beforeEachHook();
           const { unit, $host } = mountPromo({});
-          expect(unit.$iframe.style.height).toBe('90px');
-          expect($host.styles['max-height'], 'an unsized host stays uncapped').toBe(undefined);
+          assert.strictEqual(unit.$iframe.style.height, '90px');
+          assert.strictEqual($host.styles['max-height'], undefined, 'an unsized host stays uncapped');
           unit.destroy();
         });
 
@@ -731,7 +732,7 @@ describe('verts', () => {
             targetOrigin: 'https://host.example',
           });
 
-          expect(promo, 'the promo takes the same pipeline a served vert takes').toBe(direct);
+          assert.strictEqual(promo, direct, 'the promo takes the same pipeline a served vert takes');
         });
 
         test('Verts Module > the terminal promo lane > wears the media-row look: thumb, copy, hairline, label + cta, content-sized', async () => {
@@ -739,14 +740,14 @@ describe('verts', () => {
           await beforeEachHook();
           const doc = vertsModule.buildPromo(250).srcdoc;
 
-          expect(doc.includes('class="omega-vert-row"'), 'the media row').toBeTruthy();
-          expect(doc.includes('class="omega-vert-thumb"'), 'thumbnail slot').toBeTruthy();
-          expect(doc.includes('class="omega-vert-rule"'), 'the hairline').toBeTruthy();
-          expect(doc.includes('class="omega-vert-foot"'), 'the bottom row').toBeTruthy();
-          expect(doc.includes('<span class="omega-vert-label">Sponsored</span>'), 'the muted sponsored label').toBeTruthy();
-          expect(doc.includes('<span class="omega-vert-button">Visit omegajs.dev</span>'), 'the accent cta button').toBeTruthy();
-          expect(doc.includes('#4f46e5'), 'the promo passes the omega indigo accent').toBeTruthy();
-          expect(!/height: \d+px/.test(doc.replace(/height: 32px|height: 56px|height: 1px/g, '')), 'content-sized: no reserved height is baked into the card').toBeTruthy();
+          assert.ok(doc.includes('class="omega-vert-row"'), 'the media row');
+          assert.ok(doc.includes('class="omega-vert-thumb"'), 'thumbnail slot');
+          assert.ok(doc.includes('class="omega-vert-rule"'), 'the hairline');
+          assert.ok(doc.includes('class="omega-vert-foot"'), 'the bottom row');
+          assert.ok(doc.includes('<span class="omega-vert-label">Sponsored</span>'), 'the muted sponsored label');
+          assert.ok(doc.includes('<span class="omega-vert-button">Visit omegajs.dev</span>'), 'the accent cta button');
+          assert.ok(doc.includes('#4f46e5'), 'the promo passes the omega indigo accent');
+          assert.ok(!/height: \d+px/.test(doc.replace(/height: 32px|height: 56px|height: 1px/g, '')), 'content-sized: no reserved height is baked into the card');
         });
 
         test('Verts Module > the terminal promo lane > un-hides a host a failed lane left behind and recaps it to its own size', async () => {
@@ -757,8 +758,8 @@ describe('verts', () => {
           $host.style.setProperty('max-height', '600px');
 
           const result = getOmega().verts.renderPromo($host, { size: 'rectangle' });
-          expect($host.styles.display).toBe(undefined);
-          expect($host.styles['max-height']).toBe('250px');
+          assert.strictEqual($host.styles.display, undefined);
+          assert.strictEqual($host.styles['max-height'], '250px');
           result.unit.destroy();
         });
     }
@@ -775,9 +776,9 @@ describe('verts', () => {
 
       const now = Date.now();
       unit.lastLoadedAt = now - 1000 * 60 * 11;
-      expect(unit.isStale(now)).toBe(true);
+      assert.strictEqual(unit.isStale(now), true);
       unit.lastLoadedAt = now - 1000 * 60 * 9;
-      expect(unit.isStale(now)).toBe(false);
+      assert.strictEqual(unit.isStale(now), false);
       unit.destroy();
     });
 
@@ -795,17 +796,17 @@ describe('verts', () => {
       // Not filled yet → no recovery reload
       unit.lastLoadedAt = 0;
       unit.recover();
-      expect(reloads).toBe(0);
+      assert.strictEqual(reloads, 0);
 
       // Filled + stale → reload
       unit.filled = true;
       unit.recover();
-      expect(reloads).toBe(1);
+      assert.strictEqual(reloads, 1);
 
       // Filled + fresh → no reload
       unit.lastLoadedAt = Date.now();
       unit.recover();
-      expect(reloads).toBe(1);
+      assert.strictEqual(reloads, 1);
       unit.destroy();
     });
 
@@ -824,12 +825,12 @@ describe('verts', () => {
       // Poll for two ticks under a generous ceiling: a loaded machine delays
       // the timer, and the promise is that it fires, not how fast
       for (const deadline = Date.now() + 2000; reloads < 2 && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 5));
-      expect(reloads >= 2, `rotation never reached two ticks (${reloads})`).toBeTruthy();
+      assert.ok(reloads >= 2, `rotation never reached two ticks (${reloads})`);
 
       unit.destroy();
       const after = reloads;
       await new Promise((resolve) => setTimeout(resolve, 60));
-      expect(reloads, 'destroy stops rotation').toBe(after);
+      assert.strictEqual(reloads, after, 'destroy stops rotation');
     });
 
     test('Verts Module > house unit — host-owned lifecycle > reload re-arms the fill timer with a fresh cache-busted URL', async () => {
@@ -846,12 +847,12 @@ describe('verts', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
       unit.fillTimeout = 30;
       unit.reload('stale');
-      expect(unit.filled, 'reload resets fill state').toBe(false);
-      expect(unit.$iframe.src, 'fresh serve URL').not.toBe(firstSrc);
+      assert.strictEqual(unit.filled, false, 'reload resets fill state');
+      assert.notStrictEqual(unit.$iframe.src, firstSrc, 'fresh serve URL');
 
       // The re-armed fill timer tears down an unanswered reload
       await new Promise((resolve) => setTimeout(resolve, 80));
-      expect(unit.destroyed).toBe(true);
+      assert.strictEqual(unit.destroyed, true);
     });
 
     // #44 — auto-UTM on the destination + host-side click analytics (no forward page)
@@ -887,12 +888,12 @@ describe('verts', () => {
           await beforeEachHook();
           const href = promoHrefOf(vertsModule.buildPromo(90, '', 'leaderboard', 0, 'test').srcdoc);
 
-          expect(href.origin + href.pathname).toBe('https://omegajs.dev/');
-          expect(href.searchParams.get('utm_source'), 'the host brand id').toBe('test');
-          expect(href.searchParams.get('utm_medium')).toBe('omega-vert');
-          expect(href.searchParams.get('utm_campaign')).toBe('omega-promo');
-          expect(href.searchParams.get('utm_content')).toBe('leaderboard');
-          expect([...href.searchParams.keys()].length, 'only the utm set rides along').toBe(4);
+          assert.strictEqual(href.origin + href.pathname, 'https://omegajs.dev/');
+          assert.strictEqual(href.searchParams.get('utm_source'), 'test', 'the host brand id');
+          assert.strictEqual(href.searchParams.get('utm_medium'), 'omega-vert');
+          assert.strictEqual(href.searchParams.get('utm_campaign'), 'omega-promo');
+          assert.strictEqual(href.searchParams.get('utm_content'), 'leaderboard');
+          assert.strictEqual([...href.searchParams.keys()].length, 4, 'only the utm set rides along');
         });
 
         test('Verts Module > click tracking + utm > an unsized promo slot carries no utm_content', async () => {
@@ -900,8 +901,8 @@ describe('verts', () => {
           await beforeEachHook();
           const href = promoHrefOf(vertsModule.buildPromo(250).srcdoc);
 
-          expect(href.searchParams.get('utm_content')).toBe(null);
-          expect(href.searchParams.get('utm_medium')).toBe('omega-vert');
+          assert.strictEqual(href.searchParams.get('utm_content'), null);
+          assert.strictEqual(href.searchParams.get('utm_medium'), 'omega-vert');
         });
 
         test('Verts Module > click tracking + utm > a mounted promo tags utm_source with the HOST brand id, not the host page', async () => {
@@ -911,7 +912,7 @@ describe('verts', () => {
           const result = getOmega().verts.renderPromo($host, { size: 'rectangle' });
           const href = promoHrefOf(result.unit.$iframe.srcdoc);
 
-          expect(href.searchParams.get('utm_source'), 'the config brand.id').toBe('test');
+          assert.strictEqual(href.searchParams.get('utm_source'), 'test', 'the config brand.id');
           result.unit.destroy();
         });
 
@@ -925,7 +926,7 @@ describe('verts', () => {
           const result = getOmega().verts.renderPromo($host, { size: 'rectangle' });
           const href = promoHrefOf(result.unit.$iframe.srcdoc);
 
-          expect(href.searchParams.get('utm_source'), 'the parent host fallback').toBe('localhost');
+          assert.strictEqual(href.searchParams.get('utm_source'), 'localhost', 'the parent host fallback');
           result.unit.destroy();
           getOmega().config.brand = saved;
         });
@@ -940,7 +941,7 @@ describe('verts', () => {
           });
 
           const serve = new URL(unit.$iframe.src);
-          expect(serve.searchParams.get('brand'), 'the config brand.id').toBe('test');
+          assert.strictEqual(serve.searchParams.get('brand'), 'test', 'the config brand.id');
           unit.destroy();
         });
 
@@ -956,7 +957,7 @@ describe('verts', () => {
             fillTimeout: 60000,
           });
 
-          expect(new URL(unit.$iframe.src).searchParams.get('brand')).toBe(null);
+          assert.strictEqual(new URL(unit.$iframe.src).searchParams.get('brand'), null);
           unit.destroy();
           getOmega().config.brand = saved;
         });
@@ -976,9 +977,9 @@ describe('verts', () => {
             });
           });
 
-          expect(calls.length, 'exactly one event per click').toBe(1);
-          expect(calls[0].name).toBe('vert_click');
-          expect(calls[0].params).toStrictEqual({
+          assert.strictEqual(calls.length, 1, 'exactly one event per click');
+          assert.strictEqual(calls[0].name, 'vert_click');
+          assert.deepStrictEqual(calls[0].params, {
             vert_id: vertsModule.PROMO_ID,
             vert_lane: 'promo',
             vert_campaign: 'omega-promo',
@@ -1003,9 +1004,9 @@ describe('verts', () => {
             unit.handleMessage({ origin: 'https://verts.example.com', data: { type: vertsModule.MESSAGE_CLICK, id: 'vert123' } });
           });
 
-          expect(calls.length, 'exactly one event per click').toBe(1);
-          expect(calls[0].name).toBe('vert_click');
-          expect(calls[0].params).toStrictEqual({
+          assert.strictEqual(calls.length, 1, 'exactly one event per click');
+          assert.strictEqual(calls[0].name, 'vert_click');
+          assert.deepStrictEqual(calls[0].params, {
             vert_id: 'vert123',
             vert_lane: 'house',
             vert_campaign: 'vert123',
@@ -1031,7 +1032,7 @@ describe('verts', () => {
             unit.handleMessage({ origin: 'https://evil.example', data: { type: vertsModule.MESSAGE_CLICK, id: 'vert123' } });
           });
 
-          expect(calls.length).toBe(0);
+          assert.strictEqual(calls.length, 0);
           unit.destroy();
         });
     }
@@ -1058,7 +1059,7 @@ describe('verts', () => {
       for (const [type, slot] of Object.entries(expected)) {
         const format = vertsModule.ADSENSE_FORMATS[type];
         const $ins = verts._buildIns(adsense, type, format, {});
-        expect($ins.getAttribute('data-ad-slot'), `${type} slot`).toBe(slot);
+        assert.strictEqual($ins.getAttribute('data-ad-slot'), slot, `${type} slot`);
       }
     });
 
@@ -1067,7 +1068,7 @@ describe('verts', () => {
       await beforeEachHook();
       const format = vertsModule.ADSENSE_FORMATS.display;
       const $ins = getOmega().verts._buildIns({ client: 'ca-pub-test' }, 'display', format, {});
-      expect($ins.getAttribute('data-ad-slot')).toBe(null);
+      assert.strictEqual($ins.getAttribute('data-ad-slot'), null);
     });
   }
 });

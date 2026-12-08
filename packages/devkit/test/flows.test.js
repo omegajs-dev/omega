@@ -5,7 +5,8 @@
 // via its own seam (setBrowserOpener) so nothing ever launches. Poll
 // intervals are shrunk to keep the suite fast.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const prompt = require('../src/prompt');
 const flows = require('../src/flows');
 const { makeStreams, waitForOutput } = require('../src/test/prompt-streams');
@@ -20,14 +21,14 @@ describe('flows', () => {
   test('getPromptStreams returns process stdio by default and the seam when set', (t) => {
     t.after(afterEachHook);
     const bare = prompt.getPromptStreams();
-    expect(bare.input).toBe(process.stdin);
-    expect(bare.output).toBe(process.stdout);
+    assert.strictEqual(bare.input, process.stdin);
+    assert.strictEqual(bare.output, process.stdout);
 
     const streams = makeStreams({ tty: true });
     prompt.setPromptStreams(streams);
     const seamed = prompt.getPromptStreams();
-    expect(seamed.input).toBe(streams.input);
-    expect(seamed.output).toBe(streams.output);
+    assert.strictEqual(seamed.input, streams.input);
+    assert.strictEqual(seamed.output, streams.output);
   });
 
   // === openBrowser ===
@@ -35,8 +36,8 @@ describe('flows', () => {
     t.after(afterEachHook);
     const opened = [];
     flows.setBrowserOpener(async (url) => { opened.push(url); return true; });
-    expect(await flows.openBrowser('https://example.com')).toBe(true);
-    expect(opened).toStrictEqual(['https://example.com']);
+    assert.strictEqual(await flows.openBrowser('https://example.com'), true);
+    assert.deepStrictEqual(opened, ['https://example.com']);
   });
 
   // === withSpinner ===
@@ -45,15 +46,15 @@ describe('flows', () => {
     const streams = makeStreams({ tty: false });
     prompt.setPromptStreams(streams);
     const result = await flows.withSpinner('Crunching', async () => 42, { indent: '' });
-    expect(result).toBe(42);
-    expect(streams.getRendered().includes('Crunching...')).toBeTruthy();
+    assert.strictEqual(result, 42);
+    assert.ok(streams.getRendered().includes('Crunching...'));
   });
 
   test('withSpinner rethrows and still clears its spinner', async (t) => {
     t.after(afterEachHook);
     const streams = makeStreams({ tty: true });
     prompt.setPromptStreams(streams);
-    await expect((() => flows.withSpinner('Doomed', async () => { throw new Error('boom'); }))()).rejects.toThrow(/boom/);
+    await assert.rejects((() => flows.withSpinner('Doomed', async () => { throw new Error('boom'); }))(), { message: /boom/ });
   });
 
   // === pollWithSpinner — non-interactive ===
@@ -61,7 +62,7 @@ describe('flows', () => {
     t.after(afterEachHook);
     prompt.setPromptStreams(makeStreams({ tty: false }));
     const result = await flows.pollWithSpinner({ manualOnly: true, message: 'Waiting' });
-    expect(result).toStrictEqual({ success: false, skipped: true });
+    assert.deepStrictEqual(result, { success: false, skipped: true });
   });
 
   test('pollWithSpinner without a TTY polls quietly until the check is done', async (t) => {
@@ -73,8 +74,8 @@ describe('flows', () => {
       intervalMs: 20,
       message: 'Propagating',
     });
-    expect(result).toStrictEqual({ success: true, result: 'ready' });
-    expect(calls).toBe(3);
+    assert.deepStrictEqual(result, { success: true, result: 'ready' });
+    assert.strictEqual(calls, 3);
   });
 
   test('pollWithSpinner surfaces a check error as failure', async (t) => {
@@ -84,7 +85,7 @@ describe('flows', () => {
       check: async () => { throw new Error('api down'); },
       intervalMs: 20,
     });
-    expect(result).toStrictEqual({ success: false, error: 'api down' });
+    assert.deepStrictEqual(result, { success: false, error: 'api down' });
   });
 
   test('pollWithSpinner surfaces done-with-error as failure', async (t) => {
@@ -94,7 +95,7 @@ describe('flows', () => {
       check: async () => ({ done: true, error: 'zone rejected' }),
       intervalMs: 20,
     });
-    expect(result).toStrictEqual({ success: false, error: 'zone rejected' });
+    assert.deepStrictEqual(result, { success: false, error: 'zone rejected' });
   });
 
   // === pollWithSpinner — interactive keypress controls ===
@@ -110,7 +111,7 @@ describe('flows', () => {
     await waitForOutput(streams, '(s)=skip');
     streams.input.write('s');
     const result = await running;
-    expect(result).toStrictEqual({ success: false, skipped: true });
+    assert.deepStrictEqual(result, { success: false, skipped: true });
   });
 
   test('pollWithSpinner: ENTER in manual mode means done', async (t) => {
@@ -121,7 +122,7 @@ describe('flows', () => {
     await waitForOutput(streams, '(enter)=done');
     streams.input.write('\r');
     const result = await running;
-    expect(result).toStrictEqual({ success: true });
+    assert.deepStrictEqual(result, { success: true });
   });
 
   test('pollWithSpinner: ENTER forces an immediate re-check', async (t) => {
@@ -137,8 +138,8 @@ describe('flows', () => {
     await waitForOutput(streams, '(enter)=check now');
     streams.input.write('\r');
     const result = await running;
-    expect(result).toStrictEqual({ success: true, result: 'ok' });
-    expect(calls).toBe(2);
+    assert.deepStrictEqual(result, { success: true, result: 'ok' });
+    assert.strictEqual(calls, 2);
   });
 
   // === openBrowserAndPoll ===
@@ -152,8 +153,8 @@ describe('flows', () => {
       promptMessage: 'Create the thing',
       waitMessage: 'Waiting',
     });
-    expect(result).toStrictEqual({ success: false, skipped: true });
-    expect(opened).toBe(false);
+    assert.deepStrictEqual(result, { success: false, skipped: true });
+    assert.strictEqual(opened, false);
   });
 
   test('openBrowserAndPoll: Enter opens the URL (synonymous gate); (s) at the poll skips', async (t) => {
@@ -175,8 +176,8 @@ describe('flows', () => {
     await waitForOutput(streams, '(enter)=check now');
     streams.input.write('s');
     const result = await running;
-    expect(result).toStrictEqual({ success: false, skipped: true });
-    expect(opened, 'Enter opened the URL before the poll').toStrictEqual(['https://example.com/setup']);
+    assert.deepStrictEqual(result, { success: false, skipped: true });
+    assert.deepStrictEqual(opened, ['https://example.com/setup'], 'Enter opened the URL before the poll');
   });
 
   test('openBrowserAndPoll: Enter → opens the URL and polls to success', async (t) => {
@@ -195,7 +196,7 @@ describe('flows', () => {
     await waitForOutput(streams, 'Press Enter to open this page'); // default label
     streams.input.write('\r');
     const result = await running;
-    expect(result).toStrictEqual({ success: true, result: { id: 'thing_1' } });
-    expect(opened).toStrictEqual(['https://example.com/setup']);
+    assert.deepStrictEqual(result, { success: true, result: { id: 'thing_1' } });
+    assert.deepStrictEqual(opened, ['https://example.com/setup']);
   });
 });

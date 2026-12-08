@@ -9,7 +9,8 @@
  * and only a cold tool CALL would spawn one.
  */
 
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -85,14 +86,14 @@ describe('router', () => {
   });
 
   test('the tool list is the meta-tools plus the active upstreams only', async () => {
-    expect(await toolNames()).toStrictEqual([...META, 'fixture-auto__echo', 'fixture-auto__ping']);
+    assert.deepStrictEqual(await toolNames(), [...META, 'fixture-auto__echo', 'fixture-auto__ping']);
   });
 
   test('router__list_upstreams reports every layer with its disk and session state', async () => {
     const rows = JSON.parse((await callMeta('router__list_upstreams', {})).text);
     const byName = Object.fromEntries(rows.map((row) => [row.name, row]));
 
-    expect(byName['fixture-auto']).toStrictEqual({
+    assert.deepStrictEqual(byName['fixture-auto'], {
       name: 'fixture-auto',
       enabled_on_disk: true,
       default: 'auto',
@@ -104,52 +105,52 @@ describe('router', () => {
       tool_count: 2,
       last_error: null,
     });
-    expect(byName['fixture-ondemand'].active_this_session, 'on-demand upstreams start inactive').toBe(false);
-    expect(byName['fixture-off'].enabled_on_disk).toBe(false);
-    expect(byName['fixture-locked'].locked, 'the locked state is visible from inside a chat').toBe(true);
+    assert.strictEqual(byName['fixture-ondemand'].active_this_session, false, 'on-demand upstreams start inactive');
+    assert.strictEqual(byName['fixture-off'].enabled_on_disk, false);
+    assert.strictEqual(byName['fixture-locked'].locked, true, 'the locked state is visible from inside a chat');
 
     // The shipped defaults are present and each one was turned off by its
     // single-key overlay — the layering, end to end through a real process.
     for (const name of Object.keys(registry.loadUpstreams(BUNDLED_ONLY))) {
-      expect(byName[name].enabled_on_disk, `${name} should be off via the overlay`).toBe(false);
-      expect(byName[name].tool_count > 0, `${name} should still carry its bundled tools cache`).toBeTruthy();
+      assert.strictEqual(byName[name].enabled_on_disk, false, `${name} should be off via the overlay`);
+      assert.ok(byName[name].tool_count > 0, `${name} should still carry its bundled tools cache`);
     }
   });
 
   test('enable/disable is a per-session round-trip on the visible tool list', async () => {
     const enabled = await callMeta('router__enable_upstream', { name: 'fixture-ondemand' });
-    expect(enabled.isError).toBe(false);
-    expect(enabled.text).toMatch(/Enabled "fixture-ondemand" for this session \(2 tools\)/);
-    expect(await toolNames()).toStrictEqual([...META, 'fixture-auto__echo', 'fixture-auto__ping', 'fixture-ondemand__echo', 'fixture-ondemand__ping']);
+    assert.strictEqual(enabled.isError, false);
+    assert.match(enabled.text, /Enabled "fixture-ondemand" for this session \(2 tools\)/);
+    assert.deepStrictEqual(await toolNames(), [...META, 'fixture-auto__echo', 'fixture-auto__ping', 'fixture-ondemand__echo', 'fixture-ondemand__ping']);
 
     const disabled = await callMeta('router__disable_upstream', { name: 'fixture-ondemand' });
-    expect(disabled.isError).toBe(false);
-    expect(await toolNames()).toStrictEqual([...META, 'fixture-auto__echo', 'fixture-auto__ping']);
+    assert.strictEqual(disabled.isError, false);
+    assert.deepStrictEqual(await toolNames(), [...META, 'fixture-auto__echo', 'fixture-auto__ping']);
   });
 
   test('an env override is accepted and reported', async () => {
     const result = await callMeta('router__enable_upstream', { name: 'fixture-ondemand', env: { OMEGA_CDP_PORT: '9333' } });
-    expect(result.text).toMatch(/Env override set \(OMEGA_CDP_PORT\)/);
+    assert.match(result.text, /Env override set \(OMEGA_CDP_PORT\)/);
     await callMeta('router__disable_upstream', { name: 'fixture-ondemand' });
   });
 
   test('a non-string env value is refused', async () => {
     const result = await callMeta('router__enable_upstream', { name: 'fixture-ondemand', env: { OMEGA_CDP_PORT: 9333 } });
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/env values must be strings/);
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /env values must be strings/);
   });
 
   test('an upstream disabled on disk cannot be activated, and says how to fix it', async () => {
     const result = await callMeta('router__enable_upstream', { name: 'fixture-off' });
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/omega-mcp enable fixture-off/);
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /omega-mcp enable fixture-off/);
   });
 
   test('a locked upstream cannot be activated from inside the chat', async () => {
     const result = await callMeta('router__enable_upstream', { name: 'fixture-locked' });
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/"fixture-locked" is locked \(locked: true/);
-    expect((await toolNames()).some((tool) => tool.startsWith('fixture-locked__'))).toBe(false);
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /"fixture-locked" is locked \(locked: true/);
+    assert.strictEqual((await toolNames()).some((tool) => tool.startsWith('fixture-locked__')), false);
   });
 
   test('a lock written mid-session is honored for an already-enabled upstream', async () => {
@@ -158,9 +159,9 @@ describe('router', () => {
     fs.writeFileSync(configPath, `${JSON.stringify({ ...config, locked: true }, null, 2)}\n`);
 
     const result = await callMeta('router__enable_upstream', { name: 'fixture-midlock' });
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/"fixture-midlock" is locked \(locked: true/);
-    expect((await toolNames()).some((tool) => tool.startsWith('fixture-midlock__'))).toBe(false);
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /"fixture-midlock" is locked \(locked: true/);
+    assert.strictEqual((await toolNames()).some((tool) => tool.startsWith('fixture-midlock__')), false);
   });
 
   test('an on-disk enable is picked up without restarting the router', async () => {
@@ -169,8 +170,8 @@ describe('router', () => {
       `${JSON.stringify({ enabled: true, command: 'node', args: [ECHO_SERVER], tools: FIXTURE_TOOLS }, null, 2)}\n`,
     );
     const result = await callMeta('router__enable_upstream', { name: 'fixture-off' });
-    expect(result.isError).toBe(false);
-    expect((await toolNames()).includes('fixture-off__echo')).toBeTruthy();
+    assert.strictEqual(result.isError, false);
+    assert.ok((await toolNames()).includes('fixture-off__echo'));
     await callMeta('router__disable_upstream', { name: 'fixture-off' });
   });
 
@@ -180,30 +181,30 @@ describe('router', () => {
     fs.writeFileSync(configPath, `${JSON.stringify({ ...config, command: 'node' }, null, 2)}\n`);
 
     const result = await callMeta('router__refresh_upstream', { name: 'fixture-recommand' });
-    expect(result.isError, result.text).toBe(false);
-    expect(result.text).toMatch(/Refreshed "fixture-recommand" — 2 tools/);
+    assert.strictEqual(result.isError, false, result.text);
+    assert.match(result.text, /Refreshed "fixture-recommand" — 2 tools/);
 
     // The tools came from the child the NEW command started: the entry booted
     // with an empty cache, so nothing else could have supplied them.
     const cached = JSON.parse(fs.readFileSync(configPath, 'utf8')).tools;
-    expect(cached.map((tool) => tool.name)).toStrictEqual(['echo', 'ping']);
+    assert.deepStrictEqual(cached.map((tool) => tool.name), ['echo', 'ping']);
   });
 
   test('an unknown upstream is an error, not a crash', async () => {
     const result = await callMeta('router__enable_upstream', { name: 'ghost' });
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/Unknown upstream: ghost/);
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /Unknown upstream: ghost/);
   });
 
   test('calling an inactive upstream tells the session to enable it first', async () => {
     const result = await callMeta('fixture-ondemand__ping', {});
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/inactive in this session\. Call router__enable_upstream/);
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /inactive in this session\. Call router__enable_upstream/);
   });
 
   test('a tool name outside the <upstream>__<tool> shape is refused', async () => {
     const result = await callMeta('nonsense', {});
-    expect(result.isError).toBe(true);
-    expect(result.text).toMatch(/is not in <upstream>__<tool> format/);
+    assert.strictEqual(result.isError, true);
+    assert.match(result.text, /is not in <upstream>__<tool> format/);
   });
 });

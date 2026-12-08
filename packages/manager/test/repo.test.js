@@ -12,8 +12,8 @@
  * are plain GET reads whose ANSWERS are the whole point of that step, so they
  * come from stubs.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { withoutCI } = require('@omega.js/devkit/test/without-ci');
@@ -272,15 +272,15 @@ describe('repo', () => {
     delete config.repo;
 
     const result = await run(config, client(ghWorld()));
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/repo\.owner/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /repo\.owner/);
   });
 
   test('repo service: an owner with no brand.id fails loudly instead of ensuring half an address', async () => {
     const config = brandConfig();
     delete config.brand.id;
 
-    await expect((() => run(config, client(ghWorld())))()).rejects.toThrow(/brand\.id/);
+    await assert.rejects((() => run(config, client(ghWorld())))(), { message: /brand\.id/ });
   });
 
   test('repo service: an origin that is not the derived source repo REFUSES before anything is ensured (#934)', async () => {
@@ -295,15 +295,15 @@ describe('repo', () => {
     const execFn = ghWorld();
 
     await assert.rejects((() => run(brandConfig(), client(execFn), { root }))(), (error) => {
-        expect(error.message).toBe(`origin is fixture-org/fixture-brand-site but config derives ${SOURCE}: fix repo.owner in config/omega.json5 or move the repo`);
+        assert.strictEqual(error.message, `origin is fixture-org/fixture-brand-site but config derives ${SOURCE}: fix repo.owner in config/omega.json5 or move the repo`);
         return true;
       });
-    expect(execFn.calls, 'not one gh call: nothing read, nothing ensured').toStrictEqual([]);
+    assert.deepStrictEqual(execFn.calls, [], 'not one gh call: nothing read, nothing ensured');
   });
 
   test('repo service: the operations are the two roles, the runner check, then the secrets push', () => {
     // `secrets` is LAST (#891): it publishes into the repos the roles above make.
-    expect(OPERATIONS.repo.map((op) => op.name)).toStrictEqual(['repo', 'website', 'runners', 'secrets']);
+    assert.deepStrictEqual(OPERATIONS.repo.map((op) => op.name), ['repo', 'website', 'runners', 'secrets']);
   });
 
   // ─── The plan (dry run) ──────────────────────────────────────────────────────
@@ -311,20 +311,20 @@ describe('repo', () => {
     const execFn = ghWorld();
     const result = await run(brandConfig(), client(execFn), { options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(execFn.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(execFn.mutations(), []);
 
-    expect(result.output.repo.planned).toStrictEqual([`create ${SOURCE} (private)`]);
-    expect(result.output.website.planned).toStrictEqual([`create ${WEBSITE} (public: free plan)`]);
-    expect(result.output.website.repos[0].visibility).toBe('public');
+    assert.deepStrictEqual(result.output.repo.planned, [`create ${SOURCE} (private)`]);
+    assert.deepStrictEqual(result.output.website.planned, [`create ${WEBSITE} (public: free plan)`]);
+    assert.strictEqual(result.output.website.repos[0].visibility, 'public');
   });
 
   test('dry run: a private brand on a PAID org plans a private website repo, saying which plan', async () => {
     const execFn = ghWorld({ plan: 'team' });
     const result = await run(brandConfig(), client(execFn), { options: { dryRun: true } });
 
-    expect(result.output.website.planned).toStrictEqual([`create ${WEBSITE} (private: fixture-org is on the team plan)`]);
-    expect(result.output.website.repos[0].visibility).toBe('private');
+    assert.deepStrictEqual(result.output.website.planned, [`create ${WEBSITE} (private: fixture-org is on the team plan)`]);
+    assert.strictEqual(result.output.website.repos[0].visibility, 'private');
   });
 
   test('dry run: a PUBLIC brand publishes both repos, the plan never asked about', async () => {
@@ -332,16 +332,16 @@ describe('repo', () => {
     const api = client(execFn);
     const result = await run(brandConfig(), api, { root: brandRoot(false), options: { dryRun: true } });
 
-    expect(result.output.repo.planned).toStrictEqual([`create ${SOURCE} (public)`]);
-    expect(result.output.website.planned).toStrictEqual([`create ${WEBSITE} (public: the brand is public)`]);
-    expect(api.planReads, 'a public brand needs no plan to know the answer').toBe(0);
+    assert.deepStrictEqual(result.output.repo.planned, [`create ${SOURCE} (public)`]);
+    assert.deepStrictEqual(result.output.website.planned, [`create ${WEBSITE} (public: the brand is public)`]);
+    assert.strictEqual(api.planReads, 0, 'a public brand needs no plan to know the answer');
   });
 
   test('visibility: a brand root with no `private` key at all is private (#883)', async () => {
     const execFn = ghWorld();
     const result = await run(brandConfig(), client(execFn), { root: brandRoot(undefined), options: { dryRun: true } });
 
-    expect(result.output.repo.planned).toStrictEqual([`create ${SOURCE} (private)`]);
+    assert.deepStrictEqual(result.output.repo.planned, [`create ${SOURCE} (private)`]);
   });
 
   // ─── The source role ─────────────────────────────────────────────────────────
@@ -349,10 +349,10 @@ describe('repo', () => {
     const execFn = ghWorld();
     const result = await run(brandConfig(), client(execFn));
 
-    expect(result.output.repo.created).toBe(true);
+    assert.strictEqual(result.output.repo.created, true);
     const create = execFn.calls.find((args) => args[0] === 'repo' && args[1] === 'create');
-    expect(create).toStrictEqual(['repo', 'create', SOURCE, '--private', '--description', 'A fixture brand']);
-    expect(result.state.repo.fullName).toBe(SOURCE);
+    assert.deepStrictEqual(create, ['repo', 'create', SOURCE, '--private', '--description', 'A fixture brand']);
+    assert.strictEqual(result.state.repo.fullName, SOURCE);
   });
 
   test('source: visibility drift is patched back to what the brand root states', async () => {
@@ -362,10 +362,10 @@ describe('repo', () => {
 
     const result = await run(brandConfig(), client(execFn));
 
-    expect(result.output.repo.changed).toBe(true);
-    expect(result.output.repo.planned).toStrictEqual([`${SOURCE}: public -> private`]);
+    assert.strictEqual(result.output.repo.changed, true);
+    assert.deepStrictEqual(result.output.repo.planned, [`${SOURCE}: public -> private`]);
     const patch = execFn.calls.find((args) => args.includes('-X') && args[1] === `repos/${SOURCE}`);
-    expect(patch).toStrictEqual(['api', `repos/${SOURCE}`, '-X', 'PATCH', '-F', 'private=true']);
+    assert.deepStrictEqual(patch, ['api', `repos/${SOURCE}`, '-X', 'PATCH', '-F', 'private=true']);
   });
 
   test('source: Pages still serving the source repo is a warning with the by-hand steps, never a delete', async () => {
@@ -375,9 +375,9 @@ describe('repo', () => {
 
     const result = await run(brandConfig(), client(execFn));
 
-    expect(result.status).toBe('warned');
-    expect(result.warned).toStrictEqual([{ operation: 'repo', reason: `${SOURCE} still serves GitHub Pages: the website moved to its own repo (#883)` }]);
-    expect(execFn.mutations(), 'the walk never retires Pages on its own').toStrictEqual([]);
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.warned, [{ operation: 'repo', reason: `${SOURCE} still serves GitHub Pages: the website moved to its own repo (#883)` }]);
+    assert.deepStrictEqual(execFn.mutations(), [], 'the walk never retires Pages on its own');
   });
 
   test('source: Pages is never CONFIGURED on the source repo, converged or fresh', async () => {
@@ -389,7 +389,7 @@ describe('repo', () => {
 
     for (const execFn of [converged, fresh]) {
       const sourcePages = execFn.calls.filter((args) => args[1] === `repos/${SOURCE}/pages` && args.includes('-X'));
-      expect(sourcePages).toStrictEqual([]);
+      assert.deepStrictEqual(sourcePages, []);
     }
   });
 
@@ -399,15 +399,15 @@ describe('repo', () => {
     const result = await run(brandConfig(), client(execFn));
 
     const create = execFn.calls.find((args) => args[0] === 'repo' && args[1] === 'create' && args[2] === WEBSITE);
-    expect(create).toStrictEqual([
+    assert.deepStrictEqual(create, [
       'repo', 'create', WEBSITE, '--public',
       '--description', 'Fixture Brand website (web)',
       '--homepage', 'https://fixture-brand.test',
     ]);
-    expect(!create.includes('--add-readme'), 'a repo the deploy force-pushes never starts with a commit').toBeTruthy();
+    assert.ok(!create.includes('--add-readme'), 'a repo the deploy force-pushes never starts with a commit');
 
-    expect(result.output.website.repos[0].pagesPending).toBe(true);
-    expect(endpoints(execFn).filter((endpoint) => endpoint === `repos/${WEBSITE}/pages`)).toStrictEqual([]);
+    assert.strictEqual(result.output.website.repos[0].pagesPending, true);
+    assert.deepStrictEqual(endpoints(execFn).filter((endpoint) => endpoint === `repos/${WEBSITE}/pages`), []);
   });
 
   test('website: once gh-pages exists, Pages is pointed at it and at the target host', async () => {
@@ -417,11 +417,11 @@ describe('repo', () => {
     });
     const result = await run(brandConfig(), client(execFn));
 
-    expect(result.output.website.planned).toStrictEqual([`pages ${WEBSITE}: gh-pages -> fixture-brand.test`]);
+    assert.deepStrictEqual(result.output.website.planned, [`pages ${WEBSITE}: gh-pages -> fixture-brand.test`]);
     const post = execFn.calls.find((args) => args[1] === `repos/${WEBSITE}/pages` && args.includes('POST'));
-    expect(post).toStrictEqual(['api', `repos/${WEBSITE}/pages`, '-X', 'POST', '-f', 'source[branch]=gh-pages', '-f', 'source[path]=/']);
+    assert.deepStrictEqual(post, ['api', `repos/${WEBSITE}/pages`, '-X', 'POST', '-f', 'source[branch]=gh-pages', '-f', 'source[path]=/']);
     const domain = execFn.calls.find((args) => args[1] === `repos/${WEBSITE}/pages` && args.includes('PUT'));
-    expect(domain).toStrictEqual(['api', `repos/${WEBSITE}/pages`, '-X', 'PUT', '-f', 'cname=fixture-brand.test']);
+    assert.deepStrictEqual(domain, ['api', `repos/${WEBSITE}/pages`, '-X', 'PUT', '-f', 'cname=fixture-brand.test']);
   });
 
   test('website: two web targets get two repos, one per NAME, off ONE plan read', async () => {
@@ -431,12 +431,12 @@ describe('repo', () => {
 
     const result = await run(config, api, { options: { dryRun: true } });
 
-    expect(result.output.website.repos.map((repo) => repo.slug)).toStrictEqual([
+    assert.deepStrictEqual(result.output.website.repos.map((repo) => repo.slug), [
       WEBSITE,
       'fixture-org/fixture-brand-community',
     ]);
-    expect(api.planReads, 'the plan is the org\'s, not the target\'s').toBe(1);
-    expect(result.output.website.planned.join('\n')).toMatch(/create fixture-org\/fixture-brand-community \(public: free plan\)/);
+    assert.strictEqual(api.planReads, 1, 'the plan is the org\'s, not the target\'s');
+    assert.match(result.output.website.planned.join('\n'), /create fixture-org\/fixture-brand-community \(public: free plan\)/);
   });
 
   test('website: the second target\'s Pages domain is its OWN subdomain', async () => {
@@ -453,7 +453,7 @@ describe('repo', () => {
     await run(config, client(execFn));
 
     const domain = execFn.calls.find((args) => args[1] === 'repos/fixture-org/fixture-brand-community/pages' && args.includes('PUT'));
-    expect(domain).toStrictEqual(['api', 'repos/fixture-org/fixture-brand-community/pages', '-X', 'PUT', '-f', 'cname=community.fixture-brand.test']);
+    assert.deepStrictEqual(domain, ['api', 'repos/fixture-org/fixture-brand-community/pages', '-X', 'PUT', '-f', 'cname=community.fixture-brand.test']);
   });
 
   // C5/#366: a project site's url IS its Pages address, so the walk has no custom
@@ -470,17 +470,17 @@ describe('repo', () => {
 
     const result = await run(config, client(execFn));
 
-    expect(result.output.website.planned, 'the branch, and no domain').toStrictEqual([`pages ${WEBSITE}: gh-pages`]);
+    assert.deepStrictEqual(result.output.website.planned, [`pages ${WEBSITE}: gh-pages`], 'the branch, and no domain');
     const domain = execFn.calls.find((args) => args[1] === `repos/${WEBSITE}/pages` && args.includes('PUT'));
-    expect(domain, 'no cname is ever PUT for a project site').toBe(undefined);
+    assert.strictEqual(domain, undefined, 'no cname is ever PUT for a project site');
   });
 
   test('website: a brand with no web target owns no website repo', async () => {
     const execFn = ghWorld();
     const result = await run(brandConfig({ targets: { backend: { type: 'backend' } } }), client(execFn));
 
-    expect(result.output.website.skipped).toBe('no GitHub-hosted web target');
-    expect(endpoints(execFn).filter((endpoint) => endpoint.includes('-web'))).toStrictEqual([]);
+    assert.strictEqual(result.output.website.skipped, 'no GitHub-hosted web target');
+    assert.deepStrictEqual(endpoints(execFn).filter((endpoint) => endpoint.includes('-web')), []);
   });
 
   // ─── Idempotency ─────────────────────────────────────────────────────────────
@@ -488,9 +488,9 @@ describe('repo', () => {
     const execFn = ghWorld(convergedWorld());
     const result = await run(brandConfig(), client(execFn));
 
-    expect(result.status).toBe('success');
-    expect(execFn.mutations()).toStrictEqual([]);
-    expect(result.output.website.planned).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(execFn.mutations(), []);
+    assert.deepStrictEqual(result.output.website.planned, []);
   });
 
   test('runners: an org group that allows public repositories passes', async () => {
@@ -498,9 +498,9 @@ describe('repo', () => {
       groups: { runner_groups: [{ id: 1, name: 'Default', allows_public_repositories: true, visibility: 'all' }] },
     });
 
-    expect(result.status).toBe('success');
-    expect(result.output.runners.group).toBe('Default');
-    expect(api.groupReads, 'visibility all already answers for every repo').toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.runners.group, 'Default');
+    assert.deepStrictEqual(api.groupReads, [], 'visibility all already answers for every repo');
   });
 
   test('runners: a selected-repositories group that lists the SOURCE repo passes (#879)', async () => {
@@ -509,9 +509,9 @@ describe('repo', () => {
       repositories: { repositories: [{ name: 'fixture-brand-omega', full_name: SOURCE }] },
     });
 
-    expect(result.status).toBe('success');
-    expect(api.groupReads).toStrictEqual([['fixture-org', 7]]);
-    expect(result.output.runners.group).toBe('Signers');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.groupReads, [['fixture-org', 7]]);
+    assert.strictEqual(result.output.runners.group, 'Signers');
   });
 
   test('runners: a selected-repositories group without the source repo FAILS the walk (#879)', async () => {
@@ -520,11 +520,11 @@ describe('repo', () => {
       repositories: { repositories: [{ name: 'other-omega', full_name: 'fixture-org/other-omega' }] },
     });
 
-    expect(result.status).toBe('error');
-    expect(result.error).toMatch(/Signers/);
-    expect(result.error.includes(SOURCE)).toBeTruthy();
-    expect(result.error.includes(RUNNERS_LINK)).toBeTruthy();
-    expect(result.failed).toStrictEqual([{ operation: 'runners', reason: result.error }]);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /Signers/);
+    assert.ok(result.error.includes(SOURCE));
+    assert.ok(result.error.includes(RUNNERS_LINK));
+    assert.deepStrictEqual(result.failed, [{ operation: 'runners', reason: result.error }]);
   });
 
   test('runners: a later allowing group serves the repo when an earlier selected group leaves it out (#879)', async () => {
@@ -538,9 +538,9 @@ describe('repo', () => {
       repositories: { repositories: [] },
     });
 
-    expect(result.status).toBe('success');
-    expect(result.output.runners.group).toBe('Default');
-    expect(api.groupReads).toStrictEqual([['fixture-org', 7]]);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.runners.group, 'Default');
+    assert.deepStrictEqual(api.groupReads, [['fixture-org', 7]]);
   });
 
   test('runners: a token without the scope to read a group\'s repositories warns with the link (#879)', async () => {
@@ -549,9 +549,9 @@ describe('repo', () => {
       repositoriesError: 'gh api failed: HTTP 403: Resource not accessible by integration',
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.warned.at(-1).operation).toBe('runners');
-    expect(result.output.runners.unreadable.includes(RUNNERS_LINK)).toBeTruthy();
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.warned.at(-1).operation, 'runners');
+    assert.ok(result.output.runners.unreadable.includes(RUNNERS_LINK));
   });
 
   test('runners: a repositories read that fails for any other reason is an error, never "check it by hand" (#879)', async () => {
@@ -560,8 +560,8 @@ describe('repo', () => {
       repositoriesError: 'gh api failed: HTTP 500: Internal Server Error',
     });
 
-    expect(result.status).toBe('error');
-    expect(result.error).toMatch(/HTTP 500/);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /HTTP 500/);
   });
 
   test('runners: no group allowing public repositories FAILS the walk, naming the checkbox and the link', async () => {
@@ -569,30 +569,30 @@ describe('repo', () => {
       groups: { runner_groups: [{ name: 'Default', allows_public_repositories: false }] },
     });
 
-    expect(result.status).toBe('error');
-    expect(result.error).toMatch(/Allow public repositories/);
-    expect(result.error.includes(RUNNERS_LINK)).toBeTruthy();
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /Allow public repositories/);
+    assert.ok(result.error.includes(RUNNERS_LINK));
   });
 
   test('runners: a personal-account owner has no runner groups to read', async () => {
     const { result } = await runDesktop({ user: { type: 'User' } });
 
-    expect(result.status).toBe('success');
-    expect(result.output.runners.skipped).toBe('owner is not an organization');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.runners.skipped, 'owner is not an organization');
   });
 
   test('runners: a token without the scope to read the groups warns with the link', async () => {
     const { result } = await runDesktop({ groupsError: 'gh api failed: HTTP 403: Resource not accessible by integration' });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.runners.unreadable.includes(RUNNERS_LINK)).toBeTruthy();
+    assert.strictEqual(result.status, 'warned');
+    assert.ok(result.output.runners.unreadable.includes(RUNNERS_LINK));
   });
 
   test('runners: a cloud Windows signer never touches the org runner groups', async () => {
     const { result } = await runDesktop({}, { config: desktopBrand({ platforms: { windows: { signing: { strategy: 'cloud' } } } }) });
 
-    expect(result.status).toBe('success');
-    expect(result.output.runners.skipped).toBe('Windows signing strategy is cloud');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.runners.skipped, 'Windows signing strategy is cloud');
   });
 
   test('runners: the signing strategy is read off the desktop-TYPED entry, whatever it is named (#886)', async () => {
@@ -601,15 +601,15 @@ describe('repo', () => {
     });
     const { result } = await runDesktop({}, { config });
 
-    expect(result.output.runners.skipped, 'the entry named `app` is the desktop target').toBe('Windows signing strategy is cloud');
+    assert.strictEqual(result.output.runners.skipped, 'Windows signing strategy is cloud', 'the entry named `app` is the desktop target');
   });
 
   test('runners: a PRIVATE brand and a brand with no desktop target both skip', async () => {
     const priv = await runDesktop({}, { isPrivate: true });
-    expect(priv.result.output.runners.skipped).toBe('repo is private');
+    assert.strictEqual(priv.result.output.runners.skipped, 'repo is private');
 
     const noDesktop = await runDesktop({}, { config: brandConfig() });
-    expect(noDesktop.result.output.runners.skipped).toBe('no desktop target');
+    assert.strictEqual(noDesktop.result.output.runners.skipped, 'no desktop target');
   });
 
   // ─── runners: the stray-trigger warning (#875) ───────────────────────────────
@@ -623,15 +623,15 @@ describe('repo', () => {
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:\n  push:\n    branches: [main]') } },
     ));
 
-    expect(result.status).toBe('warned');
-    expect(result.warned.at(-1).operation).toBe('runners');
-    expect(result.output.runners.strayTriggers).toStrictEqual([{ file: 'desktop-build.yml', trigger: 'push' }]);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.warned.at(-1).operation, 'runners');
+    assert.deepStrictEqual(result.output.runners.strayTriggers, [{ file: 'desktop-build.yml', trigger: 'push' }]);
     // The group answer rides along: the two checks never overwrite each other.
-    expect(result.output.runners.group).toBe('Default');
+    assert.strictEqual(result.output.runners.group, 'Default');
 
     const warning = lines.find((line) => line.includes('desktop-build.yml') && line.includes('push'));
-    expect(warning, 'one line naming the file and the trigger').toBeTruthy();
-    expect(warning).toMatch(/self-hosted/);
+    assert.ok(warning, 'one line naming the file and the trigger');
+    assert.match(warning, /self-hosted/);
   });
 
   test('runners: a pull_request trigger is warned on too, and both are named at once (#875)', async () => {
@@ -640,12 +640,12 @@ describe('repo', () => {
       { workflows: { 'desktop-build.yml': workflow('  push:\n  pull_request:\n  workflow_dispatch:') } },
     ));
 
-    expect(result.status).toBe('warned');
-    expect(result.output.runners.strayTriggers).toStrictEqual([
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.output.runners.strayTriggers, [
       { file: 'desktop-build.yml', trigger: 'push' },
       { file: 'desktop-build.yml', trigger: 'pull_request' },
     ]);
-    expect(result.warned.at(-1).reason).toMatch(/desktop-build\.yml \(push\), desktop-build\.yml \(pull_request\)/);
+    assert.match(result.warned.at(-1).reason, /desktop-build\.yml \(push\), desktop-build\.yml \(pull_request\)/);
   });
 
   test('runners: the dispatch-only workflows a brand actually composes warn about nothing (#875)', async () => {
@@ -654,9 +654,9 @@ describe('repo', () => {
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:') } },
     ));
 
-    expect(result.status).toBe('success');
-    expect(result.output.runners.group).toBe('Default');
-    expect(result.output.runners.strayTriggers).toBe(undefined);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.runners.group, 'Default');
+    assert.strictEqual(result.output.runners.strayTriggers, undefined);
   });
 
   test('runners: a push trigger on a HOSTED-runner workflow is nobody\'s emergency (#875)', async () => {
@@ -665,7 +665,7 @@ describe('repo', () => {
       { workflows: { 'web-build.yml': workflow('  push:\n  workflow_dispatch:', 'ubuntu-latest') } },
     ));
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
   });
 
   test('runners: a trigger with a trailing COMMENT is still a stray trigger (B3)', async () => {
@@ -674,8 +674,8 @@ describe('repo', () => {
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:\n  push: # only main, for now') } },
     ));
 
-    expect(result.status).toBe('warned');
-    expect(result.output.runners.strayTriggers).toStrictEqual([{ file: 'desktop-build.yml', trigger: 'push' }]);
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.output.runners.strayTriggers, [{ file: 'desktop-build.yml', trigger: 'push' }]);
   });
 
   test('runners: a FLOW-style trigger is still a stray trigger (C7)', async () => {
@@ -684,8 +684,8 @@ describe('repo', () => {
       { workflows: { 'desktop-build.yml': workflow('  workflow_dispatch:\n  push: { branches: [main] }') } },
     ));
 
-    expect(result.status).toBe('warned');
-    expect(result.output.runners.strayTriggers).toStrictEqual([{ file: 'desktop-build.yml', trigger: 'push' }]);
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.output.runners.strayTriggers, [{ file: 'desktop-build.yml', trigger: 'push' }]);
   });
 
   test('runners: the QUOTED `"on":` key reads like the bare one (C7)', async () => {
@@ -698,8 +698,8 @@ describe('repo', () => {
       { workflows: { 'desktop-build.yml': quoted } },
     ));
 
-    expect(result.status).toBe('warned');
-    expect(result.output.runners.strayTriggers).toStrictEqual([{ file: 'desktop-build.yml', trigger: 'push' }]);
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.output.runners.strayTriggers, [{ file: 'desktop-build.yml', trigger: 'push' }]);
   });
 
   test('runners: a stray trigger never softens the runner-group ERROR it rides with (#875)', async () => {
@@ -708,8 +708,8 @@ describe('repo', () => {
       { workflows: { 'desktop-build.yml': workflow('  push:') } },
     ));
 
-    expect(result.status).toBe('error');
-    expect(result.error).toMatch(/Allow public repositories/);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /Allow public repositories/);
   });
 
   test('secrets: a dry run plans the target\'s key NAMES and issues no gh call', async () => {
@@ -730,9 +730,9 @@ describe('repo', () => {
       execFn: secretsGh,
     }));
 
-    expect(result.status).toBe('success');
-    expect(result.output.secrets.extension.planned).toStrictEqual(['CHROME_CLIENT_ID']);
-    expect(secretsGh.calls, 'a dry run sends nothing').toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(result.output.secrets.extension.planned, ['CHROME_CLIENT_ID']);
+    assert.deepStrictEqual(secretsGh.calls, [], 'a dry run sends nothing');
   });
 
   test('secrets: a REFUSED target is the operation\'s error, with the key and its fix', async () => {
@@ -758,9 +758,9 @@ describe('repo', () => {
       execFn: secretsGh,
     }));
 
-    expect(result.status).toBe('error');
-    expect(result.error).toMatch(/CSC_LINK/);
-    expect(result.error).toMatch(/omega manage --service certificates/);
-    expect(secretsGh.calls, 'a refusal publishes nothing').toStrictEqual([]);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /CSC_LINK/);
+    assert.match(result.error, /omega manage --service certificates/);
+    assert.deepStrictEqual(secretsGh.calls, [], 'a refusal publishes nothing');
   });
 });

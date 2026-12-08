@@ -2,7 +2,8 @@
  * Catalog + adapter tests — the mapping layer is pure, so these are the
  * cheapest place to pin what each provider is told.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { ANALYTICS_PROVIDERS } = require('@omega.js/config');
@@ -52,19 +53,19 @@ describe('catalog', () => {
   // ─── Integrity ───
   test('every entry declares a valid placement and a params array', () => {
     for (const [name, entry] of Object.entries(CATALOG)) {
-      expect(PLACEMENTS.includes(entry.placement), `${name} has placement "${entry.placement}"`).toBeTruthy();
-      expect(Array.isArray(entry.params), `${name} declares a params array`).toBeTruthy();
-      expect(entry.providers && typeof entry.providers === 'object', `${name} declares a providers object`).toBeTruthy();
+      assert.ok(PLACEMENTS.includes(entry.placement), `${name} has placement "${entry.placement}"`);
+      assert.ok(Array.isArray(entry.params), `${name} declares a params array`);
+      assert.ok(entry.providers && typeof entry.providers === 'object', `${name} declares a providers object`);
     }
   });
 
   test('every provider mapping declares a native name and a known kind', () => {
     for (const [name, entry] of Object.entries(CATALOG)) {
       for (const [provider, mapping] of Object.entries(entry.providers)) {
-        expect(mapping.name && typeof mapping.name === 'string', `${name}.${provider} has a native name`).toBeTruthy();
-        expect(KINDS.includes(mapping.kind), `${name}.${provider} kind is standard|custom, got "${mapping.kind}"`).toBeTruthy();
+        assert.ok(mapping.name && typeof mapping.name === 'string', `${name}.${provider} has a native name`);
+        assert.ok(KINDS.includes(mapping.kind), `${name}.${provider} kind is standard|custom, got "${mapping.kind}"`);
         if (mapping.map !== undefined) {
-          expect(typeof mapping.map, `${name}.${provider} map is a function`).toBe('function');
+          assert.strictEqual(typeof mapping.map, 'function', `${name}.${provider} map is a function`);
         }
       }
     }
@@ -75,7 +76,7 @@ describe('catalog', () => {
 
     for (const [name, entry] of Object.entries(CATALOG)) {
       for (const provider of Object.keys(entry.providers)) {
-        expect(ids.includes(provider), `${name} maps "${provider}", which has no row`).toBeTruthy();
+        assert.ok(ids.includes(provider), `${name} maps "${provider}", which has no row`);
       }
     }
   });
@@ -89,11 +90,11 @@ describe('catalog', () => {
       .filter(({ adapter }) => typeof adapter.provider === 'string');
 
     for (const { file, adapter } of adapters) {
-      expect(adapter.provider, `adapters/${file}.js answers for the provider it is named after`).toBe(file);
-      expect(typeof adapter.resolve, `adapters/${file}.js resolves descriptors`).toBe('function');
+      assert.strictEqual(adapter.provider, file, `adapters/${file}.js answers for the provider it is named after`);
+      assert.strictEqual(typeof adapter.resolve, 'function', `adapters/${file}.js resolves descriptors`);
     }
 
-    expect(adapters.map(({ file }) => file).sort()).toStrictEqual(Object.values(ANALYTICS_PROVIDERS).map((row) => row.id).sort());
+    assert.deepStrictEqual(adapters.map(({ file }) => file).sort(), Object.values(ANALYTICS_PROVIDERS).map((row) => row.id).sort());
   });
 
   test('the only zero-provider entries are the deliberate ones', () => {
@@ -103,7 +104,7 @@ describe('catalog', () => {
       .sort();
 
     // A logout is not an ad signal; the signup funnel entry is ours to read.
-    expect(empty).toStrictEqual(['logout', 'sign_up_started']);
+    assert.deepStrictEqual(empty, ['logout', 'sign_up_started']);
   });
 
   test('the live call sites the audit found all resolve — none can throw at rewire', () => {
@@ -113,19 +114,19 @@ describe('catalog', () => {
     ];
 
     for (const name of live) {
-      expect(entryFor(name), `${name} is in the catalog`).toBeTruthy();
-      expect(google.resolve(name, {}), `${name} resolves for GA4`).toBeTruthy();
+      assert.ok(entryFor(name), `${name} is in the catalog`);
+      assert.ok(google.resolve(name, {}), `${name} resolves for GA4`);
     }
 
     // Spot check on the shape, not just the presence.
     const facebook = meta.resolve('pricing_toggle', { billing_type: 'yearly' });
-    expect(facebook.name).toBe('PricingToggle');
-    expect(facebook.kind).toBe('custom');
-    expect(facebook.payload.billing_type).toBe('yearly');
+    assert.strictEqual(facebook.name, 'PricingToggle');
+    assert.strictEqual(facebook.kind, 'custom');
+    assert.strictEqual(facebook.payload.billing_type, 'yearly');
 
     // GA4-only entries stay GA4-only: a spam signal never reaches an ad platform.
-    expect(meta.resolve('contact_form_spam', {})).toBe(null);
-    expect(tiktok.resolve('contact_form_spam', {})).toBe(null);
+    assert.strictEqual(meta.resolve('contact_form_spam', {}), null);
+    assert.strictEqual(tiktok.resolve('contact_form_spam', {}), null);
   });
 
   test('a standard mapping only ever claims a name its platform actually lists', () => {
@@ -134,7 +135,7 @@ describe('catalog', () => {
         const mapping = entry.providers[provider];
 
         if (mapping && mapping.kind === 'standard') {
-          expect(roster.includes(mapping.name), `${name} → ${provider} ${mapping.name} is on the platform's standard list`).toBeTruthy();
+          assert.ok(roster.includes(mapping.name), `${name} → ${provider} ${mapping.name} is on the platform's standard list`);
         }
       }
     }
@@ -147,8 +148,8 @@ describe('catalog', () => {
       .flatMap((entry) => Object.values(entry.providers))
       .map((mapping) => mapping.name);
 
-    expect(claimed.includes('CompletePayment'), 'CompletePayment is retired').toBe(false);
-    expect(claimed.includes('ClickButton'), 'ClickButton was never a standard event').toBe(false);
+    assert.strictEqual(claimed.includes('CompletePayment'), false, 'CompletePayment is retired');
+    assert.strictEqual(claimed.includes('ClickButton'), false, 'ClickButton was never a standard event');
 
     // Meta's Subscribe means "the START of a paid subscription", which is what
     // `purchase` and `trial_start` already say — so it is deliberately unused,
@@ -158,33 +159,33 @@ describe('catalog', () => {
       .filter(Boolean)
       .map((mapping) => mapping.name);
 
-    expect(metaNames.includes('Subscribe'), 'Meta Subscribe stays unused').toBe(false);
+    assert.strictEqual(metaNames.includes('Subscribe'), false, 'Meta Subscribe stays unused');
   });
 
   test('the dropped and renamed names are gone', () => {
     // The new consent system has no auto-accept-on-scroll.
-    expect(entryFor('cookie_consent_auto_accept')).toBe(null);
+    assert.strictEqual(entryFor('cookie_consent_auto_accept'), null);
     // GA4's standard name replaces the literal `download` the page sends today.
-    expect(entryFor('download')).toBe(null);
-    expect(entryFor('file_download'), 'file_download is the canonical name').toBeTruthy();
+    assert.strictEqual(entryFor('download'), null);
+    assert.ok(entryFor('file_download'), 'file_download is the canonical name');
   });
 
   test('the email-preferences pair carries the same marketing prefix', () => {
     // One ternary on one page fires both halves ([#416]): an opt-out named for a
     // different family than the opt-in it sits beside is a reporting trap.
-    expect(entryFor('email_unsubscribe'), 'the unprefixed opt-out name is gone').toBe(null);
+    assert.strictEqual(entryFor('email_unsubscribe'), null, 'the unprefixed opt-out name is gone');
 
     for (const name of ['marketing_email_subscribe', 'marketing_email_unsubscribe']) {
       const ga = google.resolve(name, { content_type: 'marketing' });
 
-      expect(ga.name, `${name} resolves on GA4 under its own name`).toBe(name);
-      expect(ga.kind, `${name} is a GA4 custom event`).toBe('custom');
+      assert.strictEqual(ga.name, name, `${name} resolves on GA4 under its own name`);
+      assert.strictEqual(ga.kind, 'custom', `${name} is a GA4 custom event`);
     }
 
     // Meta's wire names are the live custom ones, untouched by the rename: the
     // canonical key moved, the data continuity in the ad account did not.
-    expect(meta.resolve('marketing_email_subscribe', {}).name).toBe('EmailSubscribe');
-    expect(meta.resolve('marketing_email_unsubscribe', {}).name).toBe('EmailUnsubscribe');
+    assert.strictEqual(meta.resolve('marketing_email_subscribe', {}).name, 'EmailSubscribe');
+    assert.strictEqual(meta.resolve('marketing_email_unsubscribe', {}).name, 'EmailUnsubscribe');
   });
 
   // ─── Page view ───
@@ -195,18 +196,18 @@ describe('catalog', () => {
     const params = { page_path: '/pricing', page_title: 'Pricing', page_location: 'https://brand.test/pricing' };
 
     const ga = google.resolve('page_view', params);
-    expect(ga.name).toBe('page_view');
-    expect(ga.kind).toBe('standard');
-    expect(ga.payload.page_path, 'GA4 is pass-through, so the page params ride as-is').toBe('/pricing');
+    assert.strictEqual(ga.name, 'page_view');
+    assert.strictEqual(ga.kind, 'standard');
+    assert.strictEqual(ga.payload.page_path, '/pricing', 'GA4 is pass-through, so the page params ride as-is');
 
     const facebook = meta.resolve('page_view', params);
-    expect(facebook.name, 'Meta defines PageView — the pixel snippet\'s own standard event').toBe('PageView');
-    expect(facebook.kind).toBe('standard');
+    assert.strictEqual(facebook.name, 'PageView', 'Meta defines PageView — the pixel snippet\'s own standard event');
+    assert.strictEqual(facebook.kind, 'standard');
 
     const tt = tiktok.resolve('page_view', params);
-    expect(tt.name, 'the event TikTok records for it — for the catalog and the fire log').toBe('Pageview');
-    expect(tt.kind, 'a pixel method is not a standard trackable name').toBe('custom');
-    expect(tt.method, 'and the descriptor names the method TikTok documents: ttq.page()').toBe('page');
+    assert.strictEqual(tt.name, 'Pageview', 'the event TikTok records for it — for the catalog and the fire log');
+    assert.strictEqual(tt.kind, 'custom', 'a pixel method is not a standard trackable name');
+    assert.strictEqual(tt.method, 'page', 'and the descriptor names the method TikTok documents: ttq.page()');
   });
 
   test('a pixel method is named by exactly one mapping', () => {
@@ -217,44 +218,44 @@ describe('catalog', () => {
       .filter(([, entry]) => Object.values(entry.providers).some((mapping) => mapping.method !== undefined))
       .map(([name]) => name);
 
-    expect(named).toStrictEqual(['page_view']);
+    assert.deepStrictEqual(named, ['page_view']);
   });
 
   test('purchase maps to Purchase on both ad platforms, with value and currency intact', () => {
     const ga = google.resolve('purchase', PURCHASE_PARAMS);
-    expect(ga.name).toBe('purchase');
-    expect(ga.kind).toBe('standard');
-    expect(ga.payload.items, 'GA4 keeps its own items array').toStrictEqual(PURCHASE_PARAMS.items);
-    expect(ga.payload.value).toBe(49.99);
-    expect(ga.payload.currency).toBe('USD');
+    assert.strictEqual(ga.name, 'purchase');
+    assert.strictEqual(ga.kind, 'standard');
+    assert.deepStrictEqual(ga.payload.items, PURCHASE_PARAMS.items, 'GA4 keeps its own items array');
+    assert.strictEqual(ga.payload.value, 49.99);
+    assert.strictEqual(ga.payload.currency, 'USD');
     // GA4 deduplicates `purchase` on transaction_id, so the param is not optional
     // decoration — it is the key the browser and the webhook halves collapse on
     // ([#656](https://github.com/Omega-JS-Stack/omega/issues/656)).
-    expect(ga.payload.transaction_id).toBe('ORD-1');
+    assert.strictEqual(ga.payload.transaction_id, 'ORD-1');
 
     const facebook = meta.resolve('purchase', PURCHASE_PARAMS);
-    expect(facebook.name).toBe('Purchase');
-    expect(facebook.kind).toBe('standard');
-    expect(facebook.payload.value, 'Meta REQUIRES value and currency on a Purchase').toBe(49.99);
-    expect(facebook.payload.currency).toBe('USD');
-    expect(facebook.payload.content_ids, 'Meta speaks content_ids, not items').toStrictEqual(['pro']);
-    expect(facebook.payload.content_name).toBe('Pro Plan');
-    expect(facebook.payload.num_items).toBe(1);
-    expect(facebook.payload.items, 'GA4 vocabulary does not leak into Meta').toBe(undefined);
+    assert.strictEqual(facebook.name, 'Purchase');
+    assert.strictEqual(facebook.kind, 'standard');
+    assert.strictEqual(facebook.payload.value, 49.99, 'Meta REQUIRES value and currency on a Purchase');
+    assert.strictEqual(facebook.payload.currency, 'USD');
+    assert.deepStrictEqual(facebook.payload.content_ids, ['pro'], 'Meta speaks content_ids, not items');
+    assert.strictEqual(facebook.payload.content_name, 'Pro Plan');
+    assert.strictEqual(facebook.payload.num_items, 1);
+    assert.strictEqual(facebook.payload.items, undefined, 'GA4 vocabulary does not leak into Meta');
 
     const tt = tiktok.resolve('purchase', PURCHASE_PARAMS);
-    expect(tt.name, 'TikTok retired CompletePayment').toBe('Purchase');
-    expect(tt.kind).toBe('standard');
-    expect(tt.payload.value).toBe(49.99);
-    expect(tt.payload.currency).toBe('USD');
-    expect(tt.payload.content_type).toBe('product');
-    expect(tt.payload.contents, 'TikTok speaks a contents array of product objects, the shape its pixel reference documents').toStrictEqual([{ content_id: 'pro', content_name: 'Pro Plan', content_category: 'subscription', price: 49.99, quantity: 1 }]);
-    expect(tt.payload.content_id, 'and the flat single-item shape is gone').toBe(undefined);
-    expect(tt.payload.price).toBe(undefined);
+    assert.strictEqual(tt.name, 'Purchase', 'TikTok retired CompletePayment');
+    assert.strictEqual(tt.kind, 'standard');
+    assert.strictEqual(tt.payload.value, 49.99);
+    assert.strictEqual(tt.payload.currency, 'USD');
+    assert.strictEqual(tt.payload.content_type, 'product');
+    assert.deepStrictEqual(tt.payload.contents, [{ content_id: 'pro', content_name: 'Pro Plan', content_category: 'subscription', price: 49.99, quantity: 1 }], 'TikTok speaks a contents array of product objects, the shape its pixel reference documents');
+    assert.strictEqual(tt.payload.content_id, undefined, 'and the flat single-item shape is gone');
+    assert.strictEqual(tt.payload.price, undefined);
 
     // The product type is the category; an item that names none sends no key.
     const uncategorized = tiktok.resolve('purchase', { ...PURCHASE_PARAMS, items: [{ item_id: 'pro', item_name: 'Pro Plan', price: 49.99, quantity: 1 }] });
-    expect('content_category' in uncategorized.payload.contents[0], 'an item with no item_category carries no content_category').toBe(false);
+    assert.strictEqual('content_category' in uncategorized.payload.contents[0], false, 'an item with no item_category carries no content_category');
   });
 
   test('every item rides TikTok\'s contents array, not just the first', () => {
@@ -267,7 +268,7 @@ describe('catalog', () => {
       ],
     });
 
-    expect(tt.payload.contents).toStrictEqual([
+    assert.deepStrictEqual(tt.payload.contents, [
       { content_id: 'pro', content_name: 'Pro Plan', price: 40, quantity: 1 },
       { content_id: 'addon', content_name: 'Extra Seat', price: 9.99, quantity: 2 },
     ]);
@@ -283,33 +284,33 @@ describe('catalog', () => {
 
     // Meta's own field list for a contents object is `id`, `quantity`,
     // `item_price`, `delivery_category`, never GA4's item_id/price spelling.
-    expect(facebook.payload.contents).toStrictEqual([{ id: 'pro', quantity: 1, item_price: 49.99 }]);
-    expect(facebook.payload.content_ids, 'and content_ids stays: Meta accepts either').toStrictEqual(['pro']);
+    assert.deepStrictEqual(facebook.payload.contents, [{ id: 'pro', quantity: 1, item_price: 49.99 }]);
+    assert.deepStrictEqual(facebook.payload.content_ids, ['pro'], 'and content_ids stays: Meta accepts either');
   });
 
   test('the order id reaches both ad platforms under their own order_id', () => {
     // Both platforms document an `order_id` for the transaction, and both were
     // getting the charge id only as the dedupe `event_id`, a field neither
     // surfaces as the order.
-    expect(meta.resolve('purchase', PURCHASE_PARAMS).payload.order_id).toBe('ORD-1');
-    expect(tiktok.resolve('purchase', PURCHASE_PARAMS).payload.order_id).toBe('ORD-1');
+    assert.strictEqual(meta.resolve('purchase', PURCHASE_PARAMS).payload.order_id, 'ORD-1');
+    assert.strictEqual(tiktok.resolve('purchase', PURCHASE_PARAMS).payload.order_id, 'ORD-1');
 
     // A funnel event has no transaction to name, and `compact()` keeps the key off.
     const cart = meta.resolve('add_to_cart', { currency: 'USD', value: 49.99, items: PURCHASE_PARAMS.items });
-    expect('order_id' in cart.payload).toBe(false);
+    assert.strictEqual('order_id' in cart.payload, false);
   });
 
   test('TikTok carries content_ids beside contents, the pair its 2.0 properties document', () => {
     const tt = tiktok.resolve('purchase', PURCHASE_PARAMS);
 
-    expect(tt.payload.content_ids).toStrictEqual(['pro']);
-    expect(tt.payload.contents[0].content_id, 'the contents array keeps the product detail').toBe('pro');
+    assert.deepStrictEqual(tt.payload.content_ids, ['pro']);
+    assert.strictEqual(tt.payload.contents[0].content_id, 'pro', 'the contents array keeps the product detail');
   });
 
   test('Meta\'s content_name only rides an event with ONE product', () => {
     // Meta documents it as "name of the page/product", singular, and it had been
     // naming items[0] for a whole cart, which labels the wrong basket.
-    expect(meta.resolve('purchase', PURCHASE_PARAMS).payload.content_name).toBe('Pro Plan');
+    assert.strictEqual(meta.resolve('purchase', PURCHASE_PARAMS).payload.content_name, 'Pro Plan');
 
     const multi = meta.resolve('purchase', {
       ...PURCHASE_PARAMS,
@@ -319,9 +320,9 @@ describe('catalog', () => {
       ],
     });
 
-    expect('content_name' in multi.payload, 'two products have no one name').toBe(false);
-    expect(multi.payload.content_ids, 'the ids still name every one of them').toStrictEqual(['pro', 'addon']);
-    expect(multi.payload.contents).toStrictEqual([
+    assert.strictEqual('content_name' in multi.payload, false, 'two products have no one name');
+    assert.deepStrictEqual(multi.payload.content_ids, ['pro', 'addon'], 'the ids still name every one of them');
+    assert.deepStrictEqual(multi.payload.contents, [
       { id: 'pro', quantity: 1, item_price: 40 },
       { id: 'addon', quantity: 2, item_price: 9.99 },
     ]);
@@ -334,17 +335,17 @@ describe('catalog', () => {
     // happened that was not true, on a field Meta requires be accurate
     // ([#498](https://github.com/Omega-JS-Stack/omega/issues/498)).
     for (const name of ['subscription_renew', 'payment_recovered', 'trial_convert']) {
-      expect(meta.resolve(name, PURCHASE_PARAMS).actionSource, `${name} is billed, never visited`).toBe('system_generated');
+      assert.strictEqual(meta.resolve(name, PURCHASE_PARAMS).actionSource, 'system_generated', `${name} is billed, never visited`);
     }
 
     // Everything a PERSON did keeps the default the transport supplies: a
     // checkout, a trial a visitor started, a cancellation they clicked.
     for (const name of ['purchase', 'trial_start', 'subscription_cancel', 'refund']) {
-      expect('actionSource' in meta.resolve(name, PURCHASE_PARAMS), `${name} overrides nothing`).toBe(false);
+      assert.strictEqual('actionSource' in meta.resolve(name, PURCHASE_PARAMS), false, `${name} overrides nothing`);
     }
 
     // Meta's field alone: TikTok's 2.0 envelope has no action_source at all.
-    expect('actionSource' in tiktok.resolve('subscription_renew', PURCHASE_PARAMS)).toBe(false);
+    assert.strictEqual('actionSource' in tiktok.resolve('subscription_renew', PURCHASE_PARAMS), false);
   });
 
   test('num_items counts the UNITS bought, not the lines they came on', () => {
@@ -358,12 +359,12 @@ describe('catalog', () => {
       ],
     });
 
-    expect(multi.payload.num_items).toBe(3);
+    assert.strictEqual(multi.payload.num_items, 3);
 
     // A line that names no quantity is one of that thing, never none of it.
     const bare = meta.resolve('purchase', { ...PURCHASE_PARAMS, items: [{ item_id: 'pro', item_name: 'Pro Plan', price: 40 }] });
 
-    expect(bare.payload.num_items).toBe(1);
+    assert.strictEqual(bare.payload.num_items, 1);
   });
 
   test('the zero-value audience signals keep every amount off the wire', () => {
@@ -374,15 +375,15 @@ describe('catalog', () => {
     for (const name of ['subscription_cancel', 'refund']) {
       const facebook = meta.resolve(name, PURCHASE_PARAMS);
 
-      expect(facebook.payload.value).toBe(0);
-      expect('contents' in facebook.payload, `${name} sends Meta no priced contents`).toBe(false);
-      expect(facebook.payload.content_ids, 'the plan still makes the audience').toStrictEqual(['pro']);
+      assert.strictEqual(facebook.payload.value, 0);
+      assert.strictEqual('contents' in facebook.payload, false, `${name} sends Meta no priced contents`);
+      assert.deepStrictEqual(facebook.payload.content_ids, ['pro'], 'the plan still makes the audience');
 
       const tt = tiktok.resolve(name, PURCHASE_PARAMS);
 
-      expect(tt.payload.value).toBe(0);
-      expect(tt.payload.content_ids).toStrictEqual(['pro']);
-      expect(tt.payload.contents, 'TikTok has no other id carrier, minus the money').toStrictEqual([{ content_id: 'pro', content_name: 'Pro Plan', content_category: 'subscription' }]);
+      assert.strictEqual(tt.payload.value, 0);
+      assert.deepStrictEqual(tt.payload.content_ids, ['pro']);
+      assert.deepStrictEqual(tt.payload.contents, [{ content_id: 'pro', content_name: 'Pro Plan', content_category: 'subscription' }], 'TikTok has no other id carrier, minus the money');
     }
   });
 
@@ -393,45 +394,45 @@ describe('catalog', () => {
     // trial checkout used to fire `purchase` there ([#654]).
     const params = { ...PURCHASE_PARAMS, transaction_id: 'ORD-1', value: 0, is_trial: true };
 
-    expect(entryFor('trial_start').placement).toBe('both');
+    assert.strictEqual(entryFor('trial_start').placement, 'both');
 
     const facebook = meta.resolve('trial_start', params);
-    expect(facebook.name).toBe('StartTrial');
-    expect(facebook.kind).toBe('standard');
-    expect(facebook.payload.value, 'a trial charges nothing').toBe(0);
-    expect(facebook.payload.currency).toBe('USD');
+    assert.strictEqual(facebook.name, 'StartTrial');
+    assert.strictEqual(facebook.kind, 'standard');
+    assert.strictEqual(facebook.payload.value, 0, 'a trial charges nothing');
+    assert.strictEqual(facebook.payload.currency, 'USD');
 
     const tt = tiktok.resolve('trial_start', params);
-    expect(tt.name).toBe('StartTrial');
-    expect(tt.kind).toBe('standard');
-    expect(tt.payload.value).toBe(0);
-    expect(tt.payload.currency).toBe('USD');
+    assert.strictEqual(tt.name, 'StartTrial');
+    assert.strictEqual(tt.kind, 'standard');
+    assert.strictEqual(tt.payload.value, 0);
+    assert.strictEqual(tt.payload.currency, 'USD');
 
     // GA4's trial_start is a custom event: no standard purchase to deduplicate,
     // so the server owns it outright and the browser half names ads only.
     const ga = google.resolve('trial_start', params);
-    expect(ga.name).toBe('trial_start');
-    expect(ga.kind).toBe('custom');
+    assert.strictEqual(ga.name, 'trial_start');
+    assert.strictEqual(ga.kind, 'custom');
   });
 
   test('the recurring events ride GA4 purchase with is_recurring set, and Purchase on the ad platforms', () => {
     for (const name of ['subscription_renew', 'payment_recovered']) {
       const ga = google.resolve(name, { ...PURCHASE_PARAMS, is_recurring: false });
-      expect(ga.name, `${name} → GA4 purchase`).toBe('purchase');
-      expect(ga.payload.is_recurring, `${name} is flagged recurring for GA4`).toBe(true);
+      assert.strictEqual(ga.name, 'purchase', `${name} → GA4 purchase`);
+      assert.strictEqual(ga.payload.is_recurring, true, `${name} is flagged recurring for GA4`);
 
       // Every real charge is a Purchase: Meta's Subscribe means the START of a
       // paid subscription, so a renewal counted a new subscriber every month
       // ([#652]).
       const facebook = meta.resolve(name, PURCHASE_PARAMS);
-      expect(facebook.name, `${name} → Meta Purchase`).toBe('Purchase');
-      expect(facebook.payload.value, 'for the real amount').toBe(49.99);
-      expect(facebook.payload.currency).toBe('USD');
+      assert.strictEqual(facebook.name, 'Purchase', `${name} → Meta Purchase`);
+      assert.strictEqual(facebook.payload.value, 49.99, 'for the real amount');
+      assert.strictEqual(facebook.payload.currency, 'USD');
 
       const tt = tiktok.resolve(name, PURCHASE_PARAMS);
-      expect(tt.name, `${name} → TikTok Purchase`).toBe('Purchase');
-      expect(tt.payload.value).toBe(49.99);
-      expect(tt.payload.currency).toBe('USD');
+      assert.strictEqual(tt.name, 'Purchase', `${name} → TikTok Purchase`);
+      assert.strictEqual(tt.payload.value, 49.99);
+      assert.strictEqual(tt.payload.currency, 'USD');
     }
   });
 
@@ -441,23 +442,23 @@ describe('catalog', () => {
     const params = { ...PURCHASE_PARAMS, is_trial: true, is_recurring: false };
 
     const ga = google.resolve('trial_convert', params);
-    expect(ga.name, 'the first real charge belongs in GA4\'s revenue report').toBe('purchase');
-    expect(ga.kind).toBe('standard');
-    expect(ga.payload.value).toBe(49.99);
-    expect(ga.payload.is_trial, 'the pair of flags is what marks it inside GA4 purchase').toBe(true);
-    expect(ga.payload.is_recurring, 'a conversion is the FIRST payment, never a renewal').toBe(false);
+    assert.strictEqual(ga.name, 'purchase', 'the first real charge belongs in GA4\'s revenue report');
+    assert.strictEqual(ga.kind, 'standard');
+    assert.strictEqual(ga.payload.value, 49.99);
+    assert.strictEqual(ga.payload.is_trial, true, 'the pair of flags is what marks it inside GA4 purchase');
+    assert.strictEqual(ga.payload.is_recurring, false, 'a conversion is the FIRST payment, never a renewal');
 
     const facebook = meta.resolve('trial_convert', params);
-    expect(facebook.name, 'Meta already heard StartTrial — and money moving is a Purchase').toBe('Purchase');
-    expect(facebook.kind).toBe('standard');
-    expect(facebook.payload.value, 'the amount actually charged').toBe(49.99);
-    expect(facebook.payload.content_ids).toStrictEqual(['pro']);
+    assert.strictEqual(facebook.name, 'Purchase', 'Meta already heard StartTrial — and money moving is a Purchase');
+    assert.strictEqual(facebook.kind, 'standard');
+    assert.strictEqual(facebook.payload.value, 49.99, 'the amount actually charged');
+    assert.deepStrictEqual(facebook.payload.content_ids, ['pro']);
 
     const tt = tiktok.resolve('trial_convert', params);
-    expect(tt.name).toBe('Purchase');
-    expect(tt.kind).toBe('standard');
-    expect(tt.payload.value).toBe(49.99);
-    expect(tt.payload.contents).toStrictEqual([{ content_id: 'pro', content_name: 'Pro Plan', content_category: 'subscription', price: 49.99, quantity: 1 }]);
+    assert.strictEqual(tt.name, 'Purchase');
+    assert.strictEqual(tt.kind, 'standard');
+    assert.strictEqual(tt.payload.value, 49.99);
+    assert.deepStrictEqual(tt.payload.contents, [{ content_id: 'pro', content_name: 'Pro Plan', content_category: 'subscription', price: 49.99, quantity: 1 }]);
   });
 
   // The exclusion-audience half ([#415](https://github.com/Omega-JS-Stack/omega/issues/415)).
@@ -465,24 +466,24 @@ describe('catalog', () => {
     for (const [name, native] of [['subscription_cancel', 'SubscriptionCancel'], ['refund', 'Refund']]) {
       const facebook = meta.resolve(name, PURCHASE_PARAMS);
 
-      expect(facebook.name, `${name} → Meta ${native}`).toBe(native);
-      expect(facebook.kind, 'Meta defines no churn event, so this is a custom one and says so').toBe('custom');
-      expect(facebook.payload.value, 'a churn signal must never book revenue in an ad account').toBe(0);
-      expect(facebook.payload.content_ids, 'the plan is what makes the audience worth building').toStrictEqual(['pro']);
+      assert.strictEqual(facebook.name, native, `${name} → Meta ${native}`);
+      assert.strictEqual(facebook.kind, 'custom', 'Meta defines no churn event, so this is a custom one and says so');
+      assert.strictEqual(facebook.payload.value, 0, 'a churn signal must never book revenue in an ad account');
+      assert.deepStrictEqual(facebook.payload.content_ids, ['pro'], 'the plan is what makes the audience worth building');
 
       const tt = tiktok.resolve(name, PURCHASE_PARAMS);
 
-      expect(tt.name, `${name} → TikTok ${native}`).toBe(native);
-      expect(tt.kind).toBe('custom');
-      expect(tt.payload.value, 'TikTok cannot subtract revenue either').toBe(0);
-      expect(tt.payload.contents, 'who and which plan is the whole point of the audience').toStrictEqual([{ content_id: 'pro', content_name: 'Pro Plan', content_category: 'subscription' }]);
-      expect(tt.payload.contents[0].price, 'the per-item price would put the amount back on the wire').toBe(undefined);
-      expect(tt.payload.contents[0].quantity, 'and Meta\'s signal carries neither, by construction').toBe(undefined);
+      assert.strictEqual(tt.name, native, `${name} → TikTok ${native}`);
+      assert.strictEqual(tt.kind, 'custom');
+      assert.strictEqual(tt.payload.value, 0, 'TikTok cannot subtract revenue either');
+      assert.deepStrictEqual(tt.payload.contents, [{ content_id: 'pro', content_name: 'Pro Plan', content_category: 'subscription' }], 'who and which plan is the whole point of the audience');
+      assert.strictEqual(tt.payload.contents[0].price, undefined, 'the per-item price would put the amount back on the wire');
+      assert.strictEqual(tt.payload.contents[0].quantity, undefined, 'and Meta\'s signal carries neither, by construction');
     }
 
     // GA4 is where the money is netted, so it keeps the real number.
-    expect(google.resolve('refund', PURCHASE_PARAMS).payload.value).toBe(49.99);
-    expect(google.resolve('subscription_cancel', PURCHASE_PARAMS).payload.value).toBe(49.99);
+    assert.strictEqual(google.resolve('refund', PURCHASE_PARAMS).payload.value, 49.99);
+    assert.strictEqual(google.resolve('subscription_cancel', PURCHASE_PARAMS).payload.value, 49.99);
   });
 
   test('the outcomes an ad platform has no use for stay GA4-only', () => {
@@ -493,10 +494,10 @@ describe('catalog', () => {
     for (const name of ['trial_lapse', 'subscription_uncancel', 'subscription_plan_change']) {
       const ga = google.resolve(name, PURCHASE_PARAMS);
 
-      expect(ga.name, `${name} resolves on GA4 under its own name`).toBe(name);
-      expect(ga.kind, `no platform defines a standard ${name}`).toBe('custom');
-      expect(meta.resolve(name, PURCHASE_PARAMS), `${name} has no Meta mapping`).toBe(null);
-      expect(tiktok.resolve(name, PURCHASE_PARAMS), `${name} has no TikTok mapping`).toBe(null);
+      assert.strictEqual(ga.name, name, `${name} resolves on GA4 under its own name`);
+      assert.strictEqual(ga.kind, 'custom', `no platform defines a standard ${name}`);
+      assert.strictEqual(meta.resolve(name, PURCHASE_PARAMS), null, `${name} has no Meta mapping`);
+      assert.strictEqual(tiktok.resolve(name, PURCHASE_PARAMS), null, `${name} has no TikTok mapping`);
     }
   });
 
@@ -504,7 +505,7 @@ describe('catalog', () => {
     const entry = entryFor('subscription_plan_change');
 
     for (const param of ['previous_item_id', 'previous_item_name', 'previous_value']) {
-      expect(entry.params.includes(param), `subscription_plan_change declares ${param}`).toBeTruthy();
+      assert.ok(entry.params.includes(param), `subscription_plan_change declares ${param}`);
     }
 
     const ga = google.resolve('subscription_plan_change', {
@@ -514,10 +515,10 @@ describe('catalog', () => {
       previous_value: 9.99,
     });
 
-    expect(ga.payload.previous_item_id, 'GA4 is pass-through, so the from-plan rides as-is').toBe('starter');
-    expect(ga.payload.previous_item_name).toBe('Starter');
-    expect(ga.payload.previous_value).toBe(9.99);
-    expect(ga.payload.items[0].item_id, 'and items[] is still the plan they moved TO').toBe('pro');
+    assert.strictEqual(ga.payload.previous_item_id, 'starter', 'GA4 is pass-through, so the from-plan rides as-is');
+    assert.strictEqual(ga.payload.previous_item_name, 'Starter');
+    assert.strictEqual(ga.payload.previous_value, 9.99);
+    assert.strictEqual(ga.payload.items[0].item_id, 'pro', 'and items[] is still the plan they moved TO');
   });
 
   // ─── The live-spec cross-check's "wrong meaning" rows ([#652]) ───
@@ -544,8 +545,8 @@ describe('catalog', () => {
     for (const [name, provider, native] of rows) {
       const descriptor = adapters[provider].resolve(name, {});
 
-      expect(descriptor.name, `${name} → ${provider} ${native}`).toBe(native);
-      expect(descriptor.kind, `${name} → ${provider} is a custom event, honestly declared`).toBe('custom');
+      assert.strictEqual(descriptor.name, native, `${name} → ${provider} ${native}`);
+      assert.strictEqual(descriptor.kind, 'custom', `${name} → ${provider} is a custom event, honestly declared`);
     }
   });
 
@@ -553,19 +554,19 @@ describe('catalog', () => {
     // TikTok's Contact is "when a visitor contacts you"; a lead form is its
     // SubmitForm. Meta's Lead — "a submission of information by a customer with
     // the understanding that they may be contacted" — is exactly this event.
-    expect(tiktok.resolve('generate_lead', { lead_source: 'pricing' }).name).toBe('SubmitForm');
-    expect(tiktok.resolve('generate_lead', {}).kind).toBe('standard');
-    expect(meta.resolve('generate_lead', {}).name).toBe('Lead');
-    expect(google.resolve('generate_lead', {}).name).toBe('generate_lead');
+    assert.strictEqual(tiktok.resolve('generate_lead', { lead_source: 'pricing' }).name, 'SubmitForm');
+    assert.strictEqual(tiktok.resolve('generate_lead', {}).kind, 'standard');
+    assert.strictEqual(meta.resolve('generate_lead', {}).name, 'Lead');
+    assert.strictEqual(google.resolve('generate_lead', {}).name, 'generate_lead');
   });
 
   test('search hands the ad platforms search_string, GA4 search_term', () => {
     const params = { search_term: 'omega', content_category: 'blog' };
 
-    expect(google.resolve('search', params).payload.search_term).toBe('omega');
-    expect(meta.resolve('search', params).payload.search_string).toBe('omega');
-    expect(meta.resolve('search', params).payload.search_term).toBe(undefined);
-    expect(tiktok.resolve('search', params).payload.search_string).toBe('omega');
+    assert.strictEqual(google.resolve('search', params).payload.search_term, 'omega');
+    assert.strictEqual(meta.resolve('search', params).payload.search_string, 'omega');
+    assert.strictEqual(meta.resolve('search', params).payload.search_term, undefined);
+    assert.strictEqual(tiktok.resolve('search', params).payload.search_string, 'omega');
   });
 
   test('a map never mutates the caller params', () => {
@@ -574,21 +575,21 @@ describe('catalog', () => {
     tiktok.resolve('purchase', params);
     google.resolve('subscription_renew', params);
 
-    expect(params, 'the caller object is untouched').toStrictEqual(PURCHASE_PARAMS);
+    assert.deepStrictEqual(params, PURCHASE_PARAMS, 'the caller object is untouched');
   });
 
   // ─── No mapping ───
   test('an unmapped provider resolves to null', () => {
     // vert_click is GA4-only; user_refund_request likewise.
-    expect(google.resolve('vert_click', { vert_id: 'x' })).toBeTruthy();
-    expect(meta.resolve('vert_click', { vert_id: 'x' })).toBe(null);
-    expect(tiktok.resolve('vert_click', { vert_id: 'x' })).toBe(null);
-    expect(tiktok.resolve('cookie_banner_show')).toBe(null);
+    assert.ok(google.resolve('vert_click', { vert_id: 'x' }));
+    assert.strictEqual(meta.resolve('vert_click', { vert_id: 'x' }), null);
+    assert.strictEqual(tiktok.resolve('vert_click', { vert_id: 'x' }), null);
+    assert.strictEqual(tiktok.resolve('cookie_banner_show'), null);
   });
 
   test('an unknown event resolves to null on every adapter', () => {
     for (const adapter of ADAPTERS) {
-      expect(adapter.resolve('not_an_event', {}), `${adapter.provider} returns null`).toBe(null);
+      assert.strictEqual(adapter.resolve('not_an_event', {}), null, `${adapter.provider} returns null`);
     }
   });
 
@@ -598,18 +599,18 @@ describe('catalog', () => {
     const context = { attribution };
 
     const ga = google.resolve('sign_up', { method: 'google' }, context);
-    expect(ga.payload.campaign, 'GA4 takes campaign as a flat event param').toBe('summer');
-    expect(ga.payload.source).toBe('newsletter');
-    expect(ga.payload.gclid, 'GA4 has no match block, so the Google click id is a param too').toBe('g-1');
-    expect(ga.payload.fbc, 'another platform\'s click id never rides GA4').toBe(undefined);
+    assert.strictEqual(ga.payload.campaign, 'summer', 'GA4 takes campaign as a flat event param');
+    assert.strictEqual(ga.payload.source, 'newsletter');
+    assert.strictEqual(ga.payload.gclid, 'g-1', 'GA4 has no match block, so the Google click id is a param too');
+    assert.strictEqual(ga.payload.fbc, undefined, 'another platform\'s click id never rides GA4');
 
     const facebook = meta.resolve('sign_up', { method: 'google' }, context);
-    expect(facebook.userData.fbc, 'Meta match data lands in userData').toBe('fb.1.x');
-    expect(facebook.payload.fbc, 'never in the custom data').toBe(undefined);
+    assert.strictEqual(facebook.userData.fbc, 'fb.1.x', 'Meta match data lands in userData');
+    assert.strictEqual(facebook.payload.fbc, undefined, 'never in the custom data');
 
     const tt = tiktok.resolve('sign_up', { method: 'google' }, context);
-    expect(tt.userData.ttclid, 'TikTok click id lands in userData').toBe('tt-1');
-    expect(tt.payload.gclid, 'and GA4\'s param never rides another platform').toBe(undefined);
+    assert.strictEqual(tt.userData.ttclid, 'tt-1', 'TikTok click id lands in userData');
+    assert.strictEqual(tt.payload.gclid, undefined, 'and GA4\'s param never rides another platform');
   });
 
   test('the touch\'s page rides the descriptor for the server senders', () => {
@@ -622,17 +623,17 @@ describe('catalog', () => {
     for (const adapter of [meta, tiktok]) {
       const descriptor = adapter.resolve('purchase', { value: 9.99, currency: 'USD' }, context);
 
-      expect(descriptor.page, `${adapter.provider} carries the page`).toStrictEqual({ url: 'https://brand.test/pricing?utm_source=meta', referrer: 'https://facebook.com/' });
-      expect(descriptor.payload.url, `${adapter.provider} never rides the url in the event payload`).toBe(undefined);
-      expect(descriptor.userData.url, 'nor in the match block').toBe(undefined);
+      assert.deepStrictEqual(descriptor.page, { url: 'https://brand.test/pricing?utm_source=meta', referrer: 'https://facebook.com/' }, `${adapter.provider} carries the page`);
+      assert.strictEqual(descriptor.payload.url, undefined, `${adapter.provider} never rides the url in the event payload`);
+      assert.strictEqual(descriptor.userData.url, undefined, 'nor in the match block');
     }
 
     // GA4's Measurement Protocol has no slot the campaign params do not already
     // fill, and an invented one is worse than an absent one.
     const ga = google.resolve('purchase', { value: 9.99, currency: 'USD' }, context);
 
-    expect(Object.hasOwn(ga, 'page'), 'GA4 is untouched').toBe(false);
-    expect(ga.payload.url, 'and gains no url param').toBe(undefined);
+    assert.strictEqual(Object.hasOwn(ga, 'page'), false, 'GA4 is untouched');
+    assert.strictEqual(ga.payload.url, undefined, 'and gains no url param');
   });
 
   test('a touch with no referrer carries a page of the url alone', () => {
@@ -641,8 +642,8 @@ describe('catalog', () => {
     for (const adapter of [meta, tiktok]) {
       const descriptor = adapter.resolve('purchase', { value: 9.99 }, context);
 
-      expect(descriptor.page, `${adapter.provider} sends the url without an empty referrer`).toStrictEqual({ url: 'https://brand.test/' });
-      expect(Object.hasOwn(descriptor.page, 'referrer'), 'a direct landing has no referrer to send').toBe(false);
+      assert.deepStrictEqual(descriptor.page, { url: 'https://brand.test/' }, `${adapter.provider} sends the url without an empty referrer`);
+      assert.strictEqual(Object.hasOwn(descriptor.page, 'referrer'), false, 'a direct landing has no referrer to send');
     }
   });
 
@@ -653,7 +654,7 @@ describe('catalog', () => {
       for (const adapter of [meta, tiktok]) {
         const descriptor = adapter.resolve('purchase', { value: 9.99 }, { attribution: attribution });
 
-        expect(Object.hasOwn(descriptor, 'page'), `${adapter.provider} invents no page from ${JSON.stringify(attribution)}`).toBe(false);
+        assert.strictEqual(Object.hasOwn(descriptor, 'page'), false, `${adapter.provider} invents no page from ${JSON.stringify(attribution)}`);
       }
     }
   });
@@ -661,7 +662,7 @@ describe('catalog', () => {
   test('every descriptor carries a userData block for the server enrichment', () => {
     for (const adapter of ADAPTERS) {
       const descriptor = adapter.resolve('sign_up', { method: 'email' });
-      expect(descriptor.userData, `${adapter.provider} has an empty match block by default`).toStrictEqual({});
+      assert.deepStrictEqual(descriptor.userData, {}, `${adapter.provider} has an empty match block by default`);
     }
   });
 });

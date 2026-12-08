@@ -5,7 +5,8 @@
  * the psl SLD/TLD split (multi-part TLDs), manual-registrar handling, the
  * IP-whitelist walkthrough (#698), and the dry-run guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { stripVTControlCharacters } = require('node:util');
 const JSON5 = require('json5');
@@ -158,9 +159,9 @@ describe('domain', () => {
       result = await runService(brandConfig({ provider: null }));
     });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/domain\.providers/);
-    expect(printed.includes('→ Set domain.providers in config/omega.json5, or run manage in a terminal to answer'), `headless line missing from: ${printed}`).toBeTruthy();
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /domain\.providers/);
+    assert.ok(printed.includes('→ Set domain.providers in config/omega.json5, or run manage in a terminal to answer'), `headless line missing from: ${printed}`);
   });
 
   test('domain: no registrar picked, in a terminal, the owner picks namecheap: it lands and the service goes on with it', async () => {
@@ -178,9 +179,9 @@ describe('domain', () => {
         return run;
       });
 
-      expect(JSON5.parse(readConfigSource(brandRoot)).domain.providers).toStrictEqual({ namecheap: {} });
-      expect(result.status, 'the walk went on with the registrar it just landed').toBe('success');
-      expect(namecheap.mutations()[0].nameservers).toStrictEqual(CF_NS_SORTED);
+      assert.deepStrictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.providers, { namecheap: {} });
+      assert.strictEqual(result.status, 'success', 'the walk went on with the registrar it just landed');
+      assert.deepStrictEqual(namecheap.mutations()[0].nameservers, CF_NS_SORTED);
     } finally {
       tty.close();
     }
@@ -195,8 +196,8 @@ describe('domain', () => {
       await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
       const result = await run;
 
-      expect(JSON5.parse(readConfigSource(brandRoot)).domain.enabled).toBe(false);
-      expect(result.status).toBe('skipped');
+      assert.strictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.enabled, false);
+      assert.strictEqual(result.status, 'skipped');
     } finally {
       tty.close();
     }
@@ -207,8 +208,8 @@ describe('domain', () => {
     config.domain.enabled = false;
 
     const result = await runService(config);
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/domain\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /domain\.enabled/);
   });
 
   test('domain: a default Pages brand.url is no domain, so setup skips with the one reason', async () => {
@@ -217,23 +218,23 @@ describe('domain', () => {
 
     const result = await runService(brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }), { cloudflare, namecheap });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toBe('brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
-    expect(cloudflare.lookups).toStrictEqual([]);
-    expect(namecheap.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'skipped');
+    assert.strictEqual(result.reason, 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
+    assert.deepStrictEqual(cloudflare.lookups, []);
+    assert.deepStrictEqual(namecheap.calls, []);
   });
 
   test('domain: skips without CLOUDFLARE_TOKEN (zone nameservers are unreadable)', async () => {
     const result = await runService(brandConfig(), { namecheap: fakeNamecheap() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/CLOUDFLARE_TOKEN/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /CLOUDFLARE_TOKEN/);
   });
 
   test('domain: namecheap provider skips without NAMECHEAP credentials', async () => {
     const zone = { id: 'zone-1', name: DOMAIN, status: 'active', name_servers: CF_NS };
     const result = await runService(brandConfig(), { cloudflare: fakeCloudflare(zone) });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/NAMECHEAP_USERNAME/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /NAMECHEAP_USERNAME/);
   });
 
   test('domain: manual provider needs no Namecheap credentials', async () => {
@@ -241,7 +242,7 @@ describe('domain', () => {
     const result = await runService(brandConfig({ provider: 'squarespace' }), {
       cloudflare: fakeCloudflare(zone),
     });
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
   });
 
   // ─── Namecheap reconciliation ────────────────────────────────────────────────
@@ -255,9 +256,9 @@ describe('domain', () => {
       namecheap,
     });
 
-    expect(result.status).toBe('success');
-    expect(result.output.nameservers.alreadySet).toBe(true);
-    expect(namecheap.mutations().length).toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.nameservers.alreadySet, true);
+    assert.strictEqual(namecheap.mutations().length, 0);
   });
 
   test('domain: subdomain project manages the PARENT domain\'s nameservers (cp113)', async () => {
@@ -272,12 +273,12 @@ describe('domain', () => {
       namecheap,
     });
 
-    expect(result.status).toBe('success');
-    expect(cloudflare.lookups).toStrictEqual([DOMAIN]); // parent zone queried, not app.DOMAIN
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(cloudflare.lookups, [DOMAIN]); // parent zone queried, not app.DOMAIN
     const set = namecheap.mutations();
-    expect(set.length).toBe(1);
-    expect(`${set[0].sld}.${set[0].tld}`).toBe(DOMAIN); // registrar write hits the parent
-    expect(set[0].nameservers).toStrictEqual(CF_NS_SORTED);
+    assert.strictEqual(set.length, 1);
+    assert.strictEqual(`${set[0].sld}.${set[0].tld}`, DOMAIN); // registrar write hits the parent
+    assert.deepStrictEqual(set[0].nameservers, CF_NS_SORTED);
   });
 
   test('domain: drifted nameservers are set at Namecheap (sorted)', async () => {
@@ -289,13 +290,13 @@ describe('domain', () => {
       namecheap,
     });
 
-    expect(result.status).toBe('success');
-    expect(result.output.nameservers.updated).toBe(true);
-    expect(result.output.nameservers.previous).toStrictEqual(['dns1.registrar-servers.com', 'dns2.registrar-servers.com']);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.nameservers.updated, true);
+    assert.deepStrictEqual(result.output.nameservers.previous, ['dns1.registrar-servers.com', 'dns2.registrar-servers.com']);
 
     const set = namecheap.mutations();
-    expect(set.length).toBe(1);
-    expect(set[0]).toStrictEqual({ method: 'setCustomNameservers', sld: 'fixture-brand', tld: 'test', nameservers: CF_NS_SORTED });
+    assert.strictEqual(set.length, 1);
+    assert.deepStrictEqual(set[0], { method: 'setCustomNameservers', sld: 'fixture-brand', tld: 'test', nameservers: CF_NS_SORTED });
   });
 
   test('domain: multi-part TLDs split correctly via psl (omega-manager popped one label)', async () => {
@@ -307,11 +308,11 @@ describe('domain', () => {
       namecheap,
     });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     // Namecheap wants SLD "mybrand" + TLD "co.uk" — NOT "mybrand.co" + "uk"
-    expect(namecheap.calls[0]).toStrictEqual({ method: 'getDns', sld: 'mybrand', tld: 'co.uk' });
-    expect(namecheap.mutations()[0].sld).toStrictEqual('mybrand');
-    expect(namecheap.mutations()[0].tld).toStrictEqual('co.uk');
+    assert.deepStrictEqual(namecheap.calls[0], { method: 'getDns', sld: 'mybrand', tld: 'co.uk' });
+    assert.deepStrictEqual(namecheap.mutations()[0].sld, 'mybrand');
+    assert.deepStrictEqual(namecheap.mutations()[0].tld, 'co.uk');
   });
 
   test('domain: domain not in the Namecheap account warns instead of failing', async () => {
@@ -323,9 +324,9 @@ describe('domain', () => {
       namecheap,
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.nameservers.error).toMatch(/not found/);
-    expect(namecheap.mutations().length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.output.nameservers.error, /not found/);
+    assert.strictEqual(namecheap.mutations().length, 0);
   });
 
   // ─── The IP-whitelist walkthrough (#698) ─────────────────────────────────────
@@ -339,12 +340,12 @@ describe('domain', () => {
       const api = new NamecheapAPI({ username: 'fixture-user', apiKey: 'fixture-key' });
       const error = await api.getDns('fixture-brand', 'test').then(() => null, (e) => e);
 
-      expect(error, 'a Status="ERROR" response throws').toBeTruthy();
-      expect(error.namecheapCode).toBe('1011102');
-      expect(error.clientIp, 'the walkthrough gets the IP to whitelist off the error').toBe(CLIENT_IP);
-      expect(isWhitelistError(error)).toBe(true);
+      assert.ok(error, 'a Status="ERROR" response throws');
+      assert.strictEqual(error.namecheapCode, '1011102');
+      assert.strictEqual(error.clientIp, CLIENT_IP, 'the walkthrough gets the IP to whitelist off the error');
+      assert.strictEqual(isWhitelistError(error), true);
       // Every other API failure stays on the plain warn path
-      expect(isWhitelistError(new Error('Namecheap API error: Domain not found'))).toBe(false);
+      assert.strictEqual(isWhitelistError(new Error('Namecheap API error: Domain not found')), false);
     } finally {
       global.fetch = realFetch;
     }
@@ -367,10 +368,10 @@ describe('domain', () => {
       await tty.answer('(enter)=check now, (s)=skip', '\r');
       const result = await run;
 
-      expect(result.status, 'the recheck passed, so the walk finished the registrar write').toBe('success');
-      expect(opened, 'the apiaccess ROOT page, never a deep link').toStrictEqual([API_ACCESS_URL]);
-      expect(namecheap.calls.filter((c) => c.method === 'getDns').length >= 3, 'the refused read was rechecked in a loop').toBeTruthy();
-      expect(namecheap.mutations()[0].nameservers).toStrictEqual(CF_NS_SORTED);
+      assert.strictEqual(result.status, 'success', 'the recheck passed, so the walk finished the registrar write');
+      assert.deepStrictEqual(opened, [API_ACCESS_URL], 'the apiaccess ROOT page, never a deep link');
+      assert.ok(namecheap.calls.filter((c) => c.method === 'getDns').length >= 3, 'the refused read was rechecked in a loop');
+      assert.deepStrictEqual(namecheap.mutations()[0].nameservers, CF_NS_SORTED);
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -394,12 +395,12 @@ describe('domain', () => {
         result = await run;
       });
 
-      expect(printed, 'the recheck error is printed, never swallowed').toMatch(/Domain not found/);
-      expect(printed, 'the non-whitelist hint is reachable on this branch').toMatch(/not purchased\?/);
-      expect(result.status).toBe('warned');
-      expect(result.output.nameservers.error).toMatch(/Domain not found/);
-      expect(result.output.nameservers.error, 'the pre-walk whitelist message is stale here').not.toMatch(/API access has not been enabled/);
-      expect(namecheap.mutations().length).toBe(0);
+      assert.match(printed, /Domain not found/, 'the recheck error is printed, never swallowed');
+      assert.match(printed, /not purchased\?/, 'the non-whitelist hint is reachable on this branch');
+      assert.strictEqual(result.status, 'warned');
+      assert.match(result.output.nameservers.error, /Domain not found/);
+      assert.doesNotMatch(result.output.nameservers.error, /API access has not been enabled/, 'the pre-walk whitelist message is stale here');
+      assert.strictEqual(namecheap.mutations().length, 0);
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -420,9 +421,9 @@ describe('domain', () => {
       await tty.answer('(enter)=check now, (s)=skip', 's');
       const result = await run;
 
-      expect(result.status).toBe('warned');
-      expect(result.output.nameservers.error).toMatch(/API access has not been enabled/);
-      expect(namecheap.mutations().length).toBe(0);
+      assert.strictEqual(result.status, 'warned');
+      assert.match(result.output.nameservers.error, /API access has not been enabled/);
+      assert.strictEqual(namecheap.mutations().length, 0);
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -438,11 +439,11 @@ describe('domain', () => {
     try {
       const result = await runService(brandConfig(), { cloudflare: fakeCloudflare(zone), namecheap });
 
-      expect(result.status).toBe('warned');
-      expect(result.warned).toStrictEqual([{ operation: 'nameservers', reason: 'could not read the nameservers at Namecheap' }]);
-      expect(result.output.nameservers.error).toMatch(/API access has not been enabled/);
-      expect(opened, 'no browser, no poll — today\'s warn-and-continue').toStrictEqual([]);
-      expect(namecheap.calls.length, 'the refused read is never retried without a TTY').toBe(1);
+      assert.strictEqual(result.status, 'warned');
+      assert.deepStrictEqual(result.warned, [{ operation: 'nameservers', reason: 'could not read the nameservers at Namecheap' }]);
+      assert.match(result.output.nameservers.error, /API access has not been enabled/);
+      assert.deepStrictEqual(opened, [], 'no browser, no poll — today\'s warn-and-continue');
+      assert.strictEqual(namecheap.calls.length, 1, 'the refused read is never retried without a TTY');
     } finally {
       setBrowserOpener(null);
     }
@@ -458,8 +459,8 @@ describe('domain', () => {
     try {
       const result = await runService(brandConfig(), { cloudflare: fakeCloudflare(zone), namecheap });
 
-      expect(result.status).toBe('success');
-      expect(opened).toStrictEqual([]);
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(opened, []);
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -476,10 +477,10 @@ describe('domain', () => {
       options: { dryRun: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(result.output.nameservers.planned).toBe('update');
-    expect(result.output.nameservers.required).toStrictEqual(CF_NS_SORTED);
-    expect(namecheap.mutations().length).toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.nameservers.planned, 'update');
+    assert.deepStrictEqual(result.output.nameservers.required, CF_NS_SORTED);
+    assert.strictEqual(namecheap.mutations().length, 0);
   });
 
   // ─── Manual registrars ───────────────────────────────────────────────────────
@@ -490,8 +491,8 @@ describe('domain', () => {
       cloudflare: fakeCloudflare(zone),
     });
 
-    expect(result.status).toBe('success');
-    expect(result.output.nameservers.alreadySet).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.nameservers.alreadySet, true);
   });
 
   test('domain: manual provider with a pending zone warns with the values to set', async () => {
@@ -501,10 +502,10 @@ describe('domain', () => {
       cloudflare: fakeCloudflare(zone),
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.nameservers.manual).toBe(true);
-    expect(result.output.nameservers.provider).toBe('squarespace');
-    expect(result.output.nameservers.required).toStrictEqual(CF_NS_SORTED);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.nameservers.manual, true);
+    assert.strictEqual(result.output.nameservers.provider, 'squarespace');
+    assert.deepStrictEqual(result.output.nameservers.required, CF_NS_SORTED);
   });
 
   // ─── Zone edge cases ─────────────────────────────────────────────────────────
@@ -516,9 +517,9 @@ describe('domain', () => {
       namecheap,
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.nameservers.note).toMatch(/no Cloudflare zone/);
-    expect(namecheap.calls.length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.output.nameservers.note, /no Cloudflare zone/);
+    assert.strictEqual(namecheap.calls.length, 0);
   });
 
   // #662: the edge service creates the zone earlier in the SAME walk, so a bare
@@ -537,9 +538,9 @@ describe('domain', () => {
       await tty.answer('(enter)=check now, (s)=skip', '\r');
       const result = await run;
 
-      expect(result.status, 'the walk finished the registrar write — no rerun owed').toBe('success');
-      expect(cloudflare.lookups.length >= 3, 'the zone was re-read on a later tick').toBeTruthy();
-      expect(namecheap.mutations()[0].nameservers).toStrictEqual(CF_NS_SORTED);
+      assert.strictEqual(result.status, 'success', 'the walk finished the registrar write — no rerun owed');
+      assert.ok(cloudflare.lookups.length >= 3, 'the zone was re-read on a later tick');
+      assert.deepStrictEqual(namecheap.mutations()[0].nameservers, CF_NS_SORTED);
     } finally {
       tty.close();
     }
@@ -557,9 +558,9 @@ describe('domain', () => {
       await tty.answer('(enter)=check now, (s)=skip', 's');
       const result = await run;
 
-      expect(result.status).toBe('warned');
-      expect(result.warned).toStrictEqual([{ operation: 'nameservers', reason: 'the zone has no assigned nameservers yet' }]);
-      expect(namecheap.calls.length).toBe(0);
+      assert.strictEqual(result.status, 'warned');
+      assert.deepStrictEqual(result.warned, [{ operation: 'nameservers', reason: 'the zone has no assigned nameservers yet' }]);
+      assert.strictEqual(namecheap.calls.length, 0);
     } finally {
       tty.close();
     }
@@ -574,8 +575,8 @@ describe('domain', () => {
       namecheap,
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.nameservers.note).toMatch(/no assigned nameservers/);
-    expect(namecheap.calls.length).toBe(0);
+    assert.strictEqual(result.status, 'warned');
+    assert.match(result.output.nameservers.note, /no assigned nameservers/);
+    assert.strictEqual(namecheap.calls.length, 0);
   });
 });

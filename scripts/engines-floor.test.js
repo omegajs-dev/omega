@@ -10,7 +10,8 @@
  *
  * Run: node --test scripts/engines-floor.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -45,10 +46,10 @@ function functionsSide(byFolder) {
 describe('engines-floor', () => {
   test('the Functions floor is a release of the Functions runtime major', () => {
     const runtime = manifests().backend.omega.functionsRuntime;
-    expect(runtime, 'the backend names its Functions runtime').toBeTruthy();
+    assert.ok(runtime, 'the backend names its Functions runtime');
 
     const floorMajor = FUNCTIONS_FLOOR.replace(/^>=/, '').split('.')[0];
-    expect(floorMajor, `${FUNCTIONS_FLOOR} against functionsRuntime ${runtime}`).toBe(String(parseInt(runtime, 10)));
+    assert.strictEqual(floorMajor, String(parseInt(runtime, 10)), `${FUNCTIONS_FLOOR} against functionsRuntime ${runtime}`);
   });
 
   test(`Functions-side packages and the root declare ${FUNCTIONS_FLOOR}; every other package declares ${TOOLCHAIN_FLOOR}`, () => {
@@ -61,6 +62,6 @@ describe('engines-floor', () => {
       .filter(({ want, has }) => want !== has)
       .map(({ name, want, has }) => `${name}: engines.node is ${has}, wants ${want}`);
 
-    expect(wrong, wrong.join('\n')).toStrictEqual([]);
+    assert.deepStrictEqual(wrong, [], wrong.join('\n'));
   });
 });

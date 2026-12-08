@@ -7,7 +7,8 @@
  * subscription fields, the config plan override, the dry-run zero-mutation
  * guarantee, and the typed-value encode/decode round-trip.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../src/config.js');
 const { encodeFields, decodeFields } = require('../src/lib/firestore-rest.js');
@@ -174,52 +175,52 @@ const { openTtyPrompt: openTty } = require('./lib/interactive.js');
 describe('forms', () => {
   // ─── Registry / defaults pins ────────────────────────────────────────────────
   test('forms: registered after payment with the form + user operations', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('payment') + 1]).toBe('forms');
-    expect(OPERATIONS.forms.map((o) => o.name)).toStrictEqual(['form', 'user']);
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('payment') + 1], 'forms');
+    assert.deepStrictEqual(OPERATIONS.forms.map((o) => o.name), ['form', 'user']);
   });
 
   test('forms: defaults carry no formId and Slapform\'s top tier as the plan', () => {
-    expect(DEFAULTS.forms.providers.slapform.enabled).toBe(true);
-    expect(DEFAULTS.forms.providers.slapform.formId).toBe(null);
-    expect(DEFAULTS.forms.providers.slapform.plan).toStrictEqual({ id: 'grandmaster', name: 'Grandmaster' });
+    assert.strictEqual(DEFAULTS.forms.providers.slapform.enabled, true);
+    assert.strictEqual(DEFAULTS.forms.providers.slapform.formId, null);
+    assert.deepStrictEqual(DEFAULTS.forms.providers.slapform.plan, { id: 'grandmaster', name: 'Grandmaster' });
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('forms: slapform.enabled = false skips the service', async () => {
     const result = await runService(brandConfig({ slapform: { enabled: false } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/forms\.providers\.slapform\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /forms\.providers\.slapform\.enabled/);
   });
 
   test('forms: scalar slapform: false skips the service', async () => {
     const result = await runService(brandConfig({ slapform: false }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/forms\.providers\.slapform\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /forms\.providers\.slapform\.enabled/);
   });
 
   test('forms: skips without a web target (the form lives on the website)', async () => {
     const result = await runService(brandConfig({ targets: { backend: { type: 'backend' } } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/no web target/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no web target/);
   });
 
   // The gate is by TYPE (#886): a brand may name its web target anything
   test('forms: a web target named `site` runs the service, key spelling is not the gate', async () => {
     const result = await runService(brandConfig({ targets: { site: { type: 'web' }, api: { type: 'backend' } } }), { db: fakeDb(convergedResponses()) });
 
-    expect(result.status).not.toBe('skipped');
+    assert.notStrictEqual(result.status, 'skipped');
   });
 
   test('forms: skips without slapform.formId', async () => {
     const result = await runService(brandConfig({ slapform: { formId: null } }), { db: fakeDb() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/forms\.providers\.slapform\.formId/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /forms\.providers\.slapform\.formId/);
   });
 
   test('forms: skips without SLAPFORM_SERVICE_ACCOUNT in .env', async () => {
     const result = await runService(brandConfig()); // no injected db → the creds check applies
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/SLAPFORM_SERVICE_ACCOUNT/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /SLAPFORM_SERVICE_ACCOUNT/);
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
@@ -228,13 +229,13 @@ describe('forms', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(db.reads()).toStrictEqual([`forms/${FORM_ID}`, `forms/${FORM_ID}`, `users/${OWNER_UID}`]);
-    expect(result.state.formId).toBe(FORM_ID);
-    expect(result.state.ownerUid).toBe(OWNER_UID);
-    expect(result.output.form.synced).toBe(true);
-    expect(result.output.user.synced).toBe(true);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.deepStrictEqual(db.reads(), [`forms/${FORM_ID}`, `forms/${FORM_ID}`, `users/${OWNER_UID}`]);
+    assert.strictEqual(result.state.formId, FORM_ID);
+    assert.strictEqual(result.state.ownerUid, OWNER_UID);
+    assert.strictEqual(result.output.form.synced, true);
+    assert.strictEqual(result.output.user.synced, true);
   });
 
   test('forms: extra Slapform-written subscription fields do not count as drift', async () => {
@@ -251,8 +252,8 @@ describe('forms', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
   });
 
   // ─── form ────────────────────────────────────────────────────────────────────
@@ -264,13 +265,13 @@ describe('forms', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations().map((c) => c.args), [[
       `forms/${FORM_ID}`,
       { name: FORM_NAME, settings: { enabled: true } },
       ['name', 'settings.enabled'],
     ]]);
-    expect(result.output.form.updated).toBe(true);
+    assert.strictEqual(result.output.form.updated, true);
   });
 
   test('forms: a disabled form is re-enabled', async () => {
@@ -281,8 +282,8 @@ describe('forms', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().length).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(db.mutations().length, 1);
   });
 
   test('forms: a formId pointing at no document errors instead of creating an orphan', async () => {
@@ -290,10 +291,10 @@ describe('forms', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('error');
-    expect(db.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(db.mutations(), []);
     // stopOnError: the user operation never runs after the form error
-    expect(db.reads()).toStrictEqual([`forms/${FORM_ID}`]);
+    assert.deepStrictEqual(db.reads(), [`forms/${FORM_ID}`]);
   });
 
   // ─── user ────────────────────────────────────────────────────────────────────
@@ -307,14 +308,14 @@ describe('forms', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations().map((c) => c.args), [[
       `users/${OWNER_UID}`,
       { subscription: subscription() },
       SUBSCRIPTION_FIELD_PATHS,
     ]]);
-    expect(result.output.user.updated).toBe(true);
-    expect(result.state.ownerUid).toBe(OWNER_UID);
+    assert.strictEqual(result.output.user.updated, true);
+    assert.strictEqual(result.state.ownerUid, OWNER_UID);
   });
 
   test('forms: a user on a lower plan is moved to the configured plan', async () => {
@@ -325,9 +326,9 @@ describe('forms', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations().length).toBe(1);
-    expect(db.mutations()[0].args[1].subscription.product.id).toBe('grandmaster');
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(db.mutations().length, 1);
+    assert.strictEqual(db.mutations()[0].args[1].subscription.product.id, 'grandmaster');
   });
 
   test('forms: slapform.plan overrides the default tier', async () => {
@@ -341,9 +342,9 @@ describe('forms', () => {
       { db },
     );
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()[0].args[1].subscription.product).toStrictEqual({ id: 'sumo', name: 'Sumo' });
-    expect(result.output.user.plan).toBe('sumo');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations()[0].args[1].subscription.product, { id: 'sumo', name: 'Sumo' });
+    assert.strictEqual(result.output.user.plan, 'sumo');
   });
 
   test('forms: a form without an owner field errors the user operation', async () => {
@@ -351,9 +352,9 @@ describe('forms', () => {
 
     const result = await runService(brandConfig(), { db });
 
-    expect(result.status).toBe('error');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(result.output.form.synced).toBe(true); // the form op itself passed
+    assert.strictEqual(result.status, 'error');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.strictEqual(result.output.form.synced, true); // the form op itself passed
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
@@ -366,12 +367,12 @@ describe('forms', () => {
 
     const result = await runService(brandConfig(), { db, options: { dryRun: true } });
 
-    expect(result.status).toBe('success');
-    expect(db.mutations()).toStrictEqual([]);
-    expect(result.output.form.planned).toBe('update');
-    expect(result.output.user.planned).toBe('grandmaster');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(db.mutations(), []);
+    assert.strictEqual(result.output.form.planned, 'update');
+    assert.strictEqual(result.output.user.planned, 'grandmaster');
     // no durable state lands in a dry run
-    expect(result.state).toBe(null);
+    assert.strictEqual(result.state, null);
   });
 
   // ─── Firestore typed-value codec ─────────────────────────────────────────────
@@ -388,12 +389,12 @@ describe('forms', () => {
     const encoded = encodeFields(doc);
 
     // REST int64s are string-encoded; nested maps/arrays use typed wrappers
-    expect(encoded.price).toStrictEqual({ integerValue: '0' });
-    expect(encoded.ratio).toStrictEqual({ doubleValue: 1.5 });
-    expect(encoded.settings).toStrictEqual({ mapValue: { fields: { enabled: { booleanValue: true } } } });
-    expect(encoded.resourceId).toStrictEqual({ nullValue: null });
+    assert.deepStrictEqual(encoded.price, { integerValue: '0' });
+    assert.deepStrictEqual(encoded.ratio, { doubleValue: 1.5 });
+    assert.deepStrictEqual(encoded.settings, { mapValue: { fields: { enabled: { booleanValue: true } } } });
+    assert.deepStrictEqual(encoded.resourceId, { nullValue: null });
 
-    expect(decodeFields(encoded)).toStrictEqual(doc);
+    assert.deepStrictEqual(decodeFields(encoded), doc);
   });
 
   test('forms 2b: missing formId + SA + template donor mints the brand-owned form end to end', async (t) => {
@@ -421,36 +422,36 @@ describe('forms', () => {
       slapformAuthAdmin: authAdmin,
     });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
 
     // The product user: looked up, created with the pinned password, doc = the
     // canonical account shape with REAL generated credentials
-    expect(authAdmin.calls.map((c) => c.method)).toStrictEqual(['getUserByEmail', 'createUser']);
-    expect(authAdmin.calls[1].password).toBe('fixture-password-123');
+    assert.deepStrictEqual(authAdmin.calls.map((c) => c.method), ['getUserByEmail', 'createUser']);
+    assert.strictEqual(authAdmin.calls[1].password, 'fixture-password-123');
     const userSet = store.sets().find((c) => c.args[0] === 'users/uid_minted1');
-    expect(userSet, 'users/{uid} doc written').toBeTruthy();
-    expect(userSet.args[1].auth.uid).toBe('uid_minted1');
-    expect(userSet.args[1].auth.email).toBe('support@fixture-brand.test');
-    expect(userSet.args[1].api.privateKey, 'real api key generated').toMatch(/^[A-Za-z0-9]{43}$/);
+    assert.ok(userSet, 'users/{uid} doc written');
+    assert.strictEqual(userSet.args[1].auth.uid, 'uid_minted1');
+    assert.strictEqual(userSet.args[1].auth.email, 'support@fixture-brand.test');
+    assert.match(userSet.args[1].api.privateKey, /^[A-Za-z0-9]{43}$/, 'real api key generated');
 
     // The form: shape-templated from the donor, owned by the new user
     const formId = result.state.formId;
-    expect(formId, 'minted id matches the product convention').toMatch(/^[A-Za-z0-9]{14}$/);
+    assert.match(formId, /^[A-Za-z0-9]{14}$/, 'minted id matches the product convention');
     const formSet = store.sets().find((c) => c.args[0] === `forms/${formId}`);
-    expect(formSet, 'form doc written').toBeTruthy();
-    expect(formSet.args[1].owner).toBe('uid_minted1');
-    expect(formSet.args[1].fields, 'donor shape copied').toStrictEqual(['email', 'message']);
-    expect(formSet.args[1].id, 'embedded id field re-pointed at the minted doc, not the donor').toBe(formId);
+    assert.ok(formSet, 'form doc written');
+    assert.strictEqual(formSet.args[1].owner, 'uid_minted1');
+    assert.deepStrictEqual(formSet.args[1].fields, ['email', 'message'], 'donor shape copied');
+    assert.strictEqual(formSet.args[1].id, formId, 'embedded id field re-pointed at the minted doc, not the donor');
 
     // Same-run convergence: the ensures patched the donor name + enabled flag
     const formPatch = store.patches().find((c) => c.args[0] === `forms/${formId}`);
-    expect(formPatch, 'form converged in the same run').toBeTruthy();
-    expect(formPatch.args[1].name).toBe(FORM_NAME);
+    assert.ok(formPatch, 'form converged in the same run');
+    assert.strictEqual(formPatch.args[1].name, FORM_NAME);
 
     // Writeback: the minted id landed in omega.json5, comments intact
     const written = readSource(brandRoot);
-    expect(written.includes(`formId: "${formId}"`), 'minted id written back').toBeTruthy();
-    expect(written.includes('// formId lands here')).toBeTruthy();
+    assert.ok(written.includes(`formId: "${formId}"`), 'minted id written back');
+    assert.ok(written.includes('// formId lands here'));
   });
 
   test('forms 2b: dry run plans the mint — zero writes, no user creation, no writeback', async () => {
@@ -475,12 +476,12 @@ describe('forms', () => {
       slapformAuthAdmin: authAdmin,
     });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/creation planned/);
-    expect(store.sets()).toStrictEqual([]);
-    expect(store.patches()).toStrictEqual([]);
-    expect(authAdmin.calls).toStrictEqual([]);
-    expect(!readSource(brandRoot).includes('formId:'), 'no writeback on dry run').toBeTruthy();
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /creation planned/);
+    assert.deepStrictEqual(store.sets(), []);
+    assert.deepStrictEqual(store.patches(), []);
+    assert.deepStrictEqual(authAdmin.calls, []);
+    assert.ok(!readSource(brandRoot).includes('formId:'), 'no writeback on dry run');
   });
 
   test('forms 2b: an existing product user is reused — no createUser, no users write', async (t) => {
@@ -508,17 +509,17 @@ describe('forms', () => {
       slapformAuthAdmin: authAdmin,
     });
 
-    expect(result.status).toBe('success');
-    expect(authAdmin.calls.map((c) => c.method)).toStrictEqual(['getUserByEmail']);
-    expect(store.sets().length, 'only the form doc written').toBe(1);
-    expect(store.sets()[0].args[1].owner).toBe('uid_existing9');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(authAdmin.calls.map((c) => c.method), ['getUserByEmail']);
+    assert.strictEqual(store.sets().length, 1, 'only the form doc written');
+    assert.strictEqual(store.sets()[0].args[1].owner, 'uid_existing9');
   });
 
   test('forms 2b: a missing template doc fails loud instead of minting garbage', async () => {
     const store = fakeStore({}); // no template
     const authAdmin = fakeAuthAdmin();
 
-    await expect(service.run({
+    await assert.rejects(service.run({
         brandId: 'fixture-brand',
         brandRoot: '/tmp/omega-manager-slapform-unused',
         brandConfig: createConfig(),
@@ -529,7 +530,7 @@ describe('forms', () => {
         serviceData: {},
         slapformDb: store,
         slapformAuthAdmin: authAdmin,
-      })).rejects.toThrow(/template doc forms\/tmplForm1 not found/);
+      }), { message: /template doc forms\/tmplForm1 not found/ });
   });
 
   test('forms 2b: no brand contact email → no mint attempt, normal missing-id skip', async () => {
@@ -539,9 +540,9 @@ describe('forms', () => {
 
     const result = await runService(config, { db: store });
 
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/forms\.providers\.slapform\.formId/);
-    expect(store.sets()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /forms\.providers\.slapform\.formId/);
+    assert.deepStrictEqual(store.sets(), []);
   });
 
   test('setup: interactive run lands the pasted form id in omega.json5 and proceeds', async () => {
@@ -562,11 +563,11 @@ describe('forms', () => {
       await tty.answer('Slapform form ID:', `${FORM_ID}\r`);
       const result = await run;
 
-      expect(result.state.formId).toBe(FORM_ID);
-      expect(opened).toStrictEqual(['https://slapform.com']);
+      assert.strictEqual(result.state.formId, FORM_ID);
+      assert.deepStrictEqual(opened, ['https://slapform.com']);
       const written = readSource(brandRoot);
-      expect(written.includes(`formId: "${FORM_ID}"`)).toBeTruthy();
-      expect(written.includes('// formId lands here')).toBeTruthy();
+      assert.ok(written.includes(`formId: "${FORM_ID}"`));
+      assert.ok(written.includes('// formId lands here'));
     } finally {
       tty.close();
       setOpener(null);

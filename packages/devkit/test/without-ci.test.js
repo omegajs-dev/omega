@@ -3,7 +3,8 @@
  * were, whether its body returns, throws, or settles a promise later. The real
  * process.env, set and restored by each case around the call it makes.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { withoutCI } = require('@omega.js/devkit/test/without-ci');
 
@@ -37,9 +38,9 @@ describe('without-ci', () => {
       return 'answer';
     });
 
-    expect(inside, 'inside fn').toStrictEqual([]);
-    expect(result, 'fn\'s return comes back').toBe('answer');
-    expect(present(), 'after fn').toStrictEqual(['CI=true', 'GITHUB_ACTIONS=true']);
+    assert.deepStrictEqual(inside, [], 'inside fn');
+    assert.strictEqual(result, 'answer', 'fn\'s return comes back');
+    assert.deepStrictEqual(present(), ['CI=true', 'GITHUB_ACTIONS=true'], 'after fn');
   });
 
   test('both absent before: both are still absent after fn, never an "undefined" string', (t) => {
@@ -47,18 +48,18 @@ describe('without-ci', () => {
 
     withoutCI(() => {});
 
-    expect(present()).toStrictEqual([]);
+    assert.deepStrictEqual(present(), []);
   });
 
   test('fn throws: both flags are restored and the error propagates', async (t) => {
     setFlags(t, 'true');
     const boom = new Error('the case body failed');
 
-    expect(() => withoutCI(() => { throw boom; })).toThrow('the case body failed');
-    expect(present(), 'after a sync throw').toStrictEqual(['CI=true', 'GITHUB_ACTIONS=true']);
+    assert.throws(() => withoutCI(() => { throw boom; }), { message: /the case body failed/ });
+    assert.deepStrictEqual(present(), ['CI=true', 'GITHUB_ACTIONS=true'], 'after a sync throw');
 
-    await expect(withoutCI(async () => { throw boom; })).rejects.toThrow('the case body failed');
-    expect(present(), 'after an async rejection').toStrictEqual(['CI=true', 'GITHUB_ACTIONS=true']);
+    await assert.rejects(withoutCI(async () => { throw boom; }), { message: /the case body failed/ });
+    assert.deepStrictEqual(present(), ['CI=true', 'GITHUB_ACTIONS=true'], 'after an async rejection');
   });
 
   test('fn returns a promise: the restore waits for it to settle', async (t) => {
@@ -71,9 +72,9 @@ describe('without-ci', () => {
       return 'settled';
     });
 
-    expect(present(), 'still lifted while the promise is pending').toStrictEqual([]);
-    expect(await pending, 'the promise resolves to fn\'s value').toBe('settled');
-    expect(afterAwait, 'lifted across fn\'s own await').toStrictEqual([]);
-    expect(present(), 'restored once it settled').toStrictEqual(['CI=true', 'GITHUB_ACTIONS=true']);
+    assert.deepStrictEqual(present(), [], 'still lifted while the promise is pending');
+    assert.strictEqual(await pending, 'settled', 'the promise resolves to fn\'s value');
+    assert.deepStrictEqual(afterAwait, [], 'lifted across fn\'s own await');
+    assert.deepStrictEqual(present(), ['CI=true', 'GITHUB_ACTIONS=true'], 'restored once it settled');
   });
 });

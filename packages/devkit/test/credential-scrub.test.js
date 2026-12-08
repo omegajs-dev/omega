@@ -3,7 +3,8 @@
  * it strips, and where it points every stored login (each CLI's config home,
  * and Google's application default credentials) so none is in reach.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -43,41 +44,41 @@ describe('credential-scrub', () => {
       DB_PASSWORD: 'x',
     }, homeRoot);
 
-    expect(Object.keys(scrubbed).sort()).toStrictEqual([
+    assert.deepStrictEqual(Object.keys(scrubbed).sort(), [
       'CLOUDSDK_CONFIG', 'GH_CONFIG_DIR', 'GOOGLE_APPLICATION_CREDENTIALS', 'HOME', 'NODE_ENV',
       'OMEGA_MONOREPO', 'OMEGA_NON_INTERACTIVE', 'PATH', 'XDG_CONFIG_HOME', 'npm_config_cache',
     ]);
-    expect(scrubbed.PATH).toBe('/usr/bin');
-    expect(scrubbed.HOME).toBe('/Users/someone');
+    assert.strictEqual(scrubbed.PATH, '/usr/bin');
+    assert.strictEqual(scrubbed.HOME, '/Users/someone');
   });
 
   test('scrubCredentialEnv points every CLI at its throwaway config home', () => {
     const homeRoot = path.join(path.sep, 'tmp', 'x');
     const scrubbed = scrubCredentialEnv({ PATH: '/usr/bin', GH_TOKEN: 'x' }, homeRoot);
 
-    expect(scrubbed.GH_CONFIG_DIR).toBe(path.join(homeRoot, 'gh'));
-    expect(scrubbed.XDG_CONFIG_HOME).toBe(path.join(homeRoot, 'xdg'));
-    expect(scrubbed.CLOUDSDK_CONFIG).toBe(path.join(homeRoot, 'gcloud'));
-    expect('GH_TOKEN' in scrubbed).toBe(false);
+    assert.strictEqual(scrubbed.GH_CONFIG_DIR, path.join(homeRoot, 'gh'));
+    assert.strictEqual(scrubbed.XDG_CONFIG_HOME, path.join(homeRoot, 'xdg'));
+    assert.strictEqual(scrubbed.CLOUDSDK_CONFIG, path.join(homeRoot, 'gcloud'));
+    assert.strictEqual('GH_TOKEN' in scrubbed, false);
   });
 
   test('scrubCredentialEnv replaces an incoming CLOUDSDK_CONFIG with the throwaway one', () => {
     const homeRoot = path.join(path.sep, 'tmp', 'x');
     const scrubbed = scrubCredentialEnv({ CLOUDSDK_CONFIG: '/Users/someone/.config/gcloud' }, homeRoot);
 
-    expect(scrubbed.CLOUDSDK_CONFIG).toBe(path.join(homeRoot, 'gcloud'));
+    assert.strictEqual(scrubbed.CLOUDSDK_CONFIG, path.join(homeRoot, 'gcloud'));
   });
 
   test('CLI_CONFIG_HOMES lists gh, firebase-tools and gcloud', () => {
-    expect(CLI_CONFIG_HOMES.map((home) => home.cli)).toStrictEqual(['gh', 'firebase-tools', 'gcloud']);
+    assert.deepStrictEqual(CLI_CONFIG_HOMES.map((home) => home.cli), ['gh', 'firebase-tools', 'gcloud']);
   });
 
   test('a scrub with a home root points GOOGLE_APPLICATION_CREDENTIALS at a throwaway path no file sits at', () => {
     const homeRoot = tempHomeRoot();
     const scrubbed = scrubCredentialEnv({ PATH: '/usr/bin' }, homeRoot);
 
-    expect(scrubbed.GOOGLE_APPLICATION_CREDENTIALS).toBe(path.join(homeRoot, ADC_FILE));
-    expect(fs.existsSync(scrubbed.GOOGLE_APPLICATION_CREDENTIALS)).toBe(false);
+    assert.strictEqual(scrubbed.GOOGLE_APPLICATION_CREDENTIALS, path.join(homeRoot, ADC_FILE));
+    assert.strictEqual(fs.existsSync(scrubbed.GOOGLE_APPLICATION_CREDENTIALS), false);
 
     fs.rmSync(homeRoot, { recursive: true, force: true });
   });
@@ -86,11 +87,11 @@ describe('credential-scrub', () => {
     const homeRoot = path.join(path.sep, 'tmp', 'x');
     const scrubbed = scrubCredentialEnv({ GOOGLE_APPLICATION_CREDENTIALS: '/Users/someone/adc.json' }, homeRoot);
 
-    expect(scrubbed.GOOGLE_APPLICATION_CREDENTIALS).toBe(path.join(homeRoot, ADC_FILE));
+    assert.strictEqual(scrubbed.GOOGLE_APPLICATION_CREDENTIALS, path.join(homeRoot, ADC_FILE));
   });
 
   test('scrubCredentialEnv with no home root throws', () => {
-    expect(() => scrubCredentialEnv({ PATH: '/usr/bin', GH_TOKEN: 'x' })).toThrow(/scrubCredentialEnv needs a home root/);
+    assert.throws(() => scrubCredentialEnv({ PATH: '/usr/bin', GH_TOKEN: 'x' }), { message: /scrubCredentialEnv needs a home root/ });
   });
 
   test('the onboard seams leave the process env pointed at a throwaway root for every stored login', () => {
@@ -103,15 +104,15 @@ describe('credential-scrub', () => {
     const output = childProcess.execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' });
     const env = JSON.parse(output.slice(output.indexOf('{')));
 
-    expect(typeof env.GH_CONFIG_DIR, 'GH_CONFIG_DIR is set').toBe('string');
+    assert.strictEqual(typeof env.GH_CONFIG_DIR, 'string', 'GH_CONFIG_DIR is set');
     const homeRoot = path.dirname(env.GH_CONFIG_DIR);
-    expect(env.GH_CONFIG_DIR).toBe(path.join(homeRoot, 'gh'));
-    expect(env.XDG_CONFIG_HOME).toBe(path.join(homeRoot, 'xdg'));
-    expect(env.CLOUDSDK_CONFIG).toBe(path.join(homeRoot, 'gcloud'));
-    expect(env.GOOGLE_APPLICATION_CREDENTIALS).toBe(path.join(homeRoot, ADC_FILE));
+    assert.strictEqual(env.GH_CONFIG_DIR, path.join(homeRoot, 'gh'));
+    assert.strictEqual(env.XDG_CONFIG_HOME, path.join(homeRoot, 'xdg'));
+    assert.strictEqual(env.CLOUDSDK_CONFIG, path.join(homeRoot, 'gcloud'));
+    assert.strictEqual(env.GOOGLE_APPLICATION_CREDENTIALS, path.join(homeRoot, ADC_FILE));
 
     // Throwaway: inside the temp dir, never the machine's own home
     const tmp = [os.tmpdir(), fs.realpathSync(os.tmpdir())];
-    expect(tmp.some((dir) => homeRoot.startsWith(`${dir}${path.sep}`)), `${homeRoot} sits under the temp dir`).toBeTruthy();
+    assert.ok(tmp.some((dir) => homeRoot.startsWith(`${dir}${path.sep}`)), `${homeRoot} sits under the temp dir`);
   });
 });

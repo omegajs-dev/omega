@@ -8,7 +8,8 @@
 // is the one config-flow sees). Writebacks are asserted at the byte level
 // against a hand-commented fixture omega.json5.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
 const { setBrowserOpener } = require('@omega.js/devkit/flows');
 const { makeStreams } = require('@omega.js/devkit/test/prompt-streams');
@@ -106,9 +107,9 @@ describe('config-flow', () => {
       createNewLabel: 'account',
     });
 
-    expect(choices.map((c) => c.name)).toStrictEqual(['+ Create new account', 'Alpha', 'Fixture Brand Site', 'Zeta Corp']);
-    expect(choices[0].value).toBe('__CREATE_NEW__');
-    expect(defaultValue).toBe('3'); // select()'s cursor lands on the default item
+    assert.deepStrictEqual(choices.map((c) => c.name), ['+ Create new account', 'Alpha', 'Fixture Brand Site', 'Zeta Corp']);
+    assert.strictEqual(choices[0].value, '__CREATE_NEW__');
+    assert.strictEqual(defaultValue, '3'); // select()'s cursor lands on the default item
   });
 
   test('config-flow: without an explicit default the cursor lands on the best real item, never create-new', (t) => {
@@ -120,8 +121,8 @@ describe('config-flow', () => {
       createNewLabel: 'account',
     });
 
-    expect(choices[0].value).toBe('__CREATE_NEW__'); // still listed first
-    expect(defaultValue).toBe('2'); // cursor on the brand match
+    assert.strictEqual(choices[0].value, '__CREATE_NEW__'); // still listed first
+    assert.strictEqual(defaultValue, '2'); // cursor on the brand match
   });
 
   // ─── Gates: existing value / non-TTY / dry-run ───────────────────────────────
@@ -137,8 +138,8 @@ describe('config-flow', () => {
       entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
     });
 
-    expect(value).toBe('already-set');
-    expect(readConfigSource(context.brandRoot)).toBe(CONFIG_SOURCE); // byte-identical
+    assert.strictEqual(value, 'already-set');
+    assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE); // byte-identical
   });
 
   test('config-flow: non-interactive returns null, writes nothing, and prints the headless line', async (t) => {
@@ -155,9 +156,9 @@ describe('config-flow', () => {
       });
     });
 
-    expect(value).toBe(null);
-    expect(readConfigSource(context.brandRoot)).toBe(CONFIG_SOURCE);
-    expect(printed.includes(CHATSY_HEADLESS_LINE), `headless line missing from: ${printed}`).toBeTruthy();
+    assert.strictEqual(value, null);
+    assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE);
+    assert.ok(printed.includes(CHATSY_HEADLESS_LINE), `headless line missing from: ${printed}`);
   });
 
   test('config-flow: dry-run returns null without prompting, even with a TTY, and names the rerun without --dry-run', async (t) => {
@@ -173,10 +174,10 @@ describe('config-flow', () => {
           entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
         });
       });
-      expect(value).toBe(null);
-      expect(readConfigSource(context.brandRoot)).toBe(CONFIG_SOURCE);
-      expect(printed.includes(CHATSY_DRY_RUN_LINE), `dry-run line missing from: ${printed}`).toBeTruthy();
-      expect(!printed.includes('run manage in a terminal'), printed).toBeTruthy();
+      assert.strictEqual(value, null);
+      assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE);
+      assert.ok(printed.includes(CHATSY_DRY_RUN_LINE), `dry-run line missing from: ${printed}`);
+      assert.ok(!printed.includes('run manage in a terminal'), printed);
     } finally {
       tty.close();
     }
@@ -192,8 +193,8 @@ describe('config-flow', () => {
 
       const run = resolveConfigValue(context, registrarSpec());
       await tty.answer('Set up now?', `${DOWN}\r`); // Skip for now: the gate opening is the proof
-      expect(await run).toBe(null);
-      expect(readConfigSource(context.brandRoot)).toBe(CONFIG_SOURCE);
+      assert.strictEqual(await run, null);
+      assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE);
     } finally {
       tty.close();
     }
@@ -209,8 +210,8 @@ describe('config-flow', () => {
 
       const value = await resolveConfigValue(context, registrarSpec());
 
-      expect(value).toStrictEqual({ namecheap: {} });
-      expect(readConfigSource(context.brandRoot)).toBe(CONFIG_SOURCE);
+      assert.deepStrictEqual(value, { namecheap: {} });
+      assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE);
     } finally {
       tty.close();
     }
@@ -226,7 +227,7 @@ describe('config-flow', () => {
 `);
     const context = { brandId: BRAND.id, brandRoot, brandConfig: { cloud: { shared: false } }, options: {} };
 
-    expect(isAuthored(context, 'cloud.shared')).toBe(true);
+    assert.strictEqual(isAuthored(context, 'cloud.shared'), true);
   });
 
   test('config-flow: isAuthored is false when only the merged config holds the path', (t) => {
@@ -239,8 +240,8 @@ describe('config-flow', () => {
     // The merged view carries the schema default the file never wrote
     const context = { brandId: BRAND.id, brandRoot, brandConfig: { cloud: { shared: false } }, options: {} };
 
-    expect(isAuthored(context, 'cloud.shared')).toBe(false);
-    expect(isAuthored(context, 'domain.providers')).toBe(false); // no section at all
+    assert.strictEqual(isAuthored(context, 'cloud.shared'), false);
+    assert.strictEqual(isAuthored(context, 'domain.providers'), false); // no section at all
   });
 
   // ─── Entry mode (paste-back) ─────────────────────────────────────────────────
@@ -263,12 +264,12 @@ describe('config-flow', () => {
       await tty.answer('Chatsy agent ID:', '  agent_123  \r');
       const value = await run;
 
-      expect(value).toBe('agent_123'); // trimmed
-      expect(opened).toStrictEqual(['https://chatsy.ai']);
-      expect(context.brandConfig.inbound.chat.providers.chatsy.agentId).toBe('agent_123');
+      assert.strictEqual(value, 'agent_123'); // trimmed
+      assert.deepStrictEqual(opened, ['https://chatsy.ai']);
+      assert.strictEqual(context.brandConfig.inbound.chat.providers.chatsy.agentId, 'agent_123');
       const written = readConfigSource(context.brandRoot);
-      expect(written.includes('agentId: "agent_123"')).toBeTruthy();
-      expect(written.includes('// agent id lands here')).toBeTruthy(); // comment survived
+      assert.ok(written.includes('agentId: "agent_123"'));
+      assert.ok(written.includes('// agent id lands here')); // comment survived
     } finally {
       tty.close();
     }
@@ -285,8 +286,8 @@ describe('config-flow', () => {
         entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
       });
       await tty.answer('Set up now?', `${DOWN}\r`); // Skip for now
-      expect(await run).toBe(null);
-      expect(readConfigSource(context.brandRoot)).toBe(CONFIG_SOURCE);
+      assert.strictEqual(await run, null);
+      assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE);
     } finally {
       tty.close();
     }
@@ -306,8 +307,8 @@ describe('config-flow', () => {
         entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
       });
 
-      expect(value).toBe(null);
-      expect(readConfigSource(context.brandRoot)).toBe(CONFIG_SOURCE); // untouched
+      assert.strictEqual(value, null);
+      assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE); // untouched
     } finally {
       tty.close();
     }
@@ -326,7 +327,7 @@ describe('config-flow', () => {
         entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
       });
 
-      expect(value).toBe(null);
+      assert.strictEqual(value, null);
     } finally {
       tty.close();
     }
@@ -345,13 +346,13 @@ describe('config-flow', () => {
 
       const run = resolveConfigValue(context, spec);
       await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
-      expect(await run).toBe(null);
+      assert.strictEqual(await run, null);
 
-      expect(context.brandConfig.inbound.chat.providers.chatsy.agentId).toBe(false);
-      expect(readConfigSource(context.brandRoot).includes('agentId: false')).toBeTruthy();
+      assert.strictEqual(context.brandConfig.inbound.chat.providers.chatsy.agentId, false);
+      assert.ok(readConfigSource(context.brandRoot).includes('agentId: false'));
 
       // Round-trip: the landed false short-circuits silently (a prompt would hang here)
-      expect(await resolveConfigValue(context, spec)).toBe(null);
+      assert.strictEqual(await resolveConfigValue(context, spec), null);
     } finally {
       tty.close();
     }
@@ -368,10 +369,10 @@ describe('config-flow', () => {
       await tty.answer('Set up now?', '\r');
       // Choices: Fixture Brand (222), Other Org (111), No analytics — cursor on the brand match
       await tty.answer('Select Google Analytics account:', `${DOWN}${DOWN}\r`);
-      expect(await run).toBe(null);
+      assert.strictEqual(await run, null);
 
-      expect(context.brandConfig.analytics.providers.google.accountId).toBe(false);
-      expect(readConfigSource(context.brandRoot).includes('accountId: false')).toBeTruthy();
+      assert.strictEqual(context.brandConfig.analytics.providers.google.accountId, false);
+      assert.ok(readConfigSource(context.brandRoot).includes('accountId: false'));
     } finally {
       tty.close();
     }
@@ -389,11 +390,11 @@ describe('config-flow', () => {
         disablePath: 'inbound.chat.providers.chatsy',
       });
       await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
-      expect(await run).toBe(null);
+      assert.strictEqual(await run, null);
 
-      expect(context.brandConfig.inbound.chat.providers.chatsy).toBe(false);
+      assert.strictEqual(context.brandConfig.inbound.chat.providers.chatsy, false);
       const written = readConfigSource(context.brandRoot);
-      expect(written.includes('inbound: { chat: { providers: { chatsy: false } } }, // agent id lands here')).toBeTruthy(); // value replaced, comment kept
+      assert.ok(written.includes('inbound: { chat: { providers: { chatsy: false } } }, // agent id lands here')); // value replaced, comment kept
     } finally {
       tty.close();
     }
@@ -410,11 +411,11 @@ describe('config-flow', () => {
       await tty.answer('Select Google Analytics account:', '\r');
       const value = await run;
 
-      expect(value).toBe('222');
-      expect(context.brandConfig.analytics.providers.google.accountId).toBe('222');
+      assert.strictEqual(value, '222');
+      assert.strictEqual(context.brandConfig.analytics.providers.google.accountId, '222');
       const written = readConfigSource(context.brandRoot);
-      expect(written.includes('accountId: "222"')).toBeTruthy(); // whole branch inserted as a block
-      expect(JSON5.parse(written).analytics.providers.google.accountId).toBe('222');
+      assert.ok(written.includes('accountId: "222"')); // whole branch inserted as a block
+      assert.strictEqual(JSON5.parse(written).analytics.providers.google.accountId, '222');
     } finally {
       tty.close();
     }
@@ -437,9 +438,9 @@ describe('config-flow', () => {
       await tty.answer('Select Google Analytics account:', `${UP}\r`);
       const value = await run;
 
-      expect(value).toBe('created-999');
-      expect(handlerCalls).toBe(1);
-      expect(readConfigSource(context.brandRoot).includes('accountId: "created-999"')).toBeTruthy();
+      assert.strictEqual(value, 'created-999');
+      assert.strictEqual(handlerCalls, 1);
+      assert.ok(readConfigSource(context.brandRoot).includes('accountId: "created-999"'));
     } finally {
       tty.close();
     }
@@ -469,10 +470,10 @@ describe('config-flow', () => {
       await tty.answer('Select the new account:', '\r');
       const value = await run;
 
-      expect(value).toBe('222');
-      expect(listCalls).toBe(2);
-      expect(opened).toStrictEqual(['https://example.com/create']);
-      expect(readConfigSource(context.brandRoot).includes('accountId: "222"')).toBeTruthy();
+      assert.strictEqual(value, '222');
+      assert.strictEqual(listCalls, 2);
+      assert.deepStrictEqual(opened, ['https://example.com/create']);
+      assert.ok(readConfigSource(context.brandRoot).includes('accountId: "222"'));
     } finally {
       tty.close();
     }

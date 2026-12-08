@@ -6,7 +6,8 @@
  * and the real image libraries throughout: the makers' output is read back with
  * sharp, pixel by pixel where the shape of the image is the promise.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -58,7 +59,7 @@ describe('brand-image', () => {
 
     const found = resolveBrandImage({ own, brandRoot, fallback: path.join(target, 'fallback', 'icon.png') });
 
-    expect(found).toStrictEqual({ path: path.join(target, 'config', 'icon.png'), from: 'own' });
+    assert.deepStrictEqual(found, { path: path.join(target, 'config', 'icon.png'), from: 'own' });
   });
 
   test('resolveBrandImage: with no own file on disk, the brand\'s brandmark wins over the default', () => {
@@ -67,7 +68,7 @@ describe('brand-image', () => {
 
     const found = resolveBrandImage({ own: [path.join(target, 'config', 'icon.png')], brandRoot, fallback: path.join(target, 'fallback', 'icon.png') });
 
-    expect(found).toStrictEqual({ path: path.join(brandRoot, 'assets', 'logo', 'brandmark.svg'), from: 'brand' });
+    assert.deepStrictEqual(found, { path: path.join(brandRoot, 'assets', 'logo', 'brandmark.svg'), from: 'brand' });
   });
 
   test('resolveBrandImage: the default answers for a brand with no brandmark and for no brand root at all', () => {
@@ -75,14 +76,14 @@ describe('brand-image', () => {
     const fallback = path.join(target, 'fallback', 'icon.png');
     const own = [path.join(target, 'config', 'icon.png')];
 
-    expect(resolveBrandImage({ own, brandRoot: scratch({ 'config/omega.json5': '{}' }), fallback }), 'a brand with no brandmark').toStrictEqual({ path: fallback, from: 'default' });
-    expect(resolveBrandImage({ own, brandRoot: null, fallback }), 'a framework used on its own').toStrictEqual({ path: fallback, from: 'default' });
+    assert.deepStrictEqual(resolveBrandImage({ own, brandRoot: scratch({ 'config/omega.json5': '{}' }), fallback }), { path: fallback, from: 'default' }, 'a brand with no brandmark');
+    assert.deepStrictEqual(resolveBrandImage({ own, brandRoot: null, fallback }), { path: fallback, from: 'default' }, 'a framework used on its own');
   });
 
   test('resolveBrandImage: no own file, no brandmark and no default answers nothing', () => {
     const target = scratch();
 
-    expect(resolveBrandImage({ own: [path.join(target, 'config', 'icon.png')], brandRoot: null, fallback: null })).toStrictEqual({ path: null, from: null });
+    assert.deepStrictEqual(resolveBrandImage({ own: [path.join(target, 'config', 'icon.png')], brandRoot: null, fallback: null }), { path: null, from: null });
   });
 
   test('squareSvg: a mark wider than tall comes back as a square SVG with the whole mark inside it', async () => {
@@ -90,12 +91,12 @@ describe('brand-image', () => {
     const file = path.join(scratch({ 'square.svg': squareSvg(wide, 300) }), 'square.svg');
 
     const top = await pixelAt(file, 150, 10);
-    expect([top.width, top.height], 'a square at the asked side').toStrictEqual([300, 300]);
-    expect(top.a, 'the band above the mark is clear').toBe(0);
-    expect((await pixelAt(file, 150, 290)).a, 'the band below the mark is clear').toBe(0);
+    assert.deepStrictEqual([top.width, top.height], [300, 300], 'a square at the asked side');
+    assert.strictEqual(top.a, 0, 'the band above the mark is clear');
+    assert.strictEqual((await pixelAt(file, 150, 290)).a, 0, 'the band below the mark is clear');
     for (const [x, edge] of [[1, 'left'], [298, 'right'], [150, 'middle']]) {
       const pixel = await pixelAt(file, x, 150);
-      expect([pixel.r, pixel.g, pixel.b, pixel.a], `the mark reaches the ${edge}`).toStrictEqual([255, 0, 0, 255]);
+      assert.deepStrictEqual([pixel.r, pixel.g, pixel.b, pixel.a], [255, 0, 0, 255], `the mark reaches the ${edge}`);
     }
   });
 
@@ -108,36 +109,36 @@ describe('brand-image', () => {
 
     // The answer is the set on disk, nothing more and nothing less
     const onDisk = filesUnder(outDir);
-    expect(written.map((file) => path.resolve(outDir, file)).sort()).toStrictEqual(onDisk);
-    expect(onDisk.length, 'five PNGs, favicon.ico and site.webmanifest').toBe(7);
+    assert.deepStrictEqual(written.map((file) => path.resolve(outDir, file)).sort(), onDisk);
+    assert.strictEqual(onDisk.length, 7, 'five PNGs, favicon.ico and site.webmanifest');
 
     const pngs = onDisk.filter((file) => file.endsWith('.png'));
     const sizes = [];
     for (const png of pngs) {
       const meta = await sharp(png).metadata();
-      expect(meta.format, `${path.basename(png)} is a PNG`).toBe('png');
-      expect(meta.width, `${path.basename(png)} is square`).toBe(meta.height);
+      assert.strictEqual(meta.format, 'png', `${path.basename(png)} is a PNG`);
+      assert.strictEqual(meta.width, meta.height, `${path.basename(png)} is square`);
       sizes.push(meta.width);
       const centre = await pixelAt(png, Math.floor(meta.width / 2), Math.floor(meta.height / 2));
-      expect([centre.r, centre.g, centre.b, centre.a], `${path.basename(png)} draws the brandmark`).toStrictEqual([255, 0, 0, 255]);
+      assert.deepStrictEqual([centre.r, centre.g, centre.b, centre.a], [255, 0, 0, 255], `${path.basename(png)} draws the brandmark`);
     }
-    expect(sizes.sort((a, b) => a - b), 'the browser, apple-touch and android sizes').toStrictEqual([16, 32, 180, 192, 512]);
+    assert.deepStrictEqual(sizes.sort((a, b) => a - b), [16, 32, 180, 192, 512], 'the browser, apple-touch and android sizes');
 
     // An ICO header, then one directory entry per size; a width byte of 0 means 256
     const ico = fs.readFileSync(path.join(outDir, 'favicon.ico'));
-    expect([...ico.subarray(0, 4)], 'the ICO magic').toStrictEqual([0, 0, 1, 0]);
+    assert.deepStrictEqual([...ico.subarray(0, 4)], [0, 0, 1, 0], 'the ICO magic');
     const icoWidths = Array.from({ length: ico.readUInt16LE(4) }, (_, index) => ico[6 + index * 16] || 256);
-    expect(icoWidths.includes(16) && icoWidths.includes(32), `the ico carries 16 and 32 (has ${icoWidths})`).toBeTruthy();
+    assert.ok(icoWidths.includes(16) && icoWidths.includes(32), `the ico carries 16 and 32 (has ${icoWidths})`);
 
     const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'site.webmanifest'), 'utf8'));
-    expect(manifest.name).toBe('Fixture Brand');
-    expect(manifest.short_name).toBe('Fixture Brand');
-    expect(manifest.icons.length > 0, 'the manifest names its icons').toBeTruthy();
+    assert.strictEqual(manifest.name, 'Fixture Brand');
+    assert.strictEqual(manifest.short_name, 'Fixture Brand');
+    assert.ok(manifest.icons.length > 0, 'the manifest names its icons');
     // The set is served from the manifest's own folder, so each src must name a file in it
     for (const icon of manifest.icons) {
       const sitePath = new URL(icon.src, MANIFEST_URL).pathname;
       const file = path.join(outDir, path.posix.relative('/assets/images/favicon', sitePath));
-      expect(onDisk, `manifest icon ${icon.src} (served at ${sitePath}) is in the set`).toContain(file);
+      assert.ok(onDisk.includes(file), `manifest icon ${icon.src} (served at ${sitePath}) is in the set`);
     }
   });
 
@@ -148,10 +149,10 @@ describe('brand-image', () => {
     await makeSocialSquare({ source, outFile, size: 300 });
 
     const corner = await pixelAt(outFile, 2, 2);
-    expect([corner.width, corner.height], 'a square at the asked size').toStrictEqual([300, 300]);
-    expect([corner.r, corner.g, corner.b, corner.a], 'a full-bleed mark still leaves a white margin').toStrictEqual([255, 255, 255, 255]);
+    assert.deepStrictEqual([corner.width, corner.height], [300, 300], 'a square at the asked size');
+    assert.deepStrictEqual([corner.r, corner.g, corner.b, corner.a], [255, 255, 255, 255], 'a full-bleed mark still leaves a white margin');
     const centre = await pixelAt(outFile, 150, 150);
-    expect([centre.r, centre.g, centre.b, centre.a], 'the mark sits in the middle').toStrictEqual([255, 0, 0, 255]);
+    assert.deepStrictEqual([centre.r, centre.g, centre.b, centre.a], [255, 0, 0, 255], 'the mark sits in the middle');
   });
 
   test('rasterizeBrandmark: the brandmark as a square PNG on a clear ground, at the asked size', async () => {
@@ -160,11 +161,11 @@ describe('brand-image', () => {
 
     await rasterizeBrandmark({ source, outFile, size: 128 });
 
-    expect((await sharp(outFile).metadata()).format).toBe('png');
+    assert.strictEqual((await sharp(outFile).metadata()).format, 'png');
     const corner = await pixelAt(outFile, 1, 1);
-    expect([corner.width, corner.height], 'a square at the asked size').toStrictEqual([128, 128]);
-    expect(corner.a, 'the ground is clear').toBe(0);
+    assert.deepStrictEqual([corner.width, corner.height], [128, 128], 'a square at the asked size');
+    assert.strictEqual(corner.a, 0, 'the ground is clear');
     const centre = await pixelAt(outFile, 64, 64);
-    expect([centre.r, centre.g, centre.b, centre.a], 'the mark is drawn').toStrictEqual([255, 0, 0, 255]);
+    assert.deepStrictEqual([centre.r, centre.g, centre.b, centre.a], [255, 0, 0, 255], 'the mark is drawn');
   });
 });

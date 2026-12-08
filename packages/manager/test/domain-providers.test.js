@@ -7,7 +7,8 @@
  * provider's records are pinned as literal values, so the registry that
  * builds them cannot drift them.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { SHARED_SCHEMA, undeclaredPaths } = require('@omega.js/config');
 const { DOMAIN_PROVIDERS } = require('../src/services/domain/lib/providers.js');
@@ -43,11 +44,11 @@ const EXISTING_MX = [
 describe('domain-providers', () => {
   for (const [role, block] of [['registrar', 'domain.providers'], ['mailbox', 'domain.email.providers']]) {
     test(`the ${role} registry is exactly the set the schema accepts at ${block}`, () => {
-      expect(Object.keys(DOMAIN_PROVIDERS[role]).sort()).toStrictEqual(schemaNames(block));
+      assert.deepStrictEqual(Object.keys(DOMAIN_PROVIDERS[role]).sort(), schemaNames(block));
       for (const name of Object.keys(DOMAIN_PROVIDERS[role])) {
-        expect(undeclaredPaths(withProvider(block, name)), `${block}.${name} loads`).toStrictEqual([]);
+        assert.deepStrictEqual(undeclaredPaths(withProvider(block, name)), [], `${block}.${name} loads`);
       }
-      expect(undeclaredPaths(withProvider(block, 'unlisted'))).toStrictEqual([`${block}.unlisted`]);
+      assert.deepStrictEqual(undeclaredPaths(withProvider(block, 'unlisted')), [`${block}.unlisted`]);
     });
   }
 
@@ -58,49 +59,49 @@ describe('domain-providers', () => {
     const spf = (provider) => buildRequiredRecords(DOMAIN, {}, false, provider)
       .find((r) => r.type === 'TXT' && r.content.includes('v=spf1'))?.content;
 
-    expect(mx('squarespace')).toStrictEqual([
+    assert.deepStrictEqual(mx('squarespace'), [
       ['mxa.mailgun.org', 10, 'Squarespace email forwarding'],
       ['mxb.mailgun.org', 10, 'Squarespace email forwarding'],
     ]);
-    expect(mx('privateemail')).toStrictEqual([
+    assert.deepStrictEqual(mx('privateemail'), [
       ['mx1.privateemail.com', 10, 'Private email forwarding (Namecheap)'],
       ['mx2.privateemail.com', 10, 'Private email forwarding (Namecheap)'],
     ]);
-    expect(mx('cloudflare')).toStrictEqual([
+    assert.deepStrictEqual(mx('cloudflare'), [
       ['route1.mx.cloudflare.net', 36, 'Cloudflare Email Routing'],
       ['route2.mx.cloudflare.net', 4, 'Cloudflare Email Routing'],
       ['route3.mx.cloudflare.net', 24, 'Cloudflare Email Routing'],
     ]);
-    expect(mx(null)).toStrictEqual([]);
+    assert.deepStrictEqual(mx(null), []);
 
-    expect(spf('squarespace')).toBe('"v=spf1 include:mailgun.org ~all"');
-    expect(spf('privateemail')).toBe('"v=spf1 include:spf.privateemail.com ~all"');
-    expect(spf('cloudflare')).toBe('"v=spf1 include:_spf.mx.cloudflare.net ~all"');
-    expect(spf(null)).toBe(undefined);
+    assert.strictEqual(spf('squarespace'), '"v=spf1 include:mailgun.org ~all"');
+    assert.strictEqual(spf('privateemail'), '"v=spf1 include:spf.privateemail.com ~all"');
+    assert.strictEqual(spf('cloudflare'), '"v=spf1 include:_spf.mx.cloudflare.net ~all"');
+    assert.strictEqual(spf(null), undefined);
   });
 
   test('with no mailbox provider picked, no MX record is obsolete', () => {
-    expect(findObsoleteMxRecords(EXISTING_MX, DOMAIN, null)).toStrictEqual([]);
+    assert.deepStrictEqual(findObsoleteMxRecords(EXISTING_MX, DOMAIN, null), []);
   });
 
   test("an MX record of another mailbox provider is obsolete, the chosen one's is kept", () => {
     const obsolete = (provider) => findObsoleteMxRecords(EXISTING_MX, DOMAIN, provider).map((r) => r.id);
 
-    expect(obsolete('squarespace')).toStrictEqual(['b', 'c']);
-    expect(obsolete('privateemail')).toStrictEqual(['a', 'c']);
-    expect(obsolete('cloudflare')).toStrictEqual(['a', 'b']);
+    assert.deepStrictEqual(obsolete('squarespace'), ['b', 'c']);
+    assert.deepStrictEqual(obsolete('privateemail'), ['a', 'c']);
+    assert.deepStrictEqual(obsolete('cloudflare'), ['a', 'b']);
   });
 
   test('an existing MX record is labelled by the mailbox provider that serves it', () => {
     const label = (content, comment = 'kept') => determineComment({ type: 'MX', name: DOMAIN, content, comment }, DOMAIN);
 
-    expect(label('mxb.mailgun.org')).toBe('Squarespace email forwarding');
-    expect(label('mx2.privateemail.com')).toBe('Private email forwarding (Namecheap)');
-    expect(label('aspmx.l.google.com')).toBe('kept');
+    assert.strictEqual(label('mxb.mailgun.org'), 'Squarespace email forwarding');
+    assert.strictEqual(label('mx2.privateemail.com'), 'Private email forwarding (Namecheap)');
+    assert.strictEqual(label('aspmx.l.google.com'), 'kept');
 
     // Email Routing's own records keep the comment they carry; only a bare one is labelled
-    expect(label('route2.mx.cloudflare.net')).toBe('kept');
-    expect(label('route2.mx.cloudflare.net', '')).toBe('Cloudflare Email Routing');
-    expect(label('route2.mx.cloudflare.net', null)).toBe('Cloudflare Email Routing');
+    assert.strictEqual(label('route2.mx.cloudflare.net'), 'kept');
+    assert.strictEqual(label('route2.mx.cloudflare.net', ''), 'Cloudflare Email Routing');
+    assert.strictEqual(label('route2.mx.cloudflare.net', null), 'Cloudflare Email Routing');
   });
 });

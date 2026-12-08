@@ -5,7 +5,8 @@
 // round-trips through a real temp dir. Test ports live in the uncommon
 // 42xxx range so parallel suites/CI don't collide with real services.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const dgram = require('node:dgram');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -70,10 +71,10 @@ function makeTempProject() {
 describe('ports', () => {
   // ---- isPortFree
   test('isPortFree: free port true, blocked port false', async () => {
-    expect(await isPortFree(42801)).toBe(true);
+    assert.strictEqual(await isPortFree(42801), true);
     const close = await block(42801);
     try {
-      expect(await isPortFree(42801)).toBe(false);
+      assert.strictEqual(await isPortFree(42801), false);
     } finally {
       await close();
     }
@@ -87,14 +88,14 @@ describe('ports', () => {
     // functions emulator, and firebase's own connect-probe refused to boot).
     const wildcard = await block(42802, null);
     try {
-      expect(await isPortFree(42802), 'wildcard listener must read busy').toBe(false);
+      assert.strictEqual(await isPortFree(42802), false, 'wildcard listener must read busy');
     } finally {
       await wildcard();
     }
 
     const v4only = await block(42802, '127.0.0.1');
     try {
-      expect(await isPortFree(42802), 'v4-specific listener must read busy').toBe(false);
+      assert.strictEqual(await isPortFree(42802), false, 'v4-specific listener must read busy');
     } finally {
       await v4only();
     }
@@ -107,13 +108,13 @@ describe('ports', () => {
     }
     if (v6only) {
       try {
-        expect(await isPortFree(42802), 'v6-loopback listener must read busy').toBe(false);
+        assert.strictEqual(await isPortFree(42802), false, 'v6-loopback listener must read busy');
       } finally {
         await v6only();
       }
     }
 
-    expect(await isPortFree(42802), 'all listeners closed → free again').toBe(true);
+    assert.strictEqual(await isPortFree(42802), true, 'all listeners closed → free again');
   });
 
   test('isPortFree: an IPv4-wildcard (0.0.0.0) holder reads busy', async () => {
@@ -125,24 +126,24 @@ describe('ports', () => {
     const port = await ephemeralPort();
     const close = await block(port, '0.0.0.0');
     try {
-      expect(await isPortFree(port), 'v4-wildcard listener must read busy').toBe(false);
+      assert.strictEqual(await isPortFree(port), false, 'v4-wildcard listener must read busy');
     } finally {
       await close();
     }
 
-    expect(await isPortFree(port), 'listener closed → free again').toBe(true);
+    assert.strictEqual(await isPortFree(port), true, 'listener closed → free again');
   });
 
   test('isPortFree: a UDP socket on the IPv4 wildcard reads busy, and free once it closes', async () => {
     // firebase-tools on macOS counts a UDP socket as a taken port, so a TCP-only probe hands it one it refuses.
     const close = await holdUdp(42870, 'udp4');
     try {
-      expect(await isPortFree(42870), 'udp4 wildcard socket must read busy').toBe(false);
+      assert.strictEqual(await isPortFree(42870), false, 'udp4 wildcard socket must read busy');
     } finally {
       await close();
     }
 
-    expect(await isPortFree(42870), 'socket closed → free again').toBe(true);
+    assert.strictEqual(await isPortFree(42870), true, 'socket closed → free again');
   });
 
   test('isPortFree: a UDP socket on the IPv6 wildcard reads busy', async (t) => {
@@ -154,7 +155,7 @@ describe('ports', () => {
       return t.skip(`no IPv6 on this host (${error.code})`);
     }
     try {
-      expect(await isPortFree(42872), 'udp6 wildcard socket must read busy').toBe(false);
+      assert.strictEqual(await isPortFree(42872), false, 'udp6 wildcard socket must read busy');
     } finally {
       await close();
     }
@@ -163,16 +164,16 @@ describe('ports', () => {
   // ---- resolvePorts
   test('resolvePorts: all free → classic values untouched, nothing bumped', async () => {
     const { ports, bumped } = await resolvePorts({ wanted: { a: 42810, b: 42811 } });
-    expect(ports).toStrictEqual({ a: 42810, b: 42811 });
-    expect(bumped).toStrictEqual([]);
+    assert.deepStrictEqual(ports, { a: 42810, b: 42811 });
+    assert.deepStrictEqual(bumped, []);
   });
 
   test('resolvePorts: taken port bumps +1 until free', async () => {
     const close = await block(42820);
     try {
       const { ports, bumped } = await resolvePorts({ wanted: { a: 42820 } });
-      expect(ports.a).toBe(42821);
-      expect(bumped).toStrictEqual(['a']);
+      assert.strictEqual(ports.a, 42821);
+      assert.deepStrictEqual(bumped, ['a']);
     } finally {
       await close();
     }
@@ -183,8 +184,8 @@ describe('ports', () => {
     const close = await block(port, '0.0.0.0');
     try {
       const { ports, bumped } = await resolvePorts({ wanted: { a: port } });
-      expect(ports.a).toBe(port + 1);
-      expect(bumped).toStrictEqual(['a']);
+      assert.strictEqual(ports.a, port + 1);
+      assert.deepStrictEqual(bumped, ['a']);
     } finally {
       await close();
     }
@@ -193,16 +194,16 @@ describe('ports', () => {
   test('resolvePorts: claimed-set prevents two names landing on one port', async () => {
     // b wants a's port — must skip past it even though the OS says it is free.
     const { ports } = await resolvePorts({ wanted: { a: 42830, b: 42830 } });
-    expect(ports.a).toBe(42830);
-    expect(ports.b).toBe(42831);
+    assert.strictEqual(ports.a, 42830);
+    assert.strictEqual(ports.b, 42831);
   });
 
   test('resolvePorts: claimed-set shared across calls (multi-family boots)', async () => {
     const claimed = new Set();
     const first = await resolvePorts({ wanted: { a: 42840 }, claimed });
     const second = await resolvePorts({ wanted: { b: 42840 }, claimed });
-    expect(first.ports.a).toBe(42840);
-    expect(second.ports.b).toBe(42841);
+    assert.strictEqual(first.ports.a, 42840);
+    assert.strictEqual(second.ports.b, 42841);
   });
 
   test('resolvePorts: free pin honored verbatim, never bumped', async () => {
@@ -210,14 +211,14 @@ describe('ports', () => {
       wanted: { a: 42850 },
       pins: { a: 42855 },
     });
-    expect(ports.a).toBe(42855);
-    expect(bumped).toStrictEqual([]);
+    assert.strictEqual(ports.a, 42855);
+    assert.deepStrictEqual(bumped, []);
   });
 
   test('resolvePorts: busy pin throws naming the pin', async () => {
     const close = await block(42860);
     try {
-      await expect((() => resolvePorts({ wanted: { a: 42800 }, pins: { a: 42860 } }))()).rejects.toThrow(/pinned via config ports\.a/);
+      await assert.rejects((() => resolvePorts({ wanted: { a: 42800 }, pins: { a: 42860 } }))(), { message: /pinned via config ports\.a/ });
     } finally {
       await close();
     }
@@ -227,9 +228,9 @@ describe('ports', () => {
   test('ports file: write → read round-trips; clear removes', () => {
     const dir = makeTempProject();
     writePortsFile(dir, { hosting: 5102 });
-    expect(readPortsFile(dir)).toStrictEqual({ hosting: 5102 });
+    assert.deepStrictEqual(readPortsFile(dir), { hosting: 5102 });
     clearPortsFile(dir);
-    expect(readPortsFile(dir)).toBe(null);
+    assert.strictEqual(readPortsFile(dir), null);
   });
 
   test('ports file: dead-pid file is stale → null (crash leftover ignored)', () => {
@@ -240,16 +241,16 @@ describe('ports', () => {
     // macOS/Linux CI? Use an implausible high pid instead: kill(pid, 0) throws
     // ESRCH for non-existent pids, which is the staleness signal.
     fs.writeFileSync(file, JSON.stringify({ ports: { hosting: 5102 }, pid: 999999999 }));
-    expect(readPortsFile(dir)).toBe(null);
+    assert.strictEqual(readPortsFile(dir), null);
   });
 
   test('ports file: absent and malformed both read as null', () => {
     const dir = makeTempProject();
-    expect(readPortsFile(dir)).toBe(null);
+    assert.strictEqual(readPortsFile(dir), null);
     const file = path.join(dir, '.temp', 'ports.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, 'not json');
-    expect(readPortsFile(dir)).toBe(null);
+    assert.strictEqual(readPortsFile(dir), null);
   });
 
   // ---- sibling ports (the map a target hands its browser code)
@@ -272,56 +273,56 @@ describe('ports', () => {
       ports: { website: 4999 }, pid: process.pid, startedAt: 'x',
     }));
 
-    expect(readSiblingPorts(website)).toStrictEqual({ hosting: 5003, auth: 9099 });
+    assert.deepStrictEqual(readSiblingPorts(website), { hosting: 5003, auth: 9099 });
 
     // A restarted emulator republishes new numbers — the NEXT read carries them
     // (the whole reason this is a use-time read, #300)
     fs.writeFileSync(path.join(backend, '.temp', 'ports.json'), JSON.stringify({
       ports: { hosting: 5004, auth: 9100 }, pid: process.pid, startedAt: 'x',
     }));
-    expect(readSiblingPorts(website)).toStrictEqual({ hosting: 5004, auth: 9100 });
+    assert.deepStrictEqual(readSiblingPorts(website), { hosting: 5004, auth: 9100 });
 
     // Dead-pid sibling map is a crash leftover — ignored
     fs.writeFileSync(path.join(backend, '.temp', 'ports.json'), JSON.stringify({
       ports: { hosting: 5003 }, pid: 999999999, startedAt: 'x',
     }));
-    expect(readSiblingPorts(website)).toStrictEqual({});
+    assert.deepStrictEqual(readSiblingPorts(website), {});
 
     // Standalone consumer (no brand root) → empty map, caller falls back to classics
-    expect(readSiblingPorts(makeTempProject())).toStrictEqual({});
+    assert.deepStrictEqual(readSiblingPorts(makeTempProject()), {});
   });
 
   // ---- env mapping
   test('envName / portsToEnv / envPort round-trip', () => {
-    expect(envName('hosting')).toBe('OMEGA_HOSTING_PORT');
+    assert.strictEqual(envName('hosting'), 'OMEGA_HOSTING_PORT');
     const env = portsToEnv({ hosting: 5102, auth: 9100 });
-    expect(env).toStrictEqual({ OMEGA_HOSTING_PORT: '5102', OMEGA_AUTH_PORT: '9100' });
-    expect(envPort('hosting', env)).toBe(5102);
-    expect(envPort('auth', env)).toBe(9100);
-    expect(envPort('firestore', env)).toBe(null);
-    expect(envPort('hosting', { OMEGA_HOSTING_PORT: 'garbage' })).toBe(null);
+    assert.deepStrictEqual(env, { OMEGA_HOSTING_PORT: '5102', OMEGA_AUTH_PORT: '9100' });
+    assert.strictEqual(envPort('hosting', env), 5102);
+    assert.strictEqual(envPort('auth', env), 9100);
+    assert.strictEqual(envPort('firestore', env), null);
+    assert.strictEqual(envPort('hosting', { OMEGA_HOSTING_PORT: 'garbage' }), null);
   });
 
   test('envPorts: the whole injected map back out, garbage and foreign vars dropped', () => {
-    expect(envPorts(portsToEnv({ hosting: 5102, auth: 9100 }))).toStrictEqual({ hosting: 5102, auth: 9100 });
-    expect(envPorts({
+    assert.deepStrictEqual(envPorts(portsToEnv({ hosting: 5102, auth: 9100 })), { hosting: 5102, auth: 9100 });
+    assert.deepStrictEqual(envPorts({
       OMEGA_AUTH_PORT: '9100',
       OMEGA_HOSTING_PORT: 'garbage',
       OMEGA_ENVIRONMENT: 'testing',
       PORT: '3000',
-    })).toStrictEqual({ auth: 9100 });
-    expect(envPorts({})).toStrictEqual({});
+    }), { auth: 9100 });
+    assert.deepStrictEqual(envPorts({}), {});
   });
 
   // ---- classic defaults sanity
   test('CLASSIC_PORTS carries the historical defaults', () => {
-    expect(CLASSIC_PORTS.functions).toBe(5001);
-    expect(CLASSIC_PORTS.hosting).toBe(5002);
-    expect(CLASSIC_PORTS.firestore).toBe(8080);
-    expect(CLASSIC_PORTS.auth).toBe(9099);
-    expect(CLASSIC_PORTS.website).toBe(4000);
-    expect(CLASSIC_PORTS.livereload).toBe(35729);
-    expect(CLASSIC_PORTS.cdp).toBe(9222);
-    expect(CLASSIC_PORTS.hub, 'the emulator hub: the backend sweep and test runner read it here').toBe(4400);
+    assert.strictEqual(CLASSIC_PORTS.functions, 5001);
+    assert.strictEqual(CLASSIC_PORTS.hosting, 5002);
+    assert.strictEqual(CLASSIC_PORTS.firestore, 8080);
+    assert.strictEqual(CLASSIC_PORTS.auth, 9099);
+    assert.strictEqual(CLASSIC_PORTS.website, 4000);
+    assert.strictEqual(CLASSIC_PORTS.livereload, 35729);
+    assert.strictEqual(CLASSIC_PORTS.cdp, 9222);
+    assert.strictEqual(CLASSIC_PORTS.hub, 4400, 'the emulator hub: the backend sweep and test runner read it here');
   });
 });

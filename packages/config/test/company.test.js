@@ -13,7 +13,8 @@
  * Fixtures are built under packages/config/.temp/ (gitignored), matching the
  * devkit test convention.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -94,12 +95,12 @@ describe('company', () => {
 
     const company = resolveCompany(childRoot);
 
-    expect(company.id).toBe('itw-creative-works');
-    expect(company.name).toBe('ITW Creative Works');
-    expect(company.url).toBe('https://itwcreativeworks.com');
-    expect(company.images).toStrictEqual({ wordmark: '/assets/images/brand/wordmark.png' });
-    expect(company.root).toBe(parentRoot);
-    expect(company.dir).toBe(path.join(parentRoot, 'company'));
+    assert.strictEqual(company.id, 'itw-creative-works');
+    assert.strictEqual(company.name, 'ITW Creative Works');
+    assert.strictEqual(company.url, 'https://itwcreativeworks.com');
+    assert.deepStrictEqual(company.images, { wordmark: '/assets/images/brand/wordmark.png' });
+    assert.strictEqual(company.root, parentRoot);
+    assert.strictEqual(company.dir, path.join(parentRoot, 'company'));
   });
 
   test('file(): the ONE inheritance rule, a company path per relative path', (t) => {
@@ -110,12 +111,12 @@ describe('company', () => {
     const company = resolveCompany(childRoot);
 
     // Present in the parent's company/ and absent from the child: it resolves.
-    expect(company.file('.env')).toBe(path.join(parentRoot, 'company', '.env'));
-    expect(company.file(path.join('config', 'hooks', 'account', 'password.js'))).toBe(path.join(parentRoot, 'company', 'config', 'hooks', 'account', 'password.js'));
+    assert.strictEqual(company.file('.env'), path.join(parentRoot, 'company', '.env'));
+    assert.strictEqual(company.file(path.join('config', 'hooks', 'account', 'password.js')), path.join(parentRoot, 'company', 'config', 'hooks', 'account', 'password.js'));
 
     // A kind of file the company simply does not carry resolves to nothing, and
     // needs no code of its own to say so.
-    expect(company.file(path.join('.omega', 'certificates', 'apple', 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12'))).toBe(null);
+    assert.strictEqual(company.file(path.join('.omega', 'certificates', 'apple', 'certificates', 'DEVELOPER_ID_APPLICATION_G2.p12')), null);
   });
 
   test("company.id 'self': the company brand resolves to its own tree and facts", (t) => {
@@ -124,11 +125,11 @@ describe('company', () => {
 
     const company = resolveCompany(parentRoot);
 
-    expect(company.id).toBe('self');
-    expect(company.name).toBe('ITW Creative Works');
-    expect(company.url).toBe('https://itwcreativeworks.com');
-    expect(company.root).toBe(parentRoot);
-    expect(company.file('.env')).toBe(path.join(parentRoot, 'company', '.env'));
+    assert.strictEqual(company.id, 'self');
+    assert.strictEqual(company.name, 'ITW Creative Works');
+    assert.strictEqual(company.url, 'https://itwcreativeworks.com');
+    assert.strictEqual(company.root, parentRoot);
+    assert.strictEqual(company.file('.env'), path.join(parentRoot, 'company', '.env'));
   });
 
   test('no company key: the brand IS the entity, so its own facts fill the shape', (t) => {
@@ -139,8 +140,8 @@ describe('company', () => {
 
     const company = resolveCompany(path.join(root, 'brand'));
 
-    expect({ id: company.id, name: company.name, url: company.url, images: company.images, root: company.root }).toStrictEqual({ id: null, name: 'Acme', url: 'https://acme.test', images: {}, root: null });
-    expect(company.file('.env')).toBe(null);
+    assert.deepStrictEqual({ id: company.id, name: company.name, url: company.url, images: company.images, root: company.root }, { id: null, name: 'Acme', url: 'https://acme.test', images: {}, root: null });
+    assert.strictEqual(company.file('.env'), null);
   });
 
   test('a company that is not on this machine: inheritance off, ONE warning per process', (t) => {
@@ -158,14 +159,14 @@ describe('company', () => {
     const first = resolveCompany(brandRoot);
     const second = resolveCompany(brandRoot);
 
-    expect(first.id).toBe('ghost-co');
-    expect(first.name).toBe(null);
-    expect(first.url).toBe(null);
-    expect(first.root).toBe(null);
-    expect(first.file('.env')).toBe(null);
-    expect(second.root).toBe(null);
+    assert.strictEqual(first.id, 'ghost-co');
+    assert.strictEqual(first.name, null);
+    assert.strictEqual(first.url, null);
+    assert.strictEqual(first.root, null);
+    assert.strictEqual(first.file('.env'), null);
+    assert.strictEqual(second.root, null);
 
-    expect(warnings).toStrictEqual(['Company ghost-co is not on this machine: inheritance off. Clone it and run any omega verb inside it once.']);
+    assert.deepStrictEqual(warnings, ['Company ghost-co is not on this machine: inheritance off. Clone it and run any omega verb inside it once.']);
   });
 
   // ─── The machine registry ───
@@ -176,16 +177,16 @@ describe('company', () => {
     useHome(t, root);
 
     const brandRoot = path.join(root, 'brand');
-    expect(recordBrand({ id: 'acme', root: brandRoot, name: 'Acme', url: 'https://acme.test' })).toBe(true);
-    expect(recordBrand({ id: 'acme', root: brandRoot, name: 'Acme', url: 'https://acme.test' })).toBe(false);
+    assert.strictEqual(recordBrand({ id: 'acme', root: brandRoot, name: 'Acme', url: 'https://acme.test' }), true);
+    assert.strictEqual(recordBrand({ id: 'acme', root: brandRoot, name: 'Acme', url: 'https://acme.test' }), false);
 
-    expect(Object.keys(readRegistry())).toStrictEqual(['acme']);
-    expect(readRegistry().acme.root).toBe(brandRoot);
+    assert.deepStrictEqual(Object.keys(readRegistry()), ['acme']);
+    assert.strictEqual(readRegistry().acme.root, brandRoot);
 
     // A moved brand refreshes its own line.
     fs.mkdirSync(path.join(root, 'moved'), { recursive: true });
-    expect(recordBrand({ id: 'acme', root: path.join(root, 'moved'), name: 'Acme', url: 'https://acme.test' })).toBe(true);
-    expect(readRegistry().acme.root).toBe(path.join(root, 'moved'));
+    assert.strictEqual(recordBrand({ id: 'acme', root: path.join(root, 'moved'), name: 'Acme', url: 'https://acme.test' }), true);
+    assert.strictEqual(readRegistry().acme.root, path.join(root, 'moved'));
   });
 
   test('recordBrand: a line whose root is gone is pruned on the next write', (t) => {
@@ -197,7 +198,7 @@ describe('company', () => {
     recordBrand({ id: 'ghost', root: path.join(root, 'deleted-brand') });
     recordBrand({ id: 'acme', root: path.join(root, 'brand') });
 
-    expect(Object.keys(readRegistry()), 'the registry maps what is on this machine now').toStrictEqual(['acme']);
+    assert.deepStrictEqual(Object.keys(readRegistry()), ['acme'], 'the registry maps what is on this machine now');
   });
 
   test('recordBrand: a prune keeps a line whose root exists and drops a line whose root is missing', (t) => {
@@ -214,12 +215,12 @@ describe('company', () => {
       ghost: { root: path.join(root, 'deleted-brand'), name: null, url: null, updatedAt: '2026-09-01T00:00:00.000Z' },
     });
 
-    expect(recordBrand({ id: 'playground', root: path.join(root, 'brand') })).toBe(true);
+    assert.strictEqual(recordBrand({ id: 'playground', root: path.join(root, 'brand') }), true);
 
     const registry = readRegistry();
-    expect(Object.keys(registry).sort()).toStrictEqual(['itw-creative-works', 'linked', 'playground']);
-    expect(registry['itw-creative-works'].root).toBe(path.join(root, 'company'));
-    expect(resolveCompany(path.join(root, 'brand'), { company: { id: 'linked' } }).root, 'the reader resolves the kept symlinked root the same way').toBe(path.join(root, 'company-link'));
+    assert.deepStrictEqual(Object.keys(registry).sort(), ['itw-creative-works', 'linked', 'playground']);
+    assert.strictEqual(registry['itw-creative-works'].root, path.join(root, 'company'));
+    assert.strictEqual(resolveCompany(path.join(root, 'brand'), { company: { id: 'linked' } }).root, path.join(root, 'company-link'), 'the reader resolves the kept symlinked root the same way');
   });
 
   test('recordBrand: a registry it cannot read is left untouched, never rewritten to one line', (t) => {
@@ -239,11 +240,11 @@ describe('company', () => {
     const torn = fs.readFileSync(registryFile(), 'utf8').slice(0, 40);
     fs.writeFileSync(registryFile(), torn);
 
-    expect(recordBrand({ id: 'playground', root: path.join(root, 'brand') })).toBe(false);
-    expect(fs.readFileSync(registryFile(), 'utf8')).toBe(torn);
-    expect(warnings.length).toBe(1);
-    expect(warnings[0]).toMatch(/\[@omega\.js\/config:company\]/);
-    expect(warnings[0].includes(registryFile()), 'the warning names the file').toBeTruthy();
+    assert.strictEqual(recordBrand({ id: 'playground', root: path.join(root, 'brand') }), false);
+    assert.strictEqual(fs.readFileSync(registryFile(), 'utf8'), torn);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /\[@omega\.js\/config:company\]/);
+    assert.ok(warnings[0].includes(registryFile()), 'the warning names the file');
   });
 
   test('recordBrand: racing writers never lose a line whose root exists', async (t) => {
@@ -268,7 +269,7 @@ describe('company', () => {
 
     await Promise.all(['w1', 'w2', 'w3', 'w4', 'w5', 'w6'].map(writer));
 
-    expect(readRegistry()['itw-creative-works'], 'the company line survived every concurrent write').toBeTruthy();
+    assert.ok(readRegistry()['itw-creative-works'], 'the company line survived every concurrent write');
   });
 
   test('recordBrand: every write logs its caller, the ids kept and the ids pruned at debug level', (t) => {
@@ -291,18 +292,18 @@ describe('company', () => {
 
     delete process.env.OMEGA_DEBUG;
     recordBrand({ id: 'acme', root: path.join(root, 'brand'), name: 'Acme' });
-    expect(lines, 'silent without OMEGA_DEBUG').toStrictEqual([]);
+    assert.deepStrictEqual(lines, [], 'silent without OMEGA_DEBUG');
 
     process.env.OMEGA_DEBUG = '1';
     recordBrand({ id: 'acme', root: path.join(root, 'brand'), name: 'Acme Renamed' });
     seedRegistry({ acme: readRegistry().acme, ghost: { root: path.join(root, 'deleted-brand'), name: null, url: null } });
     recordBrand({ id: 'acme', root: path.join(root, 'brand'), name: 'Acme' });
 
-    expect(lines.length).toBe(2);
-    expect(lines[1]).toMatch(/\[@omega\.js\/config:company\]/);
-    expect(lines[1].includes(process.argv[1]), 'names the calling process').toBeTruthy();
-    expect(lines[1].includes('kept [acme]'), lines[1]).toBeTruthy();
-    expect(lines[1].includes('pruned [ghost]'), lines[1]).toBeTruthy();
+    assert.strictEqual(lines.length, 2);
+    assert.match(lines[1], /\[@omega\.js\/config:company\]/);
+    assert.ok(lines[1].includes(process.argv[1]), 'names the calling process');
+    assert.ok(lines[1].includes('kept [acme]'), lines[1]);
+    assert.ok(lines[1].includes('pruned [ghost]'), lines[1]);
   });
 
   test('loadConfig writes the brand its own registry line, idempotently', (t) => {
@@ -313,12 +314,12 @@ describe('company', () => {
     loadConfig(childRoot);
 
     const line = readRegistry().playground;
-    expect({ root: line.root, name: line.name, url: line.url }).toStrictEqual({ root: childRoot, name: 'OMEGA Playground', url: 'https://playground.omegajs.dev' });
+    assert.deepStrictEqual({ root: line.root, name: line.name, url: line.url }, { root: childRoot, name: 'OMEGA Playground', url: 'https://playground.omegajs.dev' });
 
     // The second load changes nothing on disk: the line is a cache, not churn.
     const before = fs.readFileSync(registryFile(), 'utf8');
     loadConfig(childRoot);
-    expect(fs.readFileSync(registryFile(), 'utf8')).toBe(before);
+    assert.strictEqual(fs.readFileSync(registryFile(), 'utf8'), before);
   });
 
   // ─── The resolved `company` section ───
@@ -328,7 +329,7 @@ describe('company', () => {
     registerParent(parentRoot);
 
     // A sub-brand carries the parent's Firebase block, never its own, and none of the parent's other cloud keys
-    expect(loadConfig(childRoot).config.company).toStrictEqual({
+    assert.deepStrictEqual(loadConfig(childRoot).config.company, {
       id: 'itw-creative-works',
       name: 'ITW Creative Works',
       url: 'https://itwcreativeworks.com',
@@ -339,7 +340,7 @@ describe('company', () => {
       webhooks: true,
     });
 
-    expect(loadConfig(parentRoot).config.company).toStrictEqual({
+    assert.deepStrictEqual(loadConfig(parentRoot).config.company, {
       id: 'self',
       name: 'ITW Creative Works',
       url: 'https://itwcreativeworks.com',
@@ -354,7 +355,7 @@ describe('company', () => {
     });
     t.after(() => fs.rmSync(standalone, { recursive: true, force: true }));
 
-    expect(loadConfig(standalone).config.company).toStrictEqual({
+    assert.deepStrictEqual(loadConfig(standalone).config.company, {
       id: null,
       name: 'Acme',
       url: 'https://acme.test',
@@ -373,9 +374,9 @@ describe('company', () => {
 
     const { company } = loadConfig(path.join(root, 'brand')).config;
 
-    expect(company.id).toBe('unknown-co');
-    expect(company.name).toBe(null);
-    expect(company.credit).toBe(false);
+    assert.strictEqual(company.id, 'unknown-co');
+    assert.strictEqual(company.name, null);
+    assert.strictEqual(company.credit, false);
   });
 
   test('a brand that names itself by its own id credits no company', (t) => {
@@ -387,8 +388,8 @@ describe('company', () => {
 
     const { company } = loadConfig(path.join(root, 'brand')).config;
 
-    expect(company.name).toBe('Acme');
-    expect(company.credit).toBe(false);
+    assert.strictEqual(company.name, 'Acme');
+    assert.strictEqual(company.credit, false);
   });
 
   test('a parent whose config has schema errors: none reach the sub-brand, and its block still does', (t) => {
@@ -406,9 +407,9 @@ describe('company', () => {
 
     const { config, errors } = loadConfig(childRoot);
 
-    expect(errors.filter((error) => /parentOnlyTypo|theme\.appearance/.test(error)), 'the parent\'s errors are the parent\'s').toStrictEqual([]);
-    expect(config.company.name).toBe('ITW Creative Works');
-    expect(config.company.cloud.config).toStrictEqual(PARENT_CLOUD_CONFIG);
+    assert.deepStrictEqual(errors.filter((error) => /parentOnlyTypo|theme\.appearance/.test(error)), [], 'the parent\'s errors are the parent\'s');
+    assert.strictEqual(config.company.name, 'ITW Creative Works');
+    assert.deepStrictEqual(config.company.cloud.config, PARENT_CLOUD_CONFIG);
   });
 
   test('a parent whose config cannot be parsed: the brands-file line\'s facts and an empty Firebase block', (t) => {
@@ -420,9 +421,9 @@ describe('company', () => {
 
     const { company } = loadConfig(childRoot).config;
 
-    expect(company.name).toBe('ITW Creative Works');
-    expect(company.url).toBe('https://itwcreativeworks.com');
-    expect(company.cloud.config).toStrictEqual({});
+    assert.strictEqual(company.name, 'ITW Creative Works');
+    assert.strictEqual(company.url, 'https://itwcreativeworks.com');
+    assert.deepStrictEqual(company.cloud.config, {});
   });
 
   test('a parent whose own file types a resolved key: the sub-brand still loads, with the "does not load" warning', (t) => {
@@ -447,8 +448,8 @@ describe('company', () => {
 
     const { company } = loadConfig(childRoot).config;
 
-    expect(warnings.some((line) => line.includes('typed-co') && line.includes('does not load')), warnings.join('\n')).toBeTruthy();
-    expect(company.name, 'the brands-file line stands in').toBe('Typed Co');
+    assert.ok(warnings.some((line) => line.includes('typed-co') && line.includes('does not load')), warnings.join('\n'));
+    assert.strictEqual(company.name, 'Typed Co', 'the brands-file line stands in');
   });
 
   test('two brands that name each other as company: each load ends, with the other\'s facts', (t) => {
@@ -463,8 +464,8 @@ describe('company', () => {
     const a = loadConfig(path.join(root, 'a')).config.company;
     const b = loadConfig(path.join(root, 'b')).config.company;
 
-    expect({ name: a.name, cloud: a.cloud }).toStrictEqual({ name: 'Brand B', cloud: { config: { projectId: 'brand-b-prod' } } });
-    expect({ name: b.name, cloud: b.cloud }).toStrictEqual({ name: 'Brand A', cloud: { config: { projectId: 'brand-a-prod' } } });
+    assert.deepStrictEqual({ name: a.name, cloud: a.cloud }, { name: 'Brand B', cloud: { config: { projectId: 'brand-b-prod' } } });
+    assert.deepStrictEqual({ name: b.name, cloud: b.cloud }, { name: 'Brand A', cloud: { config: { projectId: 'brand-a-prod' } } });
   });
 
   test('a sub-brand\'s load never rewrites its parent\'s line in the brands file', (t) => {
@@ -477,7 +478,7 @@ describe('company', () => {
 
     loadConfig(childRoot);
 
-    expect(readRegistry()['itw-creative-works']).toStrictEqual(line);
+    assert.deepStrictEqual(readRegistry()['itw-creative-works'], line);
   });
 
   test('the company CONFIG layer is the parent company tree, under the brand file', (t) => {
@@ -487,9 +488,9 @@ describe('company', () => {
 
     const { config, files } = loadConfig(childRoot);
 
-    expect(config.monitoring.providers.sentry.org).toBe('itw');
-    expect(config.probe.fromCompanyShared).toBe(true);
-    expect(files.company).toBe(path.join(parentRoot, 'company', 'config', 'omega.json5'));
+    assert.strictEqual(config.monitoring.providers.sentry.org, 'itw');
+    assert.strictEqual(config.probe.fromCompanyShared, true);
+    assert.strictEqual(files.company, path.join(parentRoot, 'company', 'config', 'omega.json5'));
   });
 
   test('a typed company.name/url/images is refused at the authored brand file', (t) => {
@@ -499,7 +500,7 @@ describe('company', () => {
     });
     useHome(t, root);
 
-    expect(() => loadConfig(path.join(root, 'brand', 'targets', 'web'), 'web')).toThrow(/company\.url .* is resolved from the company, delete it/);
+    assert.throws(() => loadConfig(path.join(root, 'brand', 'targets', 'web'), 'web'), { message: /company\.url .* is resolved from the company, delete it/ });
   });
 
   test('a typed company.credit is refused at the authored brand file', (t) => {
@@ -509,7 +510,7 @@ describe('company', () => {
     });
     useHome(t, root);
 
-    expect(() => loadConfig(path.join(root, 'brand', 'targets', 'web'), 'web')).toThrow(/company\.credit .* is resolved from the company, delete it/);
+    assert.throws(() => loadConfig(path.join(root, 'brand', 'targets', 'web'), 'web'), { message: /company\.credit .* is resolved from the company, delete it/ });
   });
 
   test('a typed company.cloud is refused by name, in a brand file and in a company file', (t) => {
@@ -520,7 +521,7 @@ describe('company', () => {
     useHome(t, inBrand.root);
     registerParent(inBrand.parentRoot);
 
-    expect(() => loadConfig(path.join(inBrand.childRoot, 'targets', 'web'), 'web')).toThrow(/company\.cloud/);
+    assert.throws(() => loadConfig(path.join(inBrand.childRoot, 'targets', 'web'), 'web'), { message: /company\.cloud/ });
 
     const inCompany = makeCompanyFixture('company-typed-cloud-company', {
       'parent/company/config/omega.json5': `{ company: { ${typed} } }`,
@@ -529,7 +530,7 @@ describe('company', () => {
     process.env.OMEGA_HOME = path.join(inCompany.root, 'home');
     registerParent(inCompany.parentRoot);
 
-    expect(() => loadConfig(path.join(inCompany.childRoot, 'targets', 'web'), 'web')).toThrow(/company\.cloud/);
+    assert.throws(() => loadConfig(path.join(inCompany.childRoot, 'targets', 'web'), 'web'), { message: /company\.cloud/ });
   });
 
   test('a target-level compose output carries the resolved facts, and still loads', (t) => {
@@ -541,7 +542,7 @@ describe('company', () => {
     registerParent(parentRoot);
 
     const { config } = composeTargetConfig(path.join(childRoot, 'targets', 'web'), 'web');
-    expect(config.company.name).toBe('ITW Creative Works');
+    assert.strictEqual(config.company.name, 'ITW Creative Works');
 
     // Uploaded: no registry, no company tree, and the frozen facts still read.
     const upload = makeFixture('company-frozen-upload', {
@@ -550,7 +551,7 @@ describe('company', () => {
     t.after(() => fs.rmSync(upload, { recursive: true, force: true }));
     process.env.OMEGA_HOME = path.join(upload, 'empty-home');
 
-    expect(loadConfig(upload, 'web').config.company).toStrictEqual({
+    assert.deepStrictEqual(loadConfig(upload, 'web').config.company, {
       id: 'itw-creative-works',
       name: 'ITW Creative Works',
       url: 'https://itwcreativeworks.com',
@@ -573,15 +574,15 @@ describe('company', () => {
     }));
 
     const company = resolveCompany(childRoot);
-    expect(company.name).toBe('ITW Creative Works');
-    expect(company.root).toBe(null);
-    expect(company.file('.env'), 'off-laptop nothing ever reads company/').toBe(null);
+    assert.strictEqual(company.name, 'ITW Creative Works');
+    assert.strictEqual(company.root, null);
+    assert.strictEqual(company.file('.env'), null, 'off-laptop nothing ever reads company/');
 
     const { config, files } = loadConfig(childRoot);
-    expect(config.monitoring.providers.sentry.org).toBe('itw');
-    expect(config.company.url).toBe('https://itwcreativeworks.com');
-    expect(config.company.cloud.config, 'the runner reads back the parent\'s block, never its own').toStrictEqual(PARENT_CLOUD_CONFIG);
-    expect(files.company).toBe(path.join(childRoot, COMPANY_RESOLVED_FILE));
+    assert.strictEqual(config.monitoring.providers.sentry.org, 'itw');
+    assert.strictEqual(config.company.url, 'https://itwcreativeworks.com');
+    assert.deepStrictEqual(config.company.cloud.config, PARENT_CLOUD_CONFIG, 'the runner reads back the parent\'s block, never its own');
+    assert.strictEqual(files.company, path.join(childRoot, COMPANY_RESOLVED_FILE));
   });
 
   test('a registry hit beats the generated layer: on the laptop the tree is the truth', (t) => {
@@ -595,8 +596,8 @@ describe('company', () => {
     }));
 
     const company = resolveCompany(childRoot);
-    expect(company.name).toBe('ITW Creative Works');
-    expect(company.root).toBe(parentRoot);
+    assert.strictEqual(company.name, 'ITW Creative Works');
+    assert.strictEqual(company.root, parentRoot);
   });
 
   // ─── The retirements (#677) ───
@@ -605,8 +606,8 @@ describe('company', () => {
     const fails = (config, path) => validateConfig({ ...base, ...config }).errors
       .some((error) => error.startsWith(`config.${path} is not a key the schema declares`) && error.includes('npx omega migrate'));
 
-    expect(fails({ brand: { ...base.brand, company: 'Acme Holdings Inc' } }, 'brand.company')).toBeTruthy();
-    for (const value of ['self', false]) expect(fails({ parent: value }, 'parent'), `parent: ${value}`).toBeTruthy();
+    assert.ok(fails({ brand: { ...base.brand, company: 'Acme Holdings Inc' } }, 'brand.company'));
+    for (const value of ['self', false]) assert.ok(fails({ parent: value }, 'parent'), `parent: ${value}`);
   });
 
   test('company.webhooks: default true, and an explicit false is carried into the resolved section', (t) => {
@@ -614,7 +615,7 @@ describe('company', () => {
     useHome(t, root);
     registerParent(parentRoot);
 
-    expect(loadConfig(childRoot).config.company.webhooks, 'default').toBe(true);
+    assert.strictEqual(loadConfig(childRoot).config.company.webhooks, true, 'default');
 
     fs.writeFileSync(path.join(childRoot, 'config', 'omega.json5'), `{
     brand: { id: 'playground', name: 'OMEGA Playground', url: 'https://playground.omegajs.dev' },
@@ -623,7 +624,7 @@ describe('company', () => {
   }`);
 
     const resolved = loadConfig(childRoot).config.company;
-    expect(resolved.webhooks, 'the brand opted its shared provider account out').toBe(false);
-    expect(resolved.id, 'and the rest of the section still resolves').toBe('itw-creative-works');
+    assert.strictEqual(resolved.webhooks, false, 'the brand opted its shared provider account out');
+    assert.strictEqual(resolved.id, 'itw-creative-works', 'and the rest of the section still resolves');
   });
 });

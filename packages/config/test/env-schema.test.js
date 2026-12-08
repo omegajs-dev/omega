@@ -9,7 +9,8 @@
  * golden floor: every key those lanes carried before the schema existed must
  * still resolve to an entry.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -120,38 +121,38 @@ describe('env-schema', () => {
     for (const entry of ENV_SCHEMA) {
       const where = entry.name || String(entry.match);
 
-      expect(entry.name || entry.match instanceof RegExp, `${where}: needs a name or a match pattern`).toBeTruthy();
+      assert.ok(entry.name || entry.match instanceof RegExp, `${where}: needs a name or a match pattern`);
       if (entry.name) {
-        expect(entry.name, `${where}: env names are SCREAMING_SNAKE_CASE`).toMatch(/^[A-Z][A-Z0-9_]*$/);
+        assert.match(entry.name, /^[A-Z][A-Z0-9_]*$/, `${where}: env names are SCREAMING_SNAKE_CASE`);
       }
-      expect(typeof entry.owner, `${where}: owner service`).toBe('string');
-      expect(entry.owner.length > 0, `${where}: owner service is not empty`).toBeTruthy();
-      expect(Array.isArray(entry.targets), `${where}: targets array`).toBeTruthy();
+      assert.strictEqual(typeof entry.owner, 'string', `${where}: owner service`);
+      assert.ok(entry.owner.length > 0, `${where}: owner service is not empty`);
+      assert.ok(Array.isArray(entry.targets), `${where}: targets array`);
       for (const target of entry.targets) {
-        expect(TARGETS.includes(target), `${where}: ${target} is a known target`).toBeTruthy();
+        assert.ok(TARGETS.includes(target), `${where}: ${target} is a known target`);
       }
-      expect(groupIds.has(entry.group), `${where}: group "${entry.group}" is declared in ENV_GROUPS`).toBeTruthy();
-      expect(typeof entry.secret, `${where}: secret flag`).toBe('boolean');
-      expect(typeof entry.required, `${where}: required flag`).toBe('boolean');
-      expect(typeof entry.description, `${where}: description`).toBe('string');
-      expect(entry.description.length > 0, `${where}: description is not empty`).toBeTruthy();
+      assert.ok(groupIds.has(entry.group), `${where}: group "${entry.group}" is declared in ENV_GROUPS`);
+      assert.strictEqual(typeof entry.secret, 'boolean', `${where}: secret flag`);
+      assert.strictEqual(typeof entry.required, 'boolean', `${where}: required flag`);
+      assert.strictEqual(typeof entry.description, 'string', `${where}: description`);
+      assert.ok(entry.description.length > 0, `${where}: description is not empty`);
 
       if ('generated' in entry) {
-        expect(typeof entry.generated, `${where}: generated is the function that mints the value`).toBe('function');
+        assert.strictEqual(typeof entry.generated, 'function', `${where}: generated is the function that mints the value`);
       }
       if ('default' in entry) {
-        expect(typeof entry.default, `${where}: a static default is a string`).toBe('string');
-        expect(!('generated' in entry), `${where}: a key is minted or defaulted, never both`).toBeTruthy();
+        assert.strictEqual(typeof entry.default, 'string', `${where}: a static default is a string`);
+        assert.ok(!('generated' in entry), `${where}: a key is minted or defaulted, never both`);
       }
       // A required key must be one OMEGA can produce — a third-party secret
       // nobody can mint would refuse every boot until it is pasted in
       if (entry.required) {
-        expect('generated' in entry || 'default' in entry, `${where}: a required key needs a generator or a default`).toBeTruthy();
+        assert.ok('generated' in entry || 'default' in entry, `${where}: a required key needs a generator or a default`);
       }
       // Both "when" facts are written with the named rules, so each is a function of the config
       for (const field of ['requiredWhen', 'askedWhen']) {
         if (field in entry) {
-          expect(typeof entry[field], `${where}: ${field} is a rule from env-when.js`).toBe('function');
+          assert.strictEqual(typeof entry[field], 'function', `${where}: ${field} is a rule from env-when.js`);
         }
       }
     }
@@ -159,11 +160,11 @@ describe('env-schema', () => {
 
   test('names are unique and every group is used', () => {
     const names = ENV_SCHEMA.filter((entry) => entry.name).map((entry) => entry.name);
-    expect(new Set(names).size, 'no key appears twice').toBe(names.length);
+    assert.strictEqual(new Set(names).size, names.length, 'no key appears twice');
 
     const used = new Set(ENV_SCHEMA.map((entry) => entry.group));
     const unused = ENV_GROUPS.filter((group) => !used.has(group.id)).map((group) => group.id);
-    expect(unused, 'every declared group owns at least one key').toStrictEqual([]);
+    assert.deepStrictEqual(unused, [], 'every declared group owns at least one key');
   });
 
   // A key with no reader is no inventory entry, and a public value lives in
@@ -180,15 +181,15 @@ describe('env-schema', () => {
     };
 
     for (const [name, target] of Object.entries(moved)) {
-      expect(envSchemaEntry(name), `${name} lives in config now, not the env schema`).toBe(undefined);
-      expect(!envKeysForTarget(target).includes(name), `${name} must not compose into the ${target} env`).toBeTruthy();
+      assert.strictEqual(envSchemaEntry(name), undefined, `${name} lives in config now, not the env schema`);
+      assert.ok(!envKeysForTarget(target).includes(name), `${name} must not compose into the ${target} env`);
     }
   });
 
   test('the dead keys are gone — no reader, no entry (#636)', () => {
     for (const name of ['COINBASE_API_KEY', 'APOLLO_API_KEY']) {
-      expect(envSchemaEntry(name), `${name} has no reader anywhere — it must not be declared`).toBe(undefined);
-      expect(!envKeysForTarget('backend').includes(name), `${name} must not compose into targets/backend/.env`).toBeTruthy();
+      assert.strictEqual(envSchemaEntry(name), undefined, `${name} has no reader anywhere — it must not be declared`);
+      assert.ok(!envKeysForTarget('backend').includes(name), `${name} must not compose into targets/backend/.env`);
     }
   });
 
@@ -197,65 +198,65 @@ describe('env-schema', () => {
   test('COINBASE_COMMERCE_API_KEY is declared like its payment siblings (#642)', () => {
     const entry = envSchemaEntry('COINBASE_COMMERCE_API_KEY');
 
-    expect(entry, 'the Coinbase Commerce key must be declared — the backend reads it').toBeTruthy();
-    expect(entry.group).toBe('payment');
-    expect(entry.secret, 'the API key is the whole credential — it never reaches config').toBe(true);
-    expect(entry.required).toBe(false);
-    expect(envKeysForTarget('backend').includes('COINBASE_COMMERCE_API_KEY'), 'it composes into targets/backend/.env').toBeTruthy();
+    assert.ok(entry, 'the Coinbase Commerce key must be declared — the backend reads it');
+    assert.strictEqual(entry.group, 'payment');
+    assert.strictEqual(entry.secret, true, 'the API key is the whole credential — it never reaches config');
+    assert.strictEqual(entry.required, false);
+    assert.ok(envKeysForTarget('backend').includes('COINBASE_COMMERCE_API_KEY'), 'it composes into targets/backend/.env');
   });
 
   test('every key the manager lanes carried resolves to an entry', () => {
     const missing = MANAGER_LANE_KEYS.filter((name) => !envSchemaEntry(name));
-    expect(missing, `keys with no schema entry: ${missing.join(', ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(missing, [], `keys with no schema entry: ${missing.join(', ')}`);
   });
 
   test('the backend composition still carries every key disperse composed', () => {
     const composed = envKeysForTarget('backend');
     const missing = BACKEND_COMPOSED_FLOOR.filter((name) => !composed.includes(name));
-    expect(missing, `keys dropped from the backend composition: ${missing.join(', ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(missing, [], `keys dropped from the backend composition: ${missing.join(', ')}`);
   });
 
   test('generatedEnvKeys(): name → a function that mints a fresh value', () => {
     const generated = generatedEnvKeys();
 
-    expect(Object.keys(generated)).toStrictEqual(['OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE', 'UNSUBSCRIBE_HMAC_KEY']);
+    assert.deepStrictEqual(Object.keys(generated), ['OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE', 'UNSUBSCRIBE_HMAC_KEY']);
 
     for (const [name, mint] of Object.entries(generated)) {
       const value = mint();
-      expect(typeof value, `${name} mints a string`).toBe('string');
-      expect(value.length >= 32, `${name} mints key material, not a token`).toBeTruthy();
-      expect(mint(), `${name} mints a fresh value every call`).not.toBe(value);
+      assert.strictEqual(typeof value, 'string', `${name} mints a string`);
+      assert.ok(value.length >= 32, `${name} mints key material, not a token`);
+      assert.notStrictEqual(mint(), value, `${name} mints a fresh value every call`);
     }
   });
 
   test('baseMissingKeys(): the backend refuses to run without the minted four', () => {
     const owed = (target) => baseMissingKeys({}, { target, verb: 'start' }).map((row) => row.key);
 
-    expect(owed('backend').sort()).toStrictEqual(['OMEGA_ADMIN_KEY', 'OMEGA_NAMESPACE', 'OMEGA_WEBHOOK_KEY', 'UNSUBSCRIBE_HMAC_KEY']);
+    assert.deepStrictEqual(owed('backend').sort(), ['OMEGA_ADMIN_KEY', 'OMEGA_NAMESPACE', 'OMEGA_WEBHOOK_KEY', 'UNSUBSCRIBE_HMAC_KEY']);
     // Nothing else is required: a brand with no Stripe account boots fine
-    expect(owed('web')).toStrictEqual([]);
+    assert.deepStrictEqual(owed('web'), []);
   });
 
   test('requiredEnvKeys is gone: no second list of what every brand owes', () => {
-    expect('requiredEnvKeys' in configIndex).toBe(false);
-    expect('requiredEnvKeys' in require('../src/env-schema.js')).toBe(false);
+    assert.strictEqual('requiredEnvKeys' in configIndex, false);
+    assert.strictEqual('requiredEnvKeys' in require('../src/env-schema.js'), false);
   });
 
   test('GH_TOKEN names every target that consumes it, the extension included (#883)', () => {
     // The extension publish uploads its zips to `<brand.id>-releases`, a repo the
     // run does not own, so the extension is a first-class consumer: declared here
     // and delivered `ci`, never borrowed from a sibling target's secret push.
-    expect(envSchemaEntry('GH_TOKEN').targets).toStrictEqual(['web', 'backend', 'desktop', 'extension']);
-    expect(envSchemaEntry('GH_TOKEN').delivery).toStrictEqual({ web: 'ci', backend: 'env', desktop: 'ci', extension: 'ci' });
+    assert.deepStrictEqual(envSchemaEntry('GH_TOKEN').targets, ['web', 'backend', 'desktop', 'extension']);
+    assert.deepStrictEqual(envSchemaEntry('GH_TOKEN').delivery, { web: 'ci', backend: 'env', desktop: 'ci', extension: 'ci' });
   });
 
   test('envSchemaEntry(): unknown names miss, dynamic families match their pattern', () => {
-    expect(envSchemaEntry('NOT_A_REAL_KEY')).toBe(undefined);
-    expect(envSchemaEntry('GH_TOKEN').owner).toBe('repo');
+    assert.strictEqual(envSchemaEntry('NOT_A_REAL_KEY'), undefined);
+    assert.strictEqual(envSchemaEntry('GH_TOKEN').owner, 'repo');
 
     const connections = envSchemaEntry('CONNECTIONS_GOOGLE_CLIENT_SECRET');
-    expect(connections, 'the connection client family resolves through its pattern').toBeTruthy();
-    expect(connections.secret).toBe(true);
+    assert.ok(connections, 'the connection client family resolves through its pattern');
+    assert.strictEqual(connections.secret, true);
   });
 
   test('the payment secrets carry no dev twin and no live shape — the environment overlay replaced them (#586)', () => {
@@ -264,91 +265,91 @@ describe('env-schema', () => {
     // widespread standard. Every key is equal there, and the values are TRUSTED:
     // no live-shape guard, no payment-specific rule, no key with special
     // treatment. Both entry fields are gone with the mechanism.
-    expect(ENV_SCHEMA.filter((entry) => 'devOf' in entry || 'liveShape' in entry)).toStrictEqual([]);
+    assert.deepStrictEqual(ENV_SCHEMA.filter((entry) => 'devOf' in entry || 'liveShape' in entry), []);
 
     for (const base of ['STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'CHARGEBEE_API_KEY']) {
-      expect(envSchemaEntry(base), `${base} is still the one declared key`).toBeTruthy();
-      expect(envSchemaEntry(`${base}_DEV`), `${base}_DEV must not be declared`).toBe(undefined);
-      expect(!envKeysForTarget('backend').includes(`${base}_DEV`), `${base}_DEV must not compose into targets/backend/.env`).toBeTruthy();
-      expect(!envKeysByGroup().payment.includes(`${base}_DEV`), `${base}_DEV must not render into a brand .env`).toBeTruthy();
+      assert.ok(envSchemaEntry(base), `${base} is still the one declared key`);
+      assert.strictEqual(envSchemaEntry(`${base}_DEV`), undefined, `${base}_DEV must not be declared`);
+      assert.ok(!envKeysForTarget('backend').includes(`${base}_DEV`), `${base}_DEV must not compose into targets/backend/.env`);
+      assert.ok(!envKeysByGroup().payment.includes(`${base}_DEV`), `${base}_DEV must not render into a brand .env`);
     }
   });
 
   test('envKeysByGroup(): file groups render, runtime keys never reach a brand .env', () => {
     const byGroup = envKeysByGroup();
 
-    expect(byGroup.omega).toStrictEqual(['OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE', 'UNSUBSCRIBE_HMAC_KEY']);
+    assert.deepStrictEqual(byGroup.omega, ['OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE', 'UNSUBSCRIBE_HMAC_KEY']);
 
     // The runtime group is the backend's own resolution lanes (config-derived
     // values, disperse's per-target stream secret, the developer's shell) — a
     // brand never hand-writes them, so they are neither rendered nor composed
     const runtime = ENV_GROUPS.find((group) => group.id === 'runtime');
-    expect(runtime.file).toBe(false);
-    expect(byGroup.runtime.includes('GOOGLE_ANALYTICS_SECRET')).toBeTruthy();
-    expect(!envKeysForTarget('backend').includes('GOOGLE_ANALYTICS_SECRET')).toBeTruthy();
+    assert.strictEqual(runtime.file, false);
+    assert.ok(byGroup.runtime.includes('GOOGLE_ANALYTICS_SECRET'));
+    assert.ok(!envKeysForTarget('backend').includes('GOOGLE_ANALYTICS_SECRET'));
   });
 
   test('one AI key per provider — the OMEGA_-prefixed twins are gone', () => {
     // #639: the legacy split (a company-wide OMEGA_* fallback beside the
     // brand's bare key) is retired. The company-wide value lives in the COMPANY
     // layer of the .env cascade under the SAME name, never a second key.
-    expect(envSchemaEntry('OMEGA_OPENAI_API_KEY')).toBe(undefined);
-    expect(envSchemaEntry('OMEGA_ANTHROPIC_API_KEY')).toBe(undefined);
+    assert.strictEqual(envSchemaEntry('OMEGA_OPENAI_API_KEY'), undefined);
+    assert.strictEqual(envSchemaEntry('OMEGA_ANTHROPIC_API_KEY'), undefined);
 
     for (const name of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY']) {
       const entry = envSchemaEntry(name);
-      expect(entry.owner, `${name} is the backend framework's own key`).toBe('backend');
-      expect(entry.secret).toBe(true);
-      expect(entry.required, `${name} is optional — nobody mints it`).toBe(false);
-      expect(envKeysForTarget('backend').includes(name), `${name} composes into the backend .env`).toBeTruthy();
+      assert.strictEqual(entry.owner, 'backend', `${name} is the backend framework's own key`);
+      assert.strictEqual(entry.secret, true);
+      assert.strictEqual(entry.required, false, `${name} is optional — nobody mints it`);
+      assert.ok(envKeysForTarget('backend').includes(name), `${name} composes into the backend .env`);
     }
   });
 
   test('OMEGA_LICENSE_KEY travels CLI → server at deploy, and never into an artifact (#320)', () => {
     const entry = envSchemaEntry('OMEGA_LICENSE_KEY');
 
-    expect(entry, 'the deploy-time license check reads it, so the schema declares it').toBeTruthy();
-    expect(entry.group).toBe('license');
-    expect(entry.secret).toBe(true);
-    expect(entry.required, 'keyless is a supported state — attribution shown, payments gated').toBe(false);
-    expect('generated' in entry, 'omegajs.dev issues it; OMEGA cannot mint it').toBe(false);
+    assert.ok(entry, 'the deploy-time license check reads it, so the schema declares it');
+    assert.strictEqual(entry.group, 'license');
+    assert.strictEqual(entry.secret, true);
+    assert.strictEqual(entry.required, false, 'keyless is a supported state — attribution shown, payments gated');
+    assert.strictEqual('generated' in entry, false, 'omegajs.dev issues it; OMEGA cannot mint it');
 
     // Every delivery is 'ci': ALL FOUR targets deploy from an Actions runner now
     // ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)), so the check
     // runs where the deploy runs and the key is in that runner's env, nothing else.
-    expect(entry.targets).toStrictEqual(['web', 'backend', 'desktop', 'extension']);
-    expect(entry.delivery).toStrictEqual({ web: 'ci', backend: 'ci', desktop: 'ci', extension: 'ci' });
+    assert.deepStrictEqual(entry.targets, ['web', 'backend', 'desktop', 'extension']);
+    assert.deepStrictEqual(entry.delivery, { web: 'ci', backend: 'ci', desktop: 'ci', extension: 'ci' });
 
     // `ci` is the WHOLE of what keeps it out of the functions upload: an 'env'
     // delivery would compose the key into dist/.env and ship it INSIDE the
     // deployed artifact, which is the one thing it must not do. The two lanes
     // that write a backend .env both read that declaration (env-delivery's
     // envFileKeys for the workflow's writer, artifactEnvValues for the stage).
-    expect(entry.delivery.backend, 'the runner env carries it for the check, the artifact never does').toBe('ci');
+    assert.strictEqual(entry.delivery.backend, 'ci', 'the runner env carries it for the check, the artifact never does');
 
-    expect('publicAtRest' in entry, 'nothing bakes it — a baked license key is a license key anyone can copy').toBe(false);
+    assert.strictEqual('publicAtRest' in entry, false, 'nothing bakes it — a baked license key is a license key anyone can copy');
   });
 
   test('OMEGA_LICENSE_STATUS is the deploy-written verdict, never a brand-written key (#320)', () => {
     const entry = envSchemaEntry('OMEGA_LICENSE_STATUS');
 
-    expect(entry, 'the backend payment gate reads it, so the env reader must know it').toBeTruthy();
-    expect(entry.group, 'a backend deploy WRITES it into dist/.env; no human ever types it').toBe('runtime');
-    expect(entry.secret, 'a computed verdict, not a credential').toBe(false);
-    expect(entry.required, 'absent = keyless-dev, exactly today\'s behavior').toBe(false);
-    expect(entry.targets).toStrictEqual(['backend']);
-    expect('delivery' in entry, 'no runner, no bake — the deploy composes the value itself').toBe(false);
+    assert.ok(entry, 'the backend payment gate reads it, so the env reader must know it');
+    assert.strictEqual(entry.group, 'runtime', 'a backend deploy WRITES it into dist/.env; no human ever types it');
+    assert.strictEqual(entry.secret, false, 'a computed verdict, not a credential');
+    assert.strictEqual(entry.required, false, 'absent = keyless-dev, exactly today\'s behavior');
+    assert.deepStrictEqual(entry.targets, ['backend']);
+    assert.strictEqual('delivery' in entry, false, 'no runner, no bake — the deploy composes the value itself');
 
     // The runtime group renders no file line, so a brand .env can never carry it
     // and the composer can never deliver one down from the brand layer.
-    expect(!envKeysForTarget('backend').includes('OMEGA_LICENSE_STATUS')).toBeTruthy();
+    assert.ok(!envKeysForTarget('backend').includes('OMEGA_LICENSE_STATUS'));
   });
 
   // ─── Delivery: the composer's filter (#678) ───
   test('deliverAs: the per-target GA4 secrets rename on delivery, and only there', () => {
     const renamed = ENV_SCHEMA.filter((entry) => entry.deliverAs);
 
-    expect(renamed.map((entry) => entry.name)).toStrictEqual([
+    assert.deepStrictEqual(renamed.map((entry) => entry.name), [
       'GOOGLE_ANALYTICS_SECRET_WEB',
       'GOOGLE_ANALYTICS_SECRET_BACKEND',
       'GOOGLE_ANALYTICS_SECRET_DESKTOP',
@@ -357,20 +358,20 @@ describe('env-schema', () => {
     ]);
 
     for (const entry of renamed) {
-      expect(entry.deliverAs, `${entry.name}: delivers under the runtime name`).toBe('GOOGLE_ANALYTICS_SECRET');
-      expect(entry.targets.length, `${entry.name}: names exactly the target whose stream it is`).toBe(1);
-      expect(entry.name, `${entry.name}: the suffix IS the target it delivers to`).toBe(`GOOGLE_ANALYTICS_SECRET_${entry.targets[0] === 'web' ? 'WEB' : entry.targets[0].toUpperCase()}`);
+      assert.strictEqual(entry.deliverAs, 'GOOGLE_ANALYTICS_SECRET', `${entry.name}: delivers under the runtime name`);
+      assert.strictEqual(entry.targets.length, 1, `${entry.name}: names exactly the target whose stream it is`);
+      assert.strictEqual(entry.name, `GOOGLE_ANALYTICS_SECRET_${entry.targets[0] === 'web' ? 'WEB' : entry.targets[0].toUpperCase()}`, `${entry.name}: the suffix IS the target it delivers to`);
     }
   });
 
   test('the connection client family is a FILE key: a human writes it into the brand .env (#678)', () => {
     const entry = envSchemaEntry('CONNECTIONS_GOOGLE_CLIENT_ID');
 
-    expect(entry, 'the family resolves through its pattern').toBeTruthy();
-    expect(entry.targets).toStrictEqual(['backend']);
-    expect(entry.group, 'it lives in a file group, so the composer delivers it').toBe('backend-services');
-    expect(envFileGroups().some((group) => group.id === entry.group)).toBe(true);
-    expect(entry.description, 'nothing resolves it at runtime any more').not.toMatch(/runtime/i);
+    assert.ok(entry, 'the family resolves through its pattern');
+    assert.deepStrictEqual(entry.targets, ['backend']);
+    assert.strictEqual(entry.group, 'backend-services', 'it lives in a file group, so the composer delivers it');
+    assert.strictEqual(envFileGroups().some((group) => group.id === entry.group), true);
+    assert.doesNotMatch(entry.description, /runtime/i, 'nothing resolves it at runtime any more');
   });
 
   // ─── Delivery + the presence rules (#627 / #626) ───
@@ -379,15 +380,15 @@ describe('env-schema', () => {
       const where = entry.name || String(entry.match);
       if (!('delivery' in entry)) continue;
 
-      expect(typeof entry.delivery, `${where}: delivery is an object keyed by target`).toBe('object');
-      expect(Object.keys(entry.delivery).length > 0, `${where}: an empty delivery says nothing — omit it instead`).toBeTruthy();
+      assert.strictEqual(typeof entry.delivery, 'object', `${where}: delivery is an object keyed by target`);
+      assert.ok(Object.keys(entry.delivery).length > 0, `${where}: an empty delivery says nothing — omit it instead`);
 
       for (const [target, mode] of Object.entries(entry.delivery)) {
-        expect(entry.targets.includes(target), `${where}: delivers to ${target}, so ${target} must be one of its targets`).toBeTruthy();
-        expect(DELIVERY_MODES.includes(mode), `${where}: "${mode}" is not one of ${DELIVERY_MODES.join('/')}`).toBeTruthy();
+        assert.ok(entry.targets.includes(target), `${where}: delivers to ${target}, so ${target} must be one of its targets`);
+        assert.ok(DELIVERY_MODES.includes(mode), `${where}: "${mode}" is not one of ${DELIVERY_MODES.join('/')}`);
         // A bake ends up readable by anyone who unpacks the app
         if (mode === 'bake') {
-          expect(entry.publicAtRest, `${where}: bakes into the ${target} artifact, so it must declare publicAtRest`).toBe(true);
+          assert.strictEqual(entry.publicAtRest, true, `${where}: bakes into the ${target} artifact, so it must declare publicAtRest`);
         }
       }
     }
@@ -398,13 +399,13 @@ describe('env-schema', () => {
       if (!('publicAtRest' in entry)) continue;
       const where = entry.name || String(entry.match);
 
-      expect(entry.publicAtRest, `${where}: publicAtRest is a declaration, never a false`).toBe(true);
-      expect(Object.values(entry.delivery || {}).includes('bake'), `${where}: nothing bakes it — drop the declaration`).toBeTruthy();
+      assert.strictEqual(entry.publicAtRest, true, `${where}: publicAtRest is a declaration, never a false`);
+      assert.ok(Object.values(entry.delivery || {}).includes('bake'), `${where}: nothing bakes it — drop the declaration`);
     }
 
     // The sanctioned baked keys, and only those
     const baked = ENV_SCHEMA.filter((entry) => entry.publicAtRest).map((entry) => entry.name);
-    expect(baked).toStrictEqual(['GOOGLE_ANALYTICS_SECRET_DESKTOP', 'GOOGLE_ANALYTICS_SECRET_EXTENSION']);
+    assert.deepStrictEqual(baked, ['GOOGLE_ANALYTICS_SECRET_DESKTOP', 'GOOGLE_ANALYTICS_SECRET_EXTENSION']);
   });
 
   test('every live target declares how each key reaches it', () => {
@@ -419,7 +420,7 @@ describe('env-schema', () => {
       for (const target of liveTargets) {
         if (!entry.targets.includes(target)) continue;
         const where = entry.name || String(entry.match);
-        expect(entry.delivery && entry.delivery[target], `${where}: names ${target} but never says how it gets there`).toBeTruthy();
+        assert.ok(entry.delivery && entry.delivery[target], `${where}: names ${target} but never says how it gets there`);
       }
     }
 
@@ -429,8 +430,8 @@ describe('env-schema', () => {
     // ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)): the deploy
     // credential, and the license key the deploy checks before it stages.
     const backendModes = new Set(ENV_SCHEMA.filter((entry) => entry.delivery?.backend).map((entry) => entry.delivery.backend));
-    expect([...backendModes].sort()).toStrictEqual(['ci', 'env']);
-    expect(ENV_SCHEMA.filter((entry) => entry.delivery?.backend === 'ci').map((entry) => entry.name)).toStrictEqual(['OMEGA_LICENSE_KEY', 'OMEGA_SERVICE_ACCOUNT_JSON']);
+    assert.deepStrictEqual([...backendModes].sort(), ['ci', 'env']);
+    assert.deepStrictEqual(ENV_SCHEMA.filter((entry) => entry.delivery?.backend === 'ci').map((entry) => entry.name), ['OMEGA_LICENSE_KEY', 'OMEGA_SERVICE_ACCOUNT_JSON']);
   });
 
   test('the nine Windows cloud-signing keys the desktop workflow injects are declared (#627)', () => {
@@ -442,76 +443,76 @@ describe('env-schema', () => {
 
     for (const name of added) {
       const entry = envSchemaEntry(name);
-      expect(entry, `${name}: the desktop workflow consumes it, so the schema declares it`).toBeTruthy();
-      expect(entry.group, `${name}: renders beside the other signing keys`).toBe('desktop-publishing');
-      expect(entry.targets).toStrictEqual(['desktop']);
-      expect(entry.secret).toBe(true);
-      expect(entry.required, `${name}: only a brand on that signing provider ever sets it`).toBe(false);
-      expect(entry.delivery).toStrictEqual({ desktop: 'ci' });
+      assert.ok(entry, `${name}: the desktop workflow consumes it, so the schema declares it`);
+      assert.strictEqual(entry.group, 'desktop-publishing', `${name}: renders beside the other signing keys`);
+      assert.deepStrictEqual(entry.targets, ['desktop']);
+      assert.strictEqual(entry.secret, true);
+      assert.strictEqual(entry.required, false, `${name}: only a brand on that signing provider ever sets it`);
+      assert.deepStrictEqual(entry.delivery, { desktop: 'ci' });
     }
 
-    expect(added.every((name) => envKeysByGroup()['desktop-publishing'].includes(name))).toBeTruthy();
+    assert.ok(added.every((name) => envKeysByGroup()['desktop-publishing'].includes(name)));
   });
 
   test('requiredWhen: exactly the 24 keys a config can make required, each on its own setting', () => {
     const ruled = ENV_SCHEMA.filter((entry) => entry.requiredWhen);
 
-    expect(ruled.map((entry) => entry.name).sort()).toStrictEqual(Object.keys(REQUIRED_WHEN).sort());
+    assert.deepStrictEqual(ruled.map((entry) => entry.name).sort(), Object.keys(REQUIRED_WHEN).sort());
 
     for (const entry of ruled) {
       const [holding, beside] = REQUIRED_WHEN[entry.name];
-      expect(entry.requiredWhen(holding), `${entry.name}: holds on its setting`).toBe(true);
-      expect(entry.requiredWhen(beside), `${entry.name}: does not hold beside it`).toBe(false);
-      expect(entry.requiredWhen({}), `${entry.name}: one direction only, a config that says nothing owes nothing`).toBe(false);
-      expect(entry.required, `${entry.name}: a conditional requirement is never an unconditional one`).toBe(false);
+      assert.strictEqual(entry.requiredWhen(holding), true, `${entry.name}: holds on its setting`);
+      assert.strictEqual(entry.requiredWhen(beside), false, `${entry.name}: does not hold beside it`);
+      assert.strictEqual(entry.requiredWhen({}), false, `${entry.name}: one direction only, a config that says nothing owes nothing`);
+      assert.strictEqual(entry.required, false, `${entry.name}: a conditional requirement is never an unconditional one`);
     }
 
     // The parked mobile target carries NO rule: MAM has no mint, no delivery
     // and no target, so a rule on its key could only warn, forever.
-    expect(envSchemaEntry('GOOGLE_ANALYTICS_SECRET_MOBILE').requiredWhen).toBe(undefined);
+    assert.strictEqual(envSchemaEntry('GOOGLE_ANALYTICS_SECRET_MOBILE').requiredWhen, undefined);
   });
 
   test('requiredWhen: a default desktop format owes its keys until it is turned off, and only on a desktop brand', () => {
     const snap = envSchemaEntry('SNAPCRAFT_STORE_CREDENTIALS').requiredWhen;
     const selfHosted = ['WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD'].map((name) => [name, envSchemaEntry(name).requiredWhen]);
 
-    expect(snap({ ...DESKTOP, platforms: { linux: false } }), 'linux turned off').toBe(false);
-    expect(snap({ platforms: { linux: { formats: { snap: {} } } } }), 'a declared snap with no desktop target').toBe(false);
+    assert.strictEqual(snap({ ...DESKTOP, platforms: { linux: false } }), false, 'linux turned off');
+    assert.strictEqual(snap({ platforms: { linux: { formats: { snap: {} } } } }), false, 'a declared snap with no desktop target');
 
     for (const [name, rule] of selfHosted) {
-      expect(rule({ ...DESKTOP, ...signing({ strategy: 'self-hosted' }) }), `${name}: the strategy written out`).toBe(true);
-      expect(rule({ ...DESKTOP, platforms: { windows: false } }), `${name}: windows turned off`).toBe(false);
-      expect(rule({ ...DESKTOP, platforms: { windows: { formats: { nsis: false } } } }), `${name}: the installer turned off`).toBe(false);
-      expect(rule(signing({ strategy: 'self-hosted' })), `${name}: no desktop target`).toBe(false);
+      assert.strictEqual(rule({ ...DESKTOP, ...signing({ strategy: 'self-hosted' }) }), true, `${name}: the strategy written out`);
+      assert.strictEqual(rule({ ...DESKTOP, platforms: { windows: false } }), false, `${name}: windows turned off`);
+      assert.strictEqual(rule({ ...DESKTOP, platforms: { windows: { formats: { nsis: false } } } }), false, `${name}: the installer turned off`);
+      assert.strictEqual(rule(signing({ strategy: 'self-hosted' })), false, `${name}: no desktop target`);
     }
   });
 
   test('cloud signing case 1: a desktop target on the cloud strategy with Azure owes the four Azure keys and no other provider\'s', () => {
-    expect(owed(desktopCloud('azure'), CLOUD_KEYS)).toStrictEqual(AZURE_KEYS);
+    assert.deepStrictEqual(owed(desktopCloud('azure'), CLOUD_KEYS), AZURE_KEYS);
   });
 
   test('cloud signing case 2: the installer turned off owes no cloud key', () => {
     const config = { ...DESKTOP, platforms: { windows: { formats: { nsis: false }, signing: { strategy: 'cloud', cloud: { provider: 'azure' } } } } };
-    expect(owed(config, CLOUD_KEYS)).toStrictEqual([]);
+    assert.deepStrictEqual(owed(config, CLOUD_KEYS), []);
   });
 
   test('cloud signing case 3: Windows turned off owes no cloud key', () => {
     // The provider stays written in the shared block; the target turns Windows off
     const config = { ...cloudSigning('azure'), targets: { desktop: { type: 'desktop', platforms: { windows: false } } } };
-    expect(owed(config, CLOUD_KEYS)).toStrictEqual([]);
+    assert.deepStrictEqual(owed(config, CLOUD_KEYS), []);
   });
 
   test('cloud signing case 4: a provider written without the cloud strategy owes no cloud key, and the self-hosted pair instead', () => {
     for (const strategy of [undefined, 'self-hosted']) {
       const config = { ...DESKTOP, ...signing({ ...(strategy ? { strategy } : {}), cloud: { provider: 'azure' } }) };
-      expect(owed(config, CLOUD_KEYS), `strategy ${strategy}`).toStrictEqual([]);
-      expect(owed(config, SELF_HOSTED_KEYS), `strategy ${strategy}`).toStrictEqual(SELF_HOSTED_KEYS);
+      assert.deepStrictEqual(owed(config, CLOUD_KEYS), [], `strategy ${strategy}`);
+      assert.deepStrictEqual(owed(config, SELF_HOSTED_KEYS), SELF_HOSTED_KEYS, `strategy ${strategy}`);
     }
   });
 
   test('cloud signing case 5: the cloud strategy and a provider with no desktop target owe no cloud key', () => {
-    expect(owed(cloudSigning('azure'), CLOUD_KEYS)).toStrictEqual([]);
-    expect(owed({ ...cloudSigning('azure'), targets: { web: { type: 'web' } } }, CLOUD_KEYS)).toStrictEqual([]);
+    assert.deepStrictEqual(owed(cloudSigning('azure'), CLOUD_KEYS), []);
+    assert.deepStrictEqual(owed({ ...cloudSigning('azure'), targets: { web: { type: 'web' } } }, CLOUD_KEYS), []);
   });
 
   test('cloud signing case 6: of two desktop targets, the one on the cloud strategy with SSL.com owes the three SSL.com keys', () => {
@@ -521,7 +522,7 @@ describe('env-schema', () => {
         pro: { type: 'desktop', platforms: { windows: { signing: { strategy: 'cloud', cloud: { provider: 'sslcom' } } } } },
       },
     };
-    expect(owed(config, CLOUD_KEYS)).toStrictEqual(SSLCOM_KEYS);
+    assert.deepStrictEqual(owed(config, CLOUD_KEYS), SSLCOM_KEYS);
   });
 
   test('cloud signing case 8: no rule in the env schema reads the cloud provider path with chosen', () => {
@@ -531,14 +532,14 @@ describe('env-schema', () => {
     const aliases = [...source.matchAll(/(\w+)\s*=\s*['"`]platforms\.windows\.signing\.cloud\.provider['"`]/g)].map((match) => match[1]);
     const firstArgs = [...source.matchAll(/\bchosen\(\s*([^,)]+)/g)].map((match) => match[1].trim().replace(/^['"`]|['"`]$/g, ''));
 
-    expect(firstArgs.filter((arg) => arg === PROVIDER_PATH || aliases.includes(arg))).toStrictEqual([]);
+    assert.deepStrictEqual(firstArgs.filter((arg) => arg === PROVIDER_PATH || aliases.includes(arg)), []);
   });
 
   test('askedWhen: exactly the keys manage asks a person for, moved in from the manager', () => {
     const asked = ENV_SCHEMA.filter((entry) => entry.askedWhen).map((entry) => entry.name);
 
     // The ship-format keys are not here: their one home is the format table
-    expect(asked.sort()).toStrictEqual([
+    assert.deepStrictEqual(asked.sort(), [
       'ANTHROPIC_API_KEY',
       'APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID',
       'BEEHIIV_API_KEY',
@@ -567,13 +568,13 @@ describe('env-schema', () => {
     const chosen = { monitoring: { providers: { sentry: { org: 'acme' } } } };
 
     // The manager uses the token to create the project the DSN comes from
-    expect(entry.askedWhen(chosen)).toBe(true);
-    expect(entry.requiredWhen(chosen)).toBe(false);
-    expect(entry.askedWhen({}), 'no Sentry chosen, nothing to ask').toBe(false);
+    assert.strictEqual(entry.askedWhen(chosen), true);
+    assert.strictEqual(entry.requiredWhen(chosen), false);
+    assert.strictEqual(entry.askedWhen({}), false, 'no Sentry chosen, nothing to ask');
 
     // reCAPTCHA is asked unless turned off, and required once its site key is set
     const recaptcha = envSchemaEntry('RECAPTCHA_SECRET_KEY');
-    expect(recaptcha.askedWhen({ targets: { backend: { type: 'backend' } } })).toBe(true);
-    expect(recaptcha.askedWhen({ captcha: { providers: { recaptcha: { enabled: false } } }, targets: { backend: { type: 'backend' } } })).toBe(false);
+    assert.strictEqual(recaptcha.askedWhen({ targets: { backend: { type: 'backend' } } }), true);
+    assert.strictEqual(recaptcha.askedWhen({ captcha: { providers: { recaptcha: { enabled: false } } }, targets: { backend: { type: 'backend' } } }), false);
   });
 });

@@ -7,7 +7,8 @@
  * Every attach passes an explicit `env` so the CI skip is exercised deliberately
  * and the suite behaves the same on a laptop and on a runner.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -64,17 +65,17 @@ async function until(predicate, timeoutMs = 4000) {
 
 describe('attach-log-file', () => {
   test('exports the expected surface', () => {
-    expect(typeof attachLogFile).toBe('function');
-    expect(typeof attachLogFile.detach).toBe('function');
-    expect(typeof attachLogFile.mark).toBe('function');
-    expect(typeof attachLogFile.stripAnsi).toBe('function');
-    expect(typeof attachLogFile.createTee).toBe('function');
-    expect(typeof attachLogFile.createChildLog).toBe('function');
+    assert.strictEqual(typeof attachLogFile, 'function');
+    assert.strictEqual(typeof attachLogFile.detach, 'function');
+    assert.strictEqual(typeof attachLogFile.mark, 'function');
+    assert.strictEqual(typeof attachLogFile.stripAnsi, 'function');
+    assert.strictEqual(typeof attachLogFile.createTee, 'function');
+    assert.strictEqual(typeof attachLogFile.createChildLog, 'function');
   });
 
   test('stripAnsi removes color escape codes', () => {
     const colored = '\x1B[31mred\x1B[0m and \x1B[32mgreen\x1B[0m';
-    expect(attachLogFile.stripAnsi(colored)).toBe('red and green');
+    assert.strictEqual(attachLogFile.stripAnsi(colored), 'red and green');
   });
 
   test('both sinks: the terminal keeps the ANSI codes, the file gets them stripped', (t) => {
@@ -94,15 +95,15 @@ describe('attach-log-file', () => {
     }
 
     // Terminal side: untouched, colors intact.
-    expect(spy.chunks.stdout).toStrictEqual(['\x1B[31mred out\x1B[0m\n']);
-    expect(spy.chunks.stderr).toStrictEqual(['\x1B[32mgreen err\x1B[0m\n']);
+    assert.deepStrictEqual(spy.chunks.stdout, ['\x1B[31mred out\x1B[0m\n']);
+    assert.deepStrictEqual(spy.chunks.stderr, ['\x1B[32mgreen err\x1B[0m\n']);
 
     // File side: same lines, no escape codes.
     const contents = fs.readFileSync(logPath, 'utf8');
-    expect(contents).toMatch(/^# omega log — /);
-    expect(contents).toMatch(/^red out$/m);
-    expect(contents).toMatch(/^green err$/m);
-    expect(!contents.includes('\x1B['), 'file must not contain ANSI escapes').toBeTruthy();
+    assert.match(contents, /^# omega log — /);
+    assert.match(contents, /^red out$/m);
+    assert.match(contents, /^green err$/m);
+    assert.ok(!contents.includes('\x1B['), 'file must not contain ANSI escapes');
   });
 
   test('attach truncates an existing log file', (t) => {
@@ -122,8 +123,8 @@ describe('attach-log-file', () => {
     }
 
     const contents = fs.readFileSync(logPath, 'utf8');
-    expect(!contents.includes('STALE LINE'), 'previous run must be cleared').toBeTruthy();
-    expect(contents).toMatch(/^fresh line$/m);
+    assert.ok(!contents.includes('STALE LINE'), 'previous run must be cleared');
+    assert.match(contents, /^fresh line$/m);
   });
 
   test('attach creates a missing parent directory', (t) => {
@@ -141,7 +142,7 @@ describe('attach-log-file', () => {
       spy.restore();
     }
 
-    expect(fs.readFileSync(logPath, 'utf8')).toMatch(/^nested line$/m);
+    assert.match(fs.readFileSync(logPath, 'utf8'), /^nested line$/m);
   });
 
   test('nested tees fan out; LIFO detach leaves the outer file intact and still receiving', (t) => {
@@ -178,13 +179,13 @@ describe('attach-log-file', () => {
 
     // The legacy bug: the inner attach truncated / stole the outer tee's sink, so the
     // outer file lost everything written before the inner detach and everything after it.
-    expect(outerContents).toMatch(/^both tees$/m);
-    expect(outerContents).toMatch(/^outer only$/m);
-    expect(innerContents).toMatch(/^both tees$/m);
-    expect(!innerContents.includes('outer only'), 'a detached tee must stop receiving').toBeTruthy();
+    assert.match(outerContents, /^both tees$/m);
+    assert.match(outerContents, /^outer only$/m);
+    assert.match(innerContents, /^both tees$/m);
+    assert.ok(!innerContents.includes('outer only'), 'a detached tee must stop receiving');
 
     // Both sinks fanned out to the terminal exactly once per write.
-    expect(spy.chunks.stdout).toStrictEqual(['both tees\n', 'outer only\n']);
+    assert.deepStrictEqual(spy.chunks.stdout, ['both tees\n', 'outer only\n']);
   });
 
   test('the singleton stacks too: a second attach layers instead of replacing', (t) => {
@@ -220,13 +221,13 @@ describe('attach-log-file', () => {
     const outerContents = fs.readFileSync(outerPath, 'utf8');
     const innerContents = fs.readFileSync(innerPath, 'utf8');
 
-    expect(outerContents).toMatch(/^both layers$/m);
-    expect(outerContents, 'the outer layer must survive the inner detach').toMatch(/^outer only$/m);
-    expect(innerContents).toMatch(/^both layers$/m);
-    expect(!innerContents.includes('outer only'), 'a detached layer must stop receiving').toBeTruthy();
+    assert.match(outerContents, /^both layers$/m);
+    assert.match(outerContents, /^outer only$/m, 'the outer layer must survive the inner detach');
+    assert.match(innerContents, /^both layers$/m);
+    assert.ok(!innerContents.includes('outer only'), 'a detached layer must stop receiving');
 
     // Both layers fanned out to the terminal exactly once per write.
-    expect(spy.chunks.stdout).toStrictEqual(['both layers\n', 'outer only\n']);
+    assert.deepStrictEqual(spy.chunks.stdout, ['both layers\n', 'outer only\n']);
   });
 
   test('mark() hands back a restore that takes off exactly what the run pushed', (t) => {
@@ -270,17 +271,17 @@ describe('attach-log-file', () => {
     }
 
     const outer = fs.readFileSync(outerPath, 'utf8');
-    expect(outer).toMatch(/^run one$/m);
-    expect(outer, 'the restore left the outer layer in place').toMatch(/^after run one$/m);
-    expect(outer, 'a run that pushed nothing costs the outer layer nothing').toMatch(/^after run two$/m);
-    expect(outer, 'a run that popped its own costs the outer layer nothing').toMatch(/^after run three$/m);
+    assert.match(outer, /^run one$/m);
+    assert.match(outer, /^after run one$/m, 'the restore left the outer layer in place');
+    assert.match(outer, /^after run two$/m, 'a run that pushed nothing costs the outer layer nothing');
+    assert.match(outer, /^after run three$/m, 'a run that popped its own costs the outer layer nothing');
 
     for (const file of [pushedPath, secondPath]) {
       const contents = fs.readFileSync(file, 'utf8');
-      expect(contents).toMatch(/^run one$/m);
-      expect(!contents.includes('after run one'), `${path.basename(file)} came off at the restore`).toBeTruthy();
+      assert.match(contents, /^run one$/m);
+      assert.ok(!contents.includes('after run one'), `${path.basename(file)} came off at the restore`);
     }
-    expect(spy.chunks.stdout).toStrictEqual(['run one\n', 'after run one\n', 'after run two\n', 'after run three\n']);
+    assert.deepStrictEqual(spy.chunks.stdout, ['run one\n', 'after run one\n', 'after run two\n', 'after run three\n']);
   });
 
   test('detach restores the exact prior writers', () => {
@@ -289,16 +290,16 @@ describe('attach-log-file', () => {
     try {
       const tee = attachLogFile.createTee();
       const detach = tee.attach(logPath, NO_CI);
-      expect(process.stdout.write, 'attach must patch stdout').not.toBe(spy.stdoutSpy);
-      expect(process.stderr.write, 'attach must patch stderr').not.toBe(spy.stderrSpy);
+      assert.notStrictEqual(process.stdout.write, spy.stdoutSpy, 'attach must patch stdout');
+      assert.notStrictEqual(process.stderr.write, spy.stderrSpy, 'attach must patch stderr');
 
       detach();
-      expect(process.stdout.write).toBe(spy.stdoutSpy);
-      expect(process.stderr.write).toBe(spy.stderrSpy);
+      assert.strictEqual(process.stdout.write, spy.stdoutSpy);
+      assert.strictEqual(process.stderr.write, spy.stderrSpy);
 
       // Detaching twice is harmless and does not re-restore a stale writer.
       detach();
-      expect(process.stdout.write).toBe(spy.stdoutSpy);
+      assert.strictEqual(process.stdout.write, spy.stdoutSpy);
     } finally {
       spy.restore();
       fs.rmSync(logPath, { force: true });
@@ -315,7 +316,7 @@ describe('attach-log-file', () => {
     try {
       detach = tee.attach(logPath, NO_CI);
       const again = tee.attach(logPath, NO_CI);
-      expect(again, 'the second attach returns the live detach').toBe(detach);
+      assert.strictEqual(again, detach, 'the second attach returns the live detach');
       process.stdout.write('only once\n');
     } finally {
       if (detach) { detach(); }
@@ -323,7 +324,7 @@ describe('attach-log-file', () => {
     }
 
     const occurrences = fs.readFileSync(logPath, 'utf8').split('only once').length - 1;
-    expect(occurrences).toBe(1);
+    assert.strictEqual(occurrences, 1);
   });
 
   test('CI: attach is a no-op that returns a no-op detach', () => {
@@ -335,17 +336,17 @@ describe('attach-log-file', () => {
       for (const env of [{ CI: 'true' }, { GITHUB_ACTIONS: 'true' }]) {
         const tee = attachLogFile.createTee();
         const detach = tee.attach(logPath, { env });
-        expect(typeof detach).toBe('function');
-        expect(process.stdout.write, 'CI must leave stdout alone').toBe(spy.stdoutSpy);
-        expect(process.stderr.write, 'CI must leave stderr alone').toBe(spy.stderrSpy);
+        assert.strictEqual(typeof detach, 'function');
+        assert.strictEqual(process.stdout.write, spy.stdoutSpy, 'CI must leave stdout alone');
+        assert.strictEqual(process.stderr.write, spy.stderrSpy, 'CI must leave stderr alone');
         detach();
-        expect(process.stdout.write).toBe(spy.stdoutSpy);
+        assert.strictEqual(process.stdout.write, spy.stdoutSpy);
       }
     } finally {
       spy.restore();
     }
 
-    expect(fs.existsSync(logPath), 'CI must not create a log file').toBe(false);
+    assert.strictEqual(fs.existsSync(logPath), false, 'CI must not create a log file');
   });
 
   test('attachInCI: a sink that OWNS its file still attaches on a runner', () => {
@@ -359,14 +360,14 @@ describe('attach-log-file', () => {
     try {
       const tee = attachLogFile.createTee();
       detach = tee.attach(logPath, { env: { GITHUB_ACTIONS: 'true' }, attachInCI: true });
-      expect(process.stdout.write, 'the writers are patched despite CI').not.toBe(spy.stdoutSpy);
+      assert.notStrictEqual(process.stdout.write, spy.stdoutSpy, 'the writers are patched despite CI');
       process.stdout.write('signed on the box\n');
     } finally {
       if (detach) { detach(); }
       spy.restore();
     }
 
-    expect(fs.readFileSync(logPath, 'utf8')).toMatch(/signed on the box/);
+    assert.match(fs.readFileSync(logPath, 'utf8'), /signed on the box/);
   });
 
   test('append: two sequential attaches to one file keep both runs', () => {
@@ -388,9 +389,9 @@ describe('attach-log-file', () => {
     }
 
     const written = fs.readFileSync(logPath, 'utf8');
-    expect(written).toMatch(/first run/);
-    expect(written).toMatch(/second run/);
-    expect(written.split('# omega log').length - 1, 'each run stamps its own header').toBe(2);
+    assert.match(written, /first run/);
+    assert.match(written, /second run/);
+    assert.strictEqual(written.split('# omega log').length - 1, 2, 'each run stamps its own header');
 
     // Unchanged by default: the next attach without the option truncates.
     const spy2 = spyWriters();
@@ -402,8 +403,8 @@ describe('attach-log-file', () => {
       spy2.restore();
     }
     const fresh = fs.readFileSync(logPath, 'utf8');
-    expect(fresh.includes('first run'), 'the default still opens truncated').toBe(false);
-    expect(fresh).toMatch(/third run/);
+    assert.strictEqual(fresh.includes('first run'), false, 'the default still opens truncated');
+    assert.match(fresh, /third run/);
   });
 
   test('a falsy path is a no-op that returns a no-op detach', () => {
@@ -412,8 +413,8 @@ describe('attach-log-file', () => {
       const tee = attachLogFile.createTee();
       for (const value of [null, '', undefined]) {
         const detach = tee.attach(value, NO_CI);
-        expect(typeof detach).toBe('function');
-        expect(process.stdout.write).toBe(spy.stdoutSpy);
+        assert.strictEqual(typeof detach, 'function');
+        assert.strictEqual(process.stdout.write, spy.stdoutSpy);
         detach();
       }
     } finally {
@@ -435,7 +436,7 @@ describe('attach-log-file', () => {
     try {
       const tee = attachLogFile.createTee();
       first = tee.attach(logPath, NO_CI);
-      expect(process.stdout.write, 'a failed attach must not patch stdout').toBe(spy.stdoutSpy);
+      assert.strictEqual(process.stdout.write, spy.stdoutSpy, 'a failed attach must not patch stdout');
       second = tee.attach(logPath, NO_CI);
       // The process it observes keeps running.
       process.stdout.write('still alive\n');
@@ -443,14 +444,14 @@ describe('attach-log-file', () => {
       spy.restore();
     }
 
-    expect(typeof first).toBe('function');
-    expect(typeof second).toBe('function');
-    expect(spy.chunks.stdout).toStrictEqual(['still alive\n']);
+    assert.strictEqual(typeof first, 'function');
+    assert.strictEqual(typeof second, 'function');
+    assert.deepStrictEqual(spy.chunks.stdout, ['still alive\n']);
 
     const warnings = spy.chunks.stderr.map((chunk) => attachLogFile.stripAnsi(chunk)).join('');
-    expect(warnings).toMatch(/\[@omega\.js\/devkit:attach-log-file\]/);
-    expect(warnings).toMatch(/impossible\.log/);
-    expect(warnings.split('@omega.js/devkit:attach-log-file').length - 1, 'warns once, not per attempt').toBe(1);
+    assert.match(warnings, /\[@omega\.js\/devkit:attach-log-file\]/);
+    assert.match(warnings, /impossible\.log/);
+    assert.strictEqual(warnings.split('@omega.js/devkit:attach-log-file').length - 1, 1, 'warns once, not per attempt');
   });
 
   test('crash tail: the last lines before a fatal throw land in the file', (t) => {
@@ -471,17 +472,17 @@ describe('attach-log-file', () => {
     ].join('\n'));
 
     const child = spawnSync(process.execPath, [scriptPath], { encoding: 'utf8' });
-    expect(child.status, 'the child must actually die').not.toBe(0);
+    assert.notStrictEqual(child.status, 0, 'the child must actually die');
 
     const contents = fs.readFileSync(logPath, 'utf8');
-    expect(contents).toMatch(/^first line$/m);
+    assert.match(contents, /^first line$/m);
     // The line written in the same tick as the throw: a buffered stream loses this one.
-    expect(contents).toMatch(/^the last line before the crash$/m);
+    assert.match(contents, /^the last line before the crash$/m);
 
     // Node dumps a fatal exception straight to fd 2, below any userland write patch, so the
     // stack reaches the terminal but never the tee. Pinned so it reads as known, not broken.
-    expect(child.stderr).toMatch(/Error: boom/);
-    expect(!contents.includes('Error: boom')).toBeTruthy();
+    assert.match(child.stderr, /Error: boom/);
+    assert.ok(!contents.includes('Error: boom'));
   });
 
   test('child log: writes land ANSI-stripped in a file that opened truncated', (t) => {
@@ -494,9 +495,9 @@ describe('attach-log-file', () => {
     childLog.close();
 
     const contents = fs.readFileSync(logPath, 'utf8');
-    expect(!contents.includes('STALE LINE'), 'the previous run must be cleared').toBeTruthy();
-    expect(contents).toMatch(/^child says hi$/m);
-    expect(!contents.includes('\x1B['), 'the file must be ANSI-free').toBeTruthy();
+    assert.ok(!contents.includes('STALE LINE'), 'the previous run must be cleared');
+    assert.match(contents, /^child says hi$/m);
+    assert.ok(!contents.includes('\x1B['), 'the file must be ANSI-free');
   });
 
   test('child log: a touched reset sentinel rolls the log mid-run and is consumed', async (t) => {
@@ -513,17 +514,17 @@ describe('attach-log-file', () => {
 
       // Another process asking this long-lived log for a fresh start.
       fs.writeFileSync(resetPath, '');
-      expect(await until(() => !fs.existsSync(resetPath)), 'the sentinel must be consumed').toBeTruthy();
+      assert.ok(await until(() => !fs.existsSync(resetPath)), 'the sentinel must be consumed');
 
       childLog.write('after the reset\n');
-      expect(await until(() => fs.readFileSync(logPath, 'utf8').includes('after the reset'))).toBeTruthy();
+      assert.ok(await until(() => fs.readFileSync(logPath, 'utf8').includes('after the reset')));
     } finally {
       childLog.close();
     }
 
     const contents = fs.readFileSync(logPath, 'utf8');
-    expect(!contents.includes('before the reset'), 'the roll must clear the pre-reset run').toBeTruthy();
-    expect(contents).toMatch(/^after the reset$/m);
+    assert.ok(!contents.includes('before the reset'), 'the roll must clear the pre-reset run');
+    assert.match(contents, /^after the reset$/m);
   });
 
   test('child log: a sentinel left by a crashed run never rolls the fresh log', async (t) => {
@@ -540,12 +541,12 @@ describe('attach-log-file', () => {
       childLog.write('this run keeps its output\n');
       // Long enough for several polls of a sentinel that must already be gone.
       await new Promise((resolve) => setTimeout(resolve, 150));
-      expect(await until(() => fs.readFileSync(logPath, 'utf8').includes('this run keeps its output'))).toBeTruthy();
+      assert.ok(await until(() => fs.readFileSync(logPath, 'utf8').includes('this run keeps its output')));
     } finally {
       childLog.close();
     }
 
-    expect(fs.existsSync(resetPath), 'close() leaves no sentinel behind').toBe(false);
+    assert.strictEqual(fs.existsSync(resetPath), false, 'close() leaves no sentinel behind');
   });
 
   test('child log: an unopenable path warns once and drops the rest in silence', (t) => {
@@ -570,12 +571,12 @@ describe('attach-log-file', () => {
       spy.restore();
     }
 
-    expect(spy.chunks.stdout, 'a dropped write never reaches the terminal twice').toStrictEqual(['still alive\n']);
+    assert.deepStrictEqual(spy.chunks.stdout, ['still alive\n'], 'a dropped write never reaches the terminal twice');
 
     const warnings = spy.chunks.stderr.map((chunk) => attachLogFile.stripAnsi(chunk)).join('');
-    expect(warnings).toMatch(/\[@omega\.js\/devkit:attach-log-file\]/);
-    expect(warnings).toMatch(/impossible\.log/);
-    expect(warnings.split('@omega.js/devkit:attach-log-file').length - 1, 'warns once, not per chunk').toBe(1);
+    assert.match(warnings, /\[@omega\.js\/devkit:attach-log-file\]/);
+    assert.match(warnings, /impossible\.log/);
+    assert.strictEqual(warnings.split('@omega.js/devkit:attach-log-file').length - 1, 1, 'warns once, not per chunk');
   });
 
   test('child log: writes after close() stay silent — a closed sink is not a broken one', (t) => {
@@ -591,6 +592,6 @@ describe('attach-log-file', () => {
       spy.restore();
     }
 
-    expect(spy.chunks.stderr, 'no warning for a log that opened fine and was closed').toStrictEqual([]);
+    assert.deepStrictEqual(spy.chunks.stderr, [], 'no warning for a log that opened fine and was closed');
   });
 });

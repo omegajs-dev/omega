@@ -1,4 +1,5 @@
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const { getOmega, TEST_CONFIG, setPathPrefix, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -67,8 +68,8 @@ describe('service-worker', () => {
 
       await getOmega().initialize({ ...TEST_CONFIG });
 
-      expect(container.calls.register).toBe(0);
-      expect(container.calls.getRegistrations).toBe(0);
+      assert.strictEqual(container.calls.register, 0);
+      assert.strictEqual(container.calls.getRegistrations, 0);
     });
 
     test('Service Worker origin gate > should skip the disabled-branch sweep on a chrome-extension:// origin', async (t) => {
@@ -79,8 +80,8 @@ describe('service-worker', () => {
 
       await getOmega().initialize({ ...TEST_CONFIG, serviceWorker: { enabled: false } });
 
-      expect(container.calls.register).toBe(0);
-      expect(container.calls.getRegistrations).toBe(0);
+      assert.strictEqual(container.calls.register, 0);
+      assert.strictEqual(container.calls.getRegistrations, 0);
     });
 
     test('Service Worker origin gate > should register on an http(s) origin when enabled', async (t) => {
@@ -90,8 +91,8 @@ describe('service-worker', () => {
 
       await getOmega().initialize({ ...TEST_CONFIG });
 
-      expect(container.calls.register).toBe(1);
-      expect(container.calls.getRegistrations).toBe(0);
+      assert.strictEqual(container.calls.register, 1);
+      assert.strictEqual(container.calls.getRegistrations, 0);
     });
 
     test('Service Worker origin gate > should sweep the origin on an http(s) origin when disabled', async (t) => {
@@ -101,8 +102,8 @@ describe('service-worker', () => {
 
       await getOmega().initialize({ ...TEST_CONFIG, serviceWorker: { enabled: false } });
 
-      expect(container.calls.register).toBe(0);
-      expect(container.calls.getRegistrations).toBe(1);
+      assert.strictEqual(container.calls.register, 0);
+      assert.strictEqual(container.calls.getRegistrations, 1);
     });
   }
 
@@ -129,7 +130,7 @@ describe('service-worker', () => {
 
       await getOmega().initialize({ ...TEST_CONFIG });
 
-      expect(container.registered).toStrictEqual([{
+      assert.deepStrictEqual(container.registered, [{
         url: '/workkit/service-worker.js?omega-path-prefix=%2Fworkkit',
         options: { scope: '/workkit/', updateViaCache: 'none' },
       }]);
@@ -146,8 +147,8 @@ describe('service-worker', () => {
         serviceWorker: { enabled: true, config: { path: '/sw.js' } },
       });
 
-      expect(container.registered[0].url).toBe('/workkit/sw.js?omega-path-prefix=%2Fworkkit');
-      expect(container.registered[0].options.scope).toBe('/workkit/');
+      assert.strictEqual(container.registered[0].url, '/workkit/sw.js?omega-path-prefix=%2Fworkkit');
+      assert.strictEqual(container.registered[0].options.scope, '/workkit/');
     });
 
     test('Service Worker under a URL-path mount > should leave the unprefixed default byte-identical', async (t) => {
@@ -157,7 +158,7 @@ describe('service-worker', () => {
 
       await getOmega().initialize({ ...TEST_CONFIG });
 
-      expect(container.registered).toStrictEqual([{
+      assert.deepStrictEqual(container.registered, [{
         url: '/service-worker.js',
         options: { scope: '/', updateViaCache: 'none' },
       }]);
@@ -187,8 +188,8 @@ describe('service-worker', () => {
       await omega.initialize({ ...withoutEnvironment, serviceWorker: { enabled: false } });
       container = instrumentContainer();
 
-      await expect((() => omega.serviceWorker.register({}))()).rejects.toThrow(/OMEGA_ENVIRONMENT/);
-      expect(container.calls.register, 'nothing was registered on a broken artifact').toBe(0);
+      await assert.rejects((() => omega.serviceWorker.register({}))(), { message: /OMEGA_ENVIRONMENT/ });
+      assert.strictEqual(container.calls.register, 0, 'nothing was registered on a broken artifact');
     });
   }
 });

@@ -6,7 +6,8 @@
  * `@omega.js/client/modules/form-manager.js` now. Real import under the
  * test DOM shim plus source-shape pins that keep the move honest.
  */
-const { describe, test, before, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, before, after } = require('@omega.js/devkit/test');
 require('./setup.js');
 const fs = require('fs');
 const path = require('path');
@@ -34,8 +35,8 @@ describe('form-manager', () => {
     test('FormManager Module > imports under the client runtime and exports the FormManager class', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(typeof FormManager === 'function').toBeTruthy();
-      expect(FormManager.name === 'FormManager').toBeTruthy();
+      assert.strictEqual(typeof FormManager, 'function');
+      assert.strictEqual(FormManager.name, 'FormManager');
     });
 
     test('FormManager Module > constructor fails loud when the form is missing', async () => {
@@ -43,32 +44,32 @@ describe('form-manager', () => {
       await beforeEachHook();
       try {
         new FormManager(getOmega(), '#definitely-not-a-form');
-        expect.fail('Should have thrown');
+        assert.fail('Should have thrown');
       } catch (e) {
-        expect(e.message.includes('Form not found')).toBeTruthy();
+        assert.ok(e.message.includes('Form not found'));
       }
     });
 
     test('FormManager Module > lives on client primitives only — relative imports, no self-name or web-alias refs', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(SOURCE.includes("from './dom.js'"), 'dom module imported relatively').toBeTruthy();
-      expect(!SOURCE.includes("from '../index.js'"), 'no instance imported: the form receives omega when built').toBeTruthy();
-      expect(!SOURCE.includes('@omega.js/client'), 'no self-name imports (pre-publish safe)').toBeTruthy();
-      expect(!SOURCE.includes('__main_assets__'), 'no web-only alias refs survived the move').toBeTruthy();
+      assert.ok(SOURCE.includes("from './dom.js'"), 'dom module imported relatively');
+      assert.ok(!SOURCE.includes("from '../index.js'"), 'no instance imported: the form receives omega when built');
+      assert.ok(!SOURCE.includes('@omega.js/client'), 'no self-name imports (pre-publish safe)');
+      assert.ok(!SOURCE.includes('__main_assets__'), 'no web-only alias refs survived the move');
     });
 
     test('FormManager Module > keeps the web-era surface: honeypot guard + unsaved-changes unload guard', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(SOURCE.includes('HONEYPOT_SELECTOR')).toBeTruthy();
-      expect(SOURCE.includes('warnOnUnsavedChanges')).toBeTruthy();
+      assert.ok(SOURCE.includes('HONEYPOT_SELECTOR'));
+      assert.ok(SOURCE.includes('warnOnUnsavedChanges'));
     });
 
     test('FormManager Module > ships in dist for consumers (exports map ./modules/*)', async () => {
       await beforeHook();
       await beforeEachHook();
-      expect(fs.existsSync(DIST_PATH), 'dist/modules/form-manager.js exists after prepare').toBeTruthy();
+      assert.ok(fs.existsSync(DIST_PATH), 'dist/modules/form-manager.js exists after prepare');
     });
   }
 
@@ -116,16 +117,16 @@ describe('form-manager', () => {
       formManager.addGate('recaptcha');
       formManager.ready();
 
-      expect(formManager.state === 'initializing', 'a gated ready() leaves the form initializing').toBeTruthy();
-      expect($form.$submit.disabled === true, 'and the submit control cannot be pressed').toBeTruthy();
+      assert.strictEqual(formManager.state, 'initializing', 'a gated ready() leaves the form initializing');
+      assert.strictEqual($form.$submit.disabled, true, 'and the submit control cannot be pressed');
 
       formManager.resolveGate('eligibility');
-      expect(formManager.state === 'initializing', 'one answer is not both answers').toBeTruthy();
-      expect($form.$submit.disabled === true).toBeTruthy();
+      assert.strictEqual(formManager.state, 'initializing', 'one answer is not both answers');
+      assert.strictEqual($form.$submit.disabled, true);
 
       formManager.resolveGate('recaptcha');
-      expect(formManager.state === 'ready', 'the last gate is what arms the form').toBeTruthy();
-      expect($form.$submit.disabled === false, 'and the submit control arms with it').toBeTruthy();
+      assert.strictEqual(formManager.state, 'ready', 'the last gate is what arms the form');
+      assert.strictEqual($form.$submit.disabled, false, 'and the submit control arms with it');
     });
 
     test('FormManager gates (#637) > resolving a gate before ready() is called still leaves the caller in charge of arming', async () => {
@@ -137,10 +138,10 @@ describe('form-manager', () => {
       formManager.addGate('eligibility');
       formManager.resolveGate('eligibility');
 
-      expect(formManager.state === 'initializing', 'no ready() was ever asked for').toBeTruthy();
+      assert.strictEqual(formManager.state, 'initializing', 'no ready() was ever asked for');
 
       formManager.ready();
-      expect(formManager.state === 'ready', 'and an ungated ready() arms at once').toBeTruthy();
+      assert.strictEqual(formManager.state, 'ready', 'and an ungated ready() arms at once');
     });
 
     test('FormManager gates (#637) > resolving a gate nobody opened fails loud', async () => {
@@ -153,22 +154,22 @@ describe('form-manager', () => {
 
       try {
         formManager.resolveGate('recaptcha');
-        expect.fail('Should have thrown');
+        assert.fail('Should have thrown');
       } catch (e) {
-        expect(e.message.includes('resolveGate'), 'the error names the call that was wrong').toBeTruthy();
-        expect(e.message.includes('recaptcha'), 'and the gate it could not find').toBeTruthy();
+        assert.ok(e.message.includes('resolveGate'), 'the error names the call that was wrong');
+        assert.ok(e.message.includes('recaptcha'), 'and the gate it could not find');
       }
 
       // A typo must not have armed the form behind the gate that IS open
-      expect(formManager.state === 'initializing').toBeTruthy();
+      assert.strictEqual(formManager.state, 'initializing');
 
       formManager.resolveGate('eligibility');
 
       try {
         formManager.resolveGate('eligibility');
-        expect.fail('Should have thrown');
+        assert.fail('Should have thrown');
       } catch (e) {
-        expect(e.message.includes('resolveGate'), 'a second resolve of the same gate is the same mistake').toBeTruthy();
+        assert.ok(e.message.includes('resolveGate'), 'a second resolve of the same gate is the same mistake');
       }
     });
 
@@ -182,17 +183,17 @@ describe('form-manager', () => {
 
       try {
         formManager.addGate('too-late');
-        expect.fail('Should have thrown');
+        assert.fail('Should have thrown');
       } catch (e) {
-        expect(e.message.includes('addGate') && e.message.includes('ready'), 'the error names the call that was wrong and the state it found').toBeTruthy();
+        assert.ok(e.message.includes('addGate') && e.message.includes('ready'), 'the error names the call that was wrong and the state it found');
       }
     });
   }
 
   test('FormManager teardown (wave-4 F10) > ships a destroy() that leaves the shared registry, and the beforeunload handler skips disconnected forms', async () => {
     await beforeEachHook();
-    expect(SOURCE.includes('destroy()'), 'destroy() method exists').toBeTruthy();
-    expect(SOURCE.includes('_instances.delete(this)'), 'destroy leaves the shared instance Set').toBeTruthy();
-    expect(SOURCE.includes('isConnected'), 'shared beforeunload handler skips forms no longer in the DOM').toBeTruthy();
+    assert.ok(SOURCE.includes('destroy()'), 'destroy() method exists');
+    assert.ok(SOURCE.includes('_instances.delete(this)'), 'destroy leaves the shared instance Set');
+    assert.ok(SOURCE.includes('isConnected'), 'shared beforeunload handler skips forms no longer in the DOM');
   });
 });

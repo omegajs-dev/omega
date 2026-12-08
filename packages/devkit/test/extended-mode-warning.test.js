@@ -5,7 +5,8 @@
 // on every surface while each framework supplies its own blast-radius lines,
 // so the headline text and the headline-first order are the contract.
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { makeExtendedModeWarning } = require('../src/test/extended-mode-warning');
 
 const HEADLINE = '⚠️⚠️⚠️  WARNING: TEST_EXTENDED_MODE IS TRUE  ⚠️⚠️⚠️';
@@ -17,7 +18,7 @@ describe('extended-mode-warning', () => {
       'Real AI provider calls will be billed.',
     ]);
 
-    expect(lines).toStrictEqual([
+    assert.deepStrictEqual(lines, [
       HEADLINE,
       'Real emails will be sent through SendGrid.',
       'Real AI provider calls will be billed.',
@@ -25,21 +26,21 @@ describe('extended-mode-warning', () => {
   });
 
   test('the headline stands alone when a framework supplies no detail', () => {
-    expect(makeExtendedModeWarning([])).toStrictEqual([HEADLINE]);
+    assert.deepStrictEqual(makeExtendedModeWarning([]), [HEADLINE]);
   });
 
   test('every framework gets the SAME headline, whatever it passes', () => {
     const web = makeExtendedModeWarning(['web detail']);
     const backend = makeExtendedModeWarning(['backend detail one', 'backend detail two']);
 
-    expect(web[0]).toBe(backend[0]);
+    assert.strictEqual(web[0], backend[0]);
   });
 
   test('the caller array is never mutated — a fresh array comes back', () => {
     const detail = ['only line'];
     const lines = makeExtendedModeWarning(detail);
 
-    expect(detail).toStrictEqual(['only line']);
-    expect(lines).not.toBe(detail);
+    assert.deepStrictEqual(detail, ['only line']);
+    assert.notStrictEqual(lines, detail);
   });
 });

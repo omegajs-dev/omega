@@ -10,7 +10,8 @@
  *
  * Run: node --test scripts/repo-guidance.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -46,17 +47,17 @@ function sourceFiles() {
 
 describe('repo-guidance', () => {
   test('the hand-typed guidance pattern catches every spelling the copies used', () => {
-    expect('GitHub repo not configured (set repo.owner and brand.id in config/omega.json5)').toMatch(HAND_TYPED);
-    expect('Set repo.owner (and brand.id) in config/omega.json5').toMatch(HAND_TYPED);
-    expect('Direct deploy needs repo.owner and brand.id in config/omega.json5').toMatch(HAND_TYPED);
-    expect('fix repo.owner in config/omega.json5 or move the repo', 'the drift line says something else').not.toMatch(HAND_TYPED);
+    assert.match('GitHub repo not configured (set repo.owner and brand.id in config/omega.json5)', HAND_TYPED);
+    assert.match('Set repo.owner (and brand.id) in config/omega.json5', HAND_TYPED);
+    assert.match('Direct deploy needs repo.owner and brand.id in config/omega.json5', HAND_TYPED);
+    assert.doesNotMatch('fix repo.owner in config/omega.json5 or move the repo', HAND_TYPED, 'the drift line says something else');
   });
 
   test('no file under packages/*/src but repo.js types the repo.owner and brand.id guidance', () => {
     const hits = sourceFiles().filter((file) => HAND_TYPED.test(fs.readFileSync(path.join(ROOT, file), 'utf8')));
 
     // repo.js must be a hit itself, so a scan that finds nothing never passes.
-    expect(hits).toStrictEqual([HOME]);
+    assert.deepStrictEqual(hits, [HOME]);
   });
 
   test('each of the nine refusals quotes repoMissing for its repo\'s role', () => {
@@ -65,6 +66,6 @@ describe('repo-guidance', () => {
       return new RegExp(`\\brepoMissing\\(\\s*['"\`]${role}['"\`]\\s*\\)`).test(source) ? [] : [`${file} (${role})`];
     });
 
-    expect(missing).toStrictEqual([]);
+    assert.deepStrictEqual(missing, []);
   });
 });

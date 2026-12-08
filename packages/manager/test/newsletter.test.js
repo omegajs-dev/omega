@@ -10,7 +10,8 @@
  * post-automation re-verify pinned to what the API reports), the
  * min-diff webhook patch, and the dry-run zero-mutation guarantee.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const net = require('node:net');
 const WebSocket = require('ws');
 
@@ -173,20 +174,20 @@ describe('newsletter', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('newsletter: marketing.newsletter.enabled = false skips the service', async () => {
     const result = await runService(brandConfig({ newsletter: { enabled: false } }), { beehiiv: fakeBeehiiv() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/marketing\.newsletter\.enabled/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /marketing\.newsletter\.enabled/);
   });
 
   test('newsletter: a different newsletter provider skips the service', async () => {
     const result = await runService(brandConfig({ newsletter: { providers: { other: {} } } }), { beehiiv: fakeBeehiiv() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/marketing\.newsletter\.providers\.other/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /marketing\.newsletter\.providers\.other/);
   });
 
   test('newsletter: an empty providers block means none chosen — the service skips (#425)', async () => {
     const result = await runService(brandConfig({ newsletter: { providers: {} } }), { beehiiv: fakeBeehiiv() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/no marketing\.newsletter\.providers entry/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no marketing\.newsletter\.providers entry/);
   });
 
   test('newsletter: the service answers to the provider row of the newsletter role', async () => {
@@ -194,23 +195,23 @@ describe('newsletter', () => {
     const otherRole = emailProviderForRole('campaigns');
 
     const unkeyed = await runService(brandConfig()); // no injected api, so the credential check applies
-    expect(unkeyed.status).toBe('skipped');
-    expect(unkeyed.reason, 'the missing credential is the row\'s env key').toContain(row.envKey);
+    assert.strictEqual(unkeyed.status, 'skipped');
+    assert.ok(unkeyed.reason.includes(row.envKey), 'the missing credential is the row\'s env key');
 
     // The campaigns role's provider chosen under newsletter is not this service's
     const misrouted = await runService(brandConfig({ newsletter: { providers: { [otherRole.id]: {} } } }), { beehiiv: fakeBeehiiv() });
-    expect(misrouted.status).toBe('skipped');
-    expect(misrouted.reason).toContain(`marketing.newsletter.providers.${otherRole.id}`);
+    assert.strictEqual(misrouted.status, 'skipped');
+    assert.ok(misrouted.reason.includes(`marketing.newsletter.providers.${otherRole.id}`));
   });
 
   test('newsletter: skips without brand.url', async () => {
     const result = await runService(brandConfig({ url: '' }), { beehiiv: fakeBeehiiv() });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/brand\.url/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /brand\.url/);
   });
 
   test('newsletter: the newsletter defaults carry no company values', () => {
-    expect(DEFAULTS.marketing.newsletter.providers.beehiiv.publicationId).toBe(null);
+    assert.strictEqual(DEFAULTS.marketing.newsletter.providers.beehiiv.publicationId, null);
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
@@ -219,12 +220,12 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
 
-    expect(result.status).toBe('success');
-    expect(api.mutations()).toStrictEqual([]);
-    expect(result.state.publicationId).toBe(PUB_ID);
-    expect(result.output.customFields.created).toBe(0);
-    expect(result.output.segments.missing).toStrictEqual([]);
-    expect(result.output.webhook.url).toBe('converged');
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.state.publicationId, PUB_ID);
+    assert.strictEqual(result.output.customFields.created, 0);
+    assert.deepStrictEqual(result.output.segments.missing, []);
+    assert.strictEqual(result.output.webhook.url, 'converged');
   });
 
   // ─── publication ─────────────────────────────────────────────────────────────
@@ -236,12 +237,12 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig({ publicationId: 'pub_gone' }), { beehiiv: api });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.publication.accessible).toBe(false);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.publication.accessible, false);
     // No publication resolved → fields/segments/webhook have nothing to work on
-    expect(api.callsTo('getCustomFields').length).toBe(0);
-    expect(api.callsTo('getSegments').length).toBe(0);
-    expect(api.callsTo('listWebhooks').length).toBe(0);
+    assert.strictEqual(api.callsTo('getCustomFields').length, 0);
+    assert.strictEqual(api.callsTo('getSegments').length, 0);
+    assert.strictEqual(api.callsTo('listWebhooks').length, 0);
   });
 
   test('newsletter: no configured id auto-matches a publication by brand name into config', async () => {
@@ -253,14 +254,14 @@ describe('newsletter', () => {
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
     const result = await runService(brandConfig(), { beehiiv: api, brandRoot });
 
-    expect(result.status).toBe('success');
-    expect(result.state.publicationId).toBe(PUB_ID);
-    expect(api.callsTo('getPublication').length).toBe(0); // nothing known to verify
-    expect(api.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.state.publicationId, PUB_ID);
+    assert.strictEqual(api.callsTo('getPublication').length, 0); // nothing known to verify
+    assert.deepStrictEqual(api.mutations(), []);
 
     const written = readConfigSource(brandRoot);
-    expect(written.includes(`publicationId: "${PUB_ID}",`)).toBeTruthy();
-    expect(written.includes('enabled: true, // the resolved id lands next to this')).toBeTruthy();
+    assert.ok(written.includes(`publicationId: "${PUB_ID}",`));
+    assert.ok(written.includes('enabled: true, // the resolved id lands next to this'));
   });
 
   test('newsletter: no matching publication warns with the values to copy into the dashboard', async () => {
@@ -271,9 +272,9 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig(), { beehiiv: api });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.publication.missing).toBe(true);
-    expect(result.output.publication.suggestedName).toBe(BRAND_NAME);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.publication.missing, true);
+    assert.strictEqual(result.output.publication.suggestedName, BRAND_NAME);
   });
 
   // ─── custom-fields ───────────────────────────────────────────────────────────
@@ -292,14 +293,14 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
 
-    expect(result.status).toBe('success');
-    expect(api.callsTo('deleteCustomField')[0].args).toStrictEqual([PUB_ID, initial[0].id]);
-    expect(api.callsTo('createCustomField').length).toBe(2);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.callsTo('deleteCustomField')[0].args, [PUB_ID, initial[0].id]);
+    assert.strictEqual(api.callsTo('createCustomField').length, 2);
     // Exact creation payload: (publicationId, name, display, kind)
     const missingField = BEEHIIV_FIELDS[0];
-    expect(api.callsTo('createCustomField')[0].args).toStrictEqual([PUB_ID, missingField.name, missingField.display, KIND_MAP[missingField.type]]);
-    expect(result.output.customFields.created).toBe(1);
-    expect(result.output.customFields.recreated).toBe(1);
+    assert.deepStrictEqual(api.callsTo('createCustomField')[0].args, [PUB_ID, missingField.name, missingField.display, KIND_MAP[missingField.type]]);
+    assert.strictEqual(result.output.customFields.created, 1);
+    assert.strictEqual(result.output.customFields.recreated, 1);
   });
 
   // ─── segments (verify-only — no create API) ──────────────────────────────────
@@ -312,10 +313,10 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.segments.missing).toStrictEqual([BEEHIIV_SEGMENTS[0].name, BEEHIIV_SEGMENTS[1].name]);
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.output.segments.missing, [BEEHIIV_SEGMENTS[0].name, BEEHIIV_SEGMENTS[1].name]);
     // The Beehiiv API has no segment writes — nothing to call even when drifted
-    expect(api.mutations()).toStrictEqual([]);
+    assert.deepStrictEqual(api.mutations(), []);
   });
 
   test('newsletter: interactive Skip choice leaves the segments warned', async () => {
@@ -328,9 +329,9 @@ describe('newsletter', () => {
       await tty.answer('Create missing segments?', '[B[B\r'); // ↓↓ to "Skip"
       const result = await running;
 
-      expect(result.status).toBe('warned');
-      expect(result.output.segments.missing).toStrictEqual([BEEHIIV_SEGMENTS[0].name]);
-      expect(api.mutations()).toStrictEqual([]);
+      assert.strictEqual(result.status, 'warned');
+      assert.deepStrictEqual(result.output.segments.missing, [BEEHIIV_SEGMENTS[0].name]);
+      assert.deepStrictEqual(api.mutations(), []);
     } finally {
       tty.close();
     }
@@ -359,20 +360,20 @@ describe('newsletter', () => {
       await tty.answer('(enter)=done', '\r');               // publication selected — start the automation
       const result = await running;
 
-      expect(result.status).toBe('success');
-      expect(result.output.segments.missing).toStrictEqual([]);
-      expect(result.output.segments.created).toStrictEqual([BEEHIIV_SEGMENTS[0].name]);
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(result.output.segments.missing, []);
+      assert.deepStrictEqual(result.output.segments.created, [BEEHIIV_SEGMENTS[0].name]);
 
       // The automation drove the real protocol: navigation to the segment
       // builder, the trusted-typed name, and the save click
-      expect(ext.commands[0].command).toBe('navigate');
-      expect(ext.commands[0].params.url).toBe('https://app.beehiiv.com/segments/new');
+      assert.strictEqual(ext.commands[0].command, 'navigate');
+      assert.strictEqual(ext.commands[0].params.url, 'https://app.beehiiv.com/segments/new');
       const typed = ext.commands.find((c) => c.command === 'type');
-      expect(typed.params.text).toBe(BEEHIIV_SEGMENTS[0].name);
-      expect(ext.commands.some((c) => c.command === 'evaluate' && c.params.expression.includes('save segment'))).toBeTruthy();
+      assert.strictEqual(typed.params.text, BEEHIIV_SEGMENTS[0].name);
+      assert.ok(ext.commands.some((c) => c.command === 'evaluate' && c.params.expression.includes('save segment')));
 
       // Still zero Beehiiv API writes — creation happened in the browser
-      expect(api.mutations()).toStrictEqual([]);
+      assert.deepStrictEqual(api.mutations(), []);
     } finally {
       tty.close();
       ext.stop();
@@ -394,10 +395,10 @@ describe('newsletter', () => {
       await tty.answer('(enter)=done', '\r');               // done (nothing actually created)
       const result = await running;
 
-      expect(result.status).toBe('warned');
-      expect(result.output.segments.missing).toStrictEqual([BEEHIIV_SEGMENTS[0].name]);
-      expect(result.output.segments.created).toBe(undefined);
-      expect(api.callsTo('getSegments').length).toBe(2); // verified again after the manual window
+      assert.strictEqual(result.status, 'warned');
+      assert.deepStrictEqual(result.output.segments.missing, [BEEHIIV_SEGMENTS[0].name]);
+      assert.strictEqual(result.output.segments.created, undefined);
+      assert.strictEqual(api.callsTo('getSegments').length, 2); // verified again after the manual window
     } finally {
       tty.close();
       setBrowserOpener(null);
@@ -414,8 +415,8 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api });
 
-    expect(result.status).toBe('success');
-    expect(api.callsTo('updateWebhook')[0].args).toStrictEqual([PUB_ID, 'wh_1', { url: WEBHOOK_URL, event_types: EVENT_TYPES }]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.callsTo('updateWebhook')[0].args, [PUB_ID, 'wh_1', { url: WEBHOOK_URL, event_types: EVENT_TYPES }]);
   });
 
   test('newsletter: no webhook yet → created with the exact consent-pipeline payload', async () => {
@@ -427,13 +428,13 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-brand.test', images: {} } }), { beehiiv: api });
 
-    expect(result.status).toBe('success');
-    expect(api.callsTo('createWebhook')[0].args).toStrictEqual([PUB_ID, {
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.callsTo('createWebhook')[0].args, [PUB_ID, {
       url: `https://api.parent-brand.test/omega/marketing/webhook/forward?provider=beehiiv&key=${WEBHOOK_KEY}`,
       event_types: EVENT_TYPES,
       description: WEBHOOK_DESCRIPTION,
     }]);
-    expect(result.output.webhook.created).toBe(true);
+    assert.strictEqual(result.output.webhook.created, true);
   });
 
   test('newsletter: a missing OMEGA_WEBHOOK_KEY is MINTED in place — the webhook is managed, never skipped (#635)', async () => {
@@ -443,10 +444,10 @@ describe('newsletter', () => {
 
     // OMEGA mints its own key, so the run never steps aside for it
     const minted = process.env.OMEGA_WEBHOOK_KEY;
-    expect(minted).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    assert.match(minted, /^[A-Za-z0-9_-]{43}$/);
     // ...and the freshly minted key is what the forwarder URL is built from
-    expect(api.callsTo('listWebhooks').length).toBe(1);
-    expect(api.callsTo('updateWebhook')[0].args).toStrictEqual([
+    assert.strictEqual(api.callsTo('listWebhooks').length, 1);
+    assert.deepStrictEqual(api.callsTo('updateWebhook')[0].args, [
       PUB_ID, 'wh_1', { url: `https://api.${DOMAIN}/omega/marketing/webhook/forward?provider=beehiiv&key=${minted}` },
     ]);
   });
@@ -456,9 +457,9 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: null, images: {} } }), { beehiiv: api });
 
-    expect(result.status).toBe('success');
-    expect(api.callsTo('listWebhooks').length).toBe(0);
-    expect(result.output.webhook).toBe(undefined);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(api.callsTo('listWebhooks').length, 0);
+    assert.strictEqual(result.output.webhook, undefined);
   });
 
   test('newsletter: a company on a default Pages host points the webhook at its project\'s Cloud Functions forwarder', async () => {
@@ -473,9 +474,8 @@ describe('newsletter', () => {
       { beehiiv: api },
     );
 
-    expect(result.status).toBe('success');
-    expect(api.callsTo('createWebhook')[0].args[1].url)
-      .toBe(`https://us-central1-parent-app.cloudfunctions.net/omega_api/omega/marketing/webhook/forward?provider=beehiiv&key=${WEBHOOK_KEY}`);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(api.callsTo('createWebhook')[0].args[1].url, `https://us-central1-parent-app.cloudfunctions.net/omega_api/omega/marketing/webhook/forward?provider=beehiiv&key=${WEBHOOK_KEY}`);
   });
 
   test('newsletter: a company on a default Pages host with no project id is no forwarder to point the webhook at', async () => {
@@ -483,9 +483,9 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig({ publicationId: PUB_ID, company: { id: 'parent-brand', url: 'https://parent-org.github.io/parent-brand-web', images: {}, cloud: { config: {} } } }), { beehiiv: api });
 
-    expect(result.status).toBe('success');
-    expect(api.callsTo('listWebhooks').length, 'never api.parent-org.github.io, a host nobody serves').toBe(0);
-    expect(result.output.webhook).toBe(undefined);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(api.callsTo('listWebhooks').length, 0, 'never api.parent-org.github.io, a host nobody serves');
+    assert.strictEqual(result.output.webhook, undefined);
   });
 
   test('newsletter: company.webhooks = false is the deliberate account opt-out (#677)', async () => {
@@ -493,9 +493,9 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig({ publicationId: PUB_ID, webhooks: false }), { beehiiv: api });
 
-    expect(result.status).toBe('success');
-    expect(api.callsTo('listWebhooks').length).toBe(0);
-    expect(result.output.webhook).toBe(undefined);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(api.callsTo('listWebhooks').length, 0);
+    assert.strictEqual(result.output.webhook, undefined);
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
@@ -509,10 +509,10 @@ describe('newsletter', () => {
 
     const result = await runService(brandConfig({ publicationId: PUB_ID }), { beehiiv: api, options: { dryRun: true } });
 
-    expect(api.mutations()).toStrictEqual([]);
-    expect(result.output.customFields.planned.create.length).toBe(BEEHIIV_FIELDS.length);
-    expect(result.output.segments.missing.length).toBe(BEEHIIV_SEGMENTS.length); // verify-only op: dry-run ≡ normal run
-    expect(result.output.webhook.planned).toStrictEqual(['create']);
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.output.customFields.planned.create.length, BEEHIIV_FIELDS.length);
+    assert.strictEqual(result.output.segments.missing.length, BEEHIIV_SEGMENTS.length); // verify-only op: dry-run ≡ normal run
+    assert.deepStrictEqual(result.output.webhook.planned, ['create']);
   });
 
   test('publication: interactive run opens the create page and polls until the new publication auto-matches', async () => {
@@ -537,11 +537,11 @@ describe('newsletter', () => {
       await tty.answer('Press Enter to open the Beehiiv workspace settings', '\r');
       const result = await run;
 
-      expect(result.state.publicationId).toBe(PUB_ID);
-      expect(opened).toStrictEqual(['https://app.beehiiv.com/settings/workspace/overview?create_publication=true']);
-      expect(listCalls).toBe(2); // initial match attempt + one poll check
+      assert.strictEqual(result.state.publicationId, PUB_ID);
+      assert.deepStrictEqual(opened, ['https://app.beehiiv.com/settings/workspace/overview?create_publication=true']);
+      assert.strictEqual(listCalls, 2); // initial match attempt + one poll check
       const written = readConfigSource(brandRoot);
-      expect(written.includes(`publicationId: "${PUB_ID}",`)).toBeTruthy();
+      assert.ok(written.includes(`publicationId: "${PUB_ID}",`));
     } finally {
       tty.close();
       setBrowserOpener(null);

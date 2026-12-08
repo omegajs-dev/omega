@@ -13,7 +13,8 @@
  *
  * Run: node --test scripts/skill-descriptions.test.js
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
@@ -68,31 +69,31 @@ describe('skill-descriptions', () => {
   // --- parser self-tests ---
   test('parser: a plain inline description is read', () => {
     const source = '---\nname: web\ndescription: Use when working on a website app.\nuser-invocable: true\n---\n\nBody.\n';
-    expect(readDescription(source)).toBe('Use when working on a website app.');
+    assert.strictEqual(readDescription(source), 'Use when working on a website app.');
   });
 
   test('parser: a folded block scalar is joined into one line', () => {
     const source = '---\nname: web\ndescription: >-\n  Use when working on a\n  website app.\nuser-invocable: true\n---\n';
-    expect(readDescription(source)).toBe('Use when working on a website app.');
+    assert.strictEqual(readDescription(source), 'Use when working on a website app.');
   });
 
   test('parser: a literal block scalar is joined into one line', () => {
     const source = '---\nname: web\ndescription: |\n  Use when working on a\n  website app.\n---\n';
-    expect(readDescription(source)).toBe('Use when working on a website app.');
+    assert.strictEqual(readDescription(source), 'Use when working on a website app.');
   });
 
   test('parser: an indented continuation of an inline value is joined', () => {
     const source = '---\nname: web\ndescription: Use when working\n  on a website app.\n---\n';
-    expect(readDescription(source)).toBe('Use when working on a website app.');
+    assert.strictEqual(readDescription(source), 'Use when working on a website app.');
   });
 
   test('parser: the body is never read as frontmatter', () => {
     const source = '---\nname: web\ndescription: Short.\n---\n\ndescription: not this one\n';
-    expect(readDescription(source)).toBe('Short.');
+    assert.strictEqual(readDescription(source), 'Short.');
   });
 
   test('parser: a file with no frontmatter has no description', () => {
-    expect(readDescription('# Just a heading\n')).toBe(null);
+    assert.strictEqual(readDescription('# Just a heading\n'), null);
   });
 
   // --- the live scan ---
@@ -102,16 +103,16 @@ describe('skill-descriptions', () => {
       return !readDescription(source);
     });
 
-    expect(missing, `SKILL.md files with no frontmatter description: ${missing.join(', ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(missing, [], `SKILL.md files with no frontmatter description: ${missing.join(', ')}`);
   });
 
   test('skills: omega:init ships, and its description is one sentence', () => {
     const file = path.join(SKILLS_DIR, 'init', 'SKILL.md');
-    expect(fs.existsSync(file), 'agent-plugins/claude/skills/init/SKILL.md exists').toBeTruthy();
+    assert.ok(fs.existsSync(file), 'agent-plugins/claude/skills/init/SKILL.md exists');
 
     const description = readDescription(fs.readFileSync(file, 'utf8')) || '';
-    expect(description, `one sentence ends the description: ${description}`).toMatch(/[.!?]$/);
-    expect(description, `no second sentence starts inside it: ${description}`).not.toMatch(/[.!?]\s/);
+    assert.match(description, /[.!?]$/, `one sentence ends the description: ${description}`);
+    assert.doesNotMatch(description, /[.!?]\s/, `no second sentence starts inside it: ${description}`);
   });
 
   test(`skills: no description exceeds ${MAX_DESCRIPTION} characters`, () => {
@@ -125,6 +126,6 @@ describe('skill-descriptions', () => {
       }
     }
 
-    expect(over, `descriptions over the ${MAX_DESCRIPTION}-char cap:\n  ${over.join('\n  ')}`).toStrictEqual([]);
+    assert.deepStrictEqual(over, [], `descriptions over the ${MAX_DESCRIPTION}-char cap:\n  ${over.join('\n  ')}`);
   });
 });

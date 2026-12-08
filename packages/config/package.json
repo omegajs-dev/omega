@@ -41,6 +41,6 @@
   "author": "ITW Creative Works",
   "license": "Elastic-2.0",
   "devDependencies": {
-    "workkit-core": "^0.111.4"
+    "workkit-core": "^0.112.0"
   }
 }

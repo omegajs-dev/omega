@@ -4,7 +4,8 @@
 // real bind does or does not see, and it never runs against the classic ports
 // here (holding :4000 in a unit test would take a developer's dev server).
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const net = require('node:net');
 const { CLASSIC_PORTS, isPortFree } = require('@omega.js/config');
 
@@ -37,11 +38,11 @@ function connect(port, host) {
 describe('port-hold', () => {
   test('CLASSIC_HOLD_PORTS is every classic port plus the two HTTPS proxy ports, deduped', () => {
     for (const port of Object.values(CLASSIC_PORTS)) {
-      expect(CLASSIC_HOLD_PORTS.includes(port), `the allocator starts from ${port} — it must be held`).toBeTruthy();
+      assert.ok(CLASSIC_HOLD_PORTS.includes(port), `the allocator starts from ${port} — it must be held`);
     }
-    expect(CLASSIC_HOLD_PORTS.includes(4443), "web's internal HTTPS port").toBeTruthy();
-    expect(CLASSIC_HOLD_PORTS.includes(5443), "the backend's internal HTTPS port").toBeTruthy();
-    expect(CLASSIC_HOLD_PORTS.length, 'no port is held twice').toBe(new Set(CLASSIC_HOLD_PORTS).size);
+    assert.ok(CLASSIC_HOLD_PORTS.includes(4443), "web's internal HTTPS port");
+    assert.ok(CLASSIC_HOLD_PORTS.includes(5443), "the backend's internal HTTPS port");
+    assert.strictEqual(CLASSIC_HOLD_PORTS.length, new Set(CLASSIC_HOLD_PORTS).size, 'no port is held twice');
   });
 
   test('a held port reads as taken to the allocator, and releasing gives it back', async () => {
@@ -49,23 +50,23 @@ describe('port-hold', () => {
     const hold = await holdClassicPorts(ports);
 
     try {
-      expect(hold.held).toStrictEqual(ports);
-      expect(hold.busy).toStrictEqual([]);
+      assert.deepStrictEqual(hold.held, ports);
+      assert.deepStrictEqual(hold.busy, []);
       const addresses = hold.servers.map((server) => `${server.address().address}:${server.address().port}`);
-      expect(new Set(addresses).size, 'one listener per bound address').toBe(addresses.length);
+      assert.strictEqual(new Set(addresses).size, addresses.length, 'one listener per bound address');
       for (const server of hold.servers) {
         const { address } = server.address();
-        expect(['127.0.0.1', '::1'].includes(address), `${address} must be a loopback bind, never the wildcard`).toBeTruthy();
+        assert.ok(['127.0.0.1', '::1'].includes(address), `${address} must be a loopback bind, never the wildcard`);
       }
       for (const port of ports) {
-        expect(await isPortFree(port), `:${port} must read as taken to the allocator while held`).toBe(false);
+        assert.strictEqual(await isPortFree(port), false, `:${port} must read as taken to the allocator while held`);
       }
     } finally {
       releasePorts(hold.servers);
     }
 
     for (const port of ports) {
-      expect(await bindable(port, '127.0.0.1'), `:${port} must be free again after release`).toBe(true);
+      assert.strictEqual(await bindable(port, '127.0.0.1'), true, `:${port} must be free again after release`);
     }
   });
 
@@ -75,12 +76,12 @@ describe('port-hold', () => {
 
     try {
       const hold = await holdClassicPorts([port]);
-      expect(hold.busy).toStrictEqual([port]);
-      expect(hold.held).toStrictEqual([]);
+      assert.deepStrictEqual(hold.busy, [port]);
+      assert.deepStrictEqual(hold.held, []);
       // The partial binds are closed, not kept: SO_REUSEADDR would let a
       // more-specific socket win and steal their localhost traffic for the run.
-      expect(hold.servers).toStrictEqual([]);
-      expect(await connect(port, '127.0.0.1'), 'their listener still answers').toBe(true);
+      assert.deepStrictEqual(hold.servers, []);
+      assert.strictEqual(await connect(port, '127.0.0.1'), true, 'their listener still answers');
       releasePorts(hold.servers);
     } finally {
       incumbent.close();
@@ -98,8 +99,8 @@ describe('port-hold', () => {
 
     try {
       hold = await holdClassicPorts([port]);
-      expect(hold.busy).toStrictEqual([port]);
-      expect(hold.servers).toStrictEqual([]);
+      assert.deepStrictEqual(hold.busy, [port]);
+      assert.deepStrictEqual(hold.servers, []);
     } finally {
       releasePorts(hold.servers);
       incumbent.close();
@@ -119,7 +120,7 @@ describe('port-hold', () => {
       releasePorts(hold.servers);
       const ceiling = new Promise((resolve) => setTimeout(() => resolve(false), 2000).unref());
       for (const close of closed) {
-        expect(await Promise.race([close, ceiling]), `a held listener on :${port} must close within 2 s of release`).toBe(true);
+        assert.strictEqual(await Promise.race([close, ceiling]), true, `a held listener on :${port} must close within 2 s of release`);
       }
     } finally {
       client.destroy();
@@ -131,7 +132,7 @@ describe('port-hold', () => {
     releasePorts(hold.servers);
     releasePorts(hold.servers);
     releasePorts(undefined);
-    expect(await bindable(46044, '127.0.0.1')).toBe(true);
+    assert.strictEqual(await bindable(46044, '127.0.0.1'), true);
   });
 
   // ---- an address family this host does not have is NOT a busy port
@@ -148,11 +149,11 @@ describe('port-hold', () => {
       };
 
       const hold = await holdClassicPorts([46051], { bind, probe: async () => true });
-      expect(hold.held, `${code} must not make the port busy`).toStrictEqual([46051]);
-      expect(hold.busy).toStrictEqual([]);
-      expect(hold.servers.length, 'the address that DOES exist is held').toBe(1);
+      assert.deepStrictEqual(hold.held, [46051], `${code} must not make the port busy`);
+      assert.deepStrictEqual(hold.busy, []);
+      assert.strictEqual(hold.servers.length, 1, 'the address that DOES exist is held');
     }
-    expect(seen.slice(0, 2), 'every address is still attempted').toStrictEqual(['127.0.0.1', '::1']);
+    assert.deepStrictEqual(seen.slice(0, 2), ['127.0.0.1', '::1'], 'every address is still attempted');
   });
 
   test('the hold binds the two loopback addresses only, never the bare wildcard', async () => {
@@ -165,10 +166,10 @@ describe('port-hold', () => {
     const hold = await holdClassicPorts([46054, 46055], { bind, probe: async () => true });
 
     // On Linux a wildcard listener collides with the holder's own loopback bind.
-    expect(seen.includes(null), 'no bind carries a null (wildcard) host').toBe(false);
-    expect(seen).toStrictEqual(['127.0.0.1', '::1', '127.0.0.1', '::1']);
-    expect(hold.held).toStrictEqual([46054, 46055]);
-    expect(hold.servers.length, 'one listener per bound address').toBe(4);
+    assert.strictEqual(seen.includes(null), false, 'no bind carries a null (wildcard) host');
+    assert.deepStrictEqual(seen, ['127.0.0.1', '::1', '127.0.0.1', '::1']);
+    assert.deepStrictEqual(hold.held, [46054, 46055]);
+    assert.strictEqual(hold.servers.length, 4, 'one listener per bound address');
   });
 
   test('a port the probe reads as taken is busy, and no bind is attempted on it', async () => {
@@ -181,9 +182,9 @@ describe('port-hold', () => {
 
     const hold = await holdClassicPorts([46056, 46057], { bind, probe });
 
-    expect(hold.busy).toStrictEqual([46057]);
-    expect(hold.held).toStrictEqual([46056]);
-    expect(bound.includes(46057), 'a port the probe calls taken is never bound').toBe(false);
+    assert.deepStrictEqual(hold.busy, [46057]);
+    assert.deepStrictEqual(hold.held, [46056]);
+    assert.strictEqual(bound.includes(46057), false, 'a port the probe calls taken is never bound');
   });
 
   test('holdAddress classifies the real bind error: EADDRINUSE busy, missing family not applicable', async () => {
@@ -191,14 +192,14 @@ describe('port-hold', () => {
     const port = 46052;
     const incumbent = await listen(port, '127.0.0.1');
     try {
-      expect(await holdAddress(port, '127.0.0.1')).toStrictEqual({ status: 'busy' });
+      assert.deepStrictEqual(await holdAddress(port, '127.0.0.1'), { status: 'busy' });
     } finally {
       incumbent.close();
     }
 
     // The address family branch, driven by an address this host cannot bind.
     const unavailable = await holdAddress(port, '203.0.113.7');
-    expect(unavailable.status, 'EADDRNOTAVAIL is a family this host lacks, not an occupant').toBe('unavailable');
+    assert.strictEqual(unavailable.status, 'unavailable', 'EADDRNOTAVAIL is a family this host lacks, not an occupant');
   });
 
   test('one busy address makes the whole port busy, and the partial binds are closed', async () => {
@@ -209,9 +210,9 @@ describe('port-hold', () => {
 
     const hold = await holdClassicPorts([46053], { bind, probe: async () => true });
 
-    expect(hold.busy).toStrictEqual([46053]);
-    expect(hold.held).toStrictEqual([]);
-    expect(hold.servers).toStrictEqual([]);
-    expect(closed, 'SO_REUSEADDR means a kept partial bind would steal their traffic').toStrictEqual(['127.0.0.1']);
+    assert.deepStrictEqual(hold.busy, [46053]);
+    assert.deepStrictEqual(hold.held, []);
+    assert.deepStrictEqual(hold.servers, []);
+    assert.deepStrictEqual(closed, ['127.0.0.1'], 'SO_REUSEADDR means a kept partial bind would steal their traffic');
   });
 });

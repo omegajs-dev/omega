@@ -5,7 +5,8 @@
  * rejects before any request, and `secrets` ride the upload as `secret_text`
  * bindings read from the brand environment beside the `plain_text` ones.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 const { recordBrand } = require('@omega.js/config');
@@ -83,8 +84,8 @@ describe('edge-workers', () => {
     await ensureWorkers(contextWith(config, api, { 'omega-api-proxy.js': BRAND_PROXY }));
 
     const call = upload(api, 'api-proxy');
-    expect(call, 'the step uploaded the script').toBeTruthy();
-    expect(await call.form.get('index.js').text()).toBe(BRAND_PROXY);
+    assert.ok(call, 'the step uploaded the script');
+    assert.strictEqual(await call.form.get('index.js').text(), BRAND_PROXY);
   });
 
   test('workers: the-company-tree-supplies-a-script-the-brand-lacks', async () => {
@@ -96,8 +97,8 @@ describe('edge-workers', () => {
     await ensureWorkers(context);
 
     const call = upload(api, 'shared');
-    expect(call, 'the step uploaded the script').toBeTruthy();
-    expect(await call.form.get('index.js').text()).toBe(COMPANY_SHARED);
+    assert.ok(call, 'the step uploaded the script');
+    assert.strictEqual(await call.form.get('index.js').text(), COMPANY_SHARED);
   });
 
   test('workers: the-framework-file-serves-when-the-brand-and-company-lack-it', async () => {
@@ -111,8 +112,8 @@ describe('edge-workers', () => {
     await ensureWorkers(context);
 
     const call = upload(api, 'api-proxy');
-    expect(call, 'the step uploaded the script').toBeTruthy();
-    expect(await call.form.get('index.js').text()).toBe(frameworkProxy);
+    assert.ok(call, 'the step uploaded the script');
+    assert.strictEqual(await call.form.get('index.js').text(), frameworkProxy);
   });
 
   test('workers: a-script-in-no-tier-rejects-before-any-request', async () => {
@@ -121,10 +122,10 @@ describe('edge-workers', () => {
     const context = contextWith(config, api);
     const brandRoot = context.brandRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-    await expect(ensureWorkers(context)).rejects.toThrow(new RegExp(
+    await assert.rejects(ensureWorkers(context), { message: new RegExp(
       `Worker script not found: missing\\.js \\(looked in ${brandRoot}/workers/missing\\.js, the company tree, and .*src/services/edge/workers/missing\\.js\\)`,
-    ));
-    expect(api.calls, 'no request was sent').toStrictEqual([]);
+    ) });
+    assert.deepStrictEqual(api.calls, [], 'no request was sent');
   });
 
   test('workers: secrets-ride-as-secret_text-bindings-beside-env-plain_text', async () => {
@@ -138,15 +139,15 @@ describe('edge-workers', () => {
       await ensureWorkers(contextWith(config, api, { 'token-service.js': TOKEN_SERVICE }));
 
       const call = upload(api, 'token-service');
-      expect(call, 'the step uploaded the script').toBeTruthy();
+      assert.ok(call, 'the step uploaded the script');
       const metadata = JSON.parse(call.form.get('metadata'));
-      expect(metadata.main_module).toBe('index.js');
-      expect(metadata.bindings).toStrictEqual([
+      assert.strictEqual(metadata.main_module, 'index.js');
+      assert.deepStrictEqual(metadata.bindings, [
         { type: 'plain_text', name: 'FUNCTIONS_REGION', text: 'us-central1' },
         { type: 'plain_text', name: 'MODE', text: 'live' },
         { type: 'secret_text', name: SECRET_KEY, text: 'pem-base64' },
       ]);
-      expect(await call.form.get('index.js').text()).toBe(TOKEN_SERVICE);
+      assert.strictEqual(await call.form.get('index.js').text(), TOKEN_SERVICE);
     } finally {
       delete process.env[SECRET_KEY];
     }
@@ -157,9 +158,7 @@ describe('edge-workers', () => {
     const api = workerApi('token-service');
     const config = configWith({ name: 'token-service', script: 'token-service.js', secrets: [SECRET_KEY] });
 
-    await expect(ensureWorkers(contextWith(config, api, { 'token-service.js': TOKEN_SERVICE }))).rejects.toThrow(
-      /Worker token-service: secret WORKKIT_APP_PRIVATE_KEY is not set in the brand \.env/,
-    );
-    expect(api.calls, 'no request was sent').toStrictEqual([]);
+    await assert.rejects(ensureWorkers(contextWith(config, api, { 'token-service.js': TOKEN_SERVICE })), { message: /Worker token-service: secret WORKKIT_APP_PRIVATE_KEY is not set in the brand \.env/ });
+    assert.deepStrictEqual(api.calls, [], 'no request was sent');
   });
 });

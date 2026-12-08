@@ -4,7 +4,8 @@
  * test. The spawn is an injected seam: no Chrome is ever started here.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -42,21 +43,21 @@ describe('launch-cft', () => {
   test('macOS arm64 finds the binary inside the .app bundle', () => {
     const cacheDir = cacheFixture({ 'mac_arm-150.0.7871.24': SHAPES['darwin-arm64']() });
     const found = findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' });
-    expect(found).toBe(path.join(cacheDir, 'mac_arm-150.0.7871.24', 'chrome-mac-arm64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'));
+    assert.strictEqual(found, path.join(cacheDir, 'mac_arm-150.0.7871.24', 'chrome-mac-arm64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'));
   });
 
   test('macOS x64 reads the intel bundle dir, not the arm one', () => {
     const cacheDir = cacheFixture({ 'mac-150.0.7871.24': SHAPES['darwin-x64']() });
-    expect(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'x64' }).includes('chrome-mac-x64')).toBeTruthy();
-    expect(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' })).toBe(null);
+    assert.ok(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'x64' }).includes('chrome-mac-x64'));
+    assert.strictEqual(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' }), null);
   });
 
   test('linux and windows each find their fixed executable', () => {
     const linux = cacheFixture({ 'linux-150.0.7871.24': SHAPES.linux() });
-    expect(findChromeForTesting({ cacheDir: linux, platform: 'linux', arch: 'x64' })).toBe(path.join(linux, 'linux-150.0.7871.24', 'chrome-linux64', 'chrome'));
+    assert.strictEqual(findChromeForTesting({ cacheDir: linux, platform: 'linux', arch: 'x64' }), path.join(linux, 'linux-150.0.7871.24', 'chrome-linux64', 'chrome'));
 
     const win = cacheFixture({ 'win64-150.0.7871.24': SHAPES.win32() });
-    expect(findChromeForTesting({ cacheDir: win, platform: 'win32', arch: 'x64' })).toBe(path.join(win, 'win64-150.0.7871.24', 'chrome-win64', 'chrome.exe'));
+    assert.strictEqual(findChromeForTesting({ cacheDir: win, platform: 'win32', arch: 'x64' }), path.join(win, 'win64-150.0.7871.24', 'chrome-win64', 'chrome.exe'));
   });
 
   test('the highest version wins, numerically — not by string sort', () => {
@@ -65,7 +66,7 @@ describe('launch-cft', () => {
       'mac_arm-150.0.7871.24': SHAPES['darwin-arm64'](),
       'mac_arm-150.0.7871.9': SHAPES['darwin-arm64'](),
     });
-    expect(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' }).includes('mac_arm-150.0.7871.24')).toBeTruthy();
+    assert.ok(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' }).includes('mac_arm-150.0.7871.24'));
   });
 
   test('a version dir that holds no executable for this platform is skipped', () => {
@@ -73,20 +74,20 @@ describe('launch-cft', () => {
       'mac_arm-150.0.7871.24': ['chrome-mac-arm64/Google Chrome for Testing.app/Contents/Info.plist'],
       'mac_arm-149.0.7827.22': SHAPES['darwin-arm64'](),
     });
-    expect(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' }).includes('mac_arm-149.0.7827.22')).toBeTruthy();
+    assert.ok(findChromeForTesting({ cacheDir, platform: 'darwin', arch: 'arm64' }).includes('mac_arm-149.0.7827.22'));
   });
 
   test('an empty or absent cache resolves to nothing', () => {
-    expect(findChromeForTesting({ cacheDir: cacheFixture({}), platform: 'darwin', arch: 'arm64' })).toBe(null);
-    expect(findChromeForTesting({ cacheDir: '/no/such/cache', platform: 'linux', arch: 'x64' })).toBe(null);
+    assert.strictEqual(findChromeForTesting({ cacheDir: cacheFixture({}), platform: 'darwin', arch: 'arm64' }), null);
+    assert.strictEqual(findChromeForTesting({ cacheDir: '/no/such/cache', platform: 'linux', arch: 'x64' }), null);
   });
 
   test('byVersionDesc orders newest first', () => {
-    expect(['mac_arm-9.0.0.0', 'mac_arm-150.0.7871.24', 'mac_arm-115.0.5790.98'].sort(byVersionDesc)).toStrictEqual(['mac_arm-150.0.7871.24', 'mac_arm-115.0.5790.98', 'mac_arm-9.0.0.0']);
+    assert.deepStrictEqual(['mac_arm-9.0.0.0', 'mac_arm-150.0.7871.24', 'mac_arm-115.0.5790.98'].sort(byVersionDesc), ['mac_arm-150.0.7871.24', 'mac_arm-115.0.5790.98', 'mac_arm-9.0.0.0']);
   });
 
   test('the base argv drives an isolated throwaway Chrome at the found executable', () => {
-    expect(buildArgs('/cft/chrome', {})).toStrictEqual([
+    assert.deepStrictEqual(buildArgs('/cft/chrome', {}), [
       '-y',
       'chrome-devtools-mcp@1.4.0',
       '--isolated',
@@ -99,7 +100,7 @@ describe('launch-cft', () => {
 
   test('OMEGA_EXTENSION_PATH adds the load-extension pair', () => {
     const args = buildArgs('/cft/chrome', { OMEGA_EXTENSION_PATH: '/brand/targets/extension/dist' });
-    expect(args.slice(-3)).toStrictEqual([
+    assert.deepStrictEqual(args.slice(-3), [
       '--chromeArg=--load-extension=/brand/targets/extension/dist',
       '--ignoreDefaultChromeArg=--disable-extensions',
       '--categoryExtensions',
@@ -118,12 +119,12 @@ describe('launch-cft', () => {
         return { on: (event, handler) => { if (event === 'exit') handler(3, null); } };
       },
     });
-    expect(calls.length).toBe(1);
+    assert.strictEqual(calls.length, 1);
     // win32 spawns through a shell, where the absolute path needs its quotes.
-    expect(calls[0].command).toBe(process.platform === 'win32' ? `"${resolveBin('npx')}"` : resolveBin('npx'));
-    expect(calls[0].options.stdio).toBe('inherit');
-    expect(calls[0].args).toStrictEqual(buildArgs('/cft/chrome', { OMEGA_EXTENSION_PATH: '/ext' }));
-    expect(exits).toStrictEqual([3]);
+    assert.strictEqual(calls[0].command, process.platform === 'win32' ? `"${resolveBin('npx')}"` : resolveBin('npx'));
+    assert.strictEqual(calls[0].options.stdio, 'inherit');
+    assert.deepStrictEqual(calls[0].args, buildArgs('/cft/chrome', { OMEGA_EXTENSION_PATH: '/ext' }));
+    assert.deepStrictEqual(exits, [3]);
   });
 
   test('no Chrome for Testing fails loudly with the install hint and never spawns', () => {
@@ -136,12 +137,12 @@ describe('launch-cft', () => {
         find: () => null,
         env: {},
         exit: (code) => exits.push(code),
-        spawn: () => expect.fail('must not spawn without an executable'),
+        spawn: () => assert.fail('must not spawn without an executable'),
       });
     } finally {
       process.stderr.write = write;
     }
-    expect(exits).toStrictEqual([1]);
-    expect(said.join('')).toMatch(/npx puppeteer browsers install chrome/);
+    assert.deepStrictEqual(exits, [1]);
+    assert.match(said.join(''), /npx puppeteer browsers install chrome/);
   });
 });

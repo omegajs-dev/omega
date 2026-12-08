@@ -10,7 +10,8 @@
  * Real brand fixtures, recording fetch/exec fakes on the same seams as
  * testing.test.js.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { mkdtempSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -98,29 +99,29 @@ describe('targets-by-name', () => {
     const brand = loadBrand(root);
 
     const byName = Object.fromEntries(brand.targets.map((entry) => [entry.name, entry.target]));
-    expect(byName.web).toBe('web');
-    expect(byName.admin, 'the second web target needs no naming convention').toBe('web');
-    expect(brand.enabledTargets).toStrictEqual(['web', 'admin']);
+    assert.strictEqual(byName.web, 'web');
+    assert.strictEqual(byName.admin, 'web', 'the second web target needs no naming convention');
+    assert.deepStrictEqual(brand.enabledTargets, ['web', 'admin']);
   });
 
   test('structure: every declared name has its own dir, and both names pass', async () => {
     const root = stageBrand();
 
     const result = await runStructure(root);
-    expect(result.status).not.toBe('error');
+    assert.notStrictEqual(result.status, 'error');
   });
 
   test('structure: a declared name with no dir is the create-this-dir error', async () => {
     const root = stageBrand({ dirs: ['web'] });
 
     const result = await runStructure(root);
-    expect(result.status).toBe('error');
-    expect(result.error).toMatch(/declared target "admin" has no dir, create targets\/admin\//);
+    assert.strictEqual(result.status, 'error');
+    assert.match(result.error, /declared target "admin" has no dir, create targets\/admin\//);
 
     // Creating the dir heals it
     jetpack.write(join(root, 'targets', 'admin', 'package.json'), { name: 'fixture-admin', private: true });
     const healed = await runStructure(root);
-    expect(healed.status).not.toBe('error');
+    assert.notStrictEqual(healed.status, 'error');
   });
 
   // ─── Testing service: per-name live URLs + deploy records ────────────────────
@@ -132,13 +133,13 @@ describe('targets-by-name', () => {
     const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: { status: 200 } });
     const result = await runTesting(root, { fetch });
 
-    expect(result.status).toBe('success');
-    expect(fetch.calls.includes(WEB_URL), 'the type-named target is the brand url').toBeTruthy();
-    expect(fetch.calls.includes(ADMIN_URL), 'admin derives its own subdomain').toBeTruthy();
+    assert.strictEqual(result.status, 'success');
+    assert.ok(fetch.calls.includes(WEB_URL), 'the type-named target is the brand url');
+    assert.ok(fetch.calls.includes(ADMIN_URL), 'admin derives its own subdomain');
 
     const records = jetpack.read(join(root, '.omega', 'state.json'), 'json').deploy;
-    expect(records.admin.adopted, 'the live hit adopted under the target name').toBe(true);
-    expect(records.web.adopted, 'the existing record was not rewritten').toBe(undefined);
+    assert.strictEqual(records.admin.adopted, true, 'the live hit adopted under the target name');
+    assert.strictEqual(records.web.adopted, undefined, 'the existing record was not rewritten');
   });
 
   test('testing: a down record-less target nudges (not deployed yet) while a recorded live one passes', async () => {
@@ -148,10 +149,10 @@ describe('targets-by-name', () => {
     const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: new Error('getaddrinfo ENOTFOUND') });
     const result = await runTesting(root, { fetch });
 
-    expect(result.status, 'a never-deployed admin warns, never errors').toBe('warned');
+    assert.strictEqual(result.status, 'warned', 'a never-deployed admin warns, never errors');
     const warned = result.output.results.warned.map((w) => w.name);
-    expect(warned.includes('admin: homepage')).toBeTruthy();
-    expect(result.output.results.passed.includes('web: homepage')).toBeTruthy();
+    assert.ok(warned.includes('admin: homepage'));
+    assert.ok(result.output.results.passed.includes('web: homepage'));
   });
 
   test('testing: a down target WITH a deploy record is an honest per-target error', async () => {
@@ -166,10 +167,10 @@ describe('targets-by-name', () => {
     const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [ADMIN_URL]: new Error('ECONNREFUSED') });
     const result = await runTesting(root, { fetch });
 
-    expect(result.status).toBe('error');
+    assert.strictEqual(result.status, 'error');
     const failed = result.output.results.failed.map((f) => f.name);
-    expect(failed, 'only the down target fails').toStrictEqual(['admin: homepage']);
-    expect(result.output.results.passed.includes('web: homepage')).toBeTruthy();
+    assert.deepStrictEqual(failed, ['admin: homepage'], 'only the down target fails');
+    assert.ok(result.output.results.passed.includes('web: homepage'));
   });
 
   test('testing: a live backend named api adopts its deploy record under "api", not "backend"', async () => {
@@ -182,10 +183,10 @@ describe('targets-by-name', () => {
     const fetch = fakeFetch({ [WEB_URL]: { status: 200 }, [API_HEALTH_URL]: { status: 200 } });
     const result = await runTesting(root, { fetch });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const records = jetpack.read(join(root, '.omega', 'state.json'), 'json').deploy;
-    expect(records.api.adopted, 'the live hit adopted under the target name').toBe(true);
-    expect(records.backend, 'nothing is keyed by the type word').toBe(undefined);
+    assert.strictEqual(records.api.adopted, true, 'the live hit adopted under the target name');
+    assert.strictEqual(records.backend, undefined, 'nothing is keyed by the type word');
   });
 
   test('discoverTargets reads projectType from the backend-TYPED entry, whatever its name', () => {
@@ -202,7 +203,7 @@ describe('targets-by-name', () => {
 
     const brand = loadBrand(root);
     const api = brand.targets.find((entry) => entry.name === 'api');
-    expect(api.target).toBe('backend');
-    expect(api.projectType, 'the mode comes from the entry, not from a key named backend').toBe('custom');
+    assert.strictEqual(api.target, 'backend');
+    assert.strictEqual(api.projectType, 'custom', 'the mode comes from the entry, not from a key named backend');
   });
 });

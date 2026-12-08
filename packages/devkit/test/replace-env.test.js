@@ -2,7 +2,8 @@
  * `replaceEnv` against the real process: afterwards `process.env` holds
  * exactly the given set, and a child spawned after it sees that same set.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const { spawnSync } = require('node:child_process');
 
 const { replaceEnv } = require('../src/test/replace-env.js');
@@ -21,11 +22,11 @@ describe('replaceEnv', () => {
       const next = { ...saved, OMEGA_REPLACE_KEEP: 'kept' };
       replaceEnv(next);
 
-      expect(Object.keys(process.env).sort()).toEqual(Object.keys(next).sort());
-      expect(childSees()).toEqual(['kept', null]);
+      assert.deepStrictEqual(Object.keys(process.env).sort(), Object.keys(next).sort());
+      assert.deepStrictEqual(childSees(), ['kept', null]);
     } finally {
       replaceEnv(saved);
     }
-    expect(process.env.OMEGA_REPLACE_KEEP).toBe(undefined);
+    assert.strictEqual(process.env.OMEGA_REPLACE_KEEP, undefined);
   });
 });

@@ -8,8 +8,8 @@
  * Real library, stand-in credentials file (made-up values) in a temp HOME.
  * No network: a fixed project id keeps the library off gcloud and the metadata server.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
-const assert = require('node:assert');
+const { describe, test } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -81,7 +81,7 @@ describe('credential-scrub-adc', () => {
 
       await withProcessEnv(scrubbed, async () => {
         await assert.rejects(applicationDefault(), (error) => {
-          expect(error.message.includes(missing), `the rejection names ${missing}: ${error.message}`).toBeTruthy();
+          assert.ok(error.message.includes(missing), `the rejection names ${missing}: ${error.message}`);
           return true;
         });
       });
@@ -99,8 +99,8 @@ describe('credential-scrub-adc', () => {
 
       await withProcessEnv(scrubbed, async () => {
         const { credential } = await applicationDefault();
-        expect(credential instanceof UserRefreshClient, 'the stand-in authorized_user file loaded').toBeTruthy();
-        expect(credential._clientId).toBe(STAND_IN.client_id);
+        assert.ok(credential instanceof UserRefreshClient, 'the stand-in authorized_user file loaded');
+        assert.strictEqual(credential._clientId, STAND_IN.client_id);
       });
     } finally {
       fixture.cleanup();

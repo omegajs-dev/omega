@@ -12,7 +12,8 @@
  * stubbed.
  */
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -101,44 +102,44 @@ describe('preludes', () => {
     const calls = [];
     const list = [spy('everywhere', 'all', calls)];
 
-    expect(runPreludes({ verb: 'deploy', preludes: list }).ran).toStrictEqual(['everywhere']);
-    expect(runPreludes({ verb: 'test', preludes: list }).ran).toStrictEqual(['everywhere']);
-    expect(runPreludes({ preludes: list }).ran, 'a bare `omega` boots the same preludes').toStrictEqual(['everywhere']);
-    expect(calls.length).toBe(3);
+    assert.deepStrictEqual(runPreludes({ verb: 'deploy', preludes: list }).ran, ['everywhere']);
+    assert.deepStrictEqual(runPreludes({ verb: 'test', preludes: list }).ran, ['everywhere']);
+    assert.deepStrictEqual(runPreludes({ preludes: list }).ran, ['everywhere'], 'a bare `omega` boots the same preludes');
+    assert.strictEqual(calls.length, 3);
   });
 
   test('one verb runs on that verb alone', () => {
     const calls = [];
     const list = [spy('deploy-only', 'deploy', calls)];
 
-    expect(runPreludes({ verb: 'deploy', preludes: list }).ran).toStrictEqual(['deploy-only']);
-    expect(runPreludes({ verb: 'build', preludes: list }).ran).toStrictEqual([]);
-    expect(runPreludes({ preludes: list }).ran, 'a targeted prelude never runs on a verb-less boot').toStrictEqual([]);
-    expect(calls.length).toBe(1);
+    assert.deepStrictEqual(runPreludes({ verb: 'deploy', preludes: list }).ran, ['deploy-only']);
+    assert.deepStrictEqual(runPreludes({ verb: 'build', preludes: list }).ran, []);
+    assert.deepStrictEqual(runPreludes({ preludes: list }).ran, [], 'a targeted prelude never runs on a verb-less boot');
+    assert.strictEqual(calls.length, 1);
   });
 
   test('a list of verbs runs on each of them and nothing else', () => {
     const calls = [];
     const list = [spy('shipping', ['deploy', 'release'], calls)];
 
-    expect(runPreludes({ verb: 'deploy', preludes: list }).ran).toStrictEqual(['shipping']);
-    expect(runPreludes({ verb: 'release', preludes: list }).ran).toStrictEqual(['shipping']);
-    expect(runPreludes({ verb: 'dev', preludes: list }).ran).toStrictEqual([]);
+    assert.deepStrictEqual(runPreludes({ verb: 'deploy', preludes: list }).ran, ['shipping']);
+    assert.deepStrictEqual(runPreludes({ verb: 'release', preludes: list }).ran, ['shipping']);
+    assert.deepStrictEqual(runPreludes({ verb: 'dev', preludes: list }).ran, []);
   });
 
   test('a flag where the verb goes is no verb: `all` runs, a targeted prelude does not', () => {
     const calls = [];
     const list = [spy('everywhere', 'all', calls), spy('version-only', 'version', calls)];
 
-    expect(runPreludes({ verb: '--version', preludes: list }).ran).toStrictEqual(['everywhere']);
+    assert.deepStrictEqual(runPreludes({ verb: '--version', preludes: list }).ran, ['everywhere']);
   });
 
   test('the matches run in LIST order, whatever order the verb names them', () => {
     const calls = [];
     const list = [spy('first', 'all', calls), spy('second', ['build'], calls), spy('third', 'all', calls)];
 
-    expect(runPreludes({ verb: 'build', preludes: list }).ran).toStrictEqual(['first', 'second', 'third']);
-    expect(calls.map((c) => c.name)).toStrictEqual(['first', 'second', 'third']);
+    assert.deepStrictEqual(runPreludes({ verb: 'build', preludes: list }).ran, ['first', 'second', 'third']);
+    assert.deepStrictEqual(calls.map((c) => c.name), ['first', 'second', 'third']);
   });
 
   test('every prelude gets the same context: the verb, the brand root, the target dir, the config', () => {
@@ -147,7 +148,7 @@ describe('preludes', () => {
 
     runPreludes({ verb: 'build', brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config, preludes: [spy('probe', 'all', calls)] });
 
-    expect(calls[0].context).toStrictEqual({ verb: 'build', brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config });
+    assert.deepStrictEqual(calls[0].context, { verb: 'build', brandRoot: '/brands/acme', targetDir: '/brands/acme/targets/web', config });
   });
 
   test('the brand root defaults to the one resolved from the target dir', (t) => {
@@ -158,21 +159,21 @@ describe('preludes', () => {
 
     runPreludes({ verb: 'build', targetDir: dir, preludes: [spy('probe', 'all', calls)] });
 
-    expect(calls[0].context.brandRoot).toBe(dir);
+    assert.strictEqual(calls[0].context.brandRoot, dir);
   });
 
   test('a prelude declaring a bogus `verbs` fails loudly, naming itself', () => {
-    expect(() => runPreludes({ verb: 'build', preludes: [{ name: 'broken', run: () => {} }] })).toThrow(/broken/);
+    assert.throws(() => runPreludes({ verb: 'build', preludes: [{ name: 'broken', run: () => {} }] }), { message: /broken/ });
   });
 
   test('the shipped list is verb-targeted preludes of one shape', () => {
-    expect(PRELUDES.length >= 1, 'the list ships at least the origin heal').toBeTruthy();
+    assert.ok(PRELUDES.length >= 1, 'the list ships at least the origin heal');
     for (const prelude of PRELUDES) {
-      expect(typeof prelude.name).toBe('string');
-      expect(typeof prelude.run).toBe('function');
-      expect(prelude.verbs === 'all' || typeof prelude.verbs === 'string' || Array.isArray(prelude.verbs)).toBeTruthy();
+      assert.strictEqual(typeof prelude.name, 'string');
+      assert.strictEqual(typeof prelude.run, 'function');
+      assert.ok(prelude.verbs === 'all' || typeof prelude.verbs === 'string' || Array.isArray(prelude.verbs));
     }
-    expect(PRELUDES.some((prelude) => prelude.name === originHeal.name), 'the origin heal is wired into the list').toBeTruthy();
+    assert.ok(PRELUDES.some((prelude) => prelude.name === originHeal.name), 'the origin heal is wired into the list');
   });
 
   test('a prelude that stops the run prints one line and exits 1', (t) => {
@@ -186,10 +187,10 @@ describe('preludes', () => {
 
     const result = spawnSync(process.execPath, [script], { encoding: 'utf8' });
 
-    expect(result.status, 'the boot exits 1').toBe(1);
-    expect(result.stdout, 'the verb never runs').not.toMatch(/THE VERB RAN/);
-    expect(result.stderr).toMatch(/the brand config is unreadable/);
-    expect(result.stderr.trim().split('\n').length, 'one line of why, no stack').toBe(1);
+    assert.strictEqual(result.status, 1, 'the boot exits 1');
+    assert.doesNotMatch(result.stdout, /THE VERB RAN/, 'the verb never runs');
+    assert.match(result.stderr, /the brand config is unreadable/);
+    assert.strictEqual(result.stderr.trim().split('\n').length, 1, 'one line of why, no stack');
   });
 
   // ---- Parity: the same call, at the same point, in all five CLI entries
@@ -199,10 +200,10 @@ describe('preludes', () => {
       const freshness = source.indexOf('freshnessBoot(');
       const preludes = source.indexOf('runPreludes(');
 
-      expect(freshness !== -1, `${name} boots the freshness guard`).toBeTruthy();
-      expect(preludes !== -1, `${name} runs the boot preludes`).toBeTruthy();
-      expect(preludes > freshness, `${name} runs the preludes AFTER the freshness guard`).toBeTruthy();
-      expect(source, `${name} uses the one call shape`).toMatch(/require\('@omega\.js\/devkit\/preludes'\)\.runPreludes\(\{ verb: process\.argv\[2\], targetDir: process\.cwd\(\) \}\);/);
+      assert.notStrictEqual(freshness, -1, `${name} boots the freshness guard`);
+      assert.notStrictEqual(preludes, -1, `${name} runs the boot preludes`);
+      assert.ok(preludes > freshness, `${name} runs the preludes AFTER the freshness guard`);
+      assert.match(source, /require\('@omega\.js\/devkit\/preludes'\)\.runPreludes\(\{ verb: process\.argv\[2\], targetDir: process\.cwd\(\) \}\);/, `${name} uses the one call shape`);
     }
   });
 
@@ -215,11 +216,11 @@ describe('preludes', () => {
 
     const result = originHeal.run({ brandRoot: root, config: CONFIG, ...injected });
 
-    expect(calls.find((call) => call[0] === 'resolve'), 'GitHub is asked about the slug the CHECKOUT carries, and follows its own redirect').toStrictEqual(['resolve', 'Old-Org', 'acme-omega']);
-    expect(calls.find((call) => call.includes('set-url'))).toStrictEqual(['git', '-C', root, 'remote', 'set-url', 'origin', `https://github.com/${CURRENT}.git`]);
-    expect(lines.length, 'the heal line, and no drift line: the config owner is where GitHub says it lives').toBe(1);
-    expect(lines[0]).toMatch(/origin healed from Old-Org\/acme-omega to Acme-Org\/acme-omega/);
-    expect(result).toStrictEqual({ healed: true, from: STALE, to: CURRENT });
+    assert.deepStrictEqual(calls.find((call) => call[0] === 'resolve'), ['resolve', 'Old-Org', 'acme-omega'], 'GitHub is asked about the slug the CHECKOUT carries, and follows its own redirect');
+    assert.deepStrictEqual(calls.find((call) => call.includes('set-url')), ['git', '-C', root, 'remote', 'set-url', 'origin', `https://github.com/${CURRENT}.git`]);
+    assert.strictEqual(lines.length, 1, 'the heal line, and no drift line: the config owner is where GitHub says it lives');
+    assert.match(lines[0], /origin healed from Old-Org\/acme-omega to Acme-Org\/acme-omega/);
+    assert.deepStrictEqual(result, { healed: true, from: STALE, to: CURRENT });
   });
 
   test('the heal keeps the remote\'s own form: an ssh remote stays ssh', (t) => {
@@ -231,7 +232,7 @@ describe('preludes', () => {
 
     originHeal.run({ brandRoot: root, config: CONFIG, ...injected });
 
-    expect(calls.find((call) => call.includes('set-url')).at(-1)).toBe(`git@github.com:${CURRENT}.git`);
+    assert.strictEqual(calls.find((call) => call.includes('set-url')).at(-1), `git@github.com:${CURRENT}.git`);
   });
 
   test('a converged origin is a silent no-op: GitHub answers the slug it was asked about', (t) => {
@@ -243,9 +244,9 @@ describe('preludes', () => {
 
     const result = originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
 
-    expect(lines, 'nothing is printed').toStrictEqual([]);
-    expect(calls.filter((call) => call.includes('set-url')), 'the remote is left alone').toStrictEqual([]);
-    expect(result).toStrictEqual({ healed: false, reason: 'converged' });
+    assert.deepStrictEqual(lines, [], 'nothing is printed');
+    assert.deepStrictEqual(calls.filter((call) => call.includes('set-url')), [], 'the remote is left alone');
+    assert.deepStrictEqual(result, { healed: false, reason: 'converged' });
   });
 
   test('no config at all: the heal is GitHub\'s answer, config or no config', (t) => {
@@ -259,10 +260,10 @@ describe('preludes', () => {
 
     const result = originHeal.run({ brandRoot: root, ...injected });
 
-    expect(calls.find((call) => call.includes('set-url')).at(-1)).toBe(`https://github.com/${CURRENT}.git`);
-    expect(lines.length).toBe(1);
-    expect(lines[0]).toMatch(/origin healed from/);
-    expect(result).toStrictEqual({ healed: true, from: STALE, to: CURRENT });
+    assert.strictEqual(calls.find((call) => call.includes('set-url')).at(-1), `https://github.com/${CURRENT}.git`);
+    assert.strictEqual(lines.length, 1);
+    assert.match(lines[0], /origin healed from/);
+    assert.deepStrictEqual(result, { healed: true, from: STALE, to: CURRENT });
   });
 
   test('no repo block: the heal still runs, and nothing can drift from an owner nobody typed', (t) => {
@@ -273,9 +274,9 @@ describe('preludes', () => {
 
     originHeal.run({ brandRoot: brandRoot(t), config: { brand: { id: 'acme' } }, ...injected });
 
-    expect(calls.find((call) => call.includes('set-url')).at(-1)).toBe(`https://github.com/${CURRENT}.git`);
-    expect(lines.length).toBe(1);
-    expect(lines[0]).toMatch(/origin healed from/);
+    assert.strictEqual(calls.find((call) => call.includes('set-url')).at(-1), `https://github.com/${CURRENT}.git`);
+    assert.strictEqual(lines.length, 1);
+    assert.match(lines[0], /origin healed from/);
   });
 
   test('drift: an origin GitHub serves under another owner than the derived source repo is stated, never rewritten', (t) => {
@@ -290,9 +291,9 @@ describe('preludes', () => {
       ...injected,
     });
 
-    expect(calls.filter((call) => call.includes('set-url')), 'the remote is right: it is the config that is wrong').toStrictEqual([]);
-    expect(lines).toStrictEqual(['omega: origin is Acme-Org/acme-omega but config derives Other-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo']);
-    expect(result).toStrictEqual({ healed: false, reason: 'converged', drift: { origin: CURRENT, derived: 'Other-Org/acme-omega' } });
+    assert.deepStrictEqual(calls.filter((call) => call.includes('set-url')), [], 'the remote is right: it is the config that is wrong');
+    assert.deepStrictEqual(lines, ['omega: origin is Acme-Org/acme-omega but config derives Other-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo']);
+    assert.deepStrictEqual(result, { healed: false, reason: 'converged', drift: { origin: CURRENT, derived: 'Other-Org/acme-omega' } });
   });
 
   test('drift: a RENAME is drift too, the whole slug compared, not the owner alone (#934)', (t) => {
@@ -305,10 +306,10 @@ describe('preludes', () => {
 
     const result = originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
 
-    expect(lines.length).toBe(2);
-    expect(lines[0]).toMatch(/origin healed from Acme-Org\/acme-omega to Acme-Org\/acme-site/);
-    expect(lines[1]).toBe('omega: origin is Acme-Org/acme-site but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
-    expect(result.drift).toStrictEqual({ origin: 'Acme-Org/acme-site', derived: CURRENT });
+    assert.strictEqual(lines.length, 2);
+    assert.match(lines[0], /origin healed from Acme-Org\/acme-omega to Acme-Org\/acme-site/);
+    assert.strictEqual(lines[1], 'omega: origin is Acme-Org/acme-site but config derives Acme-Org/acme-omega: fix repo.owner in config/omega.json5 or move the repo');
+    assert.deepStrictEqual(result.drift, { origin: 'Acme-Org/acme-site', derived: CURRENT });
   });
 
   test('a heal and a drift are two lines, the heal first', (t) => {
@@ -323,10 +324,10 @@ describe('preludes', () => {
       ...injected,
     });
 
-    expect(lines.length).toBe(2);
-    expect(lines[0]).toMatch(/origin healed from Old-Org\/acme-omega to Acme-Org\/acme-omega/);
-    expect(lines[1]).toMatch(/origin is Acme-Org\/acme-omega but config derives Other-Org\/acme-omega/);
-    expect(result).toStrictEqual({ healed: true, from: STALE, to: CURRENT, drift: { origin: CURRENT, derived: 'Other-Org/acme-omega' } });
+    assert.strictEqual(lines.length, 2);
+    assert.match(lines[0], /origin healed from Old-Org\/acme-omega to Acme-Org\/acme-omega/);
+    assert.match(lines[1], /origin is Acme-Org\/acme-omega but config derives Other-Org\/acme-omega/);
+    assert.deepStrictEqual(result, { healed: true, from: STALE, to: CURRENT, drift: { origin: CURRENT, derived: 'Other-Org/acme-omega' } });
   });
 
   test('with no injected log, the heal and the drift lines go to stderr, never stdout', (t) => {
@@ -352,10 +353,10 @@ describe('preludes', () => {
       console.error = original.error;
     }
 
-    expect(out, 'a verb\'s stdout carries none of the prelude').toStrictEqual([]);
-    expect(err.length).toBe(2);
-    expect(err[0]).toMatch(/origin healed from Old-Org\/acme-omega to Acme-Org\/acme-omega/);
-    expect(err[1]).toMatch(/config derives Other-Org\/acme-omega/);
+    assert.deepStrictEqual(out, [], 'a verb\'s stdout carries none of the prelude');
+    assert.strictEqual(err.length, 2);
+    assert.match(err[0], /origin healed from Old-Org\/acme-omega to Acme-Org\/acme-omega/);
+    assert.match(err[1], /config derives Other-Org\/acme-omega/);
   });
 
   test('a repo GitHub does not have is left alone, silently', (t) => {
@@ -366,8 +367,8 @@ describe('preludes', () => {
 
     originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
 
-    expect(lines).toStrictEqual([]);
-    expect(calls.filter((call) => call.includes('set-url')), 'a slug that resolves to nothing is not a heal').toStrictEqual([]);
+    assert.deepStrictEqual(lines, []);
+    assert.deepStrictEqual(calls.filter((call) => call.includes('set-url')), [], 'a slug that resolves to nothing is not a heal');
   });
 
   test('offline is a no-op: a failing GitHub read never stops a verb', (t) => {
@@ -378,8 +379,8 @@ describe('preludes', () => {
 
     originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
 
-    expect(lines).toStrictEqual([]);
-    expect(calls.filter((call) => call.includes('set-url'))).toStrictEqual([]);
+    assert.deepStrictEqual(lines, []);
+    assert.deepStrictEqual(calls.filter((call) => call.includes('set-url')), []);
   });
 
   test('no `.git` at the brand root: no git call, so the heal can never reach an enclosing repo', (t) => {
@@ -388,8 +389,8 @@ describe('preludes', () => {
 
     originHeal.run({ brandRoot: dir, config: CONFIG, ...injected });
 
-    expect(calls, 'a brand nested in someone else\'s repo is never touched, and GitHub is never asked').toStrictEqual([]);
-    expect(lines).toStrictEqual([]);
+    assert.deepStrictEqual(calls, [], 'a brand nested in someone else\'s repo is never touched, and GitHub is never asked');
+    assert.deepStrictEqual(lines, []);
   });
 
   test('no brand root at all is a no-op', () => {
@@ -397,7 +398,7 @@ describe('preludes', () => {
 
     originHeal.run({ brandRoot: null, config: CONFIG, ...injected });
 
-    expect(calls).toStrictEqual([]);
+    assert.deepStrictEqual(calls, []);
   });
 
   test('a repo with no origin remote is a no-op', (t) => {
@@ -405,8 +406,8 @@ describe('preludes', () => {
 
     originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
 
-    expect(lines).toStrictEqual([]);
-    expect(calls.filter((call) => call[0] === 'resolve'), 'no remote, nothing to resolve').toStrictEqual([]);
+    assert.deepStrictEqual(lines, []);
+    assert.deepStrictEqual(calls.filter((call) => call[0] === 'resolve'), [], 'no remote, nothing to resolve');
   });
 
   test('a non-GitHub origin is left alone', (t) => {
@@ -414,8 +415,8 @@ describe('preludes', () => {
 
     originHeal.run({ brandRoot: brandRoot(t), config: CONFIG, ...injected });
 
-    expect(lines).toStrictEqual([]);
-    expect(calls.filter((call) => call.includes('set-url'))).toStrictEqual([]);
+    assert.deepStrictEqual(lines, []);
+    assert.deepStrictEqual(calls.filter((call) => call.includes('set-url')), []);
   });
 
   // ---- Integration: one real CLI boot, one real git repo
@@ -462,20 +463,20 @@ describe('preludes', () => {
 
     const first = boot();
 
-    expect(first.status, `the verb ran: ${first.stderr}`).toBe(0);
-    expect(first.stderr).toMatch(/origin healed from Old-Org\/sandbox-brand-omega to Omega-JS-Stack\/sandbox-brand-omega/);
-    expect(first.stdout, 'the verb itself still ran').toMatch(/@omega\.js\/manager v/);
-    expect(first.stdout, 'the heal never lands on the verb\'s stdout').not.toMatch(/origin healed/);
-    expect(first.stderr, 'the config derives the repo GitHub serves it from').not.toMatch(/config derives/);
-    expect(git('remote', 'get-url', 'origin')).toBe('https://github.com/Omega-JS-Stack/sandbox-brand-omega.git');
+    assert.strictEqual(first.status, 0, `the verb ran: ${first.stderr}`);
+    assert.match(first.stderr, /origin healed from Old-Org\/sandbox-brand-omega to Omega-JS-Stack\/sandbox-brand-omega/);
+    assert.match(first.stdout, /@omega\.js\/manager v/, 'the verb itself still ran');
+    assert.doesNotMatch(first.stdout, /origin healed/, 'the heal never lands on the verb\'s stdout');
+    assert.doesNotMatch(first.stderr, /config derives/, 'the config derives the repo GitHub serves it from');
+    assert.strictEqual(git('remote', 'get-url', 'origin'), 'https://github.com/Omega-JS-Stack/sandbox-brand-omega.git');
 
     // A converged brand: the second boot mutates nothing and says nothing, which
     // is what makes the durable reconciler's walk report zero mutations.
     const second = boot();
 
-    expect(second.status).toBe(0);
-    expect(second.stderr).not.toMatch(/origin healed/);
-    expect(second.stderr).not.toMatch(/config derives/);
-    expect(git('remote', 'get-url', 'origin')).toBe('https://github.com/Omega-JS-Stack/sandbox-brand-omega.git');
+    assert.strictEqual(second.status, 0);
+    assert.doesNotMatch(second.stderr, /origin healed/);
+    assert.doesNotMatch(second.stderr, /config derives/);
+    assert.strictEqual(git('remote', 'get-url', 'origin'), 'https://github.com/Omega-JS-Stack/sandbox-brand-omega.git');
   });
 });

@@ -6,7 +6,8 @@
 // mutation, dry run plans without writing, translation off / provider chatgpt
 // is untouched, and the install runs through a recording fake (never npm).
 
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 // The machine registry is per-machine state: this file's fixtures record into a temp home.
 require('@omega.js/devkit/test/temp-home');
@@ -77,13 +78,13 @@ describe('workspace-translation-sdk', () => {
 
     const result = await translationSdkOp({ brandRoot: root, targets, runCommand: run });
 
-    expect(result.output.translationSdk).toStrictEqual({ added: ['website'], installed: true });
+    assert.deepStrictEqual(result.output.translationSdk, { added: ['website'], installed: true });
 
     const pkg = readPkg(targetPath);
-    expect(pkg.dependencies[SDK], 'the fallback range (no web installed in this fixture)').toBe(FALLBACK_RANGE);
-    expect(pkg.dependencies['@omega.js/web'], 'existing deps survive').toBe('^0.1.0');
+    assert.strictEqual(pkg.dependencies[SDK], FALLBACK_RANGE, 'the fallback range (no web installed in this fixture)');
+    assert.strictEqual(pkg.dependencies['@omega.js/web'], '^0.1.0', 'existing deps survive');
 
-    expect(run.calls).toStrictEqual([['npm', 'install --no-audit --no-fund', root]]);
+    assert.deepStrictEqual(run.calls, [['npm', 'install --no-audit --no-fund', root]]);
   });
 
   test('translation-sdk: the range comes from the INSTALLED web package\'s optional peer', async (t) => {
@@ -97,13 +98,13 @@ describe('workspace-translation-sdk', () => {
 
     await translationSdkOp({ brandRoot: root, targets, runCommand: fakeRun() });
 
-    expect(readPkg(targetPath).dependencies[SDK]).toBe('>=9.9');
+    assert.strictEqual(readPkg(targetPath).dependencies[SDK], '>=9.9');
   });
 
   test('translation-sdk: the fallback range still matches web\'s declared optional peer', () => {
     const webPkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'package.json'), 'utf8'));
 
-    expect(webPkg.peerDependencies[SDK], 'packages/web bumped its optional peer: update FALLBACK_RANGE in ensure/translation-sdk.js').toBe(FALLBACK_RANGE);
+    assert.strictEqual(webPkg.peerDependencies[SDK], FALLBACK_RANGE, 'packages/web bumped its optional peer: update FALLBACK_RANGE in ensure/translation-sdk.js');
   });
 
   test('translation-sdk: explicit enabled + provider claude drifts the same way', async (t) => {
@@ -113,8 +114,8 @@ describe('workspace-translation-sdk', () => {
 
     const result = await translationSdkOp({ brandRoot: root, targets, runCommand: fakeRun() });
 
-    expect(result.output.translationSdk.added).toStrictEqual(['website']);
-    expect(readPkg(targetPath).dependencies[SDK]).toBeTruthy();
+    assert.deepStrictEqual(result.output.translationSdk.added, ['website']);
+    assert.ok(readPkg(targetPath).dependencies[SDK]);
   });
 
   test('translation-sdk: a failed install warns and the dep stays declared', async (t) => {
@@ -126,9 +127,9 @@ describe('workspace-translation-sdk', () => {
       runCommand: fakeRun({ success: false, error: 'exit code 1' }),
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.translationSdk).toStrictEqual({ added: ['website'], installed: false, error: 'exit code 1' });
-    expect(readPkg(targetPath).dependencies[SDK]).toBeTruthy();
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual(result.output.translationSdk, { added: ['website'], installed: false, error: 'exit code 1' });
+    assert.ok(readPkg(targetPath).dependencies[SDK]);
   });
 
   // ─── Converged ───────────────────────────────────────────────────────────────
@@ -140,9 +141,9 @@ describe('workspace-translation-sdk', () => {
     const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
     const run = fakeRun();
 
-    expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
-    expect(run.calls).toStrictEqual([]);
+    assert.strictEqual(await translationSdkOp({ brandRoot: root, targets, runCommand: run }), null);
+    assert.strictEqual(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), before);
+    assert.deepStrictEqual(run.calls, []);
   });
 
   test('translation-sdk: a devDependency declaration counts as converged', async (t) => {
@@ -152,8 +153,8 @@ describe('workspace-translation-sdk', () => {
     });
     const run = fakeRun();
 
-    expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-    expect(run.calls).toStrictEqual([]);
+    assert.strictEqual(await translationSdkOp({ brandRoot: root, targets, runCommand: run }), null);
+    assert.deepStrictEqual(run.calls, []);
   });
 
   test('translation-sdk: a second pass over a healed target changes nothing', async (t) => {
@@ -163,9 +164,9 @@ describe('workspace-translation-sdk', () => {
     const healed = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
 
     const run = fakeRun();
-    expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(healed);
-    expect(run.calls).toStrictEqual([]);
+    assert.strictEqual(await translationSdkOp({ brandRoot: root, targets, runCommand: run }), null);
+    assert.strictEqual(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), healed);
+    assert.deepStrictEqual(run.calls, []);
   });
 
   // ─── Dry run ─────────────────────────────────────────────────────────────────
@@ -176,9 +177,9 @@ describe('workspace-translation-sdk', () => {
 
     const result = await translationSdkOp({ brandRoot: root, targets, options: { dryRun: true }, runCommand: run });
 
-    expect(result.output).toStrictEqual({ translationSdk: 'planned' });
-    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
-    expect(run.calls).toStrictEqual([]);
+    assert.deepStrictEqual(result.output, { translationSdk: 'planned' });
+    assert.strictEqual(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), before);
+    assert.deepStrictEqual(run.calls, []);
   });
 
   // ─── Gates ───────────────────────────────────────────────────────────────────
@@ -188,9 +189,9 @@ describe('workspace-translation-sdk', () => {
       const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
       const run = fakeRun();
 
-      expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-      expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
-      expect(run.calls).toStrictEqual([]);
+      assert.strictEqual(await translationSdkOp({ brandRoot: root, targets, runCommand: run }), null);
+      assert.strictEqual(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), before);
+      assert.deepStrictEqual(run.calls, []);
     }
   });
 
@@ -201,9 +202,9 @@ describe('workspace-translation-sdk', () => {
     const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
     const run = fakeRun();
 
-    expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
-    expect(run.calls).toStrictEqual([]);
+    assert.strictEqual(await translationSdkOp({ brandRoot: root, targets, runCommand: run }), null);
+    assert.strictEqual(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), before);
+    assert.deepStrictEqual(run.calls, []);
   });
 
   test('translation-sdk: an unreadable translation section warns instead of halting the walk', async (t) => {
@@ -213,11 +214,11 @@ describe('workspace-translation-sdk', () => {
 
     const result = await translationSdkOp({ brandRoot: root, targets, runCommand: run });
 
-    expect(result.status, 'the workspace runner is stopOnError, so this must not throw').toBe('warned');
-    expect(result.output.findings.length).toBe(1);
-    expect(result.output.findings[0]).toMatch(/^website: Unknown translation language\(s\): zz/);
-    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), 'the target is left alone').toBe(before);
-    expect(run.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'warned', 'the workspace runner is stopOnError, so this must not throw');
+    assert.strictEqual(result.output.findings.length, 1);
+    assert.match(result.output.findings[0], /^website: Unknown translation language\(s\): zz/);
+    assert.strictEqual(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), before, 'the target is left alone');
+    assert.deepStrictEqual(run.calls, []);
   });
 
   test('translation-sdk: non-web targets are untouched (their framework ships the SDK)', async (t) => {
@@ -225,8 +226,8 @@ describe('workspace-translation-sdk', () => {
     const before = fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8');
     const run = fakeRun();
 
-    expect(await translationSdkOp({ brandRoot: root, targets, runCommand: run })).toBe(null);
-    expect(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8')).toBe(before);
-    expect(run.calls).toStrictEqual([]);
+    assert.strictEqual(await translationSdkOp({ brandRoot: root, targets, runCommand: run }), null);
+    assert.strictEqual(fs.readFileSync(path.join(targetPath, 'package.json'), 'utf8'), before);
+    assert.deepStrictEqual(run.calls, []);
   });
 });

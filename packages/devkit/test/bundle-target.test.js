@@ -6,7 +6,8 @@
  * Fixture framework roots live under `.temp/`, as in bundle.test.js: only a
  * path inside this monorepo resolves the installed esbuild.
  */
-const { describe, test, after, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, after } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -46,8 +47,8 @@ describe('bundle-target', () => {
     await bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], outdir, format: 'esm', dev: true });
 
     const out = fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8');
-    expect(out, 'the logical assignment is gone').not.toMatch(/\?\?=/);
-    expect(out, 'rewritten as its es2020 form').toMatch(/a \?\? \(a = b\)/);
+    assert.doesNotMatch(out, /\?\?=/, 'the logical assignment is gone');
+    assert.match(out, /a \?\? \(a = b\)/, 'rewritten as its es2020 form');
   });
 
   test("a caller's own target is used, not the default", async () => {
@@ -57,7 +58,7 @@ describe('bundle-target', () => {
 
     await bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], outdir, format: 'esm', dev: true, target: 'es2022' });
 
-    expect(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8')).toMatch(/a \?\?= b/);
+    assert.match(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8'), /a \?\?= b/);
   });
 
   test('a node build with no target keeps esbuild\'s default, not the browser floor', async () => {
@@ -67,7 +68,7 @@ describe('bundle-target', () => {
 
     await bundle({ frameworkRoot, entries: [path.join(sources, 'entry.js')], outdir, platform: 'node', format: 'cjs', dev: true });
 
-    expect(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8')).toMatch(/a \?\?= b/);
+    assert.match(fs.readFileSync(path.join(outdir, 'entry.js'), 'utf8'), /a \?\?= b/);
   });
 
   test('a production build leaves a .map beside every file and ends each with its sourceMappingURL', async () => {
@@ -92,11 +93,11 @@ describe('bundle-target', () => {
     await bundle({ frameworkRoot, entries: [path.join(sources, 'worker.js')], outfile, format: 'iife' });
 
     const outputs = [...jsFiles(outdir), outfile];
-    expect(outputs.length >= 4, `two entries, a chunk and the worker, got ${outputs.map((file) => path.basename(file))}`).toBeTruthy();
+    assert.ok(outputs.length >= 4, `two entries, a chunk and the worker, got ${outputs.map((file) => path.basename(file))}`);
     for (const file of outputs) {
       const name = path.basename(file);
-      expect(fs.existsSync(`${file}.map`), `${name}.map sits beside ${name}`).toBeTruthy();
-      expect(fs.readFileSync(file, 'utf8').trimEnd().endsWith(`//# sourceMappingURL=${name}.map`), `${name} ends with its sourceMappingURL`).toBeTruthy();
+      assert.ok(fs.existsSync(`${file}.map`), `${name}.map sits beside ${name}`);
+      assert.ok(fs.readFileSync(file, 'utf8').trimEnd().endsWith(`//# sourceMappingURL=${name}.map`), `${name} ends with its sourceMappingURL`);
     }
   });
 });

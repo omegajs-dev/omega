@@ -4,7 +4,8 @@
  * a quote inside a comment opens no string. stripComments walks the same code,
  * so a `//` inside a template's `${}` is no comment.
  */
-const { describe, test, expect } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/devkit/test');
 
 const { bareSpecifiers, stripComments, stripStrings } = require('../src/load-forms.js');
 
@@ -23,12 +24,12 @@ describe('load-forms', () => {
     const lines = code.split('\n');
 
     for (const word of ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'secret']) {
-      expect(code.includes(word), `the string text "${word}" is blanked`).toBe(false);
+      assert.strictEqual(code.includes(word), false, `the string text "${word}" is blanked`);
     }
-    expect(code, 'the template expression stays code').toContain('value + 1');
-    expect(lines.length, 'every line break stays, the one inside the template included').toBe(6);
-    expect(lines[0], 'the code before a string stays in place').toMatch(/^const a = /);
-    expect(lines[4], 'the code after a multi-line template stays on its own line').toBe('call(a, b, c);');
+    assert.ok(code.includes('value + 1'), 'the template expression stays code');
+    assert.strictEqual(lines.length, 6, 'every line break stays, the one inside the template included');
+    assert.match(lines[0], /^const a = /, 'the code before a string stays in place');
+    assert.strictEqual(lines[4], 'call(a, b, c);', 'the code after a multi-line template stays on its own line');
   });
 
   test('after stripComments, a quote inside a comment leaves the code after that comment intact', () => {
@@ -42,9 +43,9 @@ describe('load-forms', () => {
 
     const code = stripStrings(stripComments(source));
 
-    expect(code, 'the line after a line comment holding a quote').toContain('const first = fetchThing(1);');
-    expect(code, 'the code after a block comment holding a quote').toContain('run(2);');
-    expect(code.includes('gone'), 'a real string after the comments is still blanked').toBe(false);
+    assert.ok(code.includes('const first = fetchThing(1);'), 'the line after a line comment holding a quote');
+    assert.ok(code.includes('run(2);'), 'the code after a block comment holding a quote');
+    assert.strictEqual(code.includes('gone'), false, 'a real string after the comments is still blanked');
   });
 
   test('stripStrings alone keeps a comment holding a quote and the code after it, and blanks a string that follows', () => {
@@ -58,11 +59,11 @@ describe('load-forms', () => {
 
     const lines = stripStrings(source).split('\n');
 
-    expect(lines[0], 'the line comment holding a quote stays as written').toBe("// don't reach the network here");
-    expect(lines[1], 'the code after the line comment stays').toBe('const first = fetchThing(1);');
-    expect(lines[2], 'the block comment holding a quote and the code after it stay').toBe("/* it's held */ run(2);");
-    expect(lines[3], 'a real string after the comments is blanked').toBe("const hidden = '    ';");
-    expect(lines.length, 'every line break stays').toBe(5);
+    assert.strictEqual(lines[0], "// don't reach the network here", 'the line comment holding a quote stays as written');
+    assert.strictEqual(lines[1], 'const first = fetchThing(1);', 'the code after the line comment stays');
+    assert.strictEqual(lines[2], "/* it's held */ run(2);", 'the block comment holding a quote and the code after it stay');
+    assert.strictEqual(lines[3], "const hidden = '    ';", 'a real string after the comments is blanked');
+    assert.strictEqual(lines.length, 5, 'every line break stays');
   });
 
   test('stripComments keeps a // inside a template\'s ${}, nested template or string, and blanks a real comment after it', () => {
@@ -76,17 +77,17 @@ describe('load-forms', () => {
 
     const lines = stripComments(source).split('\n');
 
-    expect(lines[0], 'the URL in a nested template inside ${} stays').toBe('const link = `go ${ host + `https://example.com/a` }');
-    expect(lines[1], 'the URL in a string inside ${} stays').toBe("and ${ 'http://b.test' } on`;");
-    expect(lines[2], 'a real line comment after the template is blanked').toBe('                    ');
-    expect(lines[3], 'a trailing comment is blanked and the code before it stays').toBe('call(link);                 ');
-    expect(lines.length, 'every line break stays, the one inside the template included').toBe(5);
+    assert.strictEqual(lines[0], 'const link = `go ${ host + `https://example.com/a` }', 'the URL in a nested template inside ${} stays');
+    assert.strictEqual(lines[1], "and ${ 'http://b.test' } on`;", 'the URL in a string inside ${} stays');
+    assert.strictEqual(lines[2], '                    ', 'a real line comment after the template is blanked');
+    assert.strictEqual(lines[3], 'call(link);                 ', 'a trailing comment is blanked and the code before it stays');
+    assert.strictEqual(lines.length, 5, 'every line break stays, the one inside the template included');
   });
 
   test('a quote inside a template\'s ${} that never closes on its line is no string, so the template closes and later comments are blanked', () => {
     const ghost = "const q = `${x.replace(/\"/g, '')}`;\n}\n// require('ghost-pkg')\nconst y = `z`;";
 
-    expect(bareSpecifiers(ghost).map((found) => found.specifier), 'a require inside a later comment is not read').toStrictEqual([]);
+    assert.deepStrictEqual(bareSpecifiers(ghost).map((found) => found.specifier), [], 'a require inside a later comment is not read');
 
     const source = [
       'function escape(x) {',
@@ -100,11 +101,11 @@ describe('load-forms', () => {
 
     const lines = stripComments(source).split('\n');
 
-    expect(lines[1], 'the template line stays as written').toBe("  const e = `${x.replace(/'/g, \"\\\\'\")}`;");
-    expect(lines[3], 'the brace closing the function stays').toBe('}');
-    expect(lines[4], 'the comment after the function is blanked').toBe('                 ');
-    expect(lines[5], 'the code after the comment stays').toBe('run(escape);');
-    expect(lines.length, 'every line break stays').toBe(7);
+    assert.strictEqual(lines[1], "  const e = `${x.replace(/'/g, \"\\\\'\")}`;", 'the template line stays as written');
+    assert.strictEqual(lines[3], '}', 'the brace closing the function stays');
+    assert.strictEqual(lines[4], '                 ', 'the comment after the function is blanked');
+    assert.strictEqual(lines[5], 'run(escape);', 'the code after the comment stays');
+    assert.strictEqual(lines.length, 7, 'every line break stays');
   });
 
   test('a top-level quote that never closes on its line takes the rest of that line, so a backtick after it opens no template', () => {
@@ -117,9 +118,9 @@ describe('load-forms', () => {
 
     const lines = stripComments(source).split('\n');
 
-    expect(lines[0], 'the regex line stays as written').toBe("const re = /[\"'`]/;");
-    expect(lines[1], 'the comment on the next line is blanked').toBe('                 ');
-    expect(lines[2], 'the code after the comment stays').toBe('run(re);');
-    expect(lines.length, 'every line break stays').toBe(4);
+    assert.strictEqual(lines[0], "const re = /[\"'`]/;", 'the regex line stays as written');
+    assert.strictEqual(lines[1], '                 ', 'the comment on the next line is blanked');
+    assert.strictEqual(lines[2], 'run(re);', 'the code after the comment stays');
+    assert.strictEqual(lines.length, 4, 'every line break stays');
   });
 });

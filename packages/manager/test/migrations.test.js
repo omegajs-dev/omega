@@ -12,7 +12,8 @@
  * before/after snapshots under .omega/migrations/, and the --execute write
  * gate: a run without it audits and mutates nothing.
  */
-const { describe, test, expect, mock } = require('@omega.js/devkit/test');
+const assert = require('node:assert/strict');
+const { describe, test, mock } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -269,15 +270,15 @@ const readJson5 = (file) => require('json5').parse(jetpack.read(file));
 describe('migrations', () => {
   // ─── Registry / sentinel / lib units ─────────────────────────────────────────
   test('migrations: registered after account, before bookmark, with every collection handler', () => {
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('account') + 1]).toBe('migrations');
-    expect(SERVICE_ORDER[SERVICE_ORDER.indexOf('migrations') + 1]).toBe('bookmark');
-    expect(OPERATIONS.migrations.map((o) => o.name)).toStrictEqual(['targets-rename', 'platform-names', 'notifications', 'users', 'orders', 'payments-intents', 'payment-provider', 'state-retirement']);
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('account') + 1], 'migrations');
+    assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('migrations') + 1], 'bookmark');
+    assert.deepStrictEqual(OPERATIONS.migrations.map((o) => o.name), ['targets-rename', 'platform-names', 'notifications', 'users', 'orders', 'payments-intents', 'payment-provider', 'state-retirement']);
     // the three LOCAL migrations: the brand's own files, not Firestore
-    expect(OPERATIONS.migrations.filter((o) => o.local).map((o) => o.name)).toStrictEqual(['targets-rename', 'platform-names', 'state-retirement']);
+    assert.deepStrictEqual(OPERATIONS.migrations.filter((o) => o.local).map((o) => o.name), ['targets-rename', 'platform-names', 'state-retirement']);
   });
 
   test('migrations: FieldValue.delete() is a stable identity sentinel', () => {
-    expect(FieldValue.delete()).toBe(FieldValue.delete());
+    assert.strictEqual(FieldValue.delete(), FieldValue.delete());
   });
 
   test('schema-validator: type, required, nullable, and array item checks with dotted paths', () => {
@@ -292,11 +293,11 @@ describe('migrations', () => {
       },
     };
 
-    expect(validateDocument({ token: 't', owner: null, tags: ['a'], metadata: { created: {} } }, schema)).toStrictEqual({ valid: true, errors: [] });
+    assert.deepStrictEqual(validateDocument({ token: 't', owner: null, tags: ['a'], metadata: { created: {} } }, schema), { valid: true, errors: [] });
 
     const result = validateDocument({ token: null, tags: ['a', 7], metadata: {} }, schema);
-    expect(result.valid).toBe(false);
-    expect(result.errors.map((e) => [e.field, e.message])).toStrictEqual([
+    assert.strictEqual(result.valid, false);
+    assert.deepStrictEqual(result.errors.map((e) => [e.field, e.message]), [
       ['token', 'Expected string, got null (field is not nullable)'],
       ['owner', 'Missing required field'],
       ['tags[1]', 'Array item expected string, got number'],
@@ -307,13 +308,13 @@ describe('migrations', () => {
   test('sanitize fix: trims nested strings and array items, no-ops on clean docs', () => {
     const fix = createSanitizeFix();
 
-    expect(fix({ name: 'clean', nested: { ok: 'yes' }, tags: ['a'] })).toBe(null);
+    assert.strictEqual(fix({ name: 'clean', nested: { ok: 'yes' }, tags: ['a'] }), null);
 
     const updates = fix({ name: '  padded  ', nested: { ok: 'yes', bad: 'x ' }, tags: [' t1', 't2'] });
     const logs = updates.__logs__;
     delete updates.__logs__;
-    expect(updates).toStrictEqual({ name: 'padded', 'nested.bad': 'x', tags: ['t1', 't2'] });
-    expect(logs.length).toBe(3);
+    assert.deepStrictEqual(updates, { name: 'padded', 'nested.bad': 'x', tags: ['t1', 't2'] });
+    assert.strictEqual(logs.length, 3);
   });
 
   test('metadata fix: moves legacy fields, falls back to server times, no-ops when converged', () => {
@@ -323,7 +324,7 @@ describe('migrations', () => {
     // Legacy fields move into metadata.* and are deleted
     const created = tsObj('2022-01-01T00:00:00.000Z');
     const updated = tsObj('2022-06-01T00:00:00.000Z');
-    expect(fix({ created, updated }, doc)).toStrictEqual({
+    assert.deepStrictEqual(fix({ created, updated }, doc), {
       'metadata.created': created,
       created: FieldValue.delete(),
       'metadata.updated': updated,
@@ -331,19 +332,19 @@ describe('migrations', () => {
     });
 
     // No legacy, no metadata → server timestamps (ISO strings, rounded UNIX)
-    expect(fix({}, doc)).toStrictEqual({
+    assert.deepStrictEqual(fix({}, doc), {
       'metadata.created': { timestamp: '2023-01-15T12:00:00.500Z', timestampUNIX: 1673784001 },
       'metadata.updated': { timestamp: '2023-02-01T00:00:00.000Z', timestampUNIX: 1675209600 },
     });
 
     // Already converged → no-op
-    expect(fix({ metadata: { created, updated } }, doc)).toBe(null);
+    assert.strictEqual(fix({ metadata: { created, updated } }, doc), null);
   });
 
   test('attribution fold: the legacy utm blob becomes both touches, with no husks, and utm is dropped', () => {
     const fix = createAttributionFoldFix();
 
-    expect(fix({ attribution: legacyAttribution() })).toStrictEqual({
+    assert.deepStrictEqual(fix({ attribution: legacyAttribution() }), {
       'attribution.first': foldedTouch(),
       'attribution.last': foldedTouch(),
       'attribution.utm': FieldValue.delete(),
@@ -351,28 +352,28 @@ describe('migrations', () => {
 
     // An untagged blob folds to a touch with no `tags` key at all — never `{}`
     const untagged = fix({ attribution: { utm: { tags: {}, timestamp: null, url: null, page: null } } });
-    expect(untagged['attribution.first']).toStrictEqual({
+    assert.deepStrictEqual(untagged['attribution.first'], {
       referrer: null, url: null, page: null, timestamp: null,
     });
 
     // The two touches are separate objects, not one shared reference
     const updates = fix({ attribution: legacyAttribution() });
-    expect(updates['attribution.first']).not.toBe(updates['attribution.last']);
+    assert.notStrictEqual(updates['attribution.first'], updates['attribution.last']);
   });
 
   test('attribution fold: rebuilt, absent, and half-migrated docs are never re-folded', () => {
     const fix = createAttributionFoldFix();
 
     // Post-#384 doc → strict no-op
-    expect(fix({ attribution: { affiliate: {}, first: foldedTouch(), last: foldedTouch() } })).toBe(null);
+    assert.strictEqual(fix({ attribution: { affiliate: {}, first: foldedTouch(), last: foldedTouch() } }), null);
 
     // No attribution at all, or no legacy blob → no-op (nothing is synthesized)
-    expect(fix({})).toBe(null);
-    expect(fix({ attribution: {} })).toBe(null);
-    expect(fix({ attribution: { affiliate: { code: 'AFF1234' } } })).toBe(null);
+    assert.strictEqual(fix({}), null);
+    assert.strictEqual(fix({ attribution: {} }), null);
+    assert.strictEqual(fix({ attribution: { affiliate: { code: 'AFF1234' } } }), null);
 
     // A doc carrying BOTH shapes keeps its touches — only the leftover blob goes
-    expect(fix({ attribution: { first: foldedTouch(), last: foldedTouch(), utm: { tags: { utm_source: 'stale' } } } })).toStrictEqual({
+    assert.deepStrictEqual(fix({ attribution: { first: foldedTouch(), last: foldedTouch(), utm: { tags: { utm_source: 'stale' } } } }), {
       'attribution.utm': FieldValue.delete(),
     });
   });
@@ -380,34 +381,34 @@ describe('migrations', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
   test('migrations: no --migration flag skips the service', async () => {
     const result = await runService(brandConfig(), { options: {} });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/--migration flag not set/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /--migration flag not set/);
   });
 
   test('migrations: no backend target skips the service', async () => {
     const config = brandConfig();
     delete config.targets.backend;
     const result = await runService(config);
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/no backend target/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /no backend target/);
   });
 
   test('migrations: shared Firebase project skips the service', async () => {
     const result = await runService(brandConfig({ cloud: { shared: true } }));
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/shared Firebase project/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /shared Firebase project/);
   });
 
   test('migrations: unknown --migration name skips with the available list', async () => {
     const result = await runService(brandConfig(), { options: { migration: 'nope' } });
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/migration "nope" not found/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /migration "nope" not found/);
   });
 
   test('migrations: missing service account skips with firebase-service guidance', async () => {
     const result = await runService(brandConfig());
-    expect(result.status).toBe('skipped');
-    expect(result.reason).toMatch(/\.omega\/secrets\/service-account\.json.*cloud service/);
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /\.omega\/secrets\/service-account\.json.*cloud service/);
   });
 
   test('migrations: --migration=<name> runs only that migration', async () => {
@@ -418,9 +419,9 @@ describe('migrations', () => {
       auth, firestore, options: { migration: 'notifications' },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('countDocs').map((c) => c.args)).toStrictEqual([['notifications']]);
-    expect(auth.calls).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('countDocs').map((c) => c.args), [['notifications']]);
+    assert.deepStrictEqual(auth.calls, []);
   });
 
   // ─── Notifications migration ─────────────────────────────────────────────────
@@ -446,8 +447,8 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'notifications', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'notifications/notif-1',
       {
         owner: 'uid-1',
@@ -462,7 +463,7 @@ describe('migrations', () => {
       },
       ['uid', 'owner', 'metadata.created', 'created', 'metadata.updated', 'updated', 'context', 'url', 'attribution'],
     ]]);
-    expect(result.output.notifications).toStrictEqual({
+    assert.deepStrictEqual(result.output.notifications, {
       totalDocs: 1,
       validDocs: 1,
       invalidDocs: 0,
@@ -481,10 +482,10 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'notifications', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations()).toStrictEqual([]);
-    expect(result.output.notifications.docsFixed).toBe(0);
-    expect(result.output.notifications.validDocs).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), []);
+    assert.strictEqual(result.output.notifications.docsFixed, 0);
+    assert.strictEqual(result.output.notifications.validDocs, 1);
   });
 
   test('notifications: schema-invalid doc downgrades the service to warned', async () => {
@@ -496,9 +497,9 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'notifications', execute: true },
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.notifications.invalidDocs).toBe(1);
-    expect(result.output.notifications.invalidDocIds).toStrictEqual(['notif-bad']);
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.notifications.invalidDocs, 1);
+    assert.deepStrictEqual(result.output.notifications.invalidDocIds, ['notif-bad']);
   });
 
   test('notifications: a failed write is counted and downgrades to warned', async () => {
@@ -513,9 +514,9 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'notifications', execute: true },
     });
 
-    expect(result.status).toBe('warned');
-    expect(result.output.notifications.errors).toBe(1);
-    expect(result.output.notifications.errorDocIds).toStrictEqual([
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(result.output.notifications.errors, 1);
+    assert.deepStrictEqual(result.output.notifications.errorDocIds, [
       { id: 'notif-1', errors: ['Write failed: firestore unavailable'] },
     ]);
   });
@@ -535,19 +536,19 @@ describe('migrations', () => {
       root, auth: fakeAuth({}), firestore: audit, options: { migration: 'notifications' },
     });
 
-    expect(result.status).toBe('success');
-    expect(audit.mutations()).toStrictEqual([]);
-    expect(result.output.notifications.docsFixed).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(audit.mutations(), []);
+    assert.strictEqual(result.output.notifications.docsFixed, 1);
 
     const snapshots = jetpack.find(join(root, '.omega', 'migrations', 'notifications'), { matching: '*.json' });
     const docSnapshot = snapshots.find((p) => p.endsWith('notif-1.json'));
     const summary = snapshots.find((p) => p.endsWith('_summary.json'));
-    expect(docSnapshot && summary).toBeTruthy();
+    assert.ok(docSnapshot && summary);
     const { before, after, fixed } = jetpack.read(docSnapshot, 'json');
-    expect(before.uid).toBe('uid-legacy');
-    expect(after.owner).toBe('uid-legacy');
-    expect(fixed).toBe(true);
-    expect(jetpack.read(summary, 'json').execute).toBe(false);
+    assert.strictEqual(before.uid, 'uid-legacy');
+    assert.strictEqual(after.owner, 'uid-legacy');
+    assert.strictEqual(fixed, true);
+    assert.strictEqual(jetpack.read(summary, 'json').execute, false);
 
     // --execute: the only pass that reaches Firestore
     const executed = collectionOf([legacyDoc()]);
@@ -555,7 +556,7 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore: executed, options: { migration: 'notifications', execute: true },
     });
 
-    expect(executed.of('patchDoc').map((c) => c.args[0])).toStrictEqual(['notifications/notif-1']);
+    assert.deepStrictEqual(executed.of('patchDoc').map((c) => c.args[0]), ['notifications/notif-1']);
 
     // The manage-wide --dry-run vetoes --execute: both flags together never write
     const vetoed = collectionOf([legacyDoc()]);
@@ -563,7 +564,7 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore: vetoed, options: { migration: 'notifications', execute: true, dryRun: true },
     });
 
-    expect(vetoed.mutations()).toStrictEqual([]);
+    assert.deepStrictEqual(vetoed.mutations(), []);
   });
 
   test('notifications: the legacy utm blob folds into first/last in a pinned patch', async () => {
@@ -575,13 +576,13 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'notifications', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'notifications/notif-1',
       { attribution: { first: foldedTouch(), last: foldedTouch() } },
       ['attribution.first', 'attribution.last', 'attribution.utm'],
     ]]);
-    expect(result.output.notifications.validDocs).toBe(1);
+    assert.strictEqual(result.output.notifications.validDocs, 1);
   });
 
   test('notifications: fold and backfill never synthesize husks — a blob folds, a bare doc gets {}', async () => {
@@ -598,9 +599,9 @@ describe('migrations', () => {
     });
 
     const patches = new Map(firestore.of('patchDoc').map((c) => [c.args[0], c.args[1]]));
-    expect(patches.get('notifications/notif-blob').attribution.first).toStrictEqual(foldedTouch());
-    expect('clickIds' in patches.get('notifications/notif-blob').attribution.first).toBe(false);
-    expect(patches.get('notifications/notif-bare').attribution).toStrictEqual({});
+    assert.deepStrictEqual(patches.get('notifications/notif-blob').attribution.first, foldedTouch());
+    assert.strictEqual('clickIds' in patches.get('notifications/notif-blob').attribution.first, false);
+    assert.deepStrictEqual(patches.get('notifications/notif-bare').attribution, {});
   });
 
   // ─── Users migration ─────────────────────────────────────────────────────────
@@ -613,13 +614,13 @@ describe('migrations', () => {
       root, auth: fakeAuth({ getUser: null }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('deleteDoc').map((c) => c.args)).toStrictEqual([['users/uid-ghost']]);
-    expect(firestore.of('patchDoc')).toStrictEqual([]);
-    expect(result.output.users.docsDeleted).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('deleteDoc').map((c) => c.args), [['users/uid-ghost']]);
+    assert.deepStrictEqual(firestore.of('patchDoc'), []);
+    assert.strictEqual(result.output.users.docsDeleted, 1);
 
     const snapshot = jetpack.find(join(root, '.omega', 'migrations', 'users'), { matching: 'uid-ghost.json' })[0];
-    expect(jetpack.read(snapshot, 'json')).toStrictEqual({
+    assert.deepStrictEqual(jetpack.read(snapshot, 'json'), {
       before: { auth: { uid: 'uid-ghost' } },
       after: null,
       deleted: true,
@@ -634,10 +635,10 @@ describe('migrations', () => {
       auth, firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations()).toStrictEqual([]);
-    expect(auth.of('getUser').map((c) => c.args)).toStrictEqual([['uid-1']]);
-    expect(result.output.users).toStrictEqual({
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), []);
+    assert.deepStrictEqual(auth.of('getUser').map((c) => c.args), [['uid-1']]);
+    assert.deepStrictEqual(result.output.users, {
       totalDocs: 1,
       validDocs: 1,
       invalidDocs: 0,
@@ -658,8 +659,8 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([['users/uid-1', {}, ['plan']]]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [['users/uid-1', {}, ['plan']]]);
   });
 
   test('users: flat subscription.id/name become subscription.product in a pinned patch', async () => {
@@ -673,13 +674,13 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       { subscription: { product: { id: 'premium', name: 'Premium' } } },
       ['subscription.product', 'subscription.id', 'subscription.name'],
     ]]);
-    expect(result.output.users.validDocs).toBe(1);
+    assert.strictEqual(result.output.users.validDocs, 1);
   });
 
   test('users: sparse doc gets the full @omega.js/account backfill with auth-reconciled metadata and consent', async () => {
@@ -690,38 +691,38 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(result.output.users.docsFixed).toBe(1);
-    expect(result.output.users.validDocs).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(result.output.users.docsFixed, 1);
+    assert.strictEqual(result.output.users.validDocs, 1);
 
     const [docPath, sets, fieldPaths] = firestore.of('patchDoc')[0].args;
-    expect(docPath).toBe('users/uid-1');
+    assert.strictEqual(docPath, 'users/uid-1');
 
     // Dotted descendants were absorbed into their top-level ancestors
-    expect([...fieldPaths].sort()).toStrictEqual([
+    assert.deepStrictEqual([...fieldPaths].sort(), [
       'activity', 'affiliate', 'api', 'attribution', 'auth', 'connections',
       'consent', 'flags', 'metadata.created', 'metadata.updated', 'owns', 'personal',
       'roles', 'subscription', 'trackingConsent', 'usage',
     ]);
 
     // Firebase Auth is canonical for identity and creation time
-    expect(sets.auth).toStrictEqual({ uid: 'uid-1', email: USER_RECORD.email, temporary: false });
-    expect(sets.metadata.created).toStrictEqual(tsObj(CREATION_TIME));
-    expect(sets.metadata.updated).toStrictEqual(tsObj('2023-02-01T00:00:00.000Z'));
+    assert.deepStrictEqual(sets.auth, { uid: 'uid-1', email: USER_RECORD.email, temporary: false });
+    assert.deepStrictEqual(sets.metadata.created, tsObj(CREATION_TIME));
+    assert.deepStrictEqual(sets.metadata.updated, tsObj('2023-02-01T00:00:00.000Z'));
 
     // Consent backfilled as an implicit signup grant at the reconciled creation time
-    expect(sets.consent.legal.status).toBe('granted');
-    expect(sets.consent.legal.grantedAt.timestampUNIX).toBe(tsObj(CREATION_TIME).timestampUNIX);
-    expect(sets.consent.legal.grantedAt.text).toMatch(/Fixture Brand's Terms of Service/);
-    expect(sets.consent.marketing.status).toBe('granted');
+    assert.strictEqual(sets.consent.legal.status, 'granted');
+    assert.strictEqual(sets.consent.legal.grantedAt.timestampUNIX, tsObj(CREATION_TIME).timestampUNIX);
+    assert.match(sets.consent.legal.grantedAt.text, /Fixture Brand's Terms of Service/);
+    assert.strictEqual(sets.consent.marketing.status, 'granted');
 
     // Dynamic values generated per-doc
-    expect(sets.affiliate.code).toMatch(/^[0-9a-zA-Z]{7}$/);
-    expect(sets.api.clientId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(sets.api.privateKey).toMatch(/^[0-9a-f]{64}$/);
+    assert.match(sets.affiliate.code, /^[0-9a-zA-Z]{7}$/);
+    assert.match(sets.api.clientId, /^[0-9a-f-]{36}$/);
+    assert.match(sets.api.privateKey, /^[0-9a-f]{64}$/);
 
-    expect(sets.subscription).toStrictEqual(DEFAULT_USER.subscription);
-    expect(sets.usage).toStrictEqual({});
+    assert.deepStrictEqual(sets.subscription, DEFAULT_USER.subscription);
+    assert.deepStrictEqual(sets.usage, {});
   });
 
   test('#788: users: oauth2 moves to connections, each record stamped with its kind', async () => {
@@ -737,8 +738,8 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       {
         connections: {
@@ -748,7 +749,7 @@ describe('migrations', () => {
       },
       ['connections', 'oauth2'],
     ]]);
-    expect(result.output.users.validDocs).toBe(1);
+    assert.strictEqual(result.output.users.validDocs, 1);
   });
 
   test('#793: users: a moved record gets the identity.id the connections route matches on', async () => {
@@ -769,8 +770,8 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       {
         connections: {
@@ -792,8 +793,8 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations()).toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), []);
   });
 
   test('#793: users: a document already at connections still gains the identity.id it lacks', async () => {
@@ -813,8 +814,8 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args), 'only `connections` is written: there is no oauth2 key to delete').toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       {
         connections: {
@@ -824,7 +825,7 @@ describe('migrations', () => {
         },
       },
       ['connections'],
-    ]]);
+    ]], 'only `connections` is written: there is no oauth2 key to delete');
   });
 
   test('#793: users: a document whose connections need nothing is a zero-mutation no-op', async () => {
@@ -838,8 +839,8 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations(), 'a complete record is never rewritten').toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), [], 'a complete record is never rewritten');
   });
 
   test('#788: users: both keys present keeps connections and deletes oauth2 only', async () => {
@@ -855,8 +856,8 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       {
         connections: {
@@ -876,16 +877,16 @@ describe('migrations', () => {
 
     const { result, firestore } = await runUsers(doc);
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
 
     const patches = firestore.of('patchDoc').map((c) => c.args);
 
-    expect(patches.length, 'one write for the document').toBe(1);
-    expect(patches[0][0]).toBe('users/uid-1');
-    expect(patched(doc.data, patches[0]).connections, 'each record sits one level down, under its identity id, its shape unchanged').toStrictEqual({
+    assert.strictEqual(patches.length, 1, 'one write for the document');
+    assert.strictEqual(patches[0][0], 'users/uid-1');
+    assert.deepStrictEqual(patched(doc.data, patches[0]).connections, {
       google: { 'google-sub-1': GOOGLE_RECORD() },
       kick: { 8675309: { ...KICK_RECORD(), identity: { user_id: 8675309, name: 'ianwieds', id: '8675309' } } },
-    });
+    }, 'each record sits one level down, under its identity id, its shape unchanged');
   });
 
   test('#1061: users: a second run of the connections move changes nothing', async () => {
@@ -895,12 +896,12 @@ describe('migrations', () => {
     const first = await runUsers(doc);
     const moved = { ...doc, data: patched(doc.data, first.firestore.of('patchDoc')[0].args) };
 
-    expect(Object.keys(moved.data.connections.google), 'the first run keyed the records').toStrictEqual(['google-sub-1']);
+    assert.deepStrictEqual(Object.keys(moved.data.connections.google), ['google-sub-1'], 'the first run keyed the records');
 
     const { result, firestore } = await runUsers(moved);
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations(), 'a document in the keyed shape is never rewritten').toStrictEqual([]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), [], 'a document in the keyed shape is never rewritten');
   });
 
   test('#1061: users: a record already keyed by its identity id is left alone', async () => {
@@ -912,13 +913,13 @@ describe('migrations', () => {
 
     const { result, firestore } = await runUsers(doc);
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').length, 'the old record beside them is written').toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(firestore.of('patchDoc').length, 1, 'the old record beside them is written');
 
     const after = patched(doc.data, firestore.of('patchDoc')[0].args).connections;
 
-    expect(after.google, 'the keyed accounts are untouched').toStrictEqual(doc.data.connections.google);
-    expect(after.discord, 'while the old record beside them moves').toStrictEqual({ 'discord-1': doc.data.connections.discord });
+    assert.deepStrictEqual(after.google, doc.data.connections.google, 'the keyed accounts are untouched');
+    assert.deepStrictEqual(after.discord, { 'discord-1': doc.data.connections.discord }, 'while the old record beside them moves');
   });
 
   test('#1061: users: an old record with no identity id is dropped, and the log names the user and the provider', async (t) => {
@@ -929,17 +930,17 @@ describe('migrations', () => {
 
     const { result, firestore } = await runUsers(doc);
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').length, 'one write for the document').toBe(1);
-    expect(patched(doc.data, firestore.of('patchDoc')[0].args).connections, 'the record no route could address is gone, never keyed and never left one level up').toStrictEqual({
+    assert.strictEqual(result.status, 'success');
+    assert.strictEqual(firestore.of('patchDoc').length, 1, 'one write for the document');
+    assert.deepStrictEqual(patched(doc.data, firestore.of('patchDoc')[0].args).connections, {
       google: { 'google-sub-1': GOOGLE_RECORD() },
-    });
+    }, 'the record no route could address is gone, never keyed and never left one level up');
 
     const lines = () => printed.mock.calls.map((call) => call.arguments.join(' ').replace(/\x1b\[[0-9;]*m/g, ''));
     const dropLines = () => lines().filter((line) => line.includes('uid-1') && line.includes('discord'));
 
-    expect(dropLines().length, `one log line names the user and the provider: ${lines().join(' | ')}`).toBe(1);
-    expect(dropLines()[0].includes('Dropped connections.discord'), `with --execute it says the record was dropped: ${dropLines()[0]}`).toBeTruthy();
+    assert.strictEqual(dropLines().length, 1, `one log line names the user and the provider: ${lines().join(' | ')}`);
+    assert.ok(dropLines()[0].includes('Dropped connections.discord'), `with --execute it says the record was dropped: ${dropLines()[0]}`);
 
     // The audit computes the same drop and says it only would
     printed.mock.resetCalls();
@@ -948,9 +949,9 @@ describe('migrations', () => {
 
     const audited = await runUsers(audit, { execute: false });
 
-    expect(audited.firestore.mutations(), 'the audit writes nothing').toStrictEqual([]);
-    expect(dropLines().length, `the audit names the user and the provider too: ${lines().join(' | ')}`).toBe(1);
-    expect(dropLines()[0].includes('Would drop connections.discord'), `in the audit's own words: ${dropLines()[0]}`).toBeTruthy();
+    assert.deepStrictEqual(audited.firestore.mutations(), [], 'the audit writes nothing');
+    assert.strictEqual(dropLines().length, 1, `the audit names the user and the provider too: ${lines().join(' | ')}`);
+    assert.ok(dropLines()[0].includes('Would drop connections.discord'), `in the audit's own words: ${dropLines()[0]}`);
   });
 
   test('#1061: users: a ghost entry with no token beside a keyed account keeps the account', async () => {
@@ -960,12 +961,12 @@ describe('migrations', () => {
 
     const { result, firestore } = await runUsers(doc);
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
 
     const patches = firestore.of('patchDoc');
     const after = patches.length ? patched(doc.data, patches[0].args).connections : doc.data.connections;
 
-    expect(after.google['google-sub-1'], 'the valid account is kept where it is').toStrictEqual(GOOGLE_RECORD());
+    assert.deepStrictEqual(after.google['google-sub-1'], GOOGLE_RECORD(), 'the valid account is kept where it is');
   });
 
   test('#1061: users: an account connected beside the old fields before the migration ends as a sibling', async () => {
@@ -977,10 +978,10 @@ describe('migrations', () => {
 
     const { result, firestore } = await runUsers(doc);
 
-    expect(result.status).toBe('success');
-    expect(patched(doc.data, firestore.of('patchDoc')[0].args).connections, 'the old record moves under its id, and the fresh account stays its sibling').toStrictEqual({
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(patched(doc.data, firestore.of('patchDoc')[0].args).connections, {
       google: { 'google-sub-1': GOOGLE_RECORD(), 'google-sub-2': fresh },
-    });
+    }, 'the old record moves under its id, and the fresh account stays its sibling');
   });
 
   test('#1061: users: the same identity reconnected before the migration keeps only the fresh record', async (t) => {
@@ -992,14 +993,14 @@ describe('migrations', () => {
 
     const { result, firestore } = await runUsers(doc);
 
-    expect(result.status).toBe('success');
-    expect(patched(doc.data, firestore.of('patchDoc')[0].args).connections, 'the reconnect wins, and none of the stale fields survive').toStrictEqual({
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(patched(doc.data, firestore.of('patchDoc')[0].args).connections, {
       google: { 'google-sub-1': fresh },
-    });
+    }, 'the reconnect wins, and none of the stale fields survive');
 
     const lines = printed.mock.calls.map((call) => call.arguments.join(' ').replace(/\x1b\[[0-9;]*m/g, ''));
 
-    expect(lines.some((line) => line.includes('Dropped connections.google') && line.includes('uid-1')), `the stale record's drop is logged: ${lines.join(' | ')}`).toBeTruthy();
+    assert.ok(lines.some((line) => line.includes('Dropped connections.google') && line.includes('uid-1')), `the stale record's drop is logged: ${lines.join(' | ')}`);
   });
 
   test('users: usage period → monthly migration and zero-total cleanup in one pinned patch', async () => {
@@ -1014,8 +1015,8 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       { usage: { requests: { total: 5, monthly: 4, daily: 0 } } },
       ['usage.requests', 'usage.old'],
@@ -1033,9 +1034,9 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('getDoc').map((c) => c.args)).toStrictEqual([['users/uid-referrer']]);
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('getDoc').map((c) => c.args), [['users/uid-referrer']]);
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       { attribution: { affiliate: { code: 'REF4567' } } },
       ['attribution.affiliate.code', 'affiliate.referrer'],
@@ -1051,13 +1052,13 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       { attribution: { first: foldedTouch(), last: foldedTouch() } },
       ['attribution.first', 'attribution.last', 'attribution.utm'],
     ]]);
-    expect(result.output.users.validDocs).toBe(1);
+    assert.strictEqual(result.output.users.validDocs, 1);
   });
 
   test('users: the defaults backfill never re-injects the legacy utm blob or empty touch husks', async () => {
@@ -1068,12 +1069,12 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
+    assert.strictEqual(result.status, 'success');
     const [, sets] = firestore.of('patchDoc')[0].args;
-    expect(sets.attribution.utm).toBe(undefined);
-    expect(sets.attribution.first).toStrictEqual({ referrer: null, url: null, page: null, timestamp: null });
-    expect(sets.attribution.last).toStrictEqual({ referrer: null, url: null, page: null, timestamp: null });
-    expect(result.output.users.validDocs).toBe(1);
+    assert.strictEqual(sets.attribution.utm, undefined);
+    assert.deepStrictEqual(sets.attribution.first, { referrer: null, url: null, page: null, timestamp: null });
+    assert.deepStrictEqual(sets.attribution.last, { referrer: null, url: null, page: null, timestamp: null });
+    assert.strictEqual(result.output.users.validDocs, 1);
   });
 
   test('users: a blob with no affiliate is absorbed into one attribution set, blob and all', async () => {
@@ -1088,8 +1089,8 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'users/uid-1',
       {
         attribution: {
@@ -1100,7 +1101,7 @@ describe('migrations', () => {
       },
       ['attribution'],
     ]]);
-    expect(result.output.users.validDocs).toBe(1);
+    assert.strictEqual(result.output.users.validDocs, 1);
   });
 
   test('users: a doc already carrying the touch shape keeps it (no re-fold, no mutation)', async () => {
@@ -1112,9 +1113,9 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: 'users', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations()).toStrictEqual([]);
-    expect(result.output.users.validDocs).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), []);
+    assert.strictEqual(result.output.users.validDocs, 1);
   });
 
   test('users: the default pass plans the backfill and the orphan delete without mutating', async () => {
@@ -1127,10 +1128,10 @@ describe('migrations', () => {
       auth, firestore, options: { migration: 'users' },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations()).toStrictEqual([]);
-    expect(result.output.users.docsFixed).toBe(1);
-    expect(result.output.users.docsDeleted).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), []);
+    assert.strictEqual(result.output.users.docsFixed, 1);
+    assert.strictEqual(result.output.users.docsDeleted, 1);
   });
 
   test('orders: the legacy utm blob folds into first/last on payments-orders', async () => {
@@ -1140,14 +1141,14 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'orders', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('countDocs').map((c) => c.args)).toStrictEqual([['payments-orders']]);
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([[
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('countDocs').map((c) => c.args), [['payments-orders']]);
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [[
       'payments-orders/order-1',
       { attribution: { first: foldedTouch(), last: foldedTouch() } },
       ['attribution.first', 'attribution.last', 'attribution.utm'],
     ]]);
-    expect(result.output['payments-orders'].docsFixed).toBe(1);
+    assert.strictEqual(result.output['payments-orders'].docsFixed, 1);
   });
 
   test('orders: a rebuilt order and one with no attribution are zero-mutation no-ops', async () => {
@@ -1159,10 +1160,10 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'orders', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations()).toStrictEqual([]);
-    expect(result.output['payments-orders'].totalDocs).toBe(2);
-    expect(result.output['payments-orders'].docsFixed).toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), []);
+    assert.strictEqual(result.output['payments-orders'].totalDocs, 2);
+    assert.strictEqual(result.output['payments-orders'].docsFixed, 0);
   });
 
   test('orders: the default pass is the audit — the fold is counted and snapshotted, nothing is written', async () => {
@@ -1173,15 +1174,15 @@ describe('migrations', () => {
       root, auth: fakeAuth({}), firestore, options: { migration: 'orders' },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations()).toStrictEqual([]);
-    expect(result.output['payments-orders'].totalDocs).toBe(2);
-    expect(result.output['payments-orders'].docsFixed).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), []);
+    assert.strictEqual(result.output['payments-orders'].totalDocs, 2);
+    assert.strictEqual(result.output['payments-orders'].docsFixed, 1);
 
     const summaryPath = jetpack.find(join(root, '.omega', 'migrations', 'payments-orders'), { matching: '_summary.json' })[0];
     const summary = jetpack.read(summaryPath, 'json');
-    expect(summary.execute).toBe(false);
-    expect(summary.stats.docsFixed).toBe(1);
+    assert.strictEqual(summary.execute, false);
+    assert.strictEqual(summary.stats.docsFixed, 1);
   });
 
   test('payments-intents: the legacy utm blob folds into first/last and affiliate is untouched', async () => {
@@ -1191,15 +1192,15 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'payments-intents', execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('countDocs').map((c) => c.args)).toStrictEqual([['payments-intents']]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('countDocs').map((c) => c.args), [['payments-intents']]);
 
     const [docPath, sets, fieldPaths] = firestore.of('patchDoc')[0].args;
-    expect(docPath).toBe('payments-intents/intent-1');
-    expect(fieldPaths).toStrictEqual(['attribution.first', 'attribution.last', 'attribution.utm']);
-    expect(sets.attribution.affiliate).toBe(undefined);
-    expect(sets.attribution.first).toStrictEqual(foldedTouch());
-    expect(result.output['payments-intents'].docsFixed).toBe(1);
+    assert.strictEqual(docPath, 'payments-intents/intent-1');
+    assert.deepStrictEqual(fieldPaths, ['attribution.first', 'attribution.last', 'attribution.utm']);
+    assert.strictEqual(sets.attribution.affiliate, undefined);
+    assert.deepStrictEqual(sets.attribution.first, foldedTouch());
+    assert.strictEqual(result.output['payments-intents'].docsFixed, 1);
   });
 
   test('payments-intents: trackingConsent is never synthesized by the fold', async () => {
@@ -1210,8 +1211,8 @@ describe('migrations', () => {
     });
 
     const [, sets, fieldPaths] = firestore.of('patchDoc')[0].args;
-    expect(sets.trackingConsent).toBe(undefined);
-    expect(fieldPaths.includes('trackingConsent')).toBe(false);
+    assert.strictEqual(sets.trackingConsent, undefined);
+    assert.strictEqual(fieldPaths.includes('trackingConsent'), false);
   });
 
   test('payment-provider: the stored word moves on every collection, at that collection’s own path', async () => {
@@ -1223,8 +1224,8 @@ describe('migrations', () => {
       'payments-disputes': [providerDoc('payments-disputes', 'alert-1', { provider: 'chargeblast', alert: { processor: 'stripe' } })],
     }, { options: { execute: true } });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('patchDoc').map((c) => c.args)).toStrictEqual([
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('patchDoc').map((c) => c.args), [
       ['users/uid-1', { subscription: { payment: { provider: 'stripe' } } }, ['subscription.payment.provider', 'subscription.payment.processor']],
       ['payments-orders/order-1', { provider: 'paypal' }, ['provider', 'processor']],
       ['payments-intents/intent-1', { provider: 'chargebee' }, ['provider', 'processor']],
@@ -1234,10 +1235,10 @@ describe('migrations', () => {
 
     // The dispute doc's own top-level `provider` (the ALERT source, chargeblast)
     // is a different field and is never in the mask
-    expect(firestore.of('patchDoc')[4].args[1].provider).toBe(undefined);
+    assert.strictEqual(firestore.of('patchDoc')[4].args[1].provider, undefined);
 
     for (const collection of ['users', 'payments-orders', 'payments-intents', 'payments-webhooks', 'payments-disputes']) {
-      expect(result.output[`payment-provider:${collection}`].docsFixed, `${collection} fixed one doc`).toBe(1);
+      assert.strictEqual(result.output[`payment-provider:${collection}`].docsFixed, 1, `${collection} fixed one doc`);
     }
   });
 
@@ -1246,7 +1247,7 @@ describe('migrations', () => {
       users: [providerDoc('users', 'uid-free', { subscription: { payment: { processor: null } } })],
     }, { options: { execute: true } });
 
-    expect(firestore.of('patchDoc')[0].args).toStrictEqual([
+    assert.deepStrictEqual(firestore.of('patchDoc')[0].args, [
       'users/uid-free',
       { subscription: { payment: { provider: null } } },
       ['subscription.payment.provider', 'subscription.payment.processor'],
@@ -1258,7 +1259,7 @@ describe('migrations', () => {
       'payments-orders': [providerDoc('payments-orders', 'order-both', { provider: 'stripe', processor: 'paypal' })],
     }, { options: { execute: true } });
 
-    expect(firestore.of('patchDoc')[0].args).toStrictEqual(['payments-orders/order-both', {}, ['processor']]);
+    assert.deepStrictEqual(firestore.of('patchDoc')[0].args, ['payments-orders/order-both', {}, ['processor']]);
   });
 
   test('payment-provider: a converged brand is a zero-mutation no-op on every collection', async () => {
@@ -1270,10 +1271,10 @@ describe('migrations', () => {
       'payments-disputes': [providerDoc('payments-disputes', 'alert-1', { provider: 'chargeblast', alert: { provider: 'stripe' } })],
     }, { options: { execute: true } });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations()).toStrictEqual([]);
-    expect(result.output['payment-provider:users'].totalDocs).toBe(1);
-    expect(result.output['payment-provider:users'].docsFixed).toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), []);
+    assert.strictEqual(result.output['payment-provider:users'].totalDocs, 1);
+    assert.strictEqual(result.output['payment-provider:users'].docsFixed, 0);
   });
 
   test('payment-provider: a doc with no payment field at all is untouched', async () => {
@@ -1281,9 +1282,9 @@ describe('migrations', () => {
       users: [providerDoc('users', 'uid-bare', { subscription: {} })],
     }, { options: { execute: true } });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations()).toStrictEqual([]);
-    expect(result.output['payment-provider:users'].docsFixed).toBe(0);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), []);
+    assert.strictEqual(result.output['payment-provider:users'].docsFixed, 0);
   });
 
   test('payment-provider: the default pass is the audit — counted and snapshotted, nothing written', async () => {
@@ -1295,15 +1296,15 @@ describe('migrations', () => {
       ],
     }, { root });
 
-    expect(result.status).toBe('success');
-    expect(firestore.mutations(), 'the audit writes nothing').toStrictEqual([]);
-    expect(result.output['payment-provider:payments-orders'].totalDocs).toBe(2);
-    expect(result.output['payment-provider:payments-orders'].docsFixed, 'and still counts what it WOULD change').toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.mutations(), [], 'the audit writes nothing');
+    assert.strictEqual(result.output['payment-provider:payments-orders'].totalDocs, 2);
+    assert.strictEqual(result.output['payment-provider:payments-orders'].docsFixed, 1, 'and still counts what it WOULD change');
 
     const summaryPath = jetpack.find(join(root, '.omega', 'migrations', 'payments-orders'), { matching: '_summary.json' })[0];
     const summary = jetpack.read(summaryPath, 'json');
-    expect(summary.execute).toBe(false);
-    expect(summary.stats.docsFixed).toBe(1);
+    assert.strictEqual(summary.execute, false);
+    assert.strictEqual(summary.stats.docsFixed, 1);
   });
 
   // ─── Runner mechanics: --migration (all), --ids, --limit, pagination ─────────
@@ -1325,14 +1326,14 @@ describe('migrations', () => {
       auth: fakeAuth({ getUser: USER_RECORD }), firestore, options: { migration: true, execute: true },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('countDocs').map((c) => c.args)).toStrictEqual([
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('countDocs').map((c) => c.args), [
       ['notifications'], ['users'], ['payments-orders'], ['payments-intents'],
       // then payment-provider's own sweep of all five payment-touching collections
       ['users'], ['payments-orders'], ['payments-intents'], ['payments-webhooks'], ['payments-disputes'],
     ]);
-    expect(firestore.mutations()).toStrictEqual([]);
-    expect(Object.keys(result.output)).toStrictEqual([
+    assert.deepStrictEqual(firestore.mutations(), []);
+    assert.deepStrictEqual(Object.keys(result.output), [
       // The folder shape comes first: nothing to rename under the fixture root,
       // and no retired platform key in its config either
       'targetsRename', 'platformNames',
@@ -1353,11 +1354,11 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'notifications', ids: 'notif-1,missing' },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('getDocWithMeta').map((c) => c.args)).toStrictEqual([['notifications/notif-1'], ['notifications/missing']]);
-    expect(firestore.of('countDocs')).toStrictEqual([]);
-    expect(firestore.of('listDocs')).toStrictEqual([]);
-    expect(result.output.notifications.totalDocs).toBe(1);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('getDocWithMeta').map((c) => c.args), [['notifications/notif-1'], ['notifications/missing']]);
+    assert.deepStrictEqual(firestore.of('countDocs'), []);
+    assert.deepStrictEqual(firestore.of('listDocs'), []);
+    assert.strictEqual(result.output.notifications.totalDocs, 1);
   });
 
   test('migrations: --limit caps processed docs and the page size', async () => {
@@ -1368,9 +1369,9 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'notifications', limit: 2 },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('listDocs').map((c) => c.args)).toStrictEqual([['notifications', { pageSize: 2, pageToken: null }]]);
-    expect(result.output.notifications.totalDocs).toBe(2);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('listDocs').map((c) => c.args), [['notifications', { pageSize: 2, pageToken: null }]]);
+    assert.strictEqual(result.output.notifications.totalDocs, 2);
   });
 
   test('migrations: --limit arrives from the CLI as a STRING, and "0" is no limit (#920)', async () => {
@@ -1381,14 +1382,14 @@ describe('migrations', () => {
     const capped = await runService(brandConfig(), {
       auth: fakeAuth({}), firestore: collectionOf(docs), options: { migration: 'notifications', limit: '2' },
     });
-    expect(capped.output.notifications.totalDocs).toBe(2);
+    assert.strictEqual(capped.output.notifications.totalDocs, 2);
 
     const firestore = collectionOf(docs);
     const unlimited = await runService(brandConfig(), {
       auth: fakeAuth({}), firestore, options: { migration: 'notifications', limit: '0' },
     });
-    expect(unlimited.output.notifications.totalDocs, '--limit 0 processes everything').toBe(3);
-    expect(firestore.of('listDocs').map((c) => c.args)).toStrictEqual([['notifications', { pageSize: 500, pageToken: null }]]);
+    assert.strictEqual(unlimited.output.notifications.totalDocs, 3, '--limit 0 processes everything');
+    assert.deepStrictEqual(firestore.of('listDocs').map((c) => c.args), [['notifications', { pageSize: 500, pageToken: null }]]);
   });
 
   test('migrations: pagination follows nextPageToken across pages', async () => {
@@ -1403,12 +1404,12 @@ describe('migrations', () => {
       auth: fakeAuth({}), firestore, options: { migration: 'notifications' },
     });
 
-    expect(result.status).toBe('success');
-    expect(firestore.of('listDocs').map((c) => c.args)).toStrictEqual([
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(firestore.of('listDocs').map((c) => c.args), [
       ['notifications', { pageSize: 500, pageToken: null }],
       ['notifications', { pageSize: 500, pageToken: 'page-2' }],
     ]);
-    expect(result.output.notifications.totalDocs).toBe(2);
+    assert.strictEqual(result.output.notifications.totalDocs, 2);
   });
 
   test('state-retirement: every state key is either moved to a named home or explicitly dropped', () => {
@@ -1416,31 +1417,31 @@ describe('migrations', () => {
     const by = (from) => moves.find((move) => move.from === from);
 
     // Public ids + confirmations → config, in the #425 provider shape
-    expect(by('edge.zoneId')).toStrictEqual({ from: 'edge.zoneId', config: 'edge.providers.cloudflare.zone', value: 'zone-abc' });
-    expect(by('search.gaLinked').config).toBe('search.providers.searchConsole.gaLinked');
-    expect(by('analytics.streams.backend.measurementId').config).toBe('targets.backend.analytics.providers.google.id');
-    expect(by('payment.radarConfirmed').config).toBe('payment.providers.stripe.radarConfirmed');
-    expect(by('payment.stripeProducts.premium').config).toBe('payment.products[id=premium].stripe.productId');
-    expect(by('payment.paypalProducts.premium').config).toBe('payment.products[id=premium].paypal.productId');
-    expect(by('cloud.sdkConfig.apiKey').config).toBe('cloud.config.apiKey');
-    expect(by('cloud.authentication.oauthRedirectsConfigured').config).toBe('cloud.oauthRedirectsConfigured');
-    expect(by('cloud.cloudMessaging.vapidPublicKey').config).toBe('cloud.messaging.vapidKey');
-    expect(by('campaigns.listId').config).toBe('marketing.campaigns.providers.sendgrid.listId');
-    expect(by('newsletter.publicationId').config).toBe('marketing.newsletter.providers.beehiiv.publicationId');
-    expect(by('monitoring.org').config).toBe('monitoring.providers.sentry.org');
-    expect(by('captcha.domainsConfirmed').value).toStrictEqual(['fixture-brand.test', 'www.fixture-brand.test']);
+    assert.deepStrictEqual(by('edge.zoneId'), { from: 'edge.zoneId', config: 'edge.providers.cloudflare.zone', value: 'zone-abc' });
+    assert.strictEqual(by('search.gaLinked').config, 'search.providers.searchConsole.gaLinked');
+    assert.strictEqual(by('analytics.streams.backend.measurementId').config, 'targets.backend.analytics.providers.google.id');
+    assert.strictEqual(by('payment.radarConfirmed').config, 'payment.providers.stripe.radarConfirmed');
+    assert.strictEqual(by('payment.stripeProducts.premium').config, 'payment.products[id=premium].stripe.productId');
+    assert.strictEqual(by('payment.paypalProducts.premium').config, 'payment.products[id=premium].paypal.productId');
+    assert.strictEqual(by('cloud.sdkConfig.apiKey').config, 'cloud.config.apiKey');
+    assert.strictEqual(by('cloud.authentication.oauthRedirectsConfigured').config, 'cloud.oauthRedirectsConfigured');
+    assert.strictEqual(by('cloud.cloudMessaging.vapidPublicKey').config, 'cloud.messaging.vapidKey');
+    assert.strictEqual(by('campaigns.listId').config, 'marketing.campaigns.providers.sendgrid.listId');
+    assert.strictEqual(by('newsletter.publicationId').config, 'marketing.newsletter.providers.beehiiv.publicationId');
+    assert.strictEqual(by('monitoring.org').config, 'monitoring.providers.sentry.org');
+    assert.deepStrictEqual(by('captcha.domainsConfirmed').value, ['fixture-brand.test', 'www.fixture-brand.test']);
 
     // Secrets → the brand .env, per target, NEVER config (the loader hard-fails
     // secret-shaped keys)
-    expect(by('analytics.streams.web.apiSecret').env).toBe('GOOGLE_ANALYTICS_SECRET_WEB');
-    expect(by('analytics.streams.backend.apiSecret').env).toBe('GOOGLE_ANALYTICS_SECRET_BACKEND');
-    expect(by('cloud.cloudMessaging.vapidPrivateKey').env).toBe('VAPID_PRIVATE_KEY');
-    expect(moves.every((move) => !move.config || !/secret$|privateKey$/i.test(move.config.split('.').pop()))).toBeTruthy();
+    assert.strictEqual(by('analytics.streams.web.apiSecret').env, 'GOOGLE_ANALYTICS_SECRET_WEB');
+    assert.strictEqual(by('analytics.streams.backend.apiSecret').env, 'GOOGLE_ANALYTICS_SECRET_BACKEND');
+    assert.strictEqual(by('cloud.cloudMessaging.vapidPrivateKey').env, 'VAPID_PRIVATE_KEY');
+    assert.ok(moves.every((move) => !move.config || !/secret$|privateKey$/i.test(move.config.split('.').pop())));
 
     // A false confirmation is the ABSENCE of a fact, and an empty string would
     // erase a real config value
-    expect(by('payment.disputesConfirmed')).toBe(undefined);
-    expect(by('cloud.sdkConfig.measurementId')).toBe(undefined);
+    assert.strictEqual(by('payment.disputesConfirmed'), undefined);
+    assert.strictEqual(by('cloud.sdkConfig.measurementId'), undefined);
 
     // Re-derived on the next run: nothing claims a home for them
     for (const derived of [
@@ -1448,7 +1449,7 @@ describe('migrations', () => {
       'analytics.firebaseLink.linked', 'payment.stripeAccountId', 'cloud.billing.enabled',
       'campaigns.listName', 'monitoring.projectMap.web.slug',
     ]) {
-      expect(by(derived), `${derived} should not be moved`).toBe(undefined);
+      assert.strictEqual(by(derived), undefined, `${derived} should not be moved`);
     }
   });
 
@@ -1460,9 +1461,9 @@ describe('migrations', () => {
     }, RETIREMENT_CONFIG);
 
     const by = (from) => moves.find((move) => move.from === from);
-    expect(by('analytics.streams.website.measurementId').config).toBe('targets.web.analytics.providers.google.id');
-    expect(by('analytics.streams.website.apiSecret').env).toBe('GOOGLE_ANALYTICS_SECRET_WEB');
-    expect(moves.every((move) => !(move.config || '').startsWith('targets.website')), 'no move composes targets.website').toBeTruthy();
+    assert.strictEqual(by('analytics.streams.website.measurementId').config, 'targets.web.analytics.providers.google.id');
+    assert.strictEqual(by('analytics.streams.website.apiSecret').env, 'GOOGLE_ANALYTICS_SECRET_WEB');
+    assert.ok(moves.every((move) => !(move.config || '').startsWith('targets.website')), 'no move composes targets.website');
   });
 
   test('state-retirement: a brand that DECLARES `website` keeps its own name (#886)', () => {
@@ -1473,10 +1474,10 @@ describe('migrations', () => {
     }, { targets: { website: { type: 'web' } } });
 
     const by = (from) => moves.find((move) => move.from === from);
-    expect(by('analytics.streams.website.measurementId').config).toBe('targets.website.analytics.providers.google.id');
+    assert.strictEqual(by('analytics.streams.website.measurementId').config, 'targets.website.analytics.providers.google.id');
     // The .env key is the env schema's, spelled per TYPE (#678): only
     // GOOGLE_ANALYTICS_SECRET_WEB is declared for a web stream
-    expect(by('analytics.streams.website.apiSecret').env).toBe('GOOGLE_ANALYTICS_SECRET_WEB');
+    assert.strictEqual(by('analytics.streams.website.apiSecret').env, 'GOOGLE_ANALYTICS_SECRET_WEB');
   });
 
   test('state-retirement: an audit run reports the plan and writes nothing', async () => {
@@ -1485,14 +1486,14 @@ describe('migrations', () => {
 
     const result = await runRetirement(root);
 
-    expect(result.output.stateRetirement.audit).toBe(true);
-    expect(result.output.stateRetirement.config.includes('edge.providers.cloudflare.zone')).toBeTruthy();
-    expect(result.output.stateRetirement.env).toStrictEqual(['GOOGLE_ANALYTICS_SECRET_WEB', 'GOOGLE_ANALYTICS_SECRET_BACKEND', 'VAPID_PRIVATE_KEY']);
-    expect(result.output.stateRetirement.dropped.includes('payment.stripeAccountId')).toBeTruthy();
+    assert.strictEqual(result.output.stateRetirement.audit, true);
+    assert.ok(result.output.stateRetirement.config.includes('edge.providers.cloudflare.zone'));
+    assert.deepStrictEqual(result.output.stateRetirement.env, ['GOOGLE_ANALYTICS_SECRET_WEB', 'GOOGLE_ANALYTICS_SECRET_BACKEND', 'VAPID_PRIVATE_KEY']);
+    assert.ok(result.output.stateRetirement.dropped.includes('payment.stripeAccountId'));
 
-    expect(jetpack.read(join(root, 'config', 'omega.json5'))).toBe(configBefore);
-    expect(jetpack.exists(join(root, '.env'))).toBe(false);
-    expect(jetpack.exists(join(root, '.omega', 'state.json'))).toBeTruthy();
+    assert.strictEqual(jetpack.read(join(root, 'config', 'omega.json5')), configBefore);
+    assert.strictEqual(jetpack.exists(join(root, '.env')), false);
+    assert.ok(jetpack.exists(join(root, '.omega', 'state.json')));
   });
 
   test('state-retirement: --execute lands both homes, deletes the file, and re-runs clean', async () => {
@@ -1504,27 +1505,27 @@ describe('migrations', () => {
     const result = await runRetirement(root, { execute: true });
 
     const config = jetpack.read(join(root, 'config', 'omega.json5'));
-    expect(config).toMatch(/zone: "zone-abc"/);
-    expect(config).toMatch(/gaLinked: true/);
-    expect(config).toMatch(/radarConfirmed: true/);
-    expect(config).toMatch(/oauthRedirectsConfigured: true/);
-    expect(config).toMatch(/vapidKey: "B-public"/);
-    expect(config).toMatch(/org: "fixture-org"/);
+    assert.match(config, /zone: "zone-abc"/);
+    assert.match(config, /gaLinked: true/);
+    assert.match(config, /radarConfirmed: true/);
+    assert.match(config, /oauthRedirectsConfigured: true/);
+    assert.match(config, /vapidKey: "B-public"/);
+    assert.match(config, /org: "fixture-org"/);
     // Secrets are NOT in config
-    expect(!config.includes('web-secret')).toBeTruthy();
-    expect(!config.includes('private-half')).toBeTruthy();
+    assert.ok(!config.includes('web-secret'));
+    assert.ok(!config.includes('private-half'));
 
     const env = jetpack.read(join(root, '.env'));
-    expect(env).toMatch(/GOOGLE_ANALYTICS_SECRET_WEB="web-secret"/);
-    expect(env).toMatch(/GOOGLE_ANALYTICS_SECRET_BACKEND="api-secret"/);
-    expect(env).toMatch(/VAPID_PRIVATE_KEY="private-half"/);
+    assert.match(env, /GOOGLE_ANALYTICS_SECRET_WEB="web-secret"/);
+    assert.match(env, /GOOGLE_ANALYTICS_SECRET_BACKEND="api-secret"/);
+    assert.match(env, /VAPID_PRIVATE_KEY="private-half"/);
 
-    expect(jetpack.exists(join(root, '.omega', 'state.json'))).toBe(false);
-    expect(result.output.stateRetirement.audit).toBe(undefined);
+    assert.strictEqual(jetpack.exists(join(root, '.omega', 'state.json')), false);
+    assert.strictEqual(result.output.stateRetirement.audit, undefined);
 
     // Idempotent: the second run has nothing to do
     const again = await runRetirement(root, { execute: true });
-    expect(again.output.stateRetirement).toStrictEqual({ retired: true });
+    assert.deepStrictEqual(again.output.stateRetirement, { retired: true });
   });
 
   test('state-retirement: the devkit deploy record survives — the file is trimmed, not deleted', async () => {
@@ -1533,15 +1534,15 @@ describe('migrations', () => {
 
     const result = await runRetirement(root, { execute: true });
 
-    expect(jetpack.read(join(root, '.omega', 'state.json'), 'json')).toStrictEqual({ deploy });
-    expect(result.output.stateRetirement.kept).toStrictEqual(['deploy']);
+    assert.deepStrictEqual(jetpack.read(join(root, '.omega', 'state.json'), 'json'), { deploy });
+    assert.deepStrictEqual(result.output.stateRetirement.kept, ['deploy']);
     // and it is never reported as a dropped fact
-    expect(result.output.stateRetirement.dropped.every((path) => !path.startsWith('deploy'))).toBeTruthy();
+    assert.ok(result.output.stateRetirement.dropped.every((path) => !path.startsWith('deploy')));
 
     // A trimmed file is already retired — the re-run leaves it alone
     const again = await runRetirement(root, { execute: true });
-    expect(again.output.stateRetirement).toStrictEqual({ retired: true, kept: ['deploy'] });
-    expect(jetpack.read(join(root, '.omega', 'state.json'), 'json')).toStrictEqual({ deploy });
+    assert.deepStrictEqual(again.output.stateRetirement, { retired: true, kept: ['deploy'] });
+    assert.deepStrictEqual(jetpack.read(join(root, '.omega', 'state.json'), 'json'), { deploy });
   });
 
   test('state-retirement: a record section it does not recognize survives untouched (#479)', async () => {
@@ -1553,12 +1554,12 @@ describe('migrations', () => {
 
     // The retired CONTENT moves out; state.json lives on as the record file, and
     // this migration owns only the sections it retires
-    expect(jetpack.read(join(root, '.omega', 'state.json'), 'json')).toStrictEqual({ deploy, install });
-    expect(result.output.stateRetirement.kept.sort()).toStrictEqual(['deploy', 'install']);
-    expect(result.output.stateRetirement.dropped.every((path) => !path.startsWith('install')), 'an unrecognized section is never a dropped fact').toBeTruthy();
+    assert.deepStrictEqual(jetpack.read(join(root, '.omega', 'state.json'), 'json'), { deploy, install });
+    assert.deepStrictEqual(result.output.stateRetirement.kept.sort(), ['deploy', 'install']);
+    assert.ok(result.output.stateRetirement.dropped.every((path) => !path.startsWith('install')), 'an unrecognized section is never a dropped fact');
 
     const again = await runRetirement(root, { execute: true });
-    expect(again.output.stateRetirement).toStrictEqual({ retired: true, kept: ['deploy', 'install'] });
+    assert.deepStrictEqual(again.output.stateRetirement, { retired: true, kept: ['deploy', 'install'] });
   });
 
   test('targets-rename: the default run audits — the plan is reported, nothing moves', async () => {
@@ -1567,14 +1568,14 @@ describe('migrations', () => {
 
     const result = await runRename(root);
 
-    expect(result.output.targetsRename.audit).toBe(true);
-    expect(result.output.targetsRename.folder).toBe(true);
-    expect(result.output.targetsRename.workspaces).toBe(true);
-    expect(result.output.targetsRename.targets.sort()).toStrictEqual(['backend', 'website']);
+    assert.strictEqual(result.output.targetsRename.audit, true);
+    assert.strictEqual(result.output.targetsRename.folder, true);
+    assert.strictEqual(result.output.targetsRename.workspaces, true);
+    assert.deepStrictEqual(result.output.targetsRename.targets.sort(), ['backend', 'website']);
 
-    expect(jetpack.exists(join(root, 'apps', 'website')), 'the folder is untouched').toBe('dir');
-    expect(jetpack.exists(join(root, 'targets')), 'nothing is created').toBe(false);
-    expect(jetpack.read(join(root, 'package.json')), 'the manifest is byte-identical').toBe(before);
+    assert.strictEqual(jetpack.exists(join(root, 'apps', 'website')), 'dir', 'the folder is untouched');
+    assert.strictEqual(jetpack.exists(join(root, 'targets')), false, 'nothing is created');
+    assert.strictEqual(jetpack.read(join(root, 'package.json')), before, 'the manifest is byte-identical');
   });
 
   test('targets-rename: --execute renames apps/ → targets/ once, contents and other globs intact', async () => {
@@ -1582,11 +1583,11 @@ describe('migrations', () => {
 
     const result = await runRename(root, { execute: true });
 
-    expect(result.output.targetsRename.migrated).toBe(true);
-    expect(jetpack.exists(join(root, 'apps')), 'apps/ is gone').toBe(false);
-    expect(jetpack.list(join(root, 'targets')).sort()).toStrictEqual(['backend', 'website']);
-    expect(jetpack.read(join(root, 'targets', 'website', 'package.json'), 'json').name, 'target contents travel with the folder').toBe('website');
-    expect(readManifest(root).workspaces, 'the glob flips, every other entry survives').toStrictEqual(['targets/*', 'tools/*']);
+    assert.strictEqual(result.output.targetsRename.migrated, true);
+    assert.strictEqual(jetpack.exists(join(root, 'apps')), false, 'apps/ is gone');
+    assert.deepStrictEqual(jetpack.list(join(root, 'targets')).sort(), ['backend', 'website']);
+    assert.strictEqual(jetpack.read(join(root, 'targets', 'website', 'package.json'), 'json').name, 'website', 'target contents travel with the folder');
+    assert.deepStrictEqual(readManifest(root).workspaces, ['targets/*', 'tools/*'], 'the glob flips, every other entry survives');
   });
 
   test('targets-rename: idempotent — a migrated brand re-runs as a clean no-op', async () => {
@@ -1597,9 +1598,9 @@ describe('migrations', () => {
 
     const again = await runRename(root, { execute: true });
 
-    expect(again.output.targetsRename).toStrictEqual({ migrated: false });
-    expect(jetpack.read(join(root, 'package.json')), 'the manifest is untouched').toBe(after);
-    expect(jetpack.list(join(root, 'targets'))).toStrictEqual(['website']);
+    assert.deepStrictEqual(again.output.targetsRename, { migrated: false });
+    assert.strictEqual(jetpack.read(join(root, 'package.json')), after, 'the manifest is untouched');
+    assert.deepStrictEqual(jetpack.list(join(root, 'targets')), ['website']);
   });
 
   test('targets-rename: a brand born on targets/ is never touched', async () => {
@@ -1607,30 +1608,30 @@ describe('migrations', () => {
 
     const result = await runRename(root, { execute: true });
 
-    expect(result.output.targetsRename).toStrictEqual({ migrated: false });
-    expect(readManifest(root).workspaces).toStrictEqual(['targets/*']);
+    assert.deepStrictEqual(result.output.targetsRename, { migrated: false });
+    assert.deepStrictEqual(readManifest(root).workspaces, ['targets/*']);
   });
 
   test('targets-rename: a hand-renamed folder still heals the workspaces glob', async () => {
     const root = stageRenameBrand({ targets: ['website'], workspaces: ['apps/*'] });
 
     const audit = await runRename(root);
-    expect(audit.output.targetsRename).toStrictEqual({ audit: true, folder: false, workspaces: true, targets: [] });
-    expect(readManifest(root).workspaces, 'the audit writes nothing').toStrictEqual(['apps/*']);
+    assert.deepStrictEqual(audit.output.targetsRename, { audit: true, folder: false, workspaces: true, targets: [] });
+    assert.deepStrictEqual(readManifest(root).workspaces, ['apps/*'], 'the audit writes nothing');
 
     const result = await runRename(root, { execute: true });
 
-    expect(result.output.targetsRename.migrated).toBe(true);
-    expect(readManifest(root).workspaces).toStrictEqual(['targets/*']);
+    assert.strictEqual(result.output.targetsRename.migrated, true);
+    assert.deepStrictEqual(readManifest(root).workspaces, ['targets/*']);
   });
 
   test('targets-rename: BOTH folders fails loudly instead of guessing', async () => {
     const root = stageRenameBrand({ apps: ['website'], targets: ['website'] });
 
-    await expect((() => runRename(root, { execute: true }))()).rejects.toThrow(/carries BOTH apps\/ and targets\//);
+    await assert.rejects((() => runRename(root, { execute: true }))(), { message: /carries BOTH apps\/ and targets\// });
 
-    expect(jetpack.exists(join(root, 'apps', 'website')), 'nothing is moved').toBe('dir');
-    expect(readManifest(root).workspaces, 'nothing is rewritten').toStrictEqual(['apps/*']);
+    assert.strictEqual(jetpack.exists(join(root, 'apps', 'website')), 'dir', 'nothing is moved');
+    assert.deepStrictEqual(readManifest(root).workspaces, ['apps/*'], 'nothing is rewritten');
   });
 
   test('platform-names: a converged brand is a clean no-op', async () => {
@@ -1640,7 +1641,7 @@ describe('migrations', () => {
 
     const result = await runPlatformNames(root, { execute: true });
 
-    expect(result.output.platformNames).toStrictEqual({ migrated: false });
+    assert.deepStrictEqual(result.output.platformNames, { migrated: false });
   });
 
   test('platform-names: the default run audits, naming every key, writing nothing', async () => {
@@ -1650,11 +1651,11 @@ describe('migrations', () => {
 
     const result = await runPlatformNames(root);
 
-    expect(result.output.platformNames.audit).toBe(true);
-    expect(result.output.platformNames.keys).toStrictEqual(['targets.desktop.platforms.win', 'targets.desktop.platforms.linux.snap']);
-    expect(result.output.platformNames.icons).toStrictEqual([root]);
-    expect(jetpack.read(join(root, 'config', 'omega.json5')), 'the file is byte-identical').toBe(before);
-    expect(jetpack.exists(join(root, 'config', 'icons', 'macos')), 'the icon dir is untouched').toBe('dir');
+    assert.strictEqual(result.output.platformNames.audit, true);
+    assert.deepStrictEqual(result.output.platformNames.keys, ['targets.desktop.platforms.win', 'targets.desktop.platforms.linux.snap']);
+    assert.deepStrictEqual(result.output.platformNames.icons, [root]);
+    assert.strictEqual(jetpack.read(join(root, 'config', 'omega.json5')), before, 'the file is byte-identical');
+    assert.strictEqual(jetpack.exists(join(root, 'config', 'icons', 'macos')), 'dir', 'the icon dir is untouched');
   });
 
   test('platform-names: --execute rewrites the keys, keeps the settings, and renames the icon dir', async () => {
@@ -1663,24 +1664,24 @@ describe('migrations', () => {
 
     const result = await runPlatformNames(root, { execute: true });
 
-    expect(result.output.platformNames.migrated).toBe(true);
+    assert.strictEqual(result.output.platformNames.migrated, true);
 
     const config = readJson5(join(root, 'config', 'omega.json5'));
     const platforms = config.targets.desktop.platforms;
-    expect(platforms.win, 'the retired key is gone: there is no dual read').toBe(undefined);
-    expect(platforms.windows, 'every setting travels').toStrictEqual({ arch: ['x64'], oneClick: false });
-    expect(platforms.linux.snap).toBe(undefined);
-    expect(platforms.linux.formats.snap, 'the snap settings move INSIDE the format, and the `enabled` flag is dropped').toStrictEqual({ channels: ['edge'], grade: 'devel' });
-    expect(platforms.linux.arch, 'the platform keeps its own install knobs').toStrictEqual(['x64']);
+    assert.strictEqual(platforms.win, undefined, 'the retired key is gone: there is no dual read');
+    assert.deepStrictEqual(platforms.windows, { arch: ['x64'], oneClick: false }, 'every setting travels');
+    assert.strictEqual(platforms.linux.snap, undefined);
+    assert.deepStrictEqual(platforms.linux.formats.snap, { channels: ['edge'], grade: 'devel' }, 'the snap settings move INSIDE the format, and the `enabled` flag is dropped');
+    assert.deepStrictEqual(platforms.linux.arch, ['x64'], 'the platform keeps its own install knobs');
 
     for (const dir of [root, join(root, 'targets', 'desktop')]) {
-      expect(jetpack.exists(join(dir, 'config', 'icons', 'macos'))).toBe(false);
-      expect(jetpack.read(join(dir, 'config', 'icons', 'mac', 'icon.png'))).toBe('png-bytes');
+      assert.strictEqual(jetpack.exists(join(dir, 'config', 'icons', 'macos')), false);
+      assert.strictEqual(jetpack.read(join(dir, 'config', 'icons', 'mac', 'icon.png')), 'png-bytes');
     }
 
     // Idempotent: the rerun finds nothing left to move
     const again = await runPlatformNames(root, { execute: true });
-    expect(again.output.platformNames).toStrictEqual({ migrated: false });
+    assert.deepStrictEqual(again.output.platformNames, { migrated: false });
   });
 
   test('platform-names: a disabled snap becomes the `false` that drops the format', async () => {
@@ -1690,9 +1691,9 @@ describe('migrations', () => {
 
     const result = await runPlatformNames(root, { execute: true });
 
-    expect(result.output.platformNames.keys).toStrictEqual(['platforms.linux.snap']);
+    assert.deepStrictEqual(result.output.platformNames.keys, ['platforms.linux.snap']);
     const config = readJson5(join(root, 'targets', 'desktop', 'config', 'omega.json5'));
-    expect(config.platforms.linux.formats.snap, 'presence is the switch, so `false` is the whole statement').toBe(false);
+    assert.strictEqual(config.platforms.linux.formats.snap, false, 'presence is the switch, so `false` is the whole statement');
   });
 
   test('platform-names: the keys are swept in EVERY file a brand owns, target files included', async () => {
@@ -1703,8 +1704,8 @@ describe('migrations', () => {
 
     const result = await runPlatformNames(root, { execute: true });
 
-    expect(result.output.platformNames.keys, 'the brand file names the key under its target, the target file at the top level').toStrictEqual(['targets.app.platforms.win', 'platforms.win']);
-    expect(readJson5(join(root, 'config', 'omega.json5')).targets.app.platforms.windows).toStrictEqual({ arch: ['x64'] });
-    expect(readJson5(join(root, 'targets', 'desktop', 'config', 'omega.json5')).platforms.windows).toStrictEqual({ oneClick: true });
+    assert.deepStrictEqual(result.output.platformNames.keys, ['targets.app.platforms.win', 'platforms.win'], 'the brand file names the key under its target, the target file at the top level');
+    assert.deepStrictEqual(readJson5(join(root, 'config', 'omega.json5')).targets.app.platforms.windows, { arch: ['x64'] });
+    assert.deepStrictEqual(readJson5(join(root, 'targets', 'desktop', 'config', 'omega.json5')).platforms.windows, { oneClick: true });
   });
 });
