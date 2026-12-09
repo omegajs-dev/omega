@@ -9,7 +9,7 @@
 // Each test builds a brand tree under .temp/ programmatically.
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, escapeRegex } = require('@omega.js/devkit/test');
 require('./_sweep-temp.js');
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -618,7 +618,7 @@ describe('ci-workflows', () => {
       '(?:      #[^\\n]*\\n)*',
       '      - name: [^\\n]+\\n',
       `        id: ${FIREWALL_STEP_ID}\\n`,
-      `        uses: ${FIREWALL_ACTION.replace('/', '\\/')}\\n`,
+      `        uses: ${escapeRegex(FIREWALL_ACTION)}\\n`,
       '        with:\\n',
       '          mode: firewall-free\\n',
       '(?:      #[^\\n]*\\n)*',

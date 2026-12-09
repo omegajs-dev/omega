@@ -14,10 +14,11 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 
-const PKG = path.resolve(__dirname, '..');
-const SCAN_ROOTS = [path.join(PKG, 'themes'), path.join(PKG, 'defaults')];
+const { WEB, CORE_DIR, THEMES_DIR } = require('./lib/web-target.js');
+const SCAN_ROOTS = [THEMES_DIR, path.join(WEB, 'defaults')];
 
 // Hotlink hosts the framework has already retired once.
 const BANNED = [/images\.unsplash\.com/, /i\.pravatar\.cc/];
@@ -43,42 +44,32 @@ function walk(dir) {
   return files;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'external-images',
-  tests: [
-    {
-      name: '#154: no packaged theme or default hotlinks an image host',
-      run: (ctx) => {
-        const sightings = [];
+describe('external-images', () => {
+  test('#154: no packaged theme or default hotlinks an image host', () => {
+    const sightings = [];
 
-        for (const file of SCAN_ROOTS.flatMap(walk)) {
-          const text = fs.readFileSync(file, 'utf8');
-          for (const pattern of BANNED) {
-            if (!pattern.test(text)) continue;
-            const line = text.split('\n').findIndex((each) => pattern.test(each)) + 1;
-            sightings.push(`${path.relative(PKG, file)}:${line} — ${pattern}`);
-          }
-        }
+    for (const file of SCAN_ROOTS.flatMap(walk)) {
+      const text = fs.readFileSync(file, 'utf8');
+      for (const pattern of BANNED) {
+        if (!pattern.test(text)) continue;
+        const line = text.split('\n').findIndex((each) => pattern.test(each)) + 1;
+        sightings.push(`${path.relative(WEB, file)}:${line}: ${pattern}`);
+      }
+    }
 
-        ctx.expect(sightings, `packaged imagery is hotlinked again:\n${sightings.join('\n')}`).toEqual([]);
-      },
-    },
+    assert.deepStrictEqual(sightings, [], `packaged imagery is hotlinked again:\n${sightings.join('\n')}`);
+  });
 
-    {
-      name: '#154: the placeholder imagery the defaults point at ships with the package',
-      run: (ctx) => {
-        const referenced = [];
-        for (const file of SCAN_ROOTS.flatMap(walk)) {
-          const text = fs.readFileSync(file, 'utf8');
-          referenced.push(...[...text.matchAll(/\/assets\/images\/core\/(\S+?\.jpg)/g)].map((match) => match[1]));
-        }
+  test('#154: the placeholder imagery the defaults point at ships with the package', () => {
+    const referenced = [];
+    for (const file of SCAN_ROOTS.flatMap(walk)) {
+      const text = fs.readFileSync(file, 'utf8');
+      referenced.push(...[...text.matchAll(/\/assets\/images\/core\/(\S+?\.jpg)/g)].map((match) => match[1]));
+    }
 
-        ctx.expect(referenced.length >= 3, 'the theme defaults ride the shipped pictures').toBeTruthy();
-        for (const rel of new Set(referenced)) {
-          ctx.expect(fs.existsSync(path.join(PKG, 'core', 'images', ...rel.split('/'))), `core/images/${rel} ships with the package`).toBeTruthy();
-        }
-      },
-    },
-  ],
+    assert.ok(referenced.length >= 3, 'the theme defaults ride the shipped pictures');
+    for (const rel of new Set(referenced)) {
+      assert.ok(fs.existsSync(path.join(CORE_DIR, 'images', ...rel.split('/'))), `core/images/${rel} ships with the package`);
+    }
+  });
 });

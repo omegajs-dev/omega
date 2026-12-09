@@ -8,7 +8,7 @@
  */
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
+const { makeTempDir } = require('../temp-dir.js');
 const Module = require('module');
 const attachLogFile = require('../attach-log-file.js');
 
@@ -20,11 +20,13 @@ const attachLogFile = require('../attach-log-file.js');
  * @returns {Promise<{ outer: string, exitCodes: number[] }>} The outer log and any process.exit codes
  */
 async function runTestVerbUnderOuterTee({ commands, prefix, positionals }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const temp = makeTempDir(prefix);
+  const dir = temp.path();
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'test-verb-fixture' }));
   const outerPath = path.join(dir, 'outer.log');
 
-  // ensureTarget scaffolds a real target; the verb destructures it at load.
+  // ensureTarget scaffolds a real target; the verb destructures it at load, so the
+  // stub rides require.cache: the verb takes no ensureTarget of its own to pass in.
   const ensurePath = require.resolve(path.join(commands, 'lib', 'ensure-target.js'));
   const cachedEnsure = require.cache[ensurePath];
   const stub = new Module(ensurePath);
@@ -36,6 +38,9 @@ async function runTestVerbUnderOuterTee({ commands, prefix, positionals }) {
   const cachedVerb = require.cache[verbPath];
   delete require.cache[verbPath];
 
+  // Each of these is process state the verb reads or writes with no seam to hand it a copy:
+  // cwd (the verb finds its project there), exitCode (exitFlushed sets it), exit (the verb ends
+  // the process), console.log (the verb prints) and CI (the tee reads process.env).
   const prior = { cwd: process.cwd(), exitCode: process.exitCode, exit: process.exit, log: console.log, CI: process.env.CI };
   const exitCodes = [];
   const restoreTee = attachLogFile.mark();
@@ -66,7 +71,7 @@ async function runTestVerbUnderOuterTee({ commands, prefix, positionals }) {
   }
 
   const outer = fs.readFileSync(outerPath, 'utf8');
-  fs.rmSync(dir, { recursive: true, force: true });
+  temp.remove();
   return { outer, exitCodes };
 }
 

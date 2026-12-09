@@ -17,9 +17,10 @@
  * HTTP GET proving the same server still answers after the reset.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const { setTimeout: delay } = require('node:timers/promises');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const { resolvePorts } = require('@omega.js/config');
 
 const { configureOmega } = require('../../src/index.js');
@@ -51,16 +52,14 @@ const SITE_DATA = {
 /**
  * The smallest app that can carry a config RESET: one consumer layout (a
  * config-time capture, so editing it forces the reset) rendering one page,
- * over a packaged layer tree the engine can resolve. Teardown is the caller's
- * — the tree must outlive the watcher, or an in-flight rebuild writes into a
- * deleted dir.
+ * over a packaged layer tree the engine can resolve. The caller's teardown puts
+ * the cwd back; the folders go at exit, so the tree outlives the watcher and no
+ * in-flight rebuild writes into a deleted dir.
  */
 function app() {
-  // realpath: the dev loop derives its paths from process.cwd(), which is the
-  // RESOLVED path — on macOS /var/folders/… is a symlink to /private/var/…
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-dev-restart-')));
+  const root = mkTmp('omega-dev-restart-');
   const src = path.join(root, 'src');
-  const packaged = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-dev-restart-pkg-')));
+  const packaged = mkTmp('omega-dev-restart-pkg-');
   // Every file written, so startDevServer can wait until the watcher arms them.
   const files = new Set();
   const write = (rel, contents) => {
@@ -95,15 +94,9 @@ function app() {
     defaultsDir: path.join(packaged, 'defaults'),
     files,
     write,
-    cleanup: () => {
-      process.chdir(cwd);
-      fs.rmSync(root, { recursive: true, force: true });
-      fs.rmSync(packaged, { recursive: true, force: true });
-    },
+    cleanup: () => process.chdir(cwd),
   };
 }
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Start the dev loop's Eleventy the way `omega dev` wires it — the same
@@ -167,76 +160,62 @@ async function startDevServer(t, fixture) {
       await waitForRebuild({ read: page, pattern, message: 'the edit landed in the rendered page', builds });
 
       for (let quiet = 0; quiet < SETTLE_QUIET_POLLS;) {
-        await sleep(POLL_MS);
+        await delay(POLL_MS);
         quiet = elev.watchManager.isBuildRunning() ? 0 : quiet + 1;
       }
     },
   };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'dev-server-restart',
-  timeout: caseTimeoutMs(),
-  tests: [
-    {
-      name: 'the dev-server options are ONE object for the session',
-      run: (ctx) => {
-        const first = devServerOptions('/tmp/site-out', 9099);
+describe('dev-server-restart', () => {
+  test('the dev-server options are ONE object for the session', { timeout: caseTimeoutMs() }, () => {
+    const first = devServerOptions('/tmp/site-out', 9099);
 
-        // toBeTruthy, not toBe: a failure here prints the message, not two
-        // dumps of an options object whose diff is every middleware closure.
-        ctx.expect(devServerOptions('/tmp/site-out', 9099) === first, 'every config reset must hand Eleventy the identical options object — a rebuilt one carries fresh middleware closures, which deepStrictEqual can only read as "changed"').toBeTruthy();
+    // assert.ok, not strictEqual: a failure here prints the message, not two
+    // dumps of an options object whose diff is every middleware closure.
+    assert.ok(devServerOptions('/tmp/site-out', 9099) === first, 'every config reset must hand Eleventy the identical options object: a rebuilt one carries fresh middleware closures, which deepStrictEqual can only read as "changed"');
 
-        // The live auth-port getter is what `omega dev` actually passes (#300), and a
-        // config reset re-evaluates the callback that closes over it — two DISTINCT
-        // getter identities must still resolve to the one cached object
-        const live = devServerOptions('/tmp/site-out-live', () => 9099);
-        ctx.expect(devServerOptions('/tmp/site-out-live', () => 9200) === live, 'a getter keys as `live`, so its identity can never restart the server').toBeTruthy();
+    // The live auth-port getter is what `omega dev` actually passes, and a
+    // config reset re-evaluates the callback that closes over it: two DISTINCT
+    // getter identities must still resolve to the one cached object
+    const live = devServerOptions('/tmp/site-out-live', () => 9099);
+    assert.ok(devServerOptions('/tmp/site-out-live', () => 9200) === live, 'a getter keys as `live`, so its identity can never restart the server');
 
-        // The dev-chrome getter the serve-time ports injection rides (#346) is the
-        // second one `omega dev` passes, and it keys exactly the same way
-        const injecting = devServerOptions('/tmp/site-out-inject', () => 9099, () => ({ ports: { auth: 9099 } }));
-        ctx.expect(devServerOptions('/tmp/site-out-inject', () => 9200, () => ({ ports: { auth: 9200 } })) === injecting, 'the injecting server is one object for the session too').toBeTruthy();
-      },
-    },
+    // The dev-chrome getter the serve-time ports injection rides is the
+    // second one `omega dev` passes, and it keys exactly the same way
+    const injecting = devServerOptions('/tmp/site-out-inject', () => 9099, () => ({ ports: { auth: 9099 } }));
+    assert.ok(devServerOptions('/tmp/site-out-inject', () => 9200, () => ({ ports: { auth: 9200 } })) === injecting, 'the injecting server is one object for the session too');
+  });
 
-    {
-      name: 'a config reset does not restart the dev server',
-      run: async (ctx) => {
-        const fixture = app();
-        const dev = await startDevServer(ctx, fixture);
+  test('a config reset does not restart the dev server', { timeout: caseTimeoutMs() }, async (t) => {
+    const fixture = app();
+    const dev = await startDevServer(t, fixture);
 
-        const devServer = dev.serve._server;
-        const socket = devServer._server;
-        let closes = 0;
-        socket.on('close', () => { closes += 1; });
+    const devServer = dev.serve._server;
+    const socket = devServer._server;
+    let closes = 0;
+    socket.on('close', () => { closes += 1; });
 
-        ctx.expect((await fetch(`http://localhost:${dev.port}/`)).status, 'the server answers before the reset').toBe(200);
+    assert.strictEqual((await fetch(`http://localhost:${dev.port}/`)).status, 200, 'the server answers before the reset');
 
-        // The consumer layout is a config-time capture, so an edit here rides the
-        // reset lane (dev-watch.test.js proves the reset itself).
-        const runsBeforeEdit = dev.configRuns.count;
-        fixture.write('_layouts/toy.html', '<main data-layout="AFTER">{{ content }}</main>');
-        await dev.settleAfter(/data-layout="AFTER"/);
+    // The consumer layout is a config-time capture, so an edit here rides the
+    // reset lane (dev-watch.serial.test.js proves the reset itself).
+    const runsBeforeEdit = dev.configRuns.count;
+    fixture.write('_layouts/toy.html', '<main data-layout="AFTER">{{ content }}</main>');
+    await dev.settleAfter(/data-layout="AFTER"/);
 
-        // EVENT-keyed, not count-keyed (#344). This asserts the edit rode the RESET
-        // lane, which is what makes every assertion below mean anything — but never
-        // how MANY resets it took. One save legitimately reaches chokidar once per
-        // registered path form (src/commands/dev.js registers two for a cwd-
-        // contained dir, on purpose and measured), and whether those events land in
-        // one throttle window or two is the machine's load, not the product: 3 !== 2
-        // was this suite's most frequent lane-only failure. The product promise is
-        // the four assertions below, and they hold PER reset — with two resets,
-        // `closes === 0` is a stronger statement, not a weaker one.
-        ctx.expect(dev.configRuns.count > runsBeforeEdit, `the edit rode the config-reset lane — the config callback re-ran (was ${runsBeforeEdit}, now ${dev.configRuns.count})`).toBeTruthy();
-        // toBeTruthy again: the instances differ by their whole socket state, and the
-        // diff of two dev servers buries the one fact that matters.
-        ctx.expect(dev.serve._server === devServer, 'the SAME dev server survived the reset — a restart builds a new instance').toBeTruthy();
-        ctx.expect(closes, 'the listening socket was never closed — a restart closes it before relistening').toBe(0);
-        ctx.expect(dev.serve.hasOptionsChanged(), 'the server options read as unchanged across the reset').toBe(false);
-        ctx.expect((await fetch(`http://localhost:${dev.port}/`)).status, 'the same server still answers after the reset').toBe(200);
-      },
-    },
-  ],
+    // EVENT-keyed, not count-keyed: the edit rode the RESET lane, never how MANY
+    // resets it took. One save reaches chokidar once per registered path form
+    // (src/commands/dev.js registers two for a cwd-contained dir), and whether
+    // they land in one throttle window or two is the machine's load.
+    assert.ok(dev.configRuns.count > runsBeforeEdit, `the edit rode the config-reset lane: the config callback re-ran (was ${runsBeforeEdit}, now ${dev.configRuns.count})`);
+
+    // The promise holds PER reset, so with two resets `closes === 0` is a stronger
+    // statement, not a weaker one. assert.ok again: the instances differ by their
+    // whole socket state, and the diff of two dev servers buries the one fact.
+    assert.ok(dev.serve._server === devServer, 'the SAME dev server survived the reset: a restart builds a new instance');
+    assert.strictEqual(closes, 0, 'the listening socket was never closed: a restart closes it before relistening');
+    assert.strictEqual(dev.serve.hasOptionsChanged(), false, 'the server options read as unchanged across the reset');
+    assert.strictEqual((await fetch(`http://localhost:${dev.port}/`)).status, 200, 'the same server still answers after the reset');
+  });
 });

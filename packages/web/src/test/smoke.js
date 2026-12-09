@@ -1,8 +1,13 @@
 /**
- * The built-output checks the smoke suite runs over a target's `dist/`: the
- * internal link check and the four audit checks (page meta, anchor fragments,
- * image alt, sitemap orphans), each as one failure line per offender.
+ * The smoke cases every web target runs over its production build, through
+ * `smokeCases()` on the test door, and the built-output checks two of them run:
+ * the internal link check and the four audit checks (page meta, anchor
+ * fragments, image alt, sitemap orphans), each as one failure line per offender.
  */
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const jetpack = require('fs-jetpack');
+const { describe, test } = require('@omega.js/devkit/test');
 const { checkDistLinks, loadExceptions, loadLinkExceptions, EXCEPTIONS_FILE } = require('../link-resolver.js');
 const { auditDist } = require('../dist-audit.js');
 
@@ -55,4 +60,49 @@ function auditCheckFailures(options) {
   ];
 }
 
-module.exports = { linkCheckFailures, auditCheckFailures };
+// A failing check names every offender in one message.
+function failOn(heading, failures) {
+  if (failures.length > 0) assert.fail(`${heading}:\n  - ${failures.join('\n  - ')}`);
+}
+
+/**
+ * Register the five smoke cases, one `describe('smoke')`, over the target in
+ * the cwd when each case runs: they read only what its build wrote there,
+ * `dist/` and `.omega/asset-manifest.json`. A failed case stops no other.
+ * @returns {void}
+ */
+function smokeCases() {
+  const target = () => process.cwd();
+  const dist = () => path.join(target(), 'dist');
+
+  describe('smoke', () => {
+    test('the build wrote pages', () => {
+      const pages = jetpack.find(dist(), { matching: '*.html' });
+      assert.ok(pages.length > 0, 'build produced no HTML pages in dist/');
+    });
+
+    test('404.html renders through the theme root layout', () => {
+      const page = jetpack.read(path.join(dist(), '404.html'));
+      assert.ok(page !== undefined, 'dist/404.html is missing (default pages did not render)');
+      assert.ok(page.includes('data-theme-id'), 'dist/404.html did not render through the theme root layout');
+    });
+
+    test("the manifest's js.main bundle exists", () => {
+      const manifest = jetpack.read(path.join(target(), '.omega', 'asset-manifest.json'), 'json');
+      assert.ok(manifest !== undefined, '.omega/asset-manifest.json is missing');
+      const main = manifest.js && manifest.js.main;
+      assert.ok(main, 'the manifest names no js.main bundle');
+      assert.equal(jetpack.exists(path.join(dist(), main.slice(1))), 'file', `manifest js.main bundle ${main} is missing from dist/`);
+    });
+
+    test('every internal link resolves', () => {
+      failOn('The internal link check failed', linkCheckFailures({ distDir: dist(), targetRoot: target() }));
+    });
+
+    test('the built output audits clean', () => {
+      failOn('The built-output audit failed', auditCheckFailures({ distDir: dist(), targetRoot: target() }));
+    });
+  });
+}
+
+module.exports = { linkCheckFailures, auditCheckFailures, smokeCases };

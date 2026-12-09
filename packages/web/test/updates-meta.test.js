@@ -7,16 +7,14 @@
  * entry the meta-file lane emits since #141) must carry the clean string.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const expect = require('@omega.js/devkit/test/expect');
+const assert = require('node:assert/strict');
+const { describe, test, before, mkTmp } = require('@omega.js/web/test');
 
 const { buildSite, miniData } = require('./lib/build.js');
 
 const SUMMARY = 'Everything before this was a promise; this is the product.';
 
-let tmp;
 let pages;
 
 /**
@@ -26,20 +24,17 @@ let pages;
  */
 function description(url) {
   const html = pages.get(url);
-  expect(html, `${url} rendered`).toBeTruthy();
+  assert.ok(html, `${url} rendered`);
   const match = html.match(/<meta name="description" content="([^"]*)"/);
-  expect(match, `${url} carries a meta description`).toBeTruthy();
+  assert.ok(match, `${url} carries a meta description`);
   return match[1];
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'updates-meta',
-  setup: async () => {
+describe('updates-meta', () => {
+  before(async () => {
     // A consumer _updates set (own content suppresses the sample corpus) with
     // both shapes: a summary-carrying release and a summary-less one.
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-updates-meta-'));
-    const consumerDir = path.join(tmp, 'src');
+    const consumerDir = path.join(mkTmp('omega-updates-meta-'), 'src');
     fs.mkdirSync(path.join(consumerDir, '_updates'), { recursive: true });
     fs.writeFileSync(path.join(consumerDir, '_updates', 'v1.0.0.md'), [
       '---',
@@ -66,34 +61,23 @@ module.exports = defineCases({
     ].join('\n'));
 
     pages = await buildSite(consumerDir, miniData, {}, 'updates-meta');
-  },
-  cleanup: () => fs.rmSync(tmp, { recursive: true, force: true }),
-  tests: [
-    {
-      name: 'an update WITH a summary describes itself with the summary alone (#143)',
-      run: (ctx) => {
-        ctx.expect(description('/updates/v1.0.0'), 'no version/brand suffix glued on').toBe(SUMMARY);
-      },
-    },
+  });
 
-    {
-      name: 'an update WITHOUT a summary falls back to version + brand (#143)',
-      run: (ctx) => {
-        ctx.expect(description('/updates/v1.1.0')).toBe('Release notes for version 1.1.0 of MiniCo');
-      },
-    },
+  test('an update WITH a summary describes itself with the summary alone (#143)', () => {
+    assert.strictEqual(description('/updates/v1.0.0'), SUMMARY, 'no version/brand suffix glued on');
+  });
 
-    {
-      name: 'pages.json carries the same clean descriptions (the #141 lane)',
-      run: (ctx) => {
-        const index = JSON.parse(pages.get('/pages.json'));
-        const withSummary = index.find((entry) => entry.url.endsWith('/updates/v1.0.0'));
-        const without = index.find((entry) => entry.url.endsWith('/updates/v1.1.0'));
+  test('an update WITHOUT a summary falls back to version + brand (#143)', () => {
+    assert.strictEqual(description('/updates/v1.1.0'), 'Release notes for version 1.1.0 of MiniCo');
+  });
 
-        ctx.expect(withSummary && without, 'both updates indexed').toBeTruthy();
-        ctx.expect(withSummary.desc, 'summary reaches pages.json unsuffixed').toBe(SUMMARY);
-        ctx.expect(without.desc).toBe('Release notes for version 1.1.0 of MiniCo');
-      },
-    },
-  ],
+  test('pages.json carries the same clean descriptions (the #141 lane)', () => {
+    const index = JSON.parse(pages.get('/pages.json'));
+    const withSummary = index.find((entry) => entry.url.endsWith('/updates/v1.0.0'));
+    const without = index.find((entry) => entry.url.endsWith('/updates/v1.1.0'));
+
+    assert.ok(withSummary && without, 'both updates indexed');
+    assert.strictEqual(withSummary.desc, SUMMARY, 'summary reaches pages.json unsuffixed');
+    assert.strictEqual(without.desc, 'Release notes for version 1.1.0 of MiniCo');
+  });
 });

@@ -84,7 +84,6 @@ function stageBrand(types = []) {
  */
 async function runDev(t, root, options, settleMs) {
   const cwd = process.cwd();
-  const priorExitCode = process.exitCode;
   const exits = [];
   const lines = captureConsole(t, CONSOLE_METHODS);
   // An exit is the run's end, so it stops here instead of ending the test process
@@ -92,21 +91,22 @@ async function runDev(t, root, options, settleMs) {
     exits.push(code ?? 0);
     throw Object.assign(new Error('process.exit'), { exited: true });
   });
-  t.after(() => {
-    process.exitCode = priorExitCode;
-    process.chdir(cwd);
-  });
+  // The command finds its brand from process.cwd() and takes no root, so the case moves there and back
+  t.after(() => process.chdir(cwd));
 
   process.chdir(root);
   let failure = null;
+  let exitCode;
   const outcome = await Promise.race([
-    devCommand(options).then(() => 'returned', (error) => {
+    devCommand(options).then((returned) => {
+      exitCode = returned;
+      return 'returned';
+    }, (error) => {
       failure = error;
       return error.exited ? 'exited' : 'threw';
     }),
     delay(settleMs, 'running'),
   ]);
-  const exitCode = process.exitCode;
 
   // A thrown error is exit 1 through the CLI router; an explicit exit wins
   const code = exits.length ? exits[exits.length - 1] : (outcome === 'threw' ? 1 : exitCode);

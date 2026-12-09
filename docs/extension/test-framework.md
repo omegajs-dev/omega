@@ -13,7 +13,7 @@ npx omega test --layer=boot             # only boot-layer suites (real consumer 
 npx omega test --filter=messaging     # only suites/tests whose name contains "messaging"
 npx omega test --extended               # run extended suites against REAL external services (Firebase, etc.) — normal mode skips them in-source, never mocks them
 TEST_EXTENDED_MODE=true npx omega test  # same as --extended (the shared, unprefixed env var across all OMEGA frameworks)
-npx omega test --reporter=json         # one JSON document on stdout: { passed, failed, skipped, noMatch, durationMs, tests }
+npx omega test --reporter=json         # one JSON document on stdout: { passed, failed, skipped, unmatched, durationMs, tests }
 ```
 
 In @omega.js/extension itself, `npm test` does the same.
@@ -75,7 +75,7 @@ The source prefix is standardized across all four OMEGA frameworks:
 
 A source-prefixed target excludes the other source entirely; the path part (if any) matches by relative path prefix (relative to each source's `test/` root).
 
-A target that names a path and matches NO file is a hard error: the run prints `No test file matches "<target>"` and exits 1, so a typo'd path, or a suite renamed out from under a target, can never run silently green ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)). A run that named no file (bare, or a bare source prefix) still exits 0 when there is nothing to run. Inside a brand-root fan-out the manager sets `OMEGA_TEST_FANOUT=1` on every forwarded run, and the same miss answers with exit 3 instead: a path another target carries is a no-op here, and the brand run fails only when EVERY target missed ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
+A target that names a path and matches NO file is a hard error: the run prints `No test file matches "<target>"` and exits 1, so a typo'd path, or a suite renamed out from under a target, can never run silently green ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)). A run that named no file (bare, or a bare source prefix) still exits 0 when there is nothing to run. Inside a brand-root fan-out the manager sets `OMEGA_TEST_FANOUT=1` on every forwarded run, and a miss is named to the brand in its unmatched file instead of failing here: the run answers exit 3 only when no case ran, and the brand run fails naming each path no target ran ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
 
 #### `--filter` — match test names/descriptions
 

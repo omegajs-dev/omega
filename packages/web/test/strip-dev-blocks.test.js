@@ -4,15 +4,14 @@
 // esbuild plugin that applies it are all @omega.js/devkit's, one home (#18,
 // #736) — their unit coverage lives there.
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const { stripDevBlocks, START_MARKER, END_MARKER } = require('@omega.js/devkit/strip-dev-blocks');
 const { stripDevBlocksPlugin } = require('@omega.js/devkit/strip-dev-blocks-plugin');
 const { buildAssets } = require('../src/assets.js');
 
-const PKG = path.resolve(__dirname, '..');
-const ROOT = path.resolve(PKG, '..', '..');
+const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 
 // An entry bundle plus every chunk it transitively imports — what the browser
 // actually evaluates for that page (same read as assets.test.js).
@@ -32,17 +31,17 @@ function readGraph(outDir, manifestUrl) {
 
 // A real page's bundle graph, built the way a brand builds it.
 async function buildPageGraph(dev, name, page) {
-  const themeRoots = [path.join(PKG, 'themes', 'classy'), path.join(PKG, 'themes', 'base')];
-  const outDir = path.join(PKG, '.omega', `${name}-${process.pid}`);
+  const themeRoots = [path.join(THEMES_DIR, 'classy'), BASE_THEME];
+  const outDir = path.join(WEB, '.omega', `${name}-${process.pid}`);
   fs.rmSync(outDir, { recursive: true, force: true });
   const manifest = await buildAssets({
-    layers: [...themeRoots, path.join(PKG, 'core')],
+    layers: [...themeRoots, CORE_DIR],
     themeRoots,
     sectionRoots: themeRoots,
-    themesDir: path.join(PKG, 'themes'),
-    coreDir: path.join(PKG, 'core'),
+    themesDir: THEMES_DIR,
+    coreDir: CORE_DIR,
     outDir,
-    clientEntry: path.join(ROOT, 'packages', 'client', 'src', 'index.js'),
+    clientEntry: CLIENT_ENTRY,
     dev,
     only: 'js',
   });
@@ -53,123 +52,100 @@ async function buildPageGraph(dev, name, page) {
   return graph;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'strip-dev-blocks',
-  tests: [
-    {
-      name: 'web strips through the one home rather than its own copy of the contract',
-      run: (ctx) => {
-        // The plugin web's bundles carry is devkit's, not a web-side rebuild of it.
-        ctx.expect(stripDevBlocksPlugin.name).toBe('omega-strip-dev-blocks');
-        ctx.expect(typeof stripDevBlocks).toBe('function');
-        ctx.expect(START_MARKER).toBe('/* @dev-only:start */');
-        ctx.expect(END_MARKER).toBe('/* @dev-only:end */');
-      },
-    },
+describe('strip-dev-blocks', () => {
+  test('web strips through the one home rather than its own copy of the contract', () => {
+    // The plugin web's bundles carry is devkit's, not a web-side rebuild of it.
+    assert.strictEqual(stripDevBlocksPlugin.name, 'omega-strip-dev-blocks');
+    assert.strictEqual(typeof stripDevBlocks, 'function');
+    assert.strictEqual(START_MARKER, '/* @dev-only:start */');
+    assert.strictEqual(END_MARKER, '/* @dev-only:end */');
+  });
 
-    {
-      name: 'build integration: production bundle drops dev-only blocks, dev bundle keeps them',
-      run: async (ctx) => {
-        const layer = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-strip-layer-'));
-        fs.mkdirSync(path.join(layer, 'js'), { recursive: true });
-        fs.writeFileSync(path.join(layer, 'js', 'main.js'), [
-          '/* @dev-only:start */',
-          'console.log("DEV_ONLY_SENTINEL");',
-          '/* @dev-only:end */',
-          'export default { alwaysShips: "PROD_SENTINEL" };',
-          '',
-        ].join('\n'));
+  test('build integration: production bundle drops dev-only blocks, dev bundle keeps them', async () => {
+    const layer = mkTmp('omega-strip-layer-');
+    fs.mkdirSync(path.join(layer, 'js'), { recursive: true });
+    fs.writeFileSync(path.join(layer, 'js', 'main.js'), [
+      '/* @dev-only:start */',
+      'console.log("DEV_ONLY_SENTINEL");',
+      '/* @dev-only:end */',
+      'export default { alwaysShips: "PROD_SENTINEL" };',
+      '',
+    ].join('\n'));
 
-        const build = async (dev, name) => {
-          const outDir = path.join(PKG, '.omega', name);
-          fs.rmSync(outDir, { recursive: true, force: true });
-          const manifest = await buildAssets({
-            layers: [layer],
-            themeRoots: [],
-            sectionRoots: [],
-            themesDir: path.join(PKG, 'themes'),
-            coreDir: path.join(PKG, 'core'),
-            outDir,
-            clientEntry: path.join(ROOT, 'packages', 'client', 'src', 'index.js'),
-            dev,
-            only: 'js',
-          });
-          return fs.readFileSync(path.join(outDir, manifest.js.main.slice(1)), 'utf8');
-        };
+    const build = async (dev, name) => {
+      const outDir = path.join(WEB, '.omega', name);
+      fs.rmSync(outDir, { recursive: true, force: true });
+      const manifest = await buildAssets({
+        layers: [layer],
+        themeRoots: [],
+        sectionRoots: [],
+        themesDir: THEMES_DIR,
+        coreDir: CORE_DIR,
+        outDir,
+        clientEntry: CLIENT_ENTRY,
+        dev,
+        only: 'js',
+      });
+      return fs.readFileSync(path.join(outDir, manifest.js.main.slice(1)), 'utf8');
+    };
 
-        const prodBundle = await build(false, 'strip-prod-out');
-        ctx.expect(prodBundle.includes('PROD_SENTINEL'), 'production bundle carries the real code').toBeTruthy();
-        ctx.expect(!prodBundle.includes('DEV_ONLY_SENTINEL'), 'production bundle dropped the dev-only block').toBeTruthy();
+    const prodBundle = await build(false, 'strip-prod-out');
+    assert.ok(prodBundle.includes('PROD_SENTINEL'), 'production bundle carries the real code');
+    assert.ok(!prodBundle.includes('DEV_ONLY_SENTINEL'), 'production bundle dropped the dev-only block');
 
-        const devBundle = await build(true, 'strip-dev-out');
-        ctx.expect(devBundle.includes('DEV_ONLY_SENTINEL'), 'dev bundle keeps the dev-only block').toBeTruthy();
-      },
-    },
+    const devBundle = await build(true, 'strip-dev-out');
+    assert.ok(devBundle.includes('DEV_ONLY_SENTINEL'), 'dev bundle keeps the dev-only block');
+  });
 
-    {
-      name: 'the checkout page ships no `_dev_decline` to production (#226)',
-      run: async (ctx) => {
-        // The decline arm is a URL param now, so the ONLY thing keeping it out of a
-        // real checkout is the @dev-only block around the read (modules/api.js) and
-        // around the section import (index.js). #235 is the standing proof that a
-        // dev param read OUTSIDE a block survives the strip, so this asserts on the
-        // real production build rather than on the source.
-        const devGraph = await buildPageGraph(true, 'strip-checkout-dev-out', 'payment/checkout/index');
-        ctx.expect(devGraph.includes('_dev_decline'), 'the dev build carries the param — otherwise this proves nothing').toBeTruthy();
-        ctx.expect(devGraph.includes('Decline next checkout'), 'and the palette control that applies it').toBeTruthy();
+  test('the checkout page ships no `_dev_decline` to production (#226)', async () => {
+    // The decline arm is a URL param, so the ONLY thing keeping it out of a real
+    // checkout is the @dev-only block around the read (modules/api.js) and around
+    // the section import (index.js). A dev param read OUTSIDE a block survives the
+    // strip, so this asserts on the real production build rather than the source.
+    const devGraph = await buildPageGraph(true, 'strip-checkout-dev-out', 'payment/checkout/index');
+    assert.ok(devGraph.includes('_dev_decline'), 'the dev build carries the param, otherwise this proves nothing');
+    assert.ok(devGraph.includes('Decline next checkout'), 'and the palette control that applies it');
 
-        const prodGraph = await buildPageGraph(false, 'strip-checkout-prod-out', 'payment/checkout/index');
-        ctx.expect(!prodGraph.includes('_dev_decline'), 'production never reads the decline param').toBeTruthy();
-        ctx.expect(!prodGraph.includes('Decline next checkout'), 'and carries none of the control that sets it').toBeTruthy();
-      },
-    },
+    const prodGraph = await buildPageGraph(false, 'strip-checkout-prod-out', 'payment/checkout/index');
+    assert.ok(!prodGraph.includes('_dev_decline'), 'production never reads the decline param');
+    assert.ok(!prodGraph.includes('Decline next checkout'), 'and carries none of the control that sets it');
+  });
 
-    {
-      name: 'the checkout page ships no `_dev_cardProvider` to production (#235)',
-      run: async (ctx) => {
-        // resolveProvider() honoured the param outside any block, so a production
-        // checkout let a visitor point their own payment at another provider. The
-        // read belongs behind the same triple gate as the decline arm — this asserts
-        // on the real production build, not on the source.
-        const devGraph = await buildPageGraph(true, 'strip-provider-dev-out', 'payment/checkout/index');
-        ctx.expect(devGraph.includes('_dev_cardProvider'), 'the dev build carries the param — otherwise this proves nothing').toBeTruthy();
+  test('the checkout page ships no `_dev_cardProvider` to production (#235)', async () => {
+    // resolveProvider() honouring the param outside any block would let a
+    // production checkout visitor point their own payment at another provider.
+    // The read belongs behind the same triple gate as the decline arm: this
+    // asserts on the real production build, not on the source.
+    const devGraph = await buildPageGraph(true, 'strip-provider-dev-out', 'payment/checkout/index');
+    assert.ok(devGraph.includes('_dev_cardProvider'), 'the dev build carries the param, otherwise this proves nothing');
 
-        const prodGraph = await buildPageGraph(false, 'strip-provider-prod-out', 'payment/checkout/index');
-        ctx.expect(!prodGraph.includes('_dev_cardProvider'), 'production never reads the card-provider override').toBeTruthy();
-      },
-    },
+    const prodGraph = await buildPageGraph(false, 'strip-provider-prod-out', 'payment/checkout/index');
+    assert.ok(!prodGraph.includes('_dev_cardProvider'), 'production never reads the card-provider override');
+  });
 
-    {
-      name: 'the checkout page ships no `_dev_trialEligible` to production (#245)',
-      run: async (ctx) => {
-        // initializeCheckout() read the param outside any block, so the literal rode
-        // into the production graph while every other checkout dev param stayed out.
-        // Never exploitable — the apply site was always behind omega.isDevelopment()
-        // — but the read belongs behind the same triple gate as the rest (#235/#226).
-        const devGraph = await buildPageGraph(true, 'strip-trial-dev-out', 'payment/checkout/index');
-        ctx.expect(devGraph.includes('_dev_trialEligible'), 'the dev build carries the param — otherwise this proves nothing').toBeTruthy();
+  test('the checkout page ships no `_dev_trialEligible` to production (#245)', async () => {
+    // A read in initializeCheckout() outside any block would ride the literal into
+    // the production graph while every other checkout dev param stays out. The
+    // apply site sits behind omega.isDevelopment(), but the read belongs behind
+    // the same triple gate as the rest.
+    const devGraph = await buildPageGraph(true, 'strip-trial-dev-out', 'payment/checkout/index');
+    assert.ok(devGraph.includes('_dev_trialEligible'), 'the dev build carries the param, otherwise this proves nothing');
 
-        const prodGraph = await buildPageGraph(false, 'strip-trial-prod-out', 'payment/checkout/index');
-        ctx.expect(!prodGraph.includes('_dev_trialEligible'), 'production never reads the trial-eligibility override').toBeTruthy();
-      },
-    },
+    const prodGraph = await buildPageGraph(false, 'strip-trial-prod-out', 'payment/checkout/index');
+    assert.ok(!prodGraph.includes('_dev_trialEligible'), 'production never reads the trial-eligibility override');
+  });
 
-    {
-      name: 'the auth pages ship no `_dev_simulateRedirect` to production (#342)',
-      run: async (ctx) => {
-        // The sweep moved the OAuth returning-redirect rehearsal onto a palette
-        // section (libs/auth/index.js). dev-hooks-guard.test.js proves the read sits
-        // inside a block; only a real production build proves the strip actually
-        // took, which is the gap #226/#235/#245 each fell through.
-        const devGraph = await buildPageGraph(true, 'strip-auth-dev-out', 'signin/index');
-        ctx.expect(devGraph.includes('_dev_simulateRedirect'), 'the dev build carries the param, otherwise this proves nothing').toBeTruthy();
-        ctx.expect(devGraph.includes('Simulate an OAuth redirect'), 'and the palette control that applies it').toBeTruthy();
+  test('the auth pages ship no `_dev_simulateRedirect` to production (#342)', async () => {
+    // The sweep moved the OAuth returning-redirect rehearsal onto a palette
+    // section (libs/auth/index.js). dev-hooks-guard.test.js proves the read sits
+    // inside a block; only a real production build proves the strip actually
+    // took.
+    const devGraph = await buildPageGraph(true, 'strip-auth-dev-out', 'signin/index');
+    assert.ok(devGraph.includes('_dev_simulateRedirect'), 'the dev build carries the param, otherwise this proves nothing');
+    assert.ok(devGraph.includes('Simulate an OAuth redirect'), 'and the palette control that applies it');
 
-        const prodGraph = await buildPageGraph(false, 'strip-auth-prod-out', 'signin/index');
-        ctx.expect(!prodGraph.includes('_dev_simulateRedirect'), 'production never reads the redirect-simulation param').toBeTruthy();
-        ctx.expect(!prodGraph.includes('Simulate an OAuth redirect'), 'and carries none of the control that sets it').toBeTruthy();
-      },
-    },
-  ],
+    const prodGraph = await buildPageGraph(false, 'strip-auth-prod-out', 'signin/index');
+    assert.ok(!prodGraph.includes('_dev_simulateRedirect'), 'production never reads the redirect-simulation param');
+    assert.ok(!prodGraph.includes('Simulate an OAuth redirect'), 'and carries none of the control that sets it');
+  });
 });

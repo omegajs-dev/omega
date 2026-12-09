@@ -49,8 +49,7 @@ module.exports = async function logs(options) {
   if (options.open) {
     if (!exists) {
       console.error(`No log file at ${logPath}. Run the app or verb that writes it at least once to generate logs.`);
-      process.exitCode = 1;
-      return;
+      return 1;
     }
     openInDefaultEditor(logPath);
     console.log(`Opened ${logPath}`);

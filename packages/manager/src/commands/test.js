@@ -1,54 +1,14 @@
 /**
- * `omega test` at a brand root, C5's brand layer: fan the test run out over
- * the brand's targets, each through its own `npm run test` (the scope and the
- * mode flags after `--`), and then run the brand's OWN e2e lane.
- *
- *   omega test                → every target's PROJECT tests, then test/e2e/
- *   omega test framework:     → every target's framework suite
- *   omega test full:          → both sources, every target
- *   omega test routes/x       → project filter, forwarded to every target
- *                               (a target with no matching tests no-ops; a
- *                                path NO target carries fails the run, #814)
- *   omega test web:pages/     → ONLY the web target — its framework suite, scoped
- *   omega test desktop:       → ONLY the desktop target's framework suite
- *   omega test --target=web,backend  → narrow ANY of the above to those targets
- *   omega test --extended     → fanned out: every target runs its real-service suites
- *   omega test --lane=<name>  → fanned out to the targets that DECLARE that lane
- *   omega test --offline --filter=<x> --layer=<x> ...
- *                             → every other flag, forwarded to every target the run reaches
- *
- * Universal targets (bare paths, `framework:`/`omega:`/`mgr:`, `full:`,
- * `project:`/`brand:`) forward to every target verbatim; per-framework ids
- * (the target-type rows: `web:`, `backend:`, `desktop:`, `extension:`) route to
- * the target owning that framework — the legacy short ids are retired. Unknown
- * prefixes warn and are dropped; if nothing valid remains, every target runs
- * bare (scope.js parity).
- *
- * `--target=<a,b>` is the TARGET picker, and it composes with every scope
- * above rather than replacing any of them: a comma list of target NAMES
- * ('web', 'admin') narrowing which targets the run reaches. A
- * per-framework id already names its target, so an id whose owner the picker
- * excludes is a contradiction, not a narrowing — it refuses by name instead of
- * running the empty intersection.
- *
- * Every flag the root does not consume reaches the targets after `--`, through
- * the `buildForwardedFlags` seam every brand-root fan-out shares: `--extended`,
- * `--offline`, `--filter=<x>`, `--layer=<x>`, `--reporter=<x>` and any other.
- * The root consumes only the picker and the positionals it routes. It also
- * READS `--lane=<name>` ([#775](https://github.com/Omega-JS-Stack/omega/issues/775)):
- * the lane reaches only the targets whose framework DECLARES it in its
- * package.json `omega.testLanes`; a target that declares none prints one line
- * and the run stays green, because an opt-in lane no framework serves is a
- * lane that does not apply there, never a failure. A layer is its framework's
- * word, so a layered run picks its target with `--target=`.
- *
- * The BRAND E2E LANE (the `defineCases` suites under `<brandRoot>/test/e2e/`)
- * runs last, in this process on devkit's runner, when the folder exists: the
- * brand's real pages against its real local stack, a surface no target owns.
- * It hears no scope vocabulary and no flags: a bare run reaches it, and a
- * scoped, picked (`--target=`), laned, filtered or layered run never does.
- *
- * Targets run sequentially with streamed output; any failing target → exit 1.
+ * `omega test` at a brand root: each target in turn runs its own `npm run test`
+ * with the scope and every unconsumed flag after `--`, then the brand's own
+ * `test/e2e/` lane runs here on devkit's runner, on a bare run only. Universal
+ * scopes and paths reach every target, a framework id only its owner; unknown
+ * prefixes warn and drop. `--target=` narrows the targets and refuses an id whose
+ * owner it excludes; `--lane` reaches only the targets declaring it. A web target
+ * takes only a path and `--filter`, refusing every scope word (a miss under this
+ * fan-out) and `--layer`, `--reporter`, `--isolation`, `--root` and `--log` by name.
+ * Any failing target, or a forwarded path no target ran, exits 1.
+ * Contract: docs/shared/testing.md § Brand root.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -56,9 +16,10 @@ const chalk = require('chalk').default;
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 
 const Logger = require('@omega.js/devkit/logger');
+const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { createRunner } = require('@omega.js/devkit/test/runner');
 const { TARGET_TYPE_ROWS } = require('@omega.js/config');
-const { UNIVERSAL_FRAMEWORK_ALIASES, PROJECT_ALIASES, FULL_ALIASES, FANOUT_ENV, NO_MATCH_EXIT_CODE, noMatchMessage, parseTestScope, isPathTargeted } = require('@omega.js/devkit/test/scope');
+const { UNIVERSAL_FRAMEWORK_ALIASES, PROJECT_ALIASES, FULL_ALIASES, FANOUT_ENV, NO_MATCH_EXIT_CODE, noMatchMessage, parseTestScope, isPathTargeted, UNMATCHED_ENV, unmatchedIn } = require('@omega.js/devkit/test/scope');
 const { resolveBrandRoot, discoverTargets } = require('../lib/brand.js');
 const { resolveTargetRun, resolveFrameworkPackage } = require('../lib/framework-bin.js');
 const { PICKER_FLAG, assertPickerFlags, assertKnownTargets, parseTargetTokens, targetMatches, buildForwardedFlags } = require('../lib/target-selection.js');
@@ -156,8 +117,25 @@ function pickTargets(targets, picker) {
 }
 
 /**
+ * The forwarded paths no target ran: each one every target run it reached
+ * named in its unmatched file, and each one no target run reached. A run that
+ * ended in an error answers nothing.
+ *
+ * @param {string[]} tokens - The forwarded positionals, as typed
+ * @param {Array<{asked?: string[], unmatched?: string[]}>} runs - The runs, each with the tokens it was handed and those it did not carry
+ * @returns {string[]} Those paths, in the order typed
+ */
+function pathsRunNowhere(tokens, runs) {
+  return tokens
+    .filter((token) => isPathTargeted(namedScope([token])))
+    .filter((token) => runs
+      .filter((run) => run.asked && run.asked.includes(token))
+      .every((run) => run.unmatched && run.unmatched.includes(token)));
+}
+
+/**
  * Does this target's framework declare `lane`? The framework's package.json
- * `omega.testLanes` is the SSOT — a lane is the framework's to own, and the
+ * `omega.testLanes` is the SSOT: a lane is the framework's to own, and the
  * brand root only needs to know which targets it applies to.
  *
  * @param {object} entry - the discovered target entry
@@ -225,16 +203,15 @@ module.exports = async (options) => {
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red(`✗ Not inside a brand monorepo (no config/omega.json5 up the tree): run it at a brand root, with --${PICKER_FLAG}=<name> to pick targets.`));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
-  // Tee the whole fan-out to <brandRoot>/logs/test.log (#623) — which target
+  // Tee the whole fan-out to <brandRoot>/logs/test.log: which target
   // ran which scope, and the aggregate verdict (each target's own suite output
   // stays in targets/<target>/logs/test.log).
   attachLogFile(path.join(brandRoot, 'logs', 'test.log'));
 
-  // Positional targets — tolerate both `omega-manager test x` (command token
+  // Positional targets: tolerate both `omega-manager test x` (command token
   // present) and flag-alias entry (`--test x`, no token).
   const rawTargets = (options._ || []).map(String);
   if (rawTargets[0] === 'test') rawTargets.shift();
@@ -253,13 +230,13 @@ module.exports = async (options) => {
 
   const discovered = discoverTargets(brandRoot).filter((entry) => entry.target || entry.custom);
   if (discovered.length === 0) {
-    console.log(chalk.yellow('⚠ No target-mapped dirs under targets/ — nothing to test.'));
+    console.log(chalk.yellow('⚠ No target-mapped dirs under targets/: nothing to test.'));
     return;
   }
 
   const picked = pickTargets(discovered, options[PICKER_FLAG]);
 
-  console.log(chalk.bold(`\nOMEGA brand tests — ${path.basename(brandRoot)}`));
+  console.log(chalk.bold(`\nOMEGA brand tests: ${path.basename(brandRoot)}`));
 
   // ─── Plan: which targets run, with which forwarded ids ────────────────────
   const runs = [];
@@ -271,14 +248,14 @@ module.exports = async (options) => {
   const resolvedRuns = discovered.map((entry) => ({ entry, run: resolveTargetRun(entry, 'test') }));
 
   // A per-framework id names its target; a picker that excludes that target
-  // contradicts it. Refuse by name rather than run the empty intersection —
+  // contradicts it. Refuse by name rather than run the empty intersection:
   // silently testing nothing is the outcome a green exit must never mean.
   for (const [pkg, ids] of Object.entries(perFramework)) {
     const owner = resolvedRuns.find((item) => item.run.framework === pkg);
     if (!owner || picked.selected.includes(owner.entry)) continue;
 
     const error = new Error(
-      `omega test: refusing --${PICKER_FLAG}=${picked.tokens.join(',')} beside the "${ids[0]}" scope — `
+      `omega test: refusing --${PICKER_FLAG}=${picked.tokens.join(',')} beside the "${ids[0]}" scope: `
       + `${owner.entry.dir} owns that framework and --${PICKER_FLAG} excludes it. Nothing ran.\n`
       + 'Name the same target on both, or drop one of them.',
     );
@@ -292,7 +269,7 @@ module.exports = async (options) => {
     if (run.kind === 'error') {
       // Only an error if this target was (or would be) addressed
       if (runAllBare || shared.length > 0) {
-        runs.push({ entry, error: run.detail });
+        runs.push({ entry, error: run.detail, asked: shared });
       }
       continue;
     }
@@ -326,8 +303,8 @@ module.exports = async (options) => {
     // brand-root fan-out uses (commands/deploy.js, lib/verb-fanout.js), so they
     // land after the script's `--`. Re-resolved only when there IS something to
     // forward: a bare run keeps its first resolution.
-    const forwarded = [...flags, ...args];
-    const flagged = forwarded.length ? resolveTargetRun(entry, 'test', forwarded) : run;
+    const handed = [...flags, ...args];
+    const flagged = handed.length ? resolveTargetRun(entry, 'test', handed) : run;
 
     runs.push({
       entry,
@@ -335,10 +312,7 @@ module.exports = async (options) => {
       command: flagged.command,
       args: flagged.args,
       label: flagged.label,
-      // This target is being ASKED, not chosen: a path it does not carry is a
-      // no-op here, and the signal is what lets its CLI say so with a code of
-      // its own instead of failing the whole brand run (#814).
-      env: { [FANOUT_ENV]: '1' },
+      asked: args,
     });
   }
 
@@ -354,64 +328,78 @@ module.exports = async (options) => {
     });
   }
 
+  // Every positional the walk forwards to some target, as typed.
+  const forwarded = [...shared, ...Object.values(perFramework).flat()];
+
   if (runs.length === 0) {
-    console.log(chalk.yellow('⚠ No target matches the requested scope — nothing ran.'));
+    console.log(chalk.yellow('⚠ No target matches the requested scope: nothing ran.'));
     printSummary([], skipped);
 
-    // Nothing ran AND a path was named: the brand carries no target that could
-    // even be asked for it, which is the same typo the target-level rule
-    // catches, so it fails here too ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)).
-    // A bare prefix (`desktop:` with no path) names no file, so it keeps the
-    // warning above and an exit 0.
-    if (isPathTargeted(namedScope(rawTargets))) {
-      logger.error(noMatchMessage(rawTargets.join(' ')));
-      process.exitCode = 1;
-    }
+    // A named path no target could even be asked for is the typo the
+    // target-level rule catches. A bare prefix (`desktop:` with no path) names
+    // no file, so it keeps the warning above and an exit 0.
+    const unrun = pathsRunNowhere(forwarded, runs);
+    unrun.forEach((token) => logger.error(noMatchMessage(token)));
+    if (unrun.length > 0) return 1;
     return;
   }
 
   // ─── Execute sequentially, streaming each target's output ─────────────────
   const summary = [];
   let failed = false;
+  // Each target run's unmatched file, one per run.
+  const scratch = makeTempDir('omega-test-walk-');
 
-  for (const [index, run] of runs.entries()) {
-    const label = `[${index + 1}/${runs.length}] ${run.entry.name}`;
+  try {
+    for (const [index, run] of runs.entries()) {
+      const label = `[${index + 1}/${runs.length}] ${run.entry.name}`;
 
-    if (run.error) {
-      console.log(chalk.red(`\n✗ ${label}: ${run.error}`));
-      summary.push({ name: run.entry.name, ok: false, detail: run.error });
-      failed = true;
-      continue;
+      if (run.error) {
+        console.log(chalk.red(`\n✗ ${label}: ${run.error}`));
+        summary.push({ name: run.entry.name, ok: false, detail: run.error });
+        failed = true;
+        continue;
+      }
+
+      console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${run.framework})`)}: ${run.label}`.trimEnd()} ───`));
+      const unmatchedFile = scratch.path(String(index));
+      // This target is being ASKED, not chosen: the signal lets its CLI answer a
+      // path it does not carry with a code of its own, and name it in the file.
+      const result = run.inProcess
+        ? await runBrandLane(brandRoot)
+        : await runCommand(run.command, run.args, run.entry.path, { [FANOUT_ENV]: '1', [UNMATCHED_ENV]: unmatchedFile });
+
+      // The distinct no-match code: this target ran nothing it was asked, a no-op
+      // here and not a failure. Only its file says which paths it lacks, so a miss
+      // on the filter or a scope word names no path.
+      const missed = !result.success && result.code === NO_MATCH_EXIT_CODE;
+      run.unmatched = unmatchedIn(unmatchedFile);
+
+      const missDetail = run.unmatched.length === 0 && filter !== null ? `no case matches "${filter}"` : 'no test file matches';
+      summary.push({ name: run.entry.name, ok: result.success, missed, detail: missed ? missDetail : result.error });
+      if (!result.success && !missed) failed = true;
     }
-
-    console.log(chalk.cyan(`${`\n─── ${label} ${chalk.dim(`(${run.framework})`)} — ${run.label}`.trimEnd()} ───`));
-    const result = run.inProcess
-      ? await runBrandLane(brandRoot)
-      : await runCommand(run.command, run.args, run.entry.path, run.env);
-
-    // The distinct no-match code (#814): this target does not carry the path
-    // the brand root forwarded, which is a no-op here, not a failure. The run
-    // as a whole still has to answer for it below.
-    const missed = !result.success && result.code === NO_MATCH_EXIT_CODE;
-
-    summary.push({ name: run.entry.name, ok: result.success, missed, detail: missed ? 'no test file matches' : result.error });
-    if (!result.success && !missed) failed = true;
+  } finally {
+    scratch.remove();
   }
 
   // ─── Summary + aggregate exit ──────────────────────────────────────────────
   printSummary(summary, skipped);
 
-  // Every target missed: the path exists nowhere in this brand, so the run
-  // tested nothing at all. One target carrying it is enough to be a real run
-  // (#814) — silently testing nothing is the outcome a green exit must never
-  // mean.
+  // A forwarded path no target ran is a typo, though another path ran: each is
+  // named. With none, every target missing still means the run tested nothing,
+  // and a green exit must never mean that: a filter's miss is named as one.
+  const unrun = pathsRunNowhere(forwarded, runs);
   const misses = summary.filter((entry) => entry.missed);
-  if (!failed && misses.length > 0 && misses.length === summary.length) {
-    logger.error(noMatchMessage(rawTargets.join(' ')));
+  if (unrun.length > 0) {
+    unrun.forEach((token) => logger.error(noMatchMessage(token)));
+    failed = true;
+  } else if (!failed && misses.length > 0 && misses.length === summary.length) {
+    logger.error(filter === null ? noMatchMessage(rawTargets.join(' ')) : `No case matches "${filter}" in any target.`);
     failed = true;
   }
 
   if (failed) {
-    process.exitCode = 1;
+    return 1;
   }
 };

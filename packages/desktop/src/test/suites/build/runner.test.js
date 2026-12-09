@@ -1,37 +1,13 @@
 // Build-layer tests for the runner command. Most behavior is platform-gated to Windows;
-// what we can verify on Mac is: module shape, error paths for non-Windows, error messages
-// for missing GH_TOKEN, subcommand dispatch.
-//
-// ⚠ THE SUITE MAY NEVER ACT ON A REAL BOX.
-// 2026-09-04, on the signing box: two cases called `runner install` with no home
-// of their own. RUNNER_HOME is resolved when runner.js is REQUIRED, so it was
-// the box's own `%LOCALAPPDATA%\omega-runner`; the config walk read the saved
-// GH_TOKEN back out of that home's `.env` after the case deleted it from the
-// environment, a blank OMEGA_RUNNER_ORGS off a TTY means every admin org, and
-// the lane tore the box's runner down and registered 34 orgs for real.
-//
-// So the redirect happens HERE, at the top of the file, before any require of
-// runner.js can freeze the wrong home — and `OMEGA_ENVIRONMENT=testing` arms the
-// production refusal in utils/runner-env.js, which catches the same mistake in
-// any suite that forgets this. The guard case below pins both.
+// on Mac they cover module shape, non-Windows error paths, GH_TOKEN errors and dispatch.
 
+// The suite may never act on a real box: runner.js freezes its home at require time,
+// so the shared scratch redirect loads first. The guard case below pins it.
+const { SCRATCH_HOME, SCRATCH_STARTUP_DIR } = require('../../utils/runner-scratch.js');
 const path = require('path');
 const fs   = require('fs');
 const defineCases = require('@omega.js/devkit/test/define-cases');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
-
-// <packages/desktop>/.temp/runner-home-<pid> — fresh per run, never a real home.
-const SCRATCH_HOME = path.join(__dirname, '..', '..', '..', '..', '.temp', `runner-home-${process.pid}`);
-process.env.OMEGA_RUNNER_HOME = SCRATCH_HOME;
-// The Startup folder is the second machine-wide surface, and no home scopes it:
-// `uninstall` sweeps every `omega-runner-*.cmd` in it. Same redirect, same
-// reason, and the guard refuses every mutating verb on the box without it.
-const SCRATCH_STARTUP_DIR = path.join(__dirname, '..', '..', '..', '..', '.temp', `runner-startup-${process.pid}`);
-process.env.OMEGA_RUNNER_STARTUP_DIR = SCRATCH_STARTUP_DIR;
-process.env.OMEGA_ENVIRONMENT = 'testing';
-const SCRATCH_DIRS = [SCRATCH_HOME, SCRATCH_STARTUP_DIR];
-SCRATCH_DIRS.forEach((dir) => { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); });
-process.on('exit', () => SCRATCH_DIRS.forEach((dir) => fs.rmSync(dir, { recursive: true, force: true })));
 
 module.exports = defineCases({
   type: 'suite',
@@ -549,11 +525,11 @@ module.exports = defineCases({
     {
       name: 'install surfaces zero-success failure with non-zero exit code',
       run: (ctx) => {
-        // Source-text guard: confirm install reports + sets exitCode when 0/N orgs registered.
+        // Source-text guard: confirm install reports + returns exit code 1 when 0/N orgs registered.
         const fs = require('fs');
         const src = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'commands', 'runner.js'), 'utf8');
         ctx.expect(src).toContain('Install summary');
-        ctx.expect(src).toContain('process.exitCode = 1');
+        ctx.expect(src).toMatch(/Install failed: 0 of[^\n]*\n\s*return 1;/);
         ctx.expect(src).toContain('failedByReason');
       },
     },
@@ -1808,7 +1784,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const orgs      = ['acme', 'zeta'];
@@ -1824,7 +1799,7 @@ module.exports = defineCases({
           for (const org of orgs) jetpack.dir(path.join(home, `actions-runner-${org}`));
           for (const file of shortcuts) jetpack.write(file, '@echo off\r\n');
 
-          await runner({
+          const code = await runner({
             _: ['runner', 'start'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _listeners: () => [],
             _spawn: (dir) => { spawned.push(dir); return { ok: true, pid: 1000 + spawned.length }; },
@@ -1837,10 +1812,9 @@ module.exports = defineCases({
           ctx.expect(lines).toContain('PID=1001');
           ctx.expect(lines).toContain('PID=1002');
           // Every org online: the run is a success.
-          ctx.expect(process.exitCode).toBe(origExit);
+          ctx.expect(code).toBe(undefined);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           for (const file of shortcuts) jetpack.remove(file);
           jetpack.remove(home);
         }
@@ -1859,7 +1833,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const orgs      = ['acme', 'zeta'];
@@ -1876,7 +1849,7 @@ module.exports = defineCases({
           for (const org of orgs) jetpack.dir(path.join(home, `actions-runner-${org}`));
           for (const file of shortcuts) jetpack.write(file, '@echo off\r\n');
 
-          await runner({
+          const code = await runner({
             _: ['runner', 'start'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _listeners: (dir) => (dir === aliveDir ? [{ pid: 4242, sessionId: 1, execPath: path.join(aliveDir, 'bin', 'Runner.Listener.exe') }] : []),
             _spawn: (dir) => { spawned.push(dir); return { ok: true, pid: 7777 }; },
@@ -1887,10 +1860,9 @@ module.exports = defineCases({
           ctx.expect(lines).toContain('acme');
           ctx.expect(lines).toContain('PID=4242');           // the skip names the live listener
           ctx.expect(lines).toContain('PID=7777');           // and the one it did start
-          ctx.expect(process.exitCode).toBe(origExit);       // a skip is not a failure
+          ctx.expect(code).toBe(undefined);       // a skip is not a failure
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           for (const file of shortcuts) jetpack.remove(file);
           jetpack.remove(home);
         }
@@ -1908,7 +1880,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const orgs      = ['acme', 'zeta'];
@@ -1923,19 +1894,18 @@ module.exports = defineCases({
           for (const org of orgs) jetpack.dir(path.join(home, `actions-runner-${org}`));
           for (const file of shortcuts) jetpack.write(file, '@echo off\r\n');
 
-          await runner({
+          const code = await runner({
             _: ['runner', 'start'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _listeners: () => [],
             _spawn: (dir) => (dir.endsWith('actions-runner-zeta') ? { ok: false, message: 'run.cmd not found', pid: null } : { ok: true, pid: 1001 }),
           });
 
-          ctx.expect(process.exitCode).toBe(1);
+          ctx.expect(code).toBe(1);
           const lines = logged.map((l) => l[1]).join('\n');
           ctx.expect(lines).toContain('run.cmd not found');
           ctx.expect(lines).toContain('PID=1001');           // the org that did come up is still reported
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           for (const file of shortcuts) jetpack.remove(file);
           jetpack.remove(home);
         }
@@ -1953,7 +1923,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const shortcut = path.join(SCRATCH_STARTUP_DIR, `${hostPrefix}acme.cmd`);
@@ -1983,7 +1952,6 @@ module.exports = defineCases({
           ctx.expect(spawned).toEqual([path.join(home, 'actions-runner-acme')]);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(shortcut);
           jetpack.remove(home);
         }
@@ -2002,7 +1970,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const shortcut = path.join(SCRATCH_STARTUP_DIR, `${hostPrefix}acme.cmd`);
@@ -2030,7 +1997,6 @@ module.exports = defineCases({
           ctx.expect(spawned).toEqual([]);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(shortcut);
           jetpack.remove(home);
         }
@@ -2049,7 +2015,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const shortcut = path.join(SCRATCH_STARTUP_DIR, `${hostPrefix}acme.cmd`);
@@ -2067,7 +2032,7 @@ module.exports = defineCases({
 
           // Alive for the first two polls, gone on the third.
           let looks = 0;
-          await runner({
+          const code = await runner({
             _: ['runner', 'restart'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _delay: async (ms) => { waits.push(ms); },
             _listeners: () => (++looks <= 2 ? [{ pid: 909, sessionId: 1, execPath: 'C:/x/Runner.Listener.exe' }] : []),
@@ -2080,10 +2045,9 @@ module.exports = defineCases({
           const lines = logged.map((l) => l[1]).join('\n');
           ctx.expect(lines).toContain('PID=4444');           // the fresh listener, not the dying one
           ctx.expect(lines.includes('already running')).toBe(false);
-          ctx.expect(process.exitCode).toBe(origExit);
+          ctx.expect(code).toBe(undefined);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(shortcut);
           jetpack.remove(home);
         }
@@ -2101,7 +2065,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const shortcut = path.join(SCRATCH_STARTUP_DIR, `${hostPrefix}acme.cmd`);
@@ -2117,7 +2080,7 @@ module.exports = defineCases({
           jetpack.dir(path.join(home, 'actions-runner-acme'));
           jetpack.write(shortcut, '@echo off\r\n');
 
-          await runner({
+          const code = await runner({
             _: ['runner', 'restart'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _delay: async (ms) => { waits.push(ms); },
             _listeners: () => [{ pid: 909, sessionId: 1, execPath: 'C:/x/Runner.Listener.exe' }],
@@ -2125,14 +2088,13 @@ module.exports = defineCases({
           });
 
           ctx.expect(waits.length).toBe(20);                 // bounded, not forever
-          ctx.expect(process.exitCode).toBe(1);
+          ctx.expect(code).toBe(1);
           const warns = logged.filter((l) => l[0] === 'warn').map((l) => l[1]).join('\n');
           ctx.expect(warns).toContain('still has a listener after stop');
           ctx.expect(warns).toContain('PID=909');
           ctx.expect(spawned).toEqual([]);                   // never a second one on that registration
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(shortcut);
           jetpack.remove(home);
         }
@@ -2152,7 +2114,7 @@ module.exports = defineCases({
         ctx.expect(startSrc.includes("stdio: 'inherit'")).toBe(false);
         ctx.expect(startSrc.includes('spawnSync')).toBe(false);
         // ...and install hands off to it rather than foregrounding one org.
-        ctx.expect(src).toContain('await startServices({ ...options, _home: home, _reconcileDone: true })');
+        ctx.expect(src).toContain('return startServices({ ...options, _home: home, _reconcileDone: true })');
 
         // The spawn's own options, pinned the same way: the listener is handed
         // the runner's private HOME ([#807](https://github.com/Omega-JS-Stack/omega/issues/807))
@@ -2178,7 +2140,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const orgs      = ['acme', 'acme-2'];
@@ -2205,17 +2166,16 @@ module.exports = defineCases({
           ctx.expect(runner.isListenerUnder('C:\\r\\actions-runner-acme\\bin\\Runner.Listener.exe', 'C:\\r\\actions-runner-acme')).toBe(true);
 
           // …and `start` reading through that rule brings the short org up.
-          await runner({
+          const code = await runner({
             _: ['runner', 'start'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _listeners: (dir) => [live].filter((p) => runner.isListenerUnder(p.execPath, dir)),
             _spawn: (dir) => { spawned.push(dir); return { ok: true, pid: 6060 }; },
           });
 
           ctx.expect(spawned).toEqual([shortDir]);
-          ctx.expect(process.exitCode).toBe(origExit);
+          ctx.expect(code).toBe(undefined);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           for (const file of shortcuts) jetpack.remove(file);
           jetpack.remove(home);
         }
@@ -2234,7 +2194,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const shortcut = path.join(SCRATCH_STARTUP_DIR, `${hostPrefix}acme.cmd`);
@@ -2249,7 +2208,7 @@ module.exports = defineCases({
           jetpack.dir(path.join(home, 'actions-runner-acme'));
           jetpack.write(shortcut, '@echo off\r\n');
 
-          await runner({
+          const code = await runner({
             _: ['runner', 'start'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _listeners: () => [{ pid: 12, sessionId: 0, execPath: 'C:/r/actions-runner-acme/bin/Runner.Listener.exe' }],
             _spawn: (dir) => { spawned.push(dir); return { ok: true, pid: 7070 }; },
@@ -2260,10 +2219,9 @@ module.exports = defineCases({
           ctx.expect(warns).toContain('PID=12');
           ctx.expect(warns).toContain('runner restart');
           ctx.expect(spawned).toEqual([]);                   // skipped, never killed and never doubled
-          ctx.expect(process.exitCode).toBe(origExit);       // still a clean run
+          ctx.expect(code).toBe(undefined);       // still a clean run
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(shortcut);
           jetpack.remove(home);
         }
@@ -2711,7 +2669,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const shortcut = path.join(SCRATCH_STARTUP_DIR, `${hostPrefix}acme.cmd`);
@@ -2737,7 +2694,7 @@ module.exports = defineCases({
           for (const [name, content] of Object.entries(kept)) jetpack.write(path.join(orgDir, name), content);
           jetpack.write(shortcut, '@echo off\r\n');
 
-          await runner({
+          const code = await runner({
             _: ['runner', 'start'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _listeners:    () => [],
             _spawn:        (dir) => { spawned.push(dir); return { ok: true, pid: 5150 }; },
@@ -2758,10 +2715,9 @@ module.exports = defineCases({
           }
           ctx.expect(jetpack.read(path.join(home, 'config.json'), 'json').actionsRunnerVersion).toBe(runner.ACTIONS_RUNNER_VERSION);
           ctx.expect(spawned).toEqual([orgDir]);                          // and the org still comes online
-          ctx.expect(process.exitCode).toBe(origExit);
+          ctx.expect(code).toBe(undefined);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(shortcut);
           jetpack.remove(home);
         }
@@ -2781,7 +2737,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const orgs      = ['acme', 'zeta'];
@@ -2815,7 +2770,6 @@ module.exports = defineCases({
           ctx.expect(jetpack.read(path.join(home, 'config.json'), 'json').actionsRunnerVersion).toBe('2.300.0');
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           for (const file of shortcuts) jetpack.remove(file);
           jetpack.remove(home);
         }
@@ -2833,7 +2787,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const shortcut = path.join(SCRATCH_STARTUP_DIR, `${hostPrefix}acme.cmd`);
@@ -2862,7 +2815,6 @@ module.exports = defineCases({
           ctx.expect(spawned).toEqual([orgDir]);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(shortcut);
           jetpack.remove(home);
         }
@@ -2880,7 +2832,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const shortcut = path.join(SCRATCH_STARTUP_DIR, `${hostPrefix}acme.cmd`);
@@ -2894,7 +2845,7 @@ module.exports = defineCases({
           jetpack.write(path.join(home, 'actions-runner-acme', 'config.cmd'), 'config');
           jetpack.write(shortcut, '@echo off\r\n');
 
-          await runner({
+          const code = await runner({
             _: ['runner', 'start'], _home: home, _env: { ...filled, OMEGA_RUNNER_ORGS: 'acme, Beta' }, _logger: logger, _interactive: false, _prompt: {},
             _listeners:    () => [],
             _spawn:        () => ({ ok: true, pid: 8 }),
@@ -2905,10 +2856,9 @@ module.exports = defineCases({
 
           // beta is named and new; acme is already served; gamma is not named.
           ctx.expect(registered).toEqual([{ org: 'beta', home }]);
-          ctx.expect(process.exitCode).toBe(origExit);
+          ctx.expect(code).toBe(undefined);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(shortcut);
           jetpack.remove(home);
         }
@@ -2926,7 +2876,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const orgs      = ['acme', 'zeta'];
@@ -2942,7 +2891,7 @@ module.exports = defineCases({
           for (const org of orgs) jetpack.write(path.join(home, `actions-runner-${org}`, 'config.cmd'), 'config');
           for (const file of shortcuts) jetpack.write(file, '@echo off\r\n');
 
-          await runner({
+          const code = await runner({
             _: ['runner', 'start'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _listeners:    () => [],
             _spawn:        (dir) => { spawned.push(dir); return { ok: true, pid: 9 }; },
@@ -2956,10 +2905,9 @@ module.exports = defineCases({
           ctx.expect(skips[0]).toContain('ENOTFOUND');
           ctx.expect(registers).toBe(0);
           ctx.expect(spawned).toEqual(orgs.map((org) => path.join(home, `actions-runner-${org}`)));
-          ctx.expect(process.exitCode).toBe(origExit);
+          ctx.expect(code).toBe(undefined);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           for (const file of shortcuts) jetpack.remove(file);
           jetpack.remove(home);
         }
@@ -2980,7 +2928,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const logged  = [];
         const logger  = { log: (m) => logged.push(['log', String(m)]), warn: (m) => logged.push(['warn', String(m)]), error: (m) => logged.push(['error', String(m)]) };
@@ -3003,7 +2950,6 @@ module.exports = defineCases({
           ctx.expect(skips[0]).toContain('_registerOrg');
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(home);
         }
       },
@@ -3042,7 +2988,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const shortcut = path.join(SCRATCH_STARTUP_DIR, `${hostPrefix}acme.cmd`);
@@ -3077,7 +3022,6 @@ module.exports = defineCases({
           ctx.expect(spawned).toEqual([orgDir]);                          // the spawns still run
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(shortcut);
           jetpack.remove(home);
         }
@@ -3095,7 +3039,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const orgs      = ['acme', 'zeta'];
@@ -3110,7 +3053,7 @@ module.exports = defineCases({
           for (const org of orgs) jetpack.write(path.join(home, `actions-runner-${org}`, 'config.cmd'), 'old config');
           for (const file of shortcuts) jetpack.write(file, '@echo off\r\n');
 
-          await runner({
+          const code = await runner({
             _: ['runner', 'start'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _listeners:    () => [],
             _spawn:        (dir) => { spawned.push(dir); return { ok: true, pid: 12 }; },
@@ -3124,10 +3067,9 @@ module.exports = defineCases({
           ctx.expect(jetpack.read(path.join(home, 'config.json'), 'json').actionsRunnerVersion).toBe('2.300.0');
           for (const org of orgs) ctx.expect(fs.readFileSync(path.join(home, `actions-runner-${org}`, 'config.cmd'), 'utf8')).toBe('old config');
           ctx.expect(spawned).toEqual(orgs.map((org) => path.join(home, `actions-runner-${org}`)));
-          ctx.expect(process.exitCode).toBe(origExit);
+          ctx.expect(code).toBe(undefined);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           for (const file of shortcuts) jetpack.remove(file);
           jetpack.remove(home);
         }
@@ -3176,7 +3118,6 @@ module.exports = defineCases({
 
         const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-home-'));
         const origForce = process.env.OMEGA_RUNNER_FORCE;
-        const origExit  = process.exitCode;
         process.env.OMEGA_RUNNER_FORCE = '1';
         const hostPrefix = `omega-runner-${os.hostname().toLowerCase()}-`;
         const shortcut = path.join(SCRATCH_STARTUP_DIR, `${hostPrefix}acme.cmd`);
@@ -3197,7 +3138,7 @@ module.exports = defineCases({
 
           // Alive for the first two polls, gone after.
           let looks = 0;
-          await runner({
+          const code = await runner({
             _: ['runner', 'restart'], _home: home, _env: filled, _logger: logger, _interactive: false, _prompt: {},
             _delay:        async () => {},
             _listeners:    () => {
@@ -3217,10 +3158,9 @@ module.exports = defineCases({
           ctx.expect(fs.readFileSync(path.join(orgDir, 'config.cmd'), 'utf8')).toBe('new config');
           ctx.expect(jetpack.read(path.join(home, 'config.json'), 'json').actionsRunnerVersion).toBe(runner.ACTIONS_RUNNER_VERSION);
           ctx.expect(spawned).toEqual([orgDir]);
-          ctx.expect(process.exitCode).toBe(origExit);
+          ctx.expect(code).toBe(undefined);
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
-          process.exitCode = origExit;
           jetpack.remove(shortcut);
           jetpack.remove(home);
         }

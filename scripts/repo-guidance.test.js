@@ -11,8 +11,7 @@
  * Run: node --test scripts/repo-guidance.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, trackedFiles } = require('@omega.js/devkit/test');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
+const { describe, test, trackedFiles, escapeRegex } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 

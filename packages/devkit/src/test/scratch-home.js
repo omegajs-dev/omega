@@ -6,9 +6,8 @@
  * `omega test framework:`), takes one here for its own length and gives it back
  * when it ends, so its load adds no line to the developer's `brands.json`.
  */
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { makeTempDir } = require('../temp-dir.js');
 
 /**
  * Point `OMEGA_HOME` at a fresh `omega-test-home-` temp dir.
@@ -17,8 +16,8 @@ const path = require('node:path');
  */
 function takeScratchHome() {
   const earlier = process.env.OMEGA_HOME;
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-test-home-'));
-  process.env.OMEGA_HOME = home;
+  const home = makeTempDir('omega-test-home-');
+  process.env.OMEGA_HOME = home.path();
 
   return function giveBack() {
     if (earlier === undefined) {
@@ -26,17 +25,18 @@ function takeScratchHome() {
     } else {
       process.env.OMEGA_HOME = earlier;
     }
-    fs.rmSync(home, { recursive: true, force: true });
+    home.remove();
   };
 }
 
 /**
- * A test verb's run of its bundled fixture: that fixture is no brand of this
- * machine, so the run takes `./temp-home` before its first config load and every
- * child inherits it. Any other project keeps the real home.
+ * A run of a project that is no brand of this machine takes `./temp-home` before
+ * its first config load, and every child inherits it. The test verbs call it for
+ * their bundled fixture, and web's test door for a run from the web package
+ * itself. Any other project keeps the real home.
  *
  * @param {string} project - The project the run boots.
- * @param {string} bundled - The verb's bundled fixture (an absolute path).
+ * @param {string} bundled - The project that takes the scratch home (an absolute path).
  * @returns {boolean} Whether the scratch home was taken.
  */
 function fixtureScratchHome(project, bundled) {

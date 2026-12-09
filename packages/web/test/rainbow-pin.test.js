@@ -7,13 +7,13 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const expect = require('@omega.js/devkit/test/expect');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 
-const { PKG } = require('./lib/build.js');
+const { THEMES_DIR, CLIENT_DIR } = require('./lib/web-target.js');
 
-const UTILITIES = path.join(PKG, 'themes', 'classy', 'css', 'base', '_utilities.scss');
-const MOTION = path.join(PKG, '..', 'client', 'src', 'modules', 'motion.js');
+const UTILITIES = path.join(THEMES_DIR, 'classy', 'css', 'base', '_utilities.scss');
+const MOTION = path.join(CLIENT_DIR, 'src', 'modules', 'motion.js');
 
 /**
  * Pull an ordered hex list out of a source file.
@@ -24,27 +24,20 @@ const MOTION = path.join(PKG, '..', 'client', 'src', 'modules', 'motion.js');
  */
 function readStops(source, pattern, label) {
   const match = source.match(pattern);
-  expect(match, `${label} not found — the rainbow pin needs updating with the code it pins`).toBeTruthy();
+  assert.ok(match, `${label} not found: the rainbow pin needs updating with the code it pins`);
   const hexes = match[1].match(/#[0-9a-fA-F]{6}/g) || [];
   return hexes.map((hex) => hex.toLowerCase());
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'rainbow-pin',
-  tests: [
-    {
-      name: 'the rainbow palette is ONE list: the classy ring and the dotfield carry the same stops',
-      run: (ctx) => {
-        const scss = fs.readFileSync(UTILITIES, 'utf8');
-        const motion = fs.readFileSync(MOTION, 'utf8');
+describe('rainbow-pin', () => {
+  test('the rainbow palette is ONE list: the classy ring and the dotfield carry the same stops', () => {
+    const scss = fs.readFileSync(UTILITIES, 'utf8');
+    const motion = fs.readFileSync(MOTION, 'utf8');
 
-        const scssStops = readStops(scss, /--omega-gradient-stops:\s*([^;]+);/, '--omega-gradient-stops');
-        const jsStops = readStops(motion, /const RAINBOW_STOPS = \[([^\]]+)\]/, 'RAINBOW_STOPS');
+    const scssStops = readStops(scss, /--omega-gradient-stops:\s*([^;]+);/, '--omega-gradient-stops');
+    const jsStops = readStops(motion, /const RAINBOW_STOPS = \[([^\]]+)\]/, 'RAINBOW_STOPS');
 
-        ctx.expect(scssStops, 'the hand-mixed pastel ramp: butter → coral → pink → lavender → periwinkle → aqua → soft green, first stop repeated so the wrap is seamless').toEqual(['#f2d478', '#f2a288', '#f094c2', '#bd97f2', '#88b4f2', '#7fd9cf', '#a5e08c', '#f2d478']);
-        ctx.expect(jsStops, 'motion.js RAINBOW_STOPS drifted from --omega-gradient-stops — the ring and the dotfield are the same palette: change both or neither').toEqual(scssStops);
-      },
-    },
-  ],
+    assert.deepStrictEqual(scssStops, ['#f2d478', '#f2a288', '#f094c2', '#bd97f2', '#88b4f2', '#7fd9cf', '#a5e08c', '#f2d478'], 'the hand-mixed pastel ramp: butter → coral → pink → lavender → periwinkle → aqua → soft green, first stop repeated so the wrap is seamless');
+    assert.deepStrictEqual(jsStops, scssStops, 'motion.js RAINBOW_STOPS drifted from --omega-gradient-stops; the ring and the dotfield are the same palette: change both or neither');
+  });
 });

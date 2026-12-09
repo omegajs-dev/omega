@@ -24,12 +24,12 @@
  * extra content shapes, more themes as they're born).
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 
 // Machine state (the brand registry, Claude Code's config) lives in a temp
 // home for this run, before onboard is loaded.
 require('@omega.js/devkit/test/temp-home');
+const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 
 const MONOREPO_ROOT = path.join(__dirname, '..');
 const { runOnboard } = require(path.join(MONOREPO_ROOT, 'packages', 'manager', 'src', 'onboard.js'));
@@ -395,8 +395,8 @@ async function proveThemeOverride(brandRoot, cell) {
 }
 
 async function runCell(cell) {
-  const tempRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'omega-corpus-'));
-  const brandRoot = path.join(tempRoot, cell.id);
+  const temp = makeTempDir('omega-corpus-');
+  const brandRoot = temp.path(cell.id);
   fs.mkdirSync(brandRoot);
   const failures = [];
   let buildSeconds = 0;
@@ -453,7 +453,7 @@ async function runCell(cell) {
   // bundle composer now pins `absWorkingDir` per call
   // ([#777](https://github.com/Omega-JS-Stack/omega/issues/777)), so the
   // deferral is hygiene, not a requirement.
-  return { cell, failures, brandRoot, buildSeconds, tempRoot };
+  return { cell, failures, brandRoot, buildSeconds, temp };
 }
 
 async function main() {
@@ -488,7 +488,7 @@ async function main() {
   // Sweep the passing cells now that no build will run again (see runCell).
   // A failing cell keeps its tree for autopsy, as it always has.
   for (const outcome of outcomes) {
-    if (outcome.failures.length === 0) fs.rmSync(outcome.tempRoot, { recursive: true, force: true });
+    if (outcome.failures.length === 0) outcome.temp.remove();
   }
   console.log(failed.length === 0
     ? `\n  Shape corpus PASSED (${CELLS.length}/${CELLS.length}) in ${total}s\n`

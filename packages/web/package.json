@@ -49,7 +49,7 @@
     "prepare": "node -e \"require('../devkit/tools/prepare-guard').run()\"",
     "prepare:watch": "node -e \"require('prepare-package/watch')()\"",
     "translate:defaults": "node src/translate/generate-defaults.js",
-    "test": "node dist/cli-run.js test"
+    "test": "workkit test test"
   },
   "preparePackage": {
     "input": "./src",
@@ -91,7 +91,8 @@
     "purgecss": "^8.0.0",
     "sass": "^1.101.0",
     "sharp": "^0.35.3",
-    "wonderful-fetch": "^2.0.6"
+    "wonderful-fetch": "^2.0.6",
+    "workkit-core": "^0.112.0"
   },
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.2.138",

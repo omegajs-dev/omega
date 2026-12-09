@@ -10,7 +10,7 @@
 // Staleness is driven with explicit utimes, never sleeps.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, start, withEnv, captureConsole, describeRun } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, start, withEnv, captureConsole, describeRun, escapeRegex } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -1059,7 +1059,7 @@ describe('local-freshness', () => {
     const run = runWiredCli(consumer, PKG_NAME);
 
     assert.notStrictEqual(run.status, 0, run.stdout); // before #398 this booted on the stale dist
-    assert.match(run.stderr, new RegExp(PKG_NAME.replace('/', '\\/')));
+    assert.match(run.stderr, new RegExp(escapeRegex(PKG_NAME)));
     assert.match(run.stderr, /npm run prepare/); // what to run
     assert.strictEqual(run.stderr.includes(pkgDir), true, run.stderr); // and where
     assert.strictEqual(run.stdout.includes('CLI_RAN'), false); // the command never ran

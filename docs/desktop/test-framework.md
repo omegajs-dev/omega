@@ -47,7 +47,10 @@ npx omega test --reporter=json          # stdout is ONE JSON document, the run's
 OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # the boot lane's budget (default 60s)
 ```
 
-The verb is ONE run of devkit's runner, in the verb's own process ([devkit/index.md](../devkit/index.md#the-case-runner)): one Results block, one tee to `logs/test.log`, and the exit code `1` on a failed case, the no-match code on a path that matched nothing, else `0`. In @omega.js/desktop itself, `npm test` runs the framework's own suite: the self-test context flips the no-target default.
+The verb is ONE run of devkit's runner, in the verb's own process ([devkit/index.md](../devkit/index.md#the-case-runner)): one Results block, one tee to `logs/test.log`, and the exit code devkit's `exitCodeFor` gives. In @omega.js/desktop itself, `npm test` runs the framework's own suite: the self-test context flips the no-target default.
+
+- The code is `1` on a failed case or a path that matched nothing, else `0`.
+- Under a brand fan-out (below) a path that matched nothing is named to the brand instead, and the no-match code 3 answers only a run where no case ran.
 
 - A self-test that boots the bundled fixture runs on a scratch machine home: the verb's `fixtureScratchHome` (`@omega.js/devkit/test/scratch-home`) requires `temp-home` before any config load so every child inherits it, and the machine's brand list stays as it was; a consumer named in `OMEGA_TEST_BOOT_PROJECT` keeps the real home.
 
@@ -92,7 +95,7 @@ The target matches against the test file path. The source prefix scopes selectio
 
 A bare prefix (`mgr:` / `desktop:` / `project:` with no path) runs every test in that source. A bare path (no prefix) binds to the PROJECT source; `full:<path>` searches both sources by path.
 
-A target that names a path and matches NO file is a hard error: the run prints `No test file matches "<target>"` and exits 1, so a typo'd path, or a suite renamed out from under a target, can never run silently green ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)). A run that named no file (bare, or a bare source prefix) still exits 0 when there is nothing to run. Inside a brand-root fan-out the manager sets `OMEGA_TEST_FANOUT=1` on every forwarded run, and the same miss answers with exit 3 instead: a path another target carries is a no-op here, and the brand run fails only when EVERY target missed ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
+A target that names a path and matches NO file is a hard error: the run prints `No test file matches "<target>"` and exits 1, so a typo'd path, or a suite renamed out from under a target, can never run silently green ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)). A run that named no file (bare, or a bare source prefix) still exits 0 when there is nothing to run. Inside a brand-root fan-out the manager sets `OMEGA_TEST_FANOUT=1` on every forwarded run, and a miss is named to the brand in its unmatched file instead of failing here: the run answers exit 3 only when no case ran, and the brand run fails naming each path no target ran ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
 
 > **Target vs `--filter`.** The positional target selects test FILES (by path + source). The `--filter=<substring>` flag is orthogonal: it matches test NAMES/descriptions within the selected files. Use them together, e.g. `npx omega test project: --filter="reorder"`.
 
@@ -322,7 +325,7 @@ expect.fail(message)                    // throws
     Total: 152 tests in 1850ms
 ```
 
-One Results block for the whole run, every row included; the failing and skipped lines appear when not 0, and a failed case prints its message and stack under its line. Lines the apps print pass through as they come. Under `--reporter=json` stdout carries only the JSON document the run resolves to (`{ passed, failed, skipped, noMatch, durationMs, tests }`); everything else goes to stderr.
+One Results block for the whole run, every row included; the failing and skipped lines appear when not 0, and a failed case prints its message and stack under its line. Lines the apps print pass through as they come. Under `--reporter=json` stdout carries only the JSON document the run resolves to (`{ passed, failed, skipped, unmatched, durationMs, tests }`); everything else goes to stderr.
 
 All test output is also teed (ANSI-stripped) to `<projectRoot>/logs/test.log`, truncated fresh on each run, the same pattern as `dev.log` (and @omega.js/backend's `test.log`). Grep it after a run instead of scrolling terminal output.
 

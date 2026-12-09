@@ -16,16 +16,15 @@
  * sets — with the client stubbed. The assertion is the payload the intent route
  * would have received.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const fs = require('node:fs');
-const os = require('node:os');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const path = require('node:path');
 const esbuild = require('esbuild');
+const { CORE_DIR } = require('./lib/web-target.js');
 
-const CORE_DIR = path.join(__dirname, '..', 'core');
 const MODULES_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-checkout-trial-payload-'));
+const BUNDLE_DIR = mkTmp('omega-checkout-trial-payload-');
 const BUNDLE = path.join(BUNDLE_DIR, 'api.cjs');
 
 let building = null;
@@ -102,44 +101,28 @@ async function intentFor({ trialEligibility, trialEligible, product = TRIAL_PROD
   return requests.at(-1).options.body;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'checkout-trial-payload',
-  tests: [
-    {
-      name: '#637: an UNKNOWN answer still asks the route for the trial the page did not quote',
-      run: async (ctx) => {
-        const payload = await intentFor({ trialEligibility: 'unknown', trialEligible: false });
+describe('checkout-trial-payload', () => {
+  test('#637: an UNKNOWN answer still asks the route for the trial the page did not quote', async () => {
+    const payload = await intentFor({ trialEligibility: 'unknown', trialEligible: false });
 
-        ctx.expect(payload.trial, 'the buyer keeps the offer the server can still grant them').toBe(true);
-      },
-    },
+    assert.strictEqual(payload.trial, true, 'the buyer keeps the offer the server can still grant them');
+  });
 
-    {
-      name: '#637: an unknown answer on a product that sells no trial asks for nothing',
-      run: async (ctx) => {
-        const payload = await intentFor({ trialEligibility: 'unknown', trialEligible: false, product: NO_TRIAL_PRODUCT });
+  test('#637: an unknown answer on a product that sells no trial asks for nothing', async () => {
+    const payload = await intentFor({ trialEligibility: 'unknown', trialEligible: false, product: NO_TRIAL_PRODUCT });
 
-        ctx.expect(payload.trial, 'there is no trial to ask for').toBe(false);
-      },
-    },
+    assert.strictEqual(payload.trial, false, 'there is no trial to ask for');
+  });
 
-    {
-      name: '#637: a confirmed NO is sent as a no',
-      run: async (ctx) => {
-        const payload = await intentFor({ trialEligibility: false, trialEligible: false });
+  test('#637: a confirmed NO is sent as a no', async () => {
+    const payload = await intentFor({ trialEligibility: false, trialEligible: false });
 
-        ctx.expect(payload.trial, 'the server already said this buyer has had their trial').toBe(false);
-      },
-    },
+    assert.strictEqual(payload.trial, false, 'the server already said this buyer has had their trial');
+  });
 
-    {
-      name: '#637: a confirmed YES is sent as a yes, exactly as the page quoted it',
-      run: async (ctx) => {
-        const payload = await intentFor({ trialEligibility: true, trialEligible: true });
+  test('#637: a confirmed YES is sent as a yes, exactly as the page quoted it', async () => {
+    const payload = await intentFor({ trialEligibility: true, trialEligible: true });
 
-        ctx.expect(payload.trial).toBe(true);
-      },
-    },
-  ],
+    assert.strictEqual(payload.trial, true);
+  });
 });

@@ -21,27 +21,27 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 
-const PKG = path.resolve(__dirname, '..');
-const ROOT = path.resolve(PKG, '..', '..');
+const { WEB, CORE_DIR, THEMES_DIR, CLIENT_DIR } = require('./lib/web-target.js');
 
 // The client code a browser runs: web's own modules, the boot runtime every
 // generated bundle imports, the theme and section entries a page loads, plus
 // the shared runtime every framework embeds. Build output is not source and is
 // never scanned.
 const SCAN_ROOTS = [
-  path.join(PKG, 'core', 'js'),
-  path.join(PKG, 'runtime'),
-  path.join(PKG, 'themes'),
-  path.join(ROOT, 'packages', 'client', 'src'),
+  path.join(CORE_DIR, 'js'),
+  path.join(WEB, 'runtime'),
+  THEMES_DIR,
+  path.join(CLIENT_DIR, 'src'),
 ];
 
 // Vendored upstream trees sitting inside a scan root: Bootstrap's own source
 // and its Sass test harness are third-party code, not ours to rule on.
 const SCAN_EXCLUDES = [
-  path.join(PKG, 'themes', 'bootstrap', 'js'),
-  path.join(PKG, 'themes', 'bootstrap', 'scss'),
+  path.join(THEMES_DIR, 'bootstrap', 'js'),
+  path.join(THEMES_DIR, 'bootstrap', 'scss'),
 ];
 
 // Every `_dev_*` hook that may exist, and the palette control that offers it.
@@ -148,104 +148,88 @@ function scan() {
   return sources().map((file) => {
     const raw = fs.readFileSync(file, 'utf8');
     return {
-      rel: path.relative(PKG, file),
+      rel: path.relative(WEB, file),
       code: codeOnly(raw),
       devOnly: devOnlyLines(raw),
     };
   });
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'dev-hooks-guard',
-  tests: [
-    {
-      name: '#342: every `_dev_*` hook in client code is one the palette offers',
-      run: (ctx) => {
-        const unknown = [];
+describe('dev-hooks-guard', () => {
+  test('#342: every `_dev_*` hook in client code is one the palette offers', () => {
+    const unknown = [];
 
-        for (const file of scan()) {
-          file.code.split('\n').forEach((line, index) => {
-            for (const match of line.matchAll(/_dev_[A-Za-z0-9_]+/g)) {
-              if (!DEV_HOOKS[match[0]]) {
-                unknown.push(`${file.rel}:${index + 1} — ${match[0]}`);
-              }
-            }
-          });
-        }
-
-        ctx.expect(unknown, 'a new `_dev_*` hook must be a palette control, and listed in DEV_HOOKS with the section that offers it').toEqual([]);
-      },
-    },
-
-    {
-      name: '#342: each listed hook really is wired to a palette section, and is really still read',
-      run: (ctx) => {
-        const files = scan();
-        const byRel = new Map(files.map((file) => [file.rel, file]));
-        const used = new Set();
-
-        files.forEach((file) => {
-          for (const match of file.code.matchAll(/_dev_[A-Za-z0-9_]+/g)) {
-            used.add(match[0]);
+    for (const file of scan()) {
+      file.code.split('\n').forEach((line, index) => {
+        for (const match of line.matchAll(/_dev_[A-Za-z0-9_]+/g)) {
+          if (!DEV_HOOKS[match[0]]) {
+            unknown.push(`${file.rel}:${index + 1}: ${match[0]}`);
           }
-        });
+        }
+      });
+    }
 
-        for (const [param, entry] of Object.entries(DEV_HOOKS)) {
-          ctx.expect(used.has(param), `DEV_HOOKS lists "${param}", but no client code reads it any more — drop the entry`).toBeTruthy();
+    assert.deepStrictEqual(unknown, [], 'a new `_dev_*` hook must be a palette control, and listed in DEV_HOOKS with the section that offers it');
+  });
 
-          if (entry.exception) {
+  test('#342: each listed hook really is wired to a palette section, and is really still read', () => {
+    const files = scan();
+    const byRel = new Map(files.map((file) => [file.rel, file]));
+    const used = new Set();
+
+    files.forEach((file) => {
+      for (const match of file.code.matchAll(/_dev_[A-Za-z0-9_]+/g)) {
+        used.add(match[0]);
+      }
+    });
+
+    for (const [param, entry] of Object.entries(DEV_HOOKS)) {
+      assert.ok(used.has(param), `DEV_HOOKS lists "${param}", but no client code reads it any more: drop the entry`);
+
+      if (entry.exception) {
+        continue;
+      }
+
+      const section = byRel.get(entry.offeredBy);
+      assert.ok(section, `DEV_HOOKS points "${param}" at ${entry.offeredBy}, which does not exist`);
+      assert.ok(section.code.includes(`'${param}'`), `${entry.offeredBy} should carry the palette control for "${param}": the table may not stand in for the wiring`);
+    }
+  });
+
+  test('#342: every hook read sits inside a `@dev-only` block, so production ships none of it', () => {
+    const leaked = [];
+
+    for (const file of scan()) {
+      if (DEV_ONLY_MODULES.includes(file.rel)) {
+        continue;
+      }
+
+      file.code.split('\n').forEach((line, index) => {
+        for (const match of line.matchAll(/_dev_[A-Za-z0-9_]+/g)) {
+          if (DEV_HOOKS[match[0]]?.exception || file.devOnly.has(index)) {
             continue;
           }
-
-          const section = byRel.get(entry.offeredBy);
-          ctx.expect(section, `DEV_HOOKS points "${param}" at ${entry.offeredBy}, which does not exist`).toBeTruthy();
-          ctx.expect(section.code.includes(`'${param}'`), `${entry.offeredBy} should carry the palette control for "${param}" — the table may not stand in for the wiring`).toBeTruthy();
+          leaked.push(`${file.rel}:${index + 1}: ${match[0]}`);
         }
-      },
-    },
+      });
+    }
 
-    {
-      name: '#342: every hook read sits inside a `@dev-only` block, so production ships none of it',
-      run: (ctx) => {
-        const leaked = [];
+    assert.deepStrictEqual(leaked, [], 'a dev hook read outside a `@dev-only` block survives the strip and ships to production');
+  });
 
-        for (const file of scan()) {
-          if (DEV_ONLY_MODULES.includes(file.rel)) {
-            continue;
+  test('#342: no debug helper is hung on window: the palette is the way in', () => {
+    const helpers = [];
+
+    for (const file of scan()) {
+      file.code.split('\n').forEach((line, index) => {
+        for (const match of line.matchAll(/\bwindow\.([A-Za-z_$][\w$]*)\s*=(?!=)/g)) {
+          if (!ALLOWED_GLOBALS[match[1]]) {
+            helpers.push(`${file.rel}:${index + 1}: window.${match[1]}`);
           }
-
-          file.code.split('\n').forEach((line, index) => {
-            for (const match of line.matchAll(/_dev_[A-Za-z0-9_]+/g)) {
-              if (DEV_HOOKS[match[0]]?.exception || file.devOnly.has(index)) {
-                continue;
-              }
-              leaked.push(`${file.rel}:${index + 1} — ${match[0]}`);
-            }
-          });
         }
+      });
+    }
 
-        ctx.expect(leaked, 'a dev hook read outside a `@dev-only` block survives the strip and ships to production').toEqual([]);
-      },
-    },
-
-    {
-      name: '#342: no debug helper is hung on window — the palette is the way in',
-      run: (ctx) => {
-        const helpers = [];
-
-        for (const file of scan()) {
-          file.code.split('\n').forEach((line, index) => {
-            for (const match of line.matchAll(/\bwindow\.([A-Za-z_$][\w$]*)\s*=(?!=)/g)) {
-              if (!ALLOWED_GLOBALS[match[1]]) {
-                helpers.push(`${file.rel}:${index + 1} — window.${match[1]}`);
-              }
-            }
-          });
-        }
-
-        ctx.expect(helpers, 'hand the capability to the palette with registerDevSection instead of hanging it on window').toEqual([]);
-      },
-    },
-  ],
+    assert.deepStrictEqual(helpers, [], 'hand the capability to the palette with registerDevSection instead of hanging it on window');
+  });
 });

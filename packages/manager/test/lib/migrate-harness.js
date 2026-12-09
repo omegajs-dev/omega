@@ -25,18 +25,17 @@ function stageBrand(source) {
   return brand;
 }
 
-/** Run the command from `brand` with the case <t>'s console.log and console.error captured. */
+/** Run the command from `brand` with the case <t>'s console.log and console.error captured; `code` is the exit code it returns. */
 async function runMigrate(t, brand, options = {}) {
   const cwd0 = process.cwd();
   const lines = captureConsole(t, ['log', 'error']);
   process.chdir(brand);
 
   try {
-    await migrateCommand({ _: ['migrate'], ...options });
-    return { text: lines.join('\n'), code: process.exitCode };
+    const code = await migrateCommand({ _: ['migrate'], ...options });
+    return { text: lines.join('\n'), code };
   } finally {
     process.chdir(cwd0);
-    process.exitCode = undefined;
   }
 }
 

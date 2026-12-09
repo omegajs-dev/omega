@@ -97,8 +97,8 @@ async function runDeploy(dir, argv) {
   const restoreTee = attachLogFile.mark();
 
   try {
-    await new DeployCommand({ firebaseProjectPath: dir, argv: { _: [], ...argv }, options: {} }).execute();
-    return { output: lines.join('\n'), shell };
+    const exitCode = await new DeployCommand({ firebaseProjectPath: dir, argv: { _: [], ...argv }, options: {} }).execute();
+    return { output: lines.join('\n'), shell, exitCode };
   } finally {
     // The verb tees this process' writers: take off what it pushed, nothing under it.
     restoreTee();
@@ -410,7 +410,6 @@ module.exports = defineCases(withScratchHome({
       name: 'cloud.shared: true skips the deploy on every lane, exit 0 (#882)',
       async run() {
         const { root, dir } = targetDir({ shared: true });
-        const originalExitCode = process.exitCode;
 
         try {
           // The dispatch lane, the direct lane (what CI runs) and a dry run of
@@ -424,10 +423,9 @@ module.exports = defineCases(withScratchHome({
             expect(printed.length, `and nothing else is printed (printed: ${run.output})`).toBe(1);
             expect(run.shell, 'no firebase, no gcloud, no shell at all').toEqual([]);
             expect(fs.existsSync(path.join(dir, 'dist')), 'nothing is staged for a deploy that will not happen').toBe(false);
-            expect(process.exitCode, 'a skip is not a refusal: the verb exits 0').toBe(undefined);
+            expect(run.exitCode, 'a skip is not a refusal: the verb answers no failure code').toBe(undefined);
           }
         } finally {
-          process.exitCode = originalExitCode;
           fs.rmSync(root, { recursive: true, force: true });
         }
       },

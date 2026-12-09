@@ -1,0 +1,21 @@
+/**
+ * makeTempDir(prefix): the one way runtime code makes a scratch folder. It answers
+ * an fs-jetpack handle on a fresh folder; the caller runs its `remove()` in its own
+ * `finally`, or keeps the folder on purpose. Suites on the kit's runner use its `mkTmp`;
+ * suites on the devkit case runner (desktop, extension, backend) use this.
+ */
+
+const fs = require('node:fs');
+const os = require('node:os');
+const jetpack = require('fs-jetpack');
+
+/**
+ * Make a fresh folder named `<prefix><random>` under the real (symlink-free) temp folder.
+ * @param {string} prefix - The folder's name prefix
+ * @returns {import('fs-jetpack').FSJetpack} The handle: `.path()` is the folder, `.remove()` deletes it
+ */
+function makeTempDir(prefix) {
+  return jetpack.tmpDir({ prefix, basePath: fs.realpathSync(os.tmpdir()) });
+}
+
+module.exports = { makeTempDir };

@@ -56,7 +56,7 @@ function stageBrand({ scripts = { build: 'tsc', clean: 'rm -rf dist' }, extensio
 
 /**
  * Run a fan-out command from the brand root with its runner stubbed, capturing
- * the case <t>'s console output and the exit code (both restored afterwards).
+ * the case <t>'s console output and the exit code the command returns.
  */
 async function runFanout(t, command, root, options = {}, { fail = [] } = {}) {
   const calls = [];
@@ -67,19 +67,18 @@ async function runFanout(t, command, root, options = {}, { fail = [] } = {}) {
   process.chdir(root);
 
   try {
-    await command(options, {
+    const code = await command(options, {
       run: async (cmd, args, cwd) => {
         calls.push({ command: cmd, args, cwd, name: path.basename(cwd) });
         return fail.includes(path.basename(cwd)) ? { success: false, error: 'exit code 1' } : { success: true };
       },
     });
-    return { calls, output: lines.join('\n'), code: process.exitCode };
+    return { calls, output: lines.join('\n'), code };
   } finally {
     // The fan-out tees to <brandRoot>/logs/<verb>.log: release the writers, or
     // the tee keeps this process' stdout pointed at the fixture's log.
     restoreTee();
     process.chdir(cwd0);
-    process.exitCode = undefined;
   }
 }
 

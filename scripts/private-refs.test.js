@@ -8,8 +8,7 @@
  * Run: node --test scripts/private-refs.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, runOk, describeRun } = require('@omega.js/devkit/test');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
+const { describe, test, mkTmp, run, runOk, describeRun, escapeRegex } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 

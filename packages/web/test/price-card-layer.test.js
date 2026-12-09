@@ -11,17 +11,18 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 const sass = require('sass');
 
 const { layeredFileImporter, sectionsImporter } = require('../src/assets.js');
-const { PKG } = require('./lib/build.js');
+const { CORE_DIR, THEMES_DIR, BASE_THEME } = require('./lib/web-target.js');
 
-const themeRoot = (name) => path.join(PKG, 'themes', name);
+const themeRoot = (name) => path.join(THEMES_DIR, name);
 
 /** Compile a sheet the way the asset lane does, for one theme's layer stack. */
 function compile(entry, name) {
-  const layers = [themeRoot(name), path.join(PKG, 'themes', 'base'), path.join(PKG, 'core')];
+  const layers = [themeRoot(name), BASE_THEME, CORE_DIR];
   return sass.compile(entry, {
     importers: [layeredFileImporter(layers), sectionsImporter([])],
     loadPaths: [themeRoot(name), path.join(themeRoot(name), 'css'), ...layers, ...layers.map((l) => path.join(l, 'css'))],
@@ -33,7 +34,7 @@ function compile(entry, name) {
 
 // The main bundle is the sheet every page loads — a homepage band can only
 // wear what lands here.
-const compileMain = (name) => compile(path.join(PKG, 'core', 'css', 'main.scss'), name);
+const compileMain = (name) => compile(path.join(CORE_DIR, 'css', 'main.scss'), name);
 const pricingSheet = (name) => path.join(themeRoot(name), 'css', 'pages', 'pricing', 'index.scss');
 
 // Per theme: the voice marker that proves the theme's OWN price-card skin —
@@ -44,39 +45,25 @@ const THEMES = [
   { name: 'newsflash', popular: /--nf-shadow-hard-hover/ },
 ];
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'price-card-layer',
-  tests: [
-    ...(() => {
-      const cases = [];
-      for (const theme of THEMES) {
-        cases.push({
-          name: `#531: ${theme.name} carries the price-card skin in the main bundle`,
-          run: (ctx) => {
-            const css = compileMain(theme.name);
+describe('price-card-layer', () => {
+  for (const theme of THEMES) {
+    test(`#531: ${theme.name} carries the price-card skin in the main bundle`, () => {
+      const css = compileMain(theme.name);
 
-            ctx.expect(css, 'the card vocabulary is in the sheet every page loads').toMatch(/\.omega-price-card\b/);
-            // A sibling theme imports classy's floor, so the bundle holds more than
-            // one popular-plan rule — the theme's OWN has to be among them.
-            const popular = [...css.matchAll(/[^{}]*\.omega-price-card--popular\s*\{[^}]*\}/g)].map((match) => match[0]);
-            ctx.expect(popular.length > 0, `${theme.name} skins the popular plan outside /pricing`).toBeTruthy();
-            ctx.expect(popular.some((rule) => theme.popular.test(rule)), `${theme.name}'s own voice, not the bare themed card`).toBeTruthy();
-            ctx.expect(css, 'the "Most popular" flag is pinned to the card, not left in flow').toMatch(/\.omega-price-card__popular\s*\{[^}]*position:\s*absolute/);
-          },
-        });
+      assert.match(css, /\.omega-price-card\b/, 'the card vocabulary is in the sheet every page loads');
+      // A sibling theme imports classy's floor, so the bundle holds more than
+      // one popular-plan rule; the theme's OWN has to be among them.
+      const popular = [...css.matchAll(/[^{}]*\.omega-price-card--popular\s*\{[^}]*\}/g)].map((match) => match[0]);
+      assert.ok(popular.length > 0, `${theme.name} skins the popular plan outside /pricing`);
+      assert.ok(popular.some((rule) => theme.popular.test(rule)), `${theme.name}'s own voice, not the bare themed card`);
+      assert.match(css, /\.omega-price-card__popular\s*\{[^}]*position:\s*absolute/, 'the "Most popular" flag is pinned to the card, not left in flow');
+    });
 
-        cases.push({
-          name: `#531: ${theme.name} keeps no price-card rules in the /pricing page sheet`,
-          run: (ctx) => {
-            const sheet = pricingSheet(theme.name);
-            if (!fs.existsSync(sheet)) return; // classy forks no pricing page sheet
+    test(`#531: ${theme.name} keeps no price-card rules in the /pricing page sheet`, () => {
+      const sheet = pricingSheet(theme.name);
+      if (!fs.existsSync(sheet)) return; // classy forks no pricing page sheet
 
-            ctx.expect(!/\.omega-price-card/.test(compile(sheet, theme.name)), 'one home for the card skin — a page copy would drift').toBeTruthy();
-          },
-        });
-      }
-      return cases;
-    })(),
-  ],
+      assert.ok(!/\.omega-price-card/.test(compile(sheet, theme.name)), 'one home for the card skin: a page copy would drift');
+    });
+  }
 });

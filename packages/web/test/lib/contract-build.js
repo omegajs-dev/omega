@@ -15,9 +15,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { fork } = require('node:child_process');
 
-const PKG = path.resolve(__dirname, '..', '..');
-const ROOT = path.resolve(PKG, '..', '..');
-const SITE = path.join(PKG, 'test', 'fixtures', 'contract-site');
+const { WEB, CLIENT_ENTRY } = require('./web-target.js');
+const SITE = path.join(WEB, 'test', 'fixtures', 'contract-site');
 // The fixture target's own package version — what `omega build`/`omega dev` read
 // from the target root's package.json and hand to buildSite. It rides into the
 // Configuration block as `version` (the client's release-tag half, #380).
@@ -29,7 +28,7 @@ const FIXTURE_VERSION = '7.7.7';
  * @returns {string}
  */
 function themeOutDir(theme) {
-  return path.join(PKG, '.omega', `contract-${theme}`);
+  return path.join(WEB, '.omega', `contract-${theme}`);
 }
 
 /**
@@ -68,9 +67,9 @@ if (require.main === module) {
     siteData: { ...siteData, theme: { id: theme } },
     outDir: themeOutDir(theme),
     version: FIXTURE_VERSION,
-    clientEntry: path.join(ROOT, 'packages', 'client', 'src', 'index.js'),
+    clientEntry: CLIENT_ENTRY,
     skipPurge: true, // purge is pinned in assets.test.js; contract pins rendering
   }).then((result) => process.send(result));
 }
 
-module.exports = { buildTheme, themeOutDir, SITE, PKG, FIXTURE_VERSION };
+module.exports = { buildTheme, themeOutDir, SITE, FIXTURE_VERSION };

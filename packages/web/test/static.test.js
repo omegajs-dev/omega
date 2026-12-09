@@ -11,14 +11,11 @@
  */
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const cheerio = require('cheerio');
 const sharp = require('sharp');
-const defineCases = require('@omega.js/devkit/test/define-cases');
-
-// Every temp brand's config load records its brand: keep that off the real ~/.omega
-require('@omega.js/devkit/test/temp-home');
+const assert = require('node:assert/strict');
+const { describe, test, before, mkTmp } = require('@omega.js/web/test');
 
 // The lane NAMES the environment
 // ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
@@ -31,10 +28,9 @@ const { resolveStaticDirs, copyStaticAssets, hasFaviconSet } = require('../src/s
 const build = require('../src/commands/build.js');
 const { ensureTarget } = require('../src/commands/lib/ensure-target.js');
 
-const PKG = path.resolve(__dirname, '..');
-const ROOT = path.resolve(PKG, '..', '..');
+const { webTarget, WEB, CLIENT_ENTRY } = require('./lib/web-target.js');
 const SITE = path.join(__dirname, 'fixtures', 'contract-site');
-const OUT = path.join(PKG, '.omega', 'static-gaps');
+const OUT = path.join(WEB, '.omega', 'static-gaps');
 const siteData = JSON.parse(fs.readFileSync(path.join(SITE, 'site-data.json'), 'utf8'));
 
 let assetsRoot; // the consumer's src/assets stand-in
@@ -68,7 +64,7 @@ async function buildFixture(outDir, staticDirs) {
       },
     },
     outDir,
-    clientEntry: path.join(ROOT, 'packages', 'client', 'src', 'index.js'),
+    clientEntry: CLIENT_ENTRY,
     skipPurge: true,
     staticDirs,
   });
@@ -78,48 +74,13 @@ async function buildFixture(outDir, staticDirs) {
 
 // A red disc that never reaches the corners of its box
 const BRANDMARK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="#ff0000"/></svg>';
-const BRAND_CONFIG = `{
-  brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com' },
-  targets: { web: { type: 'web' } },
-}`;
-const TARGET_PACKAGE = JSON.stringify({ name: 'fixture-web', private: true, dependencies: { '@omega.js/web': '*' } });
-
-/**
- * A scratch tree holding the given relative files (a Buffer is written as is),
- * removed when `owner` ends: a case's ctx, or the suite's own `sharedScratch`.
- * @param {{ after: Function }} owner
- * @param {Object<string, string|Buffer>} files
- * @returns {string} The root.
- */
-function tree(owner, files) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-static-brand-'));
-  owner.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  for (const [relative, contents] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
-    fs.writeFileSync(path.join(root, relative), contents);
-  }
-  return root;
-}
-
-// The shared build's tree outlives each case that reads it: the suite cleanup removes it.
-const sharedRemovals = [];
-const sharedScratch = { after: (remove) => sharedRemovals.push(remove) };
-
 /**
  * A brand with one web target; `brand` and `target` add brand-root and target-relative files.
- * @param {{ after: Function }} owner - As tree's.
  * @returns {{ brandRoot: string, target: string }}
  */
-function brandWithWeb(owner, { brand = {}, target = {} } = {}) {
-  const prefixed = Object.fromEntries(Object.entries(target).map(([relative, contents]) => [`targets/web/${relative}`, contents]));
-  const brandRoot = tree(owner, {
-    'config/omega.json5': BRAND_CONFIG,
-    'package.json': JSON.stringify({ name: 'fixture-brand', private: true }),
-    'targets/web/package.json': TARGET_PACKAGE,
-    ...brand,
-    ...prefixed,
-  });
-  return { brandRoot, target: path.join(brandRoot, 'targets', 'web') };
+function brandWithWeb({ brand = {}, target = {} } = {}) {
+  const dir = webTarget(target, 'omega-static-brand-', { brand });
+  return { brandRoot: path.resolve(dir, '..', '..'), target: dir };
 }
 
 /** Run the real `omega build` in `dir`. */
@@ -169,7 +130,7 @@ function faviconLinks(html) {
 let brandmarkOnly;
 function brandmarkOnlyBuild() {
   brandmarkOnly ||= (async () => {
-    const fixture = brandWithWeb(sharedScratch, { brand: { 'assets/logo/brandmark.svg': BRANDMARK_SVG } });
+    const fixture = brandWithWeb({ brand: { 'assets/logo/brandmark.svg': BRANDMARK_SVG } });
     // The scaffold every verb runs is the target's own business; the record starts after it
     ensureTarget({ projectDir: fixture.target });
     const sourceBefore = sourceState(fixture.target);
@@ -191,11 +152,9 @@ async function shipStatic(target) {
   return { staticDirs, dist, rootFavicon };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'static',
-  setup: async () => {
-    assetsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-static-'));
+describe('static', () => {
+  before(async () => {
+    assetsRoot = mkTmp('omega-static-');
 
     // The consumer's own favicon set: site.webmanifest makes it a set
     place(['images', 'favicon', 'favicon.ico'], 'consumer-ico');
@@ -216,301 +175,245 @@ module.exports = defineCases({
 
     setEnvironment('development');
     await buildFixture(OUT, await resolveStaticDirs({ brandRoot: null, assetsDir: assetsRoot }));
-  },
-  cleanup: () => {
-    for (const remove of sharedRemovals) remove();
-  },
-  tests: [
-    {
-      name: 'resolveStaticDirs: core images first, the consumer layer after them, missing sources dropped',
-      run: async (ctx) => {
-        const dirs = await resolveStaticDirs({ brandRoot: null, assetsDir: assetsRoot });
-        ctx.expect(dirs.map((entry) => entry.dest)).toEqual([
-          'assets/images/core', // framework-shipped pictures (exit-popup faces)
-          'assets/images', // consumer layer after them, so it wins collisions
-          'assets/audio', // …and the rest of src/assets rides with it (#295)
-          'assets/downloads',
-        ]);
+  });
 
-        // No consumer assets at all → the framework's own images still ship
-        ctx.expect((await resolveStaticDirs({ brandRoot: null, assetsDir: path.join(assetsRoot, 'nope') }))
-            .map((entry) => entry.dest)).toEqual(['assets/images/core']);
-      },
-    },
+  test('resolveStaticDirs: core images first, the consumer layer after them, missing sources dropped', async () => {
+    const dirs = await resolveStaticDirs({ brandRoot: null, assetsDir: assetsRoot });
+    assert.deepStrictEqual(dirs.map((entry) => entry.dest), [
+      'assets/images/core', // framework-shipped pictures (exit-popup faces)
+      'assets/images', // consumer layer after them, so it wins collisions
+      'assets/audio', // …and the rest of src/assets rides with it (#295)
+      'assets/downloads',
+    ]);
 
-    {
-      name: '#295: the whole src/assets tree ships, but never the pipeline-owned lanes',
-      run: (ctx) => {
-        ctx.expect(fs.readFileSync(path.join(OUT, 'assets', 'audio', 'alarm.mp3'), 'utf8'), 'audio ships (was silently dropped: 404 on the live site)').toBe('consumer-alarm');
-        ctx.expect(fs.readFileSync(path.join(OUT, 'assets', 'downloads', 'guide.pdf'), 'utf8')).toBe('consumer-guide');
-        ctx.expect(fs.readFileSync(path.join(OUT, 'assets', 'images', 'hero.png'), 'utf8')).toBe('consumer-hero');
+    // No consumer assets at all → the framework's own images still ship
+    assert.deepStrictEqual((await resolveStaticDirs({ brandRoot: null, assetsDir: path.join(assetsRoot, 'nope') }))
+        .map((entry) => entry.dest), ['assets/images/core']);
+  });
 
-        // js/, css/ and fonts/ belong to the asset phase: its hashed bundles already
-        // sit in dist/assets, and a verbatim source copy would land beside them and
-        // put the pruned font faces back
-        ctx.expect(!fs.existsSync(path.join(OUT, 'assets', 'js', 'main.js')), 'js sources never ride the static lane').toBeTruthy();
-        ctx.expect(!fs.existsSync(path.join(OUT, 'assets', 'css', 'main.scss')), 'css sources never ride the static lane').toBeTruthy();
-        ctx.expect(!fs.existsSync(path.join(OUT, 'assets', 'fonts', 'unreferenced.woff2')), 'fonts never ride the static lane (the assets phase prunes unreferenced faces)').toBeTruthy();
+  test('#295: the whole src/assets tree ships, but never the pipeline-owned lanes', () => {
+    assert.strictEqual(fs.readFileSync(path.join(OUT, 'assets', 'audio', 'alarm.mp3'), 'utf8'), 'consumer-alarm', 'audio ships (was silently dropped: 404 on the live site)');
+    assert.strictEqual(fs.readFileSync(path.join(OUT, 'assets', 'downloads', 'guide.pdf'), 'utf8'), 'consumer-guide');
+    assert.strictEqual(fs.readFileSync(path.join(OUT, 'assets', 'images', 'hero.png'), 'utf8'), 'consumer-hero');
 
-        // …and neither does hidden noise: the widened lane lists every child of
-        // src/assets, and .DS_Store shipped to dist with it
-        ctx.expect(!fs.existsSync(path.join(OUT, 'assets', '.DS_Store')), 'dotfiles never ship').toBeTruthy();
-      },
-    },
+    // js/, css/ and fonts/ belong to the asset phase: its hashed bundles already
+    // sit in dist/assets, and a verbatim source copy would land beside them and
+    // put the pruned font faces back
+    assert.ok(!fs.existsSync(path.join(OUT, 'assets', 'js', 'main.js')), 'js sources never ride the static lane');
+    assert.ok(!fs.existsSync(path.join(OUT, 'assets', 'css', 'main.scss')), 'css sources never ride the static lane');
+    assert.ok(!fs.existsSync(path.join(OUT, 'assets', 'fonts', 'unreferenced.woff2')), 'fonts never ride the static lane (the assets phase prunes unreferenced faces)');
 
-    {
-      name: 'the shipped favicon.ico mirrors to the site root (#161: the browser probes /favicon.ico)',
-      run: (ctx) => {
-        const root = path.join(OUT, 'favicon.ico');
-        ctx.expect(fs.existsSync(root), 'root favicon.ico shipped').toBeTruthy();
-        ctx.expect(fs.readFileSync(root, 'utf8'), 'the root copy is the shipped one').toBe('consumer-ico');
+    // …and neither does hidden noise: the widened lane lists every child of
+    // src/assets, and .DS_Store shipped to dist with it
+    assert.ok(!fs.existsSync(path.join(OUT, 'assets', '.DS_Store')), 'dotfiles never ship');
+  });
 
-        // No favicon set shipped → nothing lands at the root
-        const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-static-bare-'));
-        copyStaticAssets({ staticDirs: [], outDir: bare });
-        ctx.expect(!fs.existsSync(path.join(bare, 'favicon.ico')), 'no set, no root favicon').toBeTruthy();
-      },
-    },
+  test('the shipped favicon.ico mirrors to the site root (#161: the browser probes /favicon.ico)', () => {
+    const root = path.join(OUT, 'favicon.ico');
+    assert.ok(fs.existsSync(root), 'root favicon.ico shipped');
+    assert.strictEqual(fs.readFileSync(root, 'utf8'), 'consumer-ico', 'the root copy is the shipped one');
 
-    {
-      name: 'nav + footer render their section data (JSON5 json-in-_includes)',
-      run: (ctx) => {
-        const html = fs.readFileSync(path.join(OUT, 'about.html'), 'utf8');
+    // No favicon set shipped → nothing lands at the root
+    const bare = mkTmp('omega-static-bare-');
+    copyStaticAssets({ staticDirs: [], outDir: bare });
+    assert.ok(!fs.existsSync(path.join(bare, 'favicon.ico')), 'no set, no root favicon');
+  });
 
-        // nav.json: links + actions
-        ctx.expect(html.includes('href="/pricing"'), 'nav links render').toBeTruthy();
-        ctx.expect(html.includes('Sign up'), 'nav actions render').toBeTruthy();
+  test('nav + footer render their section data (JSON5 json-in-_includes)', () => {
+    const html = fs.readFileSync(path.join(OUT, 'about.html'), 'utf8');
 
-        // footer.json: link groups
-        ctx.expect(html.includes('About us'), 'footer link groups render').toBeTruthy();
-      },
-    },
+    // nav.json: links + actions
+    assert.ok(html.includes('href="/pricing"'), 'nav links render');
+    assert.ok(html.includes('Sign up'), 'nav actions render');
 
-    {
-      name: 'admin sidebar renders its section data too (was silently empty under JSON.parse)',
-      run: (ctx) => {
-        const html = fs.readFileSync(path.join(OUT, 'admin.html'), 'utf8');
-        ctx.expect(html.includes('Dashboard'), 'admin sidebar labels render').toBeTruthy();
-        ctx.expect(html.includes('href="/admin/verts"'), 'verts card is reachable from the sidebar').toBeTruthy();
-      },
-    },
+    // footer.json: link groups
+    assert.ok(html.includes('About us'), 'footer link groups render');
+  });
 
-    {
-      name: '<title> falls back to the brand name: no page ever renders an empty title',
-      run: (ctx) => {
-        let sawBrandFallback = false;
+  test('admin sidebar renders its section data too (was silently empty under JSON.parse)', () => {
+    const html = fs.readFileSync(path.join(OUT, 'admin.html'), 'utf8');
+    assert.ok(html.includes('Dashboard'), 'admin sidebar labels render');
+    assert.ok(html.includes('href="/admin/verts"'), 'verts card is reachable from the sidebar');
+  });
 
-        for (const entry of fs.readdirSync(OUT, { recursive: true, withFileTypes: true })) {
-          if (!entry.isFile() || !entry.name.endsWith('.html')) continue;
-          const file = path.join(entry.parentPath, entry.name);
-          const match = fs.readFileSync(file, 'utf8').match(/<title>([^<]*)<\/title>/);
-          if (!match) continue; // pages without a head (bare fragments) are fine
-          ctx.expect(match[1].trim(), `${path.relative(OUT, file)}: empty <title>`).not.toBe('');
-          if (match[1].trim() === 'Contract') sawBrandFallback = true;
-        }
+  test('<title> falls back to the brand name: no page ever renders an empty title', () => {
+    let sawBrandFallback = false;
 
-        ctx.expect(sawBrandFallback, 'at least one page used the brand-name fallback').toBeTruthy();
-      },
-    },
+    for (const entry of fs.readdirSync(OUT, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.html')) continue;
+      const file = path.join(entry.parentPath, entry.name);
+      const match = fs.readFileSync(file, 'utf8').match(/<title>([^<]*)<\/title>/);
+      if (!match) continue; // pages without a head (bare fragments) are fine
+      assert.notStrictEqual(match[1].trim(), '', `${path.relative(OUT, file)}: empty <title>`);
+      if (match[1].trim() === 'Contract') sawBrandFallback = true;
+    }
 
-    {
-      name: 'head wires the shipped favicon set: webmanifest link + og:image brand fallback',
-      run: (ctx) => {
-        const html = fs.readFileSync(path.join(OUT, 'about.html'), 'utf8');
-        ctx.expect(html.includes('/assets/images/favicon/site.webmanifest'), 'manifest link points at the shipped webmanifest').toBeTruthy();
-        ctx.expect(!html.includes('/manifest.json'), 'the old never-emitted /manifest.json link is gone').toBeTruthy();
-        ctx.expect(!html.includes('browserconfig.xml') && !html.includes('safari-pinned-tab'), 'legacy favicon tags dropped (no set carries them)').toBeTruthy();
-        ctx.expect(html.includes('property="og:image" content="https://contract.test/assets/images/brand/social.png"'), 'og:image falls back to brand.images.social').toBeTruthy();
-      },
-    },
+    assert.ok(sawBrandFallback, 'at least one page used the brand-name fallback');
+  });
 
-    // ─── The brand image: own file, then the brand's brandmark ───
+  test('head wires the shipped favicon set: webmanifest link + og:image brand fallback', () => {
+    const html = fs.readFileSync(path.join(OUT, 'about.html'), 'utf8');
+    assert.ok(html.includes('/assets/images/favicon/site.webmanifest'), 'manifest link points at the shipped webmanifest');
+    assert.ok(!html.includes('/manifest.json'), 'the old never-emitted /manifest.json link is gone');
+    assert.ok(!html.includes('browserconfig.xml') && !html.includes('safari-pinned-tab'), 'legacy favicon tags dropped (no set carries them)');
+    assert.ok(html.includes('property="og:image" content="https://contract.test/assets/images/brand/social.png"'), 'og:image falls back to brand.images.social');
+  });
 
-    {
-      name: 'a brandmark and no image files of the target\'s own: the build ships the favicon set, both brandmark files, the social image and /favicon.ico, and the head links them',
-      run: async (ctx) => {
-        const { dist } = await brandmarkOnlyBuild();
-        const favicons = path.join(dist, 'assets', 'images', 'favicon');
+  // ─── The brand image: own file, then the brand's brandmark ───
+  test('a brandmark and no image files of the target\'s own: the build ships the favicon set, both brandmark files, the social image and /favicon.ico, and the head links them', async () => {
+    const { dist } = await brandmarkOnlyBuild();
+    const favicons = path.join(dist, 'assets', 'images', 'favicon');
 
-        const set = fs.readdirSync(favicons).sort();
-        ctx.expect(set.includes('favicon.ico') && set.includes('site.webmanifest'), `the set carries favicon.ico and site.webmanifest (has ${set})`).toBeTruthy();
-        ctx.expect(set.filter((file) => file.endsWith('.png')).length, 'and five PNGs').toBe(5);
-        const ico = fs.readFileSync(path.join(favicons, 'favicon.ico'));
-        ctx.expect([...ico.subarray(0, 4)], 'a real ICO').toEqual([0, 0, 1, 0]);
-        ctx.expect(fs.readFileSync(path.join(dist, 'favicon.ico')).equals(ico), 'the root /favicon.ico is the set\'s').toBeTruthy();
+    const set = fs.readdirSync(favicons).sort();
+    assert.ok(set.includes('favicon.ico') && set.includes('site.webmanifest'), `the set carries favicon.ico and site.webmanifest (has ${set})`);
+    assert.strictEqual(set.filter((file) => file.endsWith('.png')).length, 5, 'and five PNGs');
+    const ico = fs.readFileSync(path.join(favicons, 'favicon.ico'));
+    assert.deepStrictEqual([...ico.subarray(0, 4)], [0, 0, 1, 0], 'a real ICO');
+    assert.ok(fs.readFileSync(path.join(dist, 'favicon.ico')).equals(ico), 'the root /favicon.ico is the set\'s');
 
-        const brand = path.join(dist, 'assets', 'images', 'brand');
-        ctx.expect((await sharp(path.join(brand, 'brandmark.svg')).metadata()).format, 'brandmark.svg').toBe('svg');
-        for (const name of ['brandmark.png', 'social.png']) {
-          const meta = await sharp(path.join(brand, name)).metadata();
-          ctx.expect(meta.format, `${name} is a PNG`).toBe('png');
-          ctx.expect(meta.width, `${name} is square`).toBe(meta.height);
-        }
+    const brand = path.join(dist, 'assets', 'images', 'brand');
+    assert.strictEqual((await sharp(path.join(brand, 'brandmark.svg')).metadata()).format, 'svg', 'brandmark.svg');
+    for (const name of ['brandmark.png', 'social.png']) {
+      const meta = await sharp(path.join(brand, name)).metadata();
+      assert.strictEqual(meta.format, 'png', `${name} is a PNG`);
+      assert.strictEqual(meta.width, meta.height, `${name} is square`);
+    }
 
-        const links = faviconLinks(fs.readFileSync(path.join(dist, 'index.html'), 'utf8'));
-        ctx.expect(links.icons.length > 0, 'the head carries favicon links').toBeTruthy();
-        ctx.expect(links.manifest, 'and the manifest link').toEqual(['/assets/images/favicon/site.webmanifest']);
-        for (const sitePath of [...links.icons, ...links.manifest]) {
-          ctx.expect(fs.existsSync(path.join(dist, sitePath)), `${sitePath} is in the build`).toBeTruthy();
-        }
+    const links = faviconLinks(fs.readFileSync(path.join(dist, 'index.html'), 'utf8'));
+    assert.ok(links.icons.length > 0, 'the head carries favicon links');
+    assert.deepStrictEqual(links.manifest, ['/assets/images/favicon/site.webmanifest'], 'and the manifest link');
+    for (const sitePath of [...links.icons, ...links.manifest]) {
+      assert.ok(fs.existsSync(path.join(dist, sitePath)), `${sitePath} is in the build`);
+    }
 
-        // The manifest's icon paths resolve against the manifest's own URL
-        const manifestUrl = `https://fixture.example.com${links.manifest[0]}`;
-        const manifest = JSON.parse(fs.readFileSync(path.join(dist, links.manifest[0]), 'utf8'));
-        ctx.expect(manifest.icons.length > 0, 'the manifest names its icons').toBeTruthy();
-        for (const icon of manifest.icons) {
-          const sitePath = new URL(icon.src, manifestUrl).pathname;
-          ctx.expect(fs.existsSync(path.join(dist, sitePath)), `manifest icon ${icon.src} (served at ${sitePath}) is in the build`).toBeTruthy();
-        }
-      },
-    },
+    // The manifest's icon paths resolve against the manifest's own URL
+    const manifestUrl = `https://fixture.example.com${links.manifest[0]}`;
+    const manifest = JSON.parse(fs.readFileSync(path.join(dist, links.manifest[0]), 'utf8'));
+    assert.ok(manifest.icons.length > 0, 'the manifest names its icons');
+    for (const icon of manifest.icons) {
+      const sitePath = new URL(icon.src, manifestUrl).pathname;
+      assert.ok(fs.existsSync(path.join(dist, sitePath)), `manifest icon ${icon.src} (served at ${sitePath}) is in the build`);
+    }
+  });
 
-    {
-      name: 'the nav takes the brandmark svg the build derived',
-      run: async (ctx) => {
-        const { dist } = await brandmarkOnlyBuild();
-        const $ = cheerio.load(fs.readFileSync(path.join(dist, 'index.html'), 'utf8'));
+  test('the nav takes the brandmark svg the build derived', async () => {
+    const { dist } = await brandmarkOnlyBuild();
+    const $ = cheerio.load(fs.readFileSync(path.join(dist, 'index.html'), 'utf8'));
 
-        const src = $('a.omega-nav__brand img').attr('src');
-        ctx.expect(src && src.split('?')[0], 'the nav logo is the vector').toBe('/assets/images/brand/brandmark.svg');
-      },
-    },
+    const src = $('a.omega-nav__brand img').attr('src');
+    assert.strictEqual(src && src.split('?')[0], '/assets/images/brand/brandmark.svg', 'the nav logo is the vector');
+  });
 
-    {
-      name: 'an unchanged brandmark built twice: the second run derives nothing new',
-      run: async (ctx) => {
-        const { brandRoot, target } = await brandmarkOnlyBuild();
-        const cache = path.join(brandRoot, '.omega', 'cache', 'brand-image');
-        const first = filesWithMtimes(cache);
-        ctx.expect(Object.keys(first).length > 0, 'the first run kept what it derived in the brand-image cache').toBeTruthy();
+  test('an unchanged brandmark built twice: the second run derives nothing new', async () => {
+    const { brandRoot, target } = await brandmarkOnlyBuild();
+    const cache = path.join(brandRoot, '.omega', 'cache', 'brand-image');
+    const first = filesWithMtimes(cache);
+    assert.ok(Object.keys(first).length > 0, 'the first run kept what it derived in the brand-image cache');
 
-        await buildIn(target);
+    await buildIn(target);
 
-        ctx.expect(filesWithMtimes(cache), 'no file added, none rewritten').toEqual(first);
-      },
-    },
+    assert.deepStrictEqual(filesWithMtimes(cache), first, 'no file added, none rewritten');
+  });
 
-    {
-      name: 'the brand-image cache removes a folder unused for a day, finished or temp, keeps a newer one, and refreshes the folder in use',
-      run: async (ctx) => {
-        const { brandRoot, target } = brandWithWeb(ctx, { brand: { 'assets/logo/brandmark.svg': BRANDMARK_SVG } });
-        const cache = path.join(brandRoot, '.omega', 'cache', 'brand-image');
-        await shipStatic(target);
-        const [inUse] = fs.readdirSync(cache);
+  test('the brand-image cache removes a folder unused for a day, finished or temp, keeps a newer one, and refreshes the folder in use', async () => {
+    const { brandRoot, target } = brandWithWeb({ brand: { 'assets/logo/brandmark.svg': BRANDMARK_SVG } });
+    const cache = path.join(brandRoot, '.omega', 'cache', 'brand-image');
+    await shipStatic(target);
+    const [inUse] = fs.readdirSync(cache);
 
-        const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
-        for (const name of ['old-set', 'old-set.tmp-dead', 'other-target']) {
-          fs.mkdirSync(path.join(cache, name));
-        }
-        for (const name of [inUse, 'old-set', 'old-set.tmp-dead']) {
-          fs.utimesSync(path.join(cache, name), dayAgo, dayAgo);
-        }
+    const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    for (const name of ['old-set', 'old-set.tmp-dead', 'other-target']) {
+      fs.mkdirSync(path.join(cache, name));
+    }
+    for (const name of [inUse, 'old-set', 'old-set.tmp-dead']) {
+      fs.utimesSync(path.join(cache, name), dayAgo, dayAgo);
+    }
 
-        await shipStatic(target);
+    await shipStatic(target);
 
-        ctx.expect(fs.readdirSync(cache).sort()).toEqual([inUse, 'other-target'].sort());
-        ctx.expect(Date.now() - fs.statSync(path.join(cache, inUse)).mtimeMs < 60 * 60 * 1000, 'the folder in use was refreshed').toBe(true);
-      },
-    },
+    assert.deepStrictEqual(fs.readdirSync(cache).sort(), [inUse, 'other-target'].sort());
+    assert.strictEqual(Date.now() - fs.statSync(path.join(cache, inUse)).mtimeMs < 60 * 60 * 1000, true, 'the folder in use was refreshed');
+  });
 
-    {
-      name: 'the build writes or changes no file in the target\'s source tree',
-      run: async (ctx) => {
-        const { target, sourceBefore } = await brandmarkOnlyBuild();
+  test('the build writes or changes no file in the target\'s source tree', async () => {
+    const { target, sourceBefore } = await brandmarkOnlyBuild();
 
-        ctx.expect(sourceState(target)).toEqual(sourceBefore);
-      },
-    },
+    assert.deepStrictEqual(sourceState(target), sourceBefore);
+  });
 
-    {
-      name: 'a target\'s own favicon set ships unchanged and none is derived',
-      run: async (ctx) => {
-        const own = { 'favicon.ico': 'own-ico', 'favicon-32x32.png': 'own-32', 'site.webmanifest': '{"name":"Own"}' };
-        const { target } = brandWithWeb(ctx, {
-          brand: { 'assets/logo/brandmark.svg': BRANDMARK_SVG },
-          target: Object.fromEntries(Object.entries(own).map(([name, contents]) => [`src/assets/images/favicon/${name}`, contents])),
-        });
+  test('a target\'s own favicon set ships unchanged and none is derived', async () => {
+    const own = { 'favicon.ico': 'own-ico', 'favicon-32x32.png': 'own-32', 'site.webmanifest': '{"name":"Own"}' };
+    const { target } = brandWithWeb({
+      brand: { 'assets/logo/brandmark.svg': BRANDMARK_SVG },
+      target: Object.fromEntries(Object.entries(own).map(([name, contents]) => [`src/assets/images/favicon/${name}`, contents])),
+    });
 
-        const { dist } = await shipStatic(target);
+    const { dist } = await shipStatic(target);
 
-        const favicons = path.join(dist, 'assets', 'images', 'favicon');
-        const shipped = Object.fromEntries(fs.readdirSync(favicons).map((name) => [name, fs.readFileSync(path.join(favicons, name), 'utf8')]));
-        ctx.expect(shipped, 'exactly the own set, byte for byte').toEqual(own);
-        ctx.expect(fs.readFileSync(path.join(dist, 'favicon.ico'), 'utf8'), 'the root copy is the own one').toBe('own-ico');
-      },
-    },
+    const favicons = path.join(dist, 'assets', 'images', 'favicon');
+    const shipped = Object.fromEntries(fs.readdirSync(favicons).map((name) => [name, fs.readFileSync(path.join(favicons, name), 'utf8')]));
+    assert.deepStrictEqual(shipped, own, 'exactly the own set, byte for byte');
+    assert.strictEqual(fs.readFileSync(path.join(dist, 'favicon.ico'), 'utf8'), 'own-ico', 'the root copy is the own one');
+  });
 
-    {
-      name: 'a target\'s own favicon.ico with no webmanifest: its bytes ship over the derived one, and the rest of the set is derived',
-      run: async (ctx) => {
-        const { target } = brandWithWeb(ctx, {
-          brand: { 'assets/logo/brandmark.svg': BRANDMARK_SVG },
-          target: { 'src/assets/images/favicon/favicon.ico': 'own-ico' },
-        });
+  test('a target\'s own favicon.ico with no webmanifest: its bytes ship over the derived one, and the rest of the set is derived', async () => {
+    const { target } = brandWithWeb({
+      brand: { 'assets/logo/brandmark.svg': BRANDMARK_SVG },
+      target: { 'src/assets/images/favicon/favicon.ico': 'own-ico' },
+    });
 
-        const { dist } = await shipStatic(target);
+    const { dist } = await shipStatic(target);
 
-        const favicons = path.join(dist, 'assets', 'images', 'favicon');
-        ctx.expect(fs.readFileSync(path.join(favicons, 'favicon.ico'), 'utf8'), 'the own favicon.ico wins the collision').toBe('own-ico');
-        ctx.expect(fs.readFileSync(path.join(dist, 'favicon.ico'), 'utf8'), 'the root copy is the own one').toBe('own-ico');
-        const set = fs.readdirSync(favicons).sort();
-        ctx.expect(set.includes('site.webmanifest'), `the webmanifest derived (has ${set})`).toBeTruthy();
-        const pngs = set.filter((name) => name.endsWith('.png'));
-        ctx.expect(pngs.length, 'five derived PNGs').toBe(5);
-        for (const name of pngs) {
-          ctx.expect((await sharp(path.join(favicons, name)).metadata()).format, `${name} is a derived PNG`).toBe('png');
-        }
-      },
-    },
+    const favicons = path.join(dist, 'assets', 'images', 'favicon');
+    assert.strictEqual(fs.readFileSync(path.join(favicons, 'favicon.ico'), 'utf8'), 'own-ico', 'the own favicon.ico wins the collision');
+    assert.strictEqual(fs.readFileSync(path.join(dist, 'favicon.ico'), 'utf8'), 'own-ico', 'the root copy is the own one');
+    const set = fs.readdirSync(favicons).sort();
+    assert.ok(set.includes('site.webmanifest'), `the webmanifest derived (has ${set})`);
+    const pngs = set.filter((name) => name.endsWith('.png'));
+    assert.strictEqual(pngs.length, 5, 'five derived PNGs');
+    for (const name of pngs) {
+      assert.strictEqual((await sharp(path.join(favicons, name)).metadata()).format, 'png', `${name} is a derived PNG`);
+    }
+  });
 
-    {
-      name: 'a target\'s own brand/brandmark.png alone ships, and the rest are derived',
-      run: async (ctx) => {
-        // A shape no derived brandmark has: derived ones are square
-        const ownPng = await sharp({ create: { width: 40, height: 24, channels: 4, background: '#00ff00' } }).png().toBuffer();
-        const { target } = brandWithWeb(ctx, {
-          brand: { 'assets/logo/brandmark.svg': BRANDMARK_SVG },
-          target: { 'src/assets/images/brand/brandmark.png': ownPng },
-        });
+  test('a target\'s own brand/brandmark.png alone ships, and the rest are derived', async () => {
+    // A shape no derived brandmark has: derived ones are square
+    const ownPng = await sharp({ create: { width: 40, height: 24, channels: 4, background: '#00ff00' } }).png().toBuffer();
+    const { target } = brandWithWeb({
+      brand: { 'assets/logo/brandmark.svg': BRANDMARK_SVG },
+      target: { 'src/assets/images/brand/brandmark.png': ownPng },
+    });
 
-        const { dist } = await shipStatic(target);
+    const { dist } = await shipStatic(target);
 
-        const brand = path.join(dist, 'assets', 'images', 'brand');
-        const shipped = await sharp(path.join(brand, 'brandmark.png')).metadata();
-        ctx.expect([shipped.width, shipped.height], 'the own brandmark.png').toEqual([40, 24]);
-        ctx.expect((await sharp(path.join(brand, 'brandmark.svg')).metadata()).format, 'brandmark.svg derived').toBe('svg');
-        ctx.expect((await sharp(path.join(brand, 'social.png')).metadata()).format, 'social.png derived').toBe('png');
-        const set = fs.readdirSync(path.join(dist, 'assets', 'images', 'favicon'));
-        ctx.expect(set.includes('site.webmanifest') && set.includes('favicon.ico'), `the favicon set derived (has ${set})`).toBeTruthy();
-      },
-    },
+    const brand = path.join(dist, 'assets', 'images', 'brand');
+    const shipped = await sharp(path.join(brand, 'brandmark.png')).metadata();
+    assert.deepStrictEqual([shipped.width, shipped.height], [40, 24], 'the own brandmark.png');
+    assert.strictEqual((await sharp(path.join(brand, 'brandmark.svg')).metadata()).format, 'svg', 'brandmark.svg derived');
+    assert.strictEqual((await sharp(path.join(brand, 'social.png')).metadata()).format, 'png', 'social.png derived');
+    const set = fs.readdirSync(path.join(dist, 'assets', 'images', 'favicon'));
+    assert.ok(set.includes('site.webmanifest') && set.includes('favicon.ico'), `the favicon set derived (has ${set})`);
+  });
 
-    {
-      name: 'a brand with no brandmark and a target with no image files: the static copies pass and the head has no favicon set to link',
-      run: async (ctx) => {
-        const { target } = brandWithWeb(ctx);
+  test('a brand with no brandmark and a target with no image files: the static copies pass and the head has no favicon set to link', async () => {
+    const { target } = brandWithWeb();
 
-        const { staticDirs, dist, rootFavicon } = await shipStatic(target);
+    const { staticDirs, dist, rootFavicon } = await shipStatic(target);
 
-        // The head links its favicons only when hasFaviconSet says a set ships
-        ctx.expect(hasFaviconSet(staticDirs), 'no favicon set to link').toBe(false);
-        ctx.expect(fs.existsSync(path.join(dist, 'assets', 'images', 'favicon')), 'none shipped').toBe(false);
-        ctx.expect(rootFavicon, 'no root /favicon.ico').toBe(false);
-      },
-    },
+    // The head links its favicons only when hasFaviconSet says a set ships
+    assert.strictEqual(hasFaviconSet(staticDirs), false, 'no favicon set to link');
+    assert.strictEqual(fs.existsSync(path.join(dist, 'assets', 'images', 'favicon')), false, 'none shipped');
+    assert.strictEqual(rootFavicon, false, 'no root /favicon.ico');
+  });
 
-    {
-      name: 'a web project with no brand root and no image files of its own: the static copies pass, with no favicon set to link',
-      run: async (ctx) => {
-        const project = tree(ctx, { 'config/omega.json5': BRAND_CONFIG, 'package.json': TARGET_PACKAGE });
-        ctx.expect(findBrandRoot(project), 'a framework used on its own').toBe(null);
+  test('a web project with no brand root and no image files of its own: the static copies pass, with no favicon set to link', async () => {
+    const project = webTarget({}, 'omega-static-project-');
+    assert.strictEqual(findBrandRoot(project), null, 'a framework used on its own');
 
-        const { staticDirs, dist, rootFavicon } = await shipStatic(project);
+    const { staticDirs, dist, rootFavicon } = await shipStatic(project);
 
-        ctx.expect(hasFaviconSet(staticDirs), 'no favicon set to link').toBe(false);
-        ctx.expect(fs.existsSync(path.join(dist, 'assets', 'images', 'favicon')), 'none shipped').toBe(false);
-        ctx.expect(rootFavicon, 'no root /favicon.ico').toBe(false);
-      },
-    },
-  ],
+    assert.strictEqual(hasFaviconSet(staticDirs), false, 'no favicon set to link');
+    assert.strictEqual(fs.existsSync(path.join(dist, 'assets', 'images', 'favicon')), false, 'none shipped');
+    assert.strictEqual(rootFavicon, false, 'no root /favicon.ico');
+  });
 });

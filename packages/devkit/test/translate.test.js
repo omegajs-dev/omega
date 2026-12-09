@@ -252,28 +252,29 @@ describe('translate', () => {
   test('chatgpt provider: requires OPENAI_API_KEY, parses the Responses shape', () => withEnv({ OPENAI_API_KEY: undefined }, async () => {
     await assert.rejects(resolveProvider({ provider: 'chatgpt' }).send({ system: 's', user: 'u' }), { message: /OPENAI_API_KEY/ });
 
-    process.env.OPENAI_API_KEY = 'test-key';
-    const provider = resolveProvider({
-      provider: 'chatgpt',
-      fetchFn: async (url, init) => {
-        assert.ok(url.includes('api.openai.com'));
-        assert.strictEqual(JSON.parse(init.body).model, DEFAULT_MODELS.chatgpt);
-        return {
-          ok: true,
-          json: async () => ({
-            output: [
-              { type: 'reasoning' },
-              { type: 'message', content: [{ type: 'output_text', text: '["hola"]' }] },
-            ],
-            usage: { input_tokens: 5, output_tokens: 7 },
-          }),
-        };
-      },
-    });
+    await withEnv({ OPENAI_API_KEY: 'test-key' }, async () => {
+      const provider = resolveProvider({
+        provider: 'chatgpt',
+        fetchFn: async (url, init) => {
+          assert.ok(url.includes('api.openai.com'));
+          assert.strictEqual(JSON.parse(init.body).model, DEFAULT_MODELS.chatgpt);
+          return {
+            ok: true,
+            json: async () => ({
+              output: [
+                { type: 'reasoning' },
+                { type: 'message', content: [{ type: 'output_text', text: '["hola"]' }] },
+              ],
+              usage: { input_tokens: 5, output_tokens: 7 },
+            }),
+          };
+        },
+      });
 
-    const { text, usage } = await provider.send({ system: 's', user: 'u' });
-    assert.strictEqual(text, '["hola"]');
-    assert.deepStrictEqual(usage, { input: 5, output: 7 });
+      const { text, usage } = await provider.send({ system: 's', user: 'u' });
+      assert.strictEqual(text, '["hola"]');
+      assert.deepStrictEqual(usage, { input: 5, output: 7 });
+    });
   }));
 
   // ── cache ──────────────────────────────────────────────────────────────────

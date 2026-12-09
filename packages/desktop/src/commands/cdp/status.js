@@ -10,8 +10,7 @@ module.exports = async function (options) {
     pages = await client.targets();
   } catch (error) {
     console.log(`App: NOT RUNNING (${error.message})`);
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   console.log(`App: running (CDP port ${client.port()})`);

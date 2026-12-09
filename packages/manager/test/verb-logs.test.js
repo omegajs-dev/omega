@@ -109,6 +109,7 @@ function stageFanoutBrand() {
  * Run a brand-root verb from inside `root` with the tee's CI opt-out lifted
  * (the tee declines under a runner by design; these assert what it does when it
  * does not decline), then detach so the next verb starts from clean writers.
+ * Answers the exit code the verb returns.
  */
 async function runVerb(command, root, options = {}) {
   const cwd0 = process.cwd();
@@ -116,11 +117,10 @@ async function runVerb(command, root, options = {}) {
 
   try {
     process.chdir(root);
-    await withoutCI(() => command(options));
+    return await withoutCI(() => command(options));
   } finally {
     restoreTee();
     process.chdir(cwd0);
-    process.exitCode = undefined;
   }
 }
 
@@ -192,13 +192,13 @@ describe('verb-logs', () => {
     assert.match(contents, /Test summary/);
   });
 
-  test('omega pipeline tees its scorecard to <brandRoot>/logs/pipeline.log', async () => {
+  test('omega pipeline tees its scorecard to <brandRoot>/logs/pipeline.log, and its failing verdict returns exit code 1', async () => {
     const root = stageFanoutBrand();
 
     // An unknown service makes the child manage run throw on its own argument
     // check — no service ever walks, nothing touches the network, and the
     // pipeline's verdict (no run record) is the fan-out output being asserted.
-    await runVerb(pipelineCommand, root, { service: 'no-such-service' });
+    assert.strictEqual(await runVerb(pipelineCommand, root, { service: 'no-such-service' }), 1);
 
     const contents = readVerbLog(root, 'pipeline');
     assert.match(contents, /Pipeline — live full-cycle test/, 'the pipeline header opens the log');

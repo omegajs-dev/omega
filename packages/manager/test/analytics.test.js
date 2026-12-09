@@ -175,22 +175,12 @@ function convergedResponses() {
   };
 }
 
-function runService(config, { analytics, meta, tiktok, options = {}, metaToken, tiktokToken, brandRoot } = {}) {
-  if (metaToken) {
-    process.env.META_ACCESS_TOKEN = metaToken;
-  } else {
-    delete process.env.META_ACCESS_TOKEN;
-  }
-  if (tiktokToken) {
-    process.env.TIKTOK_ACCESS_TOKEN = tiktokToken;
-  } else {
-    delete process.env.TIKTOK_ACCESS_TOKEN;
-  }
-  // Each run starts from a brand .env with no stream secrets in it — the
+// Every var it sets or clears is put back when the case <t> ends.
+function runService(t, config, { analytics, meta, tiktok, options = {}, metaToken, tiktokToken, brandRoot } = {}) {
+  t.after(applyEnv({ META_ACCESS_TOKEN: metaToken || undefined, TIKTOK_ACCESS_TOKEN: tiktokToken || undefined }));
+  // Each run starts from a brand .env with no stream secrets in it: the
   // handler seeds its fallback from process.env (#434)
-  for (const target of ['web', 'backend', 'desktop', 'extension', 'mobile']) {
-    delete process.env[`GOOGLE_ANALYTICS_SECRET_${target.toUpperCase()}`];
-  }
+  t.after(applyEnv(['web', 'backend', 'desktop', 'extension', 'mobile'].map((target) => `GOOGLE_ANALYTICS_SECRET_${target.toUpperCase()}`)));
 
   return service.run({
     brandId: 'fixture-brand',
@@ -277,30 +267,30 @@ function stubFetch(t, ...responses) {
 
 describe('analytics', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
-  test('analytics: skips when no provider is configured', async () => {
-    const result = await runService(brandConfig({ google: false }));
+  test('analytics: skips when no provider is configured', async (t) => {
+    const result = await runService(t, brandConfig({ google: false }));
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /no analytics providers configured/);
   });
 
-  test('analytics: analytics.enabled = false skips the service', async () => {
+  test('analytics: analytics.enabled = false skips the service', async (t) => {
     const config = brandConfig();
     config.analytics.enabled = false;
 
-    const result = await runService(config, { analytics: fakeAnalytics() });
+    const result = await runService(t, config, { analytics: fakeAnalytics() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /analytics\.enabled/);
   });
 
-  test('analytics: google-only config without credentials skips the service', async () => {
-    const result = await runService(brandConfig());
+  test('analytics: google-only config without credentials skips the service', async (t) => {
+    const result = await runService(t, brandConfig());
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /GOOGLE_CLIENT_ID/);
   });
 
-  test('analytics: no propertyId filters the google operations; pixel checks still run', async () => {
+  test('analytics: no propertyId filters the google operations; pixel checks still run', async (t) => {
     // No fake API injected — if the filter failed, google-streams would crash
-    const result = await runService(brandConfig({ google: false, metaId: 'PIXEL123' }));
+    const result = await runService(t, brandConfig({ google: false, metaId: 'PIXEL123' }));
 
     assert.strictEqual(result.status, 'warned'); // meta id configured but no token
     assert.strictEqual(result.output.meta.pixelId, 'PIXEL123');
@@ -309,10 +299,10 @@ describe('analytics', () => {
   });
 
   // ─── Converged no-op ─────────────────────────────────────────────────────────
-  test('analytics: a fully converged brand is a zero-mutation no-op across all 4 operations', async () => {
+  test('analytics: a fully converged brand is a zero-mutation no-op across all 4 operations', async (t) => {
     const api = fakeAnalytics(convergedResponses());
 
-    const result = await runService(brandConfig({ metaId: 'PIXEL123', tiktokId: 'TT123' }), {
+    const result = await runService(t, brandConfig({ metaId: 'PIXEL123', tiktokId: 'TT123' }), {
       analytics: api,
       metaToken: 'meta-token',
       tiktokToken: 'tiktok-token',
@@ -329,7 +319,7 @@ describe('analytics', () => {
   });
 
   // ─── Stream reconciliation ───────────────────────────────────────────────────
-  test('analytics: missing streams are created with the per-target URI and display name', async () => {
+  test('analytics: missing streams are created with the per-target URI and display name', async (t) => {
     let nextId = 200;
     const api = fakeAnalytics({
       ...convergedResponses(),
@@ -344,7 +334,7 @@ describe('analytics', () => {
       }),
     });
 
-    const result = await runService(brandConfig(), { analytics: api });
+    const result = await runService(t, brandConfig(), { analytics: api });
 
     const creates = api.callsTo('createWebDataStream');
     assert.strictEqual(creates.length, 2);
@@ -357,7 +347,7 @@ describe('analytics', () => {
     assert.strictEqual(api.callsTo('updateDataStream').length, 0);
   });
 
-  test('analytics: streams follow the NAMES a brand declares, typed by their own type (#886)', async () => {
+  test('analytics: streams follow the NAMES a brand declares, typed by their own type (#886)', async (t) => {
     let nextId = 300;
     const api = fakeAnalytics({
       ...convergedResponses(),
@@ -378,7 +368,7 @@ describe('analytics', () => {
         api: { type: 'backend' },
       },
     });
-    const result = await runService(config, { analytics: api });
+    const result = await runService(t, config, { analytics: api });
 
     const creates = api.callsTo('createWebDataStream').map((call) => call.args[1]);
     assert.deepStrictEqual(creates, [
@@ -394,7 +384,7 @@ describe('analytics', () => {
     assert.deepStrictEqual(Object.keys(result.output.streams.resolved), ['web', 'community', 'api']);
   });
 
-  test('analytics: a brand on a default Pages host streams its website and its Cloud Functions API, and no other target', async () => {
+  test('analytics: a brand on a default Pages host streams its website and its Cloud Functions API, and no other target', async (t) => {
     let nextId = 400;
     const api = fakeAnalytics({
       ...convergedResponses(),
@@ -412,7 +402,7 @@ describe('analytics', () => {
       url: 'https://dreamr-design.github.io/dreamr-web',
       targets: { web: { type: 'web' }, backend: { type: 'backend' }, desktop: { type: 'desktop' } },
     });
-    const result = await runService(config, { analytics: api });
+    const result = await runService(t, config, { analytics: api });
 
     assert.deepStrictEqual(api.callsTo('createWebDataStream').map((call) => call.args[1]), [
       { defaultUri: 'https://dreamr-design.github.io/dreamr-web', displayName: 'Fixture Brand - Website' },
@@ -426,11 +416,11 @@ describe('analytics', () => {
   // configured `analytics.providers.google.id` stayed null (the playground's
   // still was, months after its property was created) and each target's
   // Measurement Protocol secret had no stream id of its own to pair with.
-  test('analytics: each target measurement id lands in targets.<name>.analytics.providers.google.id', async () => {
+  test('analytics: each target measurement id lands in targets.<name>.analytics.providers.google.id', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const api = fakeAnalytics(convergedResponses());
 
-    await runService(brandConfig(), { analytics: api, brandRoot });
+    await runService(t, brandConfig(), { analytics: api, brandRoot });
 
     const written = readConfigSource(brandRoot);
     assert.match(written, /targets:[\s\S]*web:[\s\S]*analytics:[\s\S]*google:[\s\S]*id: "G-WEB1"/);
@@ -441,10 +431,10 @@ describe('analytics', () => {
     assert.ok(written.includes('// Fixture Brand — analytics writeback target'), 'comments survive');
   });
 
-  test('analytics: a config already carrying the measurement ids is left byte-identical', async () => {
+  test('analytics: a config already carrying the measurement ids is left byte-identical', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const first = fakeAnalytics(convergedResponses());
-    await runService(brandConfig(), { analytics: first, brandRoot });
+    await runService(t, brandConfig(), { analytics: first, brandRoot });
 
     const landed = readConfigSource(brandRoot);
     const config = brandConfig();
@@ -454,12 +444,12 @@ describe('analytics', () => {
     };
 
     const second = fakeAnalytics(convergedResponses());
-    await runService(config, { analytics: second, brandRoot });
+    await runService(t, config, { analytics: second, brandRoot });
 
     assert.strictEqual(readConfigSource(brandRoot), landed, 'converged rerun writes nothing');
   });
 
-  test('analytics: displayName drift renames the stream without creating', async () => {
+  test('analytics: displayName drift renames the stream without creating', async (t) => {
     const drifted = structuredClone(WEB_STREAM);
     drifted.displayName = 'Old Stream Name';
 
@@ -469,7 +459,7 @@ describe('analytics', () => {
       updateDataStream: {},
     });
 
-    const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), {
+    const result = await runService(t, brandConfig({ targets: { web: { type: 'web' } } }), {
       analytics: api,
     });
 
@@ -480,7 +470,7 @@ describe('analytics', () => {
     assert.deepStrictEqual(renames[0].args[2], { displayName: 'Fixture Brand - Website' });
   });
 
-  test('analytics: enhanced measurement is patched only on drift (omega-manager patched every run)', async () => {
+  test('analytics: enhanced measurement is patched only on drift (omega-manager patched every run)', async (t) => {
     const driftedSettings = { ...ENHANCED_ALL, scrollsEnabled: false };
 
     const api = fakeAnalytics({
@@ -490,7 +480,7 @@ describe('analytics', () => {
       updateEnhancedMeasurementSettings: {},
     });
 
-    await runService(brandConfig({ targets: { web: { type: 'web' } } }), {
+    await runService(t, brandConfig({ targets: { web: { type: 'web' } } }), {
       analytics: api,
     });
 
@@ -499,7 +489,7 @@ describe('analytics', () => {
     assert.deepStrictEqual(patches[0].args[2], ENHANCED_ALL);
   });
 
-  test('analytics: an unclean secret is regenerated until clean', async () => {
+  test('analytics: an unclean secret is regenerated until clean', async (t) => {
     const uncleanSecret = { ...CLEAN_SECRET, secretValue: 'dirty-secret_1' };
     const created = ['still_dirty', 'finallyclean'];
     let createCount = 0;
@@ -517,7 +507,7 @@ describe('analytics', () => {
     });
 
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
-    await runService(brandConfig({ targets: { web: { type: 'web' } } }), { analytics: api, brandRoot });
+    await runService(t, brandConfig({ targets: { web: { type: 'web' } } }), { analytics: api, brandRoot });
 
     // Original unclean + first regeneration deleted; two creates until clean
     assert.strictEqual(api.callsTo('deleteMeasurementProtocolSecret').length, 2);
@@ -527,7 +517,7 @@ describe('analytics', () => {
     assert.ok(!readConfigSource(brandRoot).includes('finallyclean'));
   });
 
-  test('analytics: the data-collection acknowledgement gate warns instead of failing', async () => {
+  test('analytics: the data-collection acknowledgement gate warns instead of failing', async (t) => {
     const api = fakeAnalytics({
       ...convergedResponses(),
       listDataStreams: [WEB_STREAM, FIREBASE_STREAM],
@@ -537,7 +527,7 @@ describe('analytics', () => {
     });
 
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
-    const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), { analytics: api, brandRoot });
+    const result = await runService(t, brandConfig({ targets: { web: { type: 'web' } } }), { analytics: api, brandRoot });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(readEnv(brandRoot), ''); // no secret resolved, nothing written
@@ -565,7 +555,7 @@ describe('analytics', () => {
     const tty = openTtyPrompt();
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     try {
-      const run = runService(brandConfig({ targets: { web: { type: 'web' } }, metaDisabled: true }), {
+      const run = runService(t, brandConfig({ targets: { web: { type: 'web' } }, metaDisabled: true }), {
         analytics: api, brandRoot,
         });
 
@@ -581,28 +571,28 @@ describe('analytics', () => {
     }
   });
 
-  test('analytics: firebase-link derives the project from cloud.config — its ONE home (#23)', async () => {
+  test('analytics: firebase-link derives the project from cloud.config — its ONE home (#23)', async (t) => {
     const config = brandConfig({ targets: { web: { type: 'web' } } });
     // BOTH halves come from cloud.config now: the id, and the project NUMBER
     // the link may reference instead (#434 moved it off state)
     config.cloud = { provider: 'firebase', config: { projectId: PROJECT, ...FIREBASE_SDK_CONFIG } };
 
     const api = fakeAnalytics(convergedResponses());
-    const result = await runService(config, { analytics: api });
+    const result = await runService(t, config, { analytics: api });
 
     assert.strictEqual(result.status, 'success');
     assert.ok(api.callsTo('listFirebaseLinks').length > 0, 'the link op ran instead of skipping on a missing cloud.config.projectId');
     assert.strictEqual(api.mutations().length, 0, 'converged link stays a no-op');
   });
 
-  test('analytics: a configured propertyId that does not exist warns', async () => {
+  test('analytics: a configured propertyId that does not exist warns', async (t) => {
     const api = fakeAnalytics({
       ...convergedResponses(),
       getProperty: null,
       listDataStreams: [FIREBASE_STREAM],
     });
 
-    const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), {
+    const result = await runService(t, brandConfig({ targets: { web: { type: 'web' } } }), {
       analytics: api,
     });
 
@@ -610,14 +600,14 @@ describe('analytics', () => {
     assert.match(result.output.streams.error, /not found/);
   });
 
-  test('analytics: firebase measurementId missing from the property warns of a cross-link', async () => {
+  test('analytics: firebase measurementId missing from the property warns of a cross-link', async (t) => {
     // Property carries only the web stream — Firebase's G-FIREBASE1 lives elsewhere
     const api = fakeAnalytics({
       ...convergedResponses(),
       listDataStreams: [WEB_STREAM],
     });
 
-    const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), {
+    const result = await runService(t, brandConfig({ targets: { web: { type: 'web' } } }), {
       analytics: api,
     });
 
@@ -626,7 +616,7 @@ describe('analytics', () => {
   });
 
   // ─── Firebase link ───────────────────────────────────────────────────────────
-  test('analytics: a link on the wrong property is moved to the configured one', async () => {
+  test('analytics: a link on the wrong property is moved to the configured one', async (t) => {
     const api = fakeAnalytics({
       ...convergedResponses(),
       listDataStreams: [WEB_STREAM, FIREBASE_STREAM],
@@ -639,7 +629,7 @@ describe('analytics', () => {
       createFirebaseLink: { name: `properties/${PROPERTY}/firebaseLinks/fl2` },
     });
 
-    const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), {
+    const result = await runService(t, brandConfig({ targets: { web: { type: 'web' } } }), {
       analytics: api,
     });
 
@@ -655,7 +645,7 @@ describe('analytics', () => {
   // #662: the delete and the create are ONE walk's work. GA holds a
   // just-deleted link for a moment and answers the create with a precondition
   // failure — the run waits that out (skip allowed) instead of owing a rerun.
-  test('analytics: the create waits out GA\'s hold on the just-deleted link and links in the SAME walk (#662)', async () => {
+  test('analytics: the create waits out GA\'s hold on the just-deleted link and links in the SAME walk (#662)', async (t) => {
     let attempts = 0;
     const api = fakeAnalytics({
       ...convergedResponses(),
@@ -677,7 +667,7 @@ describe('analytics', () => {
 
     const tty = openTtyPrompt();
     try {
-      const run = runService(brandConfig({ targets: { web: { type: 'web' } }, metaDisabled: true }), { analytics: api });
+      const run = runService(t, brandConfig({ targets: { web: { type: 'web' } }, metaDisabled: true }), { analytics: api });
 
       await tty.answer('(enter)=check now, (s)=skip', '\r');
       const result = await run;
@@ -690,7 +680,7 @@ describe('analytics', () => {
     }
   });
 
-  test('analytics: skipping the link wait warns with the reason the summary prints (#662)', async () => {
+  test('analytics: skipping the link wait warns with the reason the summary prints (#662)', async (t) => {
     const api = fakeAnalytics({
       ...convergedResponses(),
       listDataStreams: [WEB_STREAM, FIREBASE_STREAM],
@@ -707,7 +697,7 @@ describe('analytics', () => {
 
     const tty = openTtyPrompt();
     try {
-      const run = runService(brandConfig({ targets: { web: { type: 'web' } }, metaDisabled: true }), { analytics: api });
+      const run = runService(t, brandConfig({ targets: { web: { type: 'web' } }, metaDisabled: true }), { analytics: api });
 
       await tty.answer('(enter)=check now, (s)=skip', 's');
       const result = await run;
@@ -719,14 +709,14 @@ describe('analytics', () => {
     }
   });
 
-  test('analytics: a property linked to a DIFFERENT firebase project warns (not ours to break)', async () => {
+  test('analytics: a property linked to a DIFFERENT firebase project warns (not ours to break)', async (t) => {
     const api = fakeAnalytics({
       ...convergedResponses(),
       listDataStreams: [WEB_STREAM, FIREBASE_STREAM],
       listFirebaseLinks: [{ name: `properties/${PROPERTY}/firebaseLinks/fl3`, project: 'projects/someone-elses-project' }],
     });
 
-    const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), {
+    const result = await runService(t, brandConfig({ targets: { web: { type: 'web' } } }), {
       analytics: api,
     });
 
@@ -735,7 +725,7 @@ describe('analytics', () => {
     assert.strictEqual(api.callsTo('deleteFirebaseLink').length, 0);
   });
 
-  test('analytics: the Firebase auto-stream ("Web App", no URI) is normalized after link check', async () => {
+  test('analytics: the Firebase auto-stream ("Web App", no URI) is normalized after link check', async (t) => {
     const autoStream = {
       name: `properties/${PROPERTY}/dataStreams/103`,
       type: 'WEB_DATA_STREAM',
@@ -749,7 +739,7 @@ describe('analytics', () => {
       updateDataStream: {},
     });
 
-    const result = await runService(brandConfig({ targets: { web: { type: 'web' } } }), {
+    const result = await runService(t, brandConfig({ targets: { web: { type: 'web' } } }), {
       analytics: api,
     });
 
@@ -764,8 +754,8 @@ describe('analytics', () => {
   });
 
   // ─── Pixel tokens ────────────────────────────────────────────────────────────
-  test('analytics: pixel token present succeeds, missing token warns with the env var name', async () => {
-    const result = await runService(
+  test('analytics: pixel token present succeeds, missing token warns with the env var name', async (t) => {
+    const result = await runService(t,
       brandConfig({ google: false, metaId: 'PIXEL123', tiktokId: 'TT456' }),
       { metaToken: 'meta-token' }, // tiktok token deliberately missing
     );
@@ -782,7 +772,7 @@ describe('analytics', () => {
     const tty = openTtyPrompt();
 
     try {
-      const run = runService(brandConfig({ google: false, metaId: 'PIXEL123' }), { brandRoot });
+      const run = runService(t, brandConfig({ google: false, metaId: 'PIXEL123' }), { brandRoot });
       // The check path opens the same three-outcome gate as everything else (#608)
       await tty.answer('Set up now?', '\r');
       await tty.answer('Press Enter to open the Meta Pixel access token page', '\r');
@@ -796,7 +786,6 @@ describe('analytics', () => {
       assert.strictEqual(process.env.META_ACCESS_TOKEN, 'pasted-meta-token');
     } finally {
       tty.close();
-      delete process.env.META_ACCESS_TOKEN;
     }
   });
 
@@ -807,7 +796,7 @@ describe('analytics', () => {
     const tty = openTtyPrompt();
 
     try {
-      const run = runService(brandConfig({ google: false, metaId: 'PIXEL123' }), { brandRoot });
+      const run = runService(t, brandConfig({ google: false, metaId: 'PIXEL123' }), { brandRoot });
       await tty.answer('Set up now?', '\r');
       await tty.answer('Press Enter to open the Meta Pixel access token page', '\r');
       await tty.answer('Paste META_ACCESS_TOKEN:', '\r');
@@ -822,10 +811,10 @@ describe('analytics', () => {
     }
   });
 
-  test('analytics: a configured pixel id is converged proof — the platform API is never called', async () => {
+  test('analytics: a configured pixel id is converged proof — the platform API is never called', async (t) => {
     const meta = fakePixelApi(); // any call throws
 
-    const result = await runService(
+    const result = await runService(t,
       brandConfig({ google: false, metaId: 'PIXEL123', metaAccount: '1234567890' }),
       { meta, metaToken: 'meta-token' },
     );
@@ -835,13 +824,13 @@ describe('analytics', () => {
     assert.strictEqual(result.output.meta.pixelId, 'PIXEL123');
   });
 
-  test('analytics: the brand pixel is matched BY NAME before any create, and the id lands in omega.json5', async () => {
+  test('analytics: the brand pixel is matched BY NAME before any create, and the id lands in omega.json5', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const meta = fakePixelApi({
       listPixels: [{ id: 'PX-SOMEONE-ELSE', name: 'Another Brand' }, { id: 'PX-EXISTING', name: 'Fixture Brand' }],
     });
 
-    const result = await runService(
+    const result = await runService(t,
       brandConfig({ google: false, metaAccount: '1234567890' }),
       { meta, metaToken: 'meta-token', brandRoot },
     );
@@ -854,14 +843,14 @@ describe('analytics', () => {
     assert.strictEqual(result.output.meta.tokenConfigured, true);
   });
 
-  test('analytics: a missing Meta Pixel is created on the ad account and written back', async () => {
+  test('analytics: a missing Meta Pixel is created on the ad account and written back', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const meta = fakePixelApi({
       listPixels: [],
       createPixel: (accountId, name) => ({ id: 'PX-NEW', name }),
     });
 
-    const result = await runService(
+    const result = await runService(t,
       brandConfig({ google: false, metaAccount: '1234567890' }),
       { meta, metaToken: 'meta-token', brandRoot },
     );
@@ -872,12 +861,12 @@ describe('analytics', () => {
     assert.strictEqual(result.status, 'success');
   });
 
-  test('analytics: no META_ACCESS_TOKEN — the create is skipped with guidance, never attempted', async () => {
+  test('analytics: no META_ACCESS_TOKEN — the create is skipped with guidance, never attempted', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const before = readConfigSource(brandRoot);
     const meta = fakePixelApi(); // any call throws
 
-    const result = await runService(
+    const result = await runService(t,
       brandConfig({ google: false, metaAccount: '1234567890' }),
       { meta, brandRoot }, // token deliberately missing — the state every brand is in today
     );
@@ -889,12 +878,12 @@ describe('analytics', () => {
     assert.strictEqual(readConfigSource(brandRoot), before, 'nothing lands in config');
   });
 
-  test('analytics: dry-run plans the pixel create and writes nothing', async () => {
+  test('analytics: dry-run plans the pixel create and writes nothing', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const before = readConfigSource(brandRoot);
     const meta = fakePixelApi({ listPixels: [] }); // createPixel would throw
 
-    const result = await runService(
+    const result = await runService(t,
       brandConfig({ google: false, metaAccount: '1234567890' }),
       { meta, metaToken: 'meta-token', brandRoot, options: { dryRun: true } },
     );
@@ -904,14 +893,14 @@ describe('analytics', () => {
     assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
-  test('analytics: the TikTok half rides the same flow — advertiser id + token creates and lands the code', async () => {
+  test('analytics: the TikTok half rides the same flow — advertiser id + token creates and lands the code', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const tiktok = fakePixelApi({
       listPixels: [],
       createPixel: (advertiserId, name) => ({ id: 'TT-NEW', name }),
     });
 
-    const result = await runService(
+    const result = await runService(t,
       brandConfig({ google: false, tiktokAccount: '7000000000000000001' }),
       { tiktok, tiktokToken: 'tiktok-token', brandRoot },
     );
@@ -921,12 +910,12 @@ describe('analytics', () => {
     assert.strictEqual(result.output.tiktok.pixelId, 'TT-NEW');
   });
 
-  test('analytics: without TIKTOK_ACCESS_TOKEN the TikTok half stays inert — warned, zero calls', async () => {
+  test('analytics: without TIKTOK_ACCESS_TOKEN the TikTok half stays inert — warned, zero calls', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const before = readConfigSource(brandRoot);
     const tiktok = fakePixelApi(); // any call throws — the scaffold must not reach the API
 
-    const result = await runService(
+    const result = await runService(t,
       brandConfig({ google: false, tiktokAccount: '7000000000000000001' }),
       { tiktok, brandRoot },
     );
@@ -937,12 +926,12 @@ describe('analytics', () => {
     assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
-  test('analytics: an accountId with no id is enough to run the service (the provisioning gate)', async () => {
-    const skipped = await runService(brandConfig({ google: false }));
+  test('analytics: an accountId with no id is enough to run the service (the provisioning gate)', async (t) => {
+    const skipped = await runService(t, brandConfig({ google: false }));
     assert.strictEqual(skipped.status, 'skipped');
 
     const meta = fakePixelApi({ listPixels: [], createPixel: { id: 'PX-NEW', name: 'Fixture Brand' } });
-    const result = await runService(brandConfig({ google: false, metaAccount: '1234567890' }), {
+    const result = await runService(t, brandConfig({ google: false, metaAccount: '1234567890' }), {
       meta,
       metaToken: 'meta-token',
     });
@@ -963,7 +952,7 @@ describe('analytics', () => {
 
     try {
       // Nothing configured and no token — the state every brand starts in
-      const run = runService(brandConfig({ google: false }), { meta, brandRoot });
+      const run = runService(t, brandConfig({ google: false }), { meta, brandRoot });
       await tty.answer('Set up now?', '\r');
       await tty.answer('Press Enter to open the Meta Pixel access token page', '\r');
       await tty.answer('Paste META_ACCESS_TOKEN:', 'pasted-meta-token\r');
@@ -983,17 +972,16 @@ describe('analytics', () => {
       assert.strictEqual(result.output.meta.tokenConfigured, true);
     } finally {
       tty.close();
-      delete process.env.META_ACCESS_TOKEN;
     }
   });
 
-  test('analytics: the setup gate\'s Disable writes providers.meta: false instead of asking again', async () => {
+  test('analytics: the setup gate\'s Disable writes providers.meta: false instead of asking again', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const meta = fakePixelApi(); // any call throws
     const tty = openTtyPrompt();
 
     try {
-      const run = runService(brandConfig({ google: false }), { meta, brandRoot });
+      const run = runService(t, brandConfig({ google: false }), { meta, brandRoot });
       await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
       const result = await run;
 
@@ -1014,7 +1002,7 @@ describe('analytics', () => {
 
     let result;
     try {
-      result = await runService(
+      result = await runService(t,
         brandConfig({ google: false, metaDisabled: true, tiktokId: 'TT456' }),
         { meta, tiktokToken: 'tiktok-token', brandRoot },
       );
@@ -1029,7 +1017,7 @@ describe('analytics', () => {
     assert.ok(lines.some((line) => line.includes('Meta Pixel disabled (analytics.providers.meta: false)')), 'the opt-out is reported as disabled, not as unconfigured');
   });
 
-  test('analytics: a token seeing exactly one ad account auto-selects it — and the rerun is a byte-identical no-op', async () => {
+  test('analytics: a token seeing exactly one ad account auto-selects it — and the rerun is a byte-identical no-op', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const meta = fakePixelApi({
       listAdAccounts: [AD_ACCOUNT],
@@ -1038,7 +1026,7 @@ describe('analytics', () => {
     });
 
     // No TTY: the token alone is enough — nothing to ask when there's one answer
-    const first = await runService(brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
+    const first = await runService(t, brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
     const landed = readConfigSource(brandRoot);
 
     assert.strictEqual(first.status, 'success');
@@ -1047,7 +1035,7 @@ describe('analytics', () => {
 
     // The rerun reads the landed config back — converged means zero calls
     const rerun = fakePixelApi(); // any call throws
-    const second = await runService(
+    const second = await runService(t,
       brandConfig({ google: false, metaId: 'PX-NEW', metaAccount: AD_ACCOUNT.id }),
       { meta: rerun, metaToken: 'meta-token', brandRoot },
     );
@@ -1065,7 +1053,7 @@ describe('analytics', () => {
     }); // listPixels/createPixel would throw
 
     const lines = captureConsole(t);
-    const result = await runService(brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
+    const result = await runService(t, brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(meta.callsTo('listPixels').length, 0, 'no account, no create');
@@ -1074,7 +1062,7 @@ describe('analytics', () => {
     assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
-  test('analytics: several visible ad accounts in a TTY are a pick — the choice lands in config', async () => {
+  test('analytics: several visible ad accounts in a TTY are a pick — the choice lands in config', async (t) => {
     const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
     const meta = fakePixelApi({
       listAdAccounts: [{ id: '9999999999', name: 'Second Account' }, AD_ACCOUNT],
@@ -1083,7 +1071,7 @@ describe('analytics', () => {
     const tty = openTtyPrompt();
 
     try {
-      const run = runService(brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
+      const run = runService(t, brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
       await tty.answer('Set up now?', '\r'); // the token is already in hand — the gate still asks permission
       // The brand match ("Fixture Brand Ads") sorts to the cursor
       await tty.answer('Select the ad account for Meta Pixel:', '\r');
@@ -1105,7 +1093,7 @@ describe('analytics', () => {
     const meta = fakePixelApi({ listAdAccounts: [] });
 
     const lines = captureConsole(t);
-    const result = await runService(brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
+    const result = await runService(t, brandConfig({ google: false }), { meta, metaToken: 'meta-token', brandRoot });
 
     assert.strictEqual(result.status, 'warned');
     assert.strictEqual(meta.callsTo('listPixels').length, 0);
@@ -1114,14 +1102,14 @@ describe('analytics', () => {
     assert.strictEqual(readConfigSource(brandRoot), before);
   });
 
-  test('analytics: without a token and without a TTY, an unconfigured Meta half is silent (the service skips)', async () => {
-    const result = await runService(brandConfig({ google: false }), { meta: fakePixelApi() });
+  test('analytics: without a token and without a TTY, an unconfigured Meta half is silent (the service skips)', async (t) => {
+    const result = await runService(t, brandConfig({ google: false }), { meta: fakePixelApi() });
 
     assert.strictEqual(result.status, 'skipped', 'nothing configured, nothing to ask with — no nagging in CI');
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
-  test('analytics: dry-run on a fully drifted brand performs zero mutations', async () => {
+  test('analytics: dry-run on a fully drifted brand performs zero mutations', async (t) => {
     const api = fakeAnalytics({
       getProperty: { name: `properties/${PROPERTY}` },
       listDataStreams: [], // no streams → both would be created
@@ -1132,7 +1120,7 @@ describe('analytics', () => {
       listProperties: [{ name: 'properties/777', displayName: 'Wrong Property' }],
     });
 
-    const result = await runService(brandConfig(), {
+    const result = await runService(t, brandConfig(), {
       analytics: api,
       options: { dryRun: true },
     });
@@ -1146,7 +1134,7 @@ describe('analytics', () => {
   });
 
   // ─── Interactive account + property flow (config-landing) ────────────────────
-  test('setup: interactive run lands account + property in omega.json5 and the google ops run in the same pass', async () => {
+  test('setup: interactive run lands account + property in omega.json5 and the google ops run in the same pass', async (t) => {
     const api = fakeAnalytics({
       ...convergedResponses(),
       listAccounts: [{ name: `accounts/${ACCOUNT}`, displayName: 'Fixture Account' }],
@@ -1156,7 +1144,7 @@ describe('analytics', () => {
     const tty = openTtyPrompt();
 
     try {
-      const run = runService(brandConfig({ google: false, metaDisabled: true }), { analytics: api, brandRoot });
+      const run = runService(t, brandConfig({ google: false, metaDisabled: true }), { analytics: api, brandRoot });
       await tty.answer('Set up now?', '\r'); // one gate covers the account + property pair
       await tty.answer('Select Google Analytics account:', '\r');
       await tty.answer('Select GA4 property:', '\r'); // no second "Set up now?" gate

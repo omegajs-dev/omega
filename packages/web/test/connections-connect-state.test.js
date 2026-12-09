@@ -19,14 +19,14 @@
  * card ids and the form markup the base theme's connection-card include
  * renders.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const fs = require('node:fs');
-const os = require('node:os');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
 const esbuild = require('esbuild');
 const { User } = require('@omega.js/account');
+const { CORE_DIR } = require('./lib/web-target.js');
 
-const CORE_DIR = path.join(__dirname, '..', 'core');
 const CONNECTIONS_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'connections.js');
 // Where the REAL FormManager lives, so its own `../index.js` reach for the
 // client singleton can be pointed at the harness stub without dragging the
@@ -39,7 +39,7 @@ const CONNECTIONS_CONFIG = {
   [PROVIDER]: { enabled: true, name: 'Twitch', logo: 'twitch', description: 'Connect your Twitch account' },
 };
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-connections-connect-state-'));
+const BUNDLE_DIR = mkTmp('omega-connections-connect-state-');
 const BUNDLE = path.join(BUNDLE_DIR, 'connections.cjs');
 
 let building = null;
@@ -210,7 +210,7 @@ function makeDocument() {
 
 /** A beat long enough for every microtask the submit path chains to settle. */
 function tick() {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+  return delay(0);
 }
 
 /**
@@ -277,38 +277,28 @@ async function bootConnections() {
   };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'connections-connect-state',
-  tests: [
-    {
-      name: '#797: the Connect button stays disabled while the browser is leaving for the provider',
-      run: async (ctx) => {
-        const { $form, $connect, location, submit } = await bootConnections();
+describe('connections-connect-state', () => {
+  test('#797: the Connect button stays disabled while the browser is leaving for the provider', async () => {
+    const { $form, $connect, location, submit } = await bootConnections();
 
-        ctx.expect($form.getAttribute('data-form-state'), 'the card starts with a clickable Connect').toBe('ready');
+    assert.strictEqual($form.getAttribute('data-form-state'), 'ready', 'the card starts with a clickable Connect');
 
-        await submit();
+    await submit();
 
-        ctx.expect(location.href, 'the click sent the visitor to the provider').toBe(AUTHORIZE_URL);
-        ctx.expect($form.getAttribute('data-form-state'), 'and the form is still submitting, because the page is on its way out').toBe('submitting');
-        ctx.expect($connect.disabled, 'so the button cannot be clicked a second time').toBe(true);
-        ctx.expect($connect.innerHTML.includes('Connecting...'), `and it still says what is happening: ${$connect.innerHTML}`).toBeTruthy();
-      },
-    },
+    assert.strictEqual(location.href, AUTHORIZE_URL, 'the click sent the visitor to the provider');
+    assert.strictEqual($form.getAttribute('data-form-state'), 'submitting', 'and the form is still submitting, because the page is on its way out');
+    assert.strictEqual($connect.disabled, true, 'so the button cannot be clicked a second time');
+    assert.ok($connect.innerHTML.includes('Connecting...'), `and it still says what is happening: ${$connect.innerHTML}`);
+  });
 
-    {
-      name: '#797: the back button lands on a usable form',
-      run: async (ctx) => {
-        const { $form, $connect, submit, restore } = await bootConnections();
+  test('#797: the back button lands on a usable form', async () => {
+    const { $form, $connect, submit, restore } = await bootConnections();
 
-        await submit();
-        await restore();
+    await submit();
+    await restore();
 
-        ctx.expect($form.getAttribute('data-form-state'), 'a page restored from the back-forward cache resets the form FormManager left submitting').toBe('ready');
-        ctx.expect($connect.disabled, 'the button is clickable again').toBe(false);
-        ctx.expect($connect.innerHTML.includes('>Connect<'), `and it says Connect again: ${$connect.innerHTML}`).toBeTruthy();
-      },
-    },
-  ],
+    assert.strictEqual($form.getAttribute('data-form-state'), 'ready', 'a page restored from the back-forward cache resets the form FormManager left submitting');
+    assert.strictEqual($connect.disabled, false, 'the button is clickable again');
+    assert.ok($connect.innerHTML.includes('>Connect<'), `and it says Connect again: ${$connect.innerHTML}`);
+  });
 });

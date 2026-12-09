@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, before, after, mock } = require('@omega.js/devkit/test');
 const { setTimeout: delay } = require('node:timers/promises');
-require('./setup.js');
+const { makeDocument } = require('./setup.js');
 const { createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
 const beforeEachHook = clearStorage;
@@ -34,43 +34,24 @@ function failure(message, code) {
   return error;
 }
 
-// The tab-visibility seam: `document.hidden` plus the visibilitychange
-// listeners the poller arms, swapped onto the shared fake document the same
-// way triggers.test.js captures its click handler. All of it is put back when
-// case <t> ends.
-function fakeVisibility(t) {
-  const { hidden } = global.document;
-  const handlers = new Set();
-
-  global.document.hidden = false;
-  t.after(() => {
-    if (hidden === undefined) {
-      delete global.document.hidden;
-    } else {
-      global.document.hidden = hidden;
-    }
-  });
-  t.mock.method(global.document, 'addEventListener', (type, handler) => {
-    if (type === 'visibilitychange') {
-      handlers.add(handler);
-    }
-  });
-  t.mock.method(global.document, 'removeEventListener', (type, handler) => {
-    if (type === 'visibilitychange') {
-      handlers.delete(handler);
-    }
-  });
+// The case's own tab: a fresh document the poller is handed, its `hidden`
+// flag and the visibilitychange listeners the poller arms on it.
+function ownTab() {
+  const doc = makeDocument();
+  doc.hidden = false;
+  const handlers = () => doc.listeners.visibilitychange || [];
 
   // What the browser does on a tab change: flip the flag, then tell whoever asked.
   const change = (next) => {
-    global.document.hidden = next;
-    handlers.forEach((handler) => handler());
+    doc.hidden = next;
+    [...handlers()].forEach((handler) => handler());
   };
 
   return {
+    doc,
     hide: () => change(true),
     show: () => change(false),
-    listeners: () => handlers.size,
+    listeners: () => handlers().length,
   };
 }
 
@@ -367,11 +348,11 @@ describe('live-page', () => {
       // WHICH ticks land, so the ticks are the poller's, not the wall's.
       mock.timers.enable({ apis: ['setInterval'] });
       t.after(() => mock.timers.reset());
-      const visibility = fakeVisibility(t);
+      const visibility = ownTab();
 
       const answers = [];
       const fetcher = async (path) => { answers.push(path); return {}; };
-      const poller = createFeedPoller({ feeds: { board: { path: '/board', every: 20 } }, fetcher });
+      const poller = createFeedPoller({ feeds: { board: { path: '/board', every: 20 } }, fetcher, doc: visibility.doc });
 
       await poller.start();
       assert.strictEqual(answers.length, 1, 'the first pass reads once');
@@ -400,9 +381,9 @@ describe('live-page', () => {
       // live interval holding the whole file open.
       mock.timers.enable({ apis: ['setInterval'] });
       t.after(() => mock.timers.reset());
-      const visibility = fakeVisibility(t);
+      const visibility = ownTab();
       const fetcher = async () => ({});
-      const poller = createFeedPoller({ feeds: { board: { path: '/board', every: 20 } }, fetcher });
+      const poller = createFeedPoller({ feeds: { board: { path: '/board', every: 20 } }, fetcher, doc: visibility.doc });
 
       await poller.start();
       assert.strictEqual(visibility.listeners(), 1, 'a running poller watches the tab');

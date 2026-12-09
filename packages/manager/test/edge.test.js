@@ -5,7 +5,7 @@
  * no-op, and the dry-run guarantee).
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, after, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const { setTimeout: delay } = require('node:timers/promises');
 
 // The machine registry is per-machine state: this file's fixtures write into a
@@ -421,7 +421,7 @@ describe('edge', () => {
     });
     assert.strictEqual(noDomain.sendgridRecords.length, 0);
     assert.match(noDomain.logs, /no authenticated domain for /);
-    assert.match(noDomain.logs, new RegExp(DOMAIN.replace('.', '\\.')));
+    assert.match(noDomain.logs, new RegExp(escapeRegex(DOMAIN)));
 
     // A mail_cname that is not the u<id>.<whitelabel> shape — the warning names it
     const malformed = await run({

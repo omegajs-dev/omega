@@ -6,42 +6,37 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 
 const { purgeCss } = require('../src/assets.js');
+const { WEB } = require('./lib/web-target.js');
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'purge-css-js-content',
-  tests: [
-    {
-      name: 'purge content: classes referenced only from built JS survive',
-      run: async (ctx) => {
-        const outDir = path.join(__dirname, '..', '.omega', 'purge-js-content-test-out');
-        const cssDir = path.join(outDir, 'assets', 'css');
-        const jsDir = path.join(outDir, 'assets', 'js');
-        fs.rmSync(outDir, { recursive: true, force: true });
-        fs.mkdirSync(cssDir, { recursive: true });
-        fs.mkdirSync(jsDir, { recursive: true });
+describe('purge-css-js-content', () => {
+  test('purge content: classes referenced only from built JS survive', async () => {
+    const outDir = path.join(WEB, '.omega', 'purge-js-content-test-out');
+    const cssDir = path.join(outDir, 'assets', 'css');
+    const jsDir = path.join(outDir, 'assets', 'js');
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.mkdirSync(cssDir, { recursive: true });
+    fs.mkdirSync(jsDir, { recursive: true });
 
-        fs.writeFileSync(path.join(cssDir, 'main.css'), [
-          '.js-rendered-card{border:1px solid #111}',
-          '.statically-used{color:blue}',
-          '.never-referenced{color:red}',
-        ].join('\n'));
-        fs.writeFileSync(path.join(outDir, 'index.html'), '<div class="statically-used" id="app"></div>');
-        fs.writeFileSync(
-          path.join(jsDir, 'app.js'),
-          'document.getElementById("app").innerHTML = `<div class="js-rendered-card">hi</div>`;\n',
-        );
+    fs.writeFileSync(path.join(cssDir, 'main.css'), [
+      '.js-rendered-card{border:1px solid #111}',
+      '.statically-used{color:blue}',
+      '.never-referenced{color:red}',
+    ].join('\n'));
+    fs.writeFileSync(path.join(outDir, 'index.html'), '<div class="statically-used" id="app"></div>');
+    fs.writeFileSync(
+      path.join(jsDir, 'app.js'),
+      'document.getElementById("app").innerHTML = `<div class="js-rendered-card">hi</div>`;\n',
+    );
 
-        await purgeCss({ outDir, manifest: { css: { main: '/assets/css/main.css' } } });
+    await purgeCss({ outDir, manifest: { css: { main: '/assets/css/main.css' } } });
 
-        const purged = fs.readFileSync(path.join(cssDir, 'main.css'), 'utf8');
-        ctx.expect(purged.includes('.js-rendered-card'), 'class from JS-built markup survives (#66)').toBeTruthy();
-        ctx.expect(purged.includes('.statically-used'), 'statically referenced rule survives').toBeTruthy();
-        ctx.expect(!purged.includes('.never-referenced'), 'genuinely unused rule still purges').toBeTruthy();
-      },
-    },
-  ],
+    const purged = fs.readFileSync(path.join(cssDir, 'main.css'), 'utf8');
+    assert.ok(purged.includes('.js-rendered-card'), 'class from JS-built markup survives (#66)');
+    assert.ok(purged.includes('.statically-used'), 'statically referenced rule survives');
+    assert.ok(!purged.includes('.never-referenced'), 'genuinely unused rule still purges');
+  });
 });

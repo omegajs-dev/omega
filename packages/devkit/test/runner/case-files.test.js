@@ -7,9 +7,12 @@ const jetpack = require('fs-jetpack');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
+const { loadConfig, targetsOfType } = require('@omega.js/config');
 const { findTestFiles } = require('../../src/test/discovery.js');
+const { TARGET_TYPE_TWIN } = require('../../src/verbs.js');
 
 const MONOREPO = path.join(__dirname, '..', '..', '..', '..');
+const { ON_THE_KIT } = require(path.join(MONOREPO, 'scripts', 'on-the-kit.js'));
 
 // The directories directly under `rel`, relative to the monorepo; `.`-prefixed ones are scratch, as discovery reads them.
 function dirsUnder(rel) {
@@ -18,10 +21,20 @@ function dirsUnder(rel) {
     .map((name) => `${rel}/${name}`);
 }
 
-// The homes already on the kit's runner: their suites register through the door and export nothing.
-const ON_THE_KIT = [
+// The target types whose framework is on the kit's runner.
+const KIT_TYPES = TARGET_TYPE_TWIN.filter((row) => ON_THE_KIT.some((name) => row.framework === `@omega.js/${name}`)).map((row) => row.id);
+
+// Each brand's targets of those types, by its own config.
+function kitTargets(brand) {
+  const { config } = loadConfig(path.join(MONOREPO, brand), undefined, { record: false });
+  return KIT_TYPES.flatMap((type) => targetsOfType(config, type)).map((entry) => `${brand}/targets/${entry.name}/test`);
+}
+
+// The homes already on the kit's runner: their suites register through a door and export nothing.
+const KIT_HOMES = [
   'scripts',
-  ...['account', 'analytics', 'client', 'config', 'devkit', 'manager', 'mcp-router', 'monitoring', 'template-kit'].map((name) => `packages/${name}/test`),
+  ...ON_THE_KIT.map((name) => `packages/${name}/test`),
+  ...dirsUnder('brands').flatMap(kitTargets),
 ];
 
 // Every package's test/, in-source suites and scaffold test/ and every brand target's test/, past the homes on the kit's runner.
@@ -29,7 +42,7 @@ function caseRoots() {
   return [
     ...dirsUnder('packages').flatMap((pkg) => [`${pkg}/test`, `${pkg}/src/test/suites`, `${pkg}/src/defaults/test`]),
     ...dirsUnder('brands').flatMap((brand) => dirsUnder(`${brand}/targets`)).map((target) => `${target}/test`),
-  ].filter((root) => !ON_THE_KIT.includes(root));
+  ].filter((root) => !KIT_HOMES.includes(root));
 }
 
 describe('case files: every one off the kit\'s runner exports through defineCases', () => {

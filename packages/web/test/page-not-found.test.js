@@ -17,23 +17,21 @@
  * analytics-blocked.test.js sets: who hears an event is the catalog's call, so
  * stubbing it would prove nothing about a page that must reach GA4.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const esbuild = require('esbuild');
 
-const PKG = path.join(__dirname, '..');
-const ROOT = path.resolve(PKG, '..', '..');
-const CORE_DIR = path.join(PKG, 'core');
+const { WEB, CORE_DIR, THEMES_DIR, CLIENT_ANALYTICS } = require('./lib/web-target.js');
 const CORE_JS = path.join(CORE_DIR, 'js');
 const PAGE_ENTRY = path.join(CORE_JS, 'pages', '404', 'index.js');
 
 // The client's built module — the door web core reaches the analytics package
 // (catalog, adapters, guarded transport) through.
-const CLIENT_ANALYTICS = path.join(ROOT, 'packages', 'client', 'dist', 'modules', 'analytics.js');
 
-const BUNDLE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-page-not-found-')), 'page-404.cjs');
+const BUNDLE = path.join(mkTmp('omega-page-not-found-'), 'page-404.cjs');
 
 // The census roots: every tree of ours a page can load js from — web's own
 // modules, the boot runtime every generated bundle imports, and the theme
@@ -41,15 +39,15 @@ const BUNDLE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-page-not-f
 // the shared client (the runtimes without pages fire their own screen events).
 const SCAN_ROOTS = [
   CORE_JS,
-  path.join(PKG, 'runtime'),
-  path.join(PKG, 'themes'),
+  path.join(WEB, 'runtime'),
+  THEMES_DIR,
 ];
 
 // Vendored upstream trees sitting inside a scan root: Bootstrap's own source
 // and its Sass harness are third-party code, not ours to rule on.
 const SCAN_EXCLUDES = [
-  path.join(PKG, 'themes', 'bootstrap', 'js'),
-  path.join(PKG, 'themes', 'bootstrap', 'scss'),
+  path.join(THEMES_DIR, 'bootstrap', 'js'),
+  path.join(THEMES_DIR, 'bootstrap', 'scss'),
 ];
 
 let building = null;
@@ -133,73 +131,61 @@ async function land(href) {
   return { tracked, navigations, reported, $pageUrl };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'page-not-found',
-  tests: [
-    {
-      name: '#408: a dead link counts one page_not_found, carrying the path asked for',
-      run: async (ctx) => {
-        const { tracked, navigations, $pageUrl } = await land('https://brand.test/blog/moved-post?ref=newsletter');
+describe('page-not-found', () => {
+  test('#408: a dead link counts one page_not_found, carrying the path asked for', async () => {
+    const { tracked, navigations, $pageUrl } = await land('https://brand.test/blog/moved-post?ref=newsletter');
 
-        ctx.expect(tracked, 'the miss reaches GA4 once, under the canonical name, with the missed path').toEqual([['gtag', 'event', 'page_not_found', { path: '/blog/moved-post' }]]);
-        ctx.expect(navigations, 'a path with no trailing slash is not rewritten').toEqual([]);
-        ctx.expect($pageUrl.innerText, 'and the visitor is shown what they asked for').toBe('https://brand.test/blog/moved-post?ref=newsletter');
-      },
-    },
+    assert.deepStrictEqual(tracked, [['gtag', 'event', 'page_not_found', { path: '/blog/moved-post' }]], 'the miss reaches GA4 once, under the canonical name, with the missed path');
+    assert.deepStrictEqual(navigations, [], 'a path with no trailing slash is not rewritten');
+    assert.strictEqual($pageUrl.innerText, 'https://brand.test/blog/moved-post?ref=newsletter', 'and the visitor is shown what they asked for');
+  });
 
-    {
-      name: '#408: the trailing-slash fixer counts the path asked for, exactly once',
-      run: async (ctx) => {
-        // The fixer REWRITES the url it then reloads (`url.pathname` loses its
-        // slash), so the path in the payload is what says which side of the fixer the
-        // count happened on: `/blog/moved-post/` is the visitor's own path, and
-        // `/blog/moved-post` would mean the count read the corrected url instead.
-        // That value is the assertion, not the call order — the reload is deferred
-        // through setTimeout, so ANY synchronous fire precedes it and a sequence
-        // assertion could never fail. The reload must also not turn one miss into two.
-        const { tracked, navigations } = await land('https://brand.test/blog/moved-post/');
+  test('#408: the trailing-slash fixer counts the path asked for, exactly once', async () => {
+    // The fixer REWRITES the url it then reloads (`url.pathname` loses its slash),
+    // so the payload's path says which side of the fixer the count happened on:
+    // `/blog/moved-post/` is the visitor's own path, and `/blog/moved-post` would
+    // mean the count read the corrected url instead.
 
-        await new Promise((resolve) => setTimeout(resolve, 10));
+    // That value is the assertion, not the call order: the reload is deferred
+    // through setTimeout, so ANY synchronous fire precedes it and a sequence
+    // assertion could never fail. The reload must also not turn one miss into two.
+    const { tracked, navigations } = await land('https://brand.test/blog/moved-post/');
 
-        ctx.expect(tracked, 'the path the visitor asked for is the one counted, slash and all').toEqual([['gtag', 'event', 'page_not_found', { path: '/blog/moved-post/' }]]);
-        ctx.expect(navigations, 'and the fixer still runs').toEqual(['https://brand.test/blog/moved-post?404Fixer=trailing-slash']);
-      },
-    },
+    await delay(10);
 
-    {
-      name: '#408: only the 404 page module counts a miss — a normal page cannot',
-      run: async (ctx) => {
-        // `page_not_found` belongs to the one page that IS the miss. A shared module
-        // firing it (main.js, a core module, a lib, a THEME entry — themes ship
-        // first-party js that every page of that skin loads) would count every page
-        // view on the site as a dead link, which is the failure this census catches.
-        const offenders = [];
+    assert.deepStrictEqual(tracked, [['gtag', 'event', 'page_not_found', { path: '/blog/moved-post/' }]], 'the path the visitor asked for is the one counted, slash and all');
+    assert.deepStrictEqual(navigations, ['https://brand.test/blog/moved-post?404Fixer=trailing-slash'], 'and the fixer still runs');
+  });
 
-        const walk = (dir) => {
-          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-            const full = path.join(dir, entry.name);
+  test('#408: only the 404 page module counts a miss: a normal page cannot', async () => {
+    // `page_not_found` belongs to the one page that IS the miss. A shared module
+    // firing it (main.js, a core module, a lib, a THEME entry: themes ship
+    // first-party js that every page of that skin loads) would count every page
+    // view on the site as a dead link, which is the failure this census catches.
+    const offenders = [];
 
-            if (entry.isDirectory()) {
-              if (SCAN_EXCLUDES.includes(full)) {
-                continue;
-              }
-              walk(full);
-              continue;
-            }
-            if (!/\.m?js$/.test(entry.name)) {
-              continue;
-            }
-            if (fs.readFileSync(full, 'utf8').includes('page_not_found')) {
-              offenders.push(path.relative(PKG, full));
-            }
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+
+        if (entry.isDirectory()) {
+          if (SCAN_EXCLUDES.includes(full)) {
+            continue;
           }
-        };
+          walk(full);
+          continue;
+        }
+        if (!/\.m?js$/.test(entry.name)) {
+          continue;
+        }
+        if (fs.readFileSync(full, 'utf8').includes('page_not_found')) {
+          offenders.push(path.relative(WEB, full));
+        }
+      }
+    };
 
-        SCAN_ROOTS.forEach(walk);
+    SCAN_ROOTS.forEach(walk);
 
-        ctx.expect(offenders, 'page_not_found belongs to the 404 page module alone — a shared module firing it counts every page view as a dead link').toEqual([path.join('core', 'js', 'pages', '404', 'index.js')]);
-      },
-    },
-  ],
+    assert.deepStrictEqual(offenders, [path.join('core', 'js', 'pages', '404', 'index.js')], 'page_not_found belongs to the 404 page module alone: a shared module firing it counts every page view as a dead link');
+  });
 });

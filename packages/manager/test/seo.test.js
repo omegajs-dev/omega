@@ -10,7 +10,7 @@
  * swallowed, and the dry-run zero-mutation guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -413,8 +413,8 @@ describe('seo', () => {
     assert.deepStrictEqual(body.committer, { name: 'sockpuppet', email: 'sock@example.test' });
   });
 
-  test('seo: a tokenEnv naming an unset variable fails the item, and no API call is made for it', async () => {
-    delete process.env.FIXTURE_MISSING_TOKEN;
+  test('seo: a tokenEnv naming an unset variable fails the item, and no API call is made for it', async (t) => {
+    t.after(applyEnv(['FIXTURE_MISSING_TOKEN']));
     const item = contentItem({ author: { tokenEnv: 'FIXTURE_MISSING_TOKEN' } });
     const api = fakeSeo(convergedResponses(item));
 

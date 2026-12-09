@@ -27,6 +27,7 @@ const { buildScaffoldPlan } = require('../src/lib/scaffold.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
 const { createMachine } = require('./lib/fake-claude.js');
 const { toolProbe } = require('./lib/tool-probe.js');
+const { CREDENTIAL_NAMES } = require('./lib/credential-names.js');
 
 // Every scaffolded @omega.js/* spec is this exact number (#794)
 const MANAGER_VERSION = require('../package.json').version;
@@ -43,14 +44,7 @@ after(createMachine({
 // Fixture brands must never reach a real external account via shell-exported
 // credentials — every service must skip in the manage pins and the handoff
 // child process (which inherits this env)
-after(applyEnv(Object.fromEntries([
-  'GH_TOKEN', 'CLOUDFLARE_TOKEN', 'NAMECHEAP_USERNAME', 'NAMECHEAP_API_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
-  'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN', 'SENDGRID_API_KEY',
-  'OMEGA_WEBHOOK_KEY', 'BEEHIIV_API_KEY', 'STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'CHARGEBEE_API_KEY',
-  'SLAPFORM_SERVICE_ACCOUNT', 'CHATSY_SERVICE_ACCOUNT', 'REPLYIFY_SERVICE_ACCOUNT', 'SERVER_SERVICE_ACCOUNT',
-  'APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID', 'CSC_KEY_PASSWORD', 'APPLE_KEYCHAIN_PASSWORD',
-  'ACCOUNT_PASSWORD_SEED',
-].map((name) => [name, undefined]))));
+after(applyEnv(['GH_TOKEN', ...CREDENTIAL_NAMES]));
 
 const FAKE_FETCH_200 = { fetch: async () => ({ status: 200, json: async () => ({}) }), retryDelayMs: 0 };
 

@@ -4,31 +4,28 @@
 // REQUIRE time, so each test stages a temp project, chdirs into it, and requires
 // the task fresh.
 const path = require('path');
-const fs   = require('fs');
-const os   = require('os');
+const { makeTempDir } = require('@omega.js/devkit/temp-dir');
+
+// Every staged project, removed when the process exits. Not the kit's mkTmp: its door
+// loads the kit's stdout guard, and these suites run on the devkit case runner's own.
+const staged = [];
+process.once('exit', () => staged.forEach((dir) => dir.remove()));
 
 const SRC       = path.join(__dirname, '..', '..');
 const TASK_PATH = path.join(SRC, 'gulp', 'tasks', 'package.js');
 
-// Stage a temp extension project. `files` is a relative-path → contents map
-// written verbatim (dist/manifest.json, the minted icons, …).
+// Stage a temp extension project, removed when the process exits. `files` is a
+// relative-path → contents map written verbatim (dist/manifest.json, the minted icons, …).
 function stageProject(opts = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'extension-package-task-'));
-
-  fs.writeFileSync(path.join(tmp, 'package.json'), opts.pkg ?? `{ "name": "staged-ext", "version": "3.1.4" }`);
-
-  if (opts.config !== undefined) {
-    fs.mkdirSync(path.join(tmp, 'config'), { recursive: true });
-    fs.writeFileSync(path.join(tmp, 'config', 'omega.json5'), opts.config);
-  }
-
-  for (const [relative, contents] of Object.entries(opts.files || {})) {
-    const full = path.join(tmp, relative);
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, contents);
-  }
-
-  return tmp;
+  const dir = makeTempDir('extension-package-task-');
+  staged.push(dir);
+  const files = {
+    'package.json': opts.pkg ?? `{ "name": "staged-ext", "version": "3.1.4" }`,
+    ...(opts.config === undefined ? {} : { 'config/omega.json5': opts.config }),
+    ...opts.files,
+  };
+  for (const [relative, contents] of Object.entries(files)) dir.write(relative, contents);
+  return dir.path();
 }
 
 // Run `fn(task)` with cwd pinned to `dir` and the task module loaded fresh.

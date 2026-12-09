@@ -13,7 +13,7 @@
  * gate: a run without it audits and mutates nothing.
  */
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -1494,11 +1494,9 @@ describe('migrations', () => {
     assert.ok(jetpack.exists(join(root, '.omega', 'state.json')));
   });
 
-  test('state-retirement: --execute lands both homes, deletes the file, and re-runs clean', async () => {
+  test('state-retirement: --execute lands both homes, deletes the file, and re-runs clean', async (t) => {
     const root = stageRetirementBrand();
-    delete process.env.GOOGLE_ANALYTICS_SECRET_WEB;
-    delete process.env.GOOGLE_ANALYTICS_SECRET_BACKEND;
-    delete process.env.VAPID_PRIVATE_KEY;
+    t.after(applyEnv(['GOOGLE_ANALYTICS_SECRET_WEB', 'GOOGLE_ANALYTICS_SECRET_BACKEND', 'VAPID_PRIVATE_KEY']));
 
     const result = await runRetirement(root, { execute: true });
 

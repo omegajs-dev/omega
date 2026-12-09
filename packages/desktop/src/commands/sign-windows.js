@@ -8,8 +8,8 @@
 
 const path    = require('path');
 const fs      = require('fs');
-const os      = require('os');
 const jetpack = require('fs-jetpack');
+const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { execute } = require('node-powertools');
 const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('@omega.js/config');
 
@@ -522,8 +522,8 @@ function copySampleExe(destPath, env) {
 async function smokeTest() {
   const { tokenRef, useThumbprint } = resolveSigntoolEnv();
 
-  const tmp    = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-smoke-'));
-  const target = copySampleExe(path.join(tmp, 'desktop-smoke-test.exe'));
+  const tmp    = makeTempDir('desktop-smoke-');
+  const target = copySampleExe(tmp.path('desktop-smoke-test.exe'));
 
   logger.log(`Smoke test: signing a temp copy of where.exe at ${target}`);
   logger.log(`Cert ref: ${tokenRef}${useThumbprint ? ' (thumbprint mode — SafeNet handles auth)' : ' (file mode)'}`);
@@ -540,7 +540,7 @@ async function smokeTest() {
     logger.log('  • signtool.exe not on PATH (Windows SDK or VS Build Tools required)');
     throw e;
   } finally {
-    try { jetpack.remove(tmp); } catch (e) { /* ignore */ }
+    tmp.remove();
   }
 }
 

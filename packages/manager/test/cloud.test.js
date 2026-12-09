@@ -7,8 +7,7 @@
  * check, and the dry-run guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, applyEnv, captureConsole } = require('@omega.js/devkit/test');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
+const { describe, test, after, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -227,7 +226,7 @@ describe('cloud', () => {
   });
 
   // ─── The flagship: converged project = zero-mutation no-op ───────────────────
-  test('cloud: fully converged project is a zero-mutation no-op across all 13 operations', async () => {
+  test('cloud: fully converged project is a zero-mutation no-op across all 13 operations', async (t) => {
     const config = brandConfig({ sdkConfig: { ...EXPECTED_SDK } });
     const api = fakeFirebase(convergedResponses());
     const cf = fakeCf({
@@ -236,7 +235,7 @@ describe('cloud', () => {
 
     config.cloud.oauthRedirectsConfigured = true;
     config.cloud.messaging = { vapidKey: 'B'.repeat(87) };
-    process.env.VAPID_PRIVATE_KEY = 'p'.repeat(43);
+    t.after(applyEnv({ VAPID_PRIVATE_KEY: 'p'.repeat(43) }));
 
     const result = await runService(config, {
       firebase: api,

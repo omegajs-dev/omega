@@ -25,8 +25,7 @@ const envKeysOp = require('../src/services/workspace/ensure/env-keys.js');
  * afterwards: a real value must never leak between tests.
  */
 function runOp(context, { present = {} } = {}) {
-  const absent = Object.fromEntries(Object.keys(GENERATED_ENV_KEYS).map((name) => [name, undefined]));
-  return withEnv({ ...absent, ...present }, () => envKeysOp({ options: {}, ...context }));
+  return withEnv(Object.keys(GENERATED_ENV_KEYS), () => withEnv(present, () => envKeysOp({ options: {}, ...context })));
 }
 
 describe('env-keys', () => {

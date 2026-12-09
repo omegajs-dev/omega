@@ -26,17 +26,12 @@ function makeMain(overrides) {
   return new Main();
 }
 
-// Capture the case <t>'s console output + exit code around a process() call, restoring the exit code after.
+// One process() run's own console output and returned exit code, captured for the case <t>.
 async function captured(t, fn) {
   const out = captureConsole(t, ['log']);
   const err = captureConsole(t, ['error']);
-  const origExitCode = process.exitCode;
-  try {
-    await fn();
-    return { out: out.join('\n'), err: err.join('\n'), exitCode: process.exitCode };
-  } finally {
-    process.exitCode = origExitCode;
-  }
+  const exitCode = await fn();
+  return { out: out.join('\n'), err: err.join('\n'), exitCode };
 }
 
 describe('cli-router', () => {
@@ -55,10 +50,14 @@ describe('cli-router', () => {
     assert.strictEqual(Main.config.defaultCommand, 'help', 'the OMEGA default is help — setup is retired (#675)');
   });
 
-  test('positional command name runs the matching module', async () => {
+  test('positional command name runs the matching module and returns exit code 0', async () => {
     const options = { _: ['version'] };
-    await makeMain().process(options);
+    assert.strictEqual(await makeMain().process(options), 0);
     assert.strictEqual(options.__ran, 'version');
+  });
+
+  test('a command that returns a number makes it the exit code', async () => {
+    assert.strictEqual(await makeMain().process({ _: ['code'], code: 3 }), 3);
   });
 
   test('positional alias resolves to its command', async () => {
@@ -88,11 +87,13 @@ describe('cli-router', () => {
     assert.strictEqual(options.__ran, 'version');
   });
 
-  test('unknown positional prints the available-command listing and sets exit code 1 (no throw)', async (t) => {
+  test('unknown positional prints the available-command listing and returns exit code 1 (no throw)', async (t) => {
+    const before = process.exitCode;
     const { err, exitCode } = await captured(t, () => makeMain().process({ _: ['nope'] }));
     assert.match(err, /Unknown command "nope"/);
-    assert.match(err, /Available: boom, install, refuse, setup, version/);
+    assert.match(err, /Available: boom, code, install, refuse, setup, version/);
     assert.strictEqual(exitCode, 1);
+    assert.strictEqual(process.exitCode, before, 'the router returns the code and leaves the process exit code to the bin');
   });
 
   test('a fallback handler runs a command that has no file, and a null one leaves the unknown answer', async (t) => {
@@ -153,10 +154,12 @@ describe('cli-router', () => {
     assert.match(out, /Usage: omega <command>/);
   });
 
-  test('positional "help" and -h reach the same built-in help', async (t) => {
+  test('positional "help" and -h reach the same built-in help, each run printing its own copy and returning 0', async (t) => {
     const positional = await captured(t, () => makeMain().process({ _: ['help'] }));
-    assert.match(positional.out, /Usage: omega <command>/);
     const shortFlag = await captured(t, () => makeMain().process({ _: [], h: true }));
-    assert.match(shortFlag.out, /Usage: omega <command>/);
+    for (const run of [positional, shortFlag]) {
+      assert.strictEqual(run.out.match(/Usage: omega <command>/g).length, 1, run.out);
+      assert.strictEqual(run.exitCode, 0);
+    }
   });
 });

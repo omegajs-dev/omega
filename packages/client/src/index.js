@@ -55,7 +55,12 @@ function _devFactMissing(what) {
  * constructor, so nothing imports a singleton.
  */
 class Omega {
-  constructor() {
+  /**
+   * @param {Document|null} [doc] - the page this instance runs on; none in a worker
+   */
+  constructor(doc = typeof document !== 'undefined' ? document : null) {
+    this.doc = doc;
+
     // Configuration from init()
     this.config = {};
 
@@ -500,11 +505,11 @@ class Omega {
 
   _setHtmlDataAttributes() {
     // Skip if not in browser environment
-    if (typeof document === 'undefined') {
+    if (!this.doc) {
       return;
     }
 
-    const $html = document.documentElement;
+    const $html = this.doc.documentElement;
 
     // Set platform (OS) - windows, mac, linux, ios, android, chromeos, unknown
     $html.dataset.platform = this.utilities.getPlatform();
@@ -647,19 +652,14 @@ class Omega {
     if (!this._sessionProbeMomentsWired) {
       this._sessionProbeMomentsWired = true;
 
-      // Swallowed at the call site: the probe classifies its own answer, so the
-      // only way it rejects is a sign-out that failed, and an event handler is
-      // nobody's promise to catch.
-      //
-      // The extension's background service worker has no document, and a
-      // headless host may carry neither
-      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') {
-            this.auth.probeSession().catch(() => {});
-          }
-        });
-      }
+      // Swallowed at the call site: the probe rejects only on a failed sign-out, and an
+      // event handler is nobody's promise to catch. A worker has no document (`doc` is
+      // null), and a headless host may have no window either.
+      this.doc?.addEventListener('visibilitychange', () => {
+        if (this.doc.visibilityState === 'visible') {
+          this.auth.probeSession().catch(() => {});
+        }
+      });
 
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         window.addEventListener('online', () => {

@@ -135,13 +135,11 @@ params needs a `{% capture %}` first).
 
 ### The `data:` bridge
 
-`data:` is reserved: it deep-spreads an object BETWEEN defaults and named
-args — `defaults ← data ← named args` (shared `deepMerge` semantics with the
-resolved cascade: b wins, explicit `null` removes, `undefined` keeps).
-Layouts pass `data: resolved.hero` to bridge the THEME's own defaults (and
-the consumer's site-wide directory-data lane). Bare ARRAYS bridge as a named arg
-(`{% section "marketing/stats", items: resolved.stats %}`) — an undefined
-named arg keeps the default, so absence semantics survive.
+- `data:` is reserved: it deep-spreads an object BETWEEN defaults and named args, `defaults ← data ← named args`.
+  - It shares `deepMerge` semantics with the resolved cascade: b wins, explicit `null` removes, `undefined` keeps.
+  - A named arg written as Liquid `nil` is that explicit `null`, so `secondary_button: nil` removes what data and defaults gave.
+- Layouts pass `data: resolved.hero` to bridge the THEME's own defaults (and the consumer's site-wide directory-data lane).
+- Bare ARRAYS bridge as a named arg (`{% section "marketing/stats", items: resolved.stats %}`): an undefined named arg keeps the default, so absence semantics survive.
 
 **Consumer page frontmatter is META-ONLY (Ian 2026-07-19: "not only no more
 frontmatter but NOTHING EVEN TRIES TO CONSUME frontmatter"; softened same
@@ -602,6 +600,11 @@ the skin styles them; team's charter slab and join band stay inline
 contract). Newsflash pins live in `test/sections-newsflash.test.js` on a
 theme-override build lane over the posts-rich fixture (17 posts — every
 index slot lit).
+
+- `marketing/desks` takes a `categories` arg, the slugs the build makes a category page for (the index passes `collections.postCategories | map: "slug"`).
+  - A desk whose href points under `/blog/categories/` renders only when its slug (read without a trailing slash, `?query` or `#hash`) is among them; a desk linking anywhere else always renders.
+  - The whole band, head included, drops when no desk remains, so a brand with few or no posts shows no dead desk links.
+- The index always has a `#signup` target when a newsletter is configured: the rail card beside the feed, or the full slab band when the feed is absent. With no newsletter, the hero and cta buttons that link `#signup` drop with it.
 
 The showcase lane (cp219): the auto-generated `/test/sections` surface —
 see "Showcase & docs" above. Landing it added the expression-name tag form,

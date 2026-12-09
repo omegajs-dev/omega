@@ -47,8 +47,7 @@ module.exports = async (options = {}) => {
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red(`✗ Not inside a brand monorepo (no config/omega.json5 up the tree): run it at a brand root, with --${PICKER_FLAG}=<name> to pick targets.`));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   // Tee the whole fan-out to <brandRoot>/logs/update.log (#623) — which target
@@ -60,8 +59,7 @@ module.exports = async (options = {}) => {
 
   if (selected.length === 0) {
     console.error(chalk.red('✗ This brand has no targets under targets/ — nothing checked.'));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   const forwarded = buildForwardedFlags(options);
@@ -128,7 +126,7 @@ module.exports = async (options = {}) => {
   if (steps.length > 0) console.log(`\n${steps.join('\n')}`);
 
   if (summary.some((entry) => !entry.ok)) {
-    process.exitCode = 1;
+    return 1;
   }
 };
 

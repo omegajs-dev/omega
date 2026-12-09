@@ -266,15 +266,36 @@ function verbOf(argv) {
 }
 
 /**
- * The framework packages, in the registry's target order: their CLI's `test` runs
- * their own suite. The manager's `test` is the brand fan-out, so its suite is `npm test`.
+ * Whether a package's own `test` script runs its `./cli` file: a token of the
+ * script that resolves, from the package dir, to that export.
+ * @param {string} dir - The package dir.
+ * @param {object} manifest - Its package.json.
+ * @returns {boolean}
  */
-function monorepoPackages(root) {
+function testsThroughOwnCli(dir, manifest) {
+  const cli = manifest.exports && manifest.exports['./cli'];
+  const command = manifest.scripts && manifest.scripts.test;
+  return Boolean(cli && command) && command.split(/\s+/).some((token) => path.resolve(dir, token) === path.resolve(dir, cli));
+}
+
+/** Every package under the monorepo's packages/ with a manifest. */
+function workspacePackages(root) {
   const packagesDir = path.join(root, 'packages');
-  const rank = (dirName) => (TARGET_ORDER.includes(dirName) ? TARGET_ORDER.indexOf(dirName) : TARGET_ORDER.length);
   return fs.readdirSync(packagesDir)
     .map((dirName) => ({ dirName, dir: path.join(packagesDir, dirName), manifest: readPackage(path.join(packagesDir, dirName)) }))
-    .filter((pkg) => pkg.manifest && FRAMEWORK_NAMES.includes(pkg.manifest.name) && pkg.manifest.bin && pkg.manifest.bin.omega)
+    .filter((pkg) => pkg.manifest);
+}
+
+/**
+ * The framework packages whose own `test` script runs their `./cli`, so that CLI's
+ * `test` in the package dir is their own suite, in the registry's target order. Any
+ * other package's suite is its `npm test`: the manager's CLI `test` is the brand
+ * fan-out, and a framework on the kit's runner runs its CLI `test` as a target's.
+ */
+function monorepoPackages(root) {
+  const rank = (dirName) => (TARGET_ORDER.includes(dirName) ? TARGET_ORDER.indexOf(dirName) : TARGET_ORDER.length);
+  return workspacePackages(root)
+    .filter((pkg) => FRAMEWORK_NAMES.includes(pkg.manifest.name) && pkg.manifest.bin && pkg.manifest.bin.omega && testsThroughOwnCli(pkg.dir, pkg.manifest))
     .sort((a, b) => rank(a.dirName) - rank(b.dirName) || a.dirName.localeCompare(b.dirName));
 }
 
@@ -305,12 +326,13 @@ function monorepoForm(root, verb, rest, pkg) {
  * CLI file, never the dispatcher (which refuses inside a package), in the package
  * dir, stopping at the first failure; every other verb is a root npm script and
  * refuses naming it.
+ * @returns {number} The exit code: the first failing package's, else 0
  */
 function runMonorepoRoot({ root, argv, verb, spawn }) {
   const entry = findVerb(verb);
   if (!entry || entry.name !== 'test') {
     console.error(`omega: the monorepo root runs only \`npx omega test --${PICKER_FLAG}=<package>\`; for "${verb}" run the root npm script: ${monorepoForm(root, verb, [])}`);
-    process.exit(1);
+    return 1;
   }
 
   const packages = monorepoPackages(root);
@@ -319,23 +341,29 @@ function runMonorepoRoot({ root, argv, verb, spawn }) {
 
   // The monorepo has no "all" default: the whole battery is `npm test`
   if (tokens.length === 0) {
-    console.error(`omega: pick the packages to test: npx omega test --${PICKER_FLAG}=<package>[,...] [scope], e.g. npx omega test --${PICKER_FLAG}=web framework:. The packages are ${known}; the whole battery is npm test.`);
-    process.exit(1);
+    console.error(`omega: pick the packages to test: npx omega test --${PICKER_FLAG}=<package>[,...] [scope], e.g. npx omega test --${PICKER_FLAG}=backend framework:. The packages are ${known}; the whole battery is npm test.`);
+    return 1;
   }
 
   const matches = (pkg, token) => token === pkg.dirName || token === pkg.manifest.name;
+  // A package the picker does not run names its own form
+  const unpicked = workspacePackages(root).filter((pkg) => !packages.some((each) => each.dir === pkg.dir) && tokens.some((token) => matches(pkg, token)));
+  if (unpicked.length > 0) {
+    console.error(`omega: ${unpicked.map((pkg) => `${pkg.manifest.name || pkg.dirName}'s suite is ${monorepoForm(root, verb, [], pkg.dirName)}`).join('; ')}, never --${PICKER_FLAG}=. Nothing ran.`);
+    return 1;
+  }
+
   const unknown = tokens.filter((token) => !packages.some((pkg) => matches(pkg, token)));
   if (unknown.length > 0) {
     console.error(`omega: unknown --${PICKER_FLAG} ${unknown.map((token) => `"${token}"`).join(', ')}: the monorepo's packages are ${known}. Nothing ran.`);
-    process.exit(1);
+    return 1;
   }
 
   for (const pkg of packages.filter((candidate) => tokens.some((token) => matches(candidate, token)))) {
     const { cliPath, error } = tryResolveCli(pkg.manifest.name, pkg.dir);
     if (!cliPath) {
       console.error(`omega: ${pkg.manifest.name}'s './cli' did not resolve (${error.message}; an unbuilt dist? run its prepare). Nothing ran for it.`);
-      process.exitCode = 1;
-      return;
+      return 1;
     }
 
     console.error(`omega: ${pkg.manifest.name}: omega test ${rest.join(' ')}`.trimEnd());
@@ -346,13 +374,15 @@ function runMonorepoRoot({ root, argv, verb, spawn }) {
 
     // A child killed by a signal (or never spawned) has no status, and failed all the same
     const code = typeof result.status === 'number' ? result.status : 1;
-    if (code !== 0) {
-      process.exitCode = code;
-      return;
-    }
+    if (code !== 0) return code;
   }
+  return 0;
 }
 
+/**
+ * Dispatch one invocation to the CLI that owns the cwd's root.
+ * @returns {Promise<number|undefined>} The exit code that CLI's run() answers
+ */
 async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = spawnSync }) {
   const cwd = process.cwd();
   const target = findTarget(cwd);
@@ -461,4 +491,18 @@ async function run({ hostName, hostRun, argv = process.argv.slice(2), spawn = sp
   return require(cliPath).run();
 }
 
-module.exports = { run, findTarget, frameworksOf, OMEGA_SCOPE, isBrandRoot, isMonorepoRoot, verbOf, isBoxVerbArgv, TARGET_SUBDIRS, CONTEXTLESS_VERBS, BOX_VERBS, MANAGER };
+/**
+ * The one write of a bin's exit code: a CLI answers its code, and its entry hands
+ * that answer here to become the process's exit code.
+ * @param {Promise<number>|number} answer - The run's exit code
+ */
+async function exitWith(answer) {
+  process.exitCode = await answer;
+}
+
+/** The bin entry: dispatch, then set the exit code the run answers. */
+function main(options) {
+  return exitWith(run(options));
+}
+
+module.exports = { run, main, exitWith, findTarget, frameworksOf, OMEGA_SCOPE, isBrandRoot, isMonorepoRoot, verbOf, isBoxVerbArgv, testsThroughOwnCli, TARGET_SUBDIRS, CONTEXTLESS_VERBS, BOX_VERBS, MANAGER };

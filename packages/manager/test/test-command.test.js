@@ -1,15 +1,22 @@
 /**
- * Brand-root `omega test` fan-out (C5 brand layer) — real execution over a
+ * Brand-root `omega test` fan-out (C5 brand layer): real execution over a
  * staged fixture brand: fake framework packages whose `omega` bins record
  * every invocation (cwd + argv) to a log, so routing, forwarding, and exit
  * aggregation are asserted from what actually got spawned.
  */
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeTree, marked, SPAWN_DEADLINE } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { withoutCI } = require('@omega.js/devkit/test/without-ci');
+const { FANOUT_ENV, UNMATCHED_ENV } = require('@omega.js/devkit/test/scope');
+
+// The end-to-end case's brand loads its config and runs a real web build: keep its brand off the real ~/.omega.
+require('@omega.js/devkit/test/temp-home');
+
+// The real web framework in this monorepo, linked into that brand as an install puts it.
+const WEB_PACKAGE = path.resolve(__dirname, '..', '..', 'web');
 
 const testCommand = require('../src/commands/test.js');
 
@@ -28,8 +35,12 @@ fs.appendFileSync(path.join(brandRoot, 'calls.log'), JSON.stringify({
   name: ${JSON.stringify(name)},
   cwd: process.cwd(),
   argv: process.argv.slice(2),
-  fanout: process.env.OMEGA_TEST_FANOUT || null,
+  fanout: process.env[${JSON.stringify(FANOUT_ENV)}] || null,
+  unmatched: process.env[${JSON.stringify(UNMATCHED_ENV)}] || null,
 }) + '\\n');
+// A target that ran some forwarded paths names the ones it does not carry in the file the walk handed it.
+const unmatched = path.join(brandRoot, 'UNMATCHED-' + ${JSON.stringify(name)});
+if (fs.existsSync(unmatched)) fs.appendFileSync(process.env[${JSON.stringify(UNMATCHED_ENV)}], fs.readFileSync(unmatched));
 if (fs.existsSync(path.join(brandRoot, 'FAIL-' + ${JSON.stringify(name)}))) process.exit(1);
 // A target CLI whose scope named a path it does not carry answers with the
 // distinct no-match code under the fan-out signal (#814).
@@ -72,7 +83,7 @@ function stageBrand({ backend = {}, backendScripts, lanes = {}, brandE2e, extens
   }));
 
   // Target-root manifest (src/dist pillar): the backend's framework dep is a
-  // RUNTIME dependency on the ONE target package.json — no functions/ manifest.
+  // RUNTIME dependency on the ONE target package.json, no functions/ manifest.
   jetpack.write(path.join(brand, 'targets', 'backend', 'package.json'), JSON.stringify({
     name: 'backend', private: true, dependencies: { '@omega.js/backend': '*' },
     scripts: backendScripts === undefined ? { test: 'omega test' } : backendScripts,
@@ -91,7 +102,7 @@ function stageBrand({ backend = {}, backendScripts, lanes = {}, brandE2e, extens
     const pkgDir = path.join(brand, 'node_modules', pkg);
     jetpack.write(path.join(pkgDir, 'package.json'), JSON.stringify({
       name: pkg, bin: { omega: './bin.js' },
-      // A framework declares the opt-in lanes it serves (#775) — the brand
+      // A framework declares the opt-in lanes it serves: the brand
       // root reads it to know which targets a --lane run applies to.
       ...(lanes[pkg] ? { omega: { testLanes: lanes[pkg] } } : {}),
     }));
@@ -150,21 +161,19 @@ function summaryRow(brand, name) {
   return lines.find((line) => line.startsWith(`✓ ${name}`) || line.startsWith(`✗ ${name}`)) || null;
 }
 
-/** Run the command from `cwd` with positional targets, restoring cwd + exitCode. */
+/** Run the command from `cwd` with positional targets, restoring cwd; answers the exit code the command returns. */
 async function runTestCommand(cwd, targets, flags = {}) {
   const cwd0 = process.cwd();
   const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
   process.chdir(cwd);
   try {
     // The tee declines under a runner; the cases read logs/test.log on every machine.
-    await withoutCI(() => testCommand({ _: ['test', ...targets], ...flags }));
-    return process.exitCode;
+    return await withoutCI(() => testCommand({ _: ['test', ...targets], ...flags }));
   } finally {
-    // The verb tees to <brandRoot>/logs/<verb>.log (#623) — release the writers
+    // The verb tees to <brandRoot>/logs/<verb>.log: release the writers
     // so the next case starts from an unpatched stdout.
     restoreTee();
     process.chdir(cwd0);
-    process.exitCode = undefined;
   }
 }
 
@@ -276,7 +285,65 @@ describe('test-command', () => {
     for (const call of calls) {
       assert.strictEqual(call.fanout, '1', call.name);
     }
-    assert.strictEqual(process.env.OMEGA_TEST_FANOUT, undefined, 'the signal does not outlive the run');
+    assert.ok(calls.every((call) => typeof call.unmatched === 'string'), 'each target run is handed a file for the paths it does not carry');
+    assert.notStrictEqual(calls[0].unmatched, calls[1].unmatched, 'a file of its own');
+    assert.strictEqual(process.env[FANOUT_ENV], undefined, 'the signal does not outlive the run');
+    assert.strictEqual(process.env[UNMATCHED_ENV], undefined, 'nor does the file');
+  });
+
+  test('a forwarded path that matched in no target fails the run by name, though another path ran', async () => {
+    // The web target ran `checkout` and names `tpyo`; the backend carried neither.
+    const { brand } = stageBrand();
+    fs.writeFileSync(path.join(brand, 'UNMATCHED-web'), '"tpyo"\n');
+    fs.writeFileSync(path.join(brand, 'UNMATCHED-backend'), '"checkout"\n"tpyo"\n');
+    fs.writeFileSync(path.join(brand, 'NOMATCH-backend'), '');
+    const code = await runTestCommand(brand, ['checkout', 'tpyo']);
+
+    assert.strictEqual(code, 1, 'a typo beside a real path is still a typo');
+    const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
+    assert.match(log, /\[@omega\.js\/manager:test\] No test file matches "tpyo"\./);
+    assert.doesNotMatch(log, /No test file matches "checkout/, 'the path the web target ran is not named');
+  });
+
+  test('a path one target names as not carried is no miss when another target ran it', async () => {
+    // The backend answered 0, so it carried every path it was handed.
+    const { brand } = stageBrand();
+    fs.writeFileSync(path.join(brand, 'UNMATCHED-web'), '"routes/x"\n');
+    const code = await runTestCommand(brand, ['checkout', 'routes/x']);
+
+    assert.strictEqual(code, undefined);
+  });
+
+  test('a path whose framework has no target fails the run by name, though another path ran', async () => {
+    const { brand } = stageBrand();
+    const code = await runTestCommand(brand, ['desktop:renderer/typo', 'checkout']);
+
+    assert.strictEqual(readCalls(brand).length, 2, 'both targets ran checkout');
+    assert.strictEqual(code, 1);
+    const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
+    assert.match(log, /\[@omega\.js\/manager:test\] No test file matches "desktop:renderer\/typo"\./);
+  });
+
+  test('end to end: a real web target runs the real path, and the brand run names the typo beside it', { timeout: SPAWN_DEADLINE * 6 }, async () => {
+    const brand = writeTree({
+      'config/omega.json5': "{ brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com', description: 'A fixture brand.' }, targets: { web: { type: 'web' } } }",
+      'package.json': JSON.stringify({ name: 'fixture-brand', private: true, workspaces: ['targets/*'] }),
+      'targets/web/package.json': JSON.stringify({ name: 'web', private: true, dependencies: { '@omega.js/web': '*' }, scripts: { test: 'omega test' } }),
+      'targets/web/test/build/real.test.js': "const { test } = require('@omega.js/web/test');\ntest('the real suite ran', () => {});\n",
+    }, 'mgr-test-cmd-real-');
+    fs.mkdirSync(path.join(brand, 'node_modules', '@omega.js'), { recursive: true });
+    fs.symlinkSync(WEB_PACKAGE, path.join(brand, 'node_modules', '@omega.js', 'web'), 'dir');
+    fs.mkdirSync(path.join(brand, 'targets', 'web', 'node_modules', '.bin'), { recursive: true });
+    fs.symlinkSync(path.join(WEB_PACKAGE, 'bin', 'omega'), path.join(brand, 'targets', 'web', 'node_modules', '.bin', 'omega'));
+
+    const code = await runTestCommand(brand, ['test/build/real.test.js', 'test/build/tpyo.test.js']);
+
+    assert.strictEqual(code, 1, 'a typo beside a real path fails the brand run');
+    const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
+    assert.match(log, /\[@omega\.js\/manager:test\] No test file matches "test\/build\/tpyo\.test\.js"\./);
+    assert.doesNotMatch(log, /manager:test\] No test file matches "test\/build\/real/, 'the real path is not named');
+    const targetLog = fs.readFileSync(path.join(brand, 'targets', 'web', 'logs', 'test.log'), 'utf8');
+    assert.ok(marked(targetLog, '✓', 'the real suite ran'), targetLog);
   });
 
   test('#814: a target that answers no-match is a no-op when another target matched', async () => {
@@ -298,6 +365,21 @@ describe('test-command', () => {
 
     const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
     assert.match(log, /\[@omega\.js\/manager:test\] No test file matches "checkout"\./);
+  });
+
+  test('a filter no target matched is named as a filter miss, never as a path that exists', async () => {
+    // Both targets carried `checkout` (no unmatched file) and answered the no-match code for the filter.
+    const { brand } = stageBrand();
+    fs.writeFileSync(path.join(brand, 'NOMATCH-web'), '');
+    fs.writeFileSync(path.join(brand, 'NOMATCH-backend'), '');
+    const code = await runTestCommand(brand, ['checkout'], { filter: 'no such case' });
+
+    assert.strictEqual(code, 1, 'a filter that ran nothing is never a green');
+    const log = fs.readFileSync(path.join(brand, 'logs', 'test.log'), 'utf8');
+    assert.match(log, /\[@omega\.js\/manager:test\] No case matches "no such case" in any target\./);
+    assert.doesNotMatch(log, /No test file matches "checkout/, 'the path both targets carry is not named');
+    assert.doesNotMatch(log, /no test file matches/, 'no target line blames a file');
+    assert.match(log, /no case matches "no such case"/, 'each target line names the filter');
   });
 
   test('#814: a miss beside a real failure still fails the run', async () => {
@@ -400,7 +482,7 @@ describe('test-command', () => {
     assert.deepStrictEqual(readCalls(brand).map((c) => c.name), ['web']);
   });
 
-  // The retired pickers (#780) — the same refusal every other brand-root verb
+  // The retired pickers take the same refusal every other brand-root verb
   // gives: never ignored, never aliased onto --target=
   test('--only and --except are REFUSED, naming --target=; nothing ran', async () => {
     const { brand } = stageBrand();
@@ -415,7 +497,7 @@ describe('test-command', () => {
     assert.deepStrictEqual(readCalls(brand), []);
   });
 
-  test('an unknown --target token STOPS the run — never a matched subset, never test-everything', async () => {
+  test('an unknown --target token STOPS the run: never a matched subset, never test-everything', async () => {
     const { brand } = stageBrand();
 
     await assert.rejects((() => runTestCommand(brand, [], { target: 'mobile' }))(), (error) => {
@@ -425,7 +507,7 @@ describe('test-command', () => {
         return true;
       });
 
-    // A typo beside a real target never tests the matched half — a green exit
+    // A typo beside a real target never tests the matched half: a green exit
     // must never stand for a target that was silently dropped
     await assert.rejects((() => runTestCommand(brand, [], { target: 'web,mobile' }))(), { message: /Unknown --target token "mobile"/ });
 
@@ -566,7 +648,7 @@ describe('test-command', () => {
   // ─── The real CLI parse, not just the options object (#775) ──────────────────
   test('`omega test --extended full:` parses as a value-less flag and still carries the scope', async () => {
     const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
-    assert.ok(BOOLEAN_FLAGS.includes('extended'), '--extended takes no value — it must be declared boolean');
+    assert.ok(BOOLEAN_FLAGS.includes('extended'), '--extended takes no value: it must be declared boolean');
 
     // The parse the bin really performs. Undeclared, the next token is read as
     // the flag's VALUE: `extended: 'full:'` with the scope gone, which ran every
@@ -584,11 +666,10 @@ describe('test-command', () => {
     const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
     process.chdir(brand);
     try {
-      await testCommand(argv);
+      assert.strictEqual(await testCommand(argv), undefined, 'both targets ran green');
     } finally {
       restoreTee();
       process.chdir(cwd0);
-      process.exitCode = undefined;
     }
 
     const calls = readCalls(brand);

@@ -6,79 +6,62 @@
  * reinstall instruction rather than a bare MODULE_NOT_FOUND.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 
 const { PATHS, resolveClientEntry } = require('../src/paths.js');
 
-const PKG = path.resolve(__dirname, '..');
+const { WEB, CORE_DIR, THEMES_DIR } = require('./lib/web-target.js');
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'paths',
-  tests: [
-    {
-      name: 'PATHS points at the packaged dirs, all of which exist',
-      run: (ctx) => {
-        ctx.expect(PATHS).toEqual({
-          themes: path.join(PKG, 'themes'),
-          core: path.join(PKG, 'core'),
-          defaults: path.join(PKG, 'defaults'),
-          scaffold: path.join(PKG, 'scaffold'),
-          runtime: path.join(PKG, 'runtime'),
-          translations: path.join(PKG, 'translations'),
-        });
+describe('paths', () => {
+  test('PATHS points at the packaged dirs, all of which exist', () => {
+    assert.deepStrictEqual(PATHS, {
+      themes: THEMES_DIR,
+      core: CORE_DIR,
+      defaults: path.join(WEB, 'defaults'),
+      scaffold: path.join(WEB, 'scaffold'),
+      runtime: path.join(WEB, 'runtime'),
+      translations: path.join(WEB, 'translations'),
+    });
 
-        for (const [name, dir] of Object.entries(PATHS)) {
-          ctx.expect(fs.existsSync(dir), `${name} dir ships in the package`).toBeTruthy();
-          ctx.expect(fs.statSync(dir).isDirectory(), `${name} is a directory`).toBeTruthy();
-        }
-      },
-    },
+    for (const [name, dir] of Object.entries(PATHS)) {
+      assert.ok(fs.existsSync(dir), `${name} dir ships in the package`);
+      assert.ok(fs.statSync(dir).isDirectory(), `${name} is a directory`);
+    }
+  });
 
-    {
-      name: 'every packaged dir is declared in package.json files — a tarball must carry them',
-      run: (ctx) => {
-        const files = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8')).files;
+  test('every packaged dir is declared in package.json files: a tarball must carry them', () => {
+    const files = JSON.parse(fs.readFileSync(path.join(WEB, 'package.json'), 'utf8')).files;
 
-        for (const name of Object.keys(PATHS)) {
-          ctx.expect(files.includes(`${name}/`), `${name}/ is published`).toBeTruthy();
-        }
-      },
-    },
+    for (const name of Object.keys(PATHS)) {
+      assert.ok(files.includes(`${name}/`), `${name}/ is published`);
+    }
+  });
 
-    {
-      name: 'resolveClientEntry resolves the @omega.js/client entry module',
-      run: (ctx) => {
-        const entry = resolveClientEntry();
+  test('resolveClientEntry resolves the @omega.js/client entry module', () => {
+    const entry = resolveClientEntry();
 
-        ctx.expect(path.isAbsolute(entry)).toBe(true);
-        ctx.expect(fs.existsSync(entry)).toBe(true);
-        ctx.expect(entry).toBe(require.resolve('@omega.js/client'));
-      },
-    },
+    assert.strictEqual(path.isAbsolute(entry), true);
+    assert.strictEqual(fs.existsSync(entry), true);
+    assert.strictEqual(entry, require.resolve('@omega.js/client'));
+  });
 
-    {
-      name: 'an unresolvable client tells the consumer to reinstall, not MODULE_NOT_FOUND',
-      run: (ctx) => {
-        // Prove the catch branch against the REAL resolver: the module runs from a
-        // temp dir outside any node_modules tree, so @omega.js/client genuinely
-        // cannot resolve — the missing-install condition, not a stubbed one.
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-web-paths-'));
-        ctx.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-        fs.copyFileSync(path.join(PKG, 'src', 'paths.js'), path.join(dir, 'paths.js'));
+  test('an unresolvable client tells the consumer to reinstall, not MODULE_NOT_FOUND', () => {
+    // Prove the catch branch against the REAL resolver: the module runs from a
+    // temp dir outside any node_modules tree, so @omega.js/client genuinely
+    // cannot resolve: the missing-install condition, not a stubbed one.
+    const dir = mkTmp('omega-web-paths-');
+    fs.copyFileSync(path.join(WEB, 'src', 'paths.js'), path.join(dir, 'paths.js'));
 
-        const result = spawnSync(process.execPath, [
-          '-e',
-          `require(${JSON.stringify(path.join(dir, 'paths.js'))}).resolveClientEntry()`,
-        ], { cwd: dir, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [
+      '-e',
+      `require(${JSON.stringify(path.join(dir, 'paths.js'))}).resolveClientEntry()`,
+    ], { cwd: dir, encoding: 'utf8' });
 
-        ctx.expect(result.status).toBe(1);
-        ctx.expect(result.stderr).toMatch(/reinstall @omega\.js\/web \(npm install\) and retry/);
-        ctx.expect(result.stderr).not.toMatch(/MODULE_NOT_FOUND/);
-      },
-    },
-  ],
+    assert.strictEqual(result.status, 1);
+    assert.match(result.stderr, /reinstall @omega\.js\/web \(npm install\) and retry/);
+    assert.doesNotMatch(result.stderr, /MODULE_NOT_FOUND/);
+  });
 });

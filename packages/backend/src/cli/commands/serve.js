@@ -13,7 +13,7 @@ class ServeCommand extends BaseCommand {
     const projectDir = self.firebaseProjectPath;
 
     // Custom-server mode boots its own server, not the emulator suite (#584)
-    if (refuseWhenCustom(projectDir, 'serve')) return;
+    if (refuseWhenCustom(projectDir, 'serve')) return 1;
 
     // The backend's dev loop → <targetRoot>/logs/dev.log (#197). A SUPERSET of the
     // firebase CHILD's dist/dev.log wired further down: our own output (port

@@ -1,10 +1,11 @@
 /**
  * parseTestScope — the C5 test-scoping grammar (one meaning everywhere).
  */
+const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 
-const { parseTestScope, isPathTargeted, noMatchMessage, noMatchExitCode, NO_MATCH_EXIT_CODE, FANOUT_ENV } = require('../src/test/scope.js');
+const { parseTestScope, isPathTargeted, noMatchMessage, noMatchExitCode, NO_MATCH_EXIT_CODE, FANOUT_ENV, UNMATCHED_ENV, reportUnmatched, unmatchedIn } = require('../src/test/scope.js');
 
 describe('scope', () => {
   test('no targets in consumer context → project only', () => {
@@ -118,5 +119,16 @@ describe('scope', () => {
     assert.strictEqual(noMatchExitCode({}), 1);
     assert.strictEqual(noMatchExitCode({ OMEGA_TEST_FANOUT: '' }), 1);
     assert.strictEqual(noMatchExitCode({ OMEGA_TEST_FANOUT: '1' }), 3);
+  });
+
+  test('reportUnmatched names each path in the fan-out\'s file, read back whole by unmatchedIn, and writes nothing with no file handed', () => {
+    const file = path.join(mkTmp('omega-scope-unmatched-'), 'unmatched');
+    assert.deepStrictEqual(unmatchedIn(file), []);
+
+    reportUnmatched(['routes/x', 'a "quoted" path'], { [UNMATCHED_ENV]: file });
+    reportUnmatched(['test/nope.test.js'], { [UNMATCHED_ENV]: file });
+    reportUnmatched(['ignored'], {});
+
+    assert.deepStrictEqual(unmatchedIn(file), ['routes/x', 'a "quoted" path', 'test/nope.test.js']);
   });
 });

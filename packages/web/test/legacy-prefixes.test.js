@@ -14,10 +14,10 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 
-const PKG = path.resolve(__dirname, '..');
-const KIT = path.resolve(PKG, '..', 'template-kit', 'src');
+const { WEB, TEMPLATE_KIT_SRC } = require('./lib/web-target.js');
 
 // The retired spellings, each with the name that replaced it.
 const RETIRED = [
@@ -29,17 +29,17 @@ const RETIRED = [
   [/\b_ujLibrary\b/, 'omega._library'],
 ];
 
-const SURFACES = ['core', 'defaults', 'runtime', 'src', 'themes', KIT];
+const SURFACES = ['core', 'defaults', 'runtime', 'src', 'themes', TEMPLATE_KIT_SRC];
 
 // The Jekyll-era filters retired behind omega_* names; each old name throws at
 // render, so a shipped template still calling one breaks every consumer build.
-const JEKYLL_FILTERS = Object.keys(require(path.join(KIT, 'jekyll-compat.js')).COMPAT_REPLACEMENTS);
+const JEKYLL_FILTERS = Object.keys(require(path.join(TEMPLATE_KIT_SRC, 'jekyll-compat.js')).COMPAT_REPLACEMENTS);
 const JEKYLL_FILTER_CALL = new RegExp(`\\|\\s*(${JEKYLL_FILTERS.join('|')})\\b`);
 const TEMPLATE_SURFACES = ['core', 'defaults', 'themes', 'scaffold'];
 
 // The ONE file that must still spell the retired names: `omega migrate`'s
 // codemod reads them out of a legacy consumer and writes the omega spellings.
-const EXEMPT = path.join(PKG, 'src', 'migrate', 'rules.js');
+const EXEMPT = path.join(WEB, 'src', 'migrate', 'rules.js');
 
 // Vendored third-party trees carry their own vocabulary and never see the sweep.
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'bootstrap']);
@@ -58,48 +58,38 @@ function walk(dir) {
   return files;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'legacy-prefixes',
-  tests: [
-    {
-      name: '#44: no retired legacy prefix survives on a shipped surface',
-      run: (ctx) => {
-        const sightings = [];
+describe('legacy-prefixes', () => {
+  test('#44: no retired legacy prefix survives on a shipped surface', () => {
+    const sightings = [];
 
-        for (const surface of SURFACES) {
-          const dir = path.isAbsolute(surface) ? surface : path.join(PKG, surface);
-          for (const file of walk(dir)) {
-            if (file === EXEMPT) continue;
-            const text = fs.readFileSync(file, 'utf8');
-            for (const [pattern, replacement] of RETIRED) {
-              if (!pattern.test(text)) continue;
-              const line = text.split('\n').findIndex((each) => pattern.test(each)) + 1;
-              sightings.push(`${path.relative(PKG, file)}:${line} — ${pattern} (use ${replacement})`);
-            }
-          }
+    for (const surface of SURFACES) {
+      const dir = path.isAbsolute(surface) ? surface : path.join(WEB, surface);
+      for (const file of walk(dir)) {
+        if (file === EXEMPT) continue;
+        const text = fs.readFileSync(file, 'utf8');
+        for (const [pattern, replacement] of RETIRED) {
+          if (!pattern.test(text)) continue;
+          const line = text.split('\n').findIndex((each) => pattern.test(each)) + 1;
+          sightings.push(`${path.relative(WEB, file)}:${line}: ${pattern} (use ${replacement})`);
         }
+      }
+    }
 
-        ctx.expect(sightings, `retired prefixes are back:\n${sightings.join('\n')}`).toEqual([]);
-      },
-    },
+    assert.deepStrictEqual(sightings, [], `retired prefixes are back:\n${sightings.join('\n')}`);
+  });
 
-    {
-      name: '#830: no retired Jekyll filter name survives on a shipped template surface',
-      run: (ctx) => {
-        const sightings = [];
+  test('#830: no retired Jekyll filter name survives on a shipped template surface', () => {
+    const sightings = [];
 
-        for (const surface of TEMPLATE_SURFACES) {
-          for (const file of walk(path.join(PKG, surface))) {
-            fs.readFileSync(file, 'utf8').split('\n').forEach((line, index) => {
-              const hit = line.match(JEKYLL_FILTER_CALL);
-              if (hit) sightings.push(`${path.relative(PKG, file)}:${index + 1}: | ${hit[1]}`);
-            });
-          }
-        }
+    for (const surface of TEMPLATE_SURFACES) {
+      for (const file of walk(path.join(WEB, surface))) {
+        fs.readFileSync(file, 'utf8').split('\n').forEach((line, index) => {
+          const hit = line.match(JEKYLL_FILTER_CALL);
+          if (hit) sightings.push(`${path.relative(WEB, file)}:${index + 1}: | ${hit[1]}`);
+        });
+      }
+    }
 
-        ctx.expect(sightings, `retired Jekyll filters are back (use the omega_* name):\n${sightings.join('\n')}`).toEqual([]);
-      },
-    },
-  ],
+    assert.deepStrictEqual(sightings, [], `retired Jekyll filters are back (use the omega_* name):\n${sightings.join('\n')}`);
+  });
 });

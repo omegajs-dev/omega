@@ -7,40 +7,34 @@
  * hook can satisfy the import, which is exactly a real consumer's situation.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, writeTree } = require('@omega.js/web/test');
 const { buildAssets } = require('../src/assets.js');
 
-const PKG = path.resolve(__dirname, '..');
-const ROOT = path.resolve(PKG, '..', '..');
+const { CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('./lib/web-target.js');
 
 /**
  * Write a consumer site layer in a temp dir and build it over the real
  * theme + core layers.
  * @param {Record<string, string>} files - path (relative to the layer root) → contents
- * @returns {Promise<{ manifest: object, outDir: string, cleanup: function }>}
+ * @returns {Promise<{ build: Promise<object>, outDir: string }>}
  */
 async function buildConsumer(files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-consumer-'));
-  for (const [rel, contents] of Object.entries(files)) {
-    const abs = path.join(dir, rel);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  const themeRoots = [path.join(PKG, 'themes', 'classy')];
+  const dir = writeTree(files, 'omega-consumer-');
+  const themeRoots = [path.join(THEMES_DIR, 'classy')];
   const outDir = path.join(dir, '_site');
   const build = buildAssets({
-    layers: [dir, ...themeRoots, path.join(PKG, 'core')],
+    layers: [dir, ...themeRoots, CORE_DIR],
     themeRoots,
     sectionRoots: themeRoots,
-    themesDir: path.join(PKG, 'themes'),
-    coreDir: path.join(PKG, 'core'),
+    themesDir: THEMES_DIR,
+    coreDir: CORE_DIR,
     outDir,
-    clientEntry: path.join(ROOT, 'packages', 'client', 'src', 'index.js'),
+    clientEntry: CLIENT_ENTRY,
     only: 'js',
   });
-  return { build, outDir, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  return { build, outDir };
 }
 
 function walkJs(dir) {
@@ -79,64 +73,39 @@ export default function () {
 // The library's own default palette — present in its bundle, nowhere else.
 const CHART_MARKER = 'var(--ts-chart-1, #2563eb)';
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'framework-deps',
-  tests: [
-    {
-      name: 'a consumer page imports a framework dependency bare, and SHARES its chunk with core',
-      run: async (ctx) => {
-        const { build, outDir, cleanup } = await buildConsumer({ 'js/pages/charts/index.js': CHART_PAGE });
-        try {
-          const manifest = await build;
-          ctx.expect(manifest.js.pages['charts/index'], 'the consumer page bundled').toBeTruthy();
+describe('framework-deps', () => {
+  test('a consumer page imports a framework dependency bare, and SHARES its chunk with core', async () => {
+    const { build, outDir } = await buildConsumer({ 'js/pages/charts/index.js': CHART_PAGE });
+    const manifest = await build;
+    assert.ok(manifest.js.pages['charts/index'], 'the consumer page bundled');
 
-          // @tanstack/charts exists in exactly ONE output file — the shared chunk —
-          // and both the consumer page and core's admin page reach it.
-          const files = walkJs(path.join(outDir, 'assets', 'js'));
-          const withChart = files.filter((f) => fs.readFileSync(f, 'utf8').includes(CHART_MARKER));
-          ctx.expect(withChart.length, `@tanstack/charts in exactly one file (found ${withChart.length})`).toBe(1);
-          ctx.expect(withChart[0].includes(`${path.sep}chunks${path.sep}`), '@tanstack/charts lives in a shared chunk').toBeTruthy();
+    // @tanstack/charts exists in exactly ONE output file (the shared chunk),
+    // and both the consumer page and core's admin page reach it.
+    const files = walkJs(path.join(outDir, 'assets', 'js'));
+    const withChart = files.filter((f) => fs.readFileSync(f, 'utf8').includes(CHART_MARKER));
+    assert.strictEqual(withChart.length, 1, `@tanstack/charts in exactly one file (found ${withChart.length})`);
+    assert.ok(withChart[0].includes(`${path.sep}chunks${path.sep}`), '@tanstack/charts lives in a shared chunk');
 
-          ctx.expect(readGraph(outDir, manifest.js.pages['charts/index']).includes(CHART_MARKER), 'consumer page graph reaches @tanstack/charts').toBeTruthy();
-          ctx.expect(readGraph(outDir, manifest.js.pages['admin/index']).includes(CHART_MARKER), 'core admin page graph reaches the SAME @tanstack/charts').toBeTruthy();
-        } finally {
-          cleanup();
-        }
-      },
-    },
+    assert.ok(readGraph(outDir, manifest.js.pages['charts/index']).includes(CHART_MARKER), 'consumer page graph reaches @tanstack/charts');
+    assert.ok(readGraph(outDir, manifest.js.pages['admin/index']).includes(CHART_MARKER), 'core admin page graph reaches the SAME @tanstack/charts');
+  });
 
-    {
-      name: "the framework's copy wins over a consumer-declared duplicate",
-      run: async (ctx) => {
-        const { build, outDir, cleanup } = await buildConsumer({
-          'js/pages/charts/index.js': CHART_PAGE,
-          'node_modules/@tanstack/charts/package.json': JSON.stringify({ name: '@tanstack/charts', version: '0.0.0', type: 'module', main: 'index.js' }),
-          'node_modules/@tanstack/charts/index.js': 'export const defineChart = (d) => d; export const barY = () => 1; export const CONSUMER_COPY = true;',
-        });
-        try {
-          const manifest = await build;
-          const graph = readGraph(outDir, manifest.js.pages['charts/index']);
-          ctx.expect(graph.includes(CHART_MARKER), "the framework's @tanstack/charts bundled").toBeTruthy();
-          ctx.expect(!graph.includes('CONSUMER_COPY'), "the consumer's own copy was NOT used").toBeTruthy();
-        } finally {
-          cleanup();
-        }
-      },
-    },
+  test("the framework's copy wins over a consumer-declared duplicate", async () => {
+    const { build, outDir } = await buildConsumer({
+      'js/pages/charts/index.js': CHART_PAGE,
+      'node_modules/@tanstack/charts/package.json': JSON.stringify({ name: '@tanstack/charts', version: '0.0.0', type: 'module', main: 'index.js' }),
+      'node_modules/@tanstack/charts/index.js': 'export const defineChart = (d) => d; export const barY = () => 1; export const CONSUMER_COPY = true;',
+    });
+    const manifest = await build;
+    const graph = readGraph(outDir, manifest.js.pages['charts/index']);
+    assert.ok(graph.includes(CHART_MARKER), "the framework's @tanstack/charts bundled");
+    assert.ok(!graph.includes('CONSUMER_COPY'), "the consumer's own copy was NOT used");
+  });
 
-    {
-      name: 'a name the framework does not declare still fails with the normal resolution error',
-      run: async (ctx) => {
-        const { build, cleanup } = await buildConsumer({
-          'js/pages/nope/index.js': "import 'totally-not-a-framework-dep';\nexport default function () {}\n",
-        });
-        try {
-          await ctx.expect(build).rejects.toThrow(/Could not resolve "totally-not-a-framework-dep"/);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-  ],
+  test('a name the framework does not declare still fails with the normal resolution error', async () => {
+    const { build } = await buildConsumer({
+      'js/pages/nope/index.js': "import 'totally-not-a-framework-dep';\nexport default function () {}\n",
+    });
+    await assert.rejects(build, { message: /Could not resolve "totally-not-a-framework-dep"/ });
+  });
 });

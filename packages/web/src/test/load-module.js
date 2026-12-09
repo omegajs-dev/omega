@@ -5,8 +5,8 @@
  * objects the test passes in: const { loadModule } = require('@omega.js/web/test');
  */
 const path = require('node:path');
-const jetpack = require('fs-jetpack');
 const { bundle } = require('@omega.js/devkit/bundle');
+const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { consumerAliasPlugin } = require('../consumer-aliases.js');
 const { PATHS, resolveClientEntry } = require('../paths.js');
 
@@ -54,7 +54,7 @@ function setBrowserGlobals(browser) {
  * @returns {Promise<object>} the module's exports (`default` carries its default export)
  */
 async function loadModule(modulePath, browser = {}) {
-  const dir = jetpack.tmpDir({ prefix: 'omega-load-module-' });
+  const dir = makeTempDir('omega-load-module-');
   try {
     const outfile = dir.path('module.js');
     await bundle({
@@ -70,13 +70,12 @@ async function loadModule(modulePath, browser = {}) {
       ],
     });
 
-    // The cache key is the real path, which a symlinked temp dir is not.
-    const resolved = require.resolve(outfile);
+    // makeTempDir answers the real path, so the outfile is its own cache key.
     const restore = setBrowserGlobals(browser);
     try {
-      return require(resolved);
+      return require(outfile);
     } finally {
-      delete require.cache[resolved];
+      delete require.cache[outfile];
       restore();
     }
   } finally {

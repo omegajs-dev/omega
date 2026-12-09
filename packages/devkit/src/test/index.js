@@ -3,9 +3,9 @@
  * `workkit-core/test` exports (Node's case functions and the kit's helpers; the
  * kit's door loads its own stdout guard) and adds `steps`, the two response
  * checks, `assertSuccess` and `assertError`, `withEnv`, `applyEnv`,
- * `silenceConsole`, `captureConsole`, `captureWrites`, `freePort`,
- * `describeRun`, `runOk`, `withOrigin`, `trackedFiles` and `writeTree`. A suite
- * takes `assert` from Node.
+ * `silenceConsole`, `captureConsole`, `captureWrites`,
+ * `freePort`, `describeRun`, `runOk`, `withOrigin`, `trackedFiles`,
+ * `writeTree`, `marked`, `totals` and `escapeRegex`. A suite takes `assert` from Node.
  */
 
 const kit = require('workkit-core/test');
@@ -21,7 +21,9 @@ const { runOk } = require('./run-ok.js');
 const { withOrigin } = require('./with-origin.js');
 const { trackedFiles } = require('./tracked-files.js');
 const { writeTree } = require('./write-tree.js');
+const { marked, totals } = require('./kit-output.js');
+const { escapeRegex } = require('../escape-regex.js');
 
 module.exports = {
-  ...kit, steps, assertSuccess, assertError, withEnv, applyEnv, silenceConsole, captureConsole, captureWrites, freePort, describeRun, runOk, withOrigin, trackedFiles, writeTree,
+  ...kit, steps, assertSuccess, assertError, withEnv, applyEnv, silenceConsole, captureConsole, captureWrites, freePort, describeRun, runOk, withOrigin, trackedFiles, writeTree, marked, totals, escapeRegex,
 };

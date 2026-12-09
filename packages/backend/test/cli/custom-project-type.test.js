@@ -96,20 +96,18 @@ async function runCommand(CommandClass, dir, argv) {
   const originalLog = console.log;
   const originalError = console.error;
   const originalExecute = powertools.execute;
-  const originalExitCode = process.exitCode;
 
   console.log = (...args) => lines.push(args.map(String).join(' '));
   console.error = (...args) => lines.push(args.map(String).join(' '));
   powertools.execute = async (command) => { shell.push(command); return ''; };
 
   try {
-    await new CommandClass(fakeMain(dir, argv)).execute();
-    return { output: lines.join('\n'), shell, exitCode: process.exitCode };
+    const exitCode = await new CommandClass(fakeMain(dir, argv)).execute();
+    return { output: lines.join('\n'), shell, exitCode };
   } finally {
     console.log = originalLog;
     console.error = originalError;
     powertools.execute = originalExecute;
-    process.exitCode = originalExitCode;
   }
 }
 

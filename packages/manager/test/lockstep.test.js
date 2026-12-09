@@ -1,11 +1,10 @@
 // Tests for the lockstep boot check in src/lib/preflight.js: every installed
 // @omega.js package in a brand must sit on the manager's family version.
 
-const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 
 const { assertFamilyVersions } = require('../src/lib/preflight.js');
 

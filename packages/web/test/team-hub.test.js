@@ -7,9 +7,9 @@
  * that authors none renders exactly what it always did.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const cheerio = require('cheerio');
 
 const { buildSite, BARE } = require('./lib/build.js');
@@ -70,8 +70,7 @@ function linkIcons(html, urls) {
 
 /** A consumer /team riding the blueprint, with its hub data in the sidecar. */
 function makeConsumer(sidecar, members = MEMBERS) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-team-hub-'));
-  const consumerDir = path.join(tmp, 'src');
+  const consumerDir = path.join(mkTmp('omega-team-hub-'), 'src');
   fs.mkdirSync(path.join(consumerDir, 'pages', 'team'), { recursive: true });
   fs.mkdirSync(path.join(consumerDir, '_team'), { recursive: true });
   fs.writeFileSync(
@@ -90,135 +89,96 @@ function makeConsumer(sidecar, members = MEMBERS) {
       ['---', 'layout: blueprint/team/member', ...member.front, '---', ''].join('\n'),
     );
   }
-  return { tmp, consumerDir };
+  return consumerDir;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'team-hub',
-  tests: [
-    {
-      name: '#517: the portrait grid takes a head cluster — every line lands',
-      run: async (ctx) => {
-        const { tmp, consumerDir } = makeConsumer({
-          grid_head: {
-            superheadline: 'Who we are',
-            headline: 'The people behind the',
-            headline_accent: 'magic',
-            subheadline: 'Nine humans, one product, no committees.',
-          },
-        });
-        try {
-          const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-head');
-          const html = pages.get('/team');
-          ctx.expect(html, 'the team hub built').toBeTruthy();
-
-          ctx.expect(html.includes('<span class="omega-micro">Who we are</span>'), 'the eyebrow, as bare words').toBeTruthy();
-          ctx.expect(html.includes('The people behind the'), 'the headline').toBeTruthy();
-          ctx.expect(html.includes('<em>magic</em>'), 'the accent word').toBeTruthy();
-          ctx.expect(html.includes('Nine humans, one product, no committees.'), 'and the sub line').toBeTruthy();
-
-          const headAt = html.indexOf('The people behind the');
-          const gridAt = html.indexOf('class="omega-person"');
-          ctx.expect(headAt < gridAt, 'the head heads the grid it belongs to').toBeTruthy();
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
+describe('team-hub', () => {
+  test('#517: the portrait grid takes a head cluster: every line lands', async () => {
+    const consumerDir = makeConsumer({
+      grid_head: {
+        superheadline: 'Who we are',
+        headline: 'The people behind the',
+        headline_accent: 'magic',
+        subheadline: 'Nine humans, one product, no committees.',
       },
-    },
+    });
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-head');
+    const html = pages.get('/team');
+    assert.ok(html, 'the team hub built');
 
-    {
-      name: '#517: a member bio renders under the role; a member without one renders nothing',
-      run: async (ctx) => {
-        const { tmp, consumerDir } = makeConsumer(null);
-        try {
-          const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-bios');
-          const html = pages.get('/team');
-          ctx.expect(html, 'the team hub built').toBeTruthy();
+    assert.ok(html.includes('<span class="omega-micro">Who we are</span>'), 'the eyebrow, as bare words');
+    assert.ok(html.includes('The people behind the'), 'the headline');
+    assert.ok(html.includes('<em>magic</em>'), 'the accent word');
+    assert.ok(html.includes('Nine humans, one product, no committees.'), 'and the sub line');
 
-          ctx.expect(html.includes('<p class="omega-person__desc">Wrote the first program, and still ships on Fridays.</p>'), 'the authored bio lands in the card, in the vocabulary the theme already styles').toBeTruthy();
-          ctx.expect((html.match(/omega-person__desc/g) || []).length, 'exactly one — the bioless member gets no empty paragraph').toBe(1);
+    const headAt = html.indexOf('The people behind the');
+    const gridAt = html.indexOf('class="omega-person"');
+    assert.ok(headAt < gridAt, 'the head heads the grid it belongs to');
+  });
 
-          const roleAt = html.indexOf('omega-person__role');
-          const bioAt = html.indexOf('omega-person__desc');
-          ctx.expect(roleAt < bioAt, 'the bio reads under name and position').toBeTruthy();
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
-      },
-    },
+  test('#517: a member bio renders under the role; a member without one renders nothing', async () => {
+    const consumerDir = makeConsumer(null);
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-bios');
+    const html = pages.get('/team');
+    assert.ok(html, 'the team hub built');
 
-    {
-      name: '#517: the mission band renders an authored headline as its h2',
-      run: async (ctx) => {
-        const { tmp, consumerDir } = makeConsumer({ mission_headline: 'Our mission' });
-        try {
-          const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-mission');
-          const html = pages.get('/team');
-          ctx.expect(html, 'the team hub built').toBeTruthy();
+    assert.ok(html.includes('<p class="omega-person__desc">Wrote the first program, and still ships on Fridays.</p>'), 'the authored bio lands in the card, in the vocabulary the theme already styles');
+    assert.strictEqual((html.match(/omega-person__desc/g) || []).length, 1, 'exactly one: the bioless member gets no empty paragraph');
 
-          ctx.expect(html.includes('<h2 class="omega-display omega-display--section">'), 'through the shared head cluster, like every other band h2').toBeTruthy();
-          ctx.expect(html.includes('Our mission'), 'saying what the page authored').toBeTruthy();
+    const roleAt = html.indexOf('omega-person__role');
+    const bioAt = html.indexOf('omega-person__desc');
+    assert.ok(roleAt < bioAt, 'the bio reads under name and position');
+  });
 
-          const headAt = html.indexOf('Our mission');
-          const quoteAt = html.indexOf('omega-quote__text');
-          ctx.expect(headAt < quoteAt, 'above the quote it heads').toBeTruthy();
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
-      },
-    },
+  test('#517: the mission band renders an authored headline as its h2', async () => {
+    const consumerDir = makeConsumer({ mission_headline: 'Our mission' });
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-mission');
+    const html = pages.get('/team');
+    assert.ok(html, 'the team hub built');
 
-    {
-      name: '#517: all three absent — the hub renders exactly what it always did',
-      run: async (ctx) => {
-        const { tmp, consumerDir } = makeConsumer(null);
-        try {
-          const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-bare');
-          const html = pages.get('/team');
-          ctx.expect(html, 'the team hub built').toBeTruthy();
+    assert.ok(html.includes('<h2 class="omega-display omega-display--section">'), 'through the shared head cluster, like every other band h2');
+    assert.ok(html.includes('Our mission'), 'saying what the page authored');
 
-          // The grid runs straight off the masthead, the way it always has, and the
-          // quote band opens on the quote — the principles head between them is the
-          // one head this page has always carried.
-          const gridAt = html.indexOf('class="omega-person"');
-          const principlesAt = html.indexOf('omega-duo');
-          const listEndAt = html.indexOf('omega-rowlist');
-          const quoteAt = html.indexOf('omega-quote');
-          ctx.expect(!html.slice(0, gridAt).includes('omega-section-head'), 'no head cluster above the grid').toBeTruthy();
-          ctx.expect(!html.slice(gridAt, principlesAt).includes('<h2'), 'no stray band heading between grid and principles').toBeTruthy();
-          ctx.expect(!html.slice(listEndAt, quoteAt).includes('<h2'), 'and none over the mission quote').toBeTruthy();
-          ctx.expect(html.includes('Ada Lovelace') && html.includes('Alan Turing'), 'while the grid itself is untouched').toBeTruthy();
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
-      },
-    },
+    const headAt = html.indexOf('Our mission');
+    const quoteAt = html.indexOf('omega-quote__text');
+    assert.ok(headAt < quoteAt, 'above the quote it heads');
+  });
 
-    {
-      name: 'member link icons: every platform id is its brand mark, website a globe, email an envelope',
-      run: async (ctx) => {
-        const { tmp, consumerDir } = makeConsumer(null, [LINKED_MEMBER]);
-        try {
-          const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-icons');
-          const memberUrl = [...pages.keys()].find((url) => url.startsWith('/team/') && url.includes('grace-hopper'));
-          ctx.expect(memberUrl, 'the member page built').toBeTruthy();
+  test('#517: all three absent: the hub renders exactly what it always did', async () => {
+    const consumerDir = makeConsumer(null);
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-bare');
+    const html = pages.get('/team');
+    assert.ok(html, 'the team hub built');
 
-          const urls = ['https://twitter.com/grace', 'https://grace.example', 'mailto:grace@example.com', 'https://bsky.app/profile/grace'];
+    // The grid runs straight off the masthead, the way it always has, and the
+    // quote band opens on the quote: the principles head between them is the
+    // one head this page has always carried.
+    const gridAt = html.indexOf('class="omega-person"');
+    const principlesAt = html.indexOf('omega-duo');
+    const listEndAt = html.indexOf('omega-rowlist');
+    const quoteAt = html.indexOf('omega-quote');
+    assert.ok(!html.slice(0, gridAt).includes('omega-section-head'), 'no head cluster above the grid');
+    assert.ok(!html.slice(gridAt, principlesAt).includes('<h2'), 'no stray band heading between grid and principles');
+    assert.ok(!html.slice(listEndAt, quoteAt).includes('<h2'), 'and none over the mission quote');
+    assert.ok(html.includes('Ada Lovelace') && html.includes('Alan Turing'), 'while the grid itself is untouched');
+  });
 
-          for (const [label, html] of [['the hub', pages.get('/team')], ['the member page', pages.get(memberUrl)]]) {
-            const icons = linkIcons(html, urls);
-            const has = (url, ...names) => names.every((name) => String(icons[url]).split(/\s+/).includes(name));
+  test('member link icons: every platform id is its brand mark, website a globe, email an envelope', async () => {
+    const consumerDir = makeConsumer(null, [LINKED_MEMBER]);
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'team-hub-icons');
+    const memberUrl = [...pages.keys()].find((url) => url.startsWith('/team/') && url.includes('grace-hopper'));
+    assert.ok(memberUrl, 'the member page built');
 
-            ctx.expect(has(urls[0], 'fa-brands', 'fa-twitter'), `${label}: twitter is its brand mark (${icons[urls[0]]})`).toBe(true);
-            ctx.expect(has(urls[1], 'fa-globe'), `${label}: a website is the globe (${icons[urls[1]]})`).toBe(true);
-            ctx.expect(has(urls[2], 'fa-envelope'), `${label}: an email is the envelope (${icons[urls[2]]})`).toBe(true);
-            ctx.expect(has(urls[3], 'fa-brands', 'fa-bluesky'), `${label}: a platform outside SOCIAL_URLS is still its brand mark (${icons[urls[3]]})`).toBe(true);
-          }
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
-      },
-    },
-  ],
+    const urls = ['https://twitter.com/grace', 'https://grace.example', 'mailto:grace@example.com', 'https://bsky.app/profile/grace'];
+
+    for (const [label, html] of [['the hub', pages.get('/team')], ['the member page', pages.get(memberUrl)]]) {
+      const icons = linkIcons(html, urls);
+      const has = (url, ...names) => names.every((name) => String(icons[url]).split(/\s+/).includes(name));
+
+      assert.strictEqual(has(urls[0], 'fa-brands', 'fa-twitter'), true, `${label}: twitter is its brand mark (${icons[urls[0]]})`);
+      assert.strictEqual(has(urls[1], 'fa-globe'), true, `${label}: a website is the globe (${icons[urls[1]]})`);
+      assert.strictEqual(has(urls[2], 'fa-envelope'), true, `${label}: an email is the envelope (${icons[urls[2]]})`);
+      assert.strictEqual(has(urls[3], 'fa-brands', 'fa-bluesky'), true, `${label}: a platform outside SOCIAL_URLS is still its brand mark (${icons[urls[3]]})`);
+    }
+  });
 });

@@ -3,9 +3,9 @@
  * pair as data, and a temp-dir consumer staged from it.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const yaml = require('js-yaml');
+const { mkTmp } = require('@omega.js/web/test');
 
 const LEGACY_JEKYLL = {
   url: 'https://sample.test',
@@ -57,7 +57,7 @@ const LEGACY_UJM = {
 };
 
 function stageLegacyConsumer() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-migrate-e2e-'));
+  const root = mkTmp('omega-migrate-e2e-');
   fs.mkdirSync(path.join(root, 'src', 'pages'), { recursive: true });
   fs.mkdirSync(path.join(root, 'src', '_layouts'), { recursive: true });
   fs.mkdirSync(path.join(root, 'config'), { recursive: true });

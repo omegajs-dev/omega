@@ -24,7 +24,7 @@
  * process.env before the case returns.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -49,7 +49,7 @@ const RELOAD_CEILING_MS = 5000;
 // THE SHELL: in process.env before this file reads its first `.env`, so the
 // cascade's ownership snapshot counts it as shell-owned forever.
 const SHELL_KEY = `OMEGA_ENV_WATCH_SHELL_${process.pid}`;
-process.env[SHELL_KEY] = 'shell';
+after(applyEnv({ [SHELL_KEY]: 'shell' }));
 
 /**
  * A standalone target dir with a `.env` — the smallest chain that reloads
@@ -87,8 +87,6 @@ async function afterReload(root, mutate) {
 }
 
 describe('env-watch', () => {
-  after(() => { delete process.env[SHELL_KEY]; });
-
   test('a NEW key lands after the debounce', async () => {
     const key = `OMEGA_ENV_WATCH_NEW_${process.pid}`;
     const seed = `OMEGA_ENV_WATCH_SEED_${process.pid}`;

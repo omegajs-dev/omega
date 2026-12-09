@@ -5,7 +5,7 @@
 // OPTIONAL (`gates: false`) — preflight never gates a run on them.
 
 const assert = require('node:assert/strict');
-const { describe, test, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, withEnv, applyEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -17,10 +17,6 @@ const { openTtyPrompt } = require('./lib/interactive.js');
 
 const KEYS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'];
 const DOWN = '\x1B[B';
-
-function cleanup() {
-  for (const name of KEYS) delete process.env[name];
-}
 
 /** Stub the real browser launch — pressEnterToOpen's seam. */
 function stubBrowser(t) {
@@ -87,7 +83,7 @@ describe('ai', () => {
   });
 
   test('ai: PROVIDE → both keys land in the brand .env and export for this run', async (t) => {
-    cleanup();
+    t.after(applyEnv(KEYS));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     fs.writeFileSync(path.join(brandRoot, '.env'), 'EXISTING_KEY="keep-me"\n');
 
@@ -118,12 +114,11 @@ describe('ai', () => {
       ]);
     } finally {
       tty.close();
-      cleanup();
     }
   });
 
-  test('ai: DISABLE → ai.enabled: false lands in omega.json5 and nothing asks again', async () => {
-    cleanup();
+  test('ai: DISABLE → ai.enabled: false lands in omega.json5 and nothing asks again', async (t) => {
+    t.after(applyEnv(KEYS));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  // keep me\n  ai: {},\n}\n');
     const brandConfig = { brand: { id: 'b' }, ai: {}, ...BACKEND_BRAND };
 
@@ -144,12 +139,11 @@ describe('ai', () => {
       assert.strictEqual(process.env.OPENAI_API_KEY, undefined);
     } finally {
       tty.close();
-      cleanup();
     }
   });
 
-  test('ai: a disabled brand skips before any gate opens', async () => {
-    cleanup();
+  test('ai: a disabled brand skips before any gate opens', async (t) => {
+    t.after(applyEnv(KEYS));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  ai: { enabled: false },\n}\n');
 
     const tty = openTtyPrompt();
@@ -162,8 +156,8 @@ describe('ai', () => {
     }
   });
 
-  test('ai: a non-interactive run never prompts — it names the keys and moves on', async () => {
-    cleanup();
+  test('ai: a non-interactive run never prompts — it names the keys and moves on', async (t) => {
+    t.after(applyEnv(KEYS));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const result = await run(context(brandRoot, BACKEND_BRAND, { dryRun: true }));

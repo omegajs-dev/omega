@@ -17,9 +17,9 @@ process.env.OMEGA_SAMPLE_ANCHOR = process.env.OMEGA_SAMPLE_ANCHOR || '2026-07-18
 const { setEnvironment } = require('@omega.js/config/environment');
 const { configureOmega } = require('../../src/index.js');
 
-const PKG = path.resolve(__dirname, '..', '..');
-const MINI = path.join(PKG, 'test', 'fixtures', 'mini-site');
-const BARE = path.join(PKG, 'test', 'fixtures', 'bare-site');
+const { WEB } = require('./web-target.js');
+const MINI = path.join(WEB, 'test', 'fixtures', 'mini-site');
+const BARE = path.join(WEB, 'test', 'fixtures', 'bare-site');
 
 /**
  * Run Eleventy over a fixture site and hand back its raw results, each with
@@ -41,7 +41,7 @@ async function buildResults(inputDir, siteData, overrides = {}, name = 'site-bui
   setEnvironment(overrides.environment || 'development');
 
   const Eleventy = require('@11ty/eleventy').default;
-  const elev = new Eleventy(inputDir, path.join(PKG, '.omega', `${name}-out`), {
+  const elev = new Eleventy(inputDir, path.join(WEB, '.omega', `${name}-out`), {
     quietMode: true,
     configPath: false,
     config: (eleventyConfig) => {
@@ -49,7 +49,7 @@ async function buildResults(inputDir, siteData, overrides = {}, name = 'site-bui
       return configureOmega(eleventyConfig, {
         consumerDir: inputDir,
         siteData,
-        farmDir: path.join(PKG, '.omega', `${name}-farm`),
+        farmDir: path.join(WEB, '.omega', `${name}-farm`),
         assetManifest: {
           js: {
             main: '/assets/js/main-TEST.js',
@@ -81,7 +81,7 @@ async function buildResults(inputDir, siteData, overrides = {}, name = 'site-bui
  * @returns {Promise<Map<string, string>>} url → rendered content
  */
 async function buildSite(inputDir, siteData, overrides = {}, name = 'site-build') {
-  const outDir = path.join(PKG, '.omega', `${name}-out`);
+  const outDir = path.join(WEB, '.omega', `${name}-out`);
   const results = await buildResults(inputDir, siteData, overrides, name);
   // Only the pages that SHIP. A framework page the consumer took over, or a
   // sample the brand's own content replaced, is registered and gated at render
@@ -166,4 +166,4 @@ function readPageConfig(pages, html) {
 
 const miniData = JSON.parse(fs.readFileSync(path.join(MINI, 'site-data.json'), 'utf8'));
 
-module.exports = { buildResults, buildSite, buildWith, runBuildJs, readBuildJsFile, readBuildJson, readPageConfig, miniData, MINI, BARE, PKG };
+module.exports = { buildResults, buildSite, buildWith, runBuildJs, readBuildJsFile, readBuildJson, readPageConfig, miniData, MINI, BARE };

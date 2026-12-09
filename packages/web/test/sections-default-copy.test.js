@@ -10,21 +10,21 @@
  * /about page is unchanged — that half is pinned by the about page tests.
  */
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 const { registerLiquid } = require('@omega.js/template-kit');
 
 const { registerSectionTags } = require('../src/sections.js');
 const { buildWith, miniData } = require('./lib/build.js');
 
-const PKG = path.resolve(__dirname, '..');
-const BASE = path.join(PKG, 'themes', 'base');
+const { BASE_THEME } = require('./lib/web-target.js');
 
 /** Fresh engine over the real base layer with a captured warn sink. */
 function makeEngine() {
   const warnings = [];
   const engine = new Liquid();
-  registerSectionTags(engine, { baseDirs: [BASE], warn: (message) => warnings.push(message) });
+  registerSectionTags(engine, { baseDirs: [BASE_THEME], warn: (message) => warnings.push(message) });
   registerLiquid(engine, {
     site: { brand: { name: 'ACME' } },
     getCollection: () => [],
@@ -89,96 +89,66 @@ function headOf(html) {
   return html.slice(start, html.indexOf('</div>', start));
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'sections-default-copy',
-  tests: [
-    ...(() => {
-      const cases = [];
-      for (const band of SWEPT) {
-        cases.push({
-          name: `#512: ${band.id} inherits no sub line — an absent subheadline renders nothing`,
-          run: async (ctx) => {
-            const { engine, warnings } = makeEngine();
-            const html = await engine.parseAndRender(`{% section "${band.id}" %}\n${band.body}{% endsection %}`, {});
+describe('sections-default-copy', () => {
+  for (const band of SWEPT) {
+    test(`#512: ${band.id} inherits no sub line: an absent subheadline renders nothing`, async () => {
+      const { engine, warnings } = makeEngine();
+      const html = await engine.parseAndRender(`{% section "${band.id}" %}\n${band.body}{% endsection %}`, {});
 
-            ctx.expect(!html.includes(band.leaked), 'the demo sentence never reaches a brand band').toBeTruthy();
-            ctx.expect(!/<p>[^<]/.test(html.slice(0, html.indexOf('</h2>') + 5)), 'no sub node in the head at all').toBeTruthy();
-            ctx.expect(html.includes('<h2 class="omega-display omega-display--section">'), 'the structural head is untouched').toBeTruthy();
-            ctx.expect(warnings).toEqual([]);
-          },
-        });
+      assert.ok(!html.includes(band.leaked), 'the demo sentence never reaches a brand band');
+      assert.ok(!/<p>[^<]/.test(html.slice(0, html.indexOf('</h2>') + 5)), 'no sub node in the head at all');
+      assert.ok(html.includes('<h2 class="omega-display omega-display--section">'), 'the structural head is untouched');
+      assert.deepStrictEqual(warnings, []);
+    });
 
-        cases.push({
-          name: `#512: ${band.id} keeps its demo line in the gallery`,
-          run: async (ctx) => {
-            const pages = await buildWith(miniData, {}, `default-copy-${band.id.replace('/', '-')}`);
-            const frame = pages.get(band.frame);
-            ctx.expect(frame, `the ${band.id} default variant frame built`).toBeTruthy();
+    test(`#512: ${band.id} keeps its demo line in the gallery`, async () => {
+      const pages = await buildWith(miniData, {}, `default-copy-${band.id.replace('/', '-')}`);
+      const frame = pages.get(band.frame);
+      assert.ok(frame, `the ${band.id} default variant frame built`);
 
-            ctx.expect(frame.includes(band.leaked), 'sample content, where sample content belongs').toBeTruthy();
-          },
-        });
-      }
-      return cases;
-    })(),
+      assert.ok(frame.includes(band.leaked), 'sample content, where sample content belongs');
+    });
+  }
 
-    {
-      name: '#512: an authored sub line still renders on the swept bands',
-      run: async (ctx) => {
-        const { engine } = makeEngine();
-        for (const band of SWEPT) {
-          const html = await engine.parseAndRender(
-            `{% section "${band.id}" %}\nsubheadline: "Our own line."\n${band.body}{% endsection %}`,
-            {},
-          );
-          ctx.expect(html.includes('Our own line.'), `${band.id} renders the page's own words`).toBeTruthy();
-        }
-      },
-    },
+  test('#512: an authored sub line still renders on the swept bands', async () => {
+    const { engine } = makeEngine();
+    for (const band of SWEPT) {
+      const html = await engine.parseAndRender(
+        `{% section "${band.id}" %}\nsubheadline: "Our own line."\n${band.body}{% endsection %}`,
+        {},
+      );
+      assert.ok(html.includes('Our own line.'), `${band.id} renders the page's own words`);
+    }
+  });
 
-    ...(() => {
-      const cases = [];
-      for (const band of SWEPT_530) {
-        cases.push({
-          name: `#530: ${band.id} inherits no sub line — an absent subheadline renders nothing`,
-          run: async (ctx) => {
-            const { engine, warnings } = makeEngine();
-            const html = await engine.parseAndRender(`{% section "${band.id}" %}\n${band.body}{% endsection %}`, {});
+  for (const band of SWEPT_530) {
+    test(`#530: ${band.id} inherits no sub line: an absent subheadline renders nothing`, async () => {
+      const { engine, warnings } = makeEngine();
+      const html = await engine.parseAndRender(`{% section "${band.id}" %}\n${band.body}{% endsection %}`, {});
 
-            ctx.expect(!html.includes(band.leaked), 'the demo sentence never reaches a brand band').toBeTruthy();
-            ctx.expect(!/<p>/.test(headOf(html)), 'no sub node in the head at all').toBeTruthy();
-            ctx.expect(html.includes('<h2 class="omega-display omega-display--section">'), 'the structural head is untouched').toBeTruthy();
-            ctx.expect(warnings).toEqual([]);
-          },
-        });
+      assert.ok(!html.includes(band.leaked), 'the demo sentence never reaches a brand band');
+      assert.ok(!/<p>/.test(headOf(html)), 'no sub node in the head at all');
+      assert.ok(html.includes('<h2 class="omega-display omega-display--section">'), 'the structural head is untouched');
+      assert.deepStrictEqual(warnings, []);
+    });
 
-        cases.push({
-          name: `#530: ${band.id} keeps its demo line in the gallery`,
-          run: async (ctx) => {
-            const pages = await buildWith(miniData, {}, `default-copy-${band.id.replace('/', '-')}`);
-            const frame = pages.get(band.frame);
-            ctx.expect(frame, `the ${band.id} default variant frame built`).toBeTruthy();
+    test(`#530: ${band.id} keeps its demo line in the gallery`, async () => {
+      const pages = await buildWith(miniData, {}, `default-copy-${band.id.replace('/', '-')}`);
+      const frame = pages.get(band.frame);
+      assert.ok(frame, `the ${band.id} default variant frame built`);
 
-            ctx.expect(frame.includes(band.leaked), 'sample content, where sample content belongs').toBeTruthy();
-          },
-        });
-      }
-      return cases;
-    })(),
+      assert.ok(frame.includes(band.leaked), 'sample content, where sample content belongs');
+    });
+  }
 
-    {
-      name: '#530: an authored sub line still renders on the marketing bands',
-      run: async (ctx) => {
-        const { engine } = makeEngine();
-        for (const band of SWEPT_530) {
-          const html = await engine.parseAndRender(
-            `{% section "${band.id}" %}\nsubheadline: "Our own line."\n${band.body}{% endsection %}`,
-            {},
-          );
-          ctx.expect(html.includes('Our own line.'), `${band.id} renders the page's own words`).toBeTruthy();
-        }
-      },
-    },
-  ],
+  test('#530: an authored sub line still renders on the marketing bands', async () => {
+    const { engine } = makeEngine();
+    for (const band of SWEPT_530) {
+      const html = await engine.parseAndRender(
+        `{% section "${band.id}" %}\nsubheadline: "Our own line."\n${band.body}{% endsection %}`,
+        {},
+      );
+      assert.ok(html.includes('Our own line.'), `${band.id} renders the page's own words`);
+    }
+  });
 });

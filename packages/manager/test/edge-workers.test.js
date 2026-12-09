@@ -6,9 +6,8 @@
  * bindings read from the brand environment beside the `plain_text` ones.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv, applyEnv, escapeRegex } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const jetpack = require('fs-jetpack');
 const { recordBrand } = require('@omega.js/config');
 

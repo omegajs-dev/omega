@@ -12,18 +12,19 @@
  * its template sees: the cases pin both the file written and the URL served.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, writeTree } = require('@omega.js/web/test');
 
 const { setEnvironment } = require('@omega.js/config/environment');
 const { configureOmega } = require('../src/index.js');
 const { pageUrlFromPath } = require('../src/page-url.js');
-const { BARE, PKG } = require('./lib/build.js');
+const { BARE } = require('./lib/build.js');
+const { WEB } = require('./lib/web-target.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 const NAME = 'page-url-default';
-const OUT = path.join(PKG, '.omega', `${NAME}-out`);
+const OUT = path.join(WEB, '.omega', `${NAME}-out`);
 
 // Each page renders the URL its own template sees.
 const page = (frontmatter) => ['---', ...frontmatter, '---', '<p id="page-url">{{ page.url }}</p>', ''].join('\n');
@@ -52,48 +53,38 @@ const built = {};
 function build(site) {
   const files = SITES[site];
   built[site] = built[site] || (async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-page-url-'));
-    const consumerDir = path.join(tmp, 'src');
-    try {
-      for (const [relative, contents] of Object.entries(files)) {
-        const abs = path.join(consumerDir, relative);
-        fs.mkdirSync(path.dirname(abs), { recursive: true });
-        fs.writeFileSync(abs, contents);
-      }
+    const consumerDir = writeTree(files, 'omega-page-url-');
 
-      setEnvironment('development');
-      const Eleventy = require('@11ty/eleventy').default;
-      const out = path.join(OUT, site);
-      const elev = new Eleventy(consumerDir, out, {
-        quietMode: true,
-        configPath: false,
-        config: (eleventyConfig) => {
-          eleventyConfig.setUseTemplateCache(false);
-          return configureOmega(eleventyConfig, {
-            consumerDir,
-            siteData: bareData,
-            farmDir: path.join(PKG, '.omega', `${NAME}-${site}-farm`),
-            assetManifest: { js: { pages: {} }, css: { main: '/assets/css/main-TEST.css', pages: {}, layouts: {} } },
-          });
-        },
-      });
-
-      const results = await elev.toJSON();
-      const bySource = new Map();
-      for (const result of results) {
-        const source = path.relative(consumerDir, path.resolve(result.inputPath)).split(path.sep).join('/');
-        if (!(source in files)) continue;
-        if (!bySource.has(source)) bySource.set(source, []);
-        bySource.get(source).push({
-          file: typeof result.outputPath === 'string' ? path.relative(out, result.outputPath).split(path.sep).join('/') : result.outputPath,
-          url: result.url,
-          rendered: (String(result.content).match(/<p id="page-url">([^<]*)<\/p>/) || [])[1],
+    setEnvironment('development');
+    const Eleventy = require('@11ty/eleventy').default;
+    const out = path.join(OUT, site);
+    const elev = new Eleventy(consumerDir, out, {
+      quietMode: true,
+      configPath: false,
+      config: (eleventyConfig) => {
+        eleventyConfig.setUseTemplateCache(false);
+        return configureOmega(eleventyConfig, {
+          consumerDir,
+          siteData: bareData,
+          farmDir: path.join(WEB, '.omega', `${NAME}-${site}-farm`),
+          assetManifest: { js: { pages: {} }, css: { main: '/assets/css/main-TEST.css', pages: {}, layouts: {} } },
         });
-      }
-      return bySource;
-    } finally {
-      fs.rmSync(tmp, { recursive: true, force: true });
+      },
+    });
+
+    const results = await elev.toJSON();
+    const bySource = new Map();
+    for (const result of results) {
+      const source = path.relative(consumerDir, path.resolve(result.inputPath)).split(path.sep).join('/');
+      if (!(source in files)) continue;
+      if (!bySource.has(source)) bySource.set(source, []);
+      bySource.get(source).push({
+        file: typeof result.outputPath === 'string' ? path.relative(out, result.outputPath).split(path.sep).join('/') : result.outputPath,
+        url: result.url,
+        rendered: (String(result.content).match(/<p id="page-url">([^<]*)<\/p>/) || [])[1],
+      });
     }
+    return bySource;
   })();
   return built[site];
 }
@@ -101,80 +92,58 @@ function build(site) {
 /** The first output a source page built, or undefined. */
 const outputOf = async (source) => ((await build('static')).get(source) || [])[0];
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'page-url-default',
-  tests: [
-    {
-      name: '#954: pageUrlFromPath derives the URL from the path under pages/',
-      run: (ctx) => {
-        ctx.expect(pageUrlFromPath('_posts/2024-01-01-hello.md'), 'a file outside pages/ has no path URL').toBe(null);
-        ctx.expect(pageUrlFromPath('pages/guides/index.md'), 'index collapses to its folder').toBe('/guides');
-        ctx.expect(pageUrlFromPath('pages/index.md')).toBe('/');
-        ctx.expect(pageUrlFromPath('pages/a/b/c.html')).toBe('/a/b/c');
-        ctx.expect(pageUrlFromPath('pages\\a\\b\\c.html'), 'Windows separators give the same URL').toBe('/a/b/c');
-      },
-    },
+describe('page-url-default', () => {
+  test('#954: pageUrlFromPath derives the URL from the path under pages/', () => {
+    assert.strictEqual(pageUrlFromPath('_posts/2024-01-01-hello.md'), null, 'a file outside pages/ has no path URL');
+    assert.strictEqual(pageUrlFromPath('pages/guides/index.md'), '/guides', 'index collapses to its folder');
+    assert.strictEqual(pageUrlFromPath('pages/index.md'), '/');
+    assert.strictEqual(pageUrlFromPath('pages/a/b/c.html'), '/a/b/c');
+    assert.strictEqual(pageUrlFromPath('pages\\a\\b\\c.html'), '/a/b/c', 'Windows separators give the same URL');
+  });
 
-    {
-      name: '#954: a permalink-less page serves at its file path',
-      run: async (ctx) => {
-        const notes = await outputOf('pages/notes.md');
+  test('#954: a permalink-less page serves at its file path', async () => {
+    const notes = await outputOf('pages/notes.md');
 
-        ctx.expect(notes, 'pages/notes.md built').toBeTruthy();
-        ctx.expect(notes.file, 'flat .html on disk, never pages/notes/index.html').toBe('notes.html');
-        ctx.expect(notes.url, 'page.url is extensionless with no trailing slash').toBe('/notes');
-        ctx.expect(notes.rendered, 'the template sees the same URL').toBe('/notes');
-      },
-    },
+    assert.ok(notes, 'pages/notes.md built');
+    assert.strictEqual(notes.file, 'notes.html', 'flat .html on disk, never pages/notes/index.html');
+    assert.strictEqual(notes.url, '/notes', 'page.url is extensionless with no trailing slash');
+    assert.strictEqual(notes.rendered, '/notes', 'the template sees the same URL');
+  });
 
-    {
-      name: '#954: a nested permalink-less page keeps its folders',
-      run: async (ctx) => {
-        const intro = await outputOf('pages/guides/intro.md');
+  test('#954: a nested permalink-less page keeps its folders', async () => {
+    const intro = await outputOf('pages/guides/intro.md');
 
-        ctx.expect(intro, 'pages/guides/intro.md built').toBeTruthy();
-        ctx.expect(intro.file).toBe('guides/intro.html');
-        ctx.expect(intro.url).toBe('/guides/intro');
-        ctx.expect(intro.rendered).toBe('/guides/intro');
-      },
-    },
+    assert.ok(intro, 'pages/guides/intro.md built');
+    assert.strictEqual(intro.file, 'guides/intro.html');
+    assert.strictEqual(intro.url, '/guides/intro');
+    assert.strictEqual(intro.rendered, '/guides/intro');
+  });
 
-    {
-      name: '#954: a permalink-less index page serves its folder',
-      run: async (ctx) => {
-        const home = await outputOf('pages/index.md');
+  test('#954: a permalink-less index page serves its folder', async () => {
+    const home = await outputOf('pages/index.md');
 
-        ctx.expect(home, 'pages/index.md built').toBeTruthy();
-        ctx.expect(home.file).toBe('index.html');
-        ctx.expect(home.url, 'index collapses to its folder, the site root').toBe('/');
-        ctx.expect(home.rendered).toBe('/');
-      },
-    },
+    assert.ok(home, 'pages/index.md built');
+    assert.strictEqual(home.file, 'index.html');
+    assert.strictEqual(home.url, '/', 'index collapses to its folder, the site root');
+    assert.strictEqual(home.rendered, '/');
+  });
 
-    {
-      name: '#954: an explicit permalink wins over the file path',
-      run: async (ctx) => {
-        const moved = await outputOf('pages/moved.md');
+  test('#954: an explicit permalink wins over the file path', async () => {
+    const moved = await outputOf('pages/moved.md');
 
-        ctx.expect(moved, 'pages/moved.md built').toBeTruthy();
-        ctx.expect(moved.file).toBe('elsewhere.html');
-        ctx.expect(moved.url, 'the permalink, never /moved').toBe('/elsewhere');
-        ctx.expect(moved.rendered).toBe('/elsewhere');
-      },
-    },
+    assert.ok(moved, 'pages/moved.md built');
+    assert.strictEqual(moved.file, 'elsewhere.html');
+    assert.strictEqual(moved.url, '/elsewhere', 'the permalink, never /moved');
+    assert.strictEqual(moved.rendered, '/elsewhere');
+  });
 
-    {
-      name: '#954: a paginated page with no permalink serves at its file path, one URL per page',
-      run: async (ctx) => {
-        const chapters = ((await build('paginated')).get('pages/chapters.md') || [])
-          .slice().sort((a, b) => a.url.localeCompare(b.url));
+  test('#954: a paginated page with no permalink serves at its file path, one URL per page', async () => {
+    const chapters = ((await build('paginated')).get('pages/chapters.md') || [])
+      .slice().sort((a, b) => a.url.localeCompare(b.url));
 
-        ctx.expect(chapters.length, 'one output per chapter').toBe(2);
-        ctx.expect(chapters.map((output) => output.file), 'page 1 at the file path, page N under it').toEqual(['chapters.html', 'chapters/2.html']);
-        ctx.expect(chapters.map((output) => output.url)).toEqual(['/chapters', '/chapters/2']);
-        ctx.expect(chapters.map((output) => output.rendered), 'each template sees its own URL').toEqual(['/chapters', '/chapters/2']);
-      },
-    },
-  ],
+    assert.strictEqual(chapters.length, 2, 'one output per chapter');
+    assert.deepStrictEqual(chapters.map((output) => output.file), ['chapters.html', 'chapters/2.html'], 'page 1 at the file path, page N under it');
+    assert.deepStrictEqual(chapters.map((output) => output.url), ['/chapters', '/chapters/2']);
+    assert.deepStrictEqual(chapters.map((output) => output.rendered), ['/chapters', '/chapters/2'], 'each template sees its own URL');
+  });
 });

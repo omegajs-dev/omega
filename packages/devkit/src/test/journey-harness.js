@@ -12,7 +12,6 @@
  * template fixture, read by path at run time to judge the clone.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
@@ -23,6 +22,7 @@ const { scrubCredentialEnv } = require('./credential-scrub.js');
 const { targetOfType } = require('./target-of-type.js');
 const { resolvePackageRealDir } = require('../local.js');
 const processTree = require('../process-tree.js');
+const { makeTempDir } = require('../temp-dir.js');
 const { missingMachineTools, machineToolLine } = require('../machine-tools.js');
 const { ENV_FILE } = require('../env-file.js');
 const { TARGET_TYPE_TWIN } = require('../verbs.js');
@@ -168,6 +168,7 @@ class JourneyRun {
     this.log = options.log || console.log;
     fs.mkdirSync(this.logDir, { recursive: true });
 
+    this.temp = null;
     this.tempRoot = null;
     this.brandRoot = null;
     this.devStack = null; // live `omega dev` handle
@@ -183,7 +184,8 @@ class JourneyRun {
     if (!spec.origin) {
       throw new Error('spec.origin is required: the repo a "Use this template" copy has as its origin');
     }
-    this.tempRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'omega-journey-'));
+    this.temp = makeTempDir('omega-journey-');
+    this.tempRoot = this.temp.path();
     this.brandRoot = path.join(this.tempRoot, spec.id);
 
     await this.runToExit('clone', 'git', ['clone', '--depth', '1', TEMPLATE_URL, this.brandRoot],
@@ -421,9 +423,9 @@ class JourneyRun {
       await this.devStack.stop().catch(() => {});
       this.devStack = null;
     }
-    if (this.tempRoot && this.complete && !this.keep) {
-      fs.rmSync(this.tempRoot, { recursive: true, force: true });
-    } else if (this.tempRoot) {
+    if (this.temp && this.complete && !this.keep) {
+      this.temp.remove();
+    } else if (this.temp) {
       this.log(`\n  brand kept for inspection: ${this.brandRoot}`);
     }
     if (live) await this.assertNoOrphans();

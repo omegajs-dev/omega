@@ -30,15 +30,13 @@ module.exports = async (options = {}) => {
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red('✗ Not inside a brand monorepo (no config/omega.json5 up the tree): run `omega bump` at the brand root.'));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   const kind = (options._ || [])[1];
   if (kind !== undefined && !KINDS.includes(kind)) {
     console.error(chalk.red(`✗ Unknown bump "${kind}": \`omega bump\` takes ${KINDS.join(', ')}.`));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   const brand = loadBrand(brandRoot);

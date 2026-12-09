@@ -16,8 +16,7 @@ const {
 } = require('./lib/cloud-fixture.js');
 
 // Tests must never see real credentials from the shell environment
-after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined }));
-process.env.VAPID_PRIVATE_KEY = 'p'.repeat(43);
+after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, CLOUDFLARE_TOKEN: undefined, VAPID_PRIVATE_KEY: 'p'.repeat(43) }));
 
 const UNAUTHORED = `{
   // Fixture Brand: the shared-project answer lands here

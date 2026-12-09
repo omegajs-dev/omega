@@ -58,8 +58,9 @@ describe('paths', () => {
     withEnv({ MCP_ROUTER_SERVERS_DIR: '/tmp/mcp-router-first' }, () => {
       assert.strictEqual(overlayServersDir(), '/tmp/mcp-router-first');
 
-      process.env.MCP_ROUTER_SERVERS_DIR = '/tmp/mcp-router-second';
-      assert.strictEqual(overlayServersDir(), '/tmp/mcp-router-second');
+      withEnv({ MCP_ROUTER_SERVERS_DIR: '/tmp/mcp-router-second' }, () => {
+        assert.strictEqual(overlayServersDir(), '/tmp/mcp-router-second');
+      });
     });
   });
 });

@@ -171,7 +171,7 @@ function seedTarget(prefix, files) {
 /** Run the verb against a target root, exactly as the dispatcher does. */
 async function migrate(targetPath) {
   const command = new MigrateMarkersCommand({ firebaseProjectPath: targetPath, argv: {}, options: {} });
-  await command.execute();
+  return command.execute();
 }
 
 /** Read a target file. */
@@ -389,12 +389,11 @@ module.exports = defineCases({
           'database.rules.json': jetpack.read(path.resolve(__dirname, '../../templates/database.rules.json')),
         });
         const before = read(targetPath, '.gitignore');
-        const exitBefore = process.exitCode;
 
-        await migrate(targetPath);
+        const code = await migrate(targetPath);
 
         expect(read(targetPath, '.gitignore'), 'a family-grammar tree is left byte-untouched').toBe(before);
-        expect(process.exitCode, 'a clean target is not an error').toBe(exitBefore);
+        expect(code, 'a clean target is not an error').toBe(undefined);
 
         jetpack.remove(targetPath);
       },

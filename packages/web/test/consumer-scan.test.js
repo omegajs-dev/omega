@@ -2,203 +2,126 @@
  * Consumer-scan permalink extraction — the regex that decides whether a
  * consumer page suppresses a framework default at the same URL.
  */
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp, writeTree, applyEnv } = require('@omega.js/web/test');
 
 const reads = require('@omega.js/devkit/reads');
 const { setEnvironment } = require('@omega.js/config/environment');
 const { permalinkOf, scanConsumerPages } = require('../src/consumer-scan.js');
 const { createDecisions } = require('../src/decisions.js');
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'consumer-scan',
-  tests: [
-    {
-      name: 'permalinkOf: bare value',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\npermalink: /about\n---')).toBe('/about');
-      },
-    },
+describe('consumer-scan', () => {
+  test('permalinkOf: bare value', () => {
+    assert.strictEqual(permalinkOf('---\npermalink: /about\n---'), '/about');
+  });
 
-    {
-      name: 'permalinkOf: trailing slash stripped',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\npermalink: /about/\n---')).toBe('/about');
-      },
-    },
+  test('permalinkOf: trailing slash stripped', () => {
+    assert.strictEqual(permalinkOf('---\npermalink: /about/\n---'), '/about');
+  });
 
-    {
-      name: 'permalinkOf: root permalink preserved',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\npermalink: /\n---')).toBe('/');
-      },
-    },
+  test('permalinkOf: root permalink preserved', () => {
+    assert.strictEqual(permalinkOf('---\npermalink: /\n---'), '/');
+  });
 
-    {
-      name: 'permalinkOf: double-quoted value',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\npermalink: "/about/"\n---')).toBe('/about');
-      },
-    },
+  test('permalinkOf: double-quoted value', () => {
+    assert.strictEqual(permalinkOf('---\npermalink: "/about/"\n---'), '/about');
+  });
 
-    {
-      name: 'permalinkOf: single-quoted value',
-      run: (ctx) => {
-        ctx.expect(permalinkOf("---\npermalink: '/about/'\n---")).toBe('/about');
-      },
-    },
+  test('permalinkOf: single-quoted value', () => {
+    assert.strictEqual(permalinkOf("---\npermalink: '/about/'\n---"), '/about');
+  });
 
-    {
-      name: 'permalinkOf: spaced path inside quotes (cp198)',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\npermalink: "/my page/"\n---')).toBe('/my page');
-      },
-    },
+  test('permalinkOf: spaced path inside quotes (cp198)', () => {
+    assert.strictEqual(permalinkOf('---\npermalink: "/my page/"\n---'), '/my page');
+  });
 
-    {
-      name: 'permalinkOf: Liquid-templated permalink (cp198)',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\npermalink: /{{ page.lang }}/about/\n---')).toBe('/{{ page.lang }}/about');
-      },
-    },
+  test('permalinkOf: Liquid-templated permalink (cp198)', () => {
+    assert.strictEqual(permalinkOf('---\npermalink: /{{ page.lang }}/about/\n---'), '/{{ page.lang }}/about');
+  });
 
-    {
-      name: 'permalinkOf: paginated blog default',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\npermalink: /blog/page/:num/\n---')).toBe('/blog/page/:num');
-      },
-    },
+  test('permalinkOf: paginated blog default', () => {
+    assert.strictEqual(permalinkOf('---\npermalink: /blog/page/:num/\n---'), '/blog/page/:num');
+  });
 
-    {
-      name: 'permalinkOf: no permalink returns null',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\ntitle: Hello\n---')).toBe(null);
-      },
-    },
+  test('permalinkOf: no permalink returns null', () => {
+    assert.strictEqual(permalinkOf('---\ntitle: Hello\n---'), null);
+  });
 
-    {
-      name: 'permalinkOf: empty frontmatter returns null',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('')).toBe(null);
-      },
-    },
+  test('permalinkOf: empty frontmatter returns null', () => {
+    assert.strictEqual(permalinkOf(''), null);
+  });
 
-    {
-      name: 'permalinkOf: body-text permalink mention never claims a URL (cp199)',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\ntitle: Docs\n---\nSet this in frontmatter:\n\npermalink: /terms/\n')).toBe(null);
-      },
-    },
+  test('permalinkOf: body-text permalink mention never claims a URL (cp199)', () => {
+    assert.strictEqual(permalinkOf('---\ntitle: Docs\n---\nSet this in frontmatter:\n\npermalink: /terms/\n'), null);
+  });
 
-    {
-      name: 'permalinkOf: file without frontmatter returns null (cp199)',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('# Readme\npermalink: /terms/\n')).toBe(null);
-      },
-    },
+  test('permalinkOf: file without frontmatter returns null (cp199)', () => {
+    assert.strictEqual(permalinkOf('# Readme\npermalink: /terms/\n'), null);
+  });
 
-    {
-      name: 'permalinkOf: trailing YAML comment stripped from unquoted value (cp199)',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\npermalink: /about/ # legal page\n---')).toBe('/about');
-      },
-    },
+  test('permalinkOf: trailing YAML comment stripped from unquoted value (cp199)', () => {
+    assert.strictEqual(permalinkOf('---\npermalink: /about/ # legal page\n---'), '/about');
+  });
 
-    {
-      name: 'permalinkOf: quoted value keeps its content when a comment follows (cp199)',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('---\npermalink: "/my page/" # note\n---')).toBe('/my page');
-      },
-    },
+  test('permalinkOf: quoted value keeps its content when a comment follows (cp199)', () => {
+    assert.strictEqual(permalinkOf('---\npermalink: "/my page/" # note\n---'), '/my page');
+  });
 
-    {
-      name: 'permalinkOf: BOM before frontmatter tolerated (cp199)',
-      run: (ctx) => {
-        ctx.expect(permalinkOf('\uFEFF---\npermalink: /about\n---')).toBe('/about');
-      },
-    },
+  test('permalinkOf: BOM before frontmatter tolerated (cp199)', () => {
+    assert.strictEqual(permalinkOf('\uFEFF---\npermalink: /about\n---'), '/about');
+  });
 
-    // ---- The scan itself (#200 Lane B): one entry per page, so a collision can
-    // name the FILES that claim a URL, not just the URL.
+  // ---- The scan itself: one entry per page, so a collision can name the FILES
+  // that claim a URL, not just the URL.
+  test('scanConsumerPages: one entry per page, recursively', () => {
+    const root = writeTree({
+      'pages/about.md': '---\npermalink: /about/\n---\nabout',
+      'pages/company/team.html': '---\npermalink: /team\n---\nteam',
+      'pages/no-permalink.md': '---\ntitle: Draft\n---\ndraft',
+      'pages/notes.txt': 'permalink: /notes',
+    }, 'omega-scan-');
 
-    {
-      name: 'scanConsumerPages: one entry per page, recursively',
-      run: (ctx) => {
-        const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-scan-')));
-        ctx.after(() => fs.rmSync(root, { recursive: true, force: true }));
-        const write = (rel, contents) => {
-          const abs = path.join(root, rel);
-          fs.mkdirSync(path.dirname(abs), { recursive: true });
-          fs.writeFileSync(abs, contents);
-        };
+    assert.deepStrictEqual(scanConsumerPages(root).map((page) => ({ file: path.relative(root, page.file), url: page.url })).sort((a, b) => a.file.localeCompare(b.file)), [
+      { file: path.join('pages', 'about.md'), url: '/about' },
+      { file: path.join('pages', 'company', 'team.html'), url: '/team' },
+      { file: path.join('pages', 'no-permalink.md'), url: '/no-permalink' },
+    ]);
+  });
 
-        write('pages/about.md', '---\npermalink: /about/\n---\nabout');
-        write('pages/company/team.html', '---\npermalink: /team\n---\nteam');
-        write('pages/no-permalink.md', '---\ntitle: Draft\n---\ndraft');
-        write('pages/notes.txt', 'permalink: /notes');
+  test('scanConsumerPages: a missing pages dir scans to nothing', () => {
+    const root = mkTmp('omega-scan-');
 
-        ctx.expect(scanConsumerPages(root).map((page) => ({ file: path.relative(root, page.file), url: page.url })).sort((a, b) => a.file.localeCompare(b.file))).toEqual([
-          { file: path.join('pages', 'about.md'), url: '/about' },
-          { file: path.join('pages', 'company', 'team.html'), url: '/team' },
-          { file: path.join('pages', 'no-permalink.md'), url: '/no-permalink' },
-        ]);
-      },
-    },
+    assert.deepStrictEqual(scanConsumerPages(root), []);
+  });
 
-    {
-      name: 'scanConsumerPages: a missing pages dir scans to nothing',
-      run: (ctx) => {
-        const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-scan-')));
-        ctx.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  test('#954: a permalink-less page claims its file path and suppresses the default at it', (t) => {
+    const root = writeTree({ 'pages/pricing.md': '---\nmeta:\n  title: Plans\n---\nour pricing' }, 'omega-scan-');
+    const restoreEnvironment = applyEnv(['OMEGA_ENVIRONMENT']);
+    setEnvironment('development');
+    t.after(() => {
+      reads.closeScope();
+      restoreEnvironment();
+    });
 
-        ctx.expect(scanConsumerPages(root)).toEqual([]);
-      },
-    },
+    assert.deepStrictEqual(scanConsumerPages(root).map((page) => ({ file: path.relative(root, page.file), url: page.url })), [
+      { file: path.join('pages', 'pricing.md'), url: '/pricing' },
+    ]);
 
-    {
-      name: '#954: a permalink-less page claims its file path and suppresses the default at it',
-      run: (ctx) => {
-        const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-scan-')));
-        const savedEnvironment = process.env.OMEGA_ENVIRONMENT;
-        setEnvironment('development');
-        ctx.after(() => {
-          reads.closeScope();
-          if (savedEnvironment === undefined) delete process.env.OMEGA_ENVIRONMENT;
-          else process.env.OMEGA_ENVIRONMENT = savedEnvironment;
-          fs.rmSync(root, { recursive: true, force: true });
-        });
-        fs.mkdirSync(path.join(root, 'pages'), { recursive: true });
-        fs.writeFileSync(path.join(root, 'pages', 'pricing.md'), '---\nmeta:\n  title: Plans\n---\nour pricing');
+    reads.openScope({ consumerDir: root });
+    const logged = [];
+    const decisions = createDecisions({ consumerDir: root, collectionDirs: [], log: (message) => logged.push(message) });
+    decisions.framework([{ label: 'defaults/pages/pricing.md', url: '/pricing' }]);
 
-        ctx.expect(scanConsumerPages(root).map((page) => ({ file: path.relative(root, page.file), url: page.url }))).toEqual([
-          { file: path.join('pages', 'pricing.md'), url: '/pricing' },
-        ]);
+    assert.deepStrictEqual(decisions.suppressedUrls(), ['/pricing'], 'the default pricing page steps aside');
+    assert.deepStrictEqual(logged, [], 'an override, never a collision');
+  });
 
-        reads.openScope({ consumerDir: root });
-        const logged = [];
-        const decisions = createDecisions({ consumerDir: root, collectionDirs: [], log: (message) => logged.push(message) });
-        decisions.framework([{ label: 'defaults/pages/pricing.md', url: '/pricing' }]);
+  test('#954: a paginated page with no permalink claims its file path', () => {
+    const root = writeTree({ 'pages/chapters.md': '---\npagination:\n  data: chapters\n  size: 1\nmeta:\n  title: Chapters\n---\nchapter' }, 'omega-scan-');
 
-        ctx.expect(decisions.suppressedUrls(), 'the default pricing page steps aside').toEqual(['/pricing']);
-        ctx.expect(logged, 'an override, never a collision').toEqual([]);
-      },
-    },
-
-    {
-      name: '#954: a paginated page with no permalink claims its file path',
-      run: (ctx) => {
-        const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-scan-')));
-        ctx.after(() => fs.rmSync(root, { recursive: true, force: true }));
-        fs.mkdirSync(path.join(root, 'pages'), { recursive: true });
-        fs.writeFileSync(path.join(root, 'pages', 'chapters.md'), '---\npagination:\n  data: chapters\n  size: 1\nmeta:\n  title: Chapters\n---\nchapter');
-
-        ctx.expect(scanConsumerPages(root).map((page) => ({ file: path.relative(root, page.file), url: page.url })), 'its first page really serves there').toEqual([
-          { file: path.join('pages', 'chapters.md'), url: '/chapters' },
-        ]);
-      },
-    },
-  ],
+    assert.deepStrictEqual(scanConsumerPages(root).map((page) => ({ file: path.relative(root, page.file), url: page.url })), [
+      { file: path.join('pages', 'chapters.md'), url: '/chapters' },
+    ], 'its first page really serves there');
+  });
 });

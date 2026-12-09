@@ -1,15 +1,21 @@
-// Public test API: what a brand's web suites require. A case file exports its
-// spec through defineCases; a helper outside a case body asserts with the same
-// expect every run(ctx) receives; a page module loads through loadModule:
-// const { defineCases, expect, loadModule } = require('@omega.js/web/test');
-// A framework dependency comes from web too: require('@omega.js/web/test').require('esbuild').
+// Public test API: what a brand's web suites require. It passes on everything
+// devkit's door exports (describe, test and the helpers) and adds `require`,
+// `loadModule` and `smokeCases`; a suite checks with node:assert/strict:
+// const { describe, test, loadModule } = require('@omega.js/web/test');
+const path = require('node:path');
+const { fixtureScratchHome } = require('@omega.js/devkit/test/scratch-home');
+
+// Web's own suites run from this package's root and build temp brands, so they and
+// every child they spawn take a machine home of their own; a brand's suites run
+// from its target and keep the real one.
+fixtureScratchHome(process.cwd(), path.resolve(__dirname, '..', '..'));
 
 module.exports = {
-  defineCases: require('@omega.js/devkit/test/define-cases'),
-  expect: require('@omega.js/devkit/test/expect'),
+  ...require('@omega.js/devkit/test'),
   // The framework's own module context: a brand cannot resolve its dependencies
   require(name) {
     return require(name);
   },
   loadModule: require('./load-module.js').loadModule,
+  smokeCases: require('./smoke.js').smokeCases,
 };

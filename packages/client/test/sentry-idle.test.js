@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { describe, test, before, after, mock } = require('@omega.js/devkit/test');
-require('./setup.js');
+const { makeDocument } = require('./setup.js');
 const { registerHooks } = require('node:module');
 const { TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
@@ -130,8 +130,9 @@ describe('sentry-idle', () => {
     const buffered = (value) => (global.window.__OMEGA_EARLY_ERRORS || []).some((entry) => holds(entry, value));
 
     /** Boot a fresh instance the way a surface does; no Firebase, no version check. */
-    async function boot(config = {}) {
-      const omega = new Omega();
+    // A page of its own when the case hands one in; the global document otherwise
+    async function boot(config = {}, doc = global.document) {
+      const omega = new Omega(doc);
 
       await Promise.race([
         omega.initialize({ ...TEST_CONFIG, refreshNewVersion: { enabled: false }, ...config }),
@@ -372,15 +373,15 @@ describe('sentry-idle', () => {
 
         return realSetTimeout(callback, ms, ...args);
       };
-      const readyState = global.document.readyState;
+      const page = makeDocument();
 
-      global.document.readyState = 'loading';
+      page.readyState = 'loading';
       t.mock.method(globalThis, 'setTimeout', holdLongWaits);
       // setup.js's window has no setTimeout for mock.method to wrap.
       global.window.setTimeout = holdLongWaits;
 
       try {
-        await boot(SENTRY_ON);
+        await boot(SENTRY_ON, page);
         assert.strictEqual(sdkStarted(), false, 'nothing starts at boot');
 
         await runIdle(sdkStarted, () => held.splice(0).forEach((fire) => fire()));
@@ -388,7 +389,6 @@ describe('sentry-idle', () => {
         assert.strictEqual(globalThis.__omegaSentry.inits.length, 1, 'the SDK started with no load event');
       } finally {
         delete global.window.setTimeout;
-        global.document.readyState = readyState;
       }
     });
   }

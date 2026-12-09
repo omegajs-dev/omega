@@ -290,8 +290,7 @@ async function install(options) {
 
   if (succeeded.length === 0 && orgs.length > 0) {
     logger.error(`Install failed: 0 of ${orgs.length} orgs registered. Fix the errors above, then run 'npx omega runner install' again.`);
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   logger.log('Install complete. Auto-restart at next logon is wired up via the Startup folder shortcut.');
@@ -305,7 +304,7 @@ async function install(options) {
     logger.log('');
     logger.log(`Bringing every registered runner (${succeeded.length}) online in the background. 'npx omega runner status' shows them, 'npx omega runner monitor' tails the log.`);
     logger.log('');
-    await startServices({ ...options, _home: home, _reconcileDone: true });
+    return startServices({ ...options, _home: home, _reconcileDone: true });
   }
 }
 
@@ -651,15 +650,17 @@ async function reconcileRunnerInstall(options) {
   }
   const { orgs } = selectRunnerOrgs(adminOrgs, env.OMEGA_RUNNER_ORGS);
   const served   = new Set((readConfig(home).registeredOrgs || []).map((org) => org.toLowerCase()));
+  let failed = false;
   for (const org of orgs.filter((o) => !served.has(o.toLowerCase()))) {
     log.log(`Registering ${org}: an admin org this box does not serve yet.`);
     try {
       await register({ ...options, _: ['runner', 'register-org', org], _templateDir: templateDir });
     } catch (e) {
       log.warn(`✗ register ${org}: ${e.message}`);
-      process.exitCode = 1;
+      failed = true;
     }
   }
+  if (failed) return 1;
 }
 
 // Every registered org, brought online detached, in Startup-shortcut order.
@@ -708,13 +709,11 @@ async function startServices(options) {
   if (!options._preflightDone) {
     await startPreflight({ home, env, logger: log, prompt: options._prompt, interactive: options._interactive });
   }
-  if (!options._reconcileDone) {
-    await reconcileRunnerInstall({ ...options, _home: home, _env: env, _logger: log, _listeners: listen });
-  }
+  const reconciled = options._reconcileDone ? undefined : await reconcileRunnerInstall({ ...options, _home: home, _env: env, _logger: log, _listeners: listen });
   const targets = runnerStartupTargets(home);
   if (targets.length === 0) {
     log.warn('No omega-runner-* Startup shortcuts installed. Run `npx omega runner install` first.');
-    return;
+    return reconciled;
   }
   let offline = 0;
   for (const { runnerName, orgName, runnerDir } of targets) {
@@ -748,7 +747,7 @@ async function startServices(options) {
     }
   }
   // The exit code a script or a logon task reads: every org online, or not.
-  if (offline > 0) process.exitCode = 1;
+  if (offline > 0 || reconciled) return 1;
 }
 
 // stop, then start: the loop an operator ran by hand after every config change.
@@ -780,9 +779,8 @@ async function restartServices(options) {
     log.warn(`✗ ${orgName} still has a listener after stop (${left.map(({ pid }) => `PID=${pid}`).join(', ')}): not starting a second one against the same registration.`);
     standing++;
   }
-  if (standing > 0) process.exitCode = 1;
-
-  await startServices({ ...options, _preflightDone: true });
+  const started = await startServices({ ...options, _preflightDone: true });
+  if (standing > 0 || started) return 1;
 }
 
 // How long `restart` waits for a killed listener to leave the process table:

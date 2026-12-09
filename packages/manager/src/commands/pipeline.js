@@ -190,8 +190,7 @@ module.exports = async (argv = {}) => {
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red('✗ Not inside a brand (no config/omega.json5 found walking up)'));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   // Tee the run to <brandRoot>/logs/pipeline.log (#623) — the scorecard is the
@@ -228,8 +227,7 @@ module.exports = async (argv = {}) => {
   const found = findRunRecord(brandRoot, started);
   if (!found) {
     console.error(chalk.red(`\n✗ PIPELINE FAIL — no run record appeared in .omega/runs/ (child exit ${exitCode})`));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   // Deploy legs — spawned in the owning target's dir, same non-interactive
@@ -316,7 +314,7 @@ module.exports = async (argv = {}) => {
     console.log(`  ${chalk.red('✗')} ${failure}`);
   }
   console.log('');
-  process.exitCode = 1;
+  return 1;
 };
 
 module.exports.evaluatePipeline = evaluatePipeline;

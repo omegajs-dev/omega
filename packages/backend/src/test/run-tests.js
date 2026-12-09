@@ -8,8 +8,8 @@
  */
 
 const path = require('path');
-const { createRunner } = require('@omega.js/devkit/test/runner');
-const { noMatchExitCode, frameworkIds } = require('@omega.js/devkit/test/scope');
+const { createRunner, exitCodeFor } = require('@omega.js/devkit/test/runner');
+const { frameworkIds } = require('@omega.js/devkit/test/scope');
 const { exitFlushed, guardEarlyExit } = require('@omega.js/devkit/test/exit');
 const { declaredLanes } = require('../utils/test-lanes.js');
 const { createEmulatorDriver } = require('./emulator-driver.js');
@@ -104,12 +104,7 @@ async function main() {
     return exitFlushed(1);
   }
 
-  // A target that named files and matched none answers with its own code: 1
-  // standalone, distinct inside a brand-root fan-out, so the manager counts a miss
-  if (results.noMatch) {
-    return exitFlushed(noMatchExitCode());
-  }
-  return exitFlushed(results.failed > 0 ? 1 : 0);
+  return exitFlushed(exitCodeFor(results));
 }
 
 // A case that ends the process (process.exit) before the report is written never passes

@@ -8,18 +8,19 @@
  * FormManager collects them, and the events module builds the saved payload.
  * Node has no DOM, so each field is a plain object carrying what both read.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const esbuild = require('esbuild');
 const cheerio = require('cheerio');
+const { CORE_DIR } = require('./lib/web-target.js');
 
-const CALENDAR_DIR = path.join(__dirname, '..', 'core', 'js', 'pages', 'admin', 'calendar');
-const LAYOUT = path.join(__dirname, '..', 'core', '_layouts', 'blueprint', 'admin', 'calendar', 'index.html');
+const CALENDAR_DIR = path.join(CORE_DIR, 'js', 'pages', 'admin', 'calendar');
+const LAYOUT = path.join(CORE_DIR, '_layouts', 'blueprint', 'admin', 'calendar', 'index.html');
 const FORM_MANAGER = require.resolve('@omega.js/client/modules/form-manager.js');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-calendar-roles-'));
+const BUNDLE_DIR = mkTmp('omega-calendar-roles-');
 const ENTRY = path.join(BUNDLE_DIR, 'entry.js');
 const BUNDLE = path.join(BUNDLE_DIR, 'calendar.cjs');
 
@@ -107,24 +108,17 @@ function savedProviders(page, fields, ticked) {
   return Object.create(page.CalendarEvents.prototype)._buildPayload(data).providers;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'calendar-provider-roles',
-  tests: [
-    {
-      name: 'each provider box saves one role word, and the two boxes are the two roles',
-      run: async (ctx) => {
-        const page = await loadPage();
-        const fields = editorFields();
-        const boxes = fields.filter(providerBox);
+describe('calendar-provider-roles', () => {
+  test('each provider box saves one role word, and the two boxes are the two roles', async () => {
+    const page = await loadPage();
+    const fields = editorFields();
+    const boxes = fields.filter(providerBox);
 
-        ctx.expect(boxes.length, 'the editor offers one box per role').toBe(2);
+    assert.strictEqual(boxes.length, 2, 'the editor offers one box per role');
 
-        const saved = boxes.map((box) => savedProviders(page, fields, box));
+    const saved = boxes.map((box) => savedProviders(page, fields, box));
 
-        saved.forEach((providers) => ctx.expect(providers?.length, `one ticked box saves one word, got ${JSON.stringify(providers)}`).toBe(1));
-        ctx.expect(saved.map((providers) => providers[0]).sort(), 'the saved words are the roles the send matches').toEqual(['campaigns', 'newsletter']);
-      },
-    },
-  ],
+    saved.forEach((providers) => assert.strictEqual(providers?.length, 1, `one ticked box saves one word, got ${JSON.stringify(providers)}`));
+    assert.deepStrictEqual(saved.map((providers) => providers[0]).sort(), ['campaigns', 'newsletter'], 'the saved words are the roles the send matches');
+  });
 });

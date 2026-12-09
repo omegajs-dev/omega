@@ -9,9 +9,9 @@
  * an absent `enabled` keeps today's default exactly.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 const { registerLiquid } = require('@omega.js/template-kit');
 const { resolveFontAwesomeRoots } = require('@omega.js/devkit/icons');
@@ -19,9 +19,8 @@ const { resolveFontAwesomeRoots } = require('@omega.js/devkit/icons');
 const { registerSectionTags } = require('../src/sections.js');
 const { buildSite, miniData, BARE } = require('./lib/build.js');
 
-const PKG = path.resolve(__dirname, '..');
-const BASE = path.join(PKG, 'themes', 'base');
-const CORE_ICONS = path.join(PKG, 'core', 'icons');
+const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
+const CORE_ICONS = path.join(CORE_DIR, 'icons');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
@@ -30,7 +29,7 @@ function makeEngine() {
   const warnings = [];
   const engine = new Liquid();
   const fa = resolveFontAwesomeRoots();
-  registerSectionTags(engine, { baseDirs: [BASE], warn: (message) => warnings.push(message) });
+  registerSectionTags(engine, { baseDirs: [BASE_THEME], warn: (message) => warnings.push(message) });
   registerLiquid(engine, {
     icons: {
       fontAwesomeDirs: [CORE_ICONS, ...fa.svgsDirs],
@@ -44,56 +43,38 @@ function makeEngine() {
 
 const COPY = 'headline: "Ready to ship"\nsubheadline: "Start free today."\nprimary_button:\n  text: "Start free"\n  href: "/signup"\n';
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'sections-cta',
-  tests: [
-    {
-      name: '#473: enabled: false removes the band entirely',
-      run: async (ctx) => {
-        const { engine, warnings } = makeEngine();
-        const html = await engine.parseAndRender(`{% section "marketing/cta" %}\nenabled: false\n${COPY}{% endsection %}`, {});
+describe('sections-cta', () => {
+  test('#473: enabled: false removes the band entirely', async () => {
+    const { engine, warnings } = makeEngine();
+    const html = await engine.parseAndRender(`{% section "marketing/cta" %}\nenabled: false\n${COPY}{% endsection %}`, {});
 
-        ctx.expect(html.trim(), 'no band, no panel, no empty section shell').toBe('');
-        ctx.expect(warnings, 'the gate is a declared arg, not an unknown one').toEqual([]);
-      },
-    },
+    assert.strictEqual(html.trim(), '', 'no band, no panel, no empty section shell');
+    assert.deepStrictEqual(warnings, [], 'the gate is a declared arg, not an unknown one');
+  });
 
-    {
-      name: '#473: an absent enabled keeps today\'s default — the band renders whole',
-      run: async (ctx) => {
-        const { engine, warnings } = makeEngine();
-        const html = await engine.parseAndRender(`{% section "marketing/cta" %}\n${COPY}{% endsection %}`, {});
+  test('#473: an absent enabled keeps today\'s default: the band renders whole', async () => {
+    const { engine, warnings } = makeEngine();
+    const html = await engine.parseAndRender(`{% section "marketing/cta" %}\n${COPY}{% endsection %}`, {});
 
-        ctx.expect(html.includes('class="omega-cta omega-ink-panel"'), 'the ink panel renders as before').toBeTruthy();
-        ctx.expect(html.includes('Ready to ship'), 'with its copy').toBeTruthy();
-        ctx.expect(html.includes('href="/signup"'), 'and its button').toBeTruthy();
-        ctx.expect(warnings).toEqual([]);
-      },
-    },
+    assert.ok(html.includes('class="omega-cta omega-ink-panel"'), 'the ink panel renders as before');
+    assert.ok(html.includes('Ready to ship'), 'with its copy');
+    assert.ok(html.includes('href="/signup"'), 'and its button');
+    assert.deepStrictEqual(warnings, []);
+  });
 
-    {
-      name: '#473: the base index layout composes the band through the gate',
-      run: async (ctx) => {
-        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-cta-gate-'));
-        const consumerDir = path.join(tmp, 'src');
-        fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
-        fs.writeFileSync(path.join(consumerDir, 'src.11tydata.json'), JSON.stringify({ cta: { enabled: false } }));
-        fs.writeFileSync(
-          path.join(consumerDir, 'pages', 'index.md'),
-          ['---', 'layout: blueprint/index', 'permalink: /', '---', ''].join('\n'),
-        );
+  test('#473: the base index layout composes the band through the gate', async () => {
+    const consumerDir = path.join(mkTmp('omega-cta-gate-'), 'src');
+    fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
+    fs.writeFileSync(path.join(consumerDir, 'src.11tydata.json'), JSON.stringify({ cta: { enabled: false } }));
+    fs.writeFileSync(
+      path.join(consumerDir, 'pages', 'index.md'),
+      ['---', 'layout: blueprint/index', 'permalink: /', '---', ''].join('\n'),
+    );
 
-        try {
-          const pages = await buildSite(consumerDir, { ...bareData, ...miniData }, {}, 'cta-gate');
-          const html = pages.get('/');
-          ctx.expect(!html.includes('omega-cta omega-ink-panel'), 'the composed band is gone, not blanked').toBeTruthy();
-          ctx.expect(!html.includes('Ready to build something people remember?'), 'and so are the framework default words').toBeTruthy();
-          ctx.expect(html.includes('omega-bento'), 'the rest of the composition is untouched').toBeTruthy();
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
-      },
-    },
-  ],
+    const pages = await buildSite(consumerDir, { ...bareData, ...miniData }, {}, 'cta-gate');
+    const html = pages.get('/');
+    assert.ok(!html.includes('omega-cta omega-ink-panel'), 'the composed band is gone, not blanked');
+    assert.ok(!html.includes('Ready to build something people remember?'), 'and so are the framework default words');
+    assert.ok(html.includes('omega-bento'), 'the rest of the composition is untouched');
+  });
 });

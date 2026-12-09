@@ -2,6 +2,10 @@
  * run(): the CLI body, shared by bin/omega (via dist/omega-bin.js, the
  * dispatcher) and cross-framework dispatch ('@omega.js/backend/cli').
  */
+/**
+ * Run the CLI on process.argv.
+ * @returns {Promise<number>} The exit code the command answers; the bin entry sets it
+ */
 async function run() {
   // Local-dist freshness guard: a stale locally-linked dist rebuilds and the
   // invocation re-execs once, so no command ever runs stale framework code
@@ -14,7 +18,7 @@ async function run() {
   const Main = new (require('./index.js'))(process.argv);
 
   try {
-    await Main.process(process.argv);
+    return await Main.process(process.argv);
   } catch (e) {
     // A crafted refusal (devkit scaffold-guard.js) prints its message alone, the
     // same way every other framework's CLI prints it — one presentation for a
@@ -37,4 +41,4 @@ async function run() {
 module.exports = { run };
 
 // Runnable as a file: the package's own `npm test` calls it directly, never through the dispatcher
-if (require.main === module) run();
+if (require.main === module) require('@omega.js/devkit/omega-bin').exitWith(run());

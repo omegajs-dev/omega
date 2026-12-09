@@ -22,23 +22,20 @@
  * the convention billing-actions.test.js sets — over a document built from the
  * ids `init()` wires its controls by.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const fs = require('node:fs');
-const os = require('node:os');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { setImmediate } = require('node:timers/promises');
 const path = require('node:path');
 const esbuild = require('esbuild');
 const { User } = require('@omega.js/account');
 
-const PKG = path.join(__dirname, '..');
-const ROOT = path.resolve(PKG, '..', '..');
-const CORE_DIR = path.join(PKG, 'core');
+const { CORE_DIR, CLIENT_ANALYTICS } = require('./lib/web-target.js');
 const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
 
 // The client's built module — the door web core reaches the analytics package
 // (catalog, adapters, guarded transport) through.
-const CLIENT_ANALYTICS = path.join(ROOT, 'packages', 'client', 'dist', 'modules', 'analytics.js');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-billing-analytics-'));
+const BUNDLE_DIR = mkTmp('omega-billing-analytics-');
 const BUNDLE = path.join(BUNDLE_DIR, 'billing.cjs');
 
 let building = null;
@@ -191,80 +188,67 @@ async function wireBilling({ analyticsBlocked }) {
       if (type === 'click') handler({ preventDefault() {}, stopPropagation() {} });
     }
 
-    await new Promise((resolve) => setImmediate(resolve));
+    await setImmediate();
   };
 
   return { requests, opened, tracked, clickById };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'billing-analytics-blocked',
-  tests: [
-    {
-      name: '#283: a blocked analytics global never stops a billing action',
-      run: async (ctx) => {
-        // The repro: `gtag` is not a function that fails, it is a name that does not
-        // exist. The first line of trackBilling() throws a ReferenceError and takes
-        // the whole click handler with it.
-        const { requests, opened, clickById } = await wireBilling({ analyticsBlocked: true });
+describe('billing-analytics-blocked', () => {
+  test('#283: a blocked analytics global never stops a billing action', async () => {
+    // The repro: `gtag` is not a function that fails, it is a name that does not
+    // exist. The first line of trackBilling() throws a ReferenceError and takes
+    // the whole click handler with it.
+    const { requests, opened, clickById } = await wireBilling({ analyticsBlocked: true });
 
-        // Undo cancellation counts BEFORE it calls the route, so the throw meant the
-        // customer's subscription was never actually resumed.
-        await clickById('uncancel-confirm-btn');
-        ctx.expect(requests.map((request) => request.route), 'the uncancel route is called with the analytics scripts blocked').toEqual(['/omega/payments/uncancel']);
-        ctx.expect(requests[0].options.body.confirmed, 'and carries the confirmation the backend expects').toBe(true);
+    // Undo cancellation counts BEFORE it calls the route, so the throw meant the
+    // customer's subscription was never actually resumed.
+    await clickById('uncancel-confirm-btn');
+    assert.deepStrictEqual(requests.map((request) => request.route), ['/omega/payments/uncancel'], 'the uncancel route is called with the analytics scripts blocked');
+    assert.strictEqual(requests[0].options.body.confirmed, true, 'and carries the confirmation the backend expects');
 
-        await clickById('manage-billing-btn');
-        ctx.expect(requests.at(-1).route, 'the billing portal still opens').toBe('/omega/payments/portal');
-        ctx.expect(opened, 'and the customer is taken to it').toEqual(['https://portal.example/session']);
+    await clickById('manage-billing-btn');
+    assert.strictEqual(requests.at(-1).route, '/omega/payments/portal', 'the billing portal still opens');
+    assert.deepStrictEqual(opened, ['https://portal.example/session'], 'and the customer is taken to it');
 
-        await clickById('upgrade-plan-btn');
-        ctx.expect(globalThis.window.location.href, 'the upgrade button still navigates').toBe('/pricing');
+    await clickById('upgrade-plan-btn');
+    assert.strictEqual(globalThis.window.location.href, '/pricing', 'the upgrade button still navigates');
 
-        // The plan switcher's own click only counts the intent, so the proof is that
-        // it raises nothing at all.
-        // Recording the change-plan intent throws nothing
-        await clickById('change-plan-btn');
-      },
-    },
+    // The plan switcher's own click only counts the intent, so the proof is that
+    // it raises nothing at all.
+    // Recording the change-plan intent throws nothing
+    await clickById('change-plan-btn');
+  });
 
-    {
-      name: '#328: with the scripts present, every provider the CATALOG maps is counted',
-      run: async (ctx) => {
-        // The guard must not become a silent opt-out: an unblocked page still counts
-        // the billing action. WHO hears it is the catalog's call, and `user_billing_action`
-        // is a GA4-only action bucket by ruling — undoing a cancellation is account
-        // bookkeeping, not an ad signal.
-        const { tracked, clickById } = await wireBilling({ analyticsBlocked: false });
+  test('#328: with the scripts present, every provider the CATALOG maps is counted', async () => {
+    // The guard must not become a silent opt-out: an unblocked page still counts
+    // the billing action. WHO hears it is the catalog's call, and `user_billing_action`
+    // is a GA4-only action bucket by ruling: undoing a cancellation is account
+    // bookkeeping, not an ad signal.
+    const { tracked, clickById } = await wireBilling({ analyticsBlocked: false });
 
-        await clickById('uncancel-confirm-btn');
+    await clickById('uncancel-confirm-btn');
 
-        ctx.expect(tracked.map(([provider]) => provider), 'the mapped provider counted the action').toEqual(['gtag']);
+    assert.deepStrictEqual(tracked.map(([provider]) => provider), ['gtag'], 'the mapped provider counted the action');
 
-        const [gtagCall] = tracked;
-        ctx.expect(gtagCall[1], 'gtag is called as an event').toBe('event');
-        ctx.expect(gtagCall[2], 'with the billing action name').toBe('user_billing_action');
-        ctx.expect(gtagCall[3].action, 'and the action that happened').toBe('uncancel_submit');
-      },
-    },
+    const [gtagCall] = tracked;
+    assert.strictEqual(gtagCall[1], 'event', 'gtag is called as an event');
+    assert.strictEqual(gtagCall[2], 'user_billing_action', 'with the billing action name');
+    assert.strictEqual(gtagCall[3].action, 'uncancel_submit', 'and the action that happened');
+  });
 
-    {
-      name: '#283: a half-blocked page counts what it can and still acts',
-      run: async (ctx) => {
-        // Blockers are per-provider: one list blocks Meta and leaves Google alone.
-        // Each call has to stand on its own, which a single try/catch around all
-        // three would not do.
-        const { tracked, requests, clickById } = await wireBilling({ analyticsBlocked: false });
+  test('#283: a half-blocked page counts what it can and still acts', async () => {
+    // Blockers are per-provider: one list blocks Meta and leaves Google alone.
+    // Each call has to stand on its own, which a single try/catch around all
+    // three would not do.
+    const { tracked, requests, clickById } = await wireBilling({ analyticsBlocked: false });
 
-        delete globalThis.fbq;
-        globalThis.ttq = {};
+    delete globalThis.fbq;
+    globalThis.ttq = {};
 
-        await clickById('uncancel-confirm-btn');
+    await clickById('uncancel-confirm-btn');
 
-        ctx.expect(tracked.map(([provider]) => provider), 'the provider that loaded still counts').toEqual(['gtag']);
-        ctx.expect(requests.map((request) => request.route), 'and the action ran').toEqual(['/omega/payments/uncancel']);
-      },
-    },
-  ],
+    assert.deepStrictEqual(tracked.map(([provider]) => provider), ['gtag'], 'the provider that loaded still counts');
+    assert.deepStrictEqual(requests.map((request) => request.route), ['/omega/payments/uncancel'], 'and the action ran');
+  });
 });

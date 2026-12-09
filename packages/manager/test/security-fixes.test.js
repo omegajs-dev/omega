@@ -1,7 +1,7 @@
 // Tests for the wave-2 security fix-batch (cp259): env-secret writeback
 // (MGR-5), webhook-URL redaction (MGR-1), and token-store file modes (MGR-8).
 
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, applyEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -80,9 +80,9 @@ describe('security-fixes', () => {
     assert.deepStrictEqual(dotenv.parse(content), { MY_SECRET: 'new', OTHER: 'x' });
   });
 
-  test('redactWebhookUrl masks the key param and keeps the rest', () => {
+  test('redactWebhookUrl masks the key param and keeps the rest', (t) => {
     const brandConfig = { brand: { url: 'https://example.com' } };
-    process.env.OMEGA_WEBHOOK_KEY = 'super-secret-key';
+    t.after(applyEnv({ OMEGA_WEBHOOK_KEY: 'super-secret-key' }));
     const url = buildWebhookUrl(brandConfig, 'stripe');
     const redacted = redactWebhookUrl(url);
 

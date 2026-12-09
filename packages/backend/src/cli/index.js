@@ -45,11 +45,13 @@ Main.prototype.process = async function (args) {
     self.options[args[i]] = true;
   }
 
-  // Dispatch down the command table, in order — first match wins.
+  // Dispatch down the command table, in order: the first match wins, and its
+  // returned number is the exit code (0 when it returns none).
+  const exitCodeOf = (code) => (typeof code === 'number' ? code : 0);
   for (const command of COMMANDS) {
     const matched = matchCommand(command, self.options);
     if (matched) {
-      return await command.run(self, matched, command);
+      return exitCodeOf(await command.run(self, matched, command));
     }
   }
 
@@ -62,16 +64,16 @@ Main.prototype.process = async function (args) {
   if (commandArgs.length === 0) {
     const fallback = defaultCommand();
     if (fallback) {
-      return await fallback.run(self);
+      return exitCodeOf(await fallback.run(self));
     }
 
     console.log(buildHelpText());
-    return;
+    return 0;
   }
 
   console.error(`Unknown command "${commandArgs.join(' ')}".`);
   console.error(buildHelpText());
-  process.exitCode = 1;
+  return 1;
 };
 
 // Test method for setup command

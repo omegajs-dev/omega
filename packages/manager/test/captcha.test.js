@@ -59,12 +59,9 @@ function fakeRecaptcha({ errorCodes = ['invalid-input-response'] } = {}) {
   return api;
 }
 
-function runService(config, { recaptcha, options = {}, env = true, brandRoot } = {}) {
-  if (env) {
-    process.env.RECAPTCHA_SECRET_KEY = 'fixture-secret-key';
-  } else {
-    delete process.env.RECAPTCHA_SECRET_KEY;
-  }
+// The secret, set or cleared, is put back when the case <t> ends.
+function runService(t, config, { recaptcha, options = {}, env = true, brandRoot } = {}) {
+  t.after(applyEnv({ RECAPTCHA_SECRET_KEY: env ? 'fixture-secret-key' : undefined }));
 
   return service.run({
     brandId: 'fixture-brand',
@@ -93,8 +90,8 @@ const { REQUIRES, serviceInputs, serviceInputSpec } = require('../src/config.js'
 
 describe('captcha', () => {
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
-  test('captcha: skips without the secret key in .env', async () => {
-    const result = await runService(brandConfig({ siteKey: null }), { env: false });
+  test('captcha: skips without the secret key in .env', async (t) => {
+    const result = await runService(t, brandConfig({ siteKey: null }), { env: false });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /RECAPTCHA_SECRET_KEY/);
     // cp114: the skip is machine-readable (the 🔑 summary aggregates it). The
@@ -102,8 +99,8 @@ describe('captcha', () => {
     assert.deepStrictEqual(result.missingEnv, ['RECAPTCHA_SECRET_KEY']);
   });
 
-  test('captcha: skip reason names only the missing key', async () => {
-    delete process.env.RECAPTCHA_SECRET_KEY;
+  test('captcha: skip reason names only the missing key', async (t) => {
+    t.after(applyEnv(['RECAPTCHA_SECRET_KEY']));
 
     const result = await service.run({
       brandId: 'fixture-brand',
@@ -121,25 +118,25 @@ describe('captcha', () => {
     assert.deepStrictEqual(result.missingEnv, ['RECAPTCHA_SECRET_KEY']);
   });
 
-  test('captcha: captcha.providers.recaptcha.enabled = false skips the service', async () => {
+  test('captcha: captcha.providers.recaptcha.enabled = false skips the service', async (t) => {
     const config = brandConfig();
     config.captcha.providers.recaptcha.enabled = false;
 
-    const result = await runService(config, { recaptcha: fakeRecaptcha() });
+    const result = await runService(t, config, { recaptcha: fakeRecaptcha() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /captcha\.providers\.recaptcha\.enabled/);
   });
 
-  test('captcha: skips without brand.url', async () => {
-    const result = await runService(brandConfig({ url: '' }), { recaptcha: fakeRecaptcha() });
+  test('captcha: skips without brand.url', async (t) => {
+    const result = await runService(t, brandConfig({ url: '' }), { recaptcha: fakeRecaptcha() });
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /brand\.url/);
   });
 
-  test('captcha: a default Pages brand.url is no domain, so setup skips with the one reason before any client call', async () => {
+  test('captcha: a default Pages brand.url is no domain, so setup skips with the one reason before any client call', async (t) => {
     const recaptcha = fakeRecaptcha();
 
-    const result = await runService(brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }), { recaptcha });
+    const result = await runService(t, brandConfig({ url: 'https://dreamr-design.github.io/dreamr-web' }), { recaptcha });
 
     assert.strictEqual(result.status, 'skipped');
     assert.strictEqual(result.reason, 'brand.url is the hosting provider\'s default address (dreamr-design.github.io): no domain to manage');
@@ -157,7 +154,7 @@ describe('captcha', () => {
     // halves — is still the one that says it.
     const lines = captureConsole(t);
 
-    const result = await runService(brandConfig({ siteKey: null }), { recaptcha: fakeRecaptcha() });
+    const result = await runService(t, brandConfig({ siteKey: null }), { recaptcha: fakeRecaptcha() });
 
     const said = lines.join('\n');
     assert.match(said, /RECAPTCHA_SECRET_KEY is set but captcha\.providers\.recaptcha\.siteKey is missing/);
@@ -166,7 +163,7 @@ describe('captcha', () => {
     assert.strictEqual(result.status, 'success');
   });
 
-  test('captcha: the config site key without the secret is the SHARED rule now — this service skips (#626)', async () => {
+  test('captcha: the config site key without the secret is the SHARED rule now — this service skips (#626)', async (t) => {
     // The secret-required-when-siteKey direction is the env schema's
     // `requiredWhen` rule, warned brand-wide by the workspace env-rules op. This
     // service just has no secret to prove, so it skips with the missing key named
@@ -174,7 +171,7 @@ describe('captcha', () => {
     const config = brandConfig();
     config.cloud = { provider: 'firebase', config: { projectId: 'fixture-brand-cloud' } };
 
-    delete process.env.RECAPTCHA_SECRET_KEY;
+    t.after(applyEnv(['RECAPTCHA_SECRET_KEY']));
 
     const result = await service.run({
       brandId: 'fixture-brand',
@@ -191,17 +188,17 @@ describe('captcha', () => {
     assert.deepStrictEqual(result.missingEnv, ['RECAPTCHA_SECRET_KEY']);
   });
 
-  test('captcha: neither half is the sanctioned unkeyed brand — it skips, never fails (#17)', async () => {
-    const result = await runService(brandConfig({ siteKey: null }), { env: false });
+  test('captcha: neither half is the sanctioned unkeyed brand — it skips, never fails (#17)', async (t) => {
+    const result = await runService(t, brandConfig({ siteKey: null }), { env: false });
 
     assert.strictEqual(result.status, 'skipped');
   });
 
   // ─── Secret validation ───────────────────────────────────────────────────────
-  test('captcha: valid secret is a success with exactly one read probe', async () => {
+  test('captcha: valid secret is a success with exactly one read probe', async (t) => {
     const api = fakeRecaptcha(); // invalid-input-response = the probe token was rejected, the secret was not
 
-    const result = await runService(brandConfig(), { recaptcha: api });
+    const result = await runService(t, brandConfig(), { recaptcha: api });
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(result.output.siteKey.secretValid, true);
@@ -211,17 +208,17 @@ describe('captcha', () => {
     assert.strictEqual(api.calls[0].method, 'verify');
   });
 
-  test('captcha: invalid secret fails the service with .env guidance', async () => {
+  test('captcha: invalid secret fails the service with .env guidance', async (t) => {
     const api = fakeRecaptcha({ errorCodes: ['invalid-input-secret'] });
 
-    const result = await runService(brandConfig(), { recaptcha: api });
+    const result = await runService(t, brandConfig(), { recaptcha: api });
 
     assert.strictEqual(result.status, 'error');
     assert.match(result.error, /RECAPTCHA_SECRET_KEY is invalid/);
   });
 
   // ─── The site key is CONFIG (#893) ───────────────────────────────────────────
-  test('captcha: the site key comes from config, and a stale env var is not read', async () => {
+  test('captcha: the site key comes from config, and a stale env var is not read', async (t) => {
     // The env key is retired: a brand that still exports the old name gets the
     // config value anyway, because there is no dual-read anywhere in OMEGA.
     // The deep link is built FROM the site key, so the console URL is where the
@@ -229,7 +226,7 @@ describe('captcha', () => {
     const config = brandConfig();
     config.cloud = { provider: 'firebase', config: { projectId: 'fixture-brand-cloud' } };
 
-    const result = await withEnv({ RECAPTCHA_SITE_KEY: 'stale-env-value' }, () => runService(config, { recaptcha: fakeRecaptcha() }));
+    const result = await withEnv({ RECAPTCHA_SITE_KEY: 'stale-env-value' }, () => runService(t, config, { recaptcha: fakeRecaptcha() }));
 
     assert.strictEqual(result.status, 'success');
     assert.match(result.output.siteKey.consoleUrl, new RegExp(SITE_KEY));
@@ -237,58 +234,58 @@ describe('captcha', () => {
   });
 
   // ─── Console URL (de-ITW'd) ──────────────────────────────────────────────────
-  test('captcha: no project at any layer → generic classic admin console URL', async () => {
-    const result = await runService(brandConfig(), { recaptcha: fakeRecaptcha() });
+  test('captcha: no project at any layer → generic classic admin console URL', async (t) => {
+    const result = await runService(t, brandConfig(), { recaptcha: fakeRecaptcha() });
 
     // omega-manager hardcoded ?project=itw-creative-works — the default must
     // carry no company value at all
     assert.strictEqual(result.output.siteKey.consoleUrl, 'https://www.google.com/recaptcha/admin');
   });
 
-  test('captcha: captcha.providers.recaptcha.project deep-links the cloud console key page', async () => {
+  test('captcha: captcha.providers.recaptcha.project deep-links the cloud console key page', async (t) => {
     const config = brandConfig();
     config.captcha.providers.recaptcha.project = 'my-shared-project';
 
-    const result = await runService(config, { recaptcha: fakeRecaptcha() });
+    const result = await runService(t, config, { recaptcha: fakeRecaptcha() });
 
     assert.strictEqual(result.output.siteKey.consoleUrl, `https://console.cloud.google.com/security/recaptcha/${SITE_KEY}/overview?from=keysList&project=my-shared-project`);
   });
 
-  test('captcha: cloud.config.projectId deep-links by default, with no captcha project set', async () => {
+  test('captcha: cloud.config.projectId deep-links by default, with no captcha project set', async (t) => {
     // #444: the key lives in the brand's own cloud project — the deep link must
     // build without anyone setting a second copy of the project id
     const config = brandConfig();
     config.cloud = { provider: 'firebase', config: { projectId: 'fixture-brand-cloud' } };
 
-    const result = await runService(config, { recaptcha: fakeRecaptcha() });
+    const result = await runService(t, config, { recaptcha: fakeRecaptcha() });
 
     assert.strictEqual(config.captcha.providers.recaptcha.project, null);
     assert.strictEqual(result.output.siteKey.consoleUrl, `https://console.cloud.google.com/security/recaptcha/${SITE_KEY}/overview?from=keysList&project=fixture-brand-cloud`);
   });
 
-  test('captcha: captcha.providers.recaptcha.project wins over cloud.config.projectId', async () => {
+  test('captcha: captcha.providers.recaptcha.project wins over cloud.config.projectId', async (t) => {
     // The per-provider key exists for a key minted OUTSIDE the brand's project
     const config = brandConfig();
     config.cloud = { provider: 'firebase', config: { projectId: 'fixture-brand-cloud' } };
     config.captcha.providers.recaptcha.project = 'my-shared-project';
 
-    const result = await runService(config, { recaptcha: fakeRecaptcha() });
+    const result = await runService(t, config, { recaptcha: fakeRecaptcha() });
 
     assert.match(result.output.siteKey.consoleUrl, /project=my-shared-project$/);
   });
 
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
-  test('captcha: dry-run behaves identically — the probe is a pure read', async () => {
+  test('captcha: dry-run behaves identically — the probe is a pure read', async (t) => {
     const api = fakeRecaptcha();
 
-    const result = await runService(brandConfig(), { recaptcha: api, options: { dryRun: true } });
+    const result = await runService(t, brandConfig(), { recaptcha: api, options: { dryRun: true } });
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(result.output.siteKey.secretValid, true);
     assert.strictEqual(api.calls.length, 1);
   });
 
-  test('site-key: an interactive run ASKS for the site key and lands it in omega.json5 (#893)', async () => {
+  test('site-key: an interactive run ASKS for the site key and lands it in omega.json5 (#893)', async (t) => {
     // "nothing like this should be left for the consumer to remember" (#867):
     // the value has a config home, so the service asks for it there and writes
     // it, rather than printing a key name and skipping.
@@ -303,7 +300,7 @@ describe('captcha', () => {
       // is the site-key ask
       const config = brandConfig({ siteKey: null });
       config.captcha.providers.recaptcha.domainsConfirmed = [DOMAIN];
-      const run = runService(config, { recaptcha: api, brandRoot });
+      const run = runService(t, config, { recaptcha: api, brandRoot });
 
       await tty.answer('Set up now?', '\r');
       await tty.answer('reCAPTCHA site key (the public half):', `${SITE_KEY}\r`);
@@ -320,7 +317,7 @@ describe('captcha', () => {
     }
   });
 
-  test('site-key: interactive run opens the console and stamps the confirmed domain list', async () => {
+  test('site-key: interactive run opens the console and stamps the confirmed domain list', async (t) => {
     const api = fakeRecaptcha(); // invalid-input-response = valid secret
     const opened = [];
     setBrowserOpener(async (url) => { opened.push(url); return true; });
@@ -328,7 +325,7 @@ describe('captcha', () => {
     const brandRoot = makeBrandRoot(fixtureConfigSource());
 
     try {
-      const run = runService(brandConfig(), { recaptcha: api, brandRoot });
+      const run = runService(t, brandConfig(), { recaptcha: api, brandRoot });
       await tty.answer('Press Enter to open the reCAPTCHA console', '\r');
       // ENTER = "domains saved" — nudge until the manual-only poll picks it up
       await tty.answer('(enter)=done', '\r');
@@ -394,7 +391,7 @@ describe('captcha', () => {
     }
   });
 
-  test('site-key: a stamped domain list never re-prompts, even interactively', async () => {
+  test('site-key: a stamped domain list never re-prompts, even interactively', async (t) => {
     const api = fakeRecaptcha();
     const opened = [];
     setBrowserOpener(async (url) => { opened.push(url); return true; });
@@ -403,7 +400,7 @@ describe('captcha', () => {
     try {
       const config = brandConfig();
       config.captcha.providers.recaptcha.domainsConfirmed = [DOMAIN];
-      const result = await runService(config, { recaptcha: api });
+      const result = await runService(t, config, { recaptcha: api });
 
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(opened, []); // no browser, no prompt — the run resolved unattended
@@ -413,7 +410,7 @@ describe('captcha', () => {
     }
   });
 
-  test('site-key: a stamp carrying the old www twin confirms without churn and narrows to bare', async () => {
+  test('site-key: a stamp carrying the old www twin confirms without churn and narrows to bare', async (t) => {
     // #444: dropping the www recommendation must not re-prompt every brand that
     // already confirmed [domain, www.domain] — the bare domain is already listed
     const api = fakeRecaptcha();
@@ -426,7 +423,7 @@ describe('captcha', () => {
       const config = brandConfig();
       config.captcha.providers.recaptcha.domainsConfirmed = stamped;
       const brandRoot = makeBrandRoot(fixtureConfigSource({ domainsConfirmed: stamped }));
-      const result = await runService(config, { recaptcha: api, brandRoot });
+      const result = await runService(t, config, { recaptcha: api, brandRoot });
 
       assert.strictEqual(result.status, 'success');
       assert.deepStrictEqual(opened, []);
@@ -440,7 +437,7 @@ describe('captcha', () => {
     }
   });
 
-  test('site-key: a stamp for a different domain still re-prompts', async () => {
+  test('site-key: a stamp for a different domain still re-prompts', async (t) => {
     // The narrowing must not swallow a genuinely changed brand.url
     const api = fakeRecaptcha();
     const opened = [];
@@ -450,7 +447,7 @@ describe('captcha', () => {
     const config = brandConfig();
     config.captcha.providers.recaptcha.domainsConfirmed = ['old-brand.test'];
     const brandRoot = makeBrandRoot(fixtureConfigSource({ domainsConfirmed: ['old-brand.test'] }));
-    const result = await runService(config, { recaptcha: api, brandRoot });
+    const result = await runService(t, config, { recaptcha: api, brandRoot });
 
     setBrowserOpener(null);
 

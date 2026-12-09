@@ -68,6 +68,64 @@ describe('withEnv', () => {
     }
   });
 
+  test('two applyEnv layers on one name, undone oldest first, end at the original', () => {
+    process.env.OMEGA_WITH_LAYER_OLDEST = 'original';
+    try {
+      const undoFirst = applyEnv({ OMEGA_WITH_LAYER_OLDEST: 'first' });
+      const undoSecond = applyEnv({ OMEGA_WITH_LAYER_OLDEST: 'second' });
+
+      undoFirst();
+      assert.strictEqual(process.env.OMEGA_WITH_LAYER_OLDEST, 'second', 'the newer layer is still in force');
+      undoSecond();
+      assert.strictEqual(process.env.OMEGA_WITH_LAYER_OLDEST, 'original');
+    } finally {
+      delete process.env.OMEGA_WITH_LAYER_OLDEST;
+    }
+  });
+
+  test('two applyEnv layers on one name, undone newest first, end at the original', () => {
+    process.env.OMEGA_WITH_LAYER_NEWEST = 'original';
+    try {
+      const undoFirst = applyEnv({ OMEGA_WITH_LAYER_NEWEST: 'first' });
+      const undoSecond = applyEnv({ OMEGA_WITH_LAYER_NEWEST: 'second' });
+
+      undoSecond();
+      assert.strictEqual(process.env.OMEGA_WITH_LAYER_NEWEST, 'first', 'the older layer shows again');
+      undoFirst();
+      assert.strictEqual(process.env.OMEGA_WITH_LAYER_NEWEST, 'original');
+    } finally {
+      delete process.env.OMEGA_WITH_LAYER_NEWEST;
+    }
+  });
+
+  test('two applyEnv layers on an absent name leave it absent, undone in either order', () => {
+    delete process.env.OMEGA_WITH_LAYER_ABSENT;
+    for (const order of ['oldest first', 'newest first']) {
+      const undoFirst = applyEnv({ OMEGA_WITH_LAYER_ABSENT: 'first' });
+      const undoSecond = applyEnv({ OMEGA_WITH_LAYER_ABSENT: 'second' });
+      const undos = order === 'oldest first' ? [undoFirst, undoSecond] : [undoSecond, undoFirst];
+
+      undos.forEach((undo) => undo());
+      assert.strictEqual('OMEGA_WITH_LAYER_ABSENT' in process.env, false, `undone ${order}`);
+    }
+  });
+
+  test('applyEnv given a list of names clears each, and its restore puts each back', () => {
+    process.env.OMEGA_WITH_LIST_A = 'a';
+    process.env.OMEGA_WITH_LIST_B = 'b';
+    try {
+      const restore = applyEnv(['OMEGA_WITH_LIST_A', 'OMEGA_WITH_LIST_B']);
+      assert.strictEqual('OMEGA_WITH_LIST_A' in process.env, false);
+      assert.strictEqual('OMEGA_WITH_LIST_B' in process.env, false);
+
+      restore();
+      assert.deepStrictEqual([process.env.OMEGA_WITH_LIST_A, process.env.OMEGA_WITH_LIST_B], ['a', 'b']);
+    } finally {
+      delete process.env.OMEGA_WITH_LIST_A;
+      delete process.env.OMEGA_WITH_LIST_B;
+    }
+  });
+
   test('a child spawned inside fn sees the set value', () => {
     const script = 'process.stdout.write(String(process.env.OMEGA_WITH_SET))';
     const child = withEnv({ OMEGA_WITH_SET: 'child' }, () => run(process.execPath, ['-e', script]).stdout);

@@ -64,7 +64,7 @@ const COMMANDS = [
     name: 'help',
     aliases: ['--help', 'h', '-h'],
     description: 'this listing',
-    run: () => console.log(buildHelpText()),
+    run: () => { console.log(buildHelpText()); },
   },
   {
     name: 'clear',

@@ -6,9 +6,10 @@
  * Reads dist/, which `omega test` builds before it runs this suite (or run
  * `omega build` first when calling node --test directly).
  *
- * Run (from this target): npx omega test build/download
+ * Run (from this target): npx omega test test/build/download.test.js
  */
-const { defineCases } = require('@omega.js/web/test');
+const assert = require('node:assert/strict');
+const { describe, test, escapeRegex } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -16,33 +17,23 @@ const PAGE = path.join(__dirname, '..', '..', 'dist', 'download.html');
 const LATEST = 'https://github.com/Omega-JS-Stack/playground-releases/releases/latest/download';
 
 // The html minifier drops attribute quotes where it can, so the match allows both spellings
-const href = (url) => new RegExp(`href=["']?${url.replace(/[.?]/g, '\\$&')}["' >]`);
+const href = (url) => new RegExp(`href=["']?${escapeRegex(url)}["' >]`);
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'download',
-  tests: [
-    {
-      name: '/download names the brand',
-      run: (ctx) => {
-        ctx.expect(fs.readFileSync(PAGE, 'utf8')).toMatch(/<title>Download - OMEGA Playground<\/title>/);
-      },
-    },
+describe('download', () => {
+  test('/download names the brand', () => {
+    assert.match(fs.readFileSync(PAGE, 'utf8'), /<title>Download - OMEGA Playground<\/title>/);
+  });
 
-    {
-      name: '/download links every desktop installer',
-      run: (ctx) => {
-        const html = fs.readFileSync(PAGE, 'utf8');
+  test('/download links every desktop installer', () => {
+    const html = fs.readFileSync(PAGE, 'utf8');
 
-        for (const asset of [
-          'OMEGA-Playground-mac-dmg.dmg',
-          'OMEGA-Playground-windows-nsis.exe',
-          'OMEGA-Playground-linux-deb.deb',
-          'OMEGA-Playground-linux-appimage.AppImage',
-        ]) {
-          ctx.expect(html, `${asset} is linked`).toMatch(href(`${LATEST}/${asset}`));
-        }
-      },
-    },
-  ],
+    for (const asset of [
+      'OMEGA-Playground-mac-dmg.dmg',
+      'OMEGA-Playground-windows-nsis.exe',
+      'OMEGA-Playground-linux-deb.deb',
+      'OMEGA-Playground-linux-appimage.AppImage',
+    ]) {
+      assert.match(html, href(`${LATEST}/${asset}`), `${asset} is linked`);
+    }
+  });
 });

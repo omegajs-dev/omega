@@ -260,6 +260,7 @@ function promoTargetOrigin() {
 /**
  * Build the terminal promo frame: the house iframe's attribute set, with the
  * document carried by srcdoc instead of a serve URL (no `src`, no request).
+ * @param {Document} doc - the page the frame is built on
  * @param {number|null} maxPx - the unit's resolved size in px (null = unsized)
  * @param {string} [theme] - 'light' | 'dark' passthrough
  * @param {string} [size] - the slot's size preset, carried as utm_content
@@ -268,8 +269,8 @@ function promoTargetOrigin() {
  *   hostname when absent
  * @returns {Element} the promo iframe
  */
-function buildPromo(maxPx, theme, size, width, source) {
-  const $iframe = document.createElement('iframe');
+function buildPromo(doc, maxPx, theme, size, width, source) {
+  const $iframe = doc.createElement('iframe');
   const targetOrigin = promoTargetOrigin();
 
   $iframe.className = 'omega-vert-promo';
@@ -296,12 +297,14 @@ function buildPromo(maxPx, theme, size, width, source) {
 class PromoUnit {
   /**
    * @param {object} omega - the Omega instance (analytics on click)
+   * @param {Document} doc - the page the frame is built on
    * @param {Element} $el - host element the frame mounts into
    * @param {object} options - { size, theme } shape the frame
    * @param {Function} emit - (name, detail) host emitter
    */
-  constructor(omega, $el, options, emit) {
+  constructor(omega, doc, $el, options, emit) {
     this.omega = omega;
+    this.doc = doc;
     this.$el = $el;
     this.options = options;
     this.emit = emit;
@@ -327,7 +330,7 @@ class PromoUnit {
 
     // The host's measured width reaches the document so the narrow-compact
     // and skyscraper-stacking branches are decidable (0 = unknown, fluid row)
-    this.$iframe = buildPromo(this.maxHeight, this.options.theme, this.options.size, this.$el.clientWidth || 0, this.utmSource);
+    this.$iframe = buildPromo(this.doc, this.maxHeight, this.options.theme, this.options.size, this.$el.clientWidth || 0, this.utmSource);
     this.$el.appendChild(this.$iframe);
 
     window.addEventListener('message', this._onMessage);
@@ -398,24 +401,17 @@ class PromoUnit {
 class VertUnit {
   /**
    * @param {object} omega - the Omega instance
+   * @param {Document} doc - the page the iframe is built on
    * @param {Element} $el - host element the iframe mounts into
-   * @param {object} options
-   * @param {string} options.source - resolved base URL of the ad server
-   * @param {string[]} [options.tags] - contextual tags for targeting
-   * @param {string} [options.size] - size preset or raw px (max-height)
-   * @param {string} [options.theme] - 'light' | 'dark' passthrough
-   * @param {string} [options.vertId] - pin a specific ad
-   * @param {number} [options.fillTimeout] - ms before the no-fill teardown
-   * @param {number} [options.staleAfter] - ms before a recovery reload
-   * @param {number} [options.rotateInterval] - ms between rotations (0 = off)
-   * @param {Function} [options.onFill] - first successful dimension report
-   * @param {Function} [options.onNoFill] - no fill (204 / never reported)
-   * @param {Function} [options.onExhausted] - teardown done; the host is free
-   *   for the terminal lane
-   * @param {Function} [options.onClick] - click message from the frame
+   * @param {object} options - `source` (the ad server's resolved base URL), `tags`,
+   *   `size` (preset or raw px), `theme`, `vertId` (pin one ad), and in ms
+   *   `fillTimeout`, `staleAfter` and `rotateInterval` (0 = off); the callbacks
+   *   `onFill` (first dimension report), `onNoFill` (204 or never reported),
+   *   `onExhausted` (the host is free for the terminal lane) and `onClick`
    */
-  constructor(omega, $el, options = {}) {
+  constructor(omega, doc, $el, options = {}) {
     this.omega = omega;
+    this.doc = doc;
     this.$el = $el;
     this.options = options;
 
@@ -501,7 +497,7 @@ class VertUnit {
       this.$el.style.setProperty('overflow', 'hidden');
     }
 
-    const $iframe = document.createElement('iframe');
+    const $iframe = this.doc.createElement('iframe');
     $iframe.setAttribute('sandbox', IFRAME_SANDBOX);
     $iframe.setAttribute('frameborder', '0');
     $iframe.setAttribute('scrolling', 'no');
@@ -521,16 +517,15 @@ class VertUnit {
     // Fixed-vocabulary message channel + host-owned recovery hooks
     window.addEventListener('message', this._onMessage);
     window.addEventListener('online', this._onRecover);
-    document.addEventListener('visibilitychange', this._onRecover);
+    this.doc.addEventListener('visibilitychange', this._onRecover);
 
     this._armFillTimer();
 
     if (this.rotateInterval > 0) {
       this._rotateTimer = setInterval(() => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-          return;
+        if (this.doc.visibilityState !== 'hidden') {
+          this.reload('rotate');
         }
-        this.reload('rotate');
       }, this.rotateInterval);
     }
 
@@ -596,7 +591,7 @@ class VertUnit {
       return;
     }
 
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    if (this.doc.visibilityState === 'hidden') {
       return;
     }
 
@@ -653,7 +648,7 @@ class VertUnit {
 
     window.removeEventListener('message', this._onMessage);
     window.removeEventListener('online', this._onRecover);
-    document.removeEventListener('visibilitychange', this._onRecover);
+    this.doc.removeEventListener('visibilitychange', this._onRecover);
   }
 
   _armFillTimer() {
@@ -690,8 +685,13 @@ class VertUnit {
 }
 
 class Verts {
-  constructor(omega) {
+  /**
+   * @param {object} omega - the Omega instance
+   * @param {Document|null} [doc] - the page every unit is built on; the instance's by default
+   */
+  constructor(omega, doc = omega.doc) {
     this.omega = omega;
+    this.doc = doc;
 
     // The AdSense script loads ONCE — the cached promise keeps a rejection
     // (adblock) sticky for every later unit on the page
@@ -709,9 +709,7 @@ class Verts {
    * @returns {string} 'light' | 'dark', or '' to follow the OS
    */
   pageTheme() {
-    const theme = typeof document !== 'undefined'
-      ? document.documentElement?.getAttribute('data-bs-theme')
-      : null;
+    const theme = this.doc?.documentElement?.getAttribute('data-bs-theme');
 
     return theme === 'light' || theme === 'dark' ? theme : '';
   }
@@ -819,7 +817,7 @@ class Verts {
    * @returns {Element[]} the elements newly mounted by this call
    */
   bind(root) {
-    const scope = root || (typeof document !== 'undefined' ? document : null);
+    const scope = root || this.doc;
     if (!scope || typeof scope.querySelectorAll !== 'function') {
       return [];
     }
@@ -918,7 +916,7 @@ class Verts {
       : this.omega.config.advertising?.tags || [];
 
     // The house frame's own no-fill hands the host to the terminal lane
-    const unit = new VertUnit(this.omega, $el, {
+    const unit = new VertUnit(this.omega, this.doc, $el, {
       ...options,
       source,
       tags,
@@ -950,7 +948,7 @@ class Verts {
     $el.style.removeProperty('max-height');
     $el.style.removeProperty('overflow');
 
-    const unit = new PromoUnit(this.omega, $el, options, (name, detail) => {
+    const unit = new PromoUnit(this.omega, this.doc, $el, options, (name, detail) => {
       this._emitHost($el, options, name, detail);
     }).load();
 
@@ -970,7 +968,7 @@ class Verts {
    * so a live re-theme would be a reload.
    */
   _watchPageTheme() {
-    if (this._themeObserver || typeof MutationObserver === 'undefined' || typeof document === 'undefined') {
+    if (this._themeObserver || typeof MutationObserver === 'undefined' || !this.doc) {
       return;
     }
 
@@ -990,7 +988,7 @@ class Verts {
       });
     });
 
-    this._themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
+    this._themeObserver.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
   }
 
   /**
@@ -1050,7 +1048,7 @@ class Verts {
   }
 
   _buildIns(adsense, type, format, options) {
-    const $ins = document.createElement('ins');
+    const $ins = this.doc.createElement('ins');
     $ins.className = 'adsbygoogle';
     $ins.style.cssText = format.style;
     $ins.setAttribute('data-ad-client', adsense.client);

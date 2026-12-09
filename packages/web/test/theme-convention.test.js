@@ -18,11 +18,11 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const expect = require('@omega.js/devkit/test/expect');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 const JSON5 = require('json5');
 
-const { PKG } = require('./lib/build.js');
+const { WEB, THEMES_DIR } = require('./lib/web-target.js');
 
 // The four convention themes (base plus every packaged skin).
 const THEMES = ['base', 'classy', 'newsflash', 'neobrutalism'];
@@ -42,7 +42,7 @@ const ALLOWLIST = JSON5.parse(
   fs.readFileSync(path.join(__dirname, 'fixtures', 'theme-class-allowlist.json5'), 'utf8'),
 );
 const ALLOW_PREFIXES = ALLOWLIST.patterns.map((pattern) => {
-  expect(pattern.endsWith('-*'), `allowlist pattern "${pattern}" must end with -*`).toBeTruthy();
+  assert.ok(pattern.endsWith('-*'), `allowlist pattern "${pattern}" must end with -*`);
   return pattern.slice(0, -1);
 });
 
@@ -67,7 +67,7 @@ function walk(dir, out = []) {
 }
 
 /** @param {string} file - absolute path @returns {string} posix path relative to the package root */
-const rel = (file) => path.relative(PKG, file).split(path.sep).join('/');
+const rel = (file) => path.relative(WEB, file).split(path.sep).join('/');
 
 /** @param {string} source @returns {string} source with Liquid tags/output replaced by the sentinel */
 const stripLiquid = (source) => source
@@ -125,118 +125,104 @@ const allowed = (token) => ALLOWLIST.literals.includes(token)
  * @returns {string[]} listed fork paths (package-relative, posix)
  */
 function parseForkList(theme) {
-  const readme = fs.readFileSync(path.join(PKG, 'themes', theme, 'README.md'), 'utf8');
+  const readme = fs.readFileSync(path.join(THEMES_DIR, theme, 'README.md'), 'utf8');
   const match = readme.match(/^## Forks$([\s\S]*?)(?=^## |(?![\s\S]))/m);
-  expect(match, `themes/${theme}/README.md has no "## Forks" section`).toBeTruthy();
+  assert.ok(match, `themes/${theme}/README.md has no "## Forks" section`);
 
   const bullets = match[1].split('\n').filter((line) => line.startsWith('- '));
-  expect(bullets.length > 0, `themes/${theme}/README.md "## Forks" section lists no bullets`).toBeTruthy();
+  assert.ok(bullets.length > 0, `themes/${theme}/README.md "## Forks" section lists no bullets`);
 
   return bullets.map((bullet) => {
     const spans = [...bullet.matchAll(/`([^`]+)`/g)].map((span) => span[1]);
-    expect(spans.length, `themes/${theme}/README.md fork bullet must carry exactly one backticked path, got ${spans.length}: ${bullet}`).toBe(1);
+    assert.strictEqual(spans.length, 1, `themes/${theme}/README.md fork bullet must carry exactly one backticked path, got ${spans.length}: ${bullet}`);
     return spans[0];
   });
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'theme-convention',
-  tests: [
-    // ─── Guard 1: class-discipline census ───────────────────────────────────────
+describe('theme-convention', () => {
+  // ─── Guard 1: class-discipline census ───────────────────────────────────────
+  test('#177 guard 1: every theme class token is omega-*, own-theme-*, or allowlisted', () => {
+    const violations = [];
+    let fileCount = 0;
+    let tokenCount = 0;
 
-    {
-      name: '#177 guard 1: every theme class token is omega-*, own-theme-*, or allowlisted',
-      run: (ctx) => {
-        const violations = [];
-        let fileCount = 0;
-        let tokenCount = 0;
+    for (const theme of THEMES) {
+      for (const file of walk(path.join(THEMES_DIR, theme))) {
+        let tokens;
+        if (file.endsWith('.html')) tokens = collectHtmlTokens(fs.readFileSync(file, 'utf8'));
+        else if (file.endsWith('.json5')) tokens = collectJson5Tokens(fs.readFileSync(file, 'utf8'));
+        else continue;
 
-        for (const theme of THEMES) {
-          for (const file of walk(path.join(PKG, 'themes', theme))) {
-            let tokens;
-            if (file.endsWith('.html')) tokens = collectHtmlTokens(fs.readFileSync(file, 'utf8'));
-            else if (file.endsWith('.json5')) tokens = collectJson5Tokens(fs.readFileSync(file, 'utf8'));
-            else continue;
+        fileCount += 1;
+        for (const token of tokens) {
+          tokenCount += 1;
+          if (!/^[A-Za-z0-9_-]+$/.test(token)) {
+            violations.push(`${rel(file)}: "${token}" is not a valid class token`);
+            continue;
+          }
+          if (token.startsWith('omega-')) continue;
 
-            fileCount += 1;
-            for (const token of tokens) {
-              tokenCount += 1;
-              if (!/^[A-Za-z0-9_-]+$/.test(token)) {
-                violations.push(`${rel(file)}: "${token}" is not a valid class token`);
-                continue;
-              }
-              if (token.startsWith('omega-')) continue;
-
-              const prefix = Object.keys(PREFIX_OWNERS).find((candidate) => token.startsWith(candidate));
-              if (prefix) {
-                const owner = PREFIX_OWNERS[prefix];
-                if (owner === null) {
-                  violations.push(`${rel(file)}: "${token}" wears the classy- prefix, which is legal nowhere (classy ships no markup)`);
-                }
-                else if (owner !== theme) {
-                  violations.push(`${rel(file)}: "${token}" wears the ${prefix}* prefix, which is legal only inside themes/${owner}`);
-                }
-                continue;
-              }
-
-              if (!allowed(token)) {
-                violations.push(`${rel(file)}: bare class "${token}" is not in the allowlist; prefix it per the convention or allowlist it in review (test/fixtures/theme-class-allowlist.json5)`);
-              }
+          const prefix = Object.keys(PREFIX_OWNERS).find((candidate) => token.startsWith(candidate));
+          if (prefix) {
+            const owner = PREFIX_OWNERS[prefix];
+            if (owner === null) {
+              violations.push(`${rel(file)}: "${token}" wears the classy- prefix, which is legal nowhere (classy ships no markup)`);
             }
-          }
-        }
-
-        // Tripwire: a broken walk or tokenizer would pass vacuously.
-        ctx.expect(fileCount >= 50, `census walked only ${fileCount} markup files; the walk is broken`).toBeTruthy();
-        ctx.expect(tokenCount >= 1000, `census saw only ${tokenCount} class tokens; the tokenizer is broken`).toBeTruthy();
-
-        // Tripwire: a theme folder the census does not know is unguarded markup.
-        // Adding a theme means adding it to THEMES (and the convention) here.
-        const onDisk = fs.readdirSync(path.join(PKG, 'themes'), { withFileTypes: true })
-          .filter((entry) => entry.isDirectory() && !NON_CENSUS_DIRS.includes(entry.name))
-          .map((entry) => entry.name)
-          .sort();
-        ctx.expect(onDisk, `themes on disk do not match the census list; register new themes in THEMES (and PREFIX_OWNERS/FORK_THEMES as fits)`).toEqual([...THEMES].sort());
-
-        ctx.expect(violations, `class-discipline violations:\n  ${violations.join('\n  ')}`).toEqual([]);
-      },
-    },
-
-    {
-      name: '#177 guard 2: skin fork lists match markup on disk in both directions',
-      run: (ctx) => {
-        for (const theme of FORK_THEMES) {
-          const listed = parseForkList(theme);
-          const onDisk = walk(path.join(PKG, 'themes', theme))
-            .filter((file) => file.endsWith('.html'))
-            .map(rel);
-
-          // Every listed path stays inside its own theme; base is forked by nobody.
-          for (const entry of listed) {
-            ctx.expect(entry.startsWith(`themes/${theme}/`), `themes/${theme}/README.md lists "${entry}", which is outside themes/${theme}/`).toBeTruthy();
-            ctx.expect(!entry.startsWith('themes/base/'), `themes/${theme}/README.md lists a base path: ${entry}`).toBeTruthy();
+            else if (owner !== theme) {
+              violations.push(`${rel(file)}: "${token}" wears the ${prefix}* prefix, which is legal only inside themes/${owner}`);
+            }
+            continue;
           }
 
-          const missing = listed.filter((entry) => !onDisk.includes(entry));
-          ctx.expect(missing, `themes/${theme}/README.md lists forks with no file on disk:\n  ${missing.join('\n  ')}`).toEqual([]);
-
-          const unlisted = onDisk.filter((file) => !listed.includes(file));
-          ctx.expect(unlisted, `themes/${theme} markup files missing from the README fork list:\n  ${unlisted.join('\n  ')}`).toEqual([]);
-
-          ctx.expect(listed.slice().sort(), `themes/${theme} fork list and disk disagree`).toEqual(onDisk.slice().sort());
+          if (!allowed(token)) {
+            violations.push(`${rel(file)}: bare class "${token}" is not in the allowlist; prefix it per the convention or allowlist it in review (test/fixtures/theme-class-allowlist.json5)`);
+          }
         }
-      },
-    },
+      }
+    }
 
-    {
-      name: '#177 guard 2: classy is a skin and ships zero markup files',
-      run: (ctx) => {
-        const markup = walk(path.join(PKG, 'themes', 'classy'))
-          .filter((file) => file.endsWith('.html'))
-          .map(rel);
-        ctx.expect(markup, `themes/classy must ship no markup; found:\n  ${markup.join('\n  ')}`).toEqual([]);
-      },
-    },
-  ],
+    // Tripwire: a broken walk or tokenizer would pass vacuously.
+    assert.ok(fileCount >= 50, `census walked only ${fileCount} markup files; the walk is broken`);
+    assert.ok(tokenCount >= 1000, `census saw only ${tokenCount} class tokens; the tokenizer is broken`);
+
+    // Tripwire: a theme folder the census does not know is unguarded markup.
+    // Adding a theme means adding it to THEMES (and the convention) here.
+    const onDisk = fs.readdirSync(THEMES_DIR, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !NON_CENSUS_DIRS.includes(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+    assert.deepStrictEqual(onDisk, [...THEMES].sort(), `themes on disk do not match the census list; register new themes in THEMES (and PREFIX_OWNERS/FORK_THEMES as fits)`);
+
+    assert.deepStrictEqual(violations, [], `class-discipline violations:\n  ${violations.join('\n  ')}`);
+  });
+
+  test('#177 guard 2: skin fork lists match markup on disk in both directions', () => {
+    for (const theme of FORK_THEMES) {
+      const listed = parseForkList(theme);
+      const onDisk = walk(path.join(THEMES_DIR, theme))
+        .filter((file) => file.endsWith('.html'))
+        .map(rel);
+
+      // Every listed path stays inside its own theme; base is forked by nobody.
+      for (const entry of listed) {
+        assert.ok(entry.startsWith(`themes/${theme}/`), `themes/${theme}/README.md lists "${entry}", which is outside themes/${theme}/`);
+        assert.ok(!entry.startsWith('themes/base/'), `themes/${theme}/README.md lists a base path: ${entry}`);
+      }
+
+      const missing = listed.filter((entry) => !onDisk.includes(entry));
+      assert.deepStrictEqual(missing, [], `themes/${theme}/README.md lists forks with no file on disk:\n  ${missing.join('\n  ')}`);
+
+      const unlisted = onDisk.filter((file) => !listed.includes(file));
+      assert.deepStrictEqual(unlisted, [], `themes/${theme} markup files missing from the README fork list:\n  ${unlisted.join('\n  ')}`);
+
+      assert.deepStrictEqual(listed.slice().sort(), onDisk.slice().sort(), `themes/${theme} fork list and disk disagree`);
+    }
+  });
+
+  test('#177 guard 2: classy is a skin and ships zero markup files', () => {
+    const markup = walk(path.join(THEMES_DIR, 'classy'))
+      .filter((file) => file.endsWith('.html'))
+      .map(rel);
+    assert.deepStrictEqual(markup, [], `themes/classy must ship no markup; found:\n  ${markup.join('\n  ')}`);
+  });
 });

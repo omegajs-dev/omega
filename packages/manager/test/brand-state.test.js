@@ -5,7 +5,7 @@
  * onboarding with flags and no terminal; a read never changes a file.
  */
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, runOk } = require('@omega.js/devkit/test');
+const { describe, test, withEnv, applyEnv, runOk } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -88,8 +88,7 @@ function withSentry(root) {
  */
 function stateWithEmptyEnv(root) {
   fs.writeFileSync(path.join(root, '.env'), '');
-  const absent = Object.fromEntries(ENV_SCHEMA.filter(({ name }) => name).map(({ name }) => [name, undefined]));
-  return withEnv(absent, () => brandState(root));
+  return withEnv(ENV_SCHEMA.filter(({ name }) => name).map(({ name }) => name), () => brandState(root));
 }
 
 /** The keys of the env rows whose `optional` is exactly `optional`. */
@@ -273,7 +272,7 @@ describe('brand-state', () => {
 
   // ─── The missing keys ────────────────────────────────────────────────────────
   test('#1029 case 11: a brand with reCAPTCHA on and an empty env lists RECAPTCHA_SECRET_KEY; a brand with no backend lists no backend-only key', async (t) => {
-    delete process.env.RECAPTCHA_SECRET_KEY;
+    t.after(applyEnv(['RECAPTCHA_SECRET_KEY']));
 
     const withBackend = await brandState(await completeBrand(t, 'web,backend'));
     assert.ok(JSON.stringify(withBackend.missing).includes('"RECAPTCHA_SECRET_KEY"'), `the missing keys name it: ${JSON.stringify(withBackend.missing)}`);

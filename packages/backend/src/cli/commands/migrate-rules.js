@@ -35,8 +35,7 @@ class MigrateRulesCommand extends BaseCommand {
 
     if (!firebaseJSON) {
       this.ui.status('fail', chalk.red(`No firebase.json at ${projectDir} — run this from the target root.`));
-      process.exitCode = 1;
-      return;
+      return 1;
     }
 
     const deferred = deferredRulesTarget({ projectDir: projectDir, firebaseJSON: firebaseJSON });
@@ -57,8 +56,7 @@ class MigrateRulesCommand extends BaseCommand {
     // carrying `///---...---///` markers ([#40](https://github.com/Omega-JS-Stack/omega/issues/40)).
     if (result.refused) {
       this.ui.status('fail', chalk.red(`${BRAND_RULES_FILE} still carries a pre-family marker ('{{ backend-manager }}' or a '///---...---///' block), which this migration does not speak — nothing was changed. Run ${chalk.bold(MARKER_MIGRATION_COMMAND)} first, then run this again.`));
-      process.exitCode = 1;
-      return;
+      return 1;
     }
 
     if (result.created) {

@@ -54,7 +54,7 @@ function frameworkOf(entry) {
  * @param {string} token - The verb as typed (a name or an alias), one passThroughRow answers.
  * @param {string[]} argv - The raw args after the bin, the verb included.
  * @param {object} [deps] - Test seam: { run } replaces runCommand.
- * @returns {Promise<void>} - Failures land on process.exitCode; a refusal throws before anything runs.
+ * @returns {Promise<number|undefined>} - 1 when a target failed, else nothing; a refusal throws before anything runs.
  */
 async function runPassThrough(token, argv, deps = {}) {
   const row = passThroughRow(token);
@@ -92,10 +92,9 @@ async function runPassThrough(token, argv, deps = {}) {
   console.log(chalk.bold(`\nOMEGA brand ${token}: ${path.basename(brandRoot)} ${chalk.dim(`(${selected.map((entry) => entry.name).join(' → ')})`)}`));
 
   if (row.fanout === 'none') {
-    await walkTargets({ verb: row.name, selected, run: deps.run, resolve: (entry) => resolveTargetCommand(entry, token, rest, { dryRun }) });
-    return;
+    return walkTargets({ verb: row.name, selected, run: deps.run, resolve: (entry) => resolveTargetCommand(entry, token, rest, { dryRun }) });
   }
-  await walkTargets({ verb: row.name, selected, forwarded, dryRun, run: deps.run });
+  return walkTargets({ verb: row.name, selected, forwarded, dryRun, run: deps.run });
 }
 
 module.exports = { passThroughRow, runPassThrough };

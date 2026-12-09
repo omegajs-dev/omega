@@ -28,7 +28,8 @@ const jetpack = require('fs-jetpack');
  * @param {Object<string, string[]>} [config.aliases] - Command name → positional/flag aliases (e.g. `{ install: ['-i', 'i', '--install'] }`)
  * @param {string} [config.defaultCommand='help'] - Command used when no positional or flag alias matches
  * @param {Function} [config.fallback] - `(command) => handler|null`: the handler for a command with no file, else null for the unknown answer
- * @returns {Function} Main class — bins do `new Main(argv)` then `await main.process(argv)`
+ * @returns {Function} Main class: bins do `new Main(argv)` then `await main.process(argv)`,
+ *   which answers the exit code; the bin entry alone sets it on the process
  */
 function createCliRouter(config) {
   config = config || {};
@@ -106,6 +107,7 @@ function createCliRouter(config) {
   // the cli.js source.
   Main.config = { commandsDir, aliases, defaultCommand };
 
+  // Answers the exit code: the command's returned number, else 0; 1 for an unknown command or a throw
   Main.prototype.process = async function (options) {
     // Fix options
     options = options || {};
@@ -121,7 +123,7 @@ function createCliRouter(config) {
     // Built-in help (a framework's own commands/help.js would have won above)
     if (!exists && command === 'help') {
       printHelp();
-      return;
+      return 0;
     }
 
     // A router can own verbs it keeps no file for; a null handler is the unknown answer
@@ -137,21 +139,21 @@ function createCliRouter(config) {
       } else {
         console.error(`Unknown command "${command}". Available: ${available.join(', ')}`);
       }
-      process.exitCode = 1;
-      return;
+      return 1;
     }
 
     try {
       // Execute the command
       const Command = handler || require(commandFile);
-      await Command(options);
+      const code = await Command(options);
+      return typeof code === 'number' ? code : 0;
     } catch (e) {
       // The command's own error is the only surface — no wrapper prefix, no
       // rethrow (which double-printed via the unhandled-rejection handler).
       // A crafted refusal (devkit scaffold-guard.js) prints its message alone:
       // the stack belongs to a bug, and a refusal is not one (#706).
       console.error(e && e.refusal ? e.message : (e.stack || String(e)));
-      process.exitCode = 1;
+      return 1;
     }
   };
 

@@ -12,20 +12,19 @@
  * consent-banner): the REAL module through esbuild behind its bundler aliases,
  * over a document that answers only the selectors the page reads.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const fs = require('node:fs');
-const os = require('node:os');
+const assert = require('node:assert/strict');
+const { describe, test, before, mkTmp } = require('@omega.js/web/test');
 const path = require('node:path');
 const esbuild = require('esbuild');
 const cheerio = require('cheerio');
 const { User } = require('@omega.js/account');
 
 const { buildWith, miniData } = require('./lib/build.js');
+const { CORE_DIR } = require('./lib/web-target.js');
 
-const CORE_DIR = path.join(__dirname, '..', 'core');
 const PRICING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'pricing', 'index.js');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-pricing-promo-'));
+const BUNDLE_DIR = mkTmp('omega-pricing-promo-');
 const BUNDLE = path.join(BUNDLE_DIR, 'pricing.cjs');
 
 /** The banner height a wrapped mobile banner reports. */
@@ -224,45 +223,36 @@ async function loadPricingPage(parts) {
 // Built once, before any case puts browser globals on the process.
 let pricingHtml;
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'pricing-promo-banner',
-  setup: async () => {
+describe('pricing-promo-banner', () => {
+  before(async () => {
     const pages = await buildWith(miniData, { activeTheme: 'classy' }, 'pricing-promo-banner');
     pricingHtml = pages.get('/pricing');
-  },
-  tests: [
-    {
-      name: 'the promo banner pushes the NAV down and leaves the page where it is (#764)',
-      run: async (ctx) => {
-        const page = await loadPricingPage(renderedDocument(pricingHtml));
+  });
 
-        ctx.expect(page.isHidden(), 'the banner is shown').toBe(false);
-        ctx.expect(page.nav.style.marginTop, 'the fixed nav takes the banner\'s full height').toBe(`${BANNER_HEIGHT}px`);
+  test('the promo banner pushes the NAV down and leaves the page where it is (#764)', async () => {
+    const page = await loadPricingPage(renderedDocument(pricingHtml));
 
-        // The bug: the opening section took that height as extra top padding too, so
-        // the masthead — and everything under it — dropped a banner's worth a second
-        // into the page.
-        ctx.expect(page.firstSection.style.paddingTop, 'the opening section keeps the padding it painted with').toBe(undefined);
-        ctx.expect(!page.computedReads.includes(page.firstSection), 'and the page never measures it: the banner is nav chrome, not page layout').toBeTruthy();
-      },
-    },
+    assert.strictEqual(page.isHidden(), false, 'the banner is shown');
+    assert.strictEqual(page.nav.style.marginTop, `${BANNER_HEIGHT}px`, 'the fixed nav takes the banner\'s full height');
 
-    {
-      name: 'closing the open promo banner hides it and hands the nav its margin back, with no inline handler in the page',
-      run: async (ctx) => {
-        const page = await loadPricingPage(renderedDocument(pricingHtml));
+    // The bug: the opening section took that height as extra top padding too, so
+    // the masthead (and everything under it) dropped a banner's worth a second
+    // into the page.
+    assert.strictEqual(page.firstSection.style.paddingTop, undefined, 'the opening section keeps the padding it painted with');
+    assert.ok(!page.computedReads.includes(page.firstSection), 'and the page never measures it: the banner is nav chrome, not page layout');
+  });
 
-        ctx.expect(page.close, 'the rendered banner carries its close button').toBeTruthy();
-        ctx.expect(page.close.getAttribute('onclick'), 'the close is the module\'s listener, not markup').toBe(null);
-        ctx.expect(page.isHidden(), 'the banner is open').toBe(false);
-        ctx.expect(page.nav.style.marginTop, 'and the nav is pushed down by it').toBe(`${BANNER_HEIGHT}px`);
+  test('closing the open promo banner hides it and hands the nav its margin back, with no inline handler in the page', async () => {
+    const page = await loadPricingPage(renderedDocument(pricingHtml));
 
-        page.close.click();
+    assert.ok(page.close, 'the rendered banner carries its close button');
+    assert.strictEqual(page.close.getAttribute('onclick'), null, 'the close is the module\'s listener, not markup');
+    assert.strictEqual(page.isHidden(), false, 'the banner is open');
+    assert.strictEqual(page.nav.style.marginTop, `${BANNER_HEIGHT}px`, 'and the nav is pushed down by it');
 
-        ctx.expect(page.isHidden(), 'the click hides the banner').toBe(true);
-        ctx.expect(page.nav.style.marginTop || '', 'and the nav sits back at the top').toBe('');
-      },
-    },
-  ],
+    page.close.click();
+
+    assert.strictEqual(page.isHidden(), true, 'the click hides the banner');
+    assert.strictEqual(page.nav.style.marginTop || '', '', 'and the nav sits back at the top');
+  });
 });

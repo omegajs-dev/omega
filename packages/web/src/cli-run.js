@@ -25,10 +25,10 @@ async function run() {
   const argv = require('@omega.js/devkit/argv').parseArgv(process.argv.slice(2), { booleans: BOOLEAN_FLAGS });
   const cli = new (require('./cli.js'))(argv);
 
-  await cli.process(argv);
+  return cli.process(argv);
 }
 
 module.exports = { run, BOOLEAN_FLAGS };
 
-// Runnable as a file: the monorepo root's `omega test --target=web` calls it directly, never through the dispatcher
-if (require.main === module) run();
+// Runnable as a file, never through the dispatcher: web's own suites start a verb in a staged target this way
+if (require.main === module) require('@omega.js/devkit/omega-bin').exitWith(run());

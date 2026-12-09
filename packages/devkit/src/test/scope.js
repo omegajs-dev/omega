@@ -22,11 +22,18 @@
  * each package's own `npm test` keeps meaning "run my suite".
  */
 
+const fs = require('fs');
 const { TARGET_TYPE_TWIN } = require('../verbs.js');
 
 const UNIVERSAL_FRAMEWORK_ALIASES = ['framework', 'omega', 'mgr'];
 const PROJECT_ALIASES = ['project', 'brand'];
 const FULL_ALIASES = ['full'];
+
+// Every prefix the grammar answers to: the aliases above and each target type id.
+const SCOPE_WORDS = [...UNIVERSAL_FRAMEWORK_ALIASES, ...PROJECT_ALIASES, ...FULL_ALIASES, ...TARGET_TYPE_TWIN.map((row) => row.id)];
+
+// A prefixed target, `<word>:<path>`, its path possibly empty.
+const SCOPE_PREFIX = /^([a-z-]+):(.*)$/;
 
 /**
  * The id prefixes a framework answers to: the type ids its row names, from
@@ -69,7 +76,7 @@ function parseTestScope(rawTargets, options = {}) {
     const target = String(raw).trim();
     if (!target) continue;
 
-    const match = target.match(/^([a-z-]+):(.*)$/);
+    const match = target.match(SCOPE_PREFIX);
 
     if (!match) {
       // Bare path — binds to the PROJECT source.
@@ -161,4 +168,30 @@ function noMatchExitCode(env = process.env) {
   return env[FANOUT_ENV] ? NO_MATCH_EXIT_CODE : 1;
 }
 
-module.exports = { parseTestScope, isPathTargeted, noMatchMessage, noMatchExitCode, NO_MATCH_EXIT_CODE, FANOUT_ENV, UNIVERSAL_FRAMEWORK_ALIASES, PROJECT_ALIASES, FULL_ALIASES, frameworkIds };
+// The file the fan-out hands each target run beside the signal: the target names
+// in it, one JSON string a line, each forwarded path it does not carry.
+const UNMATCHED_ENV = 'OMEGA_TEST_UNMATCHED';
+
+/**
+ * Name `paths` in the fan-out's unmatched file, when the fan-out handed this run one.
+ *
+ * @param {string[]} paths - The forwarded paths this target does not carry, as typed
+ * @param {object} [env] - The environment naming the file (defaults to process.env)
+ */
+function reportUnmatched(paths, env = process.env) {
+  if (!env[UNMATCHED_ENV] || paths.length === 0) return;
+  fs.appendFileSync(env[UNMATCHED_ENV], paths.map((each) => `${JSON.stringify(each)}\n`).join(''));
+}
+
+/**
+ * The paths a target named in its unmatched file.
+ *
+ * @param {string} file - The file the fan-out handed that target run
+ * @returns {string[]} Each path, in order; none when the target wrote nothing
+ */
+function unmatchedIn(file) {
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
+module.exports = { parseTestScope, isPathTargeted, noMatchMessage, noMatchExitCode, NO_MATCH_EXIT_CODE, FANOUT_ENV, UNMATCHED_ENV, reportUnmatched, unmatchedIn, UNIVERSAL_FRAMEWORK_ALIASES, PROJECT_ALIASES, FULL_ALIASES, SCOPE_WORDS, SCOPE_PREFIX, frameworkIds };

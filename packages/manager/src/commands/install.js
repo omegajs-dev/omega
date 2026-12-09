@@ -64,8 +64,7 @@ module.exports = async (options = {}) => {
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red('✗ Not inside a brand monorepo (no config/omega.json5 up the tree): run `omega i local` or `omega i live` at the brand root.'));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   // `omega i local` puts the kind after the verb; a flag spelling (`--install local`) carries it as the flag's value
@@ -98,7 +97,7 @@ module.exports = async (options = {}) => {
   }
 
   console.error(chalk.red(`✗ Unknown install kind "${kind}": \`omega i\` takes local (${LOCAL_KINDS.join(', ')}) or live (${LIVE_KINDS.join(', ')}).`));
-  process.exitCode = 1;
+  return 1;
 };
 
 module.exports.LOCAL_KINDS = LOCAL_KINDS;

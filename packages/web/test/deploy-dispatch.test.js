@@ -13,9 +13,11 @@
  * the network.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const {
+  describe, test, mkTmp, captureConsole,
+} = require('@omega.js/web/test');
 
 const DEPLOY = require.resolve('../src/commands/deploy.js');
 
@@ -48,7 +50,7 @@ function dispatched(args) {
 
 /** A web target inside a brand that names its repo. */
 function stageBrand() {
-  const brandRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'web-dispatch-')));
+  const brandRoot = mkTmp('web-dispatch-');
   const targetDir = path.join(brandRoot, 'targets', 'web');
 
   fs.mkdirSync(path.join(brandRoot, 'config'), { recursive: true });
@@ -69,11 +71,12 @@ function stageBrand() {
  * swapped out. The verb DESTRUCTURES its imports at load, so it is dropped
  * from the cache and re-required inside the patch.
  *
+ * @param {import('node:test').TestContext} t - The case, whose console the verb prints to.
  * @param {Function} follower - What `followRun` does for this run.
  * @param {object} [options] - Extra verb options for this run (the fan-out's `--snapshot`).
- * @returns {Promise<{ sent: object[], followed: object[], error: Error|null, lines: string[], targetDir: string, brandRoot: string }>} The run's record.
+ * @returns {Promise<{ sent: object[], followed: object[], error: Error|null, lines: string[], targetDir: string }>} The run's record.
  */
-async function runDeploy(follower, options = {}) {
+async function runDeploy(t, follower, options = {}) {
   const { brandRoot, targetDir } = stageBrand();
   const followed = [];
   const sent = [];
@@ -94,9 +97,7 @@ async function runDeploy(follower, options = {}) {
   const restore = patched.map(([module, key]) => [module, key, module[key]]);
   for (const [module, key, value] of patched) module[key] = value;
 
-  const lines = [];
-  const previousLog = console.log;
-  console.log = (...args) => lines.push(args.map(String).join(' '));
+  const lines = captureConsole(t, ['log']);
 
   const previousCwd = process.cwd();
   process.chdir(targetDir);
@@ -113,90 +114,65 @@ async function runDeploy(follower, options = {}) {
     // The verb tees this process' writers: hand them back before the next test
     // prints through a fixture that is about to be gone.
     restoreTee();
-    console.log = previousLog;
     process.chdir(previousCwd);
     for (const [module, key, value] of restore) module[key] = value;
     delete require.cache[DEPLOY];
   }
 
-  return { sent, followed, error, lines, targetDir, brandRoot };
+  return { sent, followed, error, lines, targetDir };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'deploy-dispatch',
-  tests: [
-    {
-      name: 'deploy: the dispatched run is followed with the repo and workflow the dispatch used (#873, #847)',
-      run: async (ctx) => {
-        const { sent, followed, error, targetDir, brandRoot } = await runDeploy(async () => ({ run: {}, conclusion: 'success' }));
+describe('deploy-dispatch', () => {
+  test('deploy: the dispatched run is followed with the repo and workflow the dispatch used (#873, #847)', async (t) => {
+    const { sent, followed, error, targetDir } = await runDeploy(t, async () => ({ run: {}, conclusion: 'success' }));
 
-        try {
-          ctx.expect(error, error && error.message).toBe(null);
+    assert.strictEqual(error, null, error && error.message);
 
-          // The dispatch address is devkit's ONE helper's (#847): the repo the brand's
-          // config names (never the website repo this target publishes to, #883), and
-          // the per-target workflow the scaffold composed at the brand root (#265).
-          ctx.expect(sent.length).toBe(1);
-          ctx.expect({ owner: sent[0].owner, repo: sent[0].repo, workflow: sent[0].workflow }).toEqual({ owner: 'Acme-Org', repo: 'acme-omega', workflow: 'web-build.yml' });
+    // The dispatch address is devkit's ONE helper's: the repo the brand's
+    // config names (never the website repo this target publishes to), and
+    // the per-target workflow the scaffold composed at the brand root.
+    assert.strictEqual(sent.length, 1);
+    assert.deepStrictEqual({ owner: sent[0].owner, repo: sent[0].repo, workflow: sent[0].workflow }, { owner: 'Acme-Org', repo: 'acme-omega', workflow: 'web-build.yml' });
 
-          ctx.expect(followed.length).toBe(1);
-          ctx.expect(followed[0].owner).toBe('Acme-Org');
-          ctx.expect(followed[0].repo).toBe('acme-omega');
-          // The COMPOSED name (#265), the one the dispatch itself named.
-          ctx.expect(followed[0].workflow).toBe('web-build.yml');
-          ctx.expect(followed[0].token).toBe('tok');
-          ctx.expect(followed[0].since instanceof Date, 'the instant read before the dispatch').toBeTruthy();
-          // And the whole verb went to the target's own deploy log (#873).
-          ctx.expect(fs.existsSync(path.join(targetDir, 'logs', 'deploy.log')), 'the verb tees logs/deploy.log').toBeTruthy();
-        } finally {
-          fs.rmSync(brandRoot, { recursive: true, force: true });
-        }
-      },
-    },
+    assert.strictEqual(followed.length, 1);
+    assert.strictEqual(followed[0].owner, 'Acme-Org');
+    assert.strictEqual(followed[0].repo, 'acme-omega');
+    // The COMPOSED name, the one the dispatch itself named.
+    assert.strictEqual(followed[0].workflow, 'web-build.yml');
+    assert.strictEqual(followed[0].token, 'tok');
+    assert.ok(followed[0].since instanceof Date, 'the instant read before the dispatch');
+    // And the whole verb went to the target's own deploy log.
+    assert.ok(fs.existsSync(path.join(targetDir, 'logs', 'deploy.log')), 'the verb tees logs/deploy.log');
+  });
 
-    {
-      name: 'deploy: a follower that throws is the verb throwing, so a red run exits 1 (#873)',
-      run: async (ctx) => {
-        const { error, brandRoot } = await runDeploy(async () => {
-          throw new Error('web-build.yml concluded failure: https://github.com/Acme-Org/acme-omega/actions/runs/7');
-        });
+  test('deploy: a follower that throws is the verb throwing, so a red run exits 1 (#873)', async (t) => {
+    const { error } = await runDeploy(t, async () => {
+      throw new Error('web-build.yml concluded failure: https://github.com/Acme-Org/acme-omega/actions/runs/7');
+    });
 
-        try {
-          ctx.expect(error && error.message).toMatch(/concluded failure/);
-          ctx.expect(error.message).toMatch(/actions\/runs\/7/);
-        } finally {
-          fs.rmSync(brandRoot, { recursive: true, force: true });
-        }
-      },
-    },
+    assert.match(error && error.message, /concluded failure/);
+    assert.match(error.message, /actions\/runs\/7/);
+  });
 
-    // #901: the brand root pushes the snapshot ONCE and hands every target of the
-    // run the sha, so this verb dispatches against it and pushes nothing. The flag
-    // is the root's word to the verb, never typed by a human.
-    {
-      name: 'deploy: --snapshot=<sha> reaches the executor as the run\'s snapshot (#901)',
-      run: async (ctx) => {
-        const { sent, followed, error, lines, brandRoot } = await runDeploy(
-          async () => ({ run: {}, conclusion: 'success' }),
-          { snapshot: 'abc1234567890' },
-        );
+  // The brand root pushes the snapshot ONCE and hands every target of the
+  // run the sha, so this verb dispatches against it and pushes nothing. The flag
+  // is the root's word to the verb, never typed by a human.
+  test('deploy: --snapshot=<sha> reaches the executor as the run\'s snapshot (#901)', async (t) => {
+    const { sent, followed, error, lines } = await runDeploy(
+      t,
+      async () => ({ run: {}, conclusion: 'success' }),
+      { snapshot: 'abc1234567890' },
+    );
 
-        try {
-          ctx.expect(error, error && error.message).toBe(null);
-          ctx.expect(sent.length).toBe(1);
-          ctx.expect(sent[0].snapshot).toBe('abc1234567890');
+    assert.strictEqual(error, null, error && error.message);
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].snapshot, 'abc1234567890');
 
-          // And the sha the executor answers with is what the run is BOTH labelled
-          // with and held to (#902): the dispatch line names it, and the follower
-          // refuses a run whose head is anything else.
-          ctx.expect(lines.join('\n').includes('Dispatched web-build.yml (snapshot lane, ref omega-deploy @ abc1234)'), `the dispatch line names the snapshot sha (printed: ${lines.join('\n')})`).toBeTruthy();
-          ctx.expect(followed.length).toBe(1);
-          ctx.expect(followed[0].headSha).toBe('abc1234567890');
-        } finally {
-          fs.rmSync(brandRoot, { recursive: true, force: true });
-        }
-      },
-    },
-  ],
+    // And the sha the executor answers with is what the run is BOTH labelled
+    // with and held to: the dispatch line names it, and the follower
+    // refuses a run whose head is anything else.
+    assert.ok(lines.join('\n').includes('Dispatched web-build.yml (snapshot lane, ref omega-deploy @ abc1234)'), `the dispatch line names the snapshot sha (printed: ${lines.join('\n')})`);
+    assert.strictEqual(followed.length, 1);
+    assert.strictEqual(followed[0].headSha, 'abc1234567890');
+  });
 });

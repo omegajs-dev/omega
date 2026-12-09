@@ -10,10 +10,10 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const build = require('../build.js');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
-const { createRunner } = require('@omega.js/devkit/test/runner');
+const { createRunner, exitCodeFor } = require('@omega.js/devkit/test/runner');
 const { guardStdout } = require('@omega.js/devkit/test/guard-stdout');
 const { exitFlushed, guardEarlyExit } = require('@omega.js/devkit/test/exit');
-const { noMatchExitCode, frameworkIds } = require('@omega.js/devkit/test/scope');
+const { frameworkIds } = require('@omega.js/devkit/test/scope');
 const { fixtureScratchHome } = require('@omega.js/devkit/test/scratch-home');
 const { setEnvironment } = require('@omega.js/config/environment');
 const { ensureTarget } = require('./lib/ensure-target.js');
@@ -97,8 +97,7 @@ module.exports = async function (options) {
     exitFlushed(1);
     return;
   }
-  if (results.noMatch) exitFlushed(noMatchExitCode());
-  else exitFlushed(results.failed > 0 ? 1 : 0);
+  exitFlushed(exitCodeFor(results));
 };
 
 module.exports.runnerConfig = runnerConfig;
