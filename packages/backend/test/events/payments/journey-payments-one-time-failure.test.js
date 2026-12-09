@@ -8,102 +8,90 @@
  * Uses the journey-payments-one-time account (one-time events don't modify subscription state)
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Payment journey: one-time invoice.payment_failed → purchase-failed',
-  type: 'suite',
-  timeout: 30000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+describe('Payment journey: one-time invoice.payment_failed → purchase-failed', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      name: 'resolve-one-time-product',
-      async run({ accounts, expect, state, config, skip }) {
-        const uid = accounts['journey-payments-one-time'].uid;
+  test('resolve-one-time-product', step(async (t) => {
+    const { accounts, config } = await emulator();
+    const uid = accounts['journey-payments-one-time'].uid;
 
-        // Resolve first one-time product from config. If none configured, skip the
-        // entire journey — this is a config-gap, not a code failure.
-        const oneTimeProduct = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
-        if (!oneTimeProduct) {
-          skip('No one-time product configured in this brand');
-        }
+    // Resolve first one-time product from config. If none configured, skip the
+    // entire journey: this is a config-gap, not a code failure.
+    const oneTimeProduct = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
+    if (!oneTimeProduct) {
+      return t.skip('No one-time product configured in this brand');
+    }
 
-        state.uid = uid;
-        state.productId = oneTimeProduct.id;
-      },
-    },
+    state.uid = uid;
+    state.productId = oneTimeProduct.id;
+  }));
 
-    {
-      name: 'send-one-time-payment-failed',
-      async run({ http, expect, state, config }) {
-        state.eventId = `_test-evt-journey-onetime-fail-${Date.now()}`;
-        state.invoiceId = `_test-inv-onetime-fail-${Date.now()}`;
-        state.orderId = `0000-0000-0000`; // Fake orderId for test
+  test('send-one-time-payment-failed', step(async () => {
+    const { http, config } = await emulator();
+    state.eventId = `_test-evt-journey-onetime-fail-${Date.now()}`;
+    state.invoiceId = `_test-inv-onetime-fail-${Date.now()}`;
+    state.orderId = `0000-0000-0000`; // Fake orderId for test
 
-        // Send invoice.payment_failed with a non-subscription billing reason
-        // This routes to category: 'one-time' in the webhook parser
-        const response = await http.as('none').post(`omega/payments/webhook?provider=test&key=${config.webhookKey}`, {
-          id: state.eventId,
-          type: 'invoice.payment_failed',
-          data: {
-            object: {
-              id: state.invoiceId,
-              object: 'invoice',
-              billing_reason: 'manual',
-              amount_due: 999,
-              amount_paid: 0,
-              status: 'open',
-              metadata: {
-                uid: state.uid,
-                orderId: state.orderId,
-                productId: state.productId,
-              },
-            },
+    // Send invoice.payment_failed with a non-subscription billing reason
+    // This routes to category: 'one-time' in the webhook parser
+    const response = await http.as('none').post(`omega/payments/webhook?provider=test&key=${config.webhookKey}`, {
+      id: state.eventId,
+      type: 'invoice.payment_failed',
+      data: {
+        object: {
+          id: state.invoiceId,
+          object: 'invoice',
+          billing_reason: 'manual',
+          amount_due: 999,
+          amount_paid: 0,
+          status: 'open',
+          metadata: {
+            uid: state.uid,
+            orderId: state.orderId,
+            productId: state.productId,
           },
-        });
-
-        expect(response, 'Webhook should be accepted').toBeSuccess();
+        },
       },
-    },
+    });
 
-    {
-      name: 'webhook-categorized-as-one-time',
-      async run({ firestore, expect, state, waitFor }) {
-        await waitFor(async () => {
-          const doc = await firestore.get(`payments-webhooks/${state.eventId}`);
-          return doc?.status === 'completed' || doc?.status === 'failed';
-        }, 15000, 500);
+    assertSuccess(response, 'Webhook should be accepted');
+  }));
 
-        const webhookDoc = await firestore.get(`payments-webhooks/${state.eventId}`);
-        expect(webhookDoc, 'Webhook doc should exist').toBeTruthy();
-        expect(webhookDoc.event?.category, 'Category should be one-time').toBe('one-time');
-        expect(webhookDoc.event?.resourceType, 'Resource type should be invoice').toBe('invoice');
-        expect(webhookDoc.transition, 'Transition should be purchase-failed').toBe('purchase-failed');
-      },
-    },
+  test('webhook-categorized-as-one-time', step(async (t) => {
+    const { firestore } = await emulator();
+    await t.waitFor(async () => {
+      const doc = await firestore.get(`payments-webhooks/${state.eventId}`);
+      assert.ok(doc?.status === 'completed' || doc?.status === 'failed');
+    }, { timeout: 15000, interval: 500 });
 
-    {
-      name: 'order-doc-created-with-failure',
-      async run({ firestore, expect, state }) {
-        const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
+    const webhookDoc = await firestore.get(`payments-webhooks/${state.eventId}`);
+    assert.ok(webhookDoc, 'Webhook doc should exist');
+    assert.strictEqual(webhookDoc.event?.category, 'one-time', 'Category should be one-time');
+    assert.strictEqual(webhookDoc.event?.resourceType, 'invoice', 'Resource type should be invoice');
+    assert.strictEqual(webhookDoc.transition, 'purchase-failed', 'Transition should be purchase-failed');
+  }));
 
-        expect(orderDoc, 'Order doc should exist').toBeTruthy();
-        expect(orderDoc.type, 'Type should be one-time').toBe('one-time');
-        expect(orderDoc.owner, 'Owner should match').toBe(state.uid);
-        expect(orderDoc.provider, 'Provider should be test').toBe('test');
-        expect(orderDoc.requests !== undefined, 'requests field should exist').toBeTruthy();
-        expect(orderDoc.requests.cancellation, 'requests.cancellation should be null').toBe(null);
-        expect(orderDoc.requests.refund, 'requests.refund should be null').toBe(null);
-      },
-    },
+  test('order-doc-created-with-failure', step(async () => {
+    const { firestore } = await emulator();
+    const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
 
-    {
-      name: 'subscription-unchanged',
-      async run({ firestore, expect, state }) {
-        // One-time payment failures must NOT modify subscription state
-        const userDoc = await firestore.get(`users/${state.uid}`);
+    assert.ok(orderDoc, 'Order doc should exist');
+    assert.strictEqual(orderDoc.type, 'one-time', 'Type should be one-time');
+    assert.strictEqual(orderDoc.owner, state.uid, 'Owner should match');
+    assert.strictEqual(orderDoc.provider, 'test', 'Provider should be test');
+    assert.notStrictEqual(orderDoc.requests, undefined, 'requests field should exist');
+    assert.strictEqual(orderDoc.requests.cancellation, null, 'requests.cancellation should be null');
+    assert.strictEqual(orderDoc.requests.refund, null, 'requests.refund should be null');
+  }));
 
-        expect(userDoc.subscription?.product?.id, 'Subscription should remain basic after one-time failure').toBe('basic');
-      },
-    },
-  ],
+  test('subscription-unchanged', step(async () => {
+    const { firestore } = await emulator();
+    // One-time payment failures must NOT modify subscription state
+    const userDoc = await firestore.get(`users/${state.uid}`);
+
+    assert.strictEqual(userDoc.subscription?.product?.id, 'basic', 'Subscription should remain basic after one-time failure');
+  }));
 });

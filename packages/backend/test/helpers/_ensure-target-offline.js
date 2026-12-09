@@ -4,6 +4,7 @@
  * offline meanwhile, so a missed stub fails instead of downloading.
  */
 const path = require('path');
+const { applyEnv } = require('@omega.js/backend/test');
 
 const TARGET_DEPENDENCIES = path.join(__dirname, '..', '..', 'dist', 'vendor', 'devkit', 'target-dependencies.js');
 const ENSURE_TARGET = path.join(__dirname, '..', '..', 'dist', 'cli', 'utils', 'ensure-target.js');
@@ -17,11 +18,10 @@ const ENSURE_TARGET = path.join(__dirname, '..', '..', 'dist', 'cli', 'utils', '
 async function ensureTargetOffline(options) {
   const module = require(TARGET_DEPENDENCIES);
   const real = module.ensurePeerDependencies;
-  const offline = process.env.npm_config_offline;
   const peers = [];
 
   module.ensurePeerDependencies = async (input) => { peers.push(input); };
-  process.env.npm_config_offline = 'true';
+  const restoreEnv = applyEnv({ npm_config_offline: 'true' });
   delete require.cache[ENSURE_TARGET];
 
   try {
@@ -30,11 +30,7 @@ async function ensureTargetOffline(options) {
   } finally {
     module.ensurePeerDependencies = real;
     delete require.cache[ENSURE_TARGET];
-    if (offline === undefined) {
-      delete process.env.npm_config_offline;
-    } else {
-      process.env.npm_config_offline = offline;
-    }
+    restoreEnv();
   }
 }
 

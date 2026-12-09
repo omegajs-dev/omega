@@ -23,14 +23,14 @@
  * configured, so the emulator suite (campaign-cron-pipeline) cannot produce a
  * config hole at all; it stays the integration surface for the happy paths.
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const cron = loadHandler(require.resolve('../../dist/omega/events/cron/frequent/marketing-campaigns.js'));
 const { PROCESSING_LEASE_SECONDS } = require('../../dist/omega/events/cron/helpers/marketing-campaigns.js');
 const newsletter = require('../../dist/omega/libraries/email/generators/newsletter.js');
 const Marketing = require('../../dist/omega/libraries/email/marketing/index.js');
 const { getNextFutureOccurrence } = require('../../dist/omega/libraries/email/constants.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 const { memoryAdmin } = require('./_campaign-harness.js');
 
 // The config-hole message the email library actually throws (prepare.js).
@@ -134,206 +134,154 @@ function generatorCampaign(now, extra = {}) {
 
 const WEEKLY = { pattern: 'weekly', hour: 10, minute: 0, day: 1 };
 
-module.exports = defineCases({
-  description: 'Campaign config faults finalize as failed (no forever-retry)',
-  type: 'group',
-  timeout: 30000,
+describe('Campaign config faults finalize as failed (no forever-retry)', () => {
+  test('a coded-400 config fault fails the campaign in one pass', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const { store } = await runCron({ '_fault-oneoff': pushCampaign(now) });
+    const doc = store.get('_fault-oneoff');
 
-  tests: [
-    {
-      name: 'a coded-400 config fault fails the campaign in one pass',
+    assert.strictEqual(doc.status, 'failed', 'a config hole must be finalized, not left for the lease reclaim');
+    assert.match(doc.error, /brand\.url/, 'the error names the missing config key');
+    assert.ok(doc.metadata?.updated, 'the finalize stamps metadata.updated');
+  });
 
-      async run() {
-        const now = Math.round(Date.now() / 1000);
-        const { store } = await runCron({ '_fault-oneoff': pushCampaign(now) });
-        const doc = store.get('_fault-oneoff');
+  test('a recurring campaign fails outright too (a recurrence cannot heal it)', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const sendAt = now - 600;
+    const { store } = await runCron({
+      '_fault-recurring': pushCampaign(now, { recurrence: WEEKLY }),
+    });
+    const doc = store.get('_fault-recurring');
 
-        expect(doc.status, 'a config hole must be finalized, not left for the lease reclaim').toBe('failed');
-        expect(doc.error, 'the error names the missing config key').toMatch(/brand\.url/);
-        expect(doc.metadata?.updated, 'the finalize stamps metadata.updated').toBeTruthy();
-      },
-    },
+    assert.strictEqual(doc.status, 'failed', 'the recurring doc fails rather than returning to pending');
+    assert.strictEqual(doc.sendAt, sendAt, 'sendAt is NOT advanced: the next occurrence meets the same hole');
+    assert.match(doc.error, /brand\.url/, 'the error names the missing config key');
+  });
 
-    {
-      name: 'a recurring campaign fails outright too (a recurrence cannot heal it)',
+  test('an uncoded (transient) throw still stays processing for the lease reclaim', async () => {
+    const now = Math.round(Date.now() / 1000);
+    // No subject/body: notification.send() throws a CODE-LESS error, the
+    // transient shape. Unchanged behavior: the doc keeps its lease.
+    const { store, errors } = await runCron({
+      '_transient': pushCampaign(now, { settings: { name: '[TEST] Transient' } }),
+    });
+    const doc = store.get('_transient');
 
-      async run() {
-        const now = Math.round(Date.now() / 1000);
-        const sendAt = now - 600;
-        const { store } = await runCron({
-          '_fault-recurring': pushCampaign(now, { recurrence: WEEKLY }),
-        });
-        const doc = store.get('_fault-recurring');
+    assert.strictEqual(doc.status, 'processing', 'a code-less failure keeps the stale-lease retry path');
+    assert.ok(!doc.error, 'no terminal error field is written');
+    assert.strictEqual(errors.length, 1, 'the rejection is still reported once');
+    assert.match(errors[0], /title and body are required/, 'the reported reason is the real throw');
+  });
 
-        expect(doc.status, 'the recurring doc fails rather than returning to pending').toBe('failed');
-        expect(doc.sendAt, 'sendAt is NOT advanced — the next occurrence meets the same hole').toBe(sendAt);
-        expect(doc.error, 'the error names the missing config key').toMatch(/brand\.url/);
-      },
-    },
+  test('a stale lease is still reclaimed and re-processed', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const { store } = await runCron({
+      '_stale': pushCampaign(now, {
+        status: 'processing',
+        processingStartedAt: now - PROCESSING_LEASE_SECONDS - 600,
+      }),
+    });
+    const doc = store.get('_stale');
 
-    {
-      name: 'an uncoded (transient) throw still stays processing for the lease reclaim',
+    // Reclaimed → pending, then picked up by the same pass's due query and
+    // finalized by the config fault. The reclaim itself is untouched.
+    assert.strictEqual(doc.status, 'failed', 'the reclaimed campaign is processed in the same pass');
+  });
 
-      async run() {
-        const now = Math.round(Date.now() / 1000);
-        // No subject/body — notification.send() throws a CODE-LESS error, the
-        // transient shape. Unchanged behavior: the doc keeps its lease.
-        const { store, errors } = await runCron({
-          '_transient': pushCampaign(now, { settings: { name: '[TEST] Transient' } }),
-        });
-        const doc = store.get('_transient');
+  // ---------- Email path: the fault is CARRIED, not thrown ----------
+  test('sendCampaign keeps a provider throw\'s code (and omits it when absent)', () => {
+    const coded = Marketing.providerFailure(codedError(EMAIL_CONFIG_HOLE, 400));
 
-        expect(doc.status, 'a code-less failure keeps the stale-lease retry path').toBe('processing');
-        expect(!doc.error, 'no terminal error field is written').toBeTruthy();
-        expect(errors.length, 'the rejection is still reported once').toBe(1);
-        expect(errors[0], 'the reported reason is the real throw').toMatch(/title and body are required/);
-      },
-    },
+    assert.strictEqual(coded.success, false, 'still the failure shape callers read');
+    assert.strictEqual(coded.error, EMAIL_CONFIG_HOLE, 'still carries the message');
+    assert.strictEqual(coded.code, 400, 'the config-fault code survives the conversion');
 
-    {
-      name: 'a stale lease is still reclaimed and re-processed',
+    const plain = Marketing.providerFailure(new Error('SendGrid 503'));
 
-      async run() {
-        const now = Math.round(Date.now() / 1000);
-        const { store } = await runCron({
-          '_stale': pushCampaign(now, {
-            status: 'processing',
-            processingStartedAt: now - PROCESSING_LEASE_SECONDS - 600,
-          }),
-        });
-        const doc = store.get('_stale');
+    assert.ok(!('code' in plain), 'no code key at all: Firestore rejects undefined field values');
+  });
 
-        // Reclaimed → pending, then picked up by the same pass's due query and
-        // finalized by the config fault. The reclaim itself is untouched.
-        expect(doc.status, 'the reclaimed campaign is processed in the same pass').toBe('failed');
-      },
-    },
+  test('a carried coded-400 fails a one-off email campaign', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const { store } = await runCron(
+      { '_email-oneoff': emailCampaign(now) },
+      { sendCampaign: async () => ({ campaigns: { success: false, error: EMAIL_CONFIG_HOLE, code: 400 } }) },
+    );
+    const doc = store.get('_email-oneoff');
 
-    // ---------- Email path: the fault is CARRIED, not thrown ----------
+    assert.strictEqual(doc.status, 'failed', 'a carried config fault finalizes the campaign');
+    assert.strictEqual(doc.error, EMAIL_CONFIG_HOLE, 'the provider message lands in error');
+  });
 
-    {
-      name: 'sendCampaign keeps a provider throw\'s code (and omits it when absent)',
+  test('a carried coded-400 fails a recurring email campaign without advancing sendAt', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const sendAt = now - 600;
+    const { store } = await runCron(
+      { '_email-recurring': emailCampaign(now, { recurrence: WEEKLY }) },
+      { sendCampaign: async () => ({ campaigns: { success: false, error: EMAIL_CONFIG_HOLE, code: 400 } }) },
+    );
+    const doc = store.get('_email-recurring');
 
-      run() {
-        const coded = Marketing.providerFailure(codedError(EMAIL_CONFIG_HOLE, 400));
+    assert.strictEqual(doc.status, 'failed', 'the recurring doc must not return to pending');
+    assert.strictEqual(doc.sendAt, sendAt, 'sendAt is NOT advanced into the identical failure');
+    assert.strictEqual(store.size, 1, 'no history doc for a campaign that never sent');
+  });
 
-        expect(coded.success, 'still the failure shape callers read').toBe(false);
-        expect(coded.error, 'still carries the message').toBe(EMAIL_CONFIG_HOLE);
-        expect(coded.code, 'the config-fault code survives the conversion').toBe(400);
+  test('a code-less provider failure keeps today\'s success:false bookkeeping', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const sendAt = now - 600;
+    const { store } = await runCron(
+      { '_email-transient': emailCampaign(now, { recurrence: WEEKLY }) },
+      { sendCampaign: async () => ({ campaigns: { success: false, error: 'SendGrid 503' } }) },
+    );
+    const doc = store.get('_email-transient');
 
-        const plain = Marketing.providerFailure(new Error('SendGrid 503'));
+    // Pinned as found: a transient provider failure still writes a 'failed'
+    // history doc and re-pends the recurring template at its next occurrence.
+    assert.strictEqual(doc.status, 'pending', 'the recurring template returns to pending');
+    assert.strictEqual(doc.sendAt, getNextFutureOccurrence(sendAt, WEEKLY, now), 'sendAt advances');
+    assert.strictEqual(store.size, 2, 'the history doc is still written');
 
-        expect(!('code' in plain), 'no code key at all — Firestore rejects undefined field values').toBeTruthy();
-      },
-    },
+    const history = [...store.values()].find(d => d.recurringId === '_email-transient');
+    assert.strictEqual(history.status, 'failed', 'the history doc records the failed send');
+  });
 
-    {
-      name: 'a carried coded-400 fails a one-off email campaign',
+  test('a thrown coded-400 fails an email campaign too', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const { store } = await runCron(
+      { '_email-thrown': emailCampaign(now) },
+      { sendCampaign: async () => { throw codedError(EMAIL_CONFIG_HOLE, 400); } },
+    );
+    const doc = store.get('_email-thrown');
 
-      async run() {
-        const now = Math.round(Date.now() / 1000);
-        const { store } = await runCron(
-          { '_email-oneoff': emailCampaign(now) },
-          { sendCampaign: async () => ({ campaigns: { success: false, error: EMAIL_CONFIG_HOLE, code: 400 } }) },
-        );
-        const doc = store.get('_email-oneoff');
+    assert.strictEqual(doc.status, 'failed', 'the dispatch catch covers the email path, not just push');
+    assert.strictEqual(doc.error, EMAIL_CONFIG_HOLE, 'the thrown message lands in error');
+  });
 
-        expect(doc.status, 'a carried config fault finalizes the campaign').toBe('failed');
-        expect(doc.error, 'the provider message lands in error').toBe(EMAIL_CONFIG_HOLE);
-      },
-    },
+  // ---------- Generator path: a THROW never reaches the attempts ladder ----------
+  test('a coded-400 out of generate() fails the campaign in one pass', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const { store } = await runCron(
+      { '_gen-fault': generatorCampaign(now, { recurrence: WEEKLY }) },
+      { generate: async () => { throw codedError('Error loading prompt[system]: missing', 400); } },
+    );
+    const doc = store.get('_gen-fault');
 
-    {
-      name: 'a carried coded-400 fails a recurring email campaign without advancing sendAt',
+    assert.strictEqual(doc.status, 'failed', 'a permanent AI fault is finalized, not reclaimed forever');
+    assert.match(doc.error, /Error loading prompt/, 'the pipeline message lands in error');
+    assert.ok(!doc.generatorAttempts, 'the empty-generation ladder never counted a throw');
+  });
 
-      async run() {
-        const now = Math.round(Date.now() / 1000);
-        const sendAt = now - 600;
-        const { store } = await runCron(
-          { '_email-recurring': emailCampaign(now, { recurrence: WEEKLY }) },
-          { sendCampaign: async () => ({ campaigns: { success: false, error: EMAIL_CONFIG_HOLE, code: 400 } }) },
-        );
-        const doc = store.get('_email-recurring');
+  test('an uncoded generate() rejection still stays processing', async () => {
+    const now = Math.round(Date.now() / 1000);
+    const { store, errors } = await runCron(
+      { '_gen-transient': generatorCampaign(now) },
+      { generate: async () => { throw new Error('OpenAI rate limit'); } },
+    );
+    const doc = store.get('_gen-transient');
 
-        expect(doc.status, 'the recurring doc must not return to pending').toBe('failed');
-        expect(doc.sendAt, 'sendAt is NOT advanced into the identical failure').toBe(sendAt);
-        expect(store.size, 'no history doc for a campaign that never sent').toBe(1);
-      },
-    },
-
-    {
-      name: 'a code-less provider failure keeps today\'s success:false bookkeeping',
-
-      async run() {
-        const now = Math.round(Date.now() / 1000);
-        const sendAt = now - 600;
-        const { store } = await runCron(
-          { '_email-transient': emailCampaign(now, { recurrence: WEEKLY }) },
-          { sendCampaign: async () => ({ campaigns: { success: false, error: 'SendGrid 503' } }) },
-        );
-        const doc = store.get('_email-transient');
-
-        // Pinned as found: a transient provider failure still writes a 'failed'
-        // history doc and re-pends the recurring template at its next occurrence.
-        expect(doc.status, 'the recurring template returns to pending').toBe('pending');
-        expect(doc.sendAt, 'sendAt advances').toBe(getNextFutureOccurrence(sendAt, WEEKLY, now));
-        expect(store.size, 'the history doc is still written').toBe(2);
-
-        const history = [...store.values()].find(d => d.recurringId === '_email-transient');
-        expect(history.status, 'the history doc records the failed send').toBe('failed');
-      },
-    },
-
-    {
-      name: 'a thrown coded-400 fails an email campaign too',
-
-      async run() {
-        const now = Math.round(Date.now() / 1000);
-        const { store } = await runCron(
-          { '_email-thrown': emailCampaign(now) },
-          { sendCampaign: async () => { throw codedError(EMAIL_CONFIG_HOLE, 400); } },
-        );
-        const doc = store.get('_email-thrown');
-
-        expect(doc.status, 'the dispatch catch covers the email path, not just push').toBe('failed');
-        expect(doc.error, 'the thrown message lands in error').toBe(EMAIL_CONFIG_HOLE);
-      },
-    },
-
-    // ---------- Generator path: a THROW never reaches the attempts ladder ----------
-
-    {
-      name: 'a coded-400 out of generate() fails the campaign in one pass',
-
-      async run() {
-        const now = Math.round(Date.now() / 1000);
-        const { store } = await runCron(
-          { '_gen-fault': generatorCampaign(now, { recurrence: WEEKLY }) },
-          { generate: async () => { throw codedError('Error loading prompt[system]: missing', 400); } },
-        );
-        const doc = store.get('_gen-fault');
-
-        expect(doc.status, 'a permanent AI fault is finalized, not reclaimed forever').toBe('failed');
-        expect(doc.error, 'the pipeline message lands in error').toMatch(/Error loading prompt/);
-        expect(!doc.generatorAttempts, 'the empty-generation ladder never counted a throw').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'an uncoded generate() rejection still stays processing',
-
-      async run() {
-        const now = Math.round(Date.now() / 1000);
-        const { store, errors } = await runCron(
-          { '_gen-transient': generatorCampaign(now) },
-          { generate: async () => { throw new Error('OpenAI rate limit'); } },
-        );
-        const doc = store.get('_gen-transient');
-
-        expect(doc.status, 'a transient AI fault keeps the stale-lease retry path').toBe('processing');
-        expect(!doc.error, 'no terminal error field is written').toBeTruthy();
-        expect(errors[0], 'the reported reason is the real throw').toMatch(/rate limit/);
-      },
-    },
-  ],
+    assert.strictEqual(doc.status, 'processing', 'a transient AI fault keeps the stale-lease retry path');
+    assert.ok(!doc.error, 'no terminal error field is written');
+    assert.match(errors[0], /rate limit/, 'the reported reason is the real throw');
+  });
 });

@@ -2,8 +2,6 @@
  * Test: helpers/schema.js (the ONE schema adapter) and services/settings.js
  * (the request service that loads a route's schema and runs it)
  *
- * Run: npx omega test backend:helpers/settings
- *
  * - The reference schema (schemas/test/schema/post.js) resolved against
  *   hard-coded output: a full input, a defaults-only input, an empty input.
  * - The vocabulary: coerce-never-reject, bounds, `of`, nested `fields`,
@@ -16,15 +14,13 @@
  *
  * Schema files are written to a real temp dir and loaded through the real require.
  */
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const Settings = require('../../dist/omega/services/settings.js');
 const { validate, pathParams } = require('../../dist/omega/helpers/schema.js');
 const { User } = require('../../dist/omega/helpers/account.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const referenceSchema = loadHandler(require.resolve('../../dist/omega/schemas/test/schema/post.js'));
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, writeTree } = require('@omega.js/backend/test');
 
 const basicUser = new User({ auth: { uid: 'basic-uid' } });
 const premiumUser = new User({ auth: { uid: 'premium-uid' }, subscription: { product: { id: 'pro' }, status: 'active' } });
@@ -41,15 +37,7 @@ function makeCtx(request, user) {
 }
 
 // Write a schema tree ({ 'relative/path': source }) into a fresh temp dir
-function schemaDir(files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-backend-settings-'));
-  for (const [relative, source] of Object.entries(files)) {
-    const abs = path.join(dir, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, source);
-  }
-  return dir;
-}
+const schemaDir = (files) => writeTree(files, 'omega-backend-settings-');
 
 // The thrown error of fn, or undefined
 function thrownBy(fn) {
@@ -86,322 +74,258 @@ const DEFAULTS = {
   cleanedString: '', cleanedFunction: '', nested: { level1: 'nested-default' },
 };
 
-module.exports = defineCases({
-  description: 'The schema adapter and the Settings service',
-  type: 'group',
+describe('The schema adapter and the Settings service', () => {
+  // ─── The reference case ───
+  test('reference-schema-full-input', async () => {
+    const { data } = validate(referenceSchema({ user: basicUser }), FULL_INPUT);
 
-  tests: [
-    // ─── The reference case ───
+    assert.match(data.functionDefault, /^generated-\d+$/);
+    delete data.functionDefault;
 
-    {
-      name: 'reference-schema-full-input',
-      async run({ expect }) {
-        const { data } = validate(referenceSchema({ user: basicUser }), FULL_INPUT);
+    assert.deepStrictEqual(data, {
+      stringField: 'custom', numberField: 77, booleanField: false, arrayField: ['x', 'y'],
+      objectField: { custom: 1 }, requiredField: 'provided', conditionalRequired: '', userBasedDefault: 'basic-uid',
+      forcedValue: 'always-this-value', minNumber: 1, maxNumber: 100, clampedNumber: 100, maxLengthString: 'way-too-lo',
+      maxLengthArray: [1, 2, 3], tags: ['alpha', 'beta-', 'c'], planBasedLimit: 100, multiType: 123, anyType: { deep: [1] },
+      mode: 'full', zip: '12345', cleanedString: 'ab1', cleanedFunction: 'up', nested: { level1: 'set' },
+    });
+  });
 
-        expect(data.functionDefault).toMatch(/^generated-\d+$/);
-        delete data.functionDefault;
+  test('reference-schema-empty-and-defaults-only-input', async () => {
+    const empty = validate(referenceSchema({ user: basicUser }), {});
+    assert.deepStrictEqual(empty, { error: 'Required key {requiredField} is missing in settings' });
 
-        expect(data).toEqual({
-          stringField: 'custom', numberField: 77, booleanField: false, arrayField: ['x', 'y'],
-          objectField: { custom: 1 }, requiredField: 'provided', conditionalRequired: '', userBasedDefault: 'basic-uid',
-          forcedValue: 'always-this-value', minNumber: 1, maxNumber: 100, clampedNumber: 100, maxLengthString: 'way-too-lo',
-          maxLengthArray: [1, 2, 3], tags: ['alpha', 'beta-', 'c'], planBasedLimit: 100, multiType: 123, anyType: { deep: [1] },
-          mode: 'full', zip: '12345', cleanedString: 'ab1', cleanedFunction: 'up', nested: { level1: 'set' },
-        });
-      },
-    },
+    const { data } = validate(referenceSchema({ user: basicUser }), { requiredField: 'x' });
+    delete data.functionDefault;
+    assert.deepStrictEqual(data, DEFAULTS);
 
-    {
-      name: 'reference-schema-empty-and-defaults-only-input',
-      async run({ expect }) {
-        const empty = validate(referenceSchema({ user: basicUser }), {});
-        expect(empty).toEqual({ error: 'Required key {requiredField} is missing in settings' });
+    // Object defaults are clones: a request never mutates the declaration's
+    const declaration = referenceSchema({ user: basicUser });
+    validate(declaration, { requiredField: 'x' }).data.objectField.mutated = true;
+    assert.deepStrictEqual(validate(declaration, { requiredField: 'x' }).data.objectField, { key: 'value' });
+  });
 
-        const { data } = validate(referenceSchema({ user: basicUser }), { requiredField: 'x' });
-        delete data.functionDefault;
-        expect(data).toEqual(DEFAULTS);
+  // ─── The vocabulary ───
+  test('defaults-coerce-and-never-reject', async () => {
+    assert.strictEqual(one({ type: 'number', default: 5 }, '42'), 42);
+    assert.strictEqual(one({ type: 'number', default: 5 }, 'abc'), 1, 'an unparseable number coerces, never refuses');
+    assert.strictEqual(one({ type: 'number' }), 0);
+    assert.strictEqual(one({ type: 'string', default: null }), '', 'a single type coerces its default too');
+    assert.strictEqual(one({ type: 'string', default: 'd' }, true), 'true');
+    assert.strictEqual(one({ type: 'boolean', default: true }, 'false'), false);
+    assert.deepStrictEqual(one({ type: 'array', default: [] }, 'a, b,,c'), ['a', 'b', 'c']);
+    assert.strictEqual(one({ type: 'object', default: {} }, 'x'), undefined, 'a non-object is dropped');
+    assert.deepStrictEqual(one({ type: 'object', default: {} }, [1, 2]), [1, 2], 'an array is an object (typeof)');
+    assert.strictEqual(one({ type: 'object', default: null }), null);
+    assert.deepStrictEqual(one({ type: 'any', default: null }, { complex: [1] }), { complex: [1] });
+    assert.strictEqual(one({ type: 'number', default: 7 }, NaN), 7, 'a non-finite number takes the default');
+    assert.strictEqual(one({ type: 'number', default: 7 }, 'Infinity'), 7);
+    assert.strictEqual(one({ type: 'string', default: () => 'computed' }), 'computed', 'a function default runs');
+  });
 
-        // Object defaults are clones: a request never mutates the declaration's
-        const declaration = referenceSchema({ user: basicUser });
-        validate(declaration, { requiredField: 'x' }).data.objectField.mutated = true;
-        expect(validate(declaration, { requiredField: 'x' }).data.objectField).toEqual({ key: 'value' });
-      },
-    },
+  test('a-type-list-keeps-a-match-and-otherwise-takes-the-default', async () => {
+    const field = { type: ['string', 'number'], default: 'fallback' };
 
-    // ─── The vocabulary ───
+    assert.strictEqual(one(field, 'kept'), 'kept');
+    assert.strictEqual(one(field, 7), 7);
+    assert.strictEqual(one(field, true), 'fallback', 'no coercion across a list');
+    assert.strictEqual(one(field, NaN), 'fallback');
+    assert.strictEqual(one({ type: ['string', 'number'] }), undefined);
+  });
 
-    {
-      name: 'defaults-coerce-and-never-reject',
-      async run({ expect }) {
-        expect(one({ type: 'number', default: 5 }, '42')).toBe(42);
-        expect(one({ type: 'number', default: 5 }, 'abc'), 'an unparseable number coerces, never refuses').toBe(1);
-        expect(one({ type: 'number' })).toBe(0);
-        expect(one({ type: 'string', default: null }), 'a single type coerces its default too').toBe('');
-        expect(one({ type: 'string', default: 'd' }, true)).toBe('true');
-        expect(one({ type: 'boolean', default: true }, 'false')).toBe(false);
-        expect(one({ type: 'array', default: [] }, 'a, b,,c')).toEqual(['a', 'b', 'c']);
-        expect(one({ type: 'object', default: {} }, 'x'), 'a non-object is dropped').toBe(undefined);
-        expect(one({ type: 'object', default: {} }, [1, 2]), 'an array is an object (typeof)').toEqual([1, 2]);
-        expect(one({ type: 'object', default: null })).toBe(null);
-        expect(one({ type: 'any', default: null }, { complex: [1] })).toEqual({ complex: [1] });
-        expect(one({ type: 'number', default: 7 }, NaN), 'a non-finite number takes the default').toBe(7);
-        expect(one({ type: 'number', default: 7 }, 'Infinity')).toBe(7);
-        expect(one({ type: 'string', default: () => 'computed' }), 'a function default runs').toBe('computed');
-      },
-    },
+  test('bounds-clamp-numbers-and-truncate-strings-and-arrays', async () => {
+    assert.strictEqual(one({ type: 'number', default: 50, min: 10, max: 100 }, 5), 10);
+    assert.strictEqual(one({ type: 'number', default: 50, min: 10, max: 100 }, 200), 100);
+    assert.strictEqual(one({ type: 'number', default: 5 }, -10), -10, 'no declared min, no floor');
+    assert.strictEqual(one({ type: 'number', default: 5, max: 0 }, 3), 0, 'a declared 0 is a real bound');
+    assert.strictEqual(one({ type: 'string', default: '', max: 3 }, 'abcdef'), 'abc');
+    assert.deepStrictEqual(one({ type: 'array', default: [], max: 2 }, [1, 2, 3]), [1, 2]);
+  });
 
-    {
-      name: 'a-type-list-keeps-a-match-and-otherwise-takes-the-default',
-      async run({ expect }) {
-        const field = { type: ['string', 'number'], default: 'fallback' };
+  test('min-refuses-short-strings-and-arrays-sent-or-defaulted', async () => {
+    assert.strictEqual(one({ type: 'string', default: '', min: 1 }), 'refused: Invalid settings {v}: must be at least 1 character');
+    assert.strictEqual(one({ type: 'string', default: '', min: 2 }, 'a'), 'refused: Invalid settings {v}: must be at least 2 characters');
+    assert.strictEqual(one({ type: 'array', default: [], min: 2 }, ['solo']), 'refused: Invalid settings {v}: must have at least 2 items');
+    assert.strictEqual(one({ type: 'string', default: '', min: 1 }, 'ok'), 'ok');
+  });
 
-        expect(one(field, 'kept')).toBe('kept');
-        expect(one(field, 7)).toBe(7);
-        expect(one(field, true), 'no coercion across a list').toBe('fallback');
-        expect(one(field, NaN)).toBe('fallback');
-        expect(one({ type: ['string', 'number'] })).toBe(undefined);
-      },
-    },
+  test('enum-and-pattern-judge-only-sent-values', async () => {
+    const mode = { type: 'string', enum: ['quick', 'full'], default: 'quick' };
 
-    {
-      name: 'bounds-clamp-numbers-and-truncate-strings-and-arrays',
-      async run({ expect }) {
-        expect(one({ type: 'number', default: 50, min: 10, max: 100 }, 5)).toBe(10);
-        expect(one({ type: 'number', default: 50, min: 10, max: 100 }, 200)).toBe(100);
-        expect(one({ type: 'number', default: 5 }, -10), 'no declared min, no floor').toBe(-10);
-        expect(one({ type: 'number', default: 5, max: 0 }, 3), 'a declared 0 is a real bound').toBe(0);
-        expect(one({ type: 'string', default: '', max: 3 }, 'abcdef')).toBe('abc');
-        expect(one({ type: 'array', default: [], max: 2 }, [1, 2, 3])).toEqual([1, 2]);
-      },
-    },
+    assert.strictEqual(one(mode, 'full'), 'full');
+    assert.strictEqual(one(mode), 'quick');
+    assert.strictEqual(one(mode, 'banana'), 'refused: Invalid settings {v}: must be one of [quick, full]');
+    assert.strictEqual(one({ type: 'string', enum: ['a'], default: null }), '', 'an absent field is never judged');
 
-    {
-      name: 'min-refuses-short-strings-and-arrays-sent-or-defaulted',
-      async run({ expect }) {
-        expect(one({ type: 'string', default: '', min: 1 })).toBe('refused: Invalid settings {v}: must be at least 1 character');
-        expect(one({ type: 'string', default: '', min: 2 }, 'a')).toBe('refused: Invalid settings {v}: must be at least 2 characters');
-        expect(one({ type: 'array', default: [], min: 2 }, ['solo'])).toBe('refused: Invalid settings {v}: must have at least 2 items');
-        expect(one({ type: 'string', default: '', min: 1 }, 'ok')).toBe('ok');
-      },
-    },
+    const zip = { type: 'string', pattern: /^\d{5}$/g };
+    assert.strictEqual(one(zip, '12345'), '12345');
+    assert.strictEqual(one(zip, '12345'), '12345', 'a global flag keeps no state between requests');
+    assert.strictEqual(one(zip, 'abc'), 'refused: Invalid settings {v}: must match /^\\d{5}$/g');
+  });
 
-    {
-      name: 'enum-and-pattern-judge-only-sent-values',
-      async run({ expect }) {
-        const mode = { type: 'string', enum: ['quick', 'full'], default: 'quick' };
+  test('required-reads-the-raw-input-and-never-pairs-with-default', async () => {
+    const field = { type: 'string', required: true };
 
-        expect(one(mode, 'full')).toBe('full');
-        expect(one(mode)).toBe('quick');
-        expect(one(mode, 'banana')).toBe('refused: Invalid settings {v}: must be one of [quick, full]');
-        expect(one({ type: 'string', enum: ['a'], default: null }), 'an absent field is never judged').toBe('');
+    assert.strictEqual(one(field), 'refused: Required key {v} is missing in settings');
+    assert.strictEqual(one(field, ''), 'refused: Required key {v} is missing in settings', "'' counts as missing");
+    assert.strictEqual(one(field, null), '', 'null passes, then coerces');
+    assert.strictEqual(one({ type: 'boolean', required: true }, false), false);
 
-        const zip = { type: 'string', pattern: /^\d{5}$/g };
-        expect(one(zip, '12345')).toBe('12345');
-        expect(one(zip, '12345'), 'a global flag keeps no state between requests').toBe('12345');
-        expect(one(zip, 'abc')).toBe('refused: Invalid settings {v}: must match /^\\d{5}$/g');
-      },
-    },
+    // The footgun: a required field's default could never apply, so it throws by name
+    const footgun = thrownBy(() => validate({ action: { type: 'string', required: true, default: 'x' } }, {}));
+    assert.match(footgun.message, /Invalid schema at "action": `required` never pairs with `default`/);
 
-    {
-      name: 'required-reads-the-raw-input-and-never-pairs-with-default',
-      async run({ expect }) {
-        const field = { type: 'string', required: true };
+    const computed = thrownBy(() => validate({ a: { type: 'string', required: () => true } }, {}));
+    assert.match(computed.message, /`required` is a boolean/);
+  });
 
-        expect(one(field)).toBe('refused: Required key {v} is missing in settings');
-        expect(one(field, ''), "'' counts as missing").toBe('refused: Required key {v} is missing in settings');
-        expect(one(field, null), 'null passes, then coerces').toBe('');
-        expect(one({ type: 'boolean', required: true }, false)).toBe(false);
+  test('a-forced-value-wins-over-input-and-default', async () => {
+    assert.strictEqual(one({ type: 'number', value: 0 }, 99), 0);
+    assert.strictEqual(one({ type: 'string', default: 'd', value: 'forced' }), 'forced');
+    assert.strictEqual(one({ type: 'number', max: 10, value: 42 }, 999), 42, 'value applies after bounds');
+  });
 
-        // The footgun: a required field's default could never apply, so it throws by name
-        const footgun = thrownBy(() => validate({ action: { type: 'string', required: true, default: 'x' } }, {}));
-        expect(footgun.message).toMatch(/Invalid schema at "action": `required` never pairs with `default`/);
+  test('nested-fields-and-array-items-carry-their-own-limits', async () => {
+    const declaration = {
+      address: { type: 'object', default: {}, fields: {
+        city: { type: 'string', default: '', max: 3 },
+        zip: { type: 'string', required: true },
+      } },
+      tags: { type: 'array', of: { type: 'string', max: 2 }, default: [], max: 2 },
+      rows: { type: 'array', default: [], of: { type: 'object', fields: { n: { type: 'number', min: 1 } } } },
+    };
 
-        const computed = thrownBy(() => validate({ a: { type: 'string', required: () => true } }, {}));
-        expect(computed.message).toMatch(/`required` is a boolean/);
-      },
-    },
+    assert.deepStrictEqual(validate(declaration, {
+      address: { city: 'Springfield', zip: 90210, evil: 1 },
+      tags: ['abc', 7, 'z'],
+      rows: [{ n: -3, evil: 1 }, 'garbage'],
+    }).data, {
+      address: { city: 'Spr', zip: '90210' },
+      tags: ['ab', '7'],
+      rows: [{ n: 1 }, { n: 1 }],
+    });
 
-    {
-      name: 'a-forced-value-wins-over-input-and-default',
-      async run({ expect }) {
-        expect(one({ type: 'number', value: 0 }, 99)).toBe(0);
-        expect(one({ type: 'string', default: 'd', value: 'forced' })).toBe('forced');
-        expect(one({ type: 'number', max: 10, value: 42 }, 999), 'value applies after bounds').toBe(42);
-      },
-    },
+    assert.strictEqual(validate(declaration, {}).error, 'Required key {address.zip} is missing in settings');
+    assert.strictEqual(validate(declaration, { address: 'garbage' }).error, 'Required key {address.zip} is missing in settings');
+    assert.strictEqual(validate({ tags: { type: 'array', of: { type: 'string', min: 2 } } }, { tags: ['ok', 'x'] }).error, 'Invalid settings {tags.1}: must be at least 2 characters');
+  });
 
-    {
-      name: 'nested-fields-and-array-items-carry-their-own-limits',
-      async run({ expect }) {
-        const declaration = {
-          address: { type: 'object', default: {}, fields: {
-            city: { type: 'string', default: '', max: 3 },
-            zip: { type: 'string', required: true },
-          } },
-          tags: { type: 'array', of: { type: 'string', max: 2 }, default: [], max: 2 },
-          rows: { type: 'array', default: [], of: { type: 'object', fields: { n: { type: 'number', min: 1 } } } },
-        };
+  test('path-ids-come-from-the-request-path-alone', async () => {
+    assert.deepStrictEqual(pathParams('/items/abc', 'items'), ['abc']);
+    assert.deepStrictEqual(pathParams('/omega/items/abc/7', 'items'), ['abc', '7']);
+    assert.deepStrictEqual(pathParams('/abc', 'items'), ['abc'], 'a function called at its own root: every segment is an id');
+    assert.deepStrictEqual(pathParams('/omega/test/schema', 'test/schema'), []);
 
-        expect(validate(declaration, {
-          address: { city: 'Springfield', zip: 90210, evil: 1 },
-          tags: ['abc', 7, 'z'],
-          rows: [{ n: -3, evil: 1 }, 'garbage'],
-        }).data).toEqual({
-          address: { city: 'Spr', zip: '90210' },
-          tags: ['ab', '7'],
-          rows: [{ n: 1 }, { n: 1 }],
-        });
+    const declaration = { id: { type: 'string', path: true, required: true }, page: { type: 'string', path: true } };
 
-        expect(validate(declaration, {}).error).toBe('Required key {address.zip} is missing in settings');
-        expect(validate(declaration, { address: 'garbage' }).error).toBe('Required key {address.zip} is missing in settings');
-        expect(validate({ tags: { type: 'array', of: { type: 'string', min: 2 } } }, { tags: ['ok', 'x'] }).error).toBe('Invalid settings {tags.1}: must be at least 2 characters');
-      },
-    },
+    assert.deepStrictEqual(validate(declaration, { id: 'sent-in-body' }, { pathParams: ['abc', '2'] }).data, { id: 'abc', page: '2' });
+    assert.strictEqual(validate(declaration, { id: 'sent-in-body' }).error, 'Required key {id} is missing in settings', 'the caller cannot set a path id');
 
-    {
-      name: 'path-ids-come-from-the-request-path-alone',
-      async run({ expect }) {
-        expect(pathParams('/items/abc', 'items')).toEqual(['abc']);
-        expect(pathParams('/omega/items/abc/7', 'items')).toEqual(['abc', '7']);
-        expect(pathParams('/abc', 'items'), 'a function called at its own root: every segment is an id').toEqual(['abc']);
-        expect(pathParams('/omega/test/schema', 'test/schema')).toEqual([]);
+    const nested = thrownBy(() => validate({ o: { type: 'object', fields: { id: { type: 'string', path: true } } } }, {}));
+    assert.match(nested.message, /Invalid schema at "o\.id": `path` is `true` on a top-level field/);
+  });
 
-        const declaration = { id: { type: 'string', path: true, required: true }, page: { type: 'string', path: true } };
+  test('a-malformed-declaration-throws-naming-the-field', async () => {
+    assert.match(thrownBy(() => validate({ a: { type: 'string', defualt: 'x' } }, {})).message, /"a": unknown key\(s\) defualt/);
+    assert.match(thrownBy(() => validate({ a: { type: 'text' } }, {})).message, /"a": `type` must be one of/);
+    assert.match(thrownBy(() => validate({ a: { default: 1 } }, {})).message, /"a": `type` must be one of/);
+    assert.match(thrownBy(() => validate({ a: { type: 'string', of: { type: 'string' } } }, {})).message, /`of` belongs to `type: 'array'`/);
+    assert.match(thrownBy(() => validate({ a: { type: 'array', fields: {} } }, {})).message, /`fields` belongs to `type: 'object'`/);
+    assert.match(thrownBy(() => validate({ a: 'string' }, {})).message, /"a": a field is a plain object/);
+  });
 
-        expect(validate(declaration, { id: 'sent-in-body' }, { pathParams: ['abc', '2'] }).data).toEqual({ id: 'abc', page: '2' });
-        expect(validate(declaration, { id: 'sent-in-body' }).error, 'the caller cannot set a path id').toBe('Required key {id} is missing in settings');
+  // ─── The service: schema file resolution ───
+  test('the-method-file-wins-over-index-and-index-is-the-fallback', async () => {
+    const dir = schemaDir({
+      'thing/post.js': NAME_SCHEMA.replace('%LABEL%', 'from-post'),
+      'thing/index.js': NAME_SCHEMA.replace('%LABEL%', 'from-index'),
+    });
 
-        const nested = thrownBy(() => validate({ o: { type: 'object', fields: { id: { type: 'string', path: true } } } }, {}));
-        expect(nested.message).toMatch(/Invalid schema at "o\.id": `path` is `true` on a top-level field/);
-      },
-    },
+    assert.strictEqual(new Settings(makeCtx({ method: 'POST' })).resolve({ dir, schema: 'thing' }).name, 'from-post');
+    assert.strictEqual(new Settings(makeCtx({ method: 'DELETE' })).resolve({ dir, schema: 'thing' }).name, 'from-index');
+    assert.strictEqual(new Settings(makeCtx({ method: 'GET' })).resolve({ dir, schema: 'thing.js' }).name, 'from-index', 'a .js suffix is tolerated');
+  });
 
-    {
-      name: 'a-malformed-declaration-throws-naming-the-field',
-      async run({ expect }) {
-        expect(thrownBy(() => validate({ a: { type: 'string', defualt: 'x' } }, {})).message).toMatch(/"a": unknown key\(s\) defualt/);
-        expect(thrownBy(() => validate({ a: { type: 'text' } }, {})).message).toMatch(/"a": `type` must be one of/);
-        expect(thrownBy(() => validate({ a: { default: 1 } }, {})).message).toMatch(/"a": `type` must be one of/);
-        expect(thrownBy(() => validate({ a: { type: 'string', of: { type: 'string' } } }, {})).message).toMatch(/`of` belongs to `type: 'array'`/);
-        expect(thrownBy(() => validate({ a: { type: 'array', fields: {} } }, {})).message).toMatch(/`fields` belongs to `type: 'object'`/);
-        expect(thrownBy(() => validate({ a: 'string' }, {})).message).toMatch(/"a": a field is a plain object/);
-      },
-    },
+  test('neither-file-present-is-an-honest-500-naming-both-paths', async () => {
+    const dir = schemaDir({ 'other/index.js': NAME_SCHEMA.replace('%LABEL%', 'x') });
+    const thrown = thrownBy(() => new Settings(makeCtx({ method: 'PATCH' })).resolve({ dir, schema: 'thing' }));
 
-    // ─── The service: schema file resolution ───
+    assert.strictEqual(thrown.code, 500);
+    assert.match(thrown.message, /No schema for PATCH request: expected thing\/patch\.js or thing\/index\.js/);
+  });
 
-    {
-      name: 'the-method-file-wins-over-index-and-index-is-the-fallback',
-      async run({ expect }) {
-        const dir = schemaDir({
-          'thing/post.js': NAME_SCHEMA.replace('%LABEL%', 'from-post'),
-          'thing/index.js': NAME_SCHEMA.replace('%LABEL%', 'from-index'),
-        });
+  // The masking guard: a schema file that EXISTS but throws, or whose own
+  // import fails (ERR_MODULE_NOT_FOUND too, its message naming the schema
+  // file), surfaces its own error, never the index fallback
+  test('a-broken-schema-file-surfaces-its-own-error', async () => {
+    const index = NAME_SCHEMA.replace('%LABEL%', 'from-index');
+    const throwing = schemaDir({ 'thing/post.js': 'throw new Error("the schema itself is broken");\nexport default () => ({});', 'thing/index.js': index });
+    const innerRequire = schemaDir({ 'thing/post.js': 'import "a-package-that-does-not-exist";\nexport default () => ({});', 'thing/index.js': index });
+    const brokenIndex = schemaDir({ 'thing/index.js': 'import "another-package-that-does-not-exist";\nexport default () => ({});' });
 
-        expect(new Settings(makeCtx({ method: 'POST' })).resolve({ dir, schema: 'thing' }).name).toBe('from-post');
-        expect(new Settings(makeCtx({ method: 'DELETE' })).resolve({ dir, schema: 'thing' }).name).toBe('from-index');
-        expect(new Settings(makeCtx({ method: 'GET' })).resolve({ dir, schema: 'thing.js' }).name, 'a .js suffix is tolerated').toBe('from-index');
-      },
-    },
+    assert.strictEqual(thrownBy(() => new Settings(makeCtx()).resolve({ dir: throwing, schema: 'thing' })).message, 'the schema itself is broken');
 
-    {
-      name: 'neither-file-present-is-an-honest-500-naming-both-paths',
-      async run({ expect }) {
-        const dir = schemaDir({ 'other/index.js': NAME_SCHEMA.replace('%LABEL%', 'x') });
-        const thrown = thrownBy(() => new Settings(makeCtx({ method: 'PATCH' })).resolve({ dir, schema: 'thing' }));
+    const inner = thrownBy(() => new Settings(makeCtx()).resolve({ dir: innerRequire, schema: 'thing' }));
+    assert.strictEqual(inner.code, 'ERR_MODULE_NOT_FOUND');
+    assert.match(inner.message, /a-package-that-does-not-exist/);
 
-        expect(thrown.code).toBe(500);
-        expect(thrown.message).toMatch(/No schema for PATCH request: expected thing\/patch\.js or thing\/index\.js/);
-      },
-    },
+    const broken = thrownBy(() => new Settings(makeCtx()).resolve({ dir: brokenIndex, schema: 'thing' }));
+    assert.match(broken.message, /another-package-that-does-not-exist/);
+  });
 
-    {
-      // The masking guard: a schema file that EXISTS but throws, or whose own
-      // import fails (ERR_MODULE_NOT_FOUND too, its message naming the schema
-      // file), surfaces its own error, never the index fallback
-      name: 'a-broken-schema-file-surfaces-its-own-error',
-      async run({ expect }) {
-        const index = NAME_SCHEMA.replace('%LABEL%', 'from-index');
-        const throwing = schemaDir({ 'thing/post.js': 'throw new Error("the schema itself is broken");\nexport default () => ({});', 'thing/index.js': index });
-        const innerRequire = schemaDir({ 'thing/post.js': 'import "a-package-that-does-not-exist";\nexport default () => ({});', 'thing/index.js': index });
-        const brokenIndex = schemaDir({ 'thing/index.js': 'import "another-package-that-does-not-exist";\nexport default () => ({});' });
+  test('a-schema-that-returns-no-declaration-is-a-500-and-a-refusal-a-400', async () => {
+    const dir = schemaDir({
+      'none/post.js': 'export default () => null;',
+      'strict/post.js': 'export default () => ({ email: { type: \'string\', required: true } });',
+    });
 
-        expect(thrownBy(() => new Settings(makeCtx()).resolve({ dir: throwing, schema: 'thing' })).message).toBe('the schema itself is broken');
+    const none = thrownBy(() => new Settings(makeCtx()).resolve({ dir, schema: 'none' }));
+    assert.strictEqual(none.code, 500);
+    assert.strictEqual(none.message, 'Invalid schema none: the schema function must return a plain field declaration');
 
-        const inner = thrownBy(() => new Settings(makeCtx()).resolve({ dir: innerRequire, schema: 'thing' }));
-        expect(inner.code).toBe('ERR_MODULE_NOT_FOUND');
-        expect(inner.message).toMatch(/a-package-that-does-not-exist/);
+    const refused = thrownBy(() => new Settings(makeCtx()).resolve({ dir, schema: 'strict' }));
+    assert.strictEqual(refused.code, 400);
+    assert.strictEqual(refused.message, 'Required key {email} is missing in settings');
+  });
 
-        const broken = thrownBy(() => new Settings(makeCtx()).resolve({ dir: brokenIndex, schema: 'thing' }));
-        expect(broken.message).toMatch(/another-package-that-does-not-exist/);
-      },
-    },
-
-    {
-      name: 'a-schema-that-returns-no-declaration-is-a-500-and-a-refusal-a-400',
-      async run({ expect }) {
-        const dir = schemaDir({
-          'none/post.js': 'export default () => null;',
-          'strict/post.js': 'export default () => ({ email: { type: \'string\', required: true } });',
-        });
-
-        const none = thrownBy(() => new Settings(makeCtx()).resolve({ dir, schema: 'none' }));
-        expect(none.code).toBe(500);
-        expect(none.message).toBe('Invalid schema none: the schema function must return a plain field declaration');
-
-        const refused = thrownBy(() => new Settings(makeCtx()).resolve({ dir, schema: 'strict' }));
-        expect(refused.code).toBe(400);
-        expect(refused.message).toBe('Required key {email} is missing in settings');
-      },
-    },
-
-    // ─── The service: the context and the splits ───
-
-    {
-      name: 'the-schema-receives-the-raw-parts-by-name-and-the-declaration-is-kept',
-      async run({ expect }) {
-        const dir = schemaDir({
-          'echo/post.js': `export default (context) => {
+  // ─── The service: the context and the splits ───
+  test('the-schema-receives-the-raw-parts-by-name-and-the-declaration-is-kept', async () => {
+    const dir = schemaDir({
+      'echo/post.js': `export default (context) => {
             global.__omegaSchemaContext = context;
             return { html: { type: 'string', default: '', sanitize: false }, title: { type: 'string', default: '' } };
           };`,
-        });
-        const request = { body: { a: 1 }, query: { q: '2' }, path: '/echo', headers: { h: 'x' }, geolocation: { country: 'US' } };
-        const settings = new Settings(makeCtx(request, premiumUser));
+    });
+    const request = { body: { a: 1 }, query: { q: '2' }, path: '/echo', headers: { h: 'x' }, geolocation: { country: 'US' } };
+    const settings = new Settings(makeCtx(request, premiumUser));
 
-        settings.resolve({ dir, schema: 'echo' });
-        const context = global.__omegaSchemaContext;
-        delete global.__omegaSchemaContext;
+    settings.resolve({ dir, schema: 'echo' });
+    const context = global.__omegaSchemaContext;
+    delete global.__omegaSchemaContext;
 
-        expect(Object.keys(context).sort()).toEqual(['body', 'geolocation', 'headers', 'method', 'path', 'query', 'user']);
-        expect(context.user, 'the User instance itself').toBe(premiumUser);
-        expect(context.user.plan, 'getters, never raw').toBe('pro');
-        expect([context.body, context.query, context.path, context.method, context.headers, context.geolocation]).toEqual([request.body, request.query, '/echo', 'POST', request.headers, request.geolocation]);
-        expect(settings.declaration.html.sanitize, 'the sanitize pass reads the declaration').toBe(false);
-      },
-    },
+    assert.deepStrictEqual(Object.keys(context).sort(), ['body', 'geolocation', 'headers', 'method', 'path', 'query', 'user']);
+    assert.strictEqual(context.user, premiumUser, 'the User instance itself');
+    assert.strictEqual(context.user.plan, 'pro', 'getters, never raw');
+    assert.deepStrictEqual([context.body, context.query, context.path, context.method, context.headers, context.geolocation], [request.body, request.query, '/echo', 'POST', request.headers, request.geolocation]);
+    assert.strictEqual(settings.declaration.html.sanitize, false, 'the sanitize pass reads the declaration');
+  });
 
-    {
-      name: 'split-on-plan',
-      async run({ expect }) {
-        const input = { requiredField: 'x', planBasedLimit: 500, premiumOnlyField: 'mine' };
+  test('split-on-plan', async () => {
+    const input = { requiredField: 'x', planBasedLimit: 500, premiumOnlyField: 'mine' };
 
-        const basic = validate(referenceSchema({ user: basicUser }), input).data;
-        expect(basic.planBasedLimit).toBe(100);
-        expect('premiumOnlyField' in basic).toBe(false);
+    const basic = validate(referenceSchema({ user: basicUser }), input).data;
+    assert.strictEqual(basic.planBasedLimit, 100);
+    assert.strictEqual('premiumOnlyField' in basic, false);
 
-        const premium = validate(referenceSchema({ user: premiumUser }), { ...input, conditionalRequired: 'yes' }).data;
-        expect(premium.planBasedLimit, 'premium max 1000').toBe(500);
-        expect(premium.premiumOnlyField).toBe('mine');
-        expect(validate(referenceSchema({ user: premiumUser }), input).error).toBe('Required key {conditionalRequired} is missing in settings');
-      },
-    },
+    const premium = validate(referenceSchema({ user: premiumUser }), { ...input, conditionalRequired: 'yes' }).data;
+    assert.strictEqual(premium.planBasedLimit, 500, 'premium max 1000');
+    assert.strictEqual(premium.premiumOnlyField, 'mine');
+    assert.strictEqual(validate(referenceSchema({ user: premiumUser }), input).error, 'Required key {conditionalRequired} is missing in settings');
+  });
 
-    {
-      name: 'split-on-query-path-method-and-header',
-      async run({ expect }) {
-        const dir = schemaDir({
-          'items/index.js': `export default ({ query, path, method, headers }) => {
+  test('split-on-query-path-method-and-header', async () => {
+    const dir = schemaDir({
+      'items/index.js': `export default ({ query, path, method, headers }) => {
             const fields = {
               id: { type: 'string', path: true },
               tags: { type: 'array', default: [], max: 2 },
@@ -415,23 +339,21 @@ module.exports = defineCases({
             if (headers['x-mode'] === 'full') fields.mode.enum = ['full'];
             return fields;
           };`,
-        });
-        const run = (request) => {
-          const ctx = makeCtx({ path: '/items/abc', ...request, data: { ...request.body, ...request.query } });
-          try {
-            return new Settings(ctx).resolve({ dir, schema: 'items' });
-          } catch (e) {
-            return e.message;
-          }
-        };
-        const tags = ['a', 'b', 'c'];
+    });
+    const run = (request) => {
+      const ctx = makeCtx({ path: '/items/abc', ...request, data: { ...request.body, ...request.query } });
+      try {
+        return new Settings(ctx).resolve({ dir, schema: 'items' });
+      } catch (e) {
+        return e.message;
+      }
+    };
+    const tags = ['a', 'b', 'c'];
 
-        expect(run({ body: { tags, total: 9 } })).toEqual({ id: 'abc', tags: ['a', 'b'], total: 0, note: '', mode: 'quick' });
-        expect(run({ body: { tags }, query: { bulk: 'true' } }).tags, 'query split').toEqual(tags);
-        expect(run({ path: '/items/admin', body: { total: 9 } }).total, 'path split').toBe(9);
-        expect(run({ method: 'PUT', body: {} }), 'method split').toBe('Required key {note} is missing in settings');
-        expect(run({ headers: { 'x-mode': 'full' }, body: { mode: 'quick' } }), 'header split').toBe('Invalid settings {mode}: must be one of [full]');
-      },
-    },
-  ],
+    assert.deepStrictEqual(run({ body: { tags, total: 9 } }), { id: 'abc', tags: ['a', 'b'], total: 0, note: '', mode: 'quick' });
+    assert.deepStrictEqual(run({ body: { tags }, query: { bulk: 'true' } }).tags, tags, 'query split');
+    assert.strictEqual(run({ path: '/items/admin', body: { total: 9 } }).total, 9, 'path split');
+    assert.strictEqual(run({ method: 'PUT', body: {} }), 'Required key {note} is missing in settings', 'method split');
+    assert.strictEqual(run({ headers: { 'x-mode': 'full' }, body: { mode: 'quick' } }), 'Invalid settings {mode}: must be one of [full]', 'header split');
+  });
 });

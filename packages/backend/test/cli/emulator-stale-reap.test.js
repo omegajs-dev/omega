@@ -1,30 +1,23 @@
 /**
- * Test: a previous boot's leftovers are reaped from the record that named them
- * ([#721](https://github.com/Omega-JS-Stack/omega/issues/721)).
+ * Test: a previous boot's leftovers are reaped from the record that named them.
+ * The port-driven reaper never reaches the reload watcher (it binds nothing),
+ * and the next boot overwrites the record that names it, so the record is read
+ * and reaped from BEFORE it is overwritten. A recorded pid is a NUMBER the OS
+ * hands out again, so this suite is about the gate between that number and a
+ * signal: the `ps` read, the signal and the port probe are injected seams, and
+ * nothing real is signalled. The rows are real ones from a booted sandbox.
  *
- * The pre-boot reaper is PORT-driven: it only ever considers pids listening on
- * the ports this run wants. The reload watcher binds nothing at all, so it is
- * unreachable by construction — and the record that names it is overwritten by
- * the very next boot, so a run that died without teardown leaves a nodemon
- * nothing will ever name again. The record is therefore read, and reaped from,
- * BEFORE it is overwritten.
- *
- * Run: npx omega test backend:cli/emulator-stale-reap
- *
- * A recorded pid is a NUMBER, and the OS hands numbers out again. This suite is
- * about the gate that stands between that number and a signal, so every process
- * here is a fixture: the seam that reads a `ps` row, the seam that signals, and
- * the seam that probes a port are all injected, nothing is spawned, and nothing
- * real is ever signalled. The rows are real ones from a booted sandbox emulator.
+ * Run (from packages/backend): npm test -- test/cli/emulator-stale-reap.test.js
  */
-const os = require('os');
 const path = require('path');
 const childProcess = require('child_process');
 const { EventEmitter } = require('events');
 const jetpack = require('fs-jetpack');
 
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp, withEnv } = require('@omega.js/backend/test');
+const { portEnvNow } = require('../runner/_backend-target.js');
 
 const OURS = 'demo-sandbox-brand';
 
@@ -56,7 +49,7 @@ const EXPIRED_AT = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
  * @param {object} record - The record fields to write.
  */
 function commandWithRecord({ pids, rootPid, ports = {}, projectId = OURS, startedAt = new Date().toISOString() }) {
-  const projectDir = path.join(os.tmpdir(), `omega-stale-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const projectDir = mkTmp('omega-stale-');
   const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: {}, options: {} });
   const lines = [];
 
@@ -118,7 +111,7 @@ function processTable(table, afterTerm) {
  * classic map — the boot path resolves its ports from this file.
  */
 function makeProject() {
-  const projectDir = path.join(os.tmpdir(), `omega-stale-boot-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const projectDir = mkTmp('omega-stale-boot-');
   const base = 49000 + Math.floor(Math.random() * 8000);
   const names = ['auth', 'functions', 'firestore', 'database', 'hosting', 'storage', 'pubsub', 'ui'];
 
@@ -142,426 +135,339 @@ function fixtureChild() {
   return child;
 }
 
-/**
- * Run `fn` with the given fixture standing in for `child_process.spawn`.
- *
- * The boot reaches spawn through `cli/utils/spawn-shell.js`, which reads
- * `childProcess.spawn` at CALL time
- * ([#769](https://github.com/Omega-JS-Stack/omega/issues/769)) — so the stand-in
- * is installed for the DURATION of the boot (a load-time swap would be gone by
- * the time the boot ran, and the boot would spawn a real emulator), and it is
- * taken straight back out.
- * @param {Function} spawn - Stands in for child_process.spawn.
- * @param {Function} fn - What runs while it stands in.
- */
-async function withSpawn(spawn, fn) {
-  const realSpawn = childProcess.spawn;
+describe('emulator pre-boot reap of a stale pid record', () => {
+  test('a-dead-runs-orphaned-watcher-is-reaped-from-its-record', async () => {
+    // The defect: the watcher binds nothing, so the port reaper cannot see
+    // it, and this boot is about to overwrite the only file that names it.
+    const { command, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
+    const table = processTable({ 4002: { ppid: ORPHANED, command: NODEMON_WATCHER } });
 
-  childProcess.spawn = spawn;
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
 
-  try {
-    return await fn();
-  } finally {
-    childProcess.spawn = realSpawn;
-  }
-}
+      assert.deepStrictEqual(table.signalled(4002), ['SIGTERM'], 'the orphaned watcher is stopped by the record that named it');
+      assert.deepStrictEqual(table.signalled(4001), [], 'the root is already gone: nothing to signal');
+    } finally {
+      cleanup();
+    }
+  });
 
-module.exports = defineCases({
-  description: 'emulator pre-boot reap of a stale pid record',
-  type: 'group',
-  timeout: 30000,
+  test('a-recycled-pid-running-something-else-is-never-signalled', async () => {
+    // The number came back, attached to a stranger. The record says it is
+    // ours; the LIVE command line is the only thing that can disagree, and
+    // it does.
+    const { command, lines, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
+    const table = processTable({ 4002: { ppid: ORPHANED, command: STRANGER } });
 
-  tests: [
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signals, [], 'a recorded number now running a stranger is left alone');
+      assert.match(lines.join('\n'), /Left 1 recorded/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a-recycled-pid-on-another-brands-jar-is-left-alone', async () => {
+    // The harder recycling: the number came back as emulator machinery, so
+    // "is this a jar" passes. The jar names ITS project on its own command
+    // line, and it is not ours.
+    const { command, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
+    const table = processTable({ 4002: { ppid: ORPHANED, command: NEIGHBOUR_JAR } });
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signals, [], "another brand's live jar must survive our recorded number");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a-pid-whose-command-cannot-be-read-is-never-signalled', async () => {
+    // No command line is no evidence: the process is gone, or the read
+    // failed. Either way there is no proof of identity, so there is no
+    // kill order.
+    const { command, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
+    const table = processTable({});
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signals, [], 'a pid with no readable command is never signalled');
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('the-run-never-signals-itself', async () => {
+    // `omega emulator` matches the machinery signature by NAME, so a
+    // recorded number recycled onto this very process would read as a
+    // reapable leftover and the boot would SIGTERM itself.
+    const { command, cleanup } = commandWithRecord({ pids: [4001, process.pid], rootPid: 4001 });
+    const table = processTable({ [process.pid]: { ppid: process.ppid, command: 'node /omega/node_modules/.bin/omega emulator' } });
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signals, [], 'this process is never a reap target');
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a-live-root-means-the-record-is-not-stale', async () => {
+    // The record belongs to a run that is still UP. Its jars are that run's
+    // business, and this boot is a second stack beside it: reaping here
+    // would kill a live sibling emulator mid-session.
+    const { command, cleanup } = commandWithRecord({ pids: [4001, 4002, 4003], rootPid: 4001 });
+    const table = processTable({
+      4001: { ppid: 3999, command: FIREBASE_PARENT },
+      4002: { ppid: 4001, command: FIRESTORE_JAR },
+      4003: { ppid: 4001, command: PUBSUB_JAR },
+    });
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signals, [], 'a record whose root is alive is a LIVE record, not a leftover');
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a-record-with-no-root-pid-is-not-a-kill-order', async () => {
+    // Staleness is proved by the ROOT, and a record that never named one
+    // proves nothing. Read as "no root answering", a rootPid-less record
+    // over a LIVE stack of this very project reads as pure leftovers, and
+    // the reap takes the running firebase parent and its jars with it.
+    const { command, cleanup } = commandWithRecord({ pids: [4001, 4002, 4003], rootPid: undefined });
+    const table = processTable({
+      4001: { ppid: 3999, command: FIREBASE_PARENT },
+      4002: { ppid: 4001, command: FIRESTORE_JAR },
+      4003: { ppid: 4001, command: PUBSUB_JAR },
+    });
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signals, [], 'a record with no root pid supports no kill order');
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('an-expired-record-names-nobody', async () => {
+    // Past the record's age bound nothing proves the numbers still name the
+    // processes they named, so the record supports no pid at all: the
+    // same rule every other path reads it by.
+    const { command, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001, startedAt: EXPIRED_AT });
+    const table = processTable({ 4002: { ppid: ORPHANED, command: FIRESTORE_JAR } });
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signals, [], 'an expired record is not a kill order');
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('sigkill-escalates-only-while-the-identity-still-holds', async () => {
+    // The grace window is long enough for a pid to be freed and handed out
+    // again, and there is no apologising to a SIGKILL. 4002 takes the
+    // SIGTERM and the number comes back as a stranger; 4003 is still the
+    // jar it was, and gets the escalation.
+    const { command, lines, cleanup } = commandWithRecord({ pids: [4001, 4002, 4003], rootPid: 4001 });
+    const table = processTable(
+      { 4002: { ppid: ORPHANED, command: PUBSUB_JAR }, 4003: { ppid: ORPHANED, command: FIRESTORE_JAR } },
+      (pid, live) => live.set(pid, pid === 4002 ? { ppid: ORPHANED, command: STRANGER } : live.get(pid)),
+    );
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signalled(4002), ['SIGTERM'], 'a number recycled inside the grace window is not SIGKILLed');
+      assert.deepStrictEqual(table.signalled(4003), ['SIGTERM', 'SIGKILL'], 'a survivor that is still ours is taken');
+      // The count is what went DOWN, not what was ordered down: 4002 is
+      // spared here, so reporting it reaped would contradict the very next
+      // line of output.
+      assert.match(lines.join('\n'), /Reaped 1 recorded process left by a previous run \(1 needed SIGKILL\)/);
+      assert.match(lines.join('\n'), /Left 1 recorded pid alone/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a-recycled-pid-on-a-live-stacks-no-project-jar-is-left-alone', async () => {
+    // The pubsub emulator names no project, so a recycled number running the
+    // NEIGHBOUR brand's LIVE pubsub jar reads as our leftover on record
+    // membership alone. Its PARENT disagrees: that jar hangs off a firebase
+    // this record never heard of, while every survivor of the dead run is an orphan.
+    const { command, lines, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
+    const table = processTable({ 4002: { ppid: ANOTHER_STACKS_FIREBASE, command: PUBSUB_JAR } });
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signals, [], "another brand's live jar must survive our recorded number, project id or not");
+      assert.match(lines.join('\n'), /Left 1 recorded pid alone/);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a-jar-still-hanging-off-the-dead-run-is-reaped', async () => {
+    // The other half of the parent proof, so it cannot narrow to "orphans
+    // only": the `sh` root is gone but the firebase it spawned outlived it,
+    // and the jars still hang off THAT, a pid this very record names. The
+    // whole tree is the dead run's, and all of it is reapable.
+    const { command, cleanup } = commandWithRecord({ pids: [4001, 4002, 4003], rootPid: 4001 });
+    const table = processTable({
+      4002: { ppid: ORPHANED, command: FIREBASE_PARENT },
+      4003: { ppid: 4002, command: FIRESTORE_JAR },
+    });
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signalled(4002), ['SIGTERM'], "the dead run's own firebase parent is reaped");
+      assert.deepStrictEqual(table.signalled(4003), ['SIGTERM'], 'and so is the jar still parented to it');
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a-reap-waits-for-the-recorded-ports-to-come-back', async () => {
+    // A SIGKILLed JVM holds its listener a moment after kill() returns, and
+    // the allocator probes these very ports a few lines later. A reap here is
+    // BY PID, so the record's own map is the set to wait on, minus `https`:
+    // that port was the dead run's in-process TLS proxy, never a jar.
+    const { command, cleanup } = commandWithRecord({
+      pids: [4001, 4002],
+      rootPid: 4001,
+      ports: { firestore: 8080, hosting: 5443, https: 5002 },
+    });
+    const table = processTable({ 4002: { ppid: ORPHANED, command: FIRESTORE_JAR } });
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.signalled(4002), ['SIGTERM'], 'the recorded jar goes down');
+      assert.deepStrictEqual([...new Set(table.probed)].sort(), [5443, 8080], "the reaped record's ports are waited on, https excluded");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a-reap-that-took-nothing-waits-for-nothing', async () => {
+    // The wait is the price of a kill, not of a boot: a record that proved
+    // nothing reapable freed no port, so the allocator is not held up.
+    const { command, cleanup } = commandWithRecord({
+      pids: [4001, 4002],
+      rootPid: 4001,
+      ports: { firestore: 8080 },
+    });
+    const table = processTable({ 4002: { ppid: ORPHANED, command: STRANGER } });
+
+    try {
+      await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+
+      assert.deepStrictEqual(table.probed, [], 'nothing was reaped, so no port is waited on');
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('the-boot-path-reaps-the-stale-record-before-it-overwrites-it', async function (t) {
+    // Nothing else in this suite executes the CALL from startEmulators. This
+    // one drives the real boot path: the reap runs, it is handed the PREVIOUS
+    // record (the file this boot is about to replace), and the replacement
+    // happens after.
+    const { projectDir, cleanup } = makeProject();
+    const table = processTable({ 4002: { ppid: ORPHANED, command: NODEMON_WATCHER } });
+    const order = [];
+    const spawned = [];
+    let child = null;
+
+    // The one thing this boot may never do is spawn a real emulator: the
+    // fixture stands in for `spawn` itself, for as long as the boot runs.
+    const fixtureSpawn = (file, args) => {
+      spawned.push({ file, args });
+      child = fixtureChild();
+      // Emitted once the boot has attached its readiness handlers.
+      setImmediate(() => child.stdout.emit('data', Buffer.from('[fixture] All emulators ready\n')));
+      return child;
+    };
+
+    const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: { https: false, seed: false }, options: {} });
+    const reap = EmulatorCommand.prototype.reapStaleRecordedProcesses;
+
+    command.log = () => {};
+    command.logWarning = () => {};
+    command.ensureStaged = () => {};
+    command.startStageWatch = () => ({ close: () => {} });
+    // The machine-wide sweep and the port preflight both signal REAL pids
+    // on REAL ports: never run them from a test. This case is about the
+    // record-driven reap beside them.
+    command.reapMachineOrphans = async () => {};
+    command.preflightEmulatorPorts = async () => [];
+    command.reapStaleRecordedProcesses = function (ownership) {
+      order.push('reap');
+      return reap.call(this, ownership, table.seams);
+    };
+    command.writeEmulatorPidRecord = () => { order.push('record'); return []; };
+
+    jetpack.write(path.join(projectDir, '.temp', 'emulator-pids.json'), {
+      pids: [4001, 4002],
+      projectId: OURS,
+      rootPid: 4001,
+      ports: {},
+      startedAt: new Date().toISOString(),
+    });
+
+    try {
+      // spawn-shell reads `childProcess.spawn` at CALL time, so the mock stands for the boot alone.
+      // The boot publishes its OMEGA_*_PORT block into this process: each is put back after.
+      t.mock.method(childProcess, 'spawn', fixtureSpawn);
+      await withEnv(portEnvNow(), () => command.startEmulators({ https: false }));
+      t.mock.restoreAll();
+
+      assert.strictEqual(spawned.length, 1, 'the boot spawned exactly one child: the fixture, never a real emulator');
+      assert.deepStrictEqual(order, ['reap', 'record'], 'the stale record is reaped BEFORE this boot overwrites it');
+      assert.deepStrictEqual(table.signalled(4002), ['SIGTERM'], "the previous run's watcher is stopped by the boot path itself");
+    } finally {
+      // The child's close handler owns the log sink's timer.
+      if (child) child.emit('close', 0, null);
+      cleanup();
+    }
+  });
+
+  // The read primitive: `ps` exiting 1 is the one provable "gone". Any OTHER
+  // failure proves nothing and comes back TRUTHY, since the root gate turns a
+  // falsy root read into a kill order. The sentinel matches no identity
+  // proof, so a member read spares the pid instead of signalling on a guess.
+  test('an-unreadable-ps-reads-as-alive-never-as-gone', async (t) => {
     {
-      name: 'a-dead-runs-orphaned-watcher-is-reaped-from-its-record',
-      async run({ expect }) {
-        // The defect: the watcher binds nothing, so the port reaper cannot see
-        // it, and this boot is about to overwrite the only file that names it.
-        const { command, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
-        const table = processTable({ 4002: { ppid: ORPHANED, command: NODEMON_WATCHER } });
+      const gonePs = t.mock.method(childProcess, 'execSync', () => {
+        const gone = new Error('ps: no such process');
+        gone.status = 1;
+        throw gone;
+      });
+      assert.strictEqual(EmulatorCommand.readProcessInfo(4001), null, 'ps exiting 1 is the provable answer: the pid is gone');
+      gonePs.mock.restore();
 
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
+      t.mock.method(childProcess, 'execSync', () => {
+        throw new Error('spawn ps EAGAIN');
+      });
+      const unreadable = EmulatorCommand.readProcessInfo(4001);
 
-          expect(table.signalled(4002), 'the orphaned watcher is stopped by the record that named it').toEqual(['SIGTERM']);
-          expect(table.signalled(4001), 'the root is already gone — nothing to signal').toEqual([]);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'a-recycled-pid-running-something-else-is-never-signalled',
-      async run({ expect }) {
-        // The number came back, attached to a stranger. The record says it is
-        // ours; the LIVE command line is the only thing that can disagree, and
-        // it does.
-        const { command, lines, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
-        const table = processTable({ 4002: { ppid: ORPHANED, command: STRANGER } });
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signals, 'a recorded number now running a stranger is left alone').toEqual([]);
-          expect(lines.join('\n')).toMatch(/Left 1 recorded/);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'a-recycled-pid-on-another-brands-jar-is-left-alone',
-      async run({ expect }) {
-        // The harder recycling: the number came back as emulator machinery, so
-        // "is this a jar" passes. The jar names ITS project on its own command
-        // line, and it is not ours.
-        const { command, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
-        const table = processTable({ 4002: { ppid: ORPHANED, command: NEIGHBOUR_JAR } });
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signals, "another brand's live jar must survive our recorded number").toEqual([]);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'a-pid-whose-command-cannot-be-read-is-never-signalled',
-      async run({ expect }) {
-        // No command line is no evidence — the process is gone, or the read
-        // failed. Either way there is no proof of identity, so there is no
-        // kill order.
-        const { command, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
-        const table = processTable({});
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signals, 'a pid with no readable command is never signalled').toEqual([]);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'the-run-never-signals-itself',
-      async run({ expect }) {
-        // `omega emulator` matches the machinery signature by NAME, so a
-        // recorded number recycled onto this very process would read as a
-        // reapable leftover and the boot would SIGTERM itself.
-        const { command, cleanup } = commandWithRecord({ pids: [4001, process.pid], rootPid: 4001 });
-        const table = processTable({ [process.pid]: { ppid: process.ppid, command: 'node /omega/node_modules/.bin/omega emulator' } });
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signals, 'this process is never a reap target').toEqual([]);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'a-live-root-means-the-record-is-not-stale',
-      async run({ expect }) {
-        // The record belongs to a run that is still UP. Its jars are that run's
-        // business, and this boot is a second stack beside it — reaping here
-        // would kill a live sibling emulator mid-session.
-        const { command, cleanup } = commandWithRecord({ pids: [4001, 4002, 4003], rootPid: 4001 });
-        const table = processTable({
-          4001: { ppid: 3999, command: FIREBASE_PARENT },
-          4002: { ppid: 4001, command: FIRESTORE_JAR },
-          4003: { ppid: 4001, command: PUBSUB_JAR },
-        });
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signals, 'a record whose root is alive is a LIVE record, not a leftover').toEqual([]);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'a-record-with-no-root-pid-is-not-a-kill-order',
-      async run({ expect }) {
-        // Staleness is proved by the ROOT, and a record that never named one
-        // proves nothing. Read as "no root answering", a rootPid-less record
-        // over a LIVE stack of this very project reads as pure leftovers — and
-        // the reap takes the running firebase parent and its jars with it.
-        const { command, cleanup } = commandWithRecord({ pids: [4001, 4002, 4003], rootPid: undefined });
-        const table = processTable({
-          4001: { ppid: 3999, command: FIREBASE_PARENT },
-          4002: { ppid: 4001, command: FIRESTORE_JAR },
-          4003: { ppid: 4001, command: PUBSUB_JAR },
-        });
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signals, 'a record with no root pid supports no kill order').toEqual([]);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'an-expired-record-names-nobody',
-      async run({ expect }) {
-        // Past the record's age bound the numbers are no longer known to name
-        // the processes they named, so the record supports no pid at all — the
-        // same rule every other path reads it by.
-        const { command, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001, startedAt: EXPIRED_AT });
-        const table = processTable({ 4002: { ppid: ORPHANED, command: FIRESTORE_JAR } });
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signals, 'an expired record is not a kill order').toEqual([]);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'sigkill-escalates-only-while-the-identity-still-holds',
-      async run({ expect }) {
-        // The grace window is long enough for a pid to be freed and handed out
-        // again, and there is no apologising to a SIGKILL. 4002 takes the
-        // SIGTERM and the number comes back as a stranger; 4003 is still the
-        // jar it was, and gets the escalation.
-        const { command, lines, cleanup } = commandWithRecord({ pids: [4001, 4002, 4003], rootPid: 4001 });
-        const table = processTable(
-          { 4002: { ppid: ORPHANED, command: PUBSUB_JAR }, 4003: { ppid: ORPHANED, command: FIRESTORE_JAR } },
-          (pid, live) => live.set(pid, pid === 4002 ? { ppid: ORPHANED, command: STRANGER } : live.get(pid)),
-        );
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signalled(4002), 'a number recycled inside the grace window is not SIGKILLed').toEqual(['SIGTERM']);
-          expect(table.signalled(4003), 'a survivor that is still ours is taken').toEqual(['SIGTERM', 'SIGKILL']);
-          // The count is what went DOWN, not what was ordered down: 4002 is
-          // spared here, so reporting it reaped would contradict the very next
-          // line of output.
-          expect(lines.join('\n')).toMatch(/Reaped 1 recorded process left by a previous run \(1 needed SIGKILL\)/);
-          expect(lines.join('\n')).toMatch(/Left 1 recorded pid alone/);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'a-recycled-pid-on-a-live-stacks-no-project-jar-is-left-alone',
-      async run({ expect }) {
-        // The residual the project-id proof cannot reach: the pubsub emulator
-        // names no project at all, so a recycled number running the NEIGHBOUR
-        // brand's LIVE pubsub jar reads as our own leftover on record
-        // membership alone. Its PARENT is the thing that disagrees — that jar
-        // hangs off a firebase this record has never heard of, while every
-        // survivor of the dead run is an orphan
-        // ([#730](https://github.com/Omega-JS-Stack/omega/issues/730)).
-        const { command, lines, cleanup } = commandWithRecord({ pids: [4001, 4002], rootPid: 4001 });
-        const table = processTable({ 4002: { ppid: ANOTHER_STACKS_FIREBASE, command: PUBSUB_JAR } });
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signals, "another brand's live jar must survive our recorded number, project id or not").toEqual([]);
-          expect(lines.join('\n')).toMatch(/Left 1 recorded pid alone/);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'a-jar-still-hanging-off-the-dead-run-is-reaped',
-      async run({ expect }) {
-        // The other half of the parent proof, so it cannot narrow to "orphans
-        // only": the `sh` root is gone but the firebase it spawned outlived it,
-        // and the jars still hang off THAT — a pid this very record names. The
-        // whole tree is the dead run's, and all of it is reapable.
-        const { command, cleanup } = commandWithRecord({ pids: [4001, 4002, 4003], rootPid: 4001 });
-        const table = processTable({
-          4002: { ppid: ORPHANED, command: FIREBASE_PARENT },
-          4003: { ppid: 4002, command: FIRESTORE_JAR },
-        });
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signalled(4002), "the dead run's own firebase parent is reaped").toEqual(['SIGTERM']);
-          expect(table.signalled(4003), 'and so is the jar still parented to it').toEqual(['SIGTERM']);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'a-reap-waits-for-the-recorded-ports-to-come-back',
-      async run({ expect }) {
-        // A SIGKILLed JVM holds its listener for a moment after kill() returns
-        // and the allocator probes these very ports a few lines later — the
-        // same race the port-driven reaper answers. A reap here is BY PID, so
-        // the record's own map is the set to wait on. `https` is not part of
-        // it: that port belonged to the dead run's in-process TLS proxy, never
-        // to a jar this reap could take.
-        const { command, cleanup } = commandWithRecord({
-          pids: [4001, 4002],
-          rootPid: 4001,
-          ports: { firestore: 8080, hosting: 5443, https: 5002 },
-        });
-        const table = processTable({ 4002: { ppid: ORPHANED, command: FIRESTORE_JAR } });
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.signalled(4002), 'the recorded jar goes down').toEqual(['SIGTERM']);
-          expect([...new Set(table.probed)].sort(), "the reaped record's ports are waited on, https excluded").toEqual([5443, 8080]);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'a-reap-that-took-nothing-waits-for-nothing',
-      async run({ expect }) {
-        // The wait is the price of a kill, not of a boot: a record that proved
-        // nothing reapable freed no port, so the allocator is not held up.
-        const { command, cleanup } = commandWithRecord({
-          pids: [4001, 4002],
-          rootPid: 4001,
-          ports: { firestore: 8080 },
-        });
-        const table = processTable({ 4002: { ppid: ORPHANED, command: STRANGER } });
-
-        try {
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership(), table.seams);
-
-          expect(table.probed, 'nothing was reaped, so no port is waited on').toEqual([]);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'the-boot-path-reaps-the-stale-record-before-it-overwrites-it',
-      async run({ expect }) {
-        // Nothing else in this suite executes the CALL, so deleting the line in
-        // startEmulators left every case green. This one drives the real boot
-        // path: the reap runs, it is handed the PREVIOUS record (the file this
-        // boot is about to replace), and the replacement happens after
-        // ([#730](https://github.com/Omega-JS-Stack/omega/issues/730)).
-        const { projectDir, cleanup } = makeProject();
-        const table = processTable({ 4002: { ppid: ORPHANED, command: NODEMON_WATCHER } });
-        const order = [];
-        const spawned = [];
-        const portEnv = Object.keys(process.env).filter((key) => /^OMEGA_.*_PORT$/.test(key));
-        const priorEnv = Object.fromEntries(portEnv.map((key) => [key, process.env[key]]));
-        let child = null;
-
-        // The one thing this boot may never do is spawn a real emulator: the
-        // fixture stands in for `spawn` itself, for as long as the boot runs.
-        const fixtureSpawn = (file, args) => {
-          spawned.push({ file, args });
-          child = fixtureChild();
-          // Emitted once the boot has attached its readiness handlers.
-          setImmediate(() => child.stdout.emit('data', Buffer.from('[fixture] All emulators ready\n')));
-          return child;
-        };
-
-        const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: { https: false, seed: false }, options: {} });
-        const reap = EmulatorCommand.prototype.reapStaleRecordedProcesses;
-
-        command.log = () => {};
-        command.logWarning = () => {};
-        command.ensureStaged = () => {};
-        command.startStageWatch = () => ({ close: () => {} });
-        // The machine-wide sweep and the port preflight both signal REAL pids
-        // on REAL ports — never run them from a test. This case is about the
-        // record-driven reap beside them.
-        command.reapMachineOrphans = async () => {};
-        command.preflightEmulatorPorts = async () => [];
-        command.reapStaleRecordedProcesses = function (ownership) {
-          order.push('reap');
-          return reap.call(this, ownership, table.seams);
-        };
-        command.writeEmulatorPidRecord = () => { order.push('record'); return []; };
-
-        jetpack.write(path.join(projectDir, '.temp', 'emulator-pids.json'), {
-          pids: [4001, 4002],
-          projectId: OURS,
-          rootPid: 4001,
-          ports: {},
-          startedAt: new Date().toISOString(),
-        });
-
-        try {
-          await withSpawn(fixtureSpawn, () => command.startEmulators({ https: false }));
-
-          expect(spawned.length, 'the boot spawned exactly one child — the fixture, never a real emulator').toBe(1);
-          expect(order, 'the stale record is reaped BEFORE this boot overwrites it').toEqual(['reap', 'record']);
-          expect(table.signalled(4002), "the previous run's watcher is stopped by the boot path itself").toEqual(['SIGTERM']);
-        } finally {
-          // The child's close handler owns the log sink's timer.
-          if (child) child.emit('close', 0, null);
-          for (const key of Object.keys(process.env)) {
-            if (/^OMEGA_.*_PORT$/.test(key) && !(key in priorEnv)) delete process.env[key];
-          }
-          Object.assign(process.env, priorEnv);
-          cleanup();
-        }
-      },
-    },
-
-    // The read primitive itself (#730 review): `ps` exiting 1 is the one
-    // provable "gone". Any OTHER failure proves nothing — and it must come back
-    // TRUTHY, because the root gate turns a falsy root read into a kill order
-    // over the whole record. The sentinel also matches no identity proof, so a
-    // member read spares the pid instead of signalling on a guess.
-    {
-      name: 'an-unreadable-ps-reads-as-alive-never-as-gone',
-      async run({ expect }) {
-        const realExecSync = childProcess.execSync;
-
-        try {
-          childProcess.execSync = () => {
-            const gone = new Error('ps: no such process');
-            gone.status = 1;
-            throw gone;
-          };
-          expect(EmulatorCommand.readProcessInfo(4001), 'ps exiting 1 is the provable answer: the pid is gone').toBe(null);
-
-          childProcess.execSync = () => {
-            throw new Error('spawn ps EAGAIN');
-          };
-          const unreadable = EmulatorCommand.readProcessInfo(4001);
-
-          expect(unreadable, 'an exec failure is NOT proof of death — the root gate must read it as alive').toBeTruthy();
-          expect(!EmulatorCommand.isReapableRecordedProcess(
-              { pid: 4001, ppid: unreadable.ppid, command: unreadable.command },
-              { pids: [4001, 4002], rootPid: 4001, projectId: OURS },
-            ), 'the sentinel proves no identity, so a member read spares the pid').toBeTruthy();
-        } finally {
-          childProcess.execSync = realExecSync;
-        }
-      },
-    },
-  ],
+      assert.ok(unreadable, 'an exec failure is NOT proof of death: the root gate must read it as alive');
+      assert.ok(!EmulatorCommand.isReapableRecordedProcess(
+          { pid: 4001, ppid: unreadable.ppid, command: unreadable.command },
+          { pids: [4001, 4002], rootPid: 4001, projectId: OURS },
+        ), 'the sentinel proves no identity, so a member read spares the pid');
+    }
+  });
 });

@@ -9,140 +9,126 @@
  * Product-agnostic: resolves the first paid product from config.payment.products
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Payment journey: paid → invoice.payment_failed → suspended',
-  type: 'suite',
-  timeout: 30000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+describe('Payment journey: paid → invoice.payment_failed → suspended', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      name: 'setup-paid-subscription',
-      async run({ accounts, firestore, expect, state, config, http, waitFor, skip, payments }) {
-        const uid = accounts['journey-payments-failure'].uid;
+  test('setup-paid-subscription', step(async (t) => {
+    const { http, accounts, firestore, config, payments } = await emulator();
+    const uid = accounts['journey-payments-failure'].uid;
 
-        // Resolve first paid subscription product. If the brand has none configured,
-        // skip the entire journey — this is a config-gap, not a code failure.
-        const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
-        if (!paidProduct) {
-          skip('No paid subscription product configured in this brand');
-        }
+    // Resolve first paid subscription product. If the brand has none configured,
+    // skip the entire journey: this is a config-gap, not a code failure.
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    if (!paidProduct) {
+      return t.skip('No paid subscription product configured in this brand');
+    }
 
-        state.uid = uid;
-        state.paidProductId = paidProduct.id;
-        state.product = payments.products[paidProduct.id];
+    state.uid = uid;
+    state.paidProductId = paidProduct.id;
+    state.product = payments.products[paidProduct.id];
 
-        state.paidProductName = paidProduct.name;
+    state.paidProductName = paidProduct.name;
 
-        // Create subscription via test intent
-        const response = await http.as('journey-payments-failure').post('omega/payments/intent', {
-          provider: 'test',
-          productId: paidProduct.id,
-          frequency: state.product.frequency,
-        });
-        expect(response, 'Intent should succeed').toBeSuccess();
-        state.orderId = response.data.orderId;
+    // Create subscription via test intent
+    const response = await http.as('journey-payments-failure').post('omega/payments/intent', {
+      provider: 'test',
+      productId: paidProduct.id,
+      frequency: state.product.frequency,
+    });
+    assertSuccess(response, 'Intent should succeed');
+    state.orderId = response.data.orderId;
 
-        // Wait for subscription to activate
-        await waitFor(async () => {
-          const userDoc = await firestore.get(`users/${uid}`);
-          return userDoc?.subscription?.product?.id === paidProduct.id;
-        }, 15000, 500);
+    // Wait for subscription to activate
+    await t.waitFor(async () => {
+      const userDoc = await firestore.get(`users/${uid}`);
+      assert.ok(userDoc?.subscription?.product?.id === paidProduct.id);
+    }, { timeout: 15000, interval: 500 });
 
-        const userDoc = await firestore.get(`users/${uid}`);
-        expect(userDoc.subscription?.product?.id, `Should start as ${paidProduct.id}`).toBe(paidProduct.id);
-        expect(userDoc.subscription?.status, 'Should be active').toBe('active');
-        expect(userDoc.subscription?.payment?.orderId, 'Order ID should match intent').toBe(state.orderId);
+    const userDoc = await firestore.get(`users/${uid}`);
+    assert.strictEqual(userDoc.subscription?.product?.id, paidProduct.id, `Should start as ${paidProduct.id}`);
+    assert.strictEqual(userDoc.subscription?.status, 'active', 'Should be active');
+    assert.strictEqual(userDoc.subscription?.payment?.orderId, state.orderId, 'Order ID should match intent');
 
-        state.subscriptionId = userDoc.subscription.payment.resourceId;
-      },
-    },
+    state.subscriptionId = userDoc.subscription.payment.resourceId;
+  }));
 
-    {
-      name: 'send-invoice-payment-failed',
-      async run({ http, expect, state, config }) {
-        state.eventId = `_test-evt-journey-failure-${Date.now()}`;
+  test('send-invoice-payment-failed', step(async () => {
+    const { http, config } = await emulator();
+    state.eventId = `_test-evt-journey-failure-${Date.now()}`;
 
-        // Send invoice.payment_failed with subscription billing reason
-        // This tests the new parseWebhook routing: billing_reason=subscription_cycle → subscription category
-        const response = await http.as('none').post(`omega/payments/webhook?provider=test&key=${config.webhookKey}`, {
-          id: state.eventId,
-          type: 'invoice.payment_failed',
-          data: {
-            object: {
-              id: `in_test_failure_${Date.now()}`,
-              object: 'invoice',
-              billing_reason: 'subscription_cycle',
-              amount_due: 999,
-              amount_paid: 0,
-              status: 'open',
-              parent: {
-                subscription_details: {
-                  subscription: state.subscriptionId,
-                  metadata: { uid: state.uid, orderId: state.orderId },
-                },
-                type: 'subscription_details',
-              },
+    // Send invoice.payment_failed with subscription billing reason
+    // This tests the new parseWebhook routing: billing_reason=subscription_cycle → subscription category
+    const response = await http.as('none').post(`omega/payments/webhook?provider=test&key=${config.webhookKey}`, {
+      id: state.eventId,
+      type: 'invoice.payment_failed',
+      data: {
+        object: {
+          id: `in_test_failure_${Date.now()}`,
+          object: 'invoice',
+          billing_reason: 'subscription_cycle',
+          amount_due: 999,
+          amount_paid: 0,
+          status: 'open',
+          parent: {
+            subscription_details: {
+              subscription: state.subscriptionId,
+              metadata: { uid: state.uid, orderId: state.orderId },
             },
+            type: 'subscription_details',
           },
-        });
-
-        expect(response, 'Webhook should be accepted').toBeSuccess();
+        },
       },
-    },
+    });
 
-    {
-      name: 'verify-webhook-categorized-as-subscription',
-      async run({ firestore, expect, state, waitFor }) {
-        // Wait for webhook doc to be saved
-        await waitFor(async () => {
-          const doc = await firestore.get(`payments-webhooks/${state.eventId}`);
-          return doc?.status === 'completed' || doc?.status === 'failed';
-        }, 15000, 500);
+    assertSuccess(response, 'Webhook should be accepted');
+  }));
 
-        const webhookDoc = await firestore.get(`payments-webhooks/${state.eventId}`);
-        expect(webhookDoc, 'Webhook doc should exist').toBeTruthy();
-        expect(webhookDoc.event?.category, 'Category should be subscription').toBe('subscription');
-        expect(webhookDoc.event?.resourceType, 'Resource type should be subscription').toBe('subscription');
-        expect(webhookDoc.event?.resourceId, 'Resource ID should be subscription ID').toBe(state.subscriptionId);
-        expect(webhookDoc.transition, 'Transition should be payment-failed').toBe('payment-failed');
-      },
-    },
+  test('verify-webhook-categorized-as-subscription', step(async (t) => {
+    const { firestore } = await emulator();
+    // Wait for webhook doc to be saved
+    await t.waitFor(async () => {
+      const doc = await firestore.get(`payments-webhooks/${state.eventId}`);
+      assert.ok(doc?.status === 'completed' || doc?.status === 'failed');
+    }, { timeout: 15000, interval: 500 });
 
-    {
-      name: 'subscription-suspended',
-      async run({ firestore, expect, state }) {
-        const userDoc = await firestore.get(`users/${state.uid}`);
+    const webhookDoc = await firestore.get(`payments-webhooks/${state.eventId}`);
+    assert.ok(webhookDoc, 'Webhook doc should exist');
+    assert.strictEqual(webhookDoc.event?.category, 'subscription', 'Category should be subscription');
+    assert.strictEqual(webhookDoc.event?.resourceType, 'subscription', 'Resource type should be subscription');
+    assert.strictEqual(webhookDoc.event?.resourceId, state.subscriptionId, 'Resource ID should be subscription ID');
+    assert.strictEqual(webhookDoc.transition, 'payment-failed', 'Transition should be payment-failed');
+  }));
 
-        expect(userDoc.subscription.status, 'Status should be suspended after payment failure').toBe('suspended');
-        expect(userDoc.subscription.product.id, `Product should still be ${state.paidProductId}`).toBe(state.paidProductId);
-      },
-    },
+  test('subscription-suspended', step(async () => {
+    const { firestore } = await emulator();
+    const userDoc = await firestore.get(`users/${state.uid}`);
 
-    {
-      name: 'order-doc-verified',
-      async run({ firestore, expect, state }) {
-        const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
+    assert.strictEqual(userDoc.subscription.status, 'suspended', 'Status should be suspended after payment failure');
+    assert.strictEqual(userDoc.subscription.product.id, state.paidProductId, `Product should still be ${state.paidProductId}`);
+  }));
 
-        expect(orderDoc, 'Order doc should exist').toBeTruthy();
-        expect(orderDoc.type, 'Type should be subscription').toBe('subscription');
-        expect(orderDoc.owner, 'Owner should match').toBe(state.uid);
-        expect(orderDoc.requests !== undefined, 'requests field should exist').toBeTruthy();
-        expect(orderDoc.requests.cancellation, 'requests.cancellation should be null').toBe(null);
-        expect(orderDoc.requests.refund, 'requests.refund should be null').toBe(null);
-      },
-    },
+  test('order-doc-verified', step(async () => {
+    const { firestore } = await emulator();
+    const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
 
-    {
-      name: 'intent-doc-completed',
-      async run({ firestore, expect, state }) {
-        const intentDoc = await firestore.get(`payments-intents/${state.orderId}`);
+    assert.ok(orderDoc, 'Order doc should exist');
+    assert.strictEqual(orderDoc.type, 'subscription', 'Type should be subscription');
+    assert.strictEqual(orderDoc.owner, state.uid, 'Owner should match');
+    assert.notStrictEqual(orderDoc.requests, undefined, 'requests field should exist');
+    assert.strictEqual(orderDoc.requests.cancellation, null, 'requests.cancellation should be null');
+    assert.strictEqual(orderDoc.requests.refund, null, 'requests.refund should be null');
+  }));
 
-        expect(intentDoc, 'Intent doc should exist').toBeTruthy();
-        expect(intentDoc.id, 'ID should match orderId').toBe(state.orderId);
-        expect(intentDoc.status, 'Intent status should be completed after initial webhook processing').toBe('completed');
-        expect(intentDoc.metadata?.completed?.timestampUNIX > 0, 'Completed timestamp should be set').toBeTruthy();
-      },
-    },
-  ],
+  test('intent-doc-completed', step(async () => {
+    const { firestore } = await emulator();
+    const intentDoc = await firestore.get(`payments-intents/${state.orderId}`);
+
+    assert.ok(intentDoc, 'Intent doc should exist');
+    assert.strictEqual(intentDoc.id, state.orderId, 'ID should match orderId');
+    assert.strictEqual(intentDoc.status, 'completed', 'Intent status should be completed after initial webhook processing');
+    assert.ok(intentDoc.metadata?.completed?.timestampUNIX > 0, 'Completed timestamp should be set');
+  }));
 });

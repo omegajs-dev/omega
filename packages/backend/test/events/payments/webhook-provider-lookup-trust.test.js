@@ -24,13 +24,11 @@
  *
  * Plain-node control-flow test (no emulator, no network): the real trigger module
  * runs against the shared in-memory Firestore stand-in (_webhook-harness.js).
- *
- * Run: npx omega test backend:events/payments/webhook-provider-lookup-trust
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { runTrigger, subscriptionPayload } = require('./_webhook-harness.js');
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-journey-flows-upgrade';
 const ORDER_ID = '5060-5060-5060';
@@ -102,105 +100,75 @@ function runSubscriptionUpdated(sdk) {
   }));
 }
 
-module.exports = defineCases({
-  description: 'A payment webhook is processed off the provider lookup, never off its own payload',
-  type: 'group',
-  timeout: 30000,
+describe('A payment webhook is processed off the provider lookup, never off its own payload', () => {
+  test('a resource the provider does not have writes nothing at all', async () => {
+    const { store, logs } = await runSubscriptionUpdated(sdkThrowing(resourceMissing()));
 
-  tests: [
-    {
-      name: 'a resource the provider does not have writes nothing at all',
+    assert.ok(!store.get(`users/${UID}`), 'no subscription state is written from an unverified payload');
+    assert.ok(!store.get(`payments-orders/${ORDER_ID}`), 'no order is written either');
+    assert.ok(!store.get(`payments-intents/${ORDER_ID}`), 'and no intent is closed out');
 
-      async run() {
-        const { store, logs } = await runSubscriptionUpdated(sdkThrowing(resourceMissing()));
+    // Conversions are delivered from inside the same block that unifies the
+    // resource and writes it, so an event that never unified never reported one
+    assert.ok(!logs.join('\n').includes('Unified subscription'), 'the resource is never transformed, so nothing downstream of it fires');
+  });
 
-        expect(!store.get(`users/${UID}`), 'no subscription state is written from an unverified payload').toBeTruthy();
-        expect(!store.get(`payments-orders/${ORDER_ID}`), 'no order is written either').toBeTruthy();
-        expect(!store.get(`payments-intents/${ORDER_ID}`), 'and no intent is closed out').toBeTruthy();
+  test('the refusal is acknowledged on the event doc, not failed', async () => {
+    const { store } = await runSubscriptionUpdated(sdkThrowing(resourceMissing()));
+    const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-        // Conversions are delivered from inside the same block that unifies the
-        // resource and writes it, so an event that never unified never reported one
-        expect(!logs.join('\n').includes('Unified subscription'), 'the resource is never transformed, so nothing downstream of it fires').toBeTruthy();
-      },
-    },
+    assert.strictEqual(event.status, 'completed', 'no retry can conjure a resource the provider does not have, so the event must not be redelivered forever');
+    assert.strictEqual(event.refusal?.reason, 'resource-not-found', 'the stamp names what is wrong');
+    assert.strictEqual(event.refusal?.resourceId, RESOURCE_ID, 'the stamp names the resource a human reconciles from');
+    assert.strictEqual(event.transition, null, 'nothing happened to a subscription, so the trail must not say it did');
+    assert.ok(!event.retryCount, 'a terminal decision never burns the retry ladder');
+  });
 
-    {
-      name: 'the refusal is acknowledged on the event doc, not failed',
+  test('the refusal is loud and names the provider and the resource', async () => {
+    const { logs } = await runSubscriptionUpdated(sdkThrowing(resourceMissing()));
+    const output = logs.join('\n');
 
-      async run() {
-        const { store } = await runSubscriptionUpdated(sdkThrowing(resourceMissing()));
-        const event = store.get(`payments-webhooks/${EVENT_ID}`);
+    assert.match(output, /RESOURCE NOT FOUND/, 'the refusal is loud');
+    assert.match(output, /stripe/, 'the log names the provider that was asked');
+    assert.match(output, new RegExp(`subscription ${RESOURCE_ID}`), 'the log names the resource it does not have');
+  });
 
-        expect(event.status, 'no retry can conjure a resource the provider does not have — the event must not be redelivered forever').toBe('completed');
-        expect(event.refusal?.reason, 'the stamp names what is wrong').toBe('resource-not-found');
-        expect(event.refusal?.resourceId, 'the stamp names the resource a human reconciles from').toBe(RESOURCE_ID);
-        expect(event.transition, 'nothing happened to a subscription, so the trail must not say it did').toBe(null);
-        expect(!event.retryCount, 'a terminal decision never burns the retry ladder').toBeTruthy();
-      },
-    },
+  test('an unreachable provider defers for retry instead of processing the payload', async () => {
+    const { store } = await runSubscriptionUpdated(sdkThrowing(unreachable()));
+    const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-    {
-      name: 'the refusal is loud and names the provider and the resource',
+    assert.strictEqual(event.status, 'failed', 'the answer exists and could not be read: the retry sweep is the reconciliation path');
+    assert.strictEqual(event.retryCount, 1, 'the attempt is counted toward the ladder');
+    assert.match(event.error, /could not be reached/, 'the recorded error says the provider was unreachable, not that the resource is gone');
+    assert.ok(!event.refusal, 'a deferral is not a refusal: nothing was decided');
 
-      async run() {
-        const { logs } = await runSubscriptionUpdated(sdkThrowing(resourceMissing()));
-        const output = logs.join('\n');
+    assert.ok(!store.get(`users/${UID}`), 'no subscription state is written from an unverified payload');
+    assert.ok(!store.get(`payments-orders/${ORDER_ID}`), 'no order is written either');
+  });
 
-        expect(output, 'the refusal is loud').toMatch(/RESOURCE NOT FOUND/);
-        expect(output, 'the log names the provider that was asked').toMatch(/stripe/);
-        expect(output, 'the log names the resource it does not have').toMatch(new RegExp(`subscription ${RESOURCE_ID}`));
-      },
-    },
+  test('the provider answer wins over the object the payload carried', async () => {
+    // The payload claims an active subscription; Stripe says it was canceled.
+    // Whichever one lands on the user doc IS the trust direction.
+    const canceled = {
+      ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID }),
+      status: 'canceled',
+      canceled_at: Math.floor(Date.now() / 1000),
+    };
 
-    {
-      name: 'an unreachable provider defers for retry instead of processing the payload',
+    const { store } = await runSubscriptionUpdated(sdkReturning(canceled));
 
-      async run() {
-        const { store } = await runSubscriptionUpdated(sdkThrowing(unreachable()));
-        const event = store.get(`payments-webhooks/${EVENT_ID}`);
+    assert.strictEqual(store.get(`users/${UID}`)?.subscription?.status, 'cancelled', 'the written state is the provider\'s, not the caller\'s');
+  });
 
-        expect(event.status, 'the answer exists and could not be read — the retry sweep is the reconciliation path').toBe('failed');
-        expect(event.retryCount, 'the attempt is counted toward the ladder').toBe(1);
-        expect(event.error, 'the recorded error says the provider was unreachable, not that the resource is gone').toMatch(/could not be reached/);
-        expect(!event.refusal, 'a deferral is not a refusal — nothing was decided').toBeTruthy();
+  test('a lookup that answers still writes the subscription', async () => {
+    const active = subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID });
+    const { store } = await runSubscriptionUpdated(sdkReturning(active));
+    const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-        expect(!store.get(`users/${UID}`), 'no subscription state is written from an unverified payload').toBeTruthy();
-        expect(!store.get(`payments-orders/${ORDER_ID}`), 'no order is written either').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'the provider answer wins over the object the payload carried',
-
-      async run() {
-        // The payload claims an active subscription; Stripe says it was canceled.
-        // Whichever one lands on the user doc IS the trust direction.
-        const canceled = {
-          ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID }),
-          status: 'canceled',
-          canceled_at: Math.floor(Date.now() / 1000),
-        };
-
-        const { store } = await runSubscriptionUpdated(sdkReturning(canceled));
-
-        expect(store.get(`users/${UID}`)?.subscription?.status, 'the written state is the provider\'s, not the caller\'s').toBe('cancelled');
-      },
-    },
-
-    {
-      name: 'a lookup that answers still writes the subscription',
-
-      async run() {
-        const active = subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID });
-        const { store } = await runSubscriptionUpdated(sdkReturning(active));
-        const event = store.get(`payments-webhooks/${EVENT_ID}`);
-
-        expect(event.status, 'the happy path still completes').toBe('completed');
-        expect(!event.refusal, 'a resource the provider answered for is refused nothing').toBeTruthy();
-        expect(store.get(`users/${UID}`)?.subscription?.status, 'the subscription lands on the user doc as before').toBe('active');
-        expect(store.get(`payments-orders/${ORDER_ID}`)?.owner, 'the order is written as before').toBe(UID);
-        expect(store.get(`payments-intents/${ORDER_ID}`)?.status, 'the intent is closed out as before').toBe('completed');
-      },
-    },
-  ],
+    assert.strictEqual(event.status, 'completed', 'the happy path still completes');
+    assert.ok(!event.refusal, 'a resource the provider answered for is refused nothing');
+    assert.strictEqual(store.get(`users/${UID}`)?.subscription?.status, 'active', 'the subscription lands on the user doc as before');
+    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`)?.owner, UID, 'the order is written as before');
+    assert.strictEqual(store.get(`payments-intents/${ORDER_ID}`)?.status, 'completed', 'the intent is closed out as before');
+  });
 });

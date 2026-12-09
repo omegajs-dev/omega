@@ -1,137 +1,27 @@
 /**
- * The no-match rule for test targets
- * ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)).
- *
- * `omega test backend:routes/typo` with no such file selected nothing and
- * reported "0 passing" at exit 0, so a typo'd path target, or a suite renamed
- * out from under one, ran silently green.
- *
- * Run: npx omega test backend:cli/test-target-no-match
- *
- * The guard sits ahead of the config/health/accounts preflight, which is what
- * lets the runner answer here with no emulator at all: a typo is refused in a
- * second rather than after a whole stack comes up.
+ * The no-match rule for test paths, under a brand-root fan-out: a forwarded
+ * path this target does not carry is a miss, not a failure. The target names
+ * it in the fan-out's unmatched file and answers the no-match code, before
+ * anything boots. The standalone miss (exit 1) is runner/verb-paths. The run
+ * is the real verb in a scratch target, as its own process.
  */
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { spawnSync } = require('child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { FANOUT_ENV, UNMATCHED_ENV, NO_MATCH_EXIT_CODE, unmatchedIn } = require('../../dist/vendor/devkit/test/scope.js');
+const { describe, test, mkTmp, VERB_DEADLINE } = require('@omega.js/backend/test');
+const { backendTarget, runVerb, MARK_SUITE } = require('../runner/_backend-target.js');
 
-const { discoverSuites } = require('../../dist/vendor/devkit/test/discovery.js');
-const { declaredLanes } = require('../../dist/utils/test-lanes.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+describe('test targets that match nothing', () => {
+  test('in-a-brand-root-fan-out-the-same-miss-answers-with-its-own-exit-code', { timeout: VERB_DEADLINE }, async () => {
+    const dir = backendTarget({ 'test/mark.test.js': MARK_SUITE });
+    const unmatched = path.join(mkTmp('omega-no-match-'), 'unmatched');
+    const result = await runVerb(dir, ['test/nope.test.js'], { env: { [FANOUT_ENV]: '1', [UNMATCHED_ENV]: unmatched }, deadline: VERB_DEADLINE });
 
-const BACKEND_ROOT = path.join(__dirname, '..', '..');
-
-// Discovery as the backend runner configures it, over a project that has no
-// test/ dir: every target below names the FRAMEWORK source.
-function discover(testPaths) {
-  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'backend-no-match-'));
-  const config = {
-    framework: 'backend',
-    projectRoot: BACKEND_ROOT,
-    roots: [
-      { source: 'framework', dir: path.join(BACKEND_ROOT, 'test') },
-      { source: 'project', dir: path.join(projectDir, 'test') },
-    ],
-    packageName: '@omega.js/backend',
-    frameworkAliases: ['backend'],
-    lanes: declaredLanes(),
-  };
-
-  return discoverSuites(config, { targets: testPaths });
-}
-
-
-// The runner ENTRY (the child the CLI runs inside the emulator), spawned with a
-// target that names nothing: the guard answers before any emulator contact, so
-// the exit code is readable offline.
-//
-// The fan-out signal is CLEARED in the base env and set only by the case that
-// wants it. This suite is itself reachable under the signal (a brand root's
-// `omega test framework:` forwards the backend corpus with it set), and an
-// inherited one would have flipped the standalone case to the fan-out answer.
-function runEntry(env) {
-  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'backend-no-match-'));
-  const config = { projectDir, testPaths: ['backend:cli/does-not-exist'], isFrameworkSelfTest: true };
-
-  return spawnSync(process.execPath, [path.join(__dirname, '..', '..', 'dist', 'test', 'run-tests.js')], {
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      OMEGA_TEST_FANOUT: '',
-      OMEGA_TEST_CONFIG: Buffer.from(JSON.stringify(config)).toString('base64'),
-      ...env,
-    },
+    assert.strictEqual(result.status, NO_MATCH_EXIT_CODE, result.output);
+    assert.deepStrictEqual(unmatchedIn(unmatched), ['test/nope.test.js'], 'the miss is named to the brand');
+    // The emulator the test verb starts writes its traffic to dist/emulator.log (docs/backend/logging.md).
+    assert.ok(!fs.existsSync(path.join(dir, 'dist', 'emulator.log')), `no emulator booted\n${result.output}`);
+    assert.ok(!fs.existsSync(path.join(dir, 'suite-ran.txt')), 'no suite ran');
   });
-}
-
-module.exports = defineCases({
-  description: 'test targets that match nothing',
-  type: 'group',
-
-  tests: [
-    {
-      name: 'a-named-target-that-selects-no-file-comes-back-flagged',
-      async run({ expect }) {
-        const { files, unmatched } = discover(['backend:cli/does-not-exist']);
-
-        expect(unmatched).toEqual(['backend:cli/does-not-exist']);
-        expect(files).toEqual([]);
-      },
-    },
-
-    {
-      name: 'the-guard-answers-ahead-of-the-preflight-so-a-typo-is-the-reason-given',
-      run({ expect }) {
-        // No apiUrl, no adminKey: the preflight would abort this run. The typo
-        // is what it reports, and it reports it before connecting to anything.
-        const result = runEntry({});
-
-        expect(result.stdout).toMatch(/No test file matches "backend:cli\/does-not-exist"\./);
-        expect(`${result.stdout}${result.stderr}`).not.toMatch(/Pre-flight/);
-      },
-    },
-
-    {
-      name: 'a-target-naming-a-real-suite-still-selects-it',
-      async run({ expect }) {
-        const { files, unmatched } = discover(['backend:cli/test-runner-env']);
-
-        expect(unmatched).toEqual([]);
-        expect(files.map(({ rel }) => rel)).toEqual([path.join('cli', 'test-runner-env.test.js')]);
-      },
-    },
-
-    {
-      name: 'a-run-that-named-no-file-is-not-a-no-match-run',
-      async run({ expect }) {
-        const { unmatched } = discover([]);
-
-        expect(unmatched).toEqual([]);
-      },
-    },
-
-    {
-      name: 'the-runner-entry-exits-1-on-a-no-match',
-      run({ expect }) {
-        // Standalone: no fan-out signal, whatever this run inherited.
-        const result = runEntry({});
-
-        expect(result.stdout).toMatch(/No test file matches "backend:cli\/does-not-exist"\./);
-        expect(result.status).toBe(1);
-      },
-    },
-
-    {
-      name: 'in-a-brand-root-fan-out-the-same-miss-answers-with-its-own-exit-code',
-      run({ expect }) {
-        // The brand root forwards ONE target to every target, so a target that
-        // does not carry it is a no-op there rather than a failure.
-        const result = runEntry({ OMEGA_TEST_FANOUT: '1' });
-
-        expect(result.status).toBe(3);
-      },
-    },
-  ],
 });

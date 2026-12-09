@@ -12,7 +12,8 @@
  * stamped after this run's read wins, and the cron stands down.
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, steps, CASE_DEADLINE, SPAWN_DEADLINE } = require('@omega.js/backend/test');
 const HOUR = 60 * 60;
 const DAY = 24 * HOUR;
 
@@ -22,93 +23,83 @@ const RACE_UID = '_test-paypal-expire-race';
 const EXPIRE_ORDER = '_test-order-paypal-expire';
 const RACE_ORDER = '_test-order-paypal-expire-race';
 
-module.exports = defineCases({
-  description: 'PayPal expiry cron: the order flips with the subscription, and a newer webhook wins',
-  type: 'suite',
-  timeout: 180000,
+describe('PayPal expiry cron: the order flips with the subscription, and a newer webhook wins', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      name: 'seed-pending-cancellations',
-      async run({ firestore, expect, state, config, skip }) {
-        const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+  test('seed-pending-cancellations', step(async (t) => {
+    const { firestore, config } = await emulator();
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
 
-        if (!paidProduct) {
-          skip('No paid subscription product configured in this brand');
-        }
+    if (!paidProduct) {
+      return t.skip('No paid subscription product configured in this brand');
+    }
 
-        state.paidProductId = paidProduct.id;
+    state.paidProductId = paidProduct.id;
 
-        const nowUNIX = Math.floor(Date.now() / 1000);
-        state.expiredUNIX = nowUNIX - DAY;
+    const nowUNIX = Math.floor(Date.now() / 1000);
+    state.expiredUNIX = nowUNIX - DAY;
 
-        // The candidate the cron must expire
-        await seed(firestore, {
-          uid: EXPIRE_UID,
-          orderId: EXPIRE_ORDER,
-          productId: paidProduct.id,
-          expiresUNIX: state.expiredUNIX,
-          orderUpdatedUNIX: nowUNIX - HOUR,
-        });
+    // The candidate the cron must expire
+    await seed(firestore, {
+      uid: EXPIRE_UID,
+      orderId: EXPIRE_ORDER,
+      productId: paidProduct.id,
+      expiresUNIX: state.expiredUNIX,
+      orderUpdatedUNIX: nowUNIX - HOUR,
+    });
 
-        // The race: the order carries a stamp from AFTER this run's read — which is what
-        // a webhook landing between the cron's read and its write looks like
-        state.raceUpdatedUNIX = nowUNIX + HOUR;
-        await seed(firestore, {
-          uid: RACE_UID,
-          orderId: RACE_ORDER,
-          productId: paidProduct.id,
-          expiresUNIX: state.expiredUNIX,
-          orderUpdatedUNIX: state.raceUpdatedUNIX,
-        });
+    // The race: the order carries a stamp from AFTER this run's read, which is what
+    // a webhook landing between the cron's read and its write looks like
+    state.raceUpdatedUNIX = nowUNIX + HOUR;
+    await seed(firestore, {
+      uid: RACE_UID,
+      orderId: RACE_ORDER,
+      productId: paidProduct.id,
+      expiresUNIX: state.expiredUNIX,
+      orderUpdatedUNIX: state.raceUpdatedUNIX,
+    });
 
-        const seeded = await firestore.get(`payments-orders/${EXPIRE_ORDER}`);
-        expect(seeded.unified.status, 'The order starts alive alongside the subscription').toBe('active');
-      },
-    },
+    const seeded = await firestore.get(`payments-orders/${EXPIRE_ORDER}`);
+    assert.strictEqual(seeded.unified.status, 'active', 'The order starts alive alongside the subscription');
+  }));
 
-    {
-      name: 'the-order-flips-with-the-subscription',
-      timeout: 150000,
-      async run({ firestore, expect, waitFor, pubsub, state }) {
-        await pubsub.trigger('omega_cronDaily');
+  test('the-order-flips-with-the-subscription', { timeout: CASE_DEADLINE + SPAWN_DEADLINE }, step(async (t) => {
+    const { firestore, pubsub } = await emulator();
+    await pubsub.trigger('omega_cronDaily');
 
-        await waitFor(async () => {
-          const doc = await firestore.get(`users/${EXPIRE_UID}`);
-          return doc?.subscription?.status === 'cancelled';
-        }, 120000, 1000);
+    await t.waitFor(async () => {
+      const doc = await firestore.get(`users/${EXPIRE_UID}`);
+      assert.ok(doc?.subscription?.status === 'cancelled');
+    }, { timeout: CASE_DEADLINE, interval: 1000 });
 
-        const user = await firestore.get(`users/${EXPIRE_UID}`);
-        const order = await firestore.get(`payments-orders/${EXPIRE_ORDER}`);
+    const user = await firestore.get(`users/${EXPIRE_UID}`);
+    const order = await firestore.get(`payments-orders/${EXPIRE_ORDER}`);
 
-        expect(user.subscription.status, 'The paid term ended').toBe('cancelled');
-        expect(user.subscription.cancellation.pending, 'Nothing is left pending').toBe(false);
+    assert.strictEqual(user.subscription.status, 'cancelled', 'The paid term ended');
+    assert.strictEqual(user.subscription.cancellation.pending, false, 'Nothing is left pending');
 
-        expect(order.unified.status, 'The order doc flips WITH the subscription — it is what handlers and the UI read').toBe('cancelled');
-        expect(order.unified.cancellation.pending, 'The order mirror clears the pending flag too').toBe(false);
-        expect(order.metadata.updated.timestampUNIX > state.expiredUNIX, 'The order carries a fresh update stamp, so the NEXT webhook can tell it is newer').toBeTruthy();
+    assert.strictEqual(order.unified.status, 'cancelled', 'The order doc flips WITH the subscription: it is what handlers and the UI read');
+    assert.strictEqual(order.unified.cancellation.pending, false, 'The order mirror clears the pending flag too');
+    assert.ok(order.metadata.updated.timestampUNIX > state.expiredUNIX, 'The order carries a fresh update stamp, so the NEXT webhook can tell it is newer');
 
-        // The write is the cron's delta, not a whole map: everything else on the order
-        // survives untouched
-        expect(order.unified.product.id, 'The order still names its product').toBe(state.paidProductId);
-        expect(order.unified.cancellation.date.timestampUNIX, 'The cancellation date the user requested survives').toBe(state.expiredUNIX);
-        expect(order.owner, 'The order still belongs to its owner').toBe(EXPIRE_UID);
-      },
-    },
+    // The write is the cron's delta, not a whole map: everything else on the order
+    // survives untouched
+    assert.strictEqual(order.unified.product.id, state.paidProductId, 'The order still names its product');
+    assert.strictEqual(order.unified.cancellation.date.timestampUNIX, state.expiredUNIX, 'The cancellation date the user requested survives');
+    assert.strictEqual(order.owner, EXPIRE_UID, 'The order still belongs to its owner');
+  }));
 
-    {
-      name: 'a-newer-webhook-stamp-wins-and-the-cron-stands-down',
-      async run({ firestore, expect, state }) {
-        const user = await firestore.get(`users/${RACE_UID}`);
-        const order = await firestore.get(`payments-orders/${RACE_ORDER}`);
+  test('a-newer-webhook-stamp-wins-and-the-cron-stands-down', step(async () => {
+    const { firestore } = await emulator();
+    const user = await firestore.get(`users/${RACE_UID}`);
+    const order = await firestore.get(`payments-orders/${RACE_ORDER}`);
 
-        expect(user.subscription.status, 'A subscription whose order was written after the read is left alone').toBe('active');
-        expect(user.subscription.cancellation.pending, 'Its pending flag is untouched').toBe(true);
-        expect(order.unified.status, 'The order the newer write owns is untouched').toBe('active');
-        expect(order.metadata.updated.timestampUNIX, 'The newer stamp survives — the cron did not overwrite it with its own').toBe(state.raceUpdatedUNIX);
-      },
-    },
-  ],
+    assert.strictEqual(user.subscription.status, 'active', 'A subscription whose order was written after the read is left alone');
+    assert.strictEqual(user.subscription.cancellation.pending, true, 'Its pending flag is untouched');
+    assert.strictEqual(order.unified.status, 'active', 'The order the newer write owns is untouched');
+    assert.strictEqual(order.metadata.updated.timestampUNIX, state.raceUpdatedUNIX, 'The newer stamp survives: the cron did not overwrite it with its own');
+  }));
 });
 
 /**

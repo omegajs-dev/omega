@@ -19,13 +19,11 @@
  * runs against the shared in-memory Firestore stand-in (_webhook-harness.js).
  * Chargebee's credentials + HTTP call are the one thing stubbed — the transport
  * boundary. Everything inward runs for real.
- *
- * Run: npx omega test backend:events/payments/webhook-hosted-page-uid-trust
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { runTrigger } = require('./_webhook-harness.js');
 const Chargebee = require('../../../dist/omega/libraries/payment/providers/chargebee.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 // The subscriber the hosted page says bought this subscription
 const OWNER_UID = '_test-hosted-page-owner';
@@ -132,81 +130,55 @@ function runHostedPageEvent({ payloadUid, payloadOrderId, inWindow = true, calls
   }));
 }
 
-module.exports = defineCases({
-  description: 'A payload uid is checked against the hosted page before it is allowed to steer',
-  type: 'group',
-  timeout: 30000,
+describe('A payload uid is checked against the hosted page before it is allowed to steer', () => {
+  test('a forged uid on a hosted-page subscription still in the window is refused', async () => {
+    const calls = [];
+    const { store } = await runHostedPageEvent({ payloadUid: FORGED_UID, payloadOrderId: FORGED_ORDER_ID, calls });
 
-  tests: [
-    {
-      name: 'a forged uid on a hosted-page subscription still in the window is refused',
+    assert.ok(calls.includes(HOSTED_PAGES), 'the second source is consulted exactly when the claim needs checking');
+    assert.ok(!store.get(`users/${FORGED_UID}`), 'the uid the caller chose never receives a subscription it did not buy');
+    assert.ok(!store.get(`users/${OWNER_UID}`), 'and the refusal acts on nobody, not even the real owner');
+    assert.ok(!store.get(`payments-orders/${FORGED_ORDER_ID}`), 'no order behind it either');
+  });
 
-      async run() {
-        const calls = [];
-        const { store } = await runHostedPageEvent({ payloadUid: FORGED_UID, payloadOrderId: FORGED_ORDER_ID, calls });
+  test('the refusal names the hosted page as the source it disagreed with', async () => {
+    const { store, logs } = await runHostedPageEvent({ payloadUid: FORGED_UID, payloadOrderId: FORGED_ORDER_ID });
+    const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-        expect(calls.includes(HOSTED_PAGES), 'the second source is consulted exactly when the claim needs checking').toBeTruthy();
-        expect(!store.get(`users/${FORGED_UID}`), 'the uid the caller chose never receives a subscription it did not buy').toBeTruthy();
-        expect(!store.get(`users/${OWNER_UID}`), 'and the refusal acts on nobody, not even the real owner').toBeTruthy();
-        expect(!store.get(`payments-orders/${FORGED_ORDER_ID}`), 'no order behind it either').toBeTruthy();
-      },
-    },
+    assert.strictEqual(event.status, 'completed', 'no retry can make the payload agree, so the event must not be redelivered forever');
+    assert.strictEqual(event.refusal?.reason, 'uid-mismatch', 'it is the same refusal a mismatched record earns');
+    assert.strictEqual(event.refusal?.payloadUid, FORGED_UID, 'the stamp names the uid the payload claimed');
+    assert.strictEqual(event.refusal?.providerUid, OWNER_UID, 'and the uid Chargebee\'s hosted page carries');
+    assert.strictEqual(event.refusal?.source, 'hosted-page', 'and which of Chargebee\'s records answered');
+    assert.match(logs.join('\n'), /UID MISMATCH/, 'the refusal is loud');
+  });
 
-    {
-      name: 'the refusal names the hosted page as the source it disagreed with',
+  test('a subscription whose page has aged out of the window falls back, never refuses', async () => {
+    // The scan covers the last 25 hosted pages: a null answer means "not in
+    // the window", not "not this uid". Refusing on it would break every
+    // hosted-page checkout older than 25 pages.
+    const { store, logs } = await runHostedPageEvent({ payloadUid: FORGED_UID, payloadOrderId: FORGED_ORDER_ID, inWindow: false });
 
-      async run() {
-        const { store, logs } = await runHostedPageEvent({ payloadUid: FORGED_UID, payloadOrderId: FORGED_ORDER_ID });
-        const event = store.get(`payments-webhooks/${EVENT_ID}`);
+    assert.ok(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'a miss is not a mismatch');
+    assert.strictEqual(store.get(`users/${FORGED_UID}`)?.subscription?.status, 'active', 'the payload steers, as it did before');
+    assert.match(logs.join('\n'), /UID FALLBACK/, 'and the write that was never cross-checked is named out loud');
+  });
 
-        expect(event.status, 'no retry can make the payload agree — the event must not be redelivered forever').toBe('completed');
-        expect(event.refusal?.reason, 'it is the same refusal a mismatched record earns').toBe('uid-mismatch');
-        expect(event.refusal?.payloadUid, 'the stamp names the uid the payload claimed').toBe(FORGED_UID);
-        expect(event.refusal?.providerUid, 'and the uid Chargebee\'s hosted page carries').toBe(OWNER_UID);
-        expect(event.refusal?.source, 'and which of Chargebee\'s records answered').toBe('hosted-page');
-        expect(logs.join('\n'), 'the refusal is loud').toMatch(/UID MISMATCH/);
-      },
-    },
+  test('a payload uid the hosted page AGREES with steers, and brings its orderId', async () => {
+    const { store } = await runHostedPageEvent({ payloadUid: OWNER_UID, payloadOrderId: OWNER_ORDER_ID });
 
-    {
-      name: 'a subscription whose page has aged out of the window falls back, never refuses',
+    assert.ok(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'a claim the second source confirms is refused nothing');
+    assert.strictEqual(store.get(`users/${OWNER_UID}`)?.subscription?.status, 'active', 'the subscription lands on the owner\'s doc');
+    assert.strictEqual(store.get(`payments-orders/${OWNER_ORDER_ID}`)?.owner, OWNER_UID, 'and the order the hosted page names is written with it');
+  });
 
-      async run() {
-        // The scan covers the last 25 hosted pages: a null answer means "not in
-        // the window", not "not this uid". Refusing on it would break every
-        // hosted-page checkout older than 25 pages.
-        const { store, logs } = await runHostedPageEvent({ payloadUid: FORGED_UID, payloadOrderId: FORGED_ORDER_ID, inWindow: false });
+  test('a payload claiming no uid at all still resolves from the hosted page', async () => {
+    // The path this lookup was written for.
+    const { store } = await runHostedPageEvent({ payloadUid: null, payloadOrderId: null });
+    const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-        expect(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'a miss is not a mismatch').toBeTruthy();
-        expect(store.get(`users/${FORGED_UID}`)?.subscription?.status, 'the payload steers, as it did before').toBe('active');
-        expect(logs.join('\n'), 'and the write that was never cross-checked is named out loud').toMatch(/UID FALLBACK/);
-      },
-    },
-
-    {
-      name: 'a payload uid the hosted page AGREES with steers, and brings its orderId',
-
-      async run() {
-        const { store } = await runHostedPageEvent({ payloadUid: OWNER_UID, payloadOrderId: OWNER_ORDER_ID });
-
-        expect(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'a claim the second source confirms is refused nothing').toBeTruthy();
-        expect(store.get(`users/${OWNER_UID}`)?.subscription?.status, 'the subscription lands on the owner\'s doc').toBe('active');
-        expect(store.get(`payments-orders/${OWNER_ORDER_ID}`)?.owner, 'and the order the hosted page names is written with it').toBe(OWNER_UID);
-      },
-    },
-
-    {
-      name: 'a payload claiming no uid at all still resolves from the hosted page',
-
-      async run() {
-        // The path this lookup was written for ([#347]) — unchanged.
-        const { store } = await runHostedPageEvent({ payloadUid: null, payloadOrderId: null });
-        const event = store.get(`payments-webhooks/${EVENT_ID}`);
-
-        expect(!event.refusal, 'a payload that claims nothing contradicts nothing').toBeTruthy();
-        expect(event.owner, 'the resolved uid is persisted on the event doc').toBe(OWNER_UID);
-        expect(store.get(`users/${OWNER_UID}`)?.subscription?.status, 'and the subscription lands on it').toBe('active');
-      },
-    },
-  ],
+    assert.ok(!event.refusal, 'a payload that claims nothing contradicts nothing');
+    assert.strictEqual(event.owner, OWNER_UID, 'the resolved uid is persisted on the event doc');
+    assert.strictEqual(store.get(`users/${OWNER_UID}`)?.subscription?.status, 'active', 'and the subscription lands on it');
+  });
 });

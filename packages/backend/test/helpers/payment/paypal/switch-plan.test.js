@@ -7,12 +7,11 @@
  * configures trial days, a paying switcher always lands on the no-trial twin,
  * and a trial-less product has one plan for everybody. The HTTP calls are the
  * one thing stubbed; the plan the revise is asked for is what is under test.
- *
- * Run: npx omega test backend:helpers/payment/paypal/switch-plan
  */
 const provider = require('../../../../dist/omega/routes/payments/plan/providers/paypal.js');
 const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
-const defineCases = require('../../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const TRIAL_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', trial: { days: 7 }, prices: { monthly: 20 }, paypal: { productId: 'PROD-PREMIUM' } };
 const PLAIN_PRODUCT = { id: 'proof-press', name: 'Proof Press', type: 'subscription', prices: { monthly: 5 }, paypal: { productId: 'PROD-PROOF' } };
@@ -61,32 +60,18 @@ async function switchTo(product, subscription) {
   return revised;
 }
 
-module.exports = defineCases({
-  description: 'PayPal switchPlan(): the twin a plan change lands on',
-  type: 'group',
+describe('PayPal switchPlan(): the twin a plan change lands on', () => {
+  test('a-trialing-switcher-carries-the-trial-onto-a-trial-products-trial-twin', async () => {
+    assert.strictEqual(await switchTo(TRIAL_PRODUCT, TRIALING), 'P-PREMIUM-TRIAL', 'The trial rides over');
+  });
 
-  tests: [
-    {
-      name: 'a-trialing-switcher-carries-the-trial-onto-a-trial-products-trial-twin',
-      async run({ expect }) {
-        expect(await switchTo(TRIAL_PRODUCT, TRIALING), 'The trial rides over').toBe('P-PREMIUM-TRIAL');
-      },
-    },
+  test('a-paying-switcher-lands-on-the-no-trial-twin', async () => {
+    assert.strictEqual(await switchTo(TRIAL_PRODUCT, PAYING), 'P-PREMIUM', 'No free cycle for a paying customer');
+  });
 
-    {
-      name: 'a-paying-switcher-lands-on-the-no-trial-twin',
-      async run({ expect }) {
-        expect(await switchTo(TRIAL_PRODUCT, PAYING), 'No free cycle for a paying customer').toBe('P-PREMIUM');
-      },
-    },
-
-    {
-      name: 'a-trialing-switcher-onto-a-trial-less-product-takes-its-one-plan',
-      async run({ expect }) {
-        // No manage run will ever mint a trial twin for a product with no trial
-        // days, so asking for one would 500 every such switch
-        expect(await switchTo(PLAIN_PRODUCT, TRIALING), 'The trial ends; the switch still works').toBe('P-PROOF');
-      },
-    },
-  ],
+  test('a-trialing-switcher-onto-a-trial-less-product-takes-its-one-plan', async () => {
+    // No manage run will ever mint a trial twin for a product with no trial
+    // days, so asking for one would 500 every such switch
+    assert.strictEqual(await switchTo(PLAIN_PRODUCT, TRIALING), 'P-PROOF', 'The trial ends; the switch still works');
+  });
 });

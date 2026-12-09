@@ -14,13 +14,12 @@
  * live Stripe subscription. The offer resolution, the coupon id derivation and
  * the update params are the real code paths. Same technique as
  * intent-discount-coupons.test.js.
- *
- * Run: npx omega test framework:routes/payments/winback-stripe-coupon
  */
 const StripeLib = require('../../../dist/omega/libraries/payment/providers/stripe.js');
 const stripeWinback = require('../../../dist/omega/routes/payments/winback/providers/stripe.js');
 const winback = require('../../../dist/omega/libraries/payment/winback.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
 const UID = '_test-winback-coupon-uid';
 const RESOURCE_ID = 'sub_test_winback_coupon';
@@ -93,30 +92,21 @@ async function applyOffer(omega, discount) {
   return captured;
 }
 
-module.exports = defineCases({
-  description: 'Payment winback: what Stripe is asked to do with the save offer',
-  type: 'group',
-  timeout: 15000,
+describe('Payment winback: what Stripe is asked to do with the save offer', () => {
+  test('stripe-attaches-the-default-offers-coupon-to-the-live-subscription', async () => {
+    const { omega } = await emulator();
+    // The framework default (50% off the next cycle) is the offer a brand
+    // that configures nothing makes, and its coupon id is derived from it,
+    // never invented here.
+    const discount = winback.toDiscount(winback.resolveOffer());
+    const captured = await applyOffer(omega, discount);
 
-  tests: [
-    {
-      name: 'stripe-attaches-the-default-offers-coupon-to-the-live-subscription',
-      auth: 'none',
-      async run({ expect, omega }) {
-        // The framework default — 50% off the next cycle — is the offer a brand
-        // that configures nothing makes, and its coupon id is derived from it,
-        // never invented here.
-        const discount = winback.toDiscount(winback.resolveOffer());
-        const captured = await applyOffer(omega, discount);
+    assert.strictEqual(captured.retrieved, 'BEM_WINBACK50_50OFF_ONCE', 'The offer resolves to the checkout plumbing\'s deterministic coupon id');
+    assert.strictEqual(captured.created.percent_off, 50, 'A percent offer builds a percent_off coupon');
+    assert.strictEqual(captured.created.duration, 'once', 'and a `once` offer discounts exactly the next cycle');
 
-        expect(captured.retrieved, 'The offer resolves to the checkout plumbing\'s deterministic coupon id').toBe('BEM_WINBACK50_50OFF_ONCE');
-        expect(captured.created.percent_off, 'A percent offer builds a percent_off coupon').toBe(50);
-        expect(captured.created.duration, 'and a `once` offer discounts exactly the next cycle').toBe('once');
-
-        expect(captured.updated, 'It should have updated the subscription').toBeTruthy();
-        expect(captured.updated.id, 'the LIVE subscription named by the route').toBe(RESOURCE_ID);
-        expect(captured.updated.params, 'attaching the coupon it just resolved and NOTHING else — the plan, the cadence and the renewal date are untouched').toEqual({ discounts: [{ coupon: 'BEM_WINBACK50_50OFF_ONCE' }] });
-      },
-    },
-  ],
+    assert.ok(captured.updated, 'It should have updated the subscription');
+    assert.strictEqual(captured.updated.id, RESOURCE_ID, 'the LIVE subscription named by the route');
+    assert.deepStrictEqual(captured.updated.params, { discounts: [{ coupon: 'BEM_WINBACK50_50OFF_ONCE' }] }, 'attaching the coupon it just resolved and NOTHING else: the plan, the cadence and the renewal date are untouched');
+  });
 });

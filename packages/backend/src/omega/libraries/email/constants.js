@@ -95,7 +95,7 @@ function senderFrom(key, { brandName, domain }) {
 // SendGrid limit for scheduled emails (72 hours, but use 71 for buffer)
 const SEND_AT_LIMIT = 71;
 
-// --- Campaign scheduling helpers (SSOT — used by seed-campaigns + both cron jobs) ---
+// --- Campaign scheduling helpers (SSOT, used by both cron jobs) ---
 const moment = require('moment');
 
 /**

@@ -107,7 +107,14 @@ src/
     index.js                          # CLI entry point
     commands/                         # CLI commands
   test/
-    test-accounts.js                  # Test account definitions (static + journey)
+    test-accounts.js                  # The test-account door: re-exports the modules below
+    account-table.js                  # The seed table: every persona group joined in seed order
+    <group>-accounts.js               # The persona groups (static + one module per journey group)
+    persona-*.js                      # Each persona's derived profile, subscription, usage, referrals, consent
+    account-create.js                 # Creating the personas on the emulator
+    account-wipe.js                   # The pre-test wipe (Firestore flush, auth clear)
+    order-fixtures.js                 # A persona's payments-orders record
+    session-fixtures.js               # A persona's active sessions (Realtime Database)
 templates/
   config/omega.json5                  # Config template
 ```

@@ -18,13 +18,12 @@
  * The fixtures are PayPal's own shapes: the v2 `Refund`
  * (`GET /v2/payments/refunds/{id}`, `value`/`currency_code`) and the v1 refund
  * (`GET /v1/payments/refund/{id}`, `total`/`currency`).
- *
- * Run: npx omega test backend:helpers/payment/paypal/refund-details
  */
 const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
 
 const FIXTURE_CAPTURE_REFUNDED = require('../../../fixtures/paypal/capture-refunded.json');
-const defineCases = require('../../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const REFUND_ID = FIXTURE_CAPTURE_REFUNDED.id;
 const V2_ENDPOINT = `/v2/payments/refunds/${REFUND_ID}`;
@@ -69,134 +68,111 @@ function envelope({ amount }) {
   return { id: 'WH-refund', resource: { id: REFUND_ID, amount: amount } };
 }
 
-module.exports = defineCases({
-  description: 'PayPal getRefundDetails() reads the refund PayPal answered for',
-  type: 'group',
+describe('PayPal getRefundDetails() reads the refund PayPal answered for', () => {
+  test('reads-the-v2-refund-back-by-its-own-id', async () => {
+    const calls = [];
+    const responses = { [V2_ENDPOINT]: FIXTURE_CAPTURE_REFUNDED };
 
-  tests: [
-    {
-      name: 'reads-the-v2-refund-back-by-its-own-id',
-      async run({ expect }) {
-        const calls = [];
-        const responses = { [V2_ENDPOINT]: FIXTURE_CAPTURE_REFUNDED };
+    const details = await withPayPalRequest(requestReturning(responses, calls), () => {
+      return PayPal.getRefundDetails({ id: 'CAPTURE-OT', amount: { value: '49.99', currency_code: 'USD' } }, {
+        refundId: REFUND_ID,
+        eventType: 'PAYMENT.CAPTURE.REFUNDED',
+        raw: envelope({ amount: { value: '999.99', currency_code: 'USD' } }),
+      });
+    });
 
-        const details = await withPayPalRequest(requestReturning(responses, calls), () => {
-          return PayPal.getRefundDetails({ id: 'CAPTURE-OT', amount: { value: '49.99', currency_code: 'USD' } }, {
-            refundId: REFUND_ID,
-            eventType: 'PAYMENT.CAPTURE.REFUNDED',
-            raw: envelope({ amount: { value: '999.99', currency_code: 'USD' } }),
-          });
+    assert.strictEqual(calls.length, 1, 'The refund is read once');
+    assert.strictEqual(calls[0], V2_ENDPOINT, 'A v2 capture refund reads at the v2 refunds endpoint');
+    assert.strictEqual(details.amount, '9.99', 'The amount is PayPal\'s record of the refund');
+    assert.strictEqual(details.currency, 'USD', 'And so is the currency');
+  });
+
+  test('reads-the-v1-refund-at-the-v1-endpoint', async () => {
+    const calls = [];
+    const responses = {
+      [V1_ENDPOINT]: { id: REFUND_ID, state: 'completed', amount: { total: '4.99', currency: 'EUR' }, reason_code: 'REFUND', sale_id: 'SALE-OT' },
+    };
+
+    const details = await withPayPalRequest(requestReturning(responses, calls), () => {
+      return PayPal.getRefundDetails(SALE_RESOURCE, {
+        refundId: REFUND_ID,
+        eventType: 'PAYMENT.SALE.REFUNDED',
+        raw: envelope({ amount: { total: '999.99', currency: 'EUR' } }),
+      });
+    });
+
+    assert.strictEqual(calls[0], V1_ENDPOINT, 'A v1 sale refund reads at the v1 refund endpoint');
+    assert.strictEqual(details.amount, '4.99', 'The v1 `total` spelling still resolves');
+    assert.strictEqual(details.currency, 'EUR', 'And the v1 `currency` spelling with it');
+    assert.strictEqual(details.reason, 'REFUND', 'The reason comes off the refund record');
+  });
+
+  test('never-answers-with-the-resource-the-refund-reversed', async () => {
+    // The sale is the ORIGINAL payment: reading its amount would report the
+    // purchase price as the refund, which a partial refund makes plainly wrong.
+    const responses = {
+      [V1_ENDPOINT]: { id: REFUND_ID, amount: { total: '4.99', currency: 'USD' } },
+    };
+
+    const details = await withPayPalRequest(requestReturning(responses, []), () => {
+      return PayPal.getRefundDetails(SALE_RESOURCE, { refundId: REFUND_ID, eventType: 'PAYMENT.SALE.REFUNDED' });
+    });
+
+    assert.strictEqual(details.amount, '4.99', 'A partial refund reports what came back, not what was paid');
+  });
+
+  test('falls-back-to-the-refund-id-the-envelope-carries', async () => {
+    // A doc stored before the parser threaded the id still names the refund in
+    // the envelope: an identifier, read the same way resourceId is.
+    const calls = [];
+    const responses = { [V1_ENDPOINT]: { id: REFUND_ID, amount: { total: '4.99', currency: 'USD' } } };
+
+    await withPayPalRequest(requestReturning(responses, calls), () => {
+      return PayPal.getRefundDetails(SALE_RESOURCE, {
+        eventType: 'PAYMENT.SALE.REFUNDED',
+        raw: envelope({ amount: { total: '999.99', currency: 'USD' } }),
+      });
+    });
+
+    assert.strictEqual(calls[0], V1_ENDPOINT, 'The envelope\'s refund id is enough to ask PayPal');
+  });
+
+  test('an-event-naming-no-refund-reports-no-amount', async () => {
+    const warnings = [];
+    const calls = [];
+
+    const details = await withPayPalRequest(requestReturning({}, calls), () => {
+      return PayPal.getRefundDetails(SALE_RESOURCE, {
+        eventType: 'PAYMENT.SALE.REFUNDED',
+        raw: { id: 'WH-refund', resource: {} },
+        ctx: { warn: (m) => warnings.push(m) },
+      });
+    });
+
+    assert.strictEqual(calls.length, 0, 'There is nothing to ask PayPal about');
+    assert.strictEqual(details.amount, null, 'The refund is recorded with no amount rather than with the payload\'s');
+    assert.strictEqual(warnings.length, 1, 'And the gap is said out loud');
+  });
+
+  test('a-failed-refund-lookup-throws-rather-than-answering-with-the-payload', async () => {
+    // An amount that cannot be verified is not written at all.
+    let threw = null;
+
+    try {
+      await withPayPalRequest(requestReturning({}, []), () => {
+        return PayPal.getRefundDetails(SALE_RESOURCE, {
+          refundId: REFUND_ID,
+          eventType: 'PAYMENT.SALE.REFUNDED',
+          raw: envelope({ amount: { total: '999.99', currency: 'USD' } }),
         });
+      });
+    } catch (e) {
+      threw = e;
+    }
 
-        expect(calls.length, 'The refund is read once').toBe(1);
-        expect(calls[0], 'A v2 capture refund reads at the v2 refunds endpoint').toBe(V2_ENDPOINT);
-        expect(details.amount, 'The amount is PayPal\'s record of the refund').toBe('9.99');
-        expect(details.currency, 'And so is the currency').toBe('USD');
-      },
-    },
-
-    {
-      name: 'reads-the-v1-refund-at-the-v1-endpoint',
-      async run({ expect }) {
-        const calls = [];
-        const responses = {
-          [V1_ENDPOINT]: { id: REFUND_ID, state: 'completed', amount: { total: '4.99', currency: 'EUR' }, reason_code: 'REFUND', sale_id: 'SALE-OT' },
-        };
-
-        const details = await withPayPalRequest(requestReturning(responses, calls), () => {
-          return PayPal.getRefundDetails(SALE_RESOURCE, {
-            refundId: REFUND_ID,
-            eventType: 'PAYMENT.SALE.REFUNDED',
-            raw: envelope({ amount: { total: '999.99', currency: 'EUR' } }),
-          });
-        });
-
-        expect(calls[0], 'A v1 sale refund reads at the v1 refund endpoint').toBe(V1_ENDPOINT);
-        expect(details.amount, 'The v1 `total` spelling still resolves').toBe('4.99');
-        expect(details.currency, 'And the v1 `currency` spelling with it').toBe('EUR');
-        expect(details.reason, 'The reason comes off the refund record').toBe('REFUND');
-      },
-    },
-
-    {
-      name: 'never-answers-with-the-resource-the-refund-reversed',
-      async run({ expect }) {
-        // The sale is the ORIGINAL payment: reading its amount would report the
-        // purchase price as the refund, which a partial refund makes plainly wrong.
-        const responses = {
-          [V1_ENDPOINT]: { id: REFUND_ID, amount: { total: '4.99', currency: 'USD' } },
-        };
-
-        const details = await withPayPalRequest(requestReturning(responses, []), () => {
-          return PayPal.getRefundDetails(SALE_RESOURCE, { refundId: REFUND_ID, eventType: 'PAYMENT.SALE.REFUNDED' });
-        });
-
-        expect(details.amount, 'A partial refund reports what came back, not what was paid').toBe('4.99');
-      },
-    },
-
-    {
-      name: 'falls-back-to-the-refund-id-the-envelope-carries',
-      async run({ expect }) {
-        // A doc stored before the parser threaded the id still names the refund in
-        // the envelope — an identifier, read the same way resourceId is.
-        const calls = [];
-        const responses = { [V1_ENDPOINT]: { id: REFUND_ID, amount: { total: '4.99', currency: 'USD' } } };
-
-        await withPayPalRequest(requestReturning(responses, calls), () => {
-          return PayPal.getRefundDetails(SALE_RESOURCE, {
-            eventType: 'PAYMENT.SALE.REFUNDED',
-            raw: envelope({ amount: { total: '999.99', currency: 'USD' } }),
-          });
-        });
-
-        expect(calls[0], 'The envelope\'s refund id is enough to ask PayPal').toBe(V1_ENDPOINT);
-      },
-    },
-
-    {
-      name: 'an-event-naming-no-refund-reports-no-amount',
-      async run({ expect }) {
-        const warnings = [];
-        const calls = [];
-
-        const details = await withPayPalRequest(requestReturning({}, calls), () => {
-          return PayPal.getRefundDetails(SALE_RESOURCE, {
-            eventType: 'PAYMENT.SALE.REFUNDED',
-            raw: { id: 'WH-refund', resource: {} },
-            ctx: { warn: (m) => warnings.push(m) },
-          });
-        });
-
-        expect(calls.length, 'There is nothing to ask PayPal about').toBe(0);
-        expect(details.amount, 'The refund is recorded with no amount rather than with the payload\'s').toBe(null);
-        expect(warnings.length, 'And the gap is said out loud').toBe(1);
-      },
-    },
-
-    {
-      name: 'a-failed-refund-lookup-throws-rather-than-answering-with-the-payload',
-      async run({ expect }) {
-        // An amount that cannot be verified is not written at all ([#506]).
-        let threw = null;
-
-        try {
-          await withPayPalRequest(requestReturning({}, []), () => {
-            return PayPal.getRefundDetails(SALE_RESOURCE, {
-              refundId: REFUND_ID,
-              eventType: 'PAYMENT.SALE.REFUNDED',
-              raw: envelope({ amount: { total: '999.99', currency: 'USD' } }),
-            });
-          });
-        } catch (e) {
-          threw = e;
-        }
-
-        expect(threw, 'A failed lookup must throw').toBeTruthy();
-        expect(threw.notFound, 'A refund PayPal does not have is a terminal miss, classified by the same seam').toBe(true);
-        expect(threw.resourceType, 'The failure names the lookup that missed').toBe('refund');
-        expect(threw.resourceId, 'And the id it missed on').toBe(REFUND_ID);
-      },
-    },
-  ],
+    assert.ok(threw, 'A failed lookup must throw');
+    assert.strictEqual(threw.notFound, true, 'A refund PayPal does not have is a terminal miss, classified by the same seam');
+    assert.strictEqual(threw.resourceType, 'refund', 'The failure names the lookup that missed');
+    assert.strictEqual(threw.resourceId, REFUND_ID, 'And the id it missed on');
+  });
 });

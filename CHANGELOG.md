@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#1079](../../issues/1079) - A brand's parent company shows wherever the web footer credits it: the page's Organization data carries `parentOrganization`, the desktop copyright and `legalTrademarks` read `© <year> <brand> by <company>` unless `app.copyright` is set, and the default About view names the company, linked when `company.url` is set.
 
 ### Changed
+- [#1159](../../issues/1159) - A backend target's suites run on workkit-core's runner, which `omega test` starts through devkit's `run-kit`. Cases use the runner's one deadline, and a suite that checks a sequence waits for each step.
+- [#1159](../../issues/1159) - A backend's target checks in `omega test` and `omega dev` read and write local files only. The live campaign check, the live index sync and the storage lifecycle check are gone; `omega test` refuses `--offline` and `--seed-campaigns` by name, and a missing `firestore.indexes.json` takes the template. By-hand step in breaking-changes.
 - [#1159](../../issues/1159) - A web target's suites run on workkit-core's runner, which `omega test` starts through devkit's `run-kit`, ending it when the verb dies. `omega test` names each forwarded path no target ran, and a `--filter` matching nothing fails with `No case matches "<text>" in any target.`
 - [#1241](../../issues/1241) - Commands on every framework return their exit code, and only the `omega` bin sets the process's. Runtime temp folders come from devkit's one `makeTempDir`, and the client's `Omega` takes its own document as `doc`.
 - [#1239](../../issues/1239) - Tests keep no copy of a helper that has one home. devkit's test door adds `runOk`, `describeRun`, `applyEnv`, `writeTree`, `withOrigin`, `trackedFiles`, `captureWrites`, `captureConsole`, `silenceConsole` and `freePort`, and `withStreams` waits for an async body. Source escapes regex text through one `escapeRegex`. CI installs mkcert, so devkit's local HTTPS cases run there.
@@ -37,6 +39,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#609](../../issues/609) - The playground carries four `_alternatives` fixtures so /alternatives and its comparison pages are checkable, and drops both its hand-written `download` map (derived) and its `translation.exclude` list (framework-owned).
 
 ### Fixed
+- [#1159](../../issues/1159) - A test or dev process never opens the live project: the CLI's emulator setup replaces a live app with its own, and Omega booted by a test run outside the emulator refuses the service account.
+- [#1159](../../issues/1159) - `omega test --lane=<lane>` in an installed brand finds the lane's suites and sets the lane on a custom-server backend too. A path into the target's own suites on a lane run is refused by name.
+- [#1159](../../issues/1159) - `POST /payments/intent` saves the intent before it calls the provider, so a webhook that arrives first still finds it. A provider call that throws deletes the intent it left.
+- [#1159](../../issues/1159) - A backend target with an empty `firebase.json` takes the template instead of crashing the scaffold step.
+- [#1132](../../issues/1132) - `npx omega test <path>` with a path that names no suite stops before the emulator boots.
+- [#1229](../../issues/1229) - The shipped rules-posture test strips comments before it checks a storage rule, so a comment inside the rule no longer fails it.
+- [#1189](../../issues/1189) - The backend's own suites boot Omega on a scratch home, and a test proves a brand run adds no line to the machine's brand list.
+- [#1236](../../issues/1236) - Two emulator suites set the port variables through `withEnv` and read them through one helper.
+- [#1020](../../issues/1020) - The port diagnostic case holds its own listener, so another process can no longer race it for the port.
+- [#1192](../../issues/1192) - The license gate suite clears every Stripe key before its no-key case, so it passes on a brand that holds a real Stripe key.
+- [#1193](../../issues/1193) - The bundled fixture's brand id is a valid slug, so a run prints no schema warning.
+- [#1235](../../issues/1235) - The dispute-alert case waits for the trigger that moves its status before it checks.
 - [#1159](../../issues/1159) - The newsflash home shows its desks band only for categories with a page, its "Get the newsletter" buttons always land on a signup band, and the CTA drops its button when no newsletter exists.
 - [#1241](../../issues/1241) - The web suites no longer write a `fixture` entry into the machine's brand list: each runs in its own home.
 - [#1187](../../issues/1187) - The marketing library's consent and validation skip lines, in `add()` and `sync()`, name a subscriber's address at debug level only; the warn line keeps the failed check and its reason.

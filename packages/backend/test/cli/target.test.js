@@ -1,21 +1,16 @@
 /**
- * Test: which stack a backend CLI subcommand talks to
- * ([#51](https://github.com/Omega-JS-Stack/omega/issues/51)).
+ * Test: which stack a backend CLI subcommand talks to. EVERY backend CLI
+ * subcommand targets the EMULATOR by default, reads and writes alike;
+ * `--production` is the only opt-in to touch live, and a habitual `--emulator`
+ * names the default. Two layers: the resolver itself (pure), then the two
+ * command classes asking it, with `initFirebase` swapped for a recorder since
+ * the real one would reach for a service account and a live project.
  *
- * Ruling (uniformity amendment, Ian 2026-07-30): EVERY backend CLI subcommand
- * targets the EMULATOR by default — reads and writes alike, one rule for the
- * whole surface; `--production` is the only opt-in to touch live. A habitual
- * `--emulator` names the default and consults nothing.
- *
- * Two layers: the resolver itself (pure), then the two command classes actually
- * asking it — `initFirebase` is swapped for a recorder there because the real one
- * would reach for a service account and a live project.
- *
- * Run: npx omega test backend:cli/target
+ * Run (from packages/backend): npm test -- test/cli/target.test.js
  */
 const { resolveTarget } = require('../../dist/cli/utils/target.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
-const { captureOutput } = require('../helpers/_capture-output.js');
+const assert = require('node:assert/strict');
+const { describe, test, captureWrites } = require('@omega.js/backend/test');
 
 const FIREBASE_INIT_PATH = require.resolve('../../dist/cli/commands/firebase-init.js');
 const FIRESTORE_PATH = require.resolve('../../dist/cli/commands/firestore.js');
@@ -44,7 +39,7 @@ function recordingAdmin() {
 
 // Run a CLI subcommand with the Firebase door swapped for a recorder, capturing
 // both the target it asked for and everything it printed.
-async function runSubcommand(commandPath, args, argv) {
+async function runSubcommand(t, commandPath, args, argv) {
   const originalInit = require.cache[FIREBASE_INIT_PATH];
   const admin = recordingAdmin();
   const asked = [];
@@ -73,9 +68,11 @@ async function runSubcommand(commandPath, args, argv) {
       options: {},
     };
 
-    const { stdout } = await captureOutput(() => new Command(main).execute());
+    const writes = captureWrites(t);
+    await new Command(main).execute();
+    writes.stop();
 
-    return { emulator: asked[0]?.emulator, output: stdout, writes: admin.writes };
+    return { emulator: asked[0]?.emulator, output: writes.stdout.join(''), writes: admin.writes };
   } finally {
     delete require.cache[commandPath];
     if (originalInit) {
@@ -86,93 +83,61 @@ async function runSubcommand(commandPath, args, argv) {
   }
 }
 
-module.exports = defineCases({
-  description: 'CLI target selection — emulator by default, live only with --production',
-  type: 'group',
+describe('CLI target selection — emulator by default, live only with --production', () => {
+  test('every-subcommand-defaults-to-the-emulator', async () => {
+    assert.strictEqual(resolveTarget({}).emulator, true, 'no flags should default to the emulator');
+    assert.strictEqual(resolveTarget({}).label, 'emulator', 'no flags should be labelled emulator');
+  });
 
-  tests: [
-    {
-      name: 'every-subcommand-defaults-to-the-emulator',
-      async run({ expect }) {
-        expect(resolveTarget({}).emulator, 'no flags should default to the emulator').toBe(true);
-        expect(resolveTarget({}).label, 'no flags should be labelled emulator').toBe('emulator');
-      },
-    },
+  test('production-flag-is-the-only-way-to-the-live-stack', async () => {
+    assert.strictEqual(resolveTarget({ production: true }).emulator, false, '--production should hit live');
+    assert.strictEqual(resolveTarget({ production: true }).label, 'production', '--production should be labelled production');
+  });
 
-    {
-      name: 'production-flag-is-the-only-way-to-the-live-stack',
-      async run({ expect }) {
-        expect(resolveTarget({ production: true }).emulator, '--production should hit live').toBe(false);
-        expect(resolveTarget({ production: true }).label, '--production should be labelled production').toBe('production');
-      },
-    },
+  test('emulator-flag-names-the-default-and-consults-nothing', async () => {
+    assert.strictEqual(resolveTarget({ emulator: true }).emulator, true, '--emulator lands where the default already goes');
+    assert.strictEqual(resolveTarget({ emulator: true, production: true }).emulator, false, '--production wins; --emulator is not consulted');
+  });
 
-    {
-      name: 'emulator-flag-names-the-default-and-consults-nothing',
-      async run({ expect }) {
-        expect(resolveTarget({ emulator: true }).emulator, '--emulator lands where the default already goes').toBe(true);
-        expect(resolveTarget({ emulator: true, production: true }).emulator, '--production wins; --emulator is not consulted').toBe(false);
-      },
-    },
+  test('firestore-set-asks-for-the-emulator-with-no-flag', async (t) => {
+    const run = await runSubcommand(t, FIRESTORE_PATH, ['firestore:set', 'users/_test-target', '{"a":1}'], {});
 
-    {
-      name: 'firestore-set-asks-for-the-emulator-with-no-flag',
-      async run({ expect }) {
-        const run = await runSubcommand(FIRESTORE_PATH, ['firestore:set', 'users/_test-target', '{"a":1}'], {});
+    assert.strictEqual(run.emulator, true, 'firestore:set should have initialized against the emulator');
+    assert.strictEqual(run.writes.length, 1, 'The document should have been written');
+    assert.strictEqual(run.output.includes('emulator'), true, `The output should name the stack it hit: ${run.output}`);
+  });
 
-        expect(run.emulator, 'firestore:set should have initialized against the emulator').toBe(true);
-        expect(run.writes.length, 'The document should have been written').toBe(1);
-        expect(run.output.includes('emulator'), `The output should name the stack it hit: ${run.output}`).toBe(true);
-      },
-    },
+  test('firestore-set-with-production-asks-for-the-live-stack', async (t) => {
+    const run = await runSubcommand(t, FIRESTORE_PATH, ['firestore:set', 'users/_test-target', '{"a":1}'], { production: true });
 
-    {
-      name: 'firestore-set-with-production-asks-for-the-live-stack',
-      async run({ expect }) {
-        const run = await runSubcommand(FIRESTORE_PATH, ['firestore:set', 'users/_test-target', '{"a":1}'], { production: true });
+    assert.strictEqual(run.emulator, false, 'firestore:set --production should have initialized against live');
+    assert.strictEqual(run.output.includes('production'), true, `The output should name the stack it hit: ${run.output}`);
+  });
 
-        expect(run.emulator, 'firestore:set --production should have initialized against live').toBe(false);
-        expect(run.output.includes('production'), `The output should name the stack it hit: ${run.output}`).toBe(true);
-      },
-    },
+  test('auth-set-claims-asks-for-the-emulator-with-no-flag', async (t) => {
+    const run = await runSubcommand(t, AUTH_PATH, ['auth:set-claims', '_test-uid', '{"admin":true}'], {});
 
-    {
-      name: 'auth-set-claims-asks-for-the-emulator-with-no-flag',
-      async run({ expect }) {
-        const run = await runSubcommand(AUTH_PATH, ['auth:set-claims', '_test-uid', '{"admin":true}'], {});
+    assert.strictEqual(run.emulator, true, 'auth:set-claims should have initialized against the emulator');
+    assert.strictEqual(run.writes.length, 1, 'The claims should have been set');
+    assert.strictEqual(run.output.includes('emulator'), true, `The output should name the stack it hit: ${run.output}`);
+  });
 
-        expect(run.emulator, 'auth:set-claims should have initialized against the emulator').toBe(true);
-        expect(run.writes.length, 'The claims should have been set').toBe(1);
-        expect(run.output.includes('emulator'), `The output should name the stack it hit: ${run.output}`).toBe(true);
-      },
-    },
+  test('auth-set-claims-with-production-asks-for-the-live-stack', async (t) => {
+    const run = await runSubcommand(t, AUTH_PATH, ['auth:set-claims', '_test-uid', '{"admin":true}'], { production: true });
 
-    {
-      name: 'auth-set-claims-with-production-asks-for-the-live-stack',
-      async run({ expect }) {
-        const run = await runSubcommand(AUTH_PATH, ['auth:set-claims', '_test-uid', '{"admin":true}'], { production: true });
+    assert.strictEqual(run.emulator, false, 'auth:set-claims --production should have initialized against live');
+    assert.strictEqual(run.output.includes('production'), true, `The output should name the stack it hit: ${run.output}`);
+  });
 
-        expect(run.emulator, 'auth:set-claims --production should have initialized against live').toBe(false);
-        expect(run.output.includes('production'), `The output should name the stack it hit: ${run.output}`).toBe(true);
-      },
-    },
+  test('a-read-subcommand-follows-the-same-emulator-default', async (t) => {
+    const run = await runSubcommand(t, AUTH_PATH, ['auth:get', '_test-uid'], {});
 
-    {
-      name: 'a-read-subcommand-follows-the-same-emulator-default',
-      async run({ expect }) {
-        const run = await runSubcommand(AUTH_PATH, ['auth:get', '_test-uid'], {});
+    assert.strictEqual(run.emulator, true, 'auth:get should default to the emulator like everything else');
+  });
 
-        expect(run.emulator, 'auth:get should default to the emulator like everything else').toBe(true);
-      },
-    },
+  test('a-read-subcommand-reaches-live-with-production', async (t) => {
+    const run = await runSubcommand(t, AUTH_PATH, ['auth:get', '_test-uid'], { production: true });
 
-    {
-      name: 'a-read-subcommand-reaches-live-with-production',
-      async run({ expect }) {
-        const run = await runSubcommand(AUTH_PATH, ['auth:get', '_test-uid'], { production: true });
-
-        expect(run.emulator, 'auth:get --production should hit live').toBe(false);
-      },
-    },
-  ],
+    assert.strictEqual(run.emulator, false, 'auth:get --production should hit live');
+  });
 });

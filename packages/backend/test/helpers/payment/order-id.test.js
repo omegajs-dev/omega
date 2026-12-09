@@ -15,12 +15,11 @@
  *
  * The in-memory Firestore stand-in is the webhook suites' own (`buildAdmin`), so
  * the existence check runs against real read semantics with no emulator.
- *
- * Run: npx omega test framework:helpers/payment/order-id
  */
 const OrderId = require('../../../dist/omega/libraries/payment/order-id.js');
 const { buildAdmin } = require('../../events/payments/_webhook-harness.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const TAKEN = '1111-2222-3333';
 const FREE = '4444-5555-6666';
@@ -47,50 +46,36 @@ function context() {
   };
 }
 
-module.exports = defineCases({
-  description: 'Order ids are minted against the intents that already exist',
-  type: 'group',
+describe('Order ids are minted against the intents that already exist', () => {
+  test('an-unused-id-is-handed-back-on-the-first-try', async () => {
+    const { admin, ctx, logs } = context();
 
-  tests: [
-    {
-      name: 'an-unused-id-is-handed-back-on-the-first-try',
-      async run({ expect }) {
-        const { admin, ctx, logs } = context();
+    const orderId = await OrderId.mint({ admin, ctx, generate: scripted([FREE]) });
 
-        const orderId = await OrderId.mint({ admin, ctx, generate: scripted([FREE]) });
+    assert.strictEqual(orderId, FREE, 'An id no intent holds is the id the checkout gets');
+    assert.strictEqual(logs.length, 0, `Nothing to say about an uncontended mint, got: ${logs.join(' | ')}`);
+  });
 
-        expect(orderId, 'An id no intent holds is the id the checkout gets').toBe(FREE);
-        expect(logs.length, `Nothing to say about an uncontended mint, got: ${logs.join(' | ')}`).toBe(0);
-      },
-    },
+  test('a-duplicate-is-thrown-away-and-the-next-id-is-used', async () => {
+    const { admin, ctx, logs } = context();
 
-    {
-      name: 'a-duplicate-is-thrown-away-and-the-next-id-is-used',
-      async run({ expect }) {
-        const { admin, ctx, logs } = context();
+    // The collision, on demand: the first id is one an intent already holds
+    const orderId = await OrderId.mint({ admin, ctx, generate: scripted([TAKEN, FREE]) });
 
-        // The collision, on demand: the first id is one an intent already holds
-        const orderId = await OrderId.mint({ admin, ctx, generate: scripted([TAKEN, FREE]) });
+    assert.strictEqual(orderId, FREE, 'The taken id is never handed out; the next one is');
+    assert.ok(logs.some((line) => line.includes(TAKEN) && /collision/i.test(line)), `The collision must be recorded, got: ${logs.join(' | ')}`);
+  });
 
-        expect(orderId, 'The taken id is never handed out — the next one is').toBe(FREE);
-        expect(logs.some((line) => line.includes(TAKEN) && /collision/i.test(line)), `The collision must be recorded, got: ${logs.join(' | ')}`).toBeTruthy();
-      },
-    },
+  test('a-generator-that-only-ever-collides-fails-loudly', async () => {
+    const { admin, ctx } = context();
 
-    {
-      name: 'a-generator-that-only-ever-collides-fails-loudly',
-      async run({ expect }) {
-        const { admin, ctx } = context();
+    // Never silently: an id that is already an intent would overwrite the
+    // purchase behind it, so an exhausted mint is an error, not a fallback.
+    let thrown = null;
 
-        // Never silently: an id that is already an intent would overwrite the
-        // purchase behind it, so an exhausted mint is an error, not a fallback.
-        let thrown = null;
+    await OrderId.mint({ admin, ctx, generate: scripted([TAKEN]) }).catch((e) => { thrown = e; });
 
-        await OrderId.mint({ admin, ctx, generate: scripted([TAKEN]) }).catch((e) => { thrown = e; });
-
-        expect(thrown, 'Exhausting every attempt must throw rather than return a taken id').toBeTruthy();
-        expect(thrown.message, `The error should say what could not be minted, got: ${thrown?.message}`).toMatch(/order id/i);
-      },
-    },
-  ],
+    assert.ok(thrown, 'Exhausting every attempt must throw rather than return a taken id');
+    assert.match(thrown.message, /order id/i, `The error should say what could not be minted, got: ${thrown?.message}`);
+  });
 });

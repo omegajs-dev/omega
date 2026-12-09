@@ -1,21 +1,17 @@
 /**
  * Test: the target checks' loadFiles() reads remoteconfig.template.json from
- * the TARGET ROOT ([#280](https://github.com/Omega-JS-Stack/omega/issues/280)).
+ * the TARGET ROOT, where the check that WRITES it
+ * (setup-tests/remoteconfig-template-file.js) puts it, never a pre-src/dist
+ * `functions/` path. loadFiles() is plain file reads against a seeded temp
+ * directory: no project, no emulator.
  *
- * The read pointed at `${projectPath}/functions/`, a pre-src/dist layout path
- * where nothing lives anymore, while the check that WRITES the file
- * (setup-tests/remoteconfig-template-file.js) puts it at the target root — so
- * `self.remoteconfigJSON` came back `{}` no matter what the file said.
- *
- * loadFiles() is plain file reads against a seeded temp directory — no
- * project, no emulator.
- *
- * Run: npx omega test backend:cli/setup-load-files
+ * Run (from packages/backend): npm test -- test/cli/setup-load-files.test.js
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { loadFiles: loadTargetFiles } = require('../../dist/cli/utils/target-checks.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const REMOTECONFIG = {
   conditions: [],
@@ -39,28 +35,17 @@ function loadFiles(targetPath) {
   return loadTargetFiles({ firebaseProjectPath: targetPath, argv: {}, options: {} });
 }
 
-module.exports = defineCases({
-  description: 'target checks: loadFiles() reads the target-root remoteconfig template',
-  type: 'group',
-  timeout: 10000,
+describe('target checks: loadFiles() reads the target-root remoteconfig template', () => {
+  test('remoteconfig-template-loads-from-the-target-root', async () => {
+    const targetPath = seedTarget();
 
-  tests: [
-    {
-      name: 'remoteconfig-template-loads-from-the-target-root',
-      auth: 'none',
+    try {
+      const main = loadFiles(targetPath);
 
-      async run({ expect }) {
-        const targetPath = seedTarget();
-
-        try {
-          const main = loadFiles(targetPath);
-
-          expect(main.remoteconfigJSON, 'the target-root remoteconfig.template.json must be loaded, not an empty object').toEqual(REMOTECONFIG);
-          expect(main.package.name, 'the target manifest still loads from the same root').toBe('seeded-app');
-        } finally {
-          jetpack.remove(targetPath);
-        }
-      },
-    },
-  ],
+      assert.deepStrictEqual(main.remoteconfigJSON, REMOTECONFIG, 'the target-root remoteconfig.template.json must be loaded, not an empty object');
+      assert.strictEqual(main.package.name, 'seeded-app', 'the target manifest still loads from the same root');
+    } finally {
+      jetpack.remove(targetPath);
+    }
+  });
 });

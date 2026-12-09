@@ -1,194 +1,150 @@
 /**
- * Test: /omega/verts admin CRUD — create/read/update/delete + auth gating
- *
- * Run: npx omega test backend:routes/verts/crud
+ * Test: /omega/verts admin CRUD: create/read/update/delete + auth gating
  */
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Verts admin CRUD',
-  type: 'suite',
-  tests: [
-    {
-      name: 'create-requires-auth',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.as('none').post('omega/verts', { title: 'Nope', link: 'https://x.example' });
+describe('Verts admin CRUD', () => {
+  const state = {};
+  const step = steps();
 
-        expect(response, 'Unauthenticated create should 401').toBeError(401);
-      },
-    },
+  test('create-requires-auth', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').post('omega/verts', { title: 'Nope', link: 'https://x.example' });
 
-    {
-      name: 'create-requires-admin',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.as('basic').post('omega/verts', { title: 'Nope', link: 'https://x.example' });
+    assertError(response, 401, 'Unauthenticated create should 401');
+  }));
 
-        expect(response, 'Non-admin create should 403').toBeError(403);
-      },
-    },
+  test('create-requires-admin', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('basic').post('omega/verts', { title: 'Nope', link: 'https://x.example' });
 
-    {
-      name: 'admin-creates-vert-with-defaults',
-      timeout: 15000,
-      async run({ http, expect, firestore, state }) {
-        const response = await http.as('admin').post('omega/verts', {
-          title: 'CRUD Test Vert',
-          description: 'A test vert.',
-          button: 'Go',
-          link: 'https://crud-shop.example/item',
-          footer: 'Sponsored',
-          targeting: { categories: ['testing'] },
-        });
+    assertError(response, 403, 'Non-admin create should 403');
+  }));
 
-        expect(response, 'Create should succeed').toBeSuccess();
-        expect(response, 'Response should contain the vert id').toHaveProperty('data.vert.id');
+  test('admin-creates-vert-with-defaults', step(async () => {
+    const { http, firestore } = await emulator();
+    const response = await http.as('admin').post('omega/verts', {
+      title: 'CRUD Test Vert',
+      description: 'A test vert.',
+      button: 'Go',
+      link: 'https://crud-shop.example/item',
+      footer: 'Sponsored',
+      targeting: { categories: ['testing'] },
+    });
 
-        state.vertId = response.data.vert.id;
+    assertSuccess(response, 'Create should succeed');
+    assert.notStrictEqual(response.data.vert.id, undefined, 'Response should contain the vert id');
 
-        const doc = await firestore.get(`verts/${state.vertId}`);
+    state.vertId = response.data.vert.id;
 
-        expect(doc, 'Vert doc should exist in Firestore').toBeTruthy();
-        expect(doc.title, 'Title should persist').toBe('CRUD Test Vert');
-        expect(doc.enabled, 'enabled should default to true').toBe(true);
-        expect(doc.weight, 'weight should default to 1').toBe(1);
-        expect(doc.targeting, 'targeting should normalize to the full shape').toEqual({ sites: [], categories: ['testing'], keywords: [] });
-        expect(doc.whitelist, 'whitelist should default empty').toEqual([]);
-        expect(doc.blacklist, 'blacklist should default empty').toEqual([]);
-        expect(doc, 'metadata.created should be set').toHaveProperty('metadata.created.timestamp');
-        expect(doc, 'metadata.updated should be set').toHaveProperty('metadata.updated.timestamp');
-      },
-    },
+    const doc = await firestore.get(`verts/${state.vertId}`);
 
-    {
-      name: 'create-rejects-missing-title',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.as('admin').post('omega/verts', { link: 'https://x.example' });
+    assert.ok(doc, 'Vert doc should exist in Firestore');
+    assert.strictEqual(doc.title, 'CRUD Test Vert', 'Title should persist');
+    assert.strictEqual(doc.enabled, true, 'enabled should default to true');
+    assert.strictEqual(doc.weight, 1, 'weight should default to 1');
+    assert.deepStrictEqual(doc.targeting, { sites: [], categories: ['testing'], keywords: [] }, 'targeting should normalize to the full shape');
+    assert.deepStrictEqual(doc.whitelist, [], 'whitelist should default empty');
+    assert.deepStrictEqual(doc.blacklist, [], 'blacklist should default empty');
+    assert.notStrictEqual(doc.metadata.created.timestamp, undefined, 'metadata.created should be set');
+    assert.notStrictEqual(doc.metadata.updated.timestamp, undefined, 'metadata.updated should be set');
+  }));
 
-        expect(response, 'Missing title should 400').toBeError(400);
-      },
-    },
+  test('create-rejects-missing-title', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('admin').post('omega/verts', { link: 'https://x.example' });
 
-    {
-      name: 'create-rejects-invalid-link',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.as('admin').post('omega/verts', { title: 'Bad Link', link: 'javascript:alert(1)' });
+    assertError(response, 400, 'Missing title should 400');
+  }));
 
-        expect(response, 'Non-http(s) link should 400').toBeError(400);
-      },
-    },
+  test('create-rejects-invalid-link', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('admin').post('omega/verts', { title: 'Bad Link', link: 'javascript:alert(1)' });
 
-    {
-      name: 'list-requires-admin',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.as('basic').get('omega/verts');
+    assertError(response, 400, 'Non-http(s) link should 400');
+  }));
 
-        expect(response, 'Non-admin list should 403').toBeError(403);
-      },
-    },
+  test('list-requires-admin', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('basic').get('omega/verts');
 
-    {
-      name: 'admin-lists-and-gets-verts',
-      timeout: 15000,
-      async run({ http, expect, state }) {
-        const list = await http.as('admin').get('omega/verts');
+    assertError(response, 403, 'Non-admin list should 403');
+  }));
 
-        expect(list, 'List should succeed').toBeSuccess();
-        expect(list.data.verts.some((vert) => vert.id === state.vertId), 'List should contain the created vert').toBeTruthy();
+  test('admin-lists-and-gets-verts', step(async () => {
+    const { http } = await emulator();
+    const list = await http.as('admin').get('omega/verts');
 
-        const single = await http.as('admin').get('omega/verts', { id: state.vertId });
+    assertSuccess(list, 'List should succeed');
+    assert.ok(list.data.verts.some((vert) => vert.id === state.vertId), 'List should contain the created vert');
 
-        expect(single, 'Get by id should succeed').toBeSuccess();
-        expect(single, 'Single get should return the vert').toHaveProperty('data.vert.title', 'CRUD Test Vert');
-      },
-    },
+    const single = await http.as('admin').get('omega/verts', { id: state.vertId });
 
-    {
-      name: 'get-unknown-id-returns-404',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.as('admin').get('omega/verts', { id: 'does-not-exist' });
+    assertSuccess(single, 'Get by id should succeed');
+    assert.strictEqual(single.data.vert.title, 'CRUD Test Vert', 'Single get should return the vert');
+  }));
 
-        expect(response, 'Unknown id should 404').toBeError(404);
-      },
-    },
+  test('get-unknown-id-returns-404', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('admin').get('omega/verts', { id: 'does-not-exist' });
 
-    {
-      name: 'admin-updates-provided-fields-only',
-      timeout: 15000,
-      async run({ http, expect, firestore, state }) {
-        const response = await http.as('admin').put('omega/verts', {
-          id: state.vertId,
-          title: 'Updated Vert',
-          weight: 5,
-          enabled: false,
-        });
+    assertError(response, 404, 'Unknown id should 404');
+  }));
 
-        expect(response, 'Update should succeed').toBeSuccess();
+  test('admin-updates-provided-fields-only', step(async () => {
+    const { http, firestore } = await emulator();
+    const response = await http.as('admin').put('omega/verts', {
+      id: state.vertId,
+      title: 'Updated Vert',
+      weight: 5,
+      enabled: false,
+    });
 
-        const doc = await firestore.get(`verts/${state.vertId}`);
+    assertSuccess(response, 'Update should succeed');
 
-        expect(doc.title, 'Title should update').toBe('Updated Vert');
-        expect(doc.weight, 'Weight should update').toBe(5);
-        expect(doc.enabled, 'Enabled should update').toBe(false);
-        expect(doc.link, 'Untouched fields should persist').toBe('https://crud-shop.example/item');
-        expect(doc, 'metadata.created should survive updates').toHaveProperty('metadata.created.timestamp');
-      },
-    },
+    const doc = await firestore.get(`verts/${state.vertId}`);
 
-    {
-      name: 'update-requires-admin',
-      timeout: 15000,
-      async run({ http, expect, state }) {
-        const response = await http.as('basic').put('omega/verts', { id: state.vertId, title: 'Hijack' });
+    assert.strictEqual(doc.title, 'Updated Vert', 'Title should update');
+    assert.strictEqual(doc.weight, 5, 'Weight should update');
+    assert.strictEqual(doc.enabled, false, 'Enabled should update');
+    assert.strictEqual(doc.link, 'https://crud-shop.example/item', 'Untouched fields should persist');
+    assert.notStrictEqual(doc.metadata.created.timestamp, undefined, 'metadata.created should survive updates');
+  }));
 
-        expect(response, 'Non-admin update should 403').toBeError(403);
-      },
-    },
+  test('update-requires-admin', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('basic').put('omega/verts', { id: state.vertId, title: 'Hijack' });
 
-    {
-      name: 'update-unknown-id-returns-404',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.as('admin').put('omega/verts', { id: 'does-not-exist', title: 'Ghost' });
+    assertError(response, 403, 'Non-admin update should 403');
+  }));
 
-        expect(response, 'Unknown id should 404').toBeError(404);
-      },
-    },
+  test('update-unknown-id-returns-404', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('admin').put('omega/verts', { id: 'does-not-exist', title: 'Ghost' });
 
-    {
-      name: 'delete-requires-admin',
-      timeout: 15000,
-      async run({ http, expect, state }) {
-        const response = await http.as('basic').delete('omega/verts', { id: state.vertId });
+    assertError(response, 404, 'Unknown id should 404');
+  }));
 
-        expect(response, 'Non-admin delete should 403').toBeError(403);
-      },
-    },
+  test('delete-requires-admin', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('basic').delete('omega/verts', { id: state.vertId });
 
-    {
-      name: 'admin-deletes-vert',
-      timeout: 15000,
-      async run({ http, expect, firestore, state }) {
-        const response = await http.as('admin').delete('omega/verts', { id: state.vertId });
+    assertError(response, 403, 'Non-admin delete should 403');
+  }));
 
-        expect(response, 'Delete should succeed').toBeSuccess();
-        expect(await firestore.exists(`verts/${state.vertId}`), 'Vert doc should be gone').toBe(false);
-      },
-    },
+  test('admin-deletes-vert', step(async () => {
+    const { http, firestore } = await emulator();
+    const response = await http.as('admin').delete('omega/verts', { id: state.vertId });
 
-    {
-      name: 'delete-unknown-id-returns-404',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.as('admin').delete('omega/verts', { id: 'does-not-exist' });
+    assertSuccess(response, 'Delete should succeed');
+    assert.strictEqual(await firestore.exists(`verts/${state.vertId}`), false, 'Vert doc should be gone');
+  }));
 
-        expect(response, 'Unknown id should 404').toBeError(404);
-      },
-    },
-  ],
+  test('delete-unknown-id-returns-404', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('admin').delete('omega/verts', { id: 'does-not-exist' });
+
+    assertError(response, 404, 'Unknown id should 404');
+  }));
 });

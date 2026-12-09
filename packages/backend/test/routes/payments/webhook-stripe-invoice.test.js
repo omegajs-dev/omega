@@ -17,8 +17,6 @@
  * and the analytics resolver has no per-invoice dedup, so ingesting both would
  * report a renewal's revenue twice. That exclusion is asserted here so it cannot
  * be added back by accident.
- *
- * Run: npx omega test backend:routes/payments/webhook-stripe-invoice
  */
 const { callHandler } = require('./_route-harness.js');
 
@@ -27,7 +25,8 @@ const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments
 const stripeProvider = require('../../../dist/omega/routes/payments/webhook/providers/stripe.js');
 
 const FIXTURE_INVOICE_RENEWAL = require('../../fixtures/stripe/invoice-subscription-payment-succeeded.json');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
 const VALID_KEY = () => process.env.OMEGA_WEBHOOK_KEY;
 
@@ -51,80 +50,55 @@ function deliver(omega, event) {
   });
 }
 
-module.exports = defineCases({
-  description: 'Payment webhook: Stripe invoice events',
-  type: 'group',
-  timeout: 30000,
+describe('Payment webhook: Stripe invoice events', () => {
+  test('supports-invoice-payment-succeeded', async () => {
+    assert.ok(stripeProvider.isSupported('invoice.payment_succeeded'), 'A Stripe renewal must be a supported event');
+  });
 
-  tests: [
-    {
-      name: 'supports-invoice-payment-succeeded',
-      auth: 'none',
-      async run({ expect }) {
-        expect(stripeProvider.isSupported('invoice.payment_succeeded'), 'A Stripe renewal must be a supported event').toBeTruthy();
-      },
-    },
+  test('does-not-support-invoice-paid', async () => {
+    // Stripe fires this alongside invoice.payment_succeeded for the same
+    // invoice; ingesting both would double-count the renewal's revenue.
+    assert.strictEqual(stripeProvider.isSupported('invoice.paid'), false, 'invoice.paid must stay out of the ingest');
+  });
 
-    {
-      name: 'does-not-support-invoice-paid',
-      auth: 'none',
-      async run({ expect }) {
-        // Stripe fires this alongside invoice.payment_succeeded for the same
-        // invoice; ingesting both would double-count the renewal's revenue.
-        expect(stripeProvider.isSupported('invoice.paid'), 'invoice.paid must stay out of the ingest').toBe(false);
-      },
-    },
+  test('maps-a-renewal-invoice-to-its-subscription', async () => {
+    const parsed = stripeProvider.parseWebhook({ body: renewalEvent('_test-evt-renewal-parse') });
 
-    {
-      name: 'maps-a-renewal-invoice-to-its-subscription',
-      auth: 'none',
-      async run({ expect }) {
-        const parsed = stripeProvider.parseWebhook({ body: renewalEvent('_test-evt-renewal-parse') });
+    assert.strictEqual(parsed.category, 'subscription', 'A subscription_cycle invoice is a subscription event');
+    assert.strictEqual(parsed.resourceType, 'subscription', 'The pipeline must re-fetch the SUBSCRIPTION, not the invoice');
+    assert.strictEqual(parsed.resourceId, 'sub_test_renewal', 'The subscription id comes off the invoice parent');
+    assert.strictEqual(parsed.uid, 'test-uid-sub-renewal', 'The uid comes off the subscription details');
+  });
 
-        expect(parsed.category, 'A subscription_cycle invoice is a subscription event').toBe('subscription');
-        expect(parsed.resourceType, 'The pipeline must re-fetch the SUBSCRIPTION, not the invoice').toBe('subscription');
-        expect(parsed.resourceId, 'The subscription id comes off the invoice parent').toBe('sub_test_renewal');
-        expect(parsed.uid, 'The uid comes off the subscription details').toBe('test-uid-sub-renewal');
-      },
-    },
+  test('maps-a-manual-invoice-as-one-time', async () => {
+    // A one-off invoice carries no subscription billing_reason
+    const event = {
+      id: '_test-evt-renewal-manual',
+      type: 'invoice.payment_succeeded',
+      data: { object: { id: 'in_test_manual', billing_reason: 'manual', metadata: { uid: 'test-uid-manual' } } },
+    };
 
-    {
-      name: 'maps-a-manual-invoice-as-one-time',
-      auth: 'none',
-      async run({ expect }) {
-        // A one-off invoice carries no subscription billing_reason
-        const event = {
-          id: '_test-evt-renewal-manual',
-          type: 'invoice.payment_succeeded',
-          data: { object: { id: 'in_test_manual', billing_reason: 'manual', metadata: { uid: 'test-uid-manual' } } },
-        };
+    const parsed = stripeProvider.parseWebhook({ body: event });
 
-        const parsed = stripeProvider.parseWebhook({ body: event });
+    assert.strictEqual(parsed.category, 'one-time', 'A manual invoice is a one-time event');
+    assert.strictEqual(parsed.resourceType, 'invoice', 'A one-time invoice re-fetches as an invoice');
+    assert.strictEqual(parsed.resourceId, 'in_test_manual', 'The invoice id is the resource');
+  });
 
-        expect(parsed.category, 'A manual invoice is a one-time event').toBe('one-time');
-        expect(parsed.resourceType, 'A one-time invoice re-fetches as an invoice').toBe('invoice');
-        expect(parsed.resourceId, 'The invoice id is the resource').toBe('in_test_manual');
-      },
-    },
+  test('a-renewal-delivery-lands-a-pipeline-doc', async () => {
+    const { firestore, omega } = await emulator();
+    const eventId = '_test-evt-renewal-ingest';
 
-    {
-      name: 'a-renewal-delivery-lands-a-pipeline-doc',
-      auth: 'none',
-      async run({ expect, omega, firestore }) {
-        const eventId = '_test-evt-renewal-ingest';
+    const sent = await deliver(omega, renewalEvent(eventId));
 
-        const sent = await deliver(omega, renewalEvent(eventId));
+    assert.strictEqual(sent.code, 200, `A renewal should be accepted, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+    assert.ok(!sent.body?.ignored, 'A renewal must not be ignored as an unsupported event type');
 
-        expect(sent.code, `A renewal should be accepted, got ${sent.code}: ${JSON.stringify(sent.body)}`).toBe(200);
-        expect(!sent.body?.ignored, 'A renewal must not be ignored as an unsupported event type').toBeTruthy();
+    const doc = await firestore.get(`payments-webhooks/${eventId}`);
 
-        const doc = await firestore.get(`payments-webhooks/${eventId}`);
-
-        expect(doc, 'The renewal should land a pipeline doc').toBeTruthy();
-        expect(doc.event.type, 'The pipeline doc should carry the renewal event type').toBe('invoice.payment_succeeded');
-        expect(doc.event.category, 'The pipeline doc should be categorized as a subscription event').toBe('subscription');
-        expect(doc.event.resourceId, 'The pipeline doc should point at the subscription').toBe('sub_test_renewal');
-      },
-    },
-  ],
+    assert.ok(doc, 'The renewal should land a pipeline doc');
+    assert.strictEqual(doc.event.type, 'invoice.payment_succeeded', 'The pipeline doc should carry the renewal event type');
+    assert.strictEqual(doc.event.category, 'subscription', 'The pipeline doc should be categorized as a subscription event');
+    assert.strictEqual(doc.event.resourceId, 'sub_test_renewal', 'The pipeline doc should point at the subscription');
+  });
 });

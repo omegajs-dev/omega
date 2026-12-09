@@ -1,8 +1,6 @@
 /**
  * Test: services/metadata.js — the document metadata stamp
  *
- * Run: npx omega test backend:helpers/metadata
- *
  * Every framework write stamps `metadata.updated` (ISO + UNIX) and a `tag`
  * through this one helper. The contracts that matter downstream:
  *   - `updated` is REFRESHED on every set, `created` is never touched (a
@@ -12,110 +10,81 @@
  *   - timestamp and timestampUNIX describe the SAME instant.
  */
 const Metadata = require('../../dist/omega/services/metadata.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 // The service only reaches ctx.log().
 const ctx = { log: () => {} };
 
-module.exports = defineCases({
-  description: 'Metadata.set() document stamping',
-  type: 'group',
+describe('Metadata.set() document stamping', () => {
+  // ─── Shape ───
+  test('stamps-updated-and-tag-on-a-bare-document', async () => {
+    const doc = {};
+    const metadata = new Metadata(ctx).set({}, doc);
 
-  tests: [
-    // ─── Shape ───
+    assert.strictEqual(typeof metadata.updated.timestamp, 'string');
+    assert.strictEqual(typeof metadata.updated.timestampUNIX, 'number');
+    assert.strictEqual(typeof metadata.tag, 'string');
+    assert.strictEqual(doc.metadata, metadata, 'the stamp is written onto the document');
+  });
 
-    {
-      name: 'stamps-updated-and-tag-on-a-bare-document',
-      async run({ expect }) {
-        const doc = {};
-        const metadata = new Metadata(ctx).set({}, doc);
+  test('timestamp-and-timestampUNIX-describe-the-same-instant', async () => {
+    const metadata = new Metadata(ctx).set({}, {});
+    const iso = metadata.updated.timestamp;
 
-        expect(typeof metadata.updated.timestamp).toBe('string');
-        expect(typeof metadata.updated.timestampUNIX).toBe('number');
-        expect(typeof metadata.tag).toBe('string');
-        expect(doc.metadata, 'the stamp is written onto the document').toBe(metadata);
+    assert.strictEqual(iso.endsWith('Z'), true, 'ISO-8601 in UTC');
+    assert.strictEqual(Math.floor(new Date(iso).getTime() / 1000), metadata.updated.timestampUNIX);
+  });
+
+  // ─── The tag ───
+  test('a-supplied-tag-is-used-verbatim', async () => {
+    const metadata = new Metadata(ctx).set({ tag: 'evt_abc123' }, {});
+
+    assert.strictEqual(metadata.tag, 'evt_abc123');
+  });
+
+  test('an-absent-tag-becomes-a-fresh-uuid-every-time', async () => {
+    const first = new Metadata(ctx).set({}, {});
+    const second = new Metadata(ctx).set({}, {});
+
+    assert.strictEqual(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(first.tag), true);
+    assert.strictEqual(first.tag === second.tag, false, 'two stamps never share a tag');
+  });
+
+  // ─── Preservation: the birth time must survive a re-stamp ───
+  test('re-stamping-refreshes-updated-and-preserves-created', async () => {
+    const doc = {
+      name: 'keep me',
+      metadata: {
+        created: { timestamp: '2020-01-01T00:00:00.000Z', timestampUNIX: 1577836800 },
+        updated: { timestamp: '2020-01-01T00:00:00.000Z', timestampUNIX: 1577836800 },
+        tag: 'old-tag',
       },
-    },
+    };
 
-    {
-      name: 'timestamp-and-timestampUNIX-describe-the-same-instant',
-      async run({ expect }) {
-        const metadata = new Metadata(ctx).set({}, {});
-        const iso = metadata.updated.timestamp;
+    const metadata = new Metadata(ctx).set({ tag: 'new-tag' }, doc);
 
-        expect(iso.endsWith('Z'), 'ISO-8601 in UTC').toBe(true);
-        expect(Math.floor(new Date(iso).getTime() / 1000)).toBe(metadata.updated.timestampUNIX);
-      },
-    },
+    assert.deepStrictEqual(metadata.created, { timestamp: '2020-01-01T00:00:00.000Z', timestampUNIX: 1577836800 });
+    assert.strictEqual(metadata.updated.timestamp === '2020-01-01T00:00:00.000Z', false, 'updated moved');
+    assert.strictEqual(metadata.updated.timestampUNIX > 1577836800, true);
+    assert.strictEqual(metadata.tag, 'new-tag');
+    assert.strictEqual(doc.name, 'keep me', 'non-metadata fields are untouched');
+  });
 
-    // ─── The tag ───
+  test('a-document-with-partial-metadata-is-filled-in', async () => {
+    const doc = { metadata: { created: { timestamp: '2020-01-01T00:00:00.000Z' } } };
 
-    {
-      name: 'a-supplied-tag-is-used-verbatim',
-      async run({ expect }) {
-        const metadata = new Metadata(ctx).set({ tag: 'evt_abc123' }, {});
+    const metadata = new Metadata(ctx).set({}, doc);
 
-        expect(metadata.tag).toBe('evt_abc123');
-      },
-    },
+    assert.strictEqual(metadata.created.timestamp, '2020-01-01T00:00:00.000Z');
+    assert.strictEqual(typeof metadata.updated.timestampUNIX, 'number');
+  });
 
-    {
-      name: 'an-absent-tag-becomes-a-fresh-uuid-every-time',
-      async run({ expect }) {
-        const first = new Metadata(ctx).set({}, {});
-        const second = new Metadata(ctx).set({}, {});
+  // ─── No document at all ───
+  test('an-absent-document-stamps-onto-a-fresh-one', async () => {
+    const metadata = new Metadata(ctx).set({});
 
-        expect(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(first.tag)).toBe(true);
-        expect(first.tag === second.tag, 'two stamps never share a tag').toBe(false);
-      },
-    },
-
-    // ─── Preservation: the birth time must survive a re-stamp ───
-
-    {
-      name: 're-stamping-refreshes-updated-and-preserves-created',
-      async run({ expect }) {
-        const doc = {
-          name: 'keep me',
-          metadata: {
-            created: { timestamp: '2020-01-01T00:00:00.000Z', timestampUNIX: 1577836800 },
-            updated: { timestamp: '2020-01-01T00:00:00.000Z', timestampUNIX: 1577836800 },
-            tag: 'old-tag',
-          },
-        };
-
-        const metadata = new Metadata(ctx).set({ tag: 'new-tag' }, doc);
-
-        expect(metadata.created).toEqual({ timestamp: '2020-01-01T00:00:00.000Z', timestampUNIX: 1577836800 });
-        expect(metadata.updated.timestamp === '2020-01-01T00:00:00.000Z', 'updated moved').toBe(false);
-        expect(metadata.updated.timestampUNIX > 1577836800).toBe(true);
-        expect(metadata.tag).toBe('new-tag');
-        expect(doc.name, 'non-metadata fields are untouched').toBe('keep me');
-      },
-    },
-
-    {
-      name: 'a-document-with-partial-metadata-is-filled-in',
-      async run({ expect }) {
-        const doc = { metadata: { created: { timestamp: '2020-01-01T00:00:00.000Z' } } };
-
-        const metadata = new Metadata(ctx).set({}, doc);
-
-        expect(metadata.created.timestamp).toBe('2020-01-01T00:00:00.000Z');
-        expect(typeof metadata.updated.timestampUNIX).toBe('number');
-      },
-    },
-
-    // ─── No document at all ───
-
-    {
-      name: 'an-absent-document-stamps-onto-a-fresh-one',
-      async run({ expect }) {
-        const metadata = new Metadata(ctx).set({});
-
-        expect(typeof metadata.updated.timestamp).toBe('string');
-        expect(typeof metadata.tag).toBe('string');
-      },
-    },
-  ],
+    assert.strictEqual(typeof metadata.updated.timestamp, 'string');
+    assert.strictEqual(typeof metadata.tag, 'string');
+  });
 });

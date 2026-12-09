@@ -341,7 +341,7 @@ function runMonorepoRoot({ root, argv, verb, spawn }) {
 
   // The monorepo has no "all" default: the whole battery is `npm test`
   if (tokens.length === 0) {
-    console.error(`omega: pick the packages to test: npx omega test --${PICKER_FLAG}=<package>[,...] [scope], e.g. npx omega test --${PICKER_FLAG}=backend framework:. The packages are ${known}; the whole battery is npm test.`);
+    console.error(`omega: pick the packages to test: npx omega test --${PICKER_FLAG}=<package>[,...] [paths], e.g. npx omega test --${PICKER_FLAG}=backend test/rules. The packages are ${known}; the whole battery is npm test.`);
     return 1;
   }
 

@@ -27,7 +27,7 @@ is continuously dogfooded.
 
 | App | Framework | Notes |
 |-----|-----------|-------|
-| `targets/backend` | `packages/backend` (@omega.js/backend) | Real @omega.js/backend consumer: full framework corpus (routes/events/rules/…) runs against the emulator, not just the self-test boot smoke |
+| `targets/backend` | `packages/backend` (@omega.js/backend) | Real @omega.js/backend consumer: the framework's own suites (routes/events/rules/…) run against its emulator from `packages/backend`'s `npm test`, beside the target's own suites |
 | `targets/web` | `packages/web` (@omega.js/web) | Real @omega.js/web consumer since [#775](https://github.com/Omega-JS-Stack/omega/issues/775) (it was a hand-rolled esbuild page until then, which meant the lane could only ever drive a fixture). Two pages on the bare `core/root` layout: `/` says what this brand is, and `/e2e` is what the lane opens. The `window.__omega` hooks live in that page's own module, `src/assets/js/pages/e2e/index.js`, bound to the URL by the page-asset key with nothing declared, and they hang off the client the FRAMEWORK boots (`omega dev` in development connects it to the emulator suite with zero flags, N5) |
 
 ## Cross-stack e2e (`npx omega test` at the brand root)
@@ -72,10 +72,11 @@ npx omega test
 # The cross-stack e2e alone, from the monorepo root
 npm run test:e2e
 
-# Backend: install (functions/ owns the deps), then run the full @omega.js/backend corpus
-cd targets/backend/functions && npm install
-npx omega test            # boots the emulator (demo project) + runs the corpus
-npm run test:backend    # same thing, proxied from the brand root
+# The backend target's own suites against a booted emulator (demo project)
+npm test                  # omega test --target=backend, from the brand root
+
+# The full @omega.js/backend suite runs against this target's emulator from packages/backend
+cd ../../packages/backend && npm test
 
 # targets/web needs NO install inside the monorepo: its deps (esbuild,
 # @omega.js/client, firebase, puppeteer) resolve from the workspace root via

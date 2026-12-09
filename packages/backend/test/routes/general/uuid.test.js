@@ -3,119 +3,86 @@
  * Tests the new RESTful UUID endpoint using proper HTTP verbs
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'UUID route',
-  type: 'group',
-  tests: [
-    {
-      name: 'v4-random-uuid',
-      auth: 'none',
-      timeout: 10000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+describe('UUID route', () => {
+  test('v4-random-uuid', async () => {
+    const { http } = await emulator();
+    // POST /omega/general/uuid
+    const response = await http.post('omega/general/uuid', {
+      version: '4',
+    });
 
-      async run({ http, expect }) {
-        // POST /omega/general/uuid
-        const response = await http.post('omega/general/uuid', {
-          version: '4',
-        });
+    assertSuccess(response, 'UUID v4 generation should succeed');
+    assert.notStrictEqual(response.data.uuid, undefined, 'Response should contain uuid');
+    assert.match(response.data.uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, 'UUID v4 should have correct format');
 
-        expect(response, 'UUID v4 generation should succeed').toBeSuccess();
-        expect(response, 'Response should contain uuid').toHaveProperty('data.uuid');
-        expect(response.data.uuid, 'UUID v4 should have correct format').toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    return { success: true };
+  });
 
-        return { success: true };
-      },
-    },
+  test('v5-namespaced-uuid', async () => {
+    const { http } = await emulator();
+    const response = await http.post('omega/general/uuid', {
+      version: '5',
+      name: 'test-name-for-uuid',
+    });
 
-    {
-      name: 'v5-namespaced-uuid',
-      auth: 'none',
-      timeout: 10000,
+    assertSuccess(response, 'UUID v5 generation should succeed');
+    assert.notStrictEqual(response.data.uuid, undefined, 'Response should contain uuid');
+    assert.match(response.data.uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, 'UUID v5 should have correct format');
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/general/uuid', {
-          version: '5',
-          name: 'test-name-for-uuid',
-        });
+    return { success: true };
+  });
 
-        expect(response, 'UUID v5 generation should succeed').toBeSuccess();
-        expect(response, 'Response should contain uuid').toHaveProperty('data.uuid');
-        expect(response.data.uuid, 'UUID v5 should have correct format').toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  test('v5-deterministic', async () => {
+    const { http } = await emulator();
+    const response1 = await http.post('omega/general/uuid', {
+      version: '5',
+      name: 'test-name-for-uuid',
+    });
 
-        return { success: true };
-      },
-    },
+    const response2 = await http.post('omega/general/uuid', {
+      version: '5',
+      name: 'test-name-for-uuid',
+    });
 
-    {
-      name: 'v5-deterministic',
-      auth: 'none',
-      timeout: 10000,
+    assertSuccess(response1, 'First UUID v5 generation should succeed');
+    assertSuccess(response2, 'Second UUID v5 generation should succeed');
+    assert.strictEqual(response1.data.uuid, response2.data.uuid, 'UUID v5 should be deterministic - same input should produce same output');
 
-      async run({ http, expect }) {
-        const response1 = await http.post('omega/general/uuid', {
-          version: '5',
-          name: 'test-name-for-uuid',
-        });
+    return { success: true };
+  });
 
-        const response2 = await http.post('omega/general/uuid', {
-          version: '5',
-          name: 'test-name-for-uuid',
-        });
+  test('v5-requires-name', async () => {
+    const { http } = await emulator();
+    const response = await http.post('omega/general/uuid', {
+      version: '5',
+    });
 
-        expect(response1, 'First UUID v5 generation should succeed').toBeSuccess();
-        expect(response2, 'Second UUID v5 generation should succeed').toBeSuccess();
-        expect(response1.data.uuid, 'UUID v5 should be deterministic - same input should produce same output').toBe(response2.data.uuid);
+    assertError(response, 400, 'UUID v5 without name should return 400');
 
-        return { success: true };
-      },
-    },
+    return { success: true };
+  });
 
-    {
-      name: 'v5-requires-name',
-      auth: 'none',
-      timeout: 10000,
+  test('invalid-version-rejected', async () => {
+    const { http } = await emulator();
+    const response = await http.post('omega/general/uuid', {
+      version: '99',
+    });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/general/uuid', {
-          version: '5',
-        });
+    assertError(response, 400, 'Invalid version should return 400');
 
-        expect(response, 'UUID v5 without name should return 400').toBeError(400);
+    return { success: true };
+  });
 
-        return { success: true };
-      },
-    },
+  test('method-mismatch-is-405', async () => {
+    const { http } = await emulator();
+    // uuid is a method-file route (post.js only): a GET must answer an
+    // honest 405, never a 500 "Unable to load route"
+    const response = await http.get('omega/general/uuid');
 
-    {
-      name: 'invalid-version-rejected',
-      auth: 'none',
-      timeout: 10000,
+    assertError(response, 405, 'GET on a POST-only route should return 405');
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/general/uuid', {
-          version: '99',
-        });
-
-        expect(response, 'Invalid version should return 400').toBeError(400);
-
-        return { success: true };
-      },
-    },
-
-    {
-      name: 'method-mismatch-is-405',
-      auth: 'none',
-      timeout: 10000,
-
-      async run({ http, expect }) {
-        // uuid is a method-file route (post.js only) — a GET must answer an
-        // honest 405, not the old 500 "Unable to load route" (friction #17)
-        const response = await http.get('omega/general/uuid');
-
-        expect(response, 'GET on a POST-only route should return 405').toBeError(405);
-
-        return { success: true };
-      },
-    },
-  ],
+    return { success: true };
+  });
 });

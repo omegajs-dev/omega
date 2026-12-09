@@ -1,181 +1,149 @@
 /**
- * Test: POST /marketing/campaign — Send a marketing campaign (Single Send)
+ * Test: POST /marketing/campaign: Send a marketing campaign (Single Send)
  *
  * Normal mode: creates campaign doc in Firestore, verifies structure
  * Extended mode (TEST_EXTENDED_MODE=true): sends a real test campaign via SendGrid/Beehiiv
  *   targeting the test_admin segment (hello@itwcreativeworks.com only)
  */
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+describe('Marketing campaign (POST create + send)', () => {
+  const state = {};
 
-module.exports = defineCases({
-  description: 'Marketing campaign (POST create + send)',
-  type: 'group',
-  tests: [
-    {
-      name: 'send-test-campaign',
-      auth: 'admin',
-      timeout: 60000,
-      skip: !process.env.TEST_EXTENDED_MODE
-        ? 'TEST_EXTENDED_MODE not set (real provider send)'
-        : false,
+  test('send-test-campaign', { skip: !process.env.TEST_EXTENDED_MODE
+    ? 'TEST_EXTENDED_MODE not set (real provider send)'
+    : false }, async (t) => {
+    const http = (await emulator()).http.as('admin');
+    t.after(async () => {
+      if (state.campaignId) {
+        console.log(`Campaign ID: ${state.campaignId}`);
+      }
+      if (state.sendgridId) {
+        console.log(`SendGrid Single Send ID: ${state.sendgridId}`);
+      }
+    });
 
-      async run({ http, expect, state }) {
-        const response = await http.post('omega/marketing/campaign', {
-          name: '@omega.js/backend Test Campaign',
-          subject: 'Test Marketing Email',
-          template: 'card',
-          data: {
-            content: {
-              title: 'Test Marketing Email',
-              message: 'This is a **test marketing email** sent from the @omega.js/backend test suite.\n\nIf you received this, the SendGrid Single Send pipeline is working correctly.',
-              button: { text: 'Visit Dashboard →', url: '{brand.url}' },
-            },
-          },
-          test: true,
-          sendAt: 'now',
-        });
-
-        expect(response, 'Campaign creation should succeed').toBeSuccess();
-        expect(response, 'Response should contain campaign ID').toHaveProperty('data.id');
-        expect(response, 'Response should contain provider results').toHaveProperty('data.providers');
-
-        const providers = response.data.providers || {};
-
-        console.log('Campaign results:', JSON.stringify(providers, null, 2));
-
-        if (providers.campaigns) {
-          state.sendgridId = providers.campaigns.id;
-
-          expect(response, `SendGrid should succeed. Error: ${providers.campaigns.error || 'none'}`).toHaveProperty('data.providers.campaigns.success', true);
-        }
-
-        if (providers.newsletter) {
-          expect(response, 'Should have Beehiiv result').toHaveProperty('data.providers.newsletter');
-        }
-
-        state.campaignId = response.data.id;
+    const response = await http.post('omega/marketing/campaign', {
+      name: '@omega.js/backend Test Campaign',
+      subject: 'Test Marketing Email',
+      template: 'card',
+      data: {
+        content: {
+          title: 'Test Marketing Email',
+          message: 'This is a **test marketing email** sent from the @omega.js/backend test suite.\n\nIf you received this, the SendGrid Single Send pipeline is working correctly.',
+          button: { text: 'Visit Dashboard →', url: '{brand.url}' },
+        },
       },
+      test: true,
+      sendAt: 'now',
+    });
 
-      async cleanup({ state }) {
-        if (state.campaignId) {
-          console.log(`Campaign ID: ${state.campaignId}`);
-        }
-        if (state.sendgridId) {
-          console.log(`SendGrid Single Send ID: ${state.sendgridId}`);
-        }
-      },
-    },
+    assertSuccess(response, 'Campaign creation should succeed');
+    assert.notStrictEqual(response.data.id, undefined, 'Response should contain campaign ID');
+    assert.notStrictEqual(response.data.providers, undefined, 'Response should contain provider results');
 
-    {
-      name: 'create-future-campaign-is-pending',
-      auth: 'admin',
-      timeout: 30000,
+    const providers = response.data.providers || {};
 
-      async run({ http, expect, firestore }) {
-        // Future sendAt → campaign is saved as 'pending' for cron pickup, not sent immediately
-        const futureDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    console.log('Campaign results:', JSON.stringify(providers, null, 2));
 
-        const response = await http.post('omega/marketing/campaign', {
-          name: 'Future Campaign',
-          subject: 'Future Subject',
-          content: 'Future content',
-          test: true,
-          sendAt: futureDate,
-        });
+    if (providers.campaigns) {
+      state.sendgridId = providers.campaigns.id;
 
-        expect(response, 'Future campaign creation should succeed').toBeSuccess();
-        expect(response, 'Response should contain campaign ID').toHaveProperty('data.id');
-        expect(response, 'Future campaign should be pending').toHaveProperty('data.status', 'pending');
+      assert.strictEqual(response.data.providers.campaigns.success, true, `SendGrid should succeed. Error: ${providers.campaigns.error || 'none'}`);
+    }
 
-        const doc = await firestore.get(`marketing-campaigns/${response.data.id}`);
-        expect(doc, 'Campaign doc should exist in Firestore').toBeTruthy();
-        expect(doc.status, 'Firestore doc status should be pending').toBe('pending');
-        expect(doc.settings.name, 'Name should match input').toBe('Future Campaign');
-        expect(response, 'Future campaign should not have provider results').toHaveProperty('data.providers', null);
-      },
-    },
+    if (providers.newsletter) {
+      assert.notStrictEqual(response.data.providers.newsletter, undefined, 'Should have Beehiiv result');
+    }
 
-    {
-      name: 'campaign-rejects-raw-content-html',
-      auth: 'admin',
-      timeout: 15000,
+    state.campaignId = response.data.id;
+  });
 
-      async run({ http, expect }) {
-        // The raw-HTML passthrough is internal-caller only — an admin (or the MCP
-        // create_campaign tool it fronts) must not bypass the escaped lane (#90).
-        const response = await http.post('omega/marketing/campaign', {
-          name: 'Raw HTML Campaign',
-          subject: 'Should fail',
-          test: true,
-          data: { content: { html: '<img src=x onerror="alert(1)">' } },
-        });
+  test('create-future-campaign-is-pending', async () => {
+    const { firestore } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    // Future sendAt → campaign is saved as 'pending' for cron pickup, not sent immediately
+    const futureDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-        expect(response, 'data.content.html should be rejected with a 400').toBeError(400);
-      },
-    },
+    const response = await http.post('omega/marketing/campaign', {
+      name: 'Future Campaign',
+      subject: 'Future Subject',
+      content: 'Future content',
+      test: true,
+      sendAt: futureDate,
+    });
 
-    {
-      name: 'campaign-doc-cannot-carry-caller-content-html',
-      auth: 'admin',
-      timeout: 30000,
+    assertSuccess(response, 'Future campaign creation should succeed');
+    assert.notStrictEqual(response.data.id, undefined, 'Response should contain campaign ID');
+    assert.strictEqual(response.data.status, 'pending', 'Future campaign should be pending');
 
-      async run({ http, expect, firestore }) {
-        // The stored doc is what the cron sender reads later, and the marketing library
-        // reads contentHtml / data.content.html AHEAD of the escaped renderer — so
-        // neither may ever land in it from a caller. Two layers stop this: the schema
-        // strips the undeclared top-level contentHtml, and the handler's
-        // internalOnlyFieldFault() rejects data.content.html outright.
-        const futureDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const doc = await firestore.get(`marketing-campaigns/${response.data.id}`);
+    assert.ok(doc, 'Campaign doc should exist in Firestore');
+    assert.strictEqual(doc.status, 'pending', 'Firestore doc status should be pending');
+    assert.strictEqual(doc.settings.name, 'Future Campaign', 'Name should match input');
+    assert.strictEqual(response.data.providers, null, 'Future campaign should not have provider results');
+  });
 
-        const response = await http.post('omega/marketing/campaign', {
-          name: 'Raw HTML Persistence Probe',
-          subject: 'Probe',
-          contentHtml: '<img src=x onerror=alert(1)>',
-          test: true,
-          sendAt: futureDate,
-        });
+  test('campaign-rejects-raw-content-html', async () => {
+    const http = (await emulator()).http.as('admin');
+    // The raw-HTML passthrough is internal-caller only: an admin (or the MCP
+    // create_campaign tool it fronts) must not bypass the escaped lane.
+    const response = await http.post('omega/marketing/campaign', {
+      name: 'Raw HTML Campaign',
+      subject: 'Should fail',
+      test: true,
+      data: { content: { html: '<img src=x onerror="alert(1)">' } },
+    });
 
-        expect(response, 'A campaign carrying only the stripped field should still create').toBeSuccess();
+    assertError(response, 400, 'data.content.html should be rejected with a 400');
+  });
 
-        const doc = await firestore.get(`marketing-campaigns/${response.data.id}`);
+  test('campaign-doc-cannot-carry-caller-content-html', async () => {
+    const { firestore } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    // The cron sender reads contentHtml / data.content.html AHEAD of the escaped
+    // renderer, so neither may land in the stored doc from a caller: the schema
+    // strips the undeclared top-level contentHtml, and the handler's
+    // internalOnlyFieldFault() rejects data.content.html outright.
+    const futureDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
 
-        expect(doc, 'Campaign doc should exist in Firestore').toBeTruthy();
-        expect(doc.settings.contentHtml, 'Caller-supplied contentHtml persisted into the stored campaign doc').toBe(undefined);
-        expect(!JSON.stringify(doc).includes('onerror'), 'Raw HTML payload persisted into the stored campaign doc').toBeTruthy();
-      },
-    },
+    const response = await http.post('omega/marketing/campaign', {
+      name: 'Raw HTML Persistence Probe',
+      subject: 'Probe',
+      contentHtml: '<img src=x onerror=alert(1)>',
+      test: true,
+      sendAt: futureDate,
+    });
 
-    {
-      name: 'campaign-requires-admin',
-      auth: 'user',
-      timeout: 15000,
+    assertSuccess(response, 'A campaign carrying only the stripped field should still create');
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/marketing/campaign', {
-          name: 'Unauthorized Campaign',
-          subject: 'Should fail',
-          content: 'Should fail',
-        });
+    const doc = await firestore.get(`marketing-campaigns/${response.data.id}`);
 
-        expect(response, 'Non-admin should get 403').toBeError(403);
-      },
-    },
+    assert.ok(doc, 'Campaign doc should exist in Firestore');
+    assert.strictEqual(doc.settings.contentHtml, undefined, 'Caller-supplied contentHtml persisted into the stored campaign doc');
+    assert.ok(!JSON.stringify(doc).includes('onerror'), 'Raw HTML payload persisted into the stored campaign doc');
+  });
 
-    {
-      name: 'campaign-requires-auth',
-      auth: 'none',
-      timeout: 15000,
+  test('campaign-requires-admin', async () => {
+    const http = (await emulator()).http.as('user');
+    const response = await http.post('omega/marketing/campaign', {
+      name: 'Unauthorized Campaign',
+      subject: 'Should fail',
+      content: 'Should fail',
+    });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/marketing/campaign', {
-          name: 'Unauthenticated Campaign',
-          subject: 'Should fail',
-          content: 'Should fail',
-        });
+    assertError(response, 403, 'Non-admin should get 403');
+  });
 
-        expect(response, 'Unauthenticated should get 401').toBeError(401);
-      },
-    },
-  ],
+  test('campaign-requires-auth', async () => {
+    const { http } = await emulator();
+    const response = await http.post('omega/marketing/campaign', {
+      name: 'Unauthenticated Campaign',
+      subject: 'Should fail',
+      content: 'Should fail',
+    });
+
+    assertError(response, 401, 'Unauthenticated should get 401');
+  });
 });

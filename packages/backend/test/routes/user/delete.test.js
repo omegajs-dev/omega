@@ -8,128 +8,100 @@
  * - Admins can delete any user
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'User deletion flow',
-  type: 'suite',
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError, steps } = require('@omega.js/backend/test');
+describe('User deletion flow', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    // --- Self-deletion tests ---
-    {
-      name: 'verify-delete-user-exists',
-      async run({ firestore, expect, state, accounts }) {
-        // Get the delete test account uid
-        state.deleteUid = accounts.delete.uid;
+  // --- Self-deletion tests ---
+  test('verify-delete-user-exists', step(async () => {
+    const { accounts, firestore } = await emulator();
+    // Get the delete test account uid
+    state.deleteUid = accounts.delete.uid;
 
-        // Verify the user doc exists
-        const userDoc = await firestore.get(`users/${state.deleteUid}`);
+    // Verify the user doc exists
+    const userDoc = await firestore.get(`users/${state.deleteUid}`);
 
-        expect(userDoc, 'Delete user doc should exist before deletion').toBeTruthy();
-        expect(userDoc?.auth?.uid === state.deleteUid, 'User doc should have correct uid').toBeTruthy();
-      },
-    },
+    assert.ok(userDoc, 'Delete user doc should exist before deletion');
+    assert.strictEqual(userDoc?.auth?.uid, state.deleteUid, 'User doc should have correct uid');
+  }));
 
-    {
-      name: 'delete-blocked-with-subscription',
-      async run({ http, expect }) {
-        // Auth as the delete user and try to delete themselves
-        // Should be blocked due to active subscription
-        const deleteResponse = await http.as('delete').delete('omega/user', {});
+  test('delete-blocked-with-subscription', step(async () => {
+    const { http } = await emulator();
+    // Auth as the delete user and try to delete themselves
+    // Should be blocked due to active subscription
+    const deleteResponse = await http.as('delete').delete('omega/user', {});
 
-        expect(deleteResponse, 'Deletion should be blocked with active subscription').toBeError(400);
-        expect(deleteResponse.error?.includes('paid subscription'), `Error should mention paid subscription: ${deleteResponse.error}`).toBeTruthy();
-      },
-    },
+    assertError(deleteResponse, 400, 'Deletion should be blocked with active subscription');
+    assert.ok(deleteResponse.error?.includes('paid subscription'), `Error should mention paid subscription: ${deleteResponse.error}`);
+  }));
 
-    // NOTE: The DELETE /user API ignores the payload uid parameter for non-admin users.
-    // It always uses the authenticated user's uid from resolveUser().
-    // This means non-admins cannot delete other users by design - the uid param is simply ignored.
-    // A test for "delete other user blocked" would be misleading since it would actually
-    // try to delete the authenticated user (basic), not the target user.
-    // If we want to explicitly block this, the API should be updated to check payload.uid
-    // against user.auth.uid and return a 403 if they don't match.
+  // DELETE /user ignores the payload uid for a non-admin and deletes the caller
+  // (resolveUser()), so a "delete other user blocked" case would delete basic
+  // itself. A 403 on a mismatched payload.uid would need the API to check it.
+  test('remove-subscription-from-delete-user', step(async () => {
+    const { firestore } = await emulator();
+    // Remove the subscription (set to null to overwrite)
+    await firestore.set(`users/${state.deleteUid}`, { subscription: null }, { merge: true });
+  }));
 
-    {
-      name: 'remove-subscription-from-delete-user',
-      async run({ firestore, state }) {
-        // Remove the subscription (set to null to overwrite)
-        await firestore.set(`users/${state.deleteUid}`, { subscription: null }, { merge: true });
-      },
-    },
+  test('delete-user-succeeds', step(async () => {
+    const { http } = await emulator();
+    // Auth as the delete user and delete themselves
+    const deleteResponse = await http.as('delete').delete('omega/user', {});
 
-    {
-      name: 'delete-user-succeeds',
-      async run({ http, expect }) {
-        // Auth as the delete user and delete themselves
-        const deleteResponse = await http.as('delete').delete('omega/user', {});
+    assertSuccess(deleteResponse, `DELETE /user should succeed: ${JSON.stringify(deleteResponse, null, 2)}`);
+  }));
 
-        expect(deleteResponse, `DELETE /user should succeed: ${JSON.stringify(deleteResponse, null, 2)}`).toBeSuccess();
-      },
-    },
+  test('verify-firestore-doc-deleted', step(async (t) => {
+    const { firestore } = await emulator();
+    // on-delete handler deletes Firestore doc when Auth user is deleted
+    // Wait for the deletion to complete
+    await t.waitFor(async () => {
+      const userDoc = await firestore.get(`users/${state.deleteUid}`);
+      assert.ok(!userDoc, 'Firestore doc should be deleted after Auth user deletion');
+    }, { timeout: 10000, interval: 500 });
+  }));
 
-    {
-      name: 'verify-firestore-doc-deleted',
-      async run({ firestore, expect, state, waitFor }) {
-        // on-delete handler deletes Firestore doc when Auth user is deleted
-        // Wait for the deletion to complete
-        const docDeleted = await waitFor(async () => {
-          const userDoc = await firestore.get(`users/${state.deleteUid}`);
-          return !userDoc;
-        }, 10000, 500);
+  // --- Admin deletion tests ---
+  test('verify-admin-delete-target-exists', step(async () => {
+    const { accounts, firestore } = await emulator();
+    // Get the delete-by-admin test account uid
+    state.adminDeleteUid = accounts['delete-by-admin'].uid;
 
-        expect(docDeleted, 'Firestore doc should be deleted after Auth user deletion').toBeTruthy();
-      },
-    },
+    // Verify the user doc exists
+    const userDoc = await firestore.get(`users/${state.adminDeleteUid}`);
 
-    // --- Admin deletion tests ---
-    {
-      name: 'verify-admin-delete-target-exists',
-      async run({ firestore, expect, state, accounts }) {
-        // Get the delete-by-admin test account uid
-        state.adminDeleteUid = accounts['delete-by-admin'].uid;
+    assert.ok(userDoc, 'Admin delete target user doc should exist');
+    assert.strictEqual(userDoc?.auth?.uid, state.adminDeleteUid, 'User doc should have correct uid');
+  }));
 
-        // Verify the user doc exists
-        const userDoc = await firestore.get(`users/${state.adminDeleteUid}`);
+  test('admin-can-delete-other-user', step(async () => {
+    const { http } = await emulator();
+    // Auth as admin (using admin key) and delete another user
+    const deleteResponse = await http.as('admin').delete('omega/user', {
+      uid: state.adminDeleteUid,
+    });
 
-        expect(userDoc, 'Admin delete target user doc should exist').toBeTruthy();
-        expect(userDoc?.auth?.uid === state.adminDeleteUid, 'User doc should have correct uid').toBeTruthy();
-      },
-    },
+    assertSuccess(deleteResponse, `Admin should be able to delete another user: ${JSON.stringify(deleteResponse, null, 2)}`);
+  }));
 
-    {
-      name: 'admin-can-delete-other-user',
-      async run({ http, expect, state }) {
-        // Auth as admin (using admin key) and delete another user
-        const deleteResponse = await http.as('admin').delete('omega/user', {
-          uid: state.adminDeleteUid,
-        });
+  test('verify-admin-deleted-user-firestore-deleted', step(async (t) => {
+    const { firestore } = await emulator();
+    // on-delete handler deletes Firestore doc when Auth user is deleted
+    // Wait for the deletion to complete
+    await t.waitFor(async () => {
+      const userDoc = await firestore.get(`users/${state.adminDeleteUid}`);
+      assert.ok(!userDoc, 'Firestore doc should be deleted after admin deletion');
+    }, { timeout: 10000, interval: 500 });
+  }));
 
-        expect(deleteResponse, `Admin should be able to delete another user: ${JSON.stringify(deleteResponse, null, 2)}`).toBeSuccess();
-      },
-    },
+  // --- Auth rejection test (at end per convention) ---
+  test('unauthenticated-rejected', step(async () => {
+    const { http } = await emulator();
+    const deleteResponse = await http.as('none').delete('omega/user', {});
 
-    {
-      name: 'verify-admin-deleted-user-firestore-deleted',
-      async run({ firestore, expect, state, waitFor }) {
-        // on-delete handler deletes Firestore doc when Auth user is deleted
-        // Wait for the deletion to complete
-        const docDeleted = await waitFor(async () => {
-          const userDoc = await firestore.get(`users/${state.adminDeleteUid}`);
-          return !userDoc;
-        }, 10000, 500);
-
-        expect(docDeleted, 'Firestore doc should be deleted after admin deletion').toBeTruthy();
-      },
-    },
-
-    // --- Auth rejection test (at end per convention) ---
-    {
-      name: 'unauthenticated-rejected',
-      async run({ http, expect }) {
-        const deleteResponse = await http.as('none').delete('omega/user', {});
-
-        expect(deleteResponse, 'Delete should fail without authentication').toBeError(401);
-      },
-    },
-  ],
+    assertError(deleteResponse, 401, 'Delete should fail without authentication');
+  }));
 });

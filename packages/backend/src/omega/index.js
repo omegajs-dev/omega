@@ -341,7 +341,18 @@ class Omega extends EventEmitter {
     const admin = this.firebase.admin;
     const onCloudRuntime = !!process.env.K_SERVICE || !!process.env.FUNCTION_TARGET;
 
-    if (process.env.GOOGLE_APPLICATION_CREDENTIALS || onCloudRuntime || isUnderEmulator()) {
+    if (onCloudRuntime || isUnderEmulator()) {
+      this.firebase.app = admin.initializeApp();
+      return;
+    }
+
+    // A test run's process outside the emulator holds no live credential: its
+    // instance boots as a runner host, firebase-admin on the emulator (emulator())
+    if (this.isTesting()) {
+      throw new Error(`[@omega.js/backend:index] A test run never opens the live project: boot the instance with runnerHost (emulator() does), not on ${process.env.GOOGLE_APPLICATION_CREDENTIALS || this.project.serviceAccountPath}`);
+    }
+
+    if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
       this.firebase.app = admin.initializeApp();
       return;
     }

@@ -14,12 +14,11 @@
  * the route answer "Unknown provider", a different and wrong statement.
  *
  * Pure functions and a throwing stub — no emulator, no Firestore, no HTTP.
- *
- * Run: npx omega test backend:helpers/payment/coinbase/refund-unsupported
  */
 const { oneTimeRefundRefusal } = require('../../../../dist/omega/libraries/payment/refund-policy.js');
 const refundProvider = require('../../../../dist/omega/routes/payments/refund/providers/coinbase.js');
-const defineCases = require('../../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 /** A completed one-time order, the shape the webhook pipeline writes */
 function order(provider, overrides) {
@@ -43,95 +42,69 @@ function order(provider, overrides) {
   };
 }
 
-module.exports = defineCases({
-  description: 'Coinbase Commerce refunds: the explicit unsupported path',
-  type: 'group',
+describe('Coinbase Commerce refunds: the explicit unsupported path', () => {
+  test('a-crypto-order-is-refused-by-the-shared-predicate', async () => {
+    const refusal = oneTimeRefundRefusal(order('coinbase'));
 
-  tests: [
-    {
-      name: 'a-crypto-order-is-refused-by-the-shared-predicate',
-      async run({ expect }) {
-        const refusal = oneTimeRefundRefusal(order('coinbase'));
+    assert.ok(refusal, 'A crypto purchase is not refundable');
+    assert.strictEqual(refusal.reason, 'provider-cannot-refund', 'The refusal names WHY, machine-readably');
+    assert.match(refusal.message, /Coinbase Commerce purchases cannot be refunded/, 'And says so, naming the provider off its descriptor');
+  });
 
-        expect(refusal, 'A crypto purchase is not refundable').toBeTruthy();
-        expect(refusal.reason, 'The refusal names WHY, machine-readably').toBe('provider-cannot-refund');
-        expect(refusal.message, 'And says so, naming the provider off its descriptor').toMatch(/Coinbase Commerce purchases cannot be refunded/);
+  test('the-account-page-therefore-offers-no-button', async () => {
+    // GET /user/orders answers `refundable: !oneTimeRefundRefusal(order)`,
+    // so this one predicate is what keeps the button and the route agreeing
+    assert.strictEqual(!oneTimeRefundRefusal(order('coinbase')), false, 'refundable === false for a crypto order');
+  });
+
+  test('the-refusal-comes-from-the-provider-not-the-order-state', async () => {
+    // The very same order on a provider that CAN refund passes every guard
+    assert.strictEqual(oneTimeRefundRefusal(order('stripe')), null, 'A card purchase is still refundable');
+    assert.strictEqual(oneTimeRefundRefusal(order('paypal')), null);
+    assert.strictEqual(oneTimeRefundRefusal(order('chargebee')), null);
+  });
+
+  test('a-crypto-order-that-names-its-provider-only-in-unified-is-refused-too', async () => {
+    // The predicate reads the same fallback chain the route does
+    const refusal = oneTimeRefundRefusal(order(undefined, {
+      provider: null,
+      unified: {
+        product: { id: 'launch-kit', name: 'Starter Library' },
+        status: 'completed',
+        payment: { provider: 'coinbase', orderId: '_test-order-refundability', resourceId: '8f783fa6', price: 49.99 },
       },
-    },
+    }));
 
-    {
-      name: 'the-account-page-therefore-offers-no-button',
-      async run({ expect }) {
-        // GET /user/orders answers `refundable: !oneTimeRefundRefusal(order)`,
-        // so this one predicate is what keeps the button and the route agreeing
-        expect(!oneTimeRefundRefusal(order('coinbase')), 'refundable === false for a crypto order').toBe(false);
-      },
-    },
+    assert.ok(refusal, 'The order is still a crypto order');
+    assert.strictEqual(refusal.reason, 'provider-cannot-refund');
+  });
 
-    {
-      name: 'the-refusal-comes-from-the-provider-not-the-order-state',
-      async run({ expect }) {
-        // The very same order on a provider that CAN refund passes every guard
-        expect(oneTimeRefundRefusal(order('stripe')), 'A card purchase is still refundable').toBe(null);
-        expect(oneTimeRefundRefusal(order('paypal'))).toBe(null);
-        expect(oneTimeRefundRefusal(order('chargebee'))).toBe(null);
-      },
-    },
+  test('the-earlier-refusals-still-win', async () => {
+    // Order matters: an already-refunded or never-completed crypto purchase
+    // must keep saying the more specific thing about itself
+    assert.strictEqual(oneTimeRefundRefusal(order('coinbase', { type: 'subscription' })).reason, 'not-one-time');
+    assert.strictEqual(oneTimeRefundRefusal(order('coinbase', {
+        unified: { product: { id: 'launch-kit' }, status: 'pending', payment: { provider: 'coinbase' } },
+      })).reason, 'not-completed');
+  });
 
-    {
-      name: 'a-crypto-order-that-names-its-provider-only-in-unified-is-refused-too',
-      async run({ expect }) {
-        // The predicate reads the same fallback chain the route does
-        const refusal = oneTimeRefundRefusal(order(undefined, {
-          provider: null,
-          unified: {
-            product: { id: 'launch-kit', name: 'Starter Library' },
-            status: 'completed',
-            payment: { provider: 'coinbase', orderId: '_test-order-refundability', resourceId: '8f783fa6', price: 49.99 },
-          },
-        }));
+  test('the-provider-module-exists-so-the-route-never-says-unknown-provider', async () => {
+    assert.strictEqual(typeof refundProvider.processRefund, 'function', 'The subscription half is exported');
+    assert.strictEqual(typeof refundProvider.processOneTimeRefund, 'function', 'And the one-time half');
+  });
 
-        expect(refusal, 'The order is still a crypto order').toBeTruthy();
-        expect(refusal.reason).toBe('provider-cannot-refund');
-      },
-    },
+  test('and-both-halves-refuse-rather-than-report-a-refund-that-never-happened', async () => {
+    for (const fn of ['processRefund', 'processOneTimeRefund']) {
+      let threw = false;
 
-    {
-      name: 'the-earlier-refusals-still-win',
-      async run({ expect }) {
-        // Order matters: an already-refunded or never-completed crypto purchase
-        // must keep saying the more specific thing about itself
-        expect(oneTimeRefundRefusal(order('coinbase', { type: 'subscription' })).reason).toBe('not-one-time');
-        expect(oneTimeRefundRefusal(order('coinbase', {
-            unified: { product: { id: 'launch-kit' }, status: 'pending', payment: { provider: 'coinbase' } },
-          })).reason).toBe('not-completed');
-      },
-    },
+      try {
+        await refundProvider[fn]({ resourceId: 'ch_x', uid: 'u1', order: order('coinbase'), ctx: { log() {} } });
+      } catch (e) {
+        threw = true;
+        assert.match(e.message, /no refund API/i, `${fn}() says what is missing`);
+      }
 
-    {
-      name: 'the-provider-module-exists-so-the-route-never-says-unknown-provider',
-      async run({ expect }) {
-        expect(typeof refundProvider.processRefund, 'The subscription half is exported').toBe('function');
-        expect(typeof refundProvider.processOneTimeRefund, 'And the one-time half').toBe('function');
-      },
-    },
-
-    {
-      name: 'and-both-halves-refuse-rather-than-report-a-refund-that-never-happened',
-      async run({ expect }) {
-        for (const fn of ['processRefund', 'processOneTimeRefund']) {
-          let threw = false;
-
-          try {
-            await refundProvider[fn]({ resourceId: 'ch_x', uid: 'u1', order: order('coinbase'), ctx: { log() {} } });
-          } catch (e) {
-            threw = true;
-            expect(e.message, `${fn}() says what is missing`).toMatch(/no refund API/i);
-          }
-
-          expect(threw, `${fn}() must throw`).toBeTruthy();
-        }
-      },
-    },
-  ],
+      assert.ok(threw, `${fn}() must throw`);
+    }
+  });
 });

@@ -147,7 +147,8 @@ function scaffoldConfigs(projectDir, result) {
     // Nothing: not even the dist/ migration below, which would rewrite a
     // file this mode never asked for.
   } else if (!hasContent(firebaseJSON)) {
-    jetpack.copy(path.join(TEMPLATES_DIR, 'firebase.json'), firebaseJsonPath);
+    // An empty file reads as no content, so the template replaces it.
+    jetpack.copy(path.join(TEMPLATES_DIR, 'firebase.json'), firebaseJsonPath, { overwrite: true });
     result.written.push('firebase.json');
   } else {
     // Migrate legacy `functions` → `dist` (src/dist pillar): the functions

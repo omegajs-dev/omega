@@ -5,15 +5,15 @@
  * posts that verifier, and the record lands at `users/<uid>.connections
  * ['sandbox-pkce'][<identity id>]` with the one-time session deleted.
  *
- * The one stand-in is the authorization server: a plain node server on
- * `http://127.0.0.1:5310`, booted here, recording what the exchange posted.
- *
- * Run (from this target, with the emulator up): npx omega test routes/connections-pkce
+ * The one stand-in is the authorization server: a plain node server on the
+ * provider's own token URL (`http://127.0.0.1:5310`), booted here, recording
+ * what the exchange posted.
  */
 
 const http = require('http');
 const crypto = require('crypto');
-const { defineCases } = require('@omega.js/backend/test');
+const assert = require('node:assert/strict');
+const { describe, test, after, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
 const provider = require('../../src/connections/sandbox-pkce.js').default;
 
 const PROVIDER_ID = 'sandbox-pkce';
@@ -29,7 +29,7 @@ const TOKEN_RESPONSE = {
   user_id: 'sandbox-user-771',
 };
 
-/** base64url(sha256(verifier)) — RFC 7636's S256, computed here independently. */
+/** base64url(sha256(verifier)): RFC 7636's S256, computed here independently. */
 function challengeFor(verifier) {
   return crypto.createHash('sha256').update(verifier).digest('base64url');
 }
@@ -61,93 +61,80 @@ function startAuthServer(received) {
   });
 }
 
-module.exports = defineCases({
-  description: 'Connections: the brand-defined sandbox-pkce provider, authorize → tokenize',
-  type: 'suite',
-  timeout: 30000,
+describe('Connections: the brand-defined sandbox-pkce provider, authorize → tokenize', () => {
+  const step = steps();
+  // What the steps hand each other: the server and what it received, and the authorize leg's state.
+  const state = { received: [] };
 
-  // The listening socket is the one thing that must be given back, or the run
+  // The listening socket is the one thing that must be given back, or the file
   // never exits. (Firestore state is flushed at the START of every run.)
-  async cleanup({ state }) {
+  after(async () => {
     if (state.server) {
       await new Promise((resolve) => state.server.close(resolve));
     }
-  },
+  });
 
-  tests: [
-    {
-      name: 'boot-the-fake-authorization-server',
+  test('boot-the-fake-authorization-server', step(async () => {
+    state.server = await startAuthServer(state.received);
+  }));
 
-      async run({ state }) {
-        state.received = [];
-        state.server = await startAuthServer(state.received);
-      },
-    },
+  test('authorize-carries-the-challenge-and-stores-the-verifier', step(async () => {
+    const { http: request, firestore, accounts } = await emulator();
+    const response = await request.as('basic').get('omega/user/connections', {
+      provider: PROVIDER_ID,
+      action: 'authorize',
+      redirect: false,
+    });
 
-    {
-      name: 'authorize-carries-the-challenge-and-stores-the-verifier',
+    assertSuccess(response, 'a provider only the BRAND ships is loaded by the lane');
 
-      async run({ http: request, firestore, expect, state, accounts }) {
-        const response = await request.as('basic').get('omega/user/connections', {
-          provider: PROVIDER_ID,
-          action: 'authorize',
-          redirect: false,
-        });
+    const url = new URL(response.data.url);
 
-        expect(response, 'a provider only the BRAND ships is loaded by the lane').toBeSuccess();
+    assert.strictEqual(url.origin + url.pathname, provider.urls.authorize, "the brand provider's own authorize url");
+    assert.strictEqual(url.searchParams.get('code_challenge_method'), 'S256', 'the declaration is enough to turn PKCE on');
+    assert.ok(url.searchParams.get('code_challenge'), 'and the challenge rides the URL');
+    assert.strictEqual(url.searchParams.get('code_verifier'), null, 'the verifier never does');
 
-        const url = new URL(response.data.url);
+    state.encryptedState = url.searchParams.get('state');
+    state.challenge = url.searchParams.get('code_challenge');
 
-        expect(url.origin + url.pathname, "the brand provider's own authorize url").toBe(provider.urls.authorize);
-        expect(url.searchParams.get('code_challenge_method'), 'the declaration is enough to turn PKCE on').toBe('S256');
-        expect(url.searchParams.get('code_challenge'), 'and the challenge rides the URL').toBeTruthy();
-        expect(url.searchParams.get('code_verifier'), 'the verifier never does').toBe(null);
+    const usage = await firestore.get(`usage/${accounts.basic.uid}`);
+    const session = usage?.connections?.[PROVIDER_ID];
 
-        state.encryptedState = url.searchParams.get('state');
-        state.challenge = url.searchParams.get('code_challenge');
+    assert.ok(session?.verifier, 'the verifier is stored server-side, beside the CSRF token');
+    assert.strictEqual(challengeFor(session.verifier), state.challenge, 'and it is the one the published challenge hashes from');
 
-        const usage = await firestore.get(`usage/${accounts.basic.uid}`);
-        const session = usage?.connections?.[PROVIDER_ID];
+    state.verifier = session.verifier;
+  }));
 
-        expect(session?.verifier, 'the verifier is stored server-side, beside the CSRF token').toBeTruthy();
-        expect(challengeFor(session.verifier), 'and it is the one the published challenge hashes from').toBe(state.challenge);
+  test('tokenize-sends-the-verifier-and-lands-the-record', step(async () => {
+    const { http: request, firestore, accounts } = await emulator();
+    const response = await request.as('basic').post('omega/user/connections', {
+      action: 'tokenize',
+      code: 'sandbox-authorization-code',
+      encryptedState: state.encryptedState,
+    });
 
-        state.verifier = session.verifier;
-      },
-    },
+    assertSuccess(response, 'the exchange completes');
 
-    {
-      name: 'tokenize-sends-the-verifier-and-lands-the-record',
+    const exchange = state.received.find((entry) => entry.url.startsWith('/token'));
 
-      async run({ http: request, firestore, expect, state, accounts }) {
-        const response = await request.as('basic').post('omega/user/connections', {
-          action: 'tokenize',
-          code: 'sandbox-authorization-code',
-          encryptedState: state.encryptedState,
-        });
+    assert.ok(exchange, 'the token endpoint was called');
+    assert.strictEqual(exchange.body.code_verifier, state.verifier, 'with the verifier the authorize leg minted');
+    assert.strictEqual(exchange.body.grant_type, 'authorization_code', 'as an authorization-code exchange');
+    assert.strictEqual(exchange.body.code, 'sandbox-authorization-code', 'carrying the code');
 
-        expect(response, 'the exchange completes').toBeSuccess();
+    const user = await firestore.get(`users/${accounts.basic.uid}`);
+    const record = user?.connections?.[PROVIDER_ID]?.[TOKEN_RESPONSE.user_id];
 
-        const exchange = state.received.find((entry) => entry.url.startsWith('/token'));
+    assert.ok(record, 'the connection is recorded under the user, keyed by its identity id');
+    assert.strictEqual(record.token.access_token, TOKEN_RESPONSE.access_token, 'with the access token');
+    assert.strictEqual(record.token.refresh_token, TOKEN_RESPONSE.refresh_token, 'and the refresh token');
+    assert.strictEqual(record.identity.id, TOKEN_RESPONSE.user_id, "and the provider's own identity");
+    assert.strictEqual(record.type, 'oauth2', 'and the KIND of connection it is');
 
-        expect(exchange, 'the token endpoint was called').toBeTruthy();
-        expect(exchange.body.code_verifier, 'with the verifier the authorize leg minted').toBe(state.verifier);
-        expect(exchange.body.grant_type, 'as an authorization-code exchange').toBe('authorization_code');
-        expect(exchange.body.code, 'carrying the code').toBe('sandbox-authorization-code');
+    const usage = await firestore.get(`usage/${accounts.basic.uid}`);
 
-        const user = await firestore.get(`users/${accounts.basic.uid}`);
-        const record = user?.connections?.[PROVIDER_ID]?.[TOKEN_RESPONSE.user_id];
-
-        expect(record, 'the connection is recorded under the user, keyed by its identity id').toBeTruthy();
-        expect(record.token.access_token, 'with the access token').toBe(TOKEN_RESPONSE.access_token);
-        expect(record.token.refresh_token, 'and the refresh token').toBe(TOKEN_RESPONSE.refresh_token);
-        expect(record.identity.id, "and the provider's own identity").toBe(TOKEN_RESPONSE.user_id);
-        expect(record.type, 'and the KIND of connection it is (#788)').toBe('oauth2');
-
-        const usage = await firestore.get(`usage/${accounts.basic.uid}`);
-
-        expect(usage?.connections?.[PROVIDER_ID], 'the one-time session (CSRF + verifier) is deleted').toBe(undefined);
-      },
-    },
-  ],
+    assert.strictEqual(usage?.connections?.[PROVIDER_ID], undefined, 'the one-time session (CSRF + verifier) is deleted');
+  }));
 });

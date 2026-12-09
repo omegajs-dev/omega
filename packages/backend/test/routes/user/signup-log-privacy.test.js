@@ -1,24 +1,18 @@
 /**
  * Test: routes/user/signup/post log privacy
- * The two signup log lines name the account and the SHAPE of what moved, never the
- * payload itself ([#632](https://github.com/Omega-JS-Stack/omega/issues/632)).
- *
- * Run (from the framework repo): npm test routes/user/signup-log-privacy
- *
+ * The two signup log lines name the account and the SHAPE of what moved, never the payload.
  * Contract:
- *   - `signup(): Starting` logs the uid and the settings' top-level key names — not the
+ *   - `signup(): Starting` logs the uid and the settings' top-level key names, not the
  *     consent records, the request IP, or the attribution the payload carries.
- *   - `signup(): Writing user record` logs the uid and the record's top-level key names.
- *     buildUserRecord() deliberately preserves the existing doc's `api` keys, so
- *     serializing that record wrote a live private key into Cloud Logging.
- *
+ *   - `signup(): Writing user record` logs the uid and the record's top-level key names:
+ *     buildUserRecord() keeps the doc's `api` keys, so the whole record would log a private key.
  * Pure: keyNames has no I/O, and the `Starting` line is written before the route touches
- * Firestore — the call is allowed to reject at that seam and the assertions read the
- * captured ctx output.
+ * Firestore, so the call may reject at that seam and the assertions read the captured ctx output.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const post = loadHandler(require.resolve('../../../dist/omega/routes/user/signup/post.js'));
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const { keyNames } = require('../../../dist/omega/routes/user/signup/record-fields.js');
 
@@ -63,51 +57,34 @@ async function captureStartingLine() {
   return captured.find((line) => line.includes('signup(): Starting'));
 }
 
-module.exports = defineCases({
-  description: 'routes/user/signup/post log privacy',
-  type: 'group',
+describe('routes/user/signup/post log privacy', () => {
+  test('starting-line-names-the-uid-and-the-shape-only', async () => {
+    const line = await captureStartingLine();
 
-  tests: [
-    {
-      name: 'starting-line-names-the-uid-and-the-shape-only',
-      async run({ expect }) {
-        const line = await captureStartingLine();
+    assert.ok(line, 'no signup(): Starting line was logged');
+    assert.ok(line.includes('user-632'), `line does not name the account: ${line}`);
+    assert.ok(line.includes('consent'), `line lost the payload shape: ${line}`);
+  });
 
-        expect(line, 'no signup(): Starting line was logged').toBeTruthy();
-        expect(line.includes('user-632'), `line does not name the account: ${line}`).toBeTruthy();
-        expect(line.includes('consent'), `line lost the payload shape: ${line}`).toBeTruthy();
-      },
-    },
+  test('starting-line-never-serializes-the-settings-payload', async () => {
+    const line = await captureStartingLine();
 
-    {
-      name: 'starting-line-never-serializes-the-settings-payload',
-      async run({ expect }) {
-        const line = await captureStartingLine();
+    assert.ok(!line.includes('privateKey'), `nested payload serialized into the line: ${line}`);
+    assert.ok(!line.includes(LEAKED_KEY), `private key written to the line: ${line}`);
+    assert.ok(!line.includes(LEAKED_IP), `request IP written to the line: ${line}`);
+  });
 
-        expect(!line.includes('privateKey'), `nested payload serialized into the line: ${line}`).toBeTruthy();
-        expect(!line.includes(LEAKED_KEY), `private key written to the line: ${line}`).toBeTruthy();
-        expect(!line.includes(LEAKED_IP), `request IP written to the line: ${line}`).toBeTruthy();
-      },
-    },
+  test('user-record-renders-as-key-names-never-values', async () => {
+    const rendered = keyNames(USER_RECORD);
 
-    {
-      name: 'user-record-renders-as-key-names-never-values',
-      async run({ expect }) {
-        const rendered = keyNames(USER_RECORD);
+    assert.ok(rendered.includes('api'), `the record shape is gone: ${rendered}`);
+    assert.ok(!rendered.includes('privateKey'), `a nested key leaked: ${rendered}`);
+    assert.ok(!rendered.includes(LEAKED_KEY), `the private key leaked: ${rendered}`);
+    assert.ok(!rendered.includes(LEAKED_IP), `the request IP leaked: ${rendered}`);
+  });
 
-        expect(rendered.includes('api'), `the record shape is gone: ${rendered}`).toBeTruthy();
-        expect(!rendered.includes('privateKey'), `a nested key leaked: ${rendered}`).toBeTruthy();
-        expect(!rendered.includes(LEAKED_KEY), `the private key leaked: ${rendered}`).toBeTruthy();
-        expect(!rendered.includes(LEAKED_IP), `the request IP leaked: ${rendered}`).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'nothing-to-render-says-none',
-      async run({ expect }) {
-        expect(keyNames({}), 'an empty payload renders as (none)').toBe('(none)');
-        expect(keyNames(null), 'a missing payload renders as (none)').toBe('(none)');
-      },
-    },
-  ],
+  test('nothing-to-render-says-none', async () => {
+    assert.strictEqual(keyNames({}), '(none)', 'an empty payload renders as (none)');
+    assert.strictEqual(keyNames(null), '(none)', 'a missing payload renders as (none)');
+  });
 });

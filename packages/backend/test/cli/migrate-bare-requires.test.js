@@ -8,13 +8,14 @@
  * manifest, and that it REPORTS rather than installs, `--execute` included.
  *
  * Temp trees only, no project, no emulator. Run at the monorepo root:
- * npx omega test --target=backend framework:cli/migrate-bare-requires
+ * npm test -- test/cli/migrate-bare-requires.test.js (from packages/backend)
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const { migrateTarget } = require('../../dist/cli/utils/migrate.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 // A ported route, exactly as one arrives from BEM: the requires that matter are
 // LAZY, inside the handler, which is why nothing catches them until a request
@@ -35,76 +36,51 @@ function seedTarget(manifest) {
 }
 
 
-module.exports = defineCases({
-  description: 'migrateTarget: the backend target\'s bare-require scan (#600)',
-  type: 'group',
+describe('migrateTarget: the backend target\'s bare-require scan (#600)', () => {
+  test('a-ported-route-requiring-an-undeclared-package-is-reported-by-file-and-line', async () => {
+    const targetPath = seedTarget({
+      name: 'legacy-backend',
+      dependencies: { 'node-powertools': '^3.0.0' },
+    });
 
-  tests: [
-    {
-      name: 'a-ported-route-requiring-an-undeclared-package-is-reported-by-file-and-line',
-      auth: 'none',
+    const result = migrateTarget(targetPath);
 
-      async run({ expect }) {
-        const targetPath = seedTarget({
-          name: 'legacy-backend',
-          dependencies: { 'node-powertools': '^3.0.0' },
-        });
+    assert.strictEqual(result.due.length, 1, `only what this target does not declare: a built-in resolves everywhere, a relative path is not a package, and node-powertools IS declared: ${result.due.join(' | ')}`);
+    assert.deepStrictEqual(result.changed, [], 'a report writes nothing');
+    assert.deepStrictEqual(result.errors, []);
 
-        const result = migrateTarget(targetPath);
+    const [line] = result.due;
+    assert.ok(line.startsWith(`${path.join('src', 'routes', 'marketing', 'contact', 'post.js')}:4: \`fs-jetpack\``), `the line names the route, the line (the require is lazy, the route only 500s when it runs) and the package: ${line}`);
+    assert.ok(/npm install fs-jetpack/.test(line), 'and the fix is the dependency, never an auto-install');
+  });
 
-        expect(result.due.length, `only what this target does not declare: a built-in resolves everywhere, a relative path is not a package, and node-powertools IS declared: ${result.due.join(' | ')}`).toBe(1);
-        expect(result.changed, 'a report writes nothing').toEqual([]);
-        expect(result.errors).toEqual([]);
+  test('the-scan-reports-only-and-never-touches-the-manifest', async () => {
+    const targetPath = seedTarget({
+      name: 'legacy-backend',
+      dependencies: { 'node-powertools': '^3.0.0' },
+    });
+    const before = jetpack.read(path.join(targetPath, 'package.json'));
 
-        const [line] = result.due;
-        expect(line.startsWith(`${path.join('src', 'routes', 'marketing', 'contact', 'post.js')}:4: \`fs-jetpack\``), `the line names the route, the line (the require is lazy, the route only 500s when it runs) and the package: ${line}`).toBeTruthy();
-        expect(/npm install fs-jetpack/.test(line), 'and the fix is the dependency, never an auto-install').toBeTruthy();
-      },
-    },
+    const result = migrateTarget(targetPath, { execute: true });
 
-    {
-      name: 'the-scan-reports-only-and-never-touches-the-manifest',
-      auth: 'none',
+    assert.strictEqual(jetpack.read(path.join(targetPath, 'package.json')), before, 'which package version a brand wants is the brand\'s call, so even --execute reports and stops');
+    assert.deepStrictEqual(result.changed, [], 'nothing was written');
+    assert.match(result.due[result.due.length - 1], /--execute installs nothing/, 'and the report says so in one line');
+  });
 
-      async run({ expect }) {
-        const targetPath = seedTarget({
-          name: 'legacy-backend',
-          dependencies: { 'node-powertools': '^3.0.0' },
-        });
-        const before = jetpack.read(path.join(targetPath, 'package.json'));
+  test('a-target-declaring-everything-it-requires-is-reported-clean', async () => {
+    const targetPath = seedTarget({
+      name: 'converged-backend',
+      dependencies: { 'node-powertools': '^3.0.0', 'fs-jetpack': '^5.1.0' },
+    });
 
-        const result = migrateTarget(targetPath, { execute: true });
+    assert.deepStrictEqual(migrateTarget(targetPath, { execute: true }), { due: [], changed: [], errors: [] }, 'nothing left to declare, and nothing to say about --execute');
+  });
 
-        expect(jetpack.read(path.join(targetPath, 'package.json')), 'which package version a brand wants is the brand\'s call, so even --execute reports and stops').toBe(before);
-        expect(result.changed, 'nothing was written').toEqual([]);
-        expect(result.due[result.due.length - 1], 'and the report says so in one line').toMatch(/--execute installs nothing/);
-      },
-    },
+  test('a-target-with-no-manifest-to-judge-against-reports-nothing', async () => {
+    const targetPath = seedTarget({ name: 'x' });
+    jetpack.remove(path.join(targetPath, 'package.json'));
 
-    {
-      name: 'a-target-declaring-everything-it-requires-is-reported-clean',
-      auth: 'none',
-
-      async run({ expect }) {
-        const targetPath = seedTarget({
-          name: 'converged-backend',
-          dependencies: { 'node-powertools': '^3.0.0', 'fs-jetpack': '^5.1.0' },
-        });
-
-        expect(migrateTarget(targetPath, { execute: true }), 'nothing left to declare, and nothing to say about --execute').toEqual({ due: [], changed: [], errors: [] });
-      },
-    },
-
-    {
-      name: 'a-target-with-no-manifest-to-judge-against-reports-nothing',
-      auth: 'none',
-
-      async run({ expect }) {
-        const targetPath = seedTarget({ name: 'x' });
-        jetpack.remove(path.join(targetPath, 'package.json'));
-
-        expect(migrateTarget(targetPath).due, 'with no manifest there is no "undeclared": guessing would name every package the route uses').toEqual([]);
-      },
-    },
-  ],
+    assert.deepStrictEqual(migrateTarget(targetPath).due, [], 'with no manifest there is no "undeclared": guessing would name every package the route uses');
+  });
 });

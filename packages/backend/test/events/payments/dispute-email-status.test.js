@@ -12,7 +12,8 @@
  * exercised here).
  */
 const { sendDisputeEmail } = require('../../../dist/omega/events/firestore/payments-disputes/send-dispute-email.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
 const ALERT = {
   provider: 'stripe',
@@ -25,31 +26,23 @@ const ALERT = {
   isRefunded: false,
 };
 
-module.exports = defineCases({
-  description: 'Dispute alert email outcome reporting',
-  type: 'group',
-  timeout: 30000,
+describe('Dispute alert email outcome reporting', () => {
+  test('reports-skipped-without-a-brand-contact-email', async () => {
+    const { omega, ctx } = await emulator();
+    // The real config, with the real gap the brand would have. Restored below:
+    // nothing else in the run may see a brand without a contact email.
+    const contact = omega.config.brand?.contact || {};
+    const original = contact.email;
+    delete contact.email;
 
-  tests: [
-    {
-      name: 'reports-skipped-without-a-brand-contact-email',
-      async run({ ctx, omega, expect }) {
-        // The real config, with the real gap the brand would have. Restored below —
-        // nothing else in the run may see a brand without a contact email.
-        const contact = omega.config.brand?.contact || {};
-        const original = contact.email;
-        delete contact.email;
+    try {
+      const status = await sendDisputeEmail({ alert: ALERT, match: null, result: null, alertId: '_test-dispute-email-status', ctx });
 
-        try {
-          const status = await sendDisputeEmail({ alert: ALERT, match: null, result: null, alertId: '_test-dispute-email-status', ctx });
-
-          expect(status, 'A send that never happened must report skipped, never success').toBe('skipped');
-        } finally {
-          if (original !== undefined) {
-            contact.email = original;
-          }
-        }
-      },
-    },
-  ],
+      assert.strictEqual(status, 'skipped', 'A send that never happened must report skipped, never success');
+    } finally {
+      if (original !== undefined) {
+        contact.email = original;
+      }
+    }
+  });
 });

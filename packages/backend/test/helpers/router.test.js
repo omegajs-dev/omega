@@ -1,8 +1,6 @@
 /**
  * Test: router.js: request URL to pipeline route path
  *
- * Run: npx omega test backend:helpers/router
- *
  * Every incoming HTTP request enters the pipeline through this one
  * resolution, and the prefix table is a contract:
  *   /omega/…            the canonical prefix
@@ -16,161 +14,102 @@
  * `omega_api` is omega's own, and a consumer route rides its own function
  * (omega.routes.run()), so a consumer route of the same name is never reached.
  */
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
 const { resolveRoutePath, dispatch } = require('../../dist/omega/router.js');
 const { bootOmega } = require('./_boot-omega.js');
 const { serveOnce } = require('./_handler-cases.js');
-const { withScratchHome } = require('./_scratch-home.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, writeTree } = require('@omega.js/backend/test');
 
 // The router only ever reads req.path.
 const resolve = (path) => resolveRoutePath({ path });
 
 // A consumer cwd whose routes/ carries a route the framework does not ship
-function consumerCwd(route) {
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-backend-router-'));
-  const dir = path.join(cwd, 'routes', route);
+const consumerCwd = (route) => writeTree({
+  [`routes/${route}/get.js`]: "export default async ({ ctx }) => ctx.respond({ from: 'consumer' });",
+}, 'omega-backend-router-');
 
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'get.js'), "export default async ({ ctx }) => ctx.respond({ from: 'consumer' });");
+describe('router resolveRoutePath() route path extraction', () => {
+  // ─── The canonical prefix ───
+  test('strips-the-omega-prefix', async () => {
+    assert.strictEqual(resolve('/omega/user/sign-up'), 'user/sign-up');
+    assert.strictEqual(resolve('/omega/admin/post'), 'admin/post');
+  });
 
-  return cwd;
-}
+  // The direct Cloud Function URL. The prefix alternation is ordered
+  // longest-first AND followed by a boundary assertion, so `omega` can
+  // never win a `/omega_api/…` path and leave `_api/…`, a route that
+  // cannot exist.
+  test('strips-the-direct-function-url-prefix', async () => {
+    assert.strictEqual(resolve('/omega_api/user/sign-up'), 'user/sign-up');
+  });
 
-module.exports = defineCases(withScratchHome({
-  description: 'router resolveRoutePath() route path extraction',
-  type: 'group',
+  // A brand on a default Pages host calls `<functions address>/omega_api/omega/health`;
+  // Cloud Functions hands the function the path after its name, so the router
+  // sees `/omega/health` and must still find the route.
+  test('the-functions-address-path-of-a-pages-brand-resolves-its-route', async () => {
+    assert.strictEqual(resolve('/omega/health'), 'health');
+  });
 
-  tests: [
-    // ─── The canonical prefix ───
+  test('the-retired-backend-manager-alias-is-no-prefix', async () => {
+    assert.strictEqual(resolve('/backend-manager/user/sign-up'), 'backend-manager/user/sign-up');
+  });
 
-    {
-      name: 'strips-the-omega-prefix',
-      async run({ expect }) {
-        expect(resolve('/omega/user/sign-up')).toBe('user/sign-up');
-        expect(resolve('/omega/admin/post')).toBe('admin/post');
-      },
-    },
+  // ─── Bare prefixes and depth ───
+  test('a-bare-prefix-resolves-to-the-empty-route', async () => {
+    assert.strictEqual(resolve('/omega/'), '');
+    assert.strictEqual(resolve('/omega'), '');
+    assert.strictEqual(resolve('/omega_api'), '');
+  });
 
-    {
-      // The direct Cloud Function URL. The prefix alternation is ordered
-      // longest-first AND followed by a boundary assertion, so `omega` can
-      // never win a `/omega_api/…` path the way first-match alternation
-      // used to (which left `_api/…`, a route that cannot exist).
-      name: 'strips-the-direct-function-url-prefix',
-      async run({ expect }) {
-        expect(resolve('/omega_api/user/sign-up')).toBe('user/sign-up');
-      },
-    },
+  test('deep-paths-keep-every-remaining-segment', async () => {
+    assert.strictEqual(resolve('/omega/payment/subscription/cancel'), 'payment/subscription/cancel');
+    assert.strictEqual(resolve('/omega/a/b/c/d/e'), 'a/b/c/d/e');
+  });
 
-    {
-      // A brand on a default Pages host calls `<functions address>/omega_api/omega/health`;
-      // Cloud Functions hands the function the path after its name, so the router
-      // sees `/omega/health` and must still find the route.
-      name: 'the-functions-address-path-of-a-pages-brand-resolves-its-route',
-      async run({ expect }) {
-        expect(resolve('/omega/health')).toBe('health');
-      },
-    },
+  test('trailing-slashes-are-preserved', async () => {
+    assert.strictEqual(resolve('/omega/user/sign-up/'), 'user/sign-up/');
+  });
 
-    {
-      name: 'the-retired-backend-manager-alias-is-no-prefix',
-      async run({ expect }) {
-        expect(resolve('/backend-manager/user/sign-up')).toBe('backend-manager/user/sign-up');
-      },
-    },
+  // ─── Unprefixed and absent paths ───
+  test('an-unprefixed-path-just-loses-its-leading-slash', async () => {
+    assert.strictEqual(resolve('/user/sign-up'), 'user/sign-up');
+    assert.strictEqual(resolve('user/sign-up'), 'user/sign-up');
+  });
 
-    // ─── Bare prefixes and depth ───
+  test('an-absent-path-resolves-to-the-empty-route', async () => {
+    assert.strictEqual(resolve(''), '');
+    assert.strictEqual(resolve(undefined), '');
+    assert.strictEqual(resolve('/'), '');
+  });
 
-    {
-      name: 'a-bare-prefix-resolves-to-the-empty-route',
-      async run({ expect }) {
-        expect(resolve('/omega/')).toBe('');
-        expect(resolve('/omega')).toBe('');
-        expect(resolve('/omega_api')).toBe('');
-      },
-    },
+  // ─── The prefix must LEAD ───
+  test('a-prefix-word-mid-path-is-not-stripped', async () => {
+    assert.strictEqual(resolve('/api/omega/user'), 'api/omega/user');
+    assert.strictEqual(resolve('/omega/omega/user'), 'omega/user', 'only the leading prefix goes');
+  });
 
-    {
-      name: 'deep-paths-keep-every-remaining-segment',
-      async run({ expect }) {
-        expect(resolve('/omega/payment/subscription/cancel')).toBe('payment/subscription/cancel');
-        expect(resolve('/omega/a/b/c/d/e')).toBe('a/b/c/d/e');
-      },
-    },
+  // The prefix must be a WHOLE first segment: a path whose first segment
+  // merely starts with a prefix word is not a prefixed path at all, and
+  // keeps every character (minus its leading slash).
+  test('a-route-merely-starting-with-a-prefix-word-is-untouched', async () => {
+    assert.strictEqual(resolve('/omegatron/user'), 'omegatron/user');
+    assert.strictEqual(resolve('/backend-manager-legacy/user'), 'backend-manager-legacy/user');
+  });
 
-    {
-      name: 'trailing-slashes-are-preserved',
-      async run({ expect }) {
-        expect(resolve('/omega/user/sign-up/')).toBe('user/sign-up/');
-      },
-    },
+  // ─── Query strings never reach here (req.path excludes them) ───
+  test('the-resolution-returns-the-route-path-string', async () => {
+    assert.strictEqual(typeof resolveRoutePath({ path: '/omega/user/sign-up' }), 'string');
+  });
 
-    // ─── Unprefixed and absent paths ───
+  // ─── dispatch(): omega_api serves the framework's routes only ───
+  test('a-route-only-the-consumer-ships-answers-the-framework-missing-route', async () => {
+    const omega = bootOmega();
+    omega.cwd = consumerCwd('only-in-consumer');
 
-    {
-      name: 'an-unprefixed-path-just-loses-its-leading-slash',
-      async run({ expect }) {
-        expect(resolve('/user/sign-up')).toBe('user/sign-up');
-        expect(resolve('user/sign-up')).toBe('user/sign-up');
-      },
-    },
+    const answer = await serveOnce((req, res) => dispatch(omega, req, res), '/omega/only-in-consumer');
 
-    {
-      name: 'an-absent-path-resolves-to-the-empty-route',
-      async run({ expect }) {
-        expect(resolve('')).toBe('');
-        expect(resolve(undefined)).toBe('');
-        expect(resolve('/')).toBe('');
-      },
-    },
-
-    // ─── The prefix must LEAD ───
-
-    {
-      name: 'a-prefix-word-mid-path-is-not-stripped',
-      async run({ expect }) {
-        expect(resolve('/api/omega/user')).toBe('api/omega/user');
-        expect(resolve('/omega/omega/user'), 'only the leading prefix goes').toBe('omega/user');
-      },
-    },
-
-    {
-      // The prefix must be a WHOLE first segment: a path whose first segment
-      // merely starts with a prefix word is not a prefixed path at all, and
-      // keeps every character (minus its leading slash).
-      name: 'a-route-merely-starting-with-a-prefix-word-is-untouched',
-      async run({ expect }) {
-        expect(resolve('/omegatron/user')).toBe('omegatron/user');
-        expect(resolve('/backend-manager-legacy/user')).toBe('backend-manager-legacy/user');
-      },
-    },
-
-    // ─── Query strings never reach here (req.path excludes them) ───
-
-    {
-      name: 'the-resolution-returns-the-route-path-string',
-      async run({ expect }) {
-        expect(typeof resolveRoutePath({ path: '/omega/user/sign-up' })).toBe('string');
-      },
-    },
-
-    // ─── dispatch(): omega_api serves the framework's routes only ───
-
-    {
-      name: 'a-route-only-the-consumer-ships-answers-the-framework-missing-route',
-      async run({ expect }) {
-        const omega = bootOmega();
-        omega.cwd = consumerCwd('only-in-consumer');
-
-        const answer = await serveOnce((req, res) => dispatch(omega, req, res), '/omega/only-in-consumer');
-
-        expect(answer.status, 'the pipeline\'s missing-route answer').toBe(404);
-        expect(answer.text, 'looked up under the framework\'s routes/').toMatch(/only-in-consumer\): route does not exist/);
-        expect(answer.text.includes('"from":"consumer"'), 'the consumer module never answered').toBe(false);
-      },
-    },
-  ],
-}));
+    assert.strictEqual(answer.status, 404, 'the pipeline\'s missing-route answer');
+    assert.match(answer.text, /only-in-consumer\): route does not exist/, 'looked up under the framework\'s routes/');
+    assert.strictEqual(answer.text.includes('"from":"consumer"'), false, 'the consumer module never answered');
+  });
+});

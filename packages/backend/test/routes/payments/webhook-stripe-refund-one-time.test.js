@@ -12,15 +12,14 @@
  * route landing the pipeline doc. The two subscription shapes are asserted
  * alongside, because the branch that categorizes a one-time refund sits directly
  * under them and must leave them exactly as they were.
- *
- * Run: npx omega test backend:routes/payments/webhook-stripe-refund-one-time
  */
 const { callHandler } = require('./_route-harness.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/webhook/post.js'));
 const stripeProvider = require('../../../dist/omega/routes/payments/webhook/providers/stripe.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
 const VALID_KEY = () => process.env.OMEGA_WEBHOOK_KEY;
 
@@ -61,71 +60,50 @@ function deliver(omega, event) {
   });
 }
 
-module.exports = defineCases({
-  description: 'Payment webhook: Stripe one-time refunds',
-  type: 'group',
-  timeout: 30000,
+describe('Payment webhook: Stripe one-time refunds', () => {
+  test('maps-a-one-time-charge-refund-as-one-time', async () => {
+    const parsed = stripeProvider.parseWebhook({ body: refundEvent('_test-evt-one-time-refund-parse', oneTimeRefundedCharge()) });
 
-  tests: [
-    {
-      name: 'maps-a-one-time-charge-refund-as-one-time',
-      auth: 'none',
-      async run({ expect }) {
-        const parsed = stripeProvider.parseWebhook({ body: refundEvent('_test-evt-one-time-refund-parse', oneTimeRefundedCharge()) });
+    assert.strictEqual(parsed.category, 'one-time', 'A charge with no subscription and no invoice is a one-time refund');
+    assert.strictEqual(parsed.resourceType, 'charge', 'The charge is the only resource the event carries');
+    assert.strictEqual(parsed.resourceId, 'ch_test_one_time_refund', 'The charge id is the resource');
+    assert.strictEqual(parsed.uid, '_test-one-time-refund-uid', 'The uid comes off the charge metadata');
+  });
 
-        expect(parsed.category, 'A charge with no subscription and no invoice is a one-time refund').toBe('one-time');
-        expect(parsed.resourceType, 'The charge is the only resource the event carries').toBe('charge');
-        expect(parsed.resourceId, 'The charge id is the resource').toBe('ch_test_one_time_refund');
-        expect(parsed.uid, 'The uid comes off the charge metadata').toBe('_test-one-time-refund-uid');
-      },
-    },
+  test('keeps-a-subscription-charge-refund-on-the-subscription-path', async () => {
+    const charge = { ...oneTimeRefundedCharge(), subscription: 'sub_test_refund' };
 
-    {
-      name: 'keeps-a-subscription-charge-refund-on-the-subscription-path',
-      auth: 'none',
-      async run({ expect }) {
-        const charge = { ...oneTimeRefundedCharge(), subscription: 'sub_test_refund' };
+    const parsed = stripeProvider.parseWebhook({ body: refundEvent('_test-evt-sub-refund-parse', charge) });
 
-        const parsed = stripeProvider.parseWebhook({ body: refundEvent('_test-evt-sub-refund-parse', charge) });
+    assert.strictEqual(parsed.category, 'subscription', 'A charge naming a subscription stays a subscription refund');
+    assert.strictEqual(parsed.resourceType, 'subscription', 'The pipeline must re-fetch the subscription');
+    assert.strictEqual(parsed.resourceId, 'sub_test_refund', 'The subscription id is the resource');
+  });
 
-        expect(parsed.category, 'A charge naming a subscription stays a subscription refund').toBe('subscription');
-        expect(parsed.resourceType, 'The pipeline must re-fetch the subscription').toBe('subscription');
-        expect(parsed.resourceId, 'The subscription id is the resource').toBe('sub_test_refund');
-      },
-    },
+  test('keeps-an-invoiced-charge-refund-on-the-subscription-path', async () => {
+    const charge = { ...oneTimeRefundedCharge(), invoice: 'in_test_refund' };
 
-    {
-      name: 'keeps-an-invoiced-charge-refund-on-the-subscription-path',
-      auth: 'none',
-      async run({ expect }) {
-        const charge = { ...oneTimeRefundedCharge(), invoice: 'in_test_refund' };
+    const parsed = stripeProvider.parseWebhook({ body: refundEvent('_test-evt-invoice-refund-parse', charge) });
 
-        const parsed = stripeProvider.parseWebhook({ body: refundEvent('_test-evt-invoice-refund-parse', charge) });
+    assert.strictEqual(parsed.category, 'subscription', 'A charge carrying an invoice stays on the subscription path');
+    assert.strictEqual(parsed.resourceType, 'invoice', 'The invoice resolves the subscription downstream');
+    assert.strictEqual(parsed.resourceId, 'in_test_refund', 'The invoice id is the resource');
+  });
 
-        expect(parsed.category, 'A charge carrying an invoice stays on the subscription path').toBe('subscription');
-        expect(parsed.resourceType, 'The invoice resolves the subscription downstream').toBe('invoice');
-        expect(parsed.resourceId, 'The invoice id is the resource').toBe('in_test_refund');
-      },
-    },
+  test('a-one-time-refund-delivery-lands-a-pipeline-doc', async () => {
+    const { firestore, omega } = await emulator();
+    const eventId = '_test-evt-one-time-refund-ingest';
 
-    {
-      name: 'a-one-time-refund-delivery-lands-a-pipeline-doc',
-      auth: 'none',
-      async run({ expect, omega, firestore }) {
-        const eventId = '_test-evt-one-time-refund-ingest';
+    const sent = await deliver(omega, refundEvent(eventId, oneTimeRefundedCharge()));
 
-        const sent = await deliver(omega, refundEvent(eventId, oneTimeRefundedCharge()));
+    assert.strictEqual(sent.code, 200, `A one-time refund should be accepted, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+    assert.ok(!sent.body?.ignored, 'A one-time refund must not be ignored as an uncategorized event');
 
-        expect(sent.code, `A one-time refund should be accepted, got ${sent.code}: ${JSON.stringify(sent.body)}`).toBe(200);
-        expect(!sent.body?.ignored, 'A one-time refund must not be ignored as an uncategorized event').toBeTruthy();
+    const doc = await firestore.get(`payments-webhooks/${eventId}`);
 
-        const doc = await firestore.get(`payments-webhooks/${eventId}`);
-
-        expect(doc, 'The refund should land a pipeline doc').toBeTruthy();
-        expect(doc.event.type, 'The pipeline doc should carry the refund event type').toBe('charge.refunded');
-        expect(doc.event.category, 'The pipeline doc should be categorized one-time').toBe('one-time');
-        expect(doc.event.resourceId, 'The pipeline doc should point at the charge').toBe('ch_test_one_time_refund');
-      },
-    },
-  ],
+    assert.ok(doc, 'The refund should land a pipeline doc');
+    assert.strictEqual(doc.event.type, 'charge.refunded', 'The pipeline doc should carry the refund event type');
+    assert.strictEqual(doc.event.category, 'one-time', 'The pipeline doc should be categorized one-time');
+    assert.strictEqual(doc.event.resourceId, 'ch_test_one_time_refund', 'The pipeline doc should point at the charge');
+  });
 });

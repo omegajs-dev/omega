@@ -10,15 +10,14 @@
  * accounts standing. Ordinary personas masked it (createAccount deletes before
  * creating); the import-only google personas did not.
  *
- * Run: npx omega test backend:helpers/wipe-auth-project
- *
  * Real everything: the REAL Auth emulator's own account store, read through the
  * same REST surface the wipe deletes through, and the REAL admin app the runner
  * booted. Non-destructive on purpose — the suite's personas (and the api keys
  * the runner cached from them) must survive this file.
  */
 const { TEST_ACCOUNTS, resolveWipeProjectId } = require('../../dist/test/test-accounts.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
 // The project id the wipe fell back to before the fix — the store it cleared
 // every run.
@@ -65,60 +64,47 @@ function messageOf(fn) {
   }
 }
 
-module.exports = defineCases({
-  description: 'the auth bulk-clear targets THIS project, and fails loudly when it cannot tell',
-  type: 'group',
-  auth: 'none',
-  timeout: 30000,
+describe('the auth bulk-clear targets THIS project, and fails loudly when it cannot tell', () => {
+  test('the-runner-env-carries-this-projects-id', async () => {
+    const { config } = await emulator();
+    // The env the verb hands its runner (runEnv) names the project its emulator
+    // hosts belong to, beside the hosts themselves.
+    assert.strictEqual(process.env.GCLOUD_PROJECT, config.cloud.config.projectId, 'the test runner env must name the project the emulator booted with');
+  });
 
-  tests: [
-    {
-      name: 'the-runner-env-carries-this-projects-id',
-      async run({ expect, config }) {
-        // The root cause: the runner's child env (buildTestCommand) shipped the
-        // emulator hosts but never the project they belong to.
-        expect(process.env.GCLOUD_PROJECT, 'the test runner env must name the project the emulator booted with').toBe(config.cloud.config.projectId);
-      },
-    },
+  test('the-wiped-store-is-the-one-holding-the-personas', async () => {
+    const { omega, config } = await emulator();
+    const admin = omega.firebase.admin;
+    const projectId = resolveWipeProjectId(admin);
 
-    {
-      name: 'the-wiped-store-is-the-one-holding-the-personas',
-      async run({ expect, omega, config }) {
-        const admin = omega.firebase.admin;
-        const projectId = resolveWipeProjectId(admin);
+    assert.strictEqual(projectId, config.cloud.config.projectId);
 
-        expect(projectId).toBe(config.cloud.config.projectId);
+    // The store the wipe's URL names holds the accounts the wipe exists to
+    // remove. A hardcoded id fails this assertion.
+    const targeted = await listEmulatorAccounts(projectId);
+    assert.strictEqual(targeted.includes(TEST_ACCOUNTS.basic.uid), true, `project "${projectId}" should hold the seeded personas the wipe clears`);
 
-        // The store the wipe's URL names holds the accounts the wipe exists to
-        // remove. This is the assertion the old id failed.
-        const targeted = await listEmulatorAccounts(projectId);
-        expect(targeted.includes(TEST_ACCOUNTS.basic.uid), `project "${projectId}" should hold the seeded personas the wipe clears`).toBe(true);
+    // ...and the hardcoded default names a store none of them live in, so
+    // clearing it would answer 200 and remove nothing.
+    const fallback = await listEmulatorAccounts(HARDCODED_DEFAULT);
+    assert.strictEqual(fallback.includes(TEST_ACCOUNTS.basic.uid), false, `project "${HARDCODED_DEFAULT}" is not where this run's accounts live`);
+  });
 
-        // ...and the id it used to fall back to names a store none of them live
-        // in, which is why clearing it returned 200 and removed nothing.
-        const fallback = await listEmulatorAccounts(HARDCODED_DEFAULT);
-        expect(fallback.includes(TEST_ACCOUNTS.basic.uid), `project "${HARDCODED_DEFAULT}" is not where this run's accounts live`).toBe(false);
-      },
-    },
+  test('a-project-id-disagreement-throws-instead-of-clearing-a-stranger', async () => {
+    const { omega, config } = await emulator();
+    const admin = omega.firebase.admin;
 
-    {
-      name: 'a-project-id-disagreement-throws-instead-of-clearing-a-stranger',
-      async run({ expect, omega, config }) {
-        const admin = omega.firebase.admin;
+    // A stale GCLOUD_PROJECT from another brand's shell would send the wipe
+    // at a store this process never reads or writes. Success there clears
+    // nothing this run owns, so it throws.
+    assert.match(messageOf(() => resolveWipeProjectId(admin, { GCLOUD_PROJECT: 'demo-somebody-else' })), /demo-somebody-else/, 'a project id that disagrees with the admin app must abort the wipe');
 
-        // A stale GCLOUD_PROJECT from another brand's shell would send the wipe
-        // at a store this process never reads or writes — success there is the
-        // #292 failure wearing a different hat, so it throws.
-        expect(messageOf(() => resolveWipeProjectId(admin, { GCLOUD_PROJECT: 'demo-somebody-else' })), 'a project id that disagrees with the admin app must abort the wipe').toMatch(/demo-somebody-else/);
+    // Agreement is the normal case, from either source alone.
+    assert.strictEqual(resolveWipeProjectId(admin, {}), config.cloud.config.projectId);
+    assert.strictEqual(resolveWipeProjectId(undefined, { GCLOUD_PROJECT: config.cloud.config.projectId }), config.cloud.config.projectId);
 
-        // Agreement is the normal case, from either source alone.
-        expect(resolveWipeProjectId(admin, {})).toBe(config.cloud.config.projectId);
-        expect(resolveWipeProjectId(undefined, { GCLOUD_PROJECT: config.cloud.config.projectId })).toBe(config.cloud.config.projectId);
-
-        // Nothing to resolve is never a silent default — the old `|| 'demo-test'`
-        // is exactly how a wipe with no identity reported success.
-        expect(messageOf(() => resolveWipeProjectId(undefined, {}))).toMatch(/project id/);
-      },
-    },
-  ],
+    // Nothing to resolve is never a silent default: a `|| 'demo-test'`
+    // fallback lets a wipe with no identity report success.
+    assert.match(messageOf(() => resolveWipeProjectId(undefined, {})), /project id/);
+  });
 });

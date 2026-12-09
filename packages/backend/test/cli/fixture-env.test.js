@@ -6,21 +6,21 @@
  * OMEGA loader uses, so a value in a form another reader skips is never
  * duplicated. Offline by construction: a temp fixture, only the seeder runs.
  *
- * Run: npx omega test backend:cli/fixture-env
+ * Run (from packages/backend): npm test -- test/cli/fixture-env.test.js
  */
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const dotenv = require('dotenv');
 const jetpack = require('fs-jetpack');
 
 const TestCommand = require('../../dist/cli/commands/test.js');
 const { baseMissingKeys } = require('../../dist/vendor/config/index.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
 /** Run the seeder against a temp fixture holding `existing` (null: no .env). */
 function seed(existing) {
-  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-fixture-env-'));
+  const fixture = mkTmp('omega-fixture-env-');
   const envPath = path.join(fixture, '.env');
   if (existing !== null) jetpack.write(envPath, existing);
 
@@ -28,53 +28,39 @@ function seed(existing) {
   return { fixture, envPath };
 }
 
-module.exports = defineCases({
-  description: 'the self-test fixture .env seeding',
-  type: 'group',
+describe('the self-test fixture .env seeding', () => {
+  test('a-required-key-set-in-a-quote-wrapped-form-is-not-duplicated', () => {
+    // dotenv reads `""wrapped""` as `"wrapped"`; util.parseEnv reads it empty
+    const { fixture, envPath } = seed('OMEGA_ADMIN_KEY=""wrapped""\n');
+    try {
+      const content = jetpack.read(envPath);
+      assert.strictEqual(content.match(/^\s*(?:export\s+)?OMEGA_ADMIN_KEY\s*=/gm).length, 1);
+      assert.strictEqual(dotenv.parse(content).OMEGA_ADMIN_KEY, '"wrapped"');
+    } finally {
+      jetpack.remove(fixture);
+    }
+  });
 
-  tests: [
-    {
-      name: 'a-required-key-set-in-a-quote-wrapped-form-is-not-duplicated',
-      run({ expect }) {
-        // dotenv reads `""wrapped""` as `"wrapped"`; util.parseEnv reads it empty
-        const { fixture, envPath } = seed('OMEGA_ADMIN_KEY=""wrapped""\n');
-        try {
-          const content = jetpack.read(envPath);
-          expect(content.match(/^\s*(?:export\s+)?OMEGA_ADMIN_KEY\s*=/gm).length).toBe(1);
-          expect(dotenv.parse(content).OMEGA_ADMIN_KEY).toBe('"wrapped"');
-        } finally {
-          jetpack.remove(fixture);
-        }
-      },
-    },
+  test('every-required-key-reads-back-through-dotenv-after-the-run', () => {
+    const { fixture, envPath } = seed(null);
+    try {
+      const read = dotenv.parse(jetpack.read(envPath));
+      for (const { key } of baseMissingKeys({}, { target: 'backend', verb: 'start' })) {
+        assert.ok(read[key], `${key} is not set after the run`);
+      }
+    } finally {
+      jetpack.remove(fixture);
+    }
+  });
 
-    {
-      name: 'every-required-key-reads-back-through-dotenv-after-the-run',
-      run({ expect }) {
-        const { fixture, envPath } = seed(null);
-        try {
-          const read = dotenv.parse(jetpack.read(envPath));
-          for (const { key } of baseMissingKeys({}, { target: 'backend', verb: 'start' })) {
-            expect(read[key], `${key} is not set after the run`).toBeTruthy();
-          }
-        } finally {
-          jetpack.remove(fixture);
-        }
-      },
-    },
-
-    {
-      name: 'a-second-run-changes-nothing',
-      run({ expect }) {
-        const { fixture, envPath } = seed('MINE="keep"\n');
-        try {
-          const first = jetpack.read(envPath);
-          new TestCommand({ firebaseProjectPath: fixture, argv: {}, options: {} }).ensureFixtureEnv(fixture);
-          expect(jetpack.read(envPath)).toBe(first);
-        } finally {
-          jetpack.remove(fixture);
-        }
-      },
-    },
-  ],
+  test('a-second-run-changes-nothing', () => {
+    const { fixture, envPath } = seed('MINE="keep"\n');
+    try {
+      const first = jetpack.read(envPath);
+      new TestCommand({ firebaseProjectPath: fixture, argv: {}, options: {} }).ensureFixtureEnv(fixture);
+      assert.strictEqual(jetpack.read(envPath), first);
+    } finally {
+      jetpack.remove(fixture);
+    }
+  });
 });

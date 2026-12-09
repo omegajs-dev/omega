@@ -1,115 +1,63 @@
 /**
- * Test: the env the test runner child is spawned with
- * ([#292](https://github.com/Omega-JS-Stack/omega/issues/292)).
+ * Test: the env every process of a backend test run reads (`runEnv`), which the
+ * verb sets in its own process and hands the kit's runner and each suite.
  *
- * The command carried the two emulator hosts but never the PROJECT they belong
- * to, so the runner's `process.env.GCLOUD_PROJECT` was empty and every read of
- * it downstream fell back to a default — including the auth bulk-clear URL,
- * which the emulator answers 200 for whatever project it names. The wipe
- * reported success and cleared a store the run never touched.
- *
- * Run: npx omega test backend:cli/test-runner-env
- *
- * The command builder is pure (a resolved test config in, a shell string out),
- * so this runs here directly — the wipe's own behavior against a real emulator
- * is proven in helpers/wipe-auth-project.
+ * Without the PROJECT the emulator hosts belong to, `GCLOUD_PROJECT` was empty
+ * and the auth bulk-clear URL fell back to a default project, which the
+ * emulator answers 200 for: the wipe cleared a store the run never touched.
+ * The wipe's own behavior against a real emulator is helpers/wipe-auth-project.
  */
-const TestCommand = require('../../dist/cli/commands/test.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { runEnv } = require('../../dist/cli/utils/test-run.js');
+const { describe, test } = require('@omega.js/backend/test');
 
 const PROJECT_ID = 'demo-omega-backend';
 
-// A resolved test config the way execute() builds one (loadProjectConfig has
+// A resolved run config the way the verb builds one (loadProjectConfig has
 // already hard-failed on a missing cloud.config.projectId by this point).
 const TEST_CONFIG = {
   cloud: { config: { projectId: PROJECT_ID } },
-  apiUrl: 'http://127.0.0.1:5002',
-  projectDir: '/tmp/omega-fixture',
-  testPaths: [],
   emulatorPorts: { firestore: 8080, auth: 9099, hosting: 5002 },
 };
 
-function buildCommand(testConfig) {
-  const command = new TestCommand({ firebaseProjectPath: testConfig.projectDir, argv: {}, options: {} });
+describe('the test runner child is told which project it is testing', () => {
+  test('the-command-exports-gcloud-project-from-the-resolved-config', () => {
+    assert.strictEqual(runEnv(TEST_CONFIG).GCLOUD_PROJECT, PROJECT_ID);
+  });
 
-  return command.buildTestCommand(testConfig);
-}
+  test('the-emulator-hosts-still-ride-along-with-it', () => {
+    const env = runEnv(TEST_CONFIG);
 
-module.exports = defineCases({
-  description: 'the test runner child is told which project it is testing',
-  type: 'group',
+    assert.strictEqual(env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080');
+    assert.strictEqual(env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9099');
+  });
 
-  tests: [
-    {
-      name: 'the-command-exports-gcloud-project-from-the-resolved-config',
-      run({ expect }) {
-        expect(buildCommand(TEST_CONFIG)).toMatch(new RegExp(`GCLOUD_PROJECT='${PROJECT_ID}'`));
-      },
-    },
+  test('bumped-ports-and-the-project-id-travel-together', () => {
+    // After a boot the run reads the RESOLVED ports; the project id is the same either way.
+    const env = runEnv({ ...TEST_CONFIG, emulatorPorts: { firestore: 8081, auth: 9100, hosting: 5003 } });
 
-    {
-      name: 'the-emulator-hosts-still-ride-along-with-it',
-      run({ expect }) {
-        const command = buildCommand(TEST_CONFIG);
+    assert.strictEqual(env.GCLOUD_PROJECT, PROJECT_ID);
+    assert.strictEqual(env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9100');
+  });
 
-        expect(command).toMatch(/FIRESTORE_EMULATOR_HOST='127\.0\.0\.1:8080'/);
-        expect(command).toMatch(/FIREBASE_AUTH_EMULATOR_HOST='127\.0\.0\.1:9099'/);
-      },
-    },
+  test('the-resolved-port-map-rides-along-with-the-command', () => {
+    // Journey suites call route handlers IN-PROCESS, so a suite's omega builds
+    // URLs from OMEGA_*_PORT exactly like a function worker does: unset, every
+    // getter answers for the classic ports, a stack that may not be there.
+    const env = runEnv({ ...TEST_CONFIG, emulatorPorts: { firestore: 8081, auth: 9100, hosting: 5003, functions: 5004 } });
 
-    {
-      name: 'bumped-ports-and-the-project-id-travel-together',
-      run({ expect }) {
-        // The auto-start path rebuilds the command from the RESOLVED ports after
-        // boot; the project id is the same either way.
-        const command = buildCommand({
-          ...TEST_CONFIG,
-          emulatorPorts: { firestore: 8081, auth: 9100, hosting: 5003 },
-        });
+    assert.strictEqual(env.OMEGA_HOSTING_PORT, '5003');
+    assert.strictEqual(env.OMEGA_FUNCTIONS_PORT, '5004');
+    assert.strictEqual(env.OMEGA_FIRESTORE_PORT, '8081');
+  });
 
-        expect(command).toMatch(new RegExp(`GCLOUD_PROJECT='${PROJECT_ID}'`));
-        expect(command).toMatch(/FIREBASE_AUTH_EMULATOR_HOST='127\.0\.0\.1:9100'/);
-      },
-    },
+  test('the-https-front-is-never-handed-to-the-runner', () => {
+    // `omega emulator` puts the mkcert proxy on the classic hosting port and
+    // hosting on an internal plain one. A suite has no CA for that cert, so it
+    // gets hosting's INTERNAL port and never the TLS front.
+    const env = runEnv({ ...TEST_CONFIG, emulatorPorts: { firestore: 8080, auth: 9099, hosting: 5443, https: 5002 } });
 
-    // ─── the stack the runner's own URL getters resolve
-    // ([#291](https://github.com/Omega-JS-Stack/omega/issues/291)) ───
-
-    {
-      name: 'the-resolved-port-map-rides-along-with-the-command',
-      run({ expect }) {
-        // Journey tests call route handlers IN-PROCESS, so the runner's omega
-        // builds URLs from OMEGA_*_PORT exactly like a function worker does.
-        // Unset, every getter fell back to the classic defaults and answered for
-        // a stack that may not be there.
-        const command = buildCommand({
-          ...TEST_CONFIG,
-          emulatorPorts: { firestore: 8081, auth: 9100, hosting: 5003, functions: 5004 },
-        });
-
-        expect(command).toMatch(/OMEGA_HOSTING_PORT='5003'/);
-        expect(command).toMatch(/OMEGA_FUNCTIONS_PORT='5004'/);
-        expect(command).toMatch(/OMEGA_FIRESTORE_PORT='8081'/);
-      },
-    },
-
-    {
-      name: 'the-https-front-is-never-handed-to-the-runner',
-      run({ expect }) {
-        // `omega emulator` defaults HTTPS on: hosting moves to an internal plain
-        // port and the mkcert proxy takes the classic one. The runner has no CA
-        // for that cert — handed the TLS port it would send the test provider's
-        // auto-webhook through the proxy and fail on the handshake, so it gets
-        // hosting's INTERNAL port and nothing else.
-        const command = buildCommand({
-          ...TEST_CONFIG,
-          apiUrl: 'http://127.0.0.1:5443',
-          emulatorPorts: { firestore: 8080, auth: 9099, hosting: 5443, https: 5002 },
-        });
-
-        expect(command).toMatch(/OMEGA_HOSTING_PORT='5443'/);
-        expect(command).not.toMatch(/OMEGA_HTTPS_PORT/);
-      },
-    },
-  ],
+    assert.strictEqual(env.OMEGA_HOSTING_PORT, '5443');
+    assert.strictEqual(env.OMEGA_HTTPS_PORT, undefined);
+  });
 });

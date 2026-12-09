@@ -14,8 +14,6 @@ const {
   assertSucceeds,
   assertFails,
 } = require('@firebase/rules-unit-testing');
-const jetpack = require('fs-jetpack');
-const path = require('path');
 const { TEST_DATA } = require('../test-accounts.js');
 
 let testEnv = null;
@@ -26,7 +24,6 @@ let testEnv = null;
  *
  * @param {object} options
  * @param {string} options.projectId - Firebase project ID
- * @param {string} options.rulesPath - Path to firestore.rules file (optional)
  * @param {string} options.host - Emulator host (default: 127.0.0.1)
  * @param {number} options.port - Emulator port (default: 8080)
  */
@@ -37,12 +34,6 @@ async function initRulesTestEnv(options) {
   const host = options.host || '127.0.0.1';
   const port = options.port || 8080;
 
-  // Load rules from file if path provided
-  let rules = null;
-  if (options.rulesPath && jetpack.exists(options.rulesPath)) {
-    rules = jetpack.read(options.rulesPath);
-  }
-
   const config = {
     projectId,
     firestore: {
@@ -50,11 +41,6 @@ async function initRulesTestEnv(options) {
       port,
     },
   };
-
-  // Only add rules if we have them
-  if (rules) {
-    config.firestore.rules = rules;
-  }
 
   testEnv = await initializeTestEnvironment(config);
 
@@ -191,6 +177,21 @@ async function seedTestAccounts(accounts, extraAccounts) {
 }
 
 /**
+ * Write the test accounts' roles once per run, so rules like isAdmin() work in
+ * every rules context the run's suites create after it.
+ *
+ * @param {object} options - As createRulesContext takes them, `accounts` required
+ */
+async function seedRulesAccounts(options) {
+  await getTestEnv(options);
+  try {
+    await seedTestAccounts(options.accounts, options.extraAccounts);
+  } finally {
+    await cleanupTestEnv();
+  }
+}
+
+/**
  * Create a rules testing context for use in @omega.js/backend tests
  *
  * @param {object} options
@@ -203,11 +204,6 @@ async function createRulesContext(options) {
   options = options || {};
 
   await getTestEnv(options);
-
-  // Seed test account documents so rules like isAdmin() work
-  if (options.accounts) {
-    await seedTestAccounts(options.accounts, options.extraAccounts);
-  }
 
   return {
     /**
@@ -276,5 +272,6 @@ module.exports = {
   clearFirestore,
   expectSuccess,
   expectFailure,
+  seedRulesAccounts,
   createRulesContext,
 };

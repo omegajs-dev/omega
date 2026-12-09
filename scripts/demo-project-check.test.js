@@ -13,7 +13,7 @@ const path = require('node:path');
 const PACKAGES = path.resolve(__dirname, '..', 'packages');
 
 const FILES = [
-  'backend/src/test/test-accounts.js',
+  'backend/src/test/emulator-database.js',
   'backend/src/cli/commands/serve.js',
   'backend/src/cli/commands/setup-tests/base-test.js',
   'web/src/firebase-auth-helpers.js',

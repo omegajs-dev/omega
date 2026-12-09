@@ -5,7 +5,8 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { defineCases, expect } = require('@omega.js/backend/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const APP_DIR = path.join(__dirname, '..', '..');
 const SRC = path.join(APP_DIR, 'src');
@@ -33,112 +34,89 @@ function consumerFunctions() {
   }));
 }
 
-// A custom-server backend carries no firebase.json, so the cases that read it skip
-function firebaseJson(skip) {
+// A custom-server backend carries no firebase.json: null, and the cases that read it skip
+function firebaseJson() {
   const file = path.join(APP_DIR, 'firebase.json');
-  if (!fs.existsSync(file)) skip('no firebase.json in this target');
-  return JSON.parse(fs.readFileSync(file, 'utf8'));
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
 }
 
-module.exports = defineCases({
-  description: 'Registration: what this target deploys, and every route it dispatches loads',
-  type: 'group',
+describe('Registration: what this target deploys, and every route it dispatches loads', () => {
+  test('index-js-boots-the-installed-framework', () => {
+    assert.match(INDEX, /require\('@omega\.js\/backend'\)/, 'index.js does not boot @omega.js/backend');
+    assert.match(INDEX, /\.initialize\(/, 'omega.initialize(…) is the bootstrap call');
+    assert.match(INDEX, /module\.exports = omega\.functions;/, 'index.js exports omega.functions, the Cloud Functions map');
 
-  tests: [
-    {
-      name: 'index-js-boots-the-installed-framework',
+    // The specifier index.js requires, resolved the way NODE resolves it FROM
+    // src/, the same lookup the deployed function performs at cold start. A
+    // renamed dependency, a missing workspace link or a `file:` path off by a
+    // directory all fail here instead of at boot.
+    const resolved = require.resolve('@omega.js/backend', { paths: [SRC] });
 
-      run() {
-        expect(INDEX, 'index.js does not boot @omega.js/backend').toMatch(/require\('@omega\.js\/backend'\)/);
-        expect(INDEX, 'omega.initialize(…) is the bootstrap call').toMatch(/\.initialize\(/);
-        expect(INDEX, 'index.js exports omega.functions, the Cloud Functions map').toMatch(/module\.exports = omega\.functions;/);
+    assert.ok(resolved.startsWith(FRAMEWORK_DIR + path.sep), `index.js's '@omega.js/backend' resolves to ${resolved}, outside the framework package`);
+  });
 
-        // The specifier index.js requires, resolved the way NODE resolves it FROM
-        // src/, the same lookup the deployed function performs at cold start. A
-        // renamed dependency, a missing workspace link or a `file:` path off by a
-        // directory all fail here instead of at boot.
-        const resolved = require.resolve('@omega.js/backend', { paths: [SRC] });
+  test('no-consumer-function-takes-the-framework-namespace', () => {
+    for (const fn of consumerFunctions()) {
+      for (const prefix of RESERVED_PREFIXES) {
+        assert.ok(!fn.name.startsWith(prefix), `omega.functions.${fn.name} takes the framework's reserved "${prefix}" prefix: one of the two functions will not deploy`);
+      }
+    }
+  });
 
-        expect(resolved.startsWith(FRAMEWORK_DIR + path.sep), `index.js's '@omega.js/backend' resolves to ${resolved}, outside the framework package`).toBeTruthy();
-      },
-    },
+  test('every-dispatched-route-resolves-and-loads', () => {
+    // The pipeline resolves `path.resolve(<routesDir>, <route>)` and then
+    // takes `<method>.js` if it exists, `index.js` otherwise. A function that
+    // does not dispatch through `omega.routes.run()` carries its handler inline: nothing to
+    // resolve, so it is this test's business only if it names a route.
+    for (const fn of consumerFunctions().filter((f) => f.route)) {
+      const routeDir = path.resolve(SRC, 'routes', fn.route);
+      assert.ok(fs.existsSync(routeDir), `src/routes/${fn.route}/ does not exist: the route answers 500`);
 
-    {
-      name: 'no-consumer-function-takes-the-framework-namespace',
+      const handlers = [...METHOD_FILES, 'index.js']
+        .map((file) => path.join(routeDir, file))
+        .filter((file) => fs.existsSync(file));
 
-      run() {
-        for (const fn of consumerFunctions()) {
-          for (const prefix of RESERVED_PREFIXES) {
-            expect(!fn.name.startsWith(prefix), `omega.functions.${fn.name} takes the framework's reserved "${prefix}" prefix: one of the two functions will not deploy`).toBeTruthy();
-          }
-        }
-      },
-    },
+      assert.ok(handlers.length > 0, `src/routes/${fn.route}/ has no <method>.js and no index.js: every request answers 405`);
 
-    {
-      name: 'every-dispatched-route-resolves-and-loads',
+      // Requiring is the point: a route's own imports are exercised here instead
+      // of at cold start.
+      for (const file of handlers) {
+        // A route is an ES module: require() answers its namespace, the handler its default export
+        const handler = require(file).default;
 
-      run() {
-        // The pipeline resolves `path.resolve(<routesDir>, <route>)` and then
-        // takes `<method>.js` if it exists, `index.js` otherwise. A function that
-        // does not dispatch through `omega.routes.run()` carries its handler inline: nothing to
-        // resolve, so it is this test's business only if it names a route.
-        for (const fn of consumerFunctions().filter((f) => f.route)) {
-          const routeDir = path.resolve(SRC, 'routes', fn.route);
-          expect(fs.existsSync(routeDir), `src/routes/${fn.route}/ does not exist: the route answers 500`).toBeTruthy();
+        assert.strictEqual(typeof handler, 'function', `${path.relative(APP_DIR, file)} has no default export handler function (export default async (...) => {})`);
+        assert.strictEqual(handler.constructor.name, 'AsyncFunction', `${path.relative(APP_DIR, file)}'s handler is not async`);
+      }
+    }
+  });
 
-          const handlers = [...METHOD_FILES, 'index.js']
-            .map((file) => path.join(routeDir, file))
-            .filter((file) => fs.existsSync(file));
+  test('firebase-deploys-the-staged-dist', (t) => {
+    const FIREBASE = firebaseJson();
+    if (FIREBASE === null) return t.skip('no firebase.json in this target');
 
-          expect(handlers.length > 0, `src/routes/${fn.route}/ has no <method>.js and no index.js: every request answers 405`).toBeTruthy();
+    // `omega build` copies src/** to dist/** and firebase.json deploys dist/.
+    assert.strictEqual(FIREBASE.functions[0].source, 'dist', 'functions deploy from the staged dist/, never src/');
+    assert.strictEqual(FIREBASE.hosting.public, 'dist/public', 'hosting serves the staged public dir');
+  });
 
-          // Requiring is the point: a route's own imports are exercised here instead
-          // of at cold start.
-          for (const file of handlers) {
-            // A route is an ES module: require() answers its namespace, the handler its default export
-            const handler = require(file).default;
+  test('the-omega-api-rewrite-serves-the-framework-prefixes-first', (t) => {
+    const firebase = firebaseJson();
+    if (firebase === null) return t.skip('no firebase.json in this target');
+    const rewrites = firebase.hosting.rewrites;
+    const api = rewrites.find((r) => r.function === 'omega_api');
 
-            expect(typeof handler, `${path.relative(APP_DIR, file)} has no default export handler function (export default async (...) => {})`).toBe('function');
-            expect(handler.constructor.name, `${path.relative(APP_DIR, file)}'s handler is not async`).toBe('AsyncFunction');
-          }
-        }
-      },
-    },
+    assert.ok(api, 'no omega_api rewrite: every built-in route would 404');
 
-    {
-      name: 'firebase-deploys-the-staged-dist',
+    // Firebase hosting glob groups match a WHOLE path, so `/omega/**` alone would
+    // not cover the bare `/omega`. Each prefix is listed on its own as well.
+    const alternatives = api.source.replace(/^\{|\}$/g, '').split(',');
 
-      run({ skip }) {
-        const FIREBASE = firebaseJson(skip);
+    for (const prefix of ['/omega', '/omega/**']) {
+      assert.ok(alternatives.includes(prefix), `the ${prefix} path is not routed to omega_api`);
+    }
 
-        // `omega build` copies src/** → dist/** and firebase.json deploys dist/.
-        expect(FIREBASE.functions[0].source, 'functions deploy from the staged dist/, never src/').toBe('dist');
-        expect(FIREBASE.hosting.public, 'hosting serves the staged public dir').toBe('dist/public');
-      },
-    },
-
-    {
-      name: 'the-omega-api-rewrite-serves-the-framework-prefixes-first',
-
-      run({ skip }) {
-        const rewrites = firebaseJson(skip).hosting.rewrites;
-        const api = rewrites.find((r) => r.function === 'omega_api');
-
-        expect(api, 'no omega_api rewrite: every built-in route would 404').toBeTruthy();
-
-        // Firebase hosting glob groups match a WHOLE path, so `/omega/**` alone would
-        // not cover the bare `/omega`. Each prefix is listed on its own as well.
-        const alternatives = api.source.replace(/^\{|\}$/g, '').split(',');
-
-        for (const prefix of ['/omega', '/omega/**']) {
-          expect(alternatives.includes(prefix), `the ${prefix} path is not routed to omega_api`).toBeTruthy();
-        }
-
-        // The omega rewrite has to stay FIRST: hosting takes the first match, and a
-        // broader pattern above it would swallow the framework prefixes.
-        expect(rewrites[0].function, 'the omega_api rewrite is no longer first').toBe('omega_api');
-      },
-    },
-  ],
+    // The omega rewrite has to stay FIRST: hosting takes the first match, and a
+    // broader pattern above it would swallow the framework prefixes.
+    assert.strictEqual(rewrites[0].function, 'omega_api', 'the omega_api rewrite is no longer first');
+  });
 });

@@ -71,8 +71,8 @@ class HttpClient {
       };
     }
 
-    // User accounts - use privateKey
-    const account = this.accounts?.[accountType];
+    // User accounts - use privateKey; `user` is the basic account
+    const account = this.accounts?.[accountType === 'user' ? 'basic' : accountType];
     if (account?.privateKey) {
       return {
         headers: { 'Authorization': `Bearer ${account.privateKey}` },
@@ -120,7 +120,7 @@ class HttpClient {
    * Usage:
    *   - http.as('admin').post('marketing/contact', data)
    *   - http.as('none').get('general/uuid', {version: '4'})
-   * @param {string} accountType - 'admin', 'basic', 'premium', 'expired', 'none'
+   * @param {string} accountType - 'admin', 'user' (the basic account), any seeded account id, or 'none'; an unseeded id signs in as nobody
    * @returns {object} - Object with get(), post(), put(), delete() methods
    */
   as(accountType) {

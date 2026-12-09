@@ -10,8 +10,8 @@
  * provider API. Stubbed paid edges: the AI answers a fit score and the clean
  * fixture, the upload answers URLs, the report email is a no-op.
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, withEnv } = require('@omega.js/backend/test');
 const {
   fakeProviderApi,
   withProviderApi,
@@ -22,7 +22,7 @@ const {
   stubAssetUpload,
 } = require('./_campaign-harness.js');
 
-// The seed newsletter campaign's settings (setup-tests' seed-campaigns).
+// A recurring newsletter campaign's settings.
 const SEED_SETTINGS = { name: 'Acme Newsletter', subject: '', preheader: '', sender: 'newsletter', providers: ['newsletter'] };
 
 /**
@@ -31,94 +31,62 @@ const SEED_SETTINGS = { name: 'Acme Newsletter', subject: '', preheader: '', sen
  */
 async function runNewsletter({ testing = false, sendAt = 'now' } = {}) {
   const api = fakeProviderApi();
-  const savedExtended = process.env.TEST_EXTENDED_MODE;
   let generated = null;
 
-  if (testing) {
-    process.env.TEST_EXTENDED_MODE = '1';
-  } else {
-    delete process.env.TEST_EXTENDED_MODE;
-  }
+  await withEnv({ TEST_EXTENDED_MODE: testing ? '1' : undefined }, () => withProviderApi(api, async (load) => {
+    stubAssetUpload(load);
 
-  try {
-    await withProviderApi(api, async (load) => {
-      stubAssetUpload(load);
-
-      const generator = load('libraries/email/generators/newsletter.js');
-      const ctx = campaignCtx(load, {
-        isTesting: () => testing,
-        ai: { request: newsletterAi },
-        email: { send: async () => ({ status: 'sent' }) },
-      });
-
-      generated = await generator.generate(ctx.omega, ctx, structuredClone(SEED_SETTINGS), {
-        sources: SOURCES,
-        skipImages: true,
-        imageHost: 'github',
-        campaignId: 'campaign_1',
-      });
-
-      if (generated) {
-        await ctx.email.sendCampaign({ ...generated, sendAt });
-      }
+    const generator = load('libraries/email/generators/newsletter.js');
+    const ctx = campaignCtx(load, {
+      isTesting: () => testing,
+      ai: { request: newsletterAi },
+      email: { send: async () => ({ status: 'sent' }) },
     });
-  } finally {
-    if (savedExtended === undefined) {
-      delete process.env.TEST_EXTENDED_MODE;
-    } else {
-      process.env.TEST_EXTENDED_MODE = savedExtended;
+
+    generated = await generator.generate(ctx.omega, ctx, structuredClone(SEED_SETTINGS), {
+      sources: SOURCES,
+      skipImages: true,
+      imageHost: 'github',
+      campaignId: 'campaign_1',
+    });
+
+    if (generated) {
+      await ctx.email.sendCampaign({ ...generated, sendAt });
     }
-  }
+  }));
 
   return { api, generated };
 }
 
 const titles = (api) => JSON.stringify(api.beehiivPosts().map((call) => call.body.title));
 
-module.exports = defineCases({
-  description: 'One newsletter run creates exactly one Beehiiv post',
-  type: 'group',
+describe('One newsletter run creates exactly one Beehiiv post', () => {
+  test('the generator then the cron send create one post between them', async () => {
+    const { api, generated } = await runNewsletter();
 
-  tests: [
-    {
-      name: 'the generator then the cron send create one post between them',
+    assert.ok(generated, 'the generator produced a newsletter');
+    assert.strictEqual(api.beehiivPosts().length, 1, `one run, one Beehiiv post, got ${titles(api)}`);
+  });
 
-      async run() {
-        const { api, generated } = await runNewsletter();
+  test('the one post is titled with the subject, carries the content tags and holds the rendered newsletter', async () => {
+    const { api } = await runNewsletter();
+    const posts = api.beehiivPosts();
 
-        expect(generated, 'the generator produced a newsletter').toBeTruthy();
-        expect(api.beehiivPosts().length, `one run, one Beehiiv post, got ${titles(api)}`).toBe(1);
-      },
-    },
+    assert.strictEqual(posts.length, 1, `one post to read, got ${titles(api)}`);
+    assert.strictEqual(posts[0].body.title, FIXTURE.subject, 'the post title is the campaign subject');
+    assert.deepStrictEqual(posts[0].body.content_tags, FIXTURE.tags, 'the post carries the generator\'s content tags');
+    assert.ok(String(posts[0].body.body_content).includes(FIXTURE.sections[0].title), 'the post holds the rendered newsletter');
+  });
 
-    {
-      name: 'the one post is titled with the subject, carries the content tags and holds the rendered newsletter',
+  test('a testing run\'s one post is a draft, whatever sendAt says', async () => {
+    const tomorrow = Math.round(Date.now() / 1000) + 86400;
 
-      async run() {
-        const { api } = await runNewsletter();
-        const posts = api.beehiivPosts();
+    for (const sendAt of ['now', tomorrow]) {
+      const { api } = await runNewsletter({ testing: true, sendAt });
+      const posts = api.beehiivPosts();
 
-        expect(posts.length, `one post to read, got ${titles(api)}`).toBe(1);
-        expect(posts[0].body.title, 'the post title is the campaign subject').toBe(FIXTURE.subject);
-        expect(posts[0].body.content_tags, 'the post carries the generator\'s content tags').toEqual(FIXTURE.tags);
-        expect(String(posts[0].body.body_content), 'the post holds the rendered newsletter').toContain(FIXTURE.sections[0].title);
-      },
-    },
-
-    {
-      name: 'a testing run\'s one post is a draft, whatever sendAt says',
-
-      async run() {
-        const tomorrow = Math.round(Date.now() / 1000) + 86400;
-
-        for (const sendAt of ['now', tomorrow]) {
-          const { api } = await runNewsletter({ testing: true, sendAt });
-          const posts = api.beehiivPosts();
-
-          expect(posts.length, `sendAt ${sendAt}: one post, got ${titles(api)}`).toBe(1);
-          expect(posts[0].body.status, `sendAt ${sendAt}: a testing run never publishes`).toBe('draft');
-        }
-      },
-    },
-  ],
+      assert.strictEqual(posts.length, 1, `sendAt ${sendAt}: one post, got ${titles(api)}`);
+      assert.strictEqual(posts[0].body.status, 'draft', `sendAt ${sendAt}: a testing run never publishes`);
+    }
+  });
 });

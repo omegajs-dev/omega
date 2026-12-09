@@ -16,7 +16,8 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const SOURCE_DIRS = [
   path.join(__dirname, '../../dist/omega'),
@@ -84,41 +85,30 @@ function enclosingObject(source, index) {
   return null;
 }
 
-module.exports = defineCases({
-  description: 'No options object logs a secret header (#702)',
-  type: 'group',
-  timeout: 10000,
+describe('No options object logs a secret header (#702)', () => {
+  test('no-log-true-alongside-a-secret-header', async () => {
+    const offenders = [];
 
-  tests: [
-    {
-      name: 'no-log-true-alongside-a-secret-header',
-      auth: 'none',
+    for (const dir of SOURCE_DIRS) {
+      for (const file of jetpack.find(dir, { matching: '*.js' })) {
+        const source = blankComments(jetpack.read(file) || '');
 
-      async run({ expect }) {
-        const offenders = [];
+        for (const match of source.matchAll(LOG_FLAG)) {
+          const options = enclosingObject(source, match.index);
+          const secret = options && SECRET_KEY.exec(options);
 
-        for (const dir of SOURCE_DIRS) {
-          for (const file of jetpack.find(dir, { matching: '*.js' })) {
-            const source = blankComments(jetpack.read(file) || '');
+          if (!secret) { continue; }
 
-            for (const match of source.matchAll(LOG_FLAG)) {
-              const options = enclosingObject(source, match.index);
-              const secret = options && SECRET_KEY.exec(options);
-
-              if (!secret) { continue; }
-
-              // The header NAME only — never the source line, which is where a
-              // value would live.
-              const line = source.slice(0, match.index).split('\n').length;
-              offenders.push(`${path.relative(path.join(__dirname, '../..'), file)}:${line} (header "${secret[0].replace(/['":\s]/g, '')}")`);
-            }
-          }
+          // The header NAME only, never the source line, which is where a
+          // value would live.
+          const line = source.slice(0, match.index).split('\n').length;
+          offenders.push(`${path.relative(path.join(__dirname, '../..'), file)}:${line} (header "${secret[0].replace(/['":\s]/g, '')}")`);
         }
+      }
+    }
 
-        if (offenders.length > 0) {
-          expect.fail(`Options object logs a secret header — drop \`log: true\`: ${offenders.join(', ')}`);
-        }
-      },
-    },
-  ],
+    if (offenders.length > 0) {
+      assert.fail(`Options object logs a secret header: drop \`log: true\`: ${offenders.join(', ')}`);
+    }
+  });
 });

@@ -761,11 +761,14 @@ See [docs/backend/test-framework.md](../../docs/backend/test-framework.md#extend
 ### Filtering Tests
 
 ```bash
-npx omega test rules/             # Project rules tests (bare paths = project source; C5 — docs/shared/testing.md)
-npx omega test framework:rules/   # Only @omega.js/backend's rules tests (aliases: omega:, mgr:, backend:)
-npx omega test full:rules/        # Both sources
-npx omega test user/ admin/       # Multiple project paths
+npx omega test                                      # every suite under the target's test/
+npx omega test test/routes/user                     # every suite under that folder
+npx omega test test/rules/user.test.js              # only that file
+npx omega test test/routes/user test/routes/admin   # several paths
+npx omega test --filter=owner-can-read              # only the cases whose name holds the text
 ```
+
+A path is a suite file or a folder, read from the target root. A path naming no suite stops the run before anything boots: `No test file matches "<path>".`, exit 1. A run takes the target's own suites; the framework's own run from the package (`npm test` in `packages/backend`).
 
 ### Log Files
 
@@ -786,85 +789,40 @@ Every log is truncated on each run (`logs/` is gitignored; `dist/` output is git
 
 ### Test Locations
 
-- **@omega.js/backend core tests:** `test/`
-- **Project tests:** `functions/test/`
+- **@omega.js/backend core tests:** `test/` in the package
+- **Project tests:** `test/` at the target root (not inside `functions/`)
 
-Bare runs and bare paths are PROJECT-scoped (C5); reach the framework corpus explicitly with `framework:`/`omega:`/`mgr:`/`backend:`, or `full:` for both. Grammar: docs/shared/testing.md in the Omega repo.
+Name each file `<concern>.test.js`, mirroring the source path it tests (`src/routes/notes/` → `test/routes/notes/post.test.js`): the suffix is how the runner finds a suite, and a `_`-prefixed file or folder is support code that never runs.
 
 ### Writing Tests
 
-A case file exports its spec through `defineCases`, from the public test API (`@omega.js/backend/test`). Every case receives the real `omega` instance, a real `ctx`, `http`, `accounts`, `firestore` and the rest of the emulator layer's extras, and asserts with the `expect` it receives beside them (`toBe`, `toEqual`, `toBeTruthy`, `toBeSuccess()`, `toBeError(status)`, `toHaveProperty`, `toContain`, `toBeTypeOf`, `expect.fail` and the rest of devkit's matchers). The test command runs every suite in ONE process on devkit's shared runner and ends on one Results block; `--filter=<text>`, `--extended`, `--lane=<name>` and `--reporter=json` shape the run. An optional `test/_init.js` is an ES module whose default export is a factory, `export default ({ projectRoot, config, omega, ctx }) => ({ accounts, setup })`, that declares extra test accounts and seeds fixtures; if it fails to load, is a `module.exports` file or throws, the run stops and names the file.
-
-**Suite** - Sequential tests with shared state (stops on first failure):
+A suite registers its cases with `describe` and `test` from the test door, `@omega.js/backend/test`, and checks with Node's own `node:assert/strict`. `await emulator()` answers the real booted stack: `http`, `accounts`, `firestore`, `rules`, `omega`, `ctx`, `admin` and the rest. Each file runs in its own process, one at a time, and the run ends on one totals line; `--filter=<text>`, `--extended` and `--lane=<name>` shape it.
 
 ```javascript
-// test/user/sign-up.test.js
-const { defineCases } = require('@omega.js/backend/test');
+// test/routes/notes.test.js
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 
-module.exports = defineCases({
-  description: 'User signup flow with affiliate tracking',
-  type: 'suite',
-  tests: [
-    {
-      name: 'verify-referrer-exists',
-      async run({ firestore, expect, state, accounts }) {
-        state.referrerUid = accounts.referrer.uid;
-        const doc = await firestore.get(`users/${state.referrerUid}`);
-        expect(doc, 'Referrer should exist').toBeTruthy();
-      },
-    },
-    {
-      name: 'call-user-signup-with-affiliate',
-      async run({ http, expect, state }) {
-        const response = await http.as('signup-referred').post('omega/user/signup', {
-          attribution: { affiliate: { code: 'TESTREF' } },
-        });
-        expect(response).toBeSuccess();
-      },
-    },
-  ],
+describe('POST /notes', () => {
+  test('rejects-a-signed-out-caller', async () => {
+    const { http } = await emulator();
+    assertError(await http.as('none').post('notes', { text: 'hi' }), 401);
+  });
+
+  test('stores-the-note', async () => {
+    const { http, firestore, accounts } = await emulator();
+    const response = await http.as('basic').post('notes', { text: 'hi' });
+    assertSuccess(response);
+    assert.equal((await firestore.get(`notes/${response.data.id}`)).owner, accounts.basic.uid);
+  });
 });
 ```
 
-**Group** - Independent tests (continues even if one fails):
+**Auth:** `http` alone is signed out; `http.as('admin')`, `http.as('basic')`, `http.as('<seeded account id>')` or `http.as('none')` picks the caller per request.
 
-```javascript
-// test/admin/firestore-write.test.js
-const { defineCases } = require('@omega.js/backend/test');
+An optional `test/_init.js` is an ES module whose default export is a factory, `export default ({ projectRoot, config, omega, ctx }) => ({ accounts, setup })`, that declares extra test accounts and seeds fixtures; if it fails to load, is a `module.exports` file or throws, the run stops and names the file.
 
-module.exports = defineCases({
-  description: 'Admin Firestore write operation',
-  type: 'group',
-  tests: [
-    {
-      name: 'admin-auth-succeeds',
-      auth: 'admin',
-      async run({ http, expect }) {
-        const response = await http.post('omega/admin/firestore', {
-          path: '_test/doc',
-          document: { test: 'value' },
-        });
-        expect(response).toBeSuccess();
-      },
-    },
-    {
-      name: 'unauthenticated-rejected',
-      auth: 'none',
-      async run({ http, expect }) {
-        const response = await http.post('omega/admin/firestore', {
-          path: '_test/doc',
-          document: { test: 'value' },
-        });
-        expect(response).toBeError(401);
-      },
-    },
-  ],
-});
-```
-
-**Auth levels:** `none`, `user`/`basic`, `admin`, `premium-active`, `premium-expired` (a case's own `auth`, else its suite's, else `none`)
-
-See [docs/backend/test-framework.md](../../docs/backend/test-framework.md) for complete test API documentation.
+See [docs/backend/test-framework.md](../../docs/backend/test-framework.md) for the full test API: `steps()` for a flow of dependent cases, the rules client, email capture and the seed.
 
 ## Subscription System
 

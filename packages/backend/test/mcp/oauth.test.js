@@ -1,11 +1,10 @@
 /**
  * Test: MCP OAuth authorize + token endpoints
  * Tests admin auto-approve, manual form fallback, token exchange
- *
- * Run: npx omega test backend:mcp/oauth
  */
 const fetch = require('wonderful-fetch');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
 async function fetchJSON(url, options) {
   try {
@@ -28,133 +27,109 @@ async function fetchJSON(url, options) {
   }
 }
 
-module.exports = defineCases({
-  description: 'MCP OAuth authorize + token flow',
-  type: 'group',
-
-  tests: [
-    // --- Authorize endpoint ---
-
-    {
-      name: 'authorize auto-approves when client_id is admin key',
-      async run({ http, expect }) {
-        const key = process.env.OMEGA_ADMIN_KEY;
-        const response = await http.as('none').get(
-          'omega/mcp/authorize',
-          {
-            client_id: key,
-            redirect_uri: 'https://example.com/callback',
-            state: 'test-state-123',
-          },
-        );
-
-        expect(response, 'Should get a response').toBeTruthy();
+describe('MCP OAuth authorize + token flow', () => {
+  // --- Authorize endpoint ---
+  test('authorize auto-approves when client_id is admin key', async () => {
+    const { http } = await emulator();
+    const key = process.env.OMEGA_ADMIN_KEY;
+    const response = await http.as('none').get(
+      'omega/mcp/authorize',
+      {
+        client_id: key,
+        redirect_uri: 'https://example.com/callback',
+        state: 'test-state-123',
       },
-    },
+    );
 
-    {
-      name: 'authorize redirects to consumer auth URL when no matching client_id',
-      async run({ expect, config }) {
-        // The fixture has brand.url = "https://example.com", so the handler redirects
-        // to example.com/token. This proves the redirect path works.
-        try {
-          const response = await fetch(
-            `${config.apiUrl}/omega/mcp/authorize?redirect_uri=https://example.com/callback&state=abc`,
-            { method: 'GET', response: 'text', timeout: 10000 },
-          );
-          expect(response, 'Should get a response after following redirect').toBeTruthy();
-        } catch (error) {
-          // Redirect to external site may fail — that's fine, it means the redirect happened
-          expect(true, 'Redirect was attempted').toBeTruthy();
-        }
-      },
-    },
+    assert.ok(response, 'Should get a response');
+  });
 
-    // --- Token endpoint ---
+  test('authorize redirects to consumer auth URL when no matching client_id', async () => {
+    const { config } = await emulator();
+    // The fixture has brand.url = "https://example.com", so the handler redirects
+    // to example.com/token. This proves the redirect path works.
+    try {
+      const response = await fetch(
+        `${config.apiUrl}/omega/mcp/authorize?redirect_uri=https://example.com/callback&state=abc`,
+        { method: 'GET', response: 'text', timeout: 10000 },
+      );
+      assert.ok(response, 'Should get a response after following redirect');
+    } catch (error) {
+      // Redirect to external site may fail; that's fine, it means the redirect happened
+      assert.ok(true, 'Redirect was attempted');
+    }
+  });
 
-    {
-      name: 'token rejects GET method',
-      async run({ expect, config }) {
-        const response = await fetchJSON(`${config.apiUrl}/omega/mcp/token`, {
-          method: 'GET',
-        });
+  // --- Token endpoint ---
+  test('token rejects GET method', async () => {
+    const { config } = await emulator();
+    const response = await fetchJSON(`${config.apiUrl}/omega/mcp/token`, {
+      method: 'GET',
+    });
 
-        expect(response.error, 'Should reject GET').toBe('Method not allowed');
-      },
-    },
+    assert.strictEqual(response.error, 'Method not allowed', 'Should reject GET');
+  });
 
-    {
-      name: 'token exchanges admin key for access_token',
-      async run({ expect, config }) {
-        const key = process.env.OMEGA_ADMIN_KEY;
-        const response = await fetchJSON(`${config.apiUrl}/omega/mcp/token`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: key }),
-        });
+  test('token exchanges admin key for access_token', async () => {
+    const { config } = await emulator();
+    const key = process.env.OMEGA_ADMIN_KEY;
+    const response = await fetchJSON(`${config.apiUrl}/omega/mcp/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: key }),
+    });
 
-        expect(response, 'Token exchange should return a response').toBeTruthy();
-        expect(response.access_token, 'access_token should be the admin key').toBe(key);
-        expect(response.token_type, 'token_type should be Bearer').toBe('Bearer');
-      },
-    },
+    assert.ok(response, 'Token exchange should return a response');
+    assert.strictEqual(response.access_token, key, 'access_token should be the admin key');
+    assert.strictEqual(response.token_type, 'Bearer', 'token_type should be Bearer');
+  });
 
-    {
-      name: 'token rejects invalid code',
-      async run({ expect, config }) {
-        const response = await fetchJSON(`${config.apiUrl}/omega/mcp/token`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: 'invalid-key-12345' }),
-        });
+  test('token rejects invalid code', async () => {
+    const { config } = await emulator();
+    const response = await fetchJSON(`${config.apiUrl}/omega/mcp/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'invalid-key-12345' }),
+    });
 
-        expect(response.error, 'Error should be invalid_grant').toBe('invalid_grant');
-        expect(response.error_description, 'Should have error_description').toBeTruthy();
-      },
-    },
+    assert.strictEqual(response.error, 'invalid_grant', 'Error should be invalid_grant');
+    assert.ok(response.error_description, 'Should have error_description');
+  });
 
-    {
-      name: 'token rejects empty body',
-      async run({ expect, config }) {
-        const response = await fetchJSON(`${config.apiUrl}/omega/mcp/token`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
-        });
+  test('token rejects empty body', async () => {
+    const { config } = await emulator();
+    const response = await fetchJSON(`${config.apiUrl}/omega/mcp/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
 
-        expect(response.error, 'Should return invalid_grant').toBe('invalid_grant');
-      },
-    },
+    assert.strictEqual(response.error, 'invalid_grant', 'Should return invalid_grant');
+  });
 
-    // --- Dynamic Client Registration ---
+  // --- Dynamic Client Registration ---
+  test('register returns a client_id', async () => {
+    const { config } = await emulator();
+    const response = await fetchJSON(`${config.apiUrl}/omega/mcp/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Test MCP Client',
+        redirect_uris: ['https://example.com/callback'],
+      }),
+    });
 
-    {
-      name: 'register returns a client_id',
-      async run({ expect, config }) {
-        const response = await fetchJSON(`${config.apiUrl}/omega/mcp/register`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            client_name: 'Test MCP Client',
-            redirect_uris: ['https://example.com/callback'],
-          }),
-        });
+    assert.ok(response.client_id, 'Should return a client_id');
+    assert.ok(response.client_id.startsWith('mcp_'), 'client_id should start with mcp_');
+    assert.strictEqual(response.client_name, 'Test MCP Client', 'Should echo client_name');
+  });
 
-        expect(response.client_id, 'Should return a client_id').toBeTruthy();
-        expect(response.client_id.startsWith('mcp_'), 'client_id should start with mcp_').toBeTruthy();
-        expect(response.client_name, 'Should echo client_name').toBe('Test MCP Client');
-      },
-    },
+  test('register rejects GET method', async () => {
+    const { config } = await emulator();
+    const response = await fetchJSON(`${config.apiUrl}/omega/mcp/register`, {
+      method: 'GET',
+    });
 
-    {
-      name: 'register rejects GET method',
-      async run({ expect, config }) {
-        const response = await fetchJSON(`${config.apiUrl}/omega/mcp/register`, {
-          method: 'GET',
-        });
-
-        expect(response.error, 'Should reject GET').toBe('Method not allowed');
-      },
-    },
-  ],
+    assert.strictEqual(response.error, 'Method not allowed', 'Should reject GET');
+  });
 });

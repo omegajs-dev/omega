@@ -2,7 +2,7 @@
  * makeTempDir(prefix): the one way runtime code makes a scratch folder. It answers
  * an fs-jetpack handle on a fresh folder; the caller runs its `remove()` in its own
  * `finally`, or keeps the folder on purpose. Suites on the kit's runner use its `mkTmp`;
- * suites on the devkit case runner (desktop, extension, backend) use this.
+ * suites on the devkit case runner (desktop, extension) use this.
  */
 
 const fs = require('node:fs');

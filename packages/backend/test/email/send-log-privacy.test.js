@@ -11,10 +11,13 @@
  * reaches SendGrid, so the send is allowed to reject at that seam and the assertions
  * read the captured ctx output.
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
 
 const Transactional = require('../../dist/omega/libraries/email/transactional/index.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+
+// A transactional build signs its unsubscribe link, so the file needs a key.
+applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
 
 // The leak fixture: a user document shaped the way a sender hands it to Email.send().
 const LEAKED_KEY = 'sk_test_fake_leak';
@@ -27,7 +30,6 @@ const USER_DOC = {
 };
 
 async function captureSend(to) {
-  process.env.UNSUBSCRIBE_HMAC_KEY = process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key';
 
   const omega = {
     config: {
@@ -51,56 +53,36 @@ async function captureSend(to) {
 let userDocSend;
 const sendWithUserDoc = () => (userDocSend = userDocSend || captureSend(USER_DOC));
 
-module.exports = defineCases({
-  description: 'Email.send() log privacy (recipient named by address/uid, never serialized)',
-  type: 'group',
-  tests: [
-    {
-      name: 'send() line names the recipient by address',
+describe('Email.send() log privacy (recipient named by address/uid, never serialized)', () => {
+  test('send() line names the recipient by address', async () => {
+    const captured = await sendWithUserDoc();
+    const line = captured.find((l) => l.includes('Email.send():'));
 
-      async run() {
-        const captured = await sendWithUserDoc();
-        const line = captured.find((l) => l.includes('Email.send():'));
+    assert.ok(line, `no Email.send() line was logged: ${JSON.stringify(captured)}`);
+    assert.ok(line.includes('recipient@test.dev'), `line does not name the recipient: ${line}`);
+    assert.ok(line.includes('subject=Your order'), `line lost the subject: ${line}`);
+    assert.ok(line.includes('template=order'), `line lost the template: ${line}`);
+  });
 
-        expect(line, `no Email.send() line was logged: ${JSON.stringify(captured)}`).toBeTruthy();
-        expect(line.includes('recipient@test.dev'), `line does not name the recipient: ${line}`).toBeTruthy();
-        expect(line.includes('subject=Your order'), `line lost the subject: ${line}`).toBeTruthy();
-        expect(line.includes('template=order'), `line lost the template: ${line}`).toBeTruthy();
-      },
-    },
+  test('send() line never serializes the user document it was handed', async () => {
+    const captured = await sendWithUserDoc();
+    const line = captured.find((l) => l.includes('Email.send():'));
 
-    {
-      name: 'send() line never serializes the user document it was handed',
+    assert.ok(!line.includes('privateKey'), `user document serialized into the log line: ${line}`);
+    assert.ok(!line.includes(LEAKED_KEY), `private key written to the log line: ${line}`);
+  });
 
-      async run() {
-        const captured = await sendWithUserDoc();
-        const line = captured.find((l) => l.includes('Email.send():'));
+  test('no line of the whole send carries the private key', async () => {
+    const captured = await sendWithUserDoc();
+    const leaking = captured.filter((l) => l.includes(LEAKED_KEY) || l.includes('privateKey'));
 
-        expect(!line.includes('privateKey'), `user document serialized into the log line: ${line}`).toBeTruthy();
-        expect(!line.includes(LEAKED_KEY), `private key written to the log line: ${line}`).toBeTruthy();
-      },
-    },
+    assert.deepStrictEqual(leaking, [], `private key reached the log: ${JSON.stringify(leaking)}`);
+  });
 
-    {
-      name: 'no line of the whole send carries the private key',
+  test('a uid-only recipient is named by uid', async () => {
+    const captured = await captureSend('user-632');
+    const line = captured.find((l) => l.includes('Email.send():'));
 
-      async run() {
-        const captured = await sendWithUserDoc();
-        const leaking = captured.filter((l) => l.includes(LEAKED_KEY) || l.includes('privateKey'));
-
-        expect(leaking, `private key reached the log: ${JSON.stringify(leaking)}`).toEqual([]);
-      },
-    },
-
-    {
-      name: 'a uid-only recipient is named by uid',
-
-      async run() {
-        const captured = await captureSend('user-632');
-        const line = captured.find((l) => l.includes('Email.send():'));
-
-        expect(line.includes('uid:user-632'), `line does not name the uid: ${line}`).toBeTruthy();
-      },
-    },
-  ],
+    assert.ok(line.includes('uid:user-632'), `line does not name the uid: ${line}`);
+  });
 });

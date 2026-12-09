@@ -5,112 +5,84 @@
  * Library-level tests (validation, dedup, recipients, features) are in test/helpers/email.js
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Admin send email (route)',
-  type: 'group',
-  skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE env var not set (skipping email tests)' : false,
-  tests: [
-    // --- Auth / Permissions ---
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+describe('Admin send email (route)', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE env var not set (skipping email tests)' : false }, () => {
+  // --- Auth / Permissions ---
+  test('unauthenticated-rejected', async () => {
+    const { http, config } = await emulator();
+    const response = await http.post('omega/admin/email', {
+      subject: 'Test Email',
+      to: [{ email: `_test-receiver@${config.domain}` }],
+    });
 
-    {
-      name: 'unauthenticated-rejected',
-      auth: 'none',
-      timeout: 15000,
+    assertError(response, 401, 'Send email should fail without authentication');
+  });
 
-      async run({ http, expect, config }) {
-        const response = await http.post('omega/admin/email', {
-          subject: 'Test Email',
-          to: [{ email: `_test-receiver@${config.domain}` }],
-        });
+  test('non-admin-rejected', async () => {
+    const { config } = await emulator();
+    const http = (await emulator()).http.as('basic');
+    const response = await http.post('omega/admin/email', {
+      subject: 'Test Email',
+      to: [{ email: `_test-receiver@${config.domain}` }],
+    });
 
-        expect(response, 'Send email should fail without authentication').toBeError(401);
-      },
-    },
+    assertError(response, 403, 'Send email should fail for non-admin user');
+  });
 
-    {
-      name: 'non-admin-rejected',
-      auth: 'basic',
-      timeout: 15000,
+  // --- Basic Validation ---
+  test('missing-subject-rejected', async () => {
+    const { config } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/admin/email', {
+      to: [{ email: `_test-receiver@${config.domain}` }],
+      copy: false,
+    });
 
-      async run({ http, expect, config }) {
-        const response = await http.post('omega/admin/email', {
-          subject: 'Test Email',
-          to: [{ email: `_test-receiver@${config.domain}` }],
-        });
+    assertError(response, 400, 'Missing subject should return 400');
+  });
 
-        expect(response, 'Send email should fail for non-admin user').toBeError(403);
-      },
-    },
-
-    // --- Basic Validation ---
-
-    {
-      name: 'missing-subject-rejected',
-      auth: 'admin',
-      timeout: 15000,
-
-      async run({ http, expect, config }) {
-        const response = await http.post('omega/admin/email', {
-          to: [{ email: `_test-receiver@${config.domain}` }],
-          copy: false,
-        });
-
-        expect(response, 'Missing subject should return 400').toBeError(400);
-      },
-    },
-
-    // --- Happy Path ---
-
-    {
-      name: 'status-sent',
-      auth: 'admin',
-      timeout: 30000,
-
-      async run({ http, expect, config }) {
-        const response = await http.post('omega/admin/email', {
+  // --- Happy Path ---
+  test('status-sent', async () => {
+    const { config } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/admin/email', {
+      subject: '@omega.js/backend Test Email - Status Sent',
+      to: [{ email: `_test-receiver@${config.domain}`, name: 'Test Receiver' }],
+      copy: false,
+      data: {
+        email: {
           subject: '@omega.js/backend Test Email - Status Sent',
-          to: [{ email: `_test-receiver@${config.domain}`, name: 'Test Receiver' }],
-          copy: false,
-          data: {
-            email: {
-              subject: '@omega.js/backend Test Email - Status Sent',
-              body: 'This is a test email from @omega.js/backend tests (status: sent).',
-            },
-          },
-        });
-
-        expect(response, 'Admin should be able to send email').toBeSuccess();
-        expect(response, 'Response should have status').toHaveProperty('data.status');
-        expect(response.data.status, 'Status should be sent').toBe('sent');
+          body: 'This is a test email from @omega.js/backend tests (status: sent).',
+        },
       },
-    },
+    });
 
-    {
-      name: 'status-queued',
-      auth: 'admin',
-      timeout: 30000,
+    assertSuccess(response, 'Admin should be able to send email');
+    assert.notStrictEqual(response.data.status, undefined, 'Response should have status');
+    assert.strictEqual(response.data.status, 'sent', 'Status should be sent');
+  });
 
-      async run({ http, expect, config }) {
-        const sendAt = Math.floor(Date.now() / 1000) + (72 * 60 * 60);
+  test('status-queued', async () => {
+    const { config } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    const sendAt = Math.floor(Date.now() / 1000) + (72 * 60 * 60);
 
-        const response = await http.post('omega/admin/email', {
+    const response = await http.post('omega/admin/email', {
+      subject: '@omega.js/backend Test Email - Status Queued',
+      to: [{ email: `_test-receiver@${config.domain}`, name: 'Test Receiver' }],
+      copy: false,
+      sendAt: sendAt,
+      data: {
+        email: {
           subject: '@omega.js/backend Test Email - Status Queued',
-          to: [{ email: `_test-receiver@${config.domain}`, name: 'Test Receiver' }],
-          copy: false,
-          sendAt: sendAt,
-          data: {
-            email: {
-              subject: '@omega.js/backend Test Email - Status Queued',
-              body: 'This is a test email scheduled for later (status: queued).',
-            },
-          },
-        });
-
-        expect(response, 'Admin should be able to queue email').toBeSuccess();
-        expect(response, 'Response should have status').toHaveProperty('data.status');
-        expect(response.data.status, 'Status should be queued when sendAt is beyond 71 hours').toBe('queued');
+          body: 'This is a test email scheduled for later (status: queued).',
+        },
       },
-    },
-  ],
+    });
+
+    assertSuccess(response, 'Admin should be able to queue email');
+    assert.notStrictEqual(response.data.status, undefined, 'Response should have status');
+    assert.strictEqual(response.data.status, 'queued', 'Status should be queued when sendAt is beyond 71 hours');
+  });
 });

@@ -1,24 +1,15 @@
 /**
- * Test: routes/user/connections — the optional `returnUrl` path on `authorize`
- * ([#784](https://github.com/Omega-JS-Stack/omega/issues/784)).
+ * Test: routes/user/connections: the optional `returnUrl` path on `authorize`,
+ * so a brand page that starts a connect gets the user back to itself. It rides
+ * the SAME encrypted state the CSRF token does and comes back out of `tokenize`.
  *
- * Run (from the framework repo): npm test routes/user/connections-return
- *
- * The callback page used to land every connect on `/dashboard/account#connections`,
- * so a brand page that starts one from its own surface could not get the user
- * back to it. `authorize` takes a `returnUrl` now — a path on the site — which
- * rides the SAME encrypted state the CSRF token does and comes back out of
- * `tokenize`, the one answer the callback page reads.
- *
- * What it takes is a PATH, and the 400 is what makes it one: an absolute URL, a
+ * It takes a PATH, and the 400 is what makes it one: an absolute URL, a
  * protocol-relative `//host`, a backslash, whitespace or a `javascript:` scheme
  * is an off-site destination for a value the browser is about to be sent to.
- *
- * Everything is offline: the routes are called directly with a hand-rolled ctx,
- * a recording Firestore stand-in, and a brand-directory fixture provider whose
- * grant steps are overrides — no emulator, no network, no provider.
+ * Offline: the routes are called directly with a hand-rolled ctx, a recording
+ * Firestore stand-in, and a brand-directory fixture provider whose grant steps
+ * are overrides: no emulator, no network, no provider.
  */
-
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
@@ -26,7 +17,8 @@ const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js')
 const getRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/get.js'));
 const postRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/post.js'));
 const { decryptState } = require('../../../dist/omega/routes/user/connections/_state.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, after, applyEnv, mkTmp } = require('@omega.js/backend/test');
 const { recordingFirestore } = require('../../helpers/_recording-firestore.js');
 
 const PROVIDER_ID = 'return-fixture-784';
@@ -34,25 +26,11 @@ const PROVIDER_ENV_KEY = 'RETURN_FIXTURE_784';
 const CALLER_UID = 'caller-784';
 const RETURN_URL = '/dashboard/channels?tab=live#connections';
 
-// The credentials the lane resolves for the fixture provider. Restored in
-// cleanup() — a run that leaves them behind changes what the next file reads.
-const originalEnv = {
-  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`]: process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`],
-  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`]: process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`],
-};
-
-process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`] = 'client-id-784';
-process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`] = 'client-secret-784';
-
-function restoreEnv() {
-  for (const [key, value] of Object.entries(originalEnv)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-}
+// The credentials the lane resolves for the fixture provider, put back after the file.
+const restoreEnv = applyEnv({
+  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`]: 'client-id-784',
+  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`]: 'client-secret-784',
+});
 
 // A provider that overrides every network step, so the whole lane runs with no
 // authorization server behind it.
@@ -68,7 +46,7 @@ const PROVIDER_SOURCE = [
 
 /** The lane, wired: a brand provider dir, a recording Firestore, and a ctx. */
 function lane(docs) {
-  const cwd = jetpack.tmpDir({ prefix: 'omega-connections-784' }).path();
+  const cwd = mkTmp('omega-connections-784-');
 
   jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), PROVIDER_SOURCE);
 
@@ -148,85 +126,64 @@ async function tokenize({ csrf, encryptedState }) {
   return answered(responses);
 }
 
-module.exports = defineCases({
-  description: 'Connections: the optional returnUrl path on authorize',
-  type: 'group',
-
-  cleanup() {
+describe('Connections: the optional returnUrl path on authorize', () => {
+  after(() => {
     restoreEnv();
-  },
+  });
 
-  tests: [
-    {
-      name: 'a-valid-returnurl-rides-the-state-and-comes-back-at-tokenize',
+  test('a-valid-returnurl-rides-the-state-and-comes-back-at-tokenize', async () => {
+    const leg = await authorize({ returnUrl: RETURN_URL });
 
-      async run({ expect }) {
-        const leg = await authorize({ returnUrl: RETURN_URL });
+    assert.strictEqual(leg.response.options.code, undefined, `a path on the site is accepted: ${leg.response.message}`);
+    assert.ok(leg.encryptedState, 'the authorize url carries the encrypted state');
 
-        expect(leg.response.options.code, `a path on the site is accepted: ${leg.response.message}`).toBe(undefined);
-        expect(leg.encryptedState, 'the authorize url carries the encrypted state').toBeTruthy();
+    // The path is CARRIED, not answered: the browser leaves for the provider
+    // in between, and the state is the only thing that survives the trip
+    const state = decryptState(leg.encryptedState);
 
-        // The path is CARRIED, not answered: the browser leaves for the provider
-        // in between, and the state is the only thing that survives the trip
-        const state = decryptState(leg.encryptedState);
+    assert.strictEqual(state.returnUrl, RETURN_URL, 'the state carries the path, query and hash included');
+    assert.strictEqual(JSON.stringify(leg.writes).includes(RETURN_URL), false, 'and the one-time session stores nothing of it');
 
-        expect(state.returnUrl, 'the state carries the path, query and hash included').toBe(RETURN_URL);
-        expect(JSON.stringify(leg.writes).includes(RETURN_URL), 'and the one-time session stores nothing of it').toBe(false);
+    const tokenized = await tokenize(leg);
 
-        const tokenized = await tokenize(leg);
+    assert.strictEqual(tokenized.options.code, undefined, `the exchange still completes: ${tokenized.message}`);
+    assert.strictEqual(tokenized.message.success, true, 'reporting success');
+    assert.strictEqual(tokenized.message.returnUrl, RETURN_URL, 'and the answer names where the callback page lands');
+  });
 
-        expect(tokenized.options.code, `the exchange still completes: ${tokenized.message}`).toBe(undefined);
-        expect(tokenized.message.success, 'reporting success').toBe(true);
-        expect(tokenized.message.returnUrl, 'and the answer names where the callback page lands').toBe(RETURN_URL);
-      },
-    },
+  test('an-off-site-returnurl-answers-400-naming-the-rule', async () => {
+    // Which values break the rule is the client's site-path table; this is
+    // the route refusing one, before anything is minted.
+    const value = 'https://evil.test/steal';
+    const leg = await authorize({ returnUrl: value });
 
-    {
-      name: 'an-off-site-returnurl-answers-400-naming-the-rule',
+    assert.strictEqual(leg.response.options.code, 400, `an absolute URL is refused: ${leg.response.message}`);
+    assert.match(leg.response.message, /returnUrl/, `and the message names the parameter: ${leg.response.message}`);
+    assert.match(leg.response.message, /\//, `and states the rule it broke: ${leg.response.message}`);
+    assert.strictEqual(leg.response.message.includes(value), false, "the caller's value is not echoed back into the page's error");
+    assert.strictEqual(leg.writes.length, 0, 'and nothing was minted: no session, no state');
+  });
 
-      async run({ expect }) {
-        // Which values break the rule is the client's site-path table; this is
-        // the route refusing one, before anything is minted.
-        const value = 'https://evil.test/steal';
-        const leg = await authorize({ returnUrl: value });
+  test('status-refuses-a-returnurl-it-would-otherwise-ignore', async () => {
+    const leg = await authorize({ action: 'status', returnUrl: RETURN_URL });
 
-        expect(leg.response.options.code, `an absolute URL is refused: ${leg.response.message}`).toBe(400);
-        expect(leg.response.message, `and the message names the parameter: ${leg.response.message}`).toMatch(/returnUrl/);
-        expect(leg.response.message, `and states the rule it broke: ${leg.response.message}`).toMatch(/\//);
-        expect(leg.response.message.includes(value), "the caller's value is not echoed back into the page's error").toBe(false);
-        expect(leg.writes.length, 'and nothing was minted: no session, no state').toBe(0);
-      },
-    },
+    assert.strictEqual(leg.response.options.code, 400, `status does not take a returnUrl: ${leg.response.message}`);
+    assert.match(leg.response.message, /authorize/, 'and the message names the action that does');
+    assert.strictEqual(leg.writes.length, 0, 'and nothing was written');
+  });
 
-    {
-      name: 'status-refuses-a-returnurl-it-would-otherwise-ignore',
+  test('no-returnurl-means-no-returnurl-in-the-tokenize-answer', async () => {
+    const leg = await authorize();
 
-      async run({ expect }) {
-        const leg = await authorize({ action: 'status', returnUrl: RETURN_URL });
+    assert.strictEqual(leg.response.options.code, undefined, `the parameter is optional: ${leg.response.message}`);
 
-        expect(leg.response.options.code, `status does not take a returnUrl: ${leg.response.message}`).toBe(400);
-        expect(leg.response.message, 'and the message names the action that does').toMatch(/authorize/);
-        expect(leg.writes.length, 'and nothing was written').toBe(0);
-      },
-    },
+    const state = decryptState(leg.encryptedState);
 
-    {
-      name: 'no-returnurl-means-no-returnurl-in-the-tokenize-answer',
+    assert.strictEqual('returnUrl' in state, false, 'the state carries no returnUrl key at all');
 
-      async run({ expect }) {
-        const leg = await authorize();
+    const tokenized = await tokenize(leg);
 
-        expect(leg.response.options.code, `the parameter is optional: ${leg.response.message}`).toBe(undefined);
-
-        const state = decryptState(leg.encryptedState);
-
-        expect('returnUrl' in state, 'the state carries no returnUrl key at all').toBe(false);
-
-        const tokenized = await tokenize(leg);
-
-        expect(tokenized.message.success, 'the exchange completes as it always did').toBe(true);
-        expect('returnUrl' in tokenized.message, 'and the answer names no destination, so the page keeps its default').toBe(false);
-      },
-    },
-  ],
+    assert.strictEqual(tokenized.message.success, true, 'the exchange completes as it always did');
+    assert.strictEqual('returnUrl' in tokenized.message, false, 'and the answer names no destination, so the page keeps its default');
+  });
 });

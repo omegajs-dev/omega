@@ -4,95 +4,67 @@
  * Returns subscription details for authenticated users
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'User get subscription info',
-  type: 'group',
-  tests: [
-    // Test 1: Basic user can get subscription info
-    {
-      name: 'basic-user-succeeds',
-      auth: 'basic',
-      timeout: 15000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+describe('User get subscription info', () => {
+  // Test 1: Basic user can get subscription info
+  test('basic-user-succeeds', async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.get('omega/user/subscription', {});
 
-      async run({ http, expect }) {
-        const response = await http.get('omega/user/subscription', {});
+    assertSuccess(response, 'Get subscription info should succeed for authenticated user');
+    assert.notStrictEqual(response.data.subscription, undefined, 'Response should contain subscription object');
+    assert.notStrictEqual(response.data.subscription.product.id, undefined, 'Subscription should have id');
+    assert.notStrictEqual(response.data.subscription.expires, undefined, 'Subscription should have expires');
+    assert.notStrictEqual(response.data.subscription.trial, undefined, 'Subscription should have trial info');
+    assert.notStrictEqual(response.data.subscription.payment, undefined, 'Subscription should have payment info');
+  });
 
-        expect(response, 'Get subscription info should succeed for authenticated user').toBeSuccess();
-        expect(response, 'Response should contain subscription object').toHaveProperty('data.subscription');
-        expect(response, 'Subscription should have id').toHaveProperty('data.subscription.product.id');
-        expect(response, 'Subscription should have expires').toHaveProperty('data.subscription.expires');
-        expect(response, 'Subscription should have trial info').toHaveProperty('data.subscription.trial');
-        expect(response, 'Subscription should have payment info').toHaveProperty('data.subscription.payment');
-      },
-    },
+  // Test 2: Subscription has correct structure
+  test('subscription-structure-valid', async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.get('omega/user/subscription', {});
 
-    // Test 2: Subscription has correct structure
-    {
-      name: 'subscription-structure-valid',
-      auth: 'basic',
-      timeout: 15000,
+    assertSuccess(response, 'Get subscription info should succeed');
 
-      async run({ http, expect }) {
-        const response = await http.get('omega/user/subscription', {});
+    const subscription = response.data.subscription;
 
-        expect(response, 'Get subscription info should succeed').toBeSuccess();
+    // Check expires structure
+    assert.notStrictEqual(response.data.subscription.expires.timestamp, undefined, 'expires should have timestamp');
+    assert.notStrictEqual(response.data.subscription.expires.timestampUNIX, undefined, 'expires should have timestampUNIX');
 
-        const subscription = response.data.subscription;
+    // Check trial structure
+    assert.strictEqual(typeof subscription.trial.claimed, 'boolean', 'trial.claimed should be boolean');
 
-        // Check expires structure
-        expect(response, 'expires should have timestamp').toHaveProperty('data.subscription.expires.timestamp');
-        expect(response, 'expires should have timestampUNIX').toHaveProperty('data.subscription.expires.timestampUNIX');
+    // Check payment structure
+    assert.notStrictEqual(response.data.subscription.payment, undefined, 'subscription should have payment');
+  });
 
-        // Check trial structure
-        expect(typeof subscription.trial.claimed === 'boolean', 'trial.claimed should be boolean').toBeTruthy();
+  // Test 3: Premium user has active subscription
+  test('premium-user-has-active-subscription', async () => {
+    const http = (await emulator()).http.as('premium-active');
+    const response = await http.get('omega/user/subscription', {});
 
-        // Check payment structure
-        expect(response, 'subscription should have payment').toHaveProperty('data.subscription.payment');
-      },
-    },
+    assertSuccess(response, 'Get subscription info should succeed for premium user');
+    assert.notStrictEqual(response.data.subscription.product.id, undefined, 'Premium user should have subscription id');
+    assert.notStrictEqual(response.data.subscription.payment, undefined, 'Premium user should have payment info');
+  });
 
-    // Test 3: Premium user has active subscription
-    {
-      name: 'premium-user-has-active-subscription',
-      auth: 'premium-active',
-      timeout: 15000,
+  // Test 4: Expired premium user still gets info
+  test('expired-premium-returns-info', async () => {
+    const http = (await emulator()).http.as('premium-expired');
+    const response = await http.get('omega/user/subscription', {});
 
-      async run({ http, expect }) {
-        const response = await http.get('omega/user/subscription', {});
+    assertSuccess(response, 'Get subscription info should succeed for expired premium');
+    assert.notStrictEqual(response.data.subscription.product.id, undefined, 'Should still have subscription id');
+    assert.notStrictEqual(response.data.subscription.expires.timestampUNIX, undefined, 'Should have expires timestamp');
+  });
 
-        expect(response, 'Get subscription info should succeed for premium user').toBeSuccess();
-        expect(response, 'Premium user should have subscription id').toHaveProperty('data.subscription.product.id');
-        expect(response, 'Premium user should have payment info').toHaveProperty('data.subscription.payment');
-      },
-    },
+  // Test 5: Unauthenticated request fails
+  test('unauthenticated-rejected', async () => {
+    const { http } = await emulator();
+    const response = await http.get('omega/user/subscription', {});
 
-    // Test 4: Expired premium user still gets info
-    {
-      name: 'expired-premium-returns-info',
-      auth: 'premium-expired',
-      timeout: 15000,
-
-      async run({ http, expect }) {
-        const response = await http.get('omega/user/subscription', {});
-
-        expect(response, 'Get subscription info should succeed for expired premium').toBeSuccess();
-        expect(response, 'Should still have subscription id').toHaveProperty('data.subscription.product.id');
-        expect(response, 'Should have expires timestamp').toHaveProperty('data.subscription.expires.timestampUNIX');
-      },
-    },
-
-    // Test 5: Unauthenticated request fails
-    {
-      name: 'unauthenticated-rejected',
-      auth: 'none',
-      timeout: 15000,
-
-      async run({ http, expect }) {
-        const response = await http.get('omega/user/subscription', {});
-
-        expect(response, 'Get subscription info should fail without authentication').toBeError(401);
-      },
-    },
-  ],
+    assertError(response, 401, 'Get subscription info should fail without authentication');
+  });
 });

@@ -13,7 +13,8 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const dataset = require('../../dist/omega/libraries/email/disposable-domains.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const PACKAGE_DIR = path.resolve(__dirname, '../..');
 
@@ -41,110 +42,85 @@ async function withCacheStashed(fn) {
   }
 }
 
-module.exports = defineCases({
-  description: 'Disposable-domain dataset (seed + gitignored refresh cache)',
-  type: 'group',
+describe('Disposable-domain dataset (seed + gitignored refresh cache)', () => {
+  test('refresh-writes-the-cache-and-dirties-nothing-under-git', async () => {
+    const seedBefore = jetpack.read(dataset.SEED_PATH);
+    const seedMtimeBefore = jetpack.inspect(dataset.SEED_PATH, { times: true }).modifyTime.getTime();
+    const statusBefore = gitStatus();
 
-  tests: [
-    {
-      name: 'refresh-writes-the-cache-and-dirties-nothing-under-git',
-      timeout: 15000,
+    const originalFetch = global.fetch;
+    let fetchedUrl = null;
+    let seedAfter = null;
+    let seedMtimeAfter = null;
+    let statusAfter = null;
 
-      async run({ expect }) {
-        const seedBefore = jetpack.read(dataset.SEED_PATH);
-        const seedMtimeBefore = jetpack.inspect(dataset.SEED_PATH, { times: true }).modifyTime.getTime();
-        const statusBefore = gitStatus();
+    try {
+      await withCacheStashed(async () => {
+        global.fetch = async (url) => {
+          fetchedUrl = url;
+          return { ok: true, text: async () => STUBBED_LIST };
+        };
 
-        const originalFetch = global.fetch;
-        let fetchedUrl = null;
-        let seedAfter = null;
-        let seedMtimeAfter = null;
-        let statusAfter = null;
+        const result = await dataset.refresh();
 
-        try {
-          await withCacheStashed(async () => {
-            global.fetch = async (url) => {
-              fetchedUrl = url;
-              return { ok: true, text: async () => STUBBED_LIST };
-            };
+        seedAfter = jetpack.read(dataset.SEED_PATH);
+        seedMtimeAfter = jetpack.inspect(dataset.SEED_PATH, { times: true }).modifyTime.getTime();
+        statusAfter = gitStatus();
 
-            const result = await dataset.refresh();
+        assert.strictEqual(fetchedUrl, dataset.SOURCE_URL, 'refresh fetches the upstream list');
+        assert.strictEqual(result.path, dataset.CACHE_PATH, 'refresh reports the cache path');
+        assert.deepStrictEqual(jetpack.read(dataset.CACHE_PATH, 'json'), ['aaa-stub-refresh.example', 'zzz-stub-refresh.example'], 'the cache holds the deduped, lowercased, sorted list');
+      });
+    } finally {
+      global.fetch = originalFetch;
+      // If the thing under test DID write the seed, put the committed bytes
+      // back before failing: a regression here must not leave the tracked
+      // file holding the stub list.
+      if (jetpack.read(dataset.SEED_PATH) !== seedBefore) {
+        jetpack.write(dataset.SEED_PATH, seedBefore);
+      }
+    }
 
-            seedAfter = jetpack.read(dataset.SEED_PATH);
-            seedMtimeAfter = jetpack.inspect(dataset.SEED_PATH, { times: true }).modifyTime.getTime();
-            statusAfter = gitStatus();
+    assert.strictEqual(seedAfter, seedBefore, 'the committed seed is byte-identical after a refresh');
+    assert.strictEqual(seedMtimeAfter, seedMtimeBefore, 'the committed seed was not even opened for writing');
+    assert.strictEqual(statusAfter, statusBefore, 'a refresh leaves git status unchanged');
+  });
 
-            expect(fetchedUrl, 'refresh fetches the upstream list').toBe(dataset.SOURCE_URL);
-            expect(result.path, 'refresh reports the cache path').toBe(dataset.CACHE_PATH);
-            expect(jetpack.read(dataset.CACHE_PATH, 'json'), 'the cache holds the deduped, lowercased, sorted list').toEqual(['aaa-stub-refresh.example', 'zzz-stub-refresh.example']);
-          });
-        } finally {
-          global.fetch = originalFetch;
-          // If the thing under test DID write the seed, put the committed bytes
-          // back before failing — a regression here must not leave the tracked
-          // file holding the stub list.
-          if (jetpack.read(dataset.SEED_PATH) !== seedBefore) {
-            jetpack.write(dataset.SEED_PATH, seedBefore);
-          }
-        }
+  test('cache-path-is-gitignored', async () => {
+    // check-ignore exits 1 when the path is NOT ignored: the whole contract
+    // rests on this, so ask git rather than trusting the .gitignore text.
+    const ignored = execFileSync('git', ['check-ignore', '--', dataset.CACHE_PATH], { cwd: PACKAGE_DIR, encoding: 'utf8' });
 
-        expect(seedAfter, 'the committed seed is byte-identical after a refresh').toBe(seedBefore);
-        expect(seedMtimeAfter, 'the committed seed was not even opened for writing').toBe(seedMtimeBefore);
-        expect(statusAfter, 'a refresh leaves git status unchanged').toBe(statusBefore);
-      },
-    },
+    assert.ok(ignored.trim().length > 0, 'git reports the refresh cache path as ignored');
+  });
 
-    {
-      name: 'cache-path-is-gitignored',
-      timeout: 10000,
+  test('lookups-serve-the-seed-when-no-cache-exists', async () => {
+    await withCacheStashed(async () => {
+      const seed = jetpack.read(dataset.SEED_PATH, 'json');
 
-      async run({ expect }) {
-        // check-ignore exits 1 when the path is NOT ignored — the whole contract
-        // rests on this, so ask git rather than trusting the .gitignore text.
-        const ignored = execFileSync('git', ['check-ignore', '--', dataset.CACHE_PATH], { cwd: PACKAGE_DIR, encoding: 'utf8' });
+      assert.deepStrictEqual(dataset.load(), seed, 'load() falls back to the committed seed');
 
-        expect(ignored.trim().length > 0, 'git reports the refresh cache path as ignored').toBeTruthy();
-      },
-    },
+      // The real lookup path, re-required with no cache on disk.
+      delete require.cache[require.resolve('../../dist/omega/libraries/email/validation.js')];
+      const { isDisposable } = require('../../dist/omega/libraries/email/validation.js');
 
-    {
-      name: 'lookups-serve-the-seed-when-no-cache-exists',
-      timeout: 15000,
+      assert.strictEqual(isDisposable(`user@${seed[0]}`), true, 'a seed domain is still blocked with no cache present');
+      assert.strictEqual(isDisposable('user@gmail.com'), false, 'a real provider is not blocked');
+    });
 
-      async run({ expect }) {
-        await withCacheStashed(async () => {
-          const seed = jetpack.read(dataset.SEED_PATH, 'json');
+    delete require.cache[require.resolve('../../dist/omega/libraries/email/validation.js')];
+  });
 
-          expect(dataset.load(), 'load() falls back to the committed seed').toEqual(seed);
+  test('a-present-cache-wins-over-the-seed', async () => {
+    await withCacheStashed(async () => {
+      jetpack.write(dataset.CACHE_PATH, `${JSON.stringify(['zzz-cache-wins.example'], null, 2)}\n`);
 
-          // The real lookup path, re-required with no cache on disk.
-          delete require.cache[require.resolve('../../dist/omega/libraries/email/validation.js')];
-          const { isDisposable } = require('../../dist/omega/libraries/email/validation.js');
+      assert.deepStrictEqual(dataset.load(), ['zzz-cache-wins.example'], 'load() prefers a usable cache');
 
-          expect(isDisposable(`user@${seed[0]}`), 'a seed domain is still blocked with no cache present').toBe(true);
-          expect(isDisposable('user@gmail.com'), 'a real provider is not blocked').toBe(false);
-        });
+      // An unparseable cache is an expected external condition, never a throw.
+      jetpack.write(dataset.CACHE_PATH, '{ not json');
 
-        delete require.cache[require.resolve('../../dist/omega/libraries/email/validation.js')];
-      },
-    },
-
-    {
-      name: 'a-present-cache-wins-over-the-seed',
-      timeout: 15000,
-
-      async run({ expect }) {
-        await withCacheStashed(async () => {
-          jetpack.write(dataset.CACHE_PATH, `${JSON.stringify(['zzz-cache-wins.example'], null, 2)}\n`);
-
-          expect(dataset.load(), 'load() prefers a usable cache').toEqual(['zzz-cache-wins.example']);
-
-          // An unparseable cache is an expected external condition — never a throw.
-          jetpack.write(dataset.CACHE_PATH, '{ not json');
-
-          expect(dataset.load(), 'a corrupt cache falls back to the seed').toEqual(jetpack.read(dataset.SEED_PATH, 'json'));
-        });
-      },
-    },
-  ],
+      assert.deepStrictEqual(dataset.load(), jetpack.read(dataset.SEED_PATH, 'json'), 'a corrupt cache falls back to the seed');
+    });
+  });
 });

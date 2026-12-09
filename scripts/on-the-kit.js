@@ -6,6 +6,6 @@
  * scripts/stdout-guard-wiring.test.js and packages/devkit/test/runner/case-files.test.js.
  */
 
-const ON_THE_KIT = ['account', 'analytics', 'client', 'config', 'devkit', 'manager', 'mcp-router', 'monitoring', 'template-kit', 'web'];
+const ON_THE_KIT = ['account', 'analytics', 'backend', 'client', 'config', 'devkit', 'manager', 'mcp-router', 'monitoring', 'template-kit', 'web'];
 
 module.exports = { ON_THE_KIT };

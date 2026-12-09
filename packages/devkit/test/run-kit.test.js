@@ -8,6 +8,8 @@ const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
 const { describe, test, run, start, alive, pidIn, mkTmp, writeTree, marked, totals } = require('@omega.js/devkit/test');
 const { kitArgs, suitePaths, NO_MATCH_ENV } = require('@omega.js/devkit/test/run-kit');
+const { GONE_SWITCHES } = require('@omega.js/devkit/test/gone-flags');
+const { parseArgv } = require('@omega.js/devkit/argv');
 const { FANOUT_ENV, UNMATCHED_ENV } = require('@omega.js/devkit/test/scope');
 
 const RUN_KIT = require.resolve('@omega.js/devkit/test/run-kit');
@@ -30,6 +32,25 @@ test('keep beta', () => {});`),
   'red.test.js': suite(`test('drop gamma', () => assert.strictEqual(1, 2));`),
 }, 'omega-run-kit-');
 
+// The var a caller hands runKit in its env, set in no process of this run.
+const HANDED = 'OMEGA_RUN_KIT_HANDED';
+
+// Suite source naming the kit's runner, `runner`: a suite runs in Node's test child of a kit worker.
+const RUNNER_PID = `const runner = require(${JSON.stringify(require.resolve('@omega.js/devkit/test'))}).parentPid(process.ppid);`;
+
+// A suite that records, at `<name>.json` beside it, the HANDED var it read and how many workers its runner had.
+const POOL_SUITE = (name) => `const fs = require('node:fs');
+const path = require('node:path');
+const { readProcessTable } = require(${JSON.stringify(require.resolve('@omega.js/devkit/process-tree'))});
+const { test } = require(${JSON.stringify(KIT_DOOR)});
+
+test(${JSON.stringify(name)}, () => {
+  ${RUNNER_PID}
+  const workers = readProcessTable().filter((row) => row.ppid === runner).length;
+  fs.writeFileSync(path.join(__dirname, ${JSON.stringify(`${name}.json`)}), JSON.stringify({ env: process.env.${HANDED} ?? null, workers }));
+});
+`;
+
 /**
  * The `node -e` script that calls runKit over `cwd`, its answer as that node's exit code.
  * @param {object} options - What the verb hands runKit
@@ -40,6 +61,22 @@ const runKitCall = (options) => `require(${JSON.stringify(RUN_KIT)}).runKit(${JS
 
 // The env a runKit node runs under: no runner context of this one's, plus `extra`.
 const childEnv = (extra = {}) => ({ ...process.env, NODE_TEST_CONTEXT: undefined, [FANOUT_ENV]: undefined, [NO_MATCH_ENV]: undefined, [UNMATCHED_ENV]: undefined, ...extra });
+
+/**
+ * A package installed in a brand's git work tree that ignores `node_modules`, as a
+ * consumer has the framework, its one suite under `test/lane/`.
+ * @returns {string} The installed package's root
+ */
+function installedPackage() {
+  const brand = writeTree({
+    '.gitignore': 'node_modules\n',
+    'node_modules/@omega.js/installed/package.json': JSON.stringify({ name: '@omega.js/installed' }),
+    'node_modules/@omega.js/installed/test/lane/lane.test.js': suite(`test('installed lane case', () => {});`),
+  }, 'omega-run-kit-brand-');
+  const init = run('git', ['init', '-q'], { cwd: brand });
+  assert.strictEqual(init.status, 0, init.output);
+  return path.join(brand, 'node_modules', '@omega.js', 'installed');
+}
 
 /**
  * Call runKit over FOLDER in a node of its own, its answer as that node's exit code.
@@ -89,12 +126,35 @@ describe('runKit', () => {
     assert.strictEqual(fanned.status, 3, fanned.output);
   });
 
+  test('in a package installed under a brand\'s git-ignored node_modules, a path runs the suites under it there', () => {
+    const { status, output } = callRunKit({ cwd: installedPackage(), paths: ['test/lane'] });
+
+    assert.ok(marked(output, '✓', 'installed lane case'), output);
+    assert.deepStrictEqual(totals(output), { passed: 1, failed: 0 }, output);
+    assert.strictEqual(status, 0, output);
+  });
+
   test('a filter that matches no case still reaches the no-match file a root run handed this process', () => {
     const outer = path.join(mkTmp('omega-run-kit-outer-'), 'no-match');
     const { status, output } = callRunKit({ filter: 'no such case' }, { [NO_MATCH_ENV]: outer });
 
     assert.strictEqual(status, 1, output);
     assert.strictEqual(fs.readFileSync(outer, 'utf8'), '"no such case"\n');
+  });
+
+  test('the env and the pool width a caller hands it reach the runner: each suite reads the env, and one suite runs at a time', { skip: process.platform === 'win32' && 'no ps on Windows' }, () => {
+    const names = ['one', 'two', 'three'];
+    const folder = writeTree(Object.fromEntries(names.map((name) => [`${name}.test.js`, POOL_SUITE(name)])), 'omega-run-kit-pool-');
+    const call = `require(${JSON.stringify(RUN_KIT)}).runKit({ cwd: ${JSON.stringify(folder)}, pool: 1, env: { ...process.env, ${HANDED}: 'handed' } })
+  .then((code) => { process.exitCode = code; });`;
+    const { status, output } = run(process.execPath, ['-e', call], { env: childEnv() });
+
+    assert.strictEqual(status, 0, output);
+    for (const name of names) {
+      const seen = JSON.parse(fs.readFileSync(path.join(folder, `${name}.json`), 'utf8'));
+      assert.strictEqual(seen.env, 'handed', `${name}.test.js reads the env runKit was handed`);
+      assert.strictEqual(seen.workers, 1, `${name}.test.js ran alone, as pool 1 asks`);
+    }
   });
 
   test('a line wider than one pipe read reaches the verb\'s log tee whole, with no character split', () => {
@@ -153,8 +213,9 @@ async function holdingVerb(t) {
 const path = require('node:path');
 const { test } = require(${JSON.stringify(KIT_DOOR)});
 test('hold', async () => {
-  fs.writeFileSync(path.join(__dirname, 'runner.pid'), String(process.ppid));
-  fs.writeFileSync(path.join(__dirname, 'worker.pid'), String(process.pid));
+  ${RUNNER_PID}
+  fs.writeFileSync(path.join(__dirname, 'runner.pid'), String(runner));
+  fs.writeFileSync(path.join(__dirname, 'worker.pid'), String(process.ppid));
   await new Promise((resolve) => setTimeout(resolve, 100000));
 });`,
   }, 'omega-run-kit-hold-');
@@ -197,6 +258,16 @@ describe('kitArgs', () => {
     assert.ok(refused.includes('--isolation'), refused);
     assert.strictEqual(exitCode, 1);
   });
+
+  test('a gone value-less flag, parsed as every verb parses it, keeps the path a positional and is refused by name', () => {
+    for (const flag of ['offline', 'seed-campaigns']) {
+      const argv = parseArgv(['test', `--${flag}`, 'test/x.test.js'], { booleans: GONE_SWITCHES });
+      assert.deepStrictEqual(argv._, ['test', 'test/x.test.js'], `--${flag} took no value`);
+      const { refused, exitCode } = kitArgs(argv, FANOUT);
+      assert.ok(refused.includes(`--${flag}`), refused);
+      assert.strictEqual(exitCode, 1);
+    }
+  });
 });
 
 describe('suitePaths', () => {
@@ -207,5 +278,9 @@ describe('suitePaths', () => {
       suitePaths(folder, ['build/home.test.js', 'build', '.', 'pages', 'build/_helper.test.js', 'nope.test.js', '..']),
       ['build/home.test.js', 'build', '.'],
     );
+  });
+
+  test('keeps a path naming a suite folder in a package installed under a brand\'s git-ignored node_modules', () => {
+    assert.deepStrictEqual(suitePaths(installedPackage(), ['test/lane', 'nope']), ['test/lane']);
   });
 });

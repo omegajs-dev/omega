@@ -7,7 +7,8 @@
  * no network involved by design.
  */
 const TestProvider = require('../../dist/omega/libraries/ai/providers/test.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, withEnv } = require('@omega.js/backend/test');
 const { parseScript } = TestProvider._internals;
 
 function makeProvider() {
@@ -18,252 +19,196 @@ function makeProvider() {
 
 // Build a no-instance provider and run one plain request under the given
 // environment, off the emulator. Returns the refusal, or null when it answered.
-async function attemptUnder(environment) {
-  const saved = { OMEGA_ENVIRONMENT: process.env.OMEGA_ENVIRONMENT, FUNCTIONS_EMULATOR: process.env.FUNCTIONS_EMULATOR };
-
-  process.env.OMEGA_ENVIRONMENT = environment;
-  delete process.env.FUNCTIONS_EMULATOR;
-
-  try {
-    await makeProvider().request({ messages: [{ role: 'user', content: 'hello there' }] });
-    return null;
-  } catch (error) {
-    return error;
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+function attemptUnder(environment) {
+  return withEnv({ OMEGA_ENVIRONMENT: environment, FUNCTIONS_EMULATOR: undefined }, async () => {
+    try {
+      await makeProvider().request({ messages: [{ role: 'user', content: 'hello there' }] });
+      return null;
+    } catch (error) {
+      return error;
     }
-  }
+  });
 }
 
-module.exports = defineCases({
-  description: 'AI test provider (scripted sequences)',
-  type: 'group',
-  tests: [
-    // ─── The no-instance gate: the one environment decides ───
+describe('AI test provider (scripted sequences)', () => {
+  // ─── The no-instance gate: the one environment decides ───
+  test('no-instance-provider-runs-when-the-one-input-names-testing', async () => {
+    const refusal = await attemptUnder('testing');
 
-    {
-      name: 'no-instance-provider-runs-when-the-one-input-names-testing',
-      async run({ expect }) {
-        const refusal = await attemptUnder('testing');
+    assert.strictEqual(refusal, null, `OMEGA_ENVIRONMENT=testing allows the provider, got: ${refusal && refusal.message}`);
+  });
 
-        expect(refusal, `OMEGA_ENVIRONMENT=testing allows the provider, got: ${refusal && refusal.message}`).toBe(null);
+  test('no-instance-provider-refuses-development-off-the-emulator', async () => {
+    const refusal = await attemptUnder('development');
+
+    assert.ok(refusal, 'development with no FUNCTIONS_EMULATOR refuses the provider');
+    assert.match(refusal.message, /AI test provider is only available in development or testing environments/, `the refusal is the environment gate, got: ${refusal.message}`);
+  });
+
+  // ─── Script parsing ───
+  test('parse-script-orders-steps-and-strips-directives', async function () {
+    const { steps, cleanText } = parseScript(
+      'Check my order [[tool:check_order {"orderNumber":"1"}]] please [[reply:{"message":"done"}]]',
+    );
+
+    assert.strictEqual(steps.length, 2, 'two steps');
+    assert.strictEqual(steps[0].type, 'tools', 'first step is a tool call');
+    assert.strictEqual(steps[0].calls[0].name, 'check_order', 'tool name parsed');
+    assert.deepStrictEqual(steps[0].calls[0].arguments, { orderNumber: '1' }, 'tool args parsed');
+    assert.strictEqual(steps[1].type, 'reply', 'second step is the reply');
+    assert.strictEqual(cleanText, 'Check my order  please', 'directives stripped from echo text');
+  });
+
+  test('parse-script-delay-attaches-to-next-step', async () => {
+    const { steps } = parseScript('[[delay:50]][[tool:slow_tool]]');
+
+    assert.strictEqual(steps.length, 1, 'one step');
+    assert.strictEqual(steps[0].delay, 50, 'delay attached to the tool step');
+  });
+
+  // ─── Echo default ───
+  test('echo-reply-without-directives', async () => {
+    const provider = makeProvider();
+    const result = await provider.request({
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: 'hello there' },
+      ],
+    });
+
+    assert.strictEqual(result.content, 'Echo: hello there', 'echoes the user message');
+    assert.strictEqual(result.stopReason, 'end', 'final turn');
+    assert.deepStrictEqual(result.toolCalls, [], 'no tool calls');
+    assert.strictEqual(result.tokens.total.count > 0, true, 'tokens accounted');
+  });
+
+  test('echo-reply-json-mode-wraps-message', async () => {
+    const provider = makeProvider();
+    const result = await provider.request({
+      response: 'json',
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+
+    assert.strictEqual(typeof result.content, 'object', 'parsed object');
+    assert.strictEqual(result.content.message, 'Echo: hi', 'wrapped message');
+  });
+
+  // ─── Scripted reply ───
+  test('scripted-json-reply', async () => {
+    const provider = makeProvider();
+    const result = await provider.request({
+      response: 'json',
+      messages: [
+        { role: 'user', content: 'whatever [[reply:{"message":"Hi!","actions":[{"type":"reply","label":"More"}]}]]' },
+      ],
+    });
+
+    assert.strictEqual(result.content.message, 'Hi!', 'scripted message');
+    assert.strictEqual(result.content.actions[0].label, 'More', 'scripted actions');
+    assert.strictEqual(result.stopReason, 'end', 'final turn');
+  });
+
+  // ─── Tool loop sequence ───
+  test('tool-then-reply-sequence-across-turns', async function () {
+    const provider = makeProvider();
+    const script = 'check it [[tool:check_order {"orderNumber":"42"}]] [[reply:{"message":"Order 42 shipped"}]]';
+
+    // Turn 1: the provider emits the tool call
+    const first = await provider.request({
+      response: 'json',
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: script },
+      ],
+    });
+
+    assert.strictEqual(first.stopReason, 'tool_use', 'first turn requests the tool');
+    assert.strictEqual(first.toolCalls.length, 1, 'one call');
+    assert.strictEqual(first.toolCalls[0].name, 'check_order', 'tool name');
+    assert.deepStrictEqual(first.toolCalls[0].arguments, { orderNumber: '42' }, 'tool args');
+
+    // Turn 2: caller appended the ctx turn + tool result, so the provider
+    // moves to the next step (the reply)
+    const second = await provider.request({
+      response: 'json',
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: script },
+        { role: 'assistant', toolCalls: first.toolCalls },
+        { role: 'tool', toolCallId: first.toolCalls[0].id, content: '{"status":"shipped"}' },
+      ],
+    });
+
+    assert.strictEqual(second.stopReason, 'end', 'second turn is final');
+    assert.strictEqual(second.content.message, 'Order 42 shipped', 'scripted final reply');
+  });
+
+  test('parallel-tools-directive-emits-multiple-calls', async function () {
+    const provider = makeProvider();
+    const result = await provider.request({
+      messages: [
+        { role: 'user', content: '[[tools:[{"name":"a","arguments":{"x":1}},{"name":"b","arguments":{"y":2}}]]]' },
+      ],
+    });
+
+    assert.strictEqual(result.stopReason, 'tool_use', 'tool turn');
+    assert.strictEqual(result.toolCalls.length, 2, 'two parallel calls');
+    assert.strictEqual(result.toolCalls[0].name, 'a', 'first call');
+    assert.strictEqual(result.toolCalls[1].name, 'b', 'second call');
+    assert.deepStrictEqual(result.toolCalls[1].arguments, { y: 2 }, 'second args');
+  });
+
+  // ─── Scripted error ───
+  test('scripted-error-throws', async () => {
+    const provider = makeProvider();
+    let threw = false;
+
+    try {
+      await provider.request({
+        messages: [{ role: 'user', content: '[[error:boom]]' }],
+      });
+    } catch (e) {
+      threw = true;
+      assert.strictEqual(e.message, 'boom', 'scripted error message');
+    }
+
+    assert.strictEqual(threw, true, 'throws the scripted error');
+  });
+
+  // ─── Script exhaustion ───
+  test('exhausted-script-falls-back-to-echo', async function () {
+    const provider = makeProvider();
+    const script = 'hi [[tool:t1]]';
+
+    const second = await provider.request({
+      messages: [
+        { role: 'user', content: script },
+        { role: 'assistant', toolCalls: [{ id: 'c', name: 't1', arguments: {} }] },
+        { role: 'tool', toolCallId: 'c', content: 'r' },
+      ],
+    });
+
+    assert.strictEqual(second.stopReason, 'end', 'falls back to a final turn');
+    assert.strictEqual(String(second.content).startsWith('Echo:'), true, 'echo fallback');
+  });
+
+  // ─── Path-based messages (@omega.js/backend prompt-template style) ───
+  test('reply-directive-from-path-based-message-settings', async () => {
+    // Routes idiomatically pass message: { path, settings }; the real
+    // providers render the template, so directives arrive via settings values
+    const provider = makeProvider();
+    const result = await provider.request({
+      response: 'json',
+      message: {
+        path: '/prompts/user.md',
+        settings: {
+          level: 'college',
+          message: 'What is 2+2? [[reply:{"answer":"4"}]]',
+        },
       },
-    },
+    });
 
-    {
-      name: 'no-instance-provider-refuses-development-off-the-emulator',
-      async run({ expect }) {
-        const refusal = await attemptUnder('development');
-
-        expect(refusal, 'development with no FUNCTIONS_EMULATOR refuses the provider').toBeTruthy();
-        expect(refusal.message, `the refusal is the environment gate, got: ${refusal.message}`).toMatch(/AI test provider is only available in development or testing environments/);
-      },
-    },
-
-    // ─── Script parsing ───
-
-    {
-      name: 'parse-script-orders-steps-and-strips-directives',
-      async run({ expect }) {
-        const { steps, cleanText } = parseScript(
-          'Check my order [[tool:check_order {"orderNumber":"1"}]] please [[reply:{"message":"done"}]]',
-        );
-
-        expect(steps.length, 'two steps').toBe(2);
-        expect(steps[0].type, 'first step is a tool call').toBe('tools');
-        expect(steps[0].calls[0].name, 'tool name parsed').toBe('check_order');
-        expect(steps[0].calls[0].arguments, 'tool args parsed').toEqual({ orderNumber: '1' });
-        expect(steps[1].type, 'second step is the reply').toBe('reply');
-        expect(cleanText, 'directives stripped from echo text').toBe('Check my order  please');
-      },
-    },
-
-    {
-      name: 'parse-script-delay-attaches-to-next-step',
-      async run({ expect }) {
-        const { steps } = parseScript('[[delay:50]][[tool:slow_tool]]');
-
-        expect(steps.length, 'one step').toBe(1);
-        expect(steps[0].delay, 'delay attached to the tool step').toBe(50);
-      },
-    },
-
-    // ─── Echo default ───
-
-    {
-      name: 'echo-reply-without-directives',
-      async run({ expect }) {
-        const provider = makeProvider();
-        const result = await provider.request({
-          messages: [
-            { role: 'system', content: 'sys' },
-            { role: 'user', content: 'hello there' },
-          ],
-        });
-
-        expect(result.content, 'echoes the user message').toBe('Echo: hello there');
-        expect(result.stopReason, 'final turn').toBe('end');
-        expect(result.toolCalls, 'no tool calls').toEqual([]);
-        expect(result.tokens.total.count > 0, 'tokens accounted').toBe(true);
-      },
-    },
-
-    {
-      name: 'echo-reply-json-mode-wraps-message',
-      async run({ expect }) {
-        const provider = makeProvider();
-        const result = await provider.request({
-          response: 'json',
-          messages: [{ role: 'user', content: 'hi' }],
-        });
-
-        expect(typeof result.content, 'parsed object').toBe('object');
-        expect(result.content.message, 'wrapped message').toBe('Echo: hi');
-      },
-    },
-
-    // ─── Scripted reply ───
-
-    {
-      name: 'scripted-json-reply',
-      async run({ expect }) {
-        const provider = makeProvider();
-        const result = await provider.request({
-          response: 'json',
-          messages: [
-            { role: 'user', content: 'whatever [[reply:{"message":"Hi!","actions":[{"type":"reply","label":"More"}]}]]' },
-          ],
-        });
-
-        expect(result.content.message, 'scripted message').toBe('Hi!');
-        expect(result.content.actions[0].label, 'scripted actions').toBe('More');
-        expect(result.stopReason, 'final turn').toBe('end');
-      },
-    },
-
-    // ─── Tool loop sequence ───
-
-    {
-      name: 'tool-then-reply-sequence-across-turns',
-      async run({ expect }) {
-        const provider = makeProvider();
-        const script = 'check it [[tool:check_order {"orderNumber":"42"}]] [[reply:{"message":"Order 42 shipped"}]]';
-
-        // Turn 1: the provider emits the tool call
-        const first = await provider.request({
-          response: 'json',
-          messages: [
-            { role: 'system', content: 'sys' },
-            { role: 'user', content: script },
-          ],
-        });
-
-        expect(first.stopReason, 'first turn requests the tool').toBe('tool_use');
-        expect(first.toolCalls.length, 'one call').toBe(1);
-        expect(first.toolCalls[0].name, 'tool name').toBe('check_order');
-        expect(first.toolCalls[0].arguments, 'tool args').toEqual({ orderNumber: '42' });
-
-        // Turn 2: caller appended the ctx turn + tool result — provider
-        // moves to the next step (the reply)
-        const second = await provider.request({
-          response: 'json',
-          messages: [
-            { role: 'system', content: 'sys' },
-            { role: 'user', content: script },
-            { role: 'assistant', toolCalls: first.toolCalls },
-            { role: 'tool', toolCallId: first.toolCalls[0].id, content: '{"status":"shipped"}' },
-          ],
-        });
-
-        expect(second.stopReason, 'second turn is final').toBe('end');
-        expect(second.content.message, 'scripted final reply').toBe('Order 42 shipped');
-      },
-    },
-
-    {
-      name: 'parallel-tools-directive-emits-multiple-calls',
-      async run({ expect }) {
-        const provider = makeProvider();
-        const result = await provider.request({
-          messages: [
-            { role: 'user', content: '[[tools:[{"name":"a","arguments":{"x":1}},{"name":"b","arguments":{"y":2}}]]]' },
-          ],
-        });
-
-        expect(result.stopReason, 'tool turn').toBe('tool_use');
-        expect(result.toolCalls.length, 'two parallel calls').toBe(2);
-        expect(result.toolCalls[0].name, 'first call').toBe('a');
-        expect(result.toolCalls[1].name, 'second call').toBe('b');
-        expect(result.toolCalls[1].arguments, 'second args').toEqual({ y: 2 });
-      },
-    },
-
-    // ─── Scripted error ───
-
-    {
-      name: 'scripted-error-throws',
-      async run({ expect }) {
-        const provider = makeProvider();
-        let threw = false;
-
-        try {
-          await provider.request({
-            messages: [{ role: 'user', content: '[[error:boom]]' }],
-          });
-        } catch (e) {
-          threw = true;
-          expect(e.message, 'scripted error message').toBe('boom');
-        }
-
-        expect(threw, 'throws the scripted error').toBe(true);
-      },
-    },
-
-    // ─── Script exhaustion ───
-
-    {
-      name: 'exhausted-script-falls-back-to-echo',
-      async run({ expect }) {
-        const provider = makeProvider();
-        const script = 'hi [[tool:t1]]';
-
-        const second = await provider.request({
-          messages: [
-            { role: 'user', content: script },
-            { role: 'assistant', toolCalls: [{ id: 'c', name: 't1', arguments: {} }] },
-            { role: 'tool', toolCallId: 'c', content: 'r' },
-          ],
-        });
-
-        expect(second.stopReason, 'falls back to a final turn').toBe('end');
-        expect(String(second.content).startsWith('Echo:'), 'echo fallback').toBe(true);
-      },
-    },
-
-    // ─── Path-based messages (@omega.js/backend prompt-template style) ───
-
-    {
-      name: 'reply-directive-from-path-based-message-settings',
-      async run({ expect }) {
-        // Routes idiomatically pass message: { path, settings } — the real
-        // providers render the template, so directives arrive via settings values
-        const provider = makeProvider();
-        const result = await provider.request({
-          response: 'json',
-          message: {
-            path: '/prompts/user.md',
-            settings: {
-              level: 'college',
-              message: 'What is 2+2? [[reply:{"answer":"4"}]]',
-            },
-          },
-        });
-
-        expect(typeof result.content, 'parsed object').toBe('object');
-        expect(result.content.answer, 'directive extracted from settings values').toBe('4');
-      },
-    },
-  ],
+    assert.strictEqual(typeof result.content, 'object', 'parsed object');
+    assert.strictEqual(result.content.answer, '4', 'directive extracted from settings values');
+  });
 });

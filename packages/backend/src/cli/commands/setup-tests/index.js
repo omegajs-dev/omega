@@ -28,8 +28,6 @@ const StorageRulesInJsonTest = require('./storage-rules-in-json');
 const RemoteconfigTemplateInJsonTest = require('./remoteconfig-template-in-json');
 const EmulatorConfigTest = require('./emulator-config');
 const HostingRewritesTest = require('./hosting-rewrites');
-const FirestoreIndexesSyncedTest = require('./firestore-indexes-synced');
-const StorageLifecyclePolicyTest = require('./storage-lifecycle-policy');
 const FirestoreRulesFileTest = require('./firestore-rules-file');
 const FirestoreIndexesFileTest = require('./firestore-indexes-file');
 const RealtimeRulesFileTest = require('./realtime-rules-file');
@@ -40,7 +38,6 @@ const PublicHtmlFilesTest = require('./public-html-files');
 const FirestoreIndexesRequiredTest = require('./firestore-indexes-required');
 const ProjectDirectoriesTest = require('./project-directories');
 const LegacyTestsCleanupTest = require('./legacy-tests-cleanup');
-const MarketingCampaignsSeededTest = require('./marketing-campaigns-seeded');
 
 // The checks a custom-server target skips whole (#614) — the mode table names
 // them, this resolves each name to the class the list below instantiates.
@@ -80,11 +77,9 @@ function getTests(context) {
     new RemoteconfigTemplateInJsonTest(context),
     new EmulatorConfigTest(context),
     new HostingRewritesTest(context),
-    new StorageLifecyclePolicyTest(context),
     new FirestoreRulesFileTest(context),
     new FirestoreIndexesFileTest(context),
     new FirestoreIndexesRequiredTest(context),
-    new FirestoreIndexesSyncedTest(context),
     new RealtimeRulesFileTest(context),
     new StorageRulesFileTest(context),
     new RemoteconfigTemplateFileTest(context),
@@ -92,7 +87,6 @@ function getTests(context) {
     new PublicHtmlFilesTest(context),
     new ProjectDirectoriesTest(context),
     new LegacyTestsCleanupTest(context),
-    new MarketingCampaignsSeededTest(context),
   ];
 
   if (!isCustomProject(context.main.firebaseProjectPath)) {

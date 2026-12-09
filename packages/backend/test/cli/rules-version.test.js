@@ -1,19 +1,12 @@
 /**
- * Test: the generated rules stamp is the rules SCHEMA version
- * ([#175](https://github.com/Omega-JS-Stack/omega/issues/175)).
+ * Test: the generated rules stamp is the rules SCHEMA version, RULES_VERSION,
+ * a constant that moves only when the generated rule semantics move, so a
+ * release never rewrites a consumer's rules files for nothing. The two rules
+ * files carry it differently: `database.rules.json` regenerates a marker block,
+ * while `firestore.rules` is COMPILED and the stamp rides the artifact's header.
+ * Both read the one constant, whose home is src/cli/utils/compile-rules.js.
  *
- * The stamp used to be the @omega.js/backend package version, so every release
- * rewrote every consumer's rules files on the next dev boot and dirtied their
- * tree for nothing. It is now RULES_VERSION, a constant that moves only when
- * the generated rule semantics move.
- *
- * Since [#255](https://github.com/Omega-JS-Stack/omega/issues/255) the two
- * rules files carry it differently: `database.rules.json` still regenerates a
- * marker block, while `firestore.rules` is COMPILED and the stamp rides the
- * generated artifact's header. Both read the same constant, whose one home is
- * the compiler (src/cli/utils/compile-rules.js).
- *
- * Run: npx omega test backend:cli/rules-version
+ * Run (from packages/backend): npm test -- test/cli/rules-version.test.js
  */
 const fs = require('fs');
 const path = require('path');
@@ -21,7 +14,8 @@ const jetpack = require('fs-jetpack');
 const targetChecks = require('../../dist/cli/utils/target-checks.js');
 const { RULES_VERSION } = targetChecks;
 const { BRAND_RULES_SEED, compileRules } = require('../../dist/cli/utils/compile-rules.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const SETUP_SOURCE = path.join(__dirname, '..', '..', 'dist', 'cli', 'utils', 'target-checks.js');
 const COMPILER_SOURCE = path.join(__dirname, '..', '..', 'dist', 'cli', 'utils', 'compile-rules.js');
@@ -45,60 +39,43 @@ function generateRules() {
   return main.default;
 }
 
-module.exports = defineCases({
-  description: 'Generated rules stamp: the rules schema version, not the package version',
-  type: 'group',
+describe('Generated rules stamp: the rules schema version, not the package version', () => {
+  test('the-realtime-marker-block-carries-the-schema-version-stamp', async () => {
+    const generated = generateRules();
+    const stamp = `// ========== OMEGA Rules (v${RULES_VERSION}) ==========`;
 
-  tests: [
-    {
-      name: 'the-realtime-marker-block-carries-the-schema-version-stamp',
-      async run({ expect }) {
-        const generated = generateRules();
-        const stamp = `// ========== OMEGA Rules (v${RULES_VERSION}) ==========`;
+    assert.strictEqual(typeof RULES_VERSION, 'string', 'RULES_VERSION must be exported by the generator');
+    assert.strictEqual(generated.databaseRulesWhole.includes(stamp), true, `database.rules.json must carry ${stamp}`);
+    assert.strictEqual(generated.databaseRulesWhole.includes('(v0.0.0)'), false, 'the template placeholder must be replaced');
+  });
 
-        expect(typeof RULES_VERSION, 'RULES_VERSION must be exported by the generator').toBe('string');
-        expect(generated.databaseRulesWhole.includes(stamp), `database.rules.json must carry ${stamp}`).toBe(true);
-        expect(generated.databaseRulesWhole.includes('(v0.0.0)'), 'the template placeholder must be replaced').toBe(false);
-      },
-    },
+  test('the-compiled-firestore-artifact-stamps-the-same-constant', async () => {
+    const { compiled } = compileRules({ brandSource: jetpack.read(BRAND_RULES_SEED) });
 
-    {
-      name: 'the-compiled-firestore-artifact-stamps-the-same-constant',
-      async run({ expect }) {
-        const { compiled } = compileRules({ brandSource: jetpack.read(BRAND_RULES_SEED) });
+    assert.strictEqual(compiled.includes(`rules schema v${RULES_VERSION}`), true, `the compiled artifact must carry the v${RULES_VERSION} stamp`);
+    assert.strictEqual(compiled.includes('OMEGA Rules (v'), false, 'the compiled model carries no marker block');
+  });
 
-        expect(compiled.includes(`rules schema v${RULES_VERSION}`), `the compiled artifact must carry the v${RULES_VERSION} stamp`).toBe(true);
-        expect(compiled.includes('OMEGA Rules (v'), 'the compiled model carries no marker block').toBe(false);
-      },
-    },
+  test('the-stamp-never-reads-the-package-version', async () => {
+    const generated = generateRules();
+    const { compiled } = compileRules({ brandSource: jetpack.read(BRAND_RULES_SEED) });
 
-    {
-      name: 'the-stamp-never-reads-the-package-version',
-      async run({ expect }) {
-        const generated = generateRules();
-        const { compiled } = compileRules({ brandSource: jetpack.read(BRAND_RULES_SEED) });
+    assert.strictEqual(generated.databaseRulesWhole.includes(PACKAGE_VERSION_SENTINEL), false, 'database.rules.json must not stamp the package version');
+    assert.strictEqual(compiled.includes(PACKAGE_VERSION_SENTINEL), false, 'the compiled artifact must not stamp the package version');
+    assert.strictEqual(fs.readFileSync(COMPILER_SOURCE, 'utf8').includes("package.json').version"), false, 'the compiler must not read the package version');
+  });
 
-        expect(generated.databaseRulesWhole.includes(PACKAGE_VERSION_SENTINEL), 'database.rules.json must not stamp the package version').toBe(false);
-        expect(compiled.includes(PACKAGE_VERSION_SENTINEL), 'the compiled artifact must not stamp the package version').toBe(false);
-        expect(fs.readFileSync(COMPILER_SOURCE, 'utf8').includes("package.json').version"), 'the compiler must not read the package version').toBe(false);
-      },
-    },
+  test('the-target-check-expects-the-same-stamp', async () => {
+    // Source-level: the check lives inside runTargetChecks(), which needs a
+    // real project to execute. If it drifts back to the package version it
+    // never matches what the generator writes, and the checks rewrite
+    // database.rules.json on every single boot, the exact churn this pins.
+    const source = fs.readFileSync(SETUP_SOURCE, 'utf8');
+    const line = source.split('\n').find((l) => l.includes('rulesVersionRegex ='));
 
-    {
-      name: 'the-target-check-expects-the-same-stamp',
-      async run({ expect }) {
-        // Source-level: the check lives inside runTargetChecks(), which needs a
-        // real project to execute. If it drifts back to the package version it
-        // never matches what the generator writes, and the checks rewrite
-        // database.rules.json on every single boot, the exact churn this pins.
-        const source = fs.readFileSync(SETUP_SOURCE, 'utf8');
-        const line = source.split('\n').find((l) => l.includes('rulesVersionRegex ='));
-
-        expect(!!line, 'the rulesVersionRegex assignment must exist in target-checks.js').toBe(true);
-        expect(line.includes('RULES_VERSION'), 'the version check must build its regex from RULES_VERSION').toBe(true);
-        expect(line.includes('self.default.version'), 'the version check must not read the package version').toBe(false);
-        expect(/RULES_VERSION.*require\('\.\/compile-rules'\)/.test(source), 'RULES_VERSION must come from the compiler, not a second copy').toBe(true);
-      },
-    },
-  ],
+    assert.strictEqual(!!line, true, 'the rulesVersionRegex assignment must exist in target-checks.js');
+    assert.strictEqual(line.includes('RULES_VERSION'), true, 'the version check must build its regex from RULES_VERSION');
+    assert.strictEqual(line.includes('self.default.version'), false, 'the version check must not read the package version');
+    assert.strictEqual(/RULES_VERSION.*require\('\.\/compile-rules'\)/.test(source), true, 'RULES_VERSION must come from the compiler, not a second copy');
+  });
 });

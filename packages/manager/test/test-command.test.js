@@ -545,16 +545,16 @@ describe('test-command', () => {
     assert.strictEqual(code, undefined, 'a target with no such lane is not a failure');
   });
 
-  test('every test flag the root does not own reaches the target after --: --layer, --filter, --offline, an unknown one', async () => {
+  test('every test flag the root does not own reaches the target after --: --layer, --filter, an unknown one', async () => {
     const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
     const { brand } = stageBrand({ extension: true });
-    const { _: positionals, ...flags } = require('@omega.js/devkit/argv').parseArgv(['test', '--layer=background', '--filter=x', '--key=X', '--offline'], { booleans: BOOLEAN_FLAGS });
+    const { _: positionals, ...flags } = require('@omega.js/devkit/argv').parseArgv(['test', '--layer=background', '--filter=x', '--key=X'], { booleans: BOOLEAN_FLAGS });
     const code = await runTestCommand(brand, positionals.slice(1), flags);
 
     const extension = readCalls(brand).find((call) => call.name === 'extension');
     assert.ok(extension, 'the extension target ran');
     assert.strictEqual(extension.argv[0], 'test');
-    assert.deepStrictEqual([...extension.argv.slice(1)].sort(), ['--filter=x', '--key=X', '--layer=background', '--offline'], 'a layer pick from the root is never silently the full run');
+    assert.deepStrictEqual([...extension.argv.slice(1)].sort(), ['--filter=x', '--key=X', '--layer=background'], 'a layer pick from the root is never silently the full run');
     assert.strictEqual(code, undefined);
   });
 
@@ -679,21 +679,21 @@ describe('test-command', () => {
     }
   });
 
-  test('`omega test --offline mgr:` parses as a value-less flag and still carries the scope', async () => {
+  test('`omega test --offline mgr:`: a gone value-less flag keeps the scope and is refused by name; nothing ran', async () => {
     const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
-    const argv = require('@omega.js/devkit/argv').parseArgv(['test', '--offline', 'mgr:'], { booleans: BOOLEAN_FLAGS });
+    const { parseArgv } = require('@omega.js/devkit/argv');
 
-    assert.strictEqual(argv.offline, true, 'undeclared, the scope is read as the flag\'s value');
-    assert.deepStrictEqual(argv._, ['test', 'mgr:'], 'the scope stayed a positional');
+    for (const flag of ['offline', 'seed-campaigns']) {
+      const argv = parseArgv(['test', `--${flag}`, 'mgr:'], { booleans: BOOLEAN_FLAGS });
+      assert.deepStrictEqual(argv._, ['test', 'mgr:'], `--${flag} took no value, so the scope stayed a positional`);
 
-    const { brand } = stageBrand();
-    const { _: positionals, ...flags } = argv;
-    await runTestCommand(brand, positionals.slice(1), flags);
-
-    const calls = readCalls(brand);
-    assert.strictEqual(calls.length, 2);
-    for (const call of calls) {
-      assert.deepStrictEqual([...call.argv].sort(), ['--offline', 'mgr:', 'test'], `${call.name} hears the flag and the scope`);
+      const { brand } = stageBrand();
+      await assert.rejects(runTestCommand(brand, argv._.slice(1), { [flag]: argv[flag] }), (error) => {
+        assert.strictEqual(error.refusal, true, 'a refusal prints its message alone (no stack)');
+        assert.match(error.message, new RegExp(`refuses --${flag}`));
+        return true;
+      });
+      assert.deepStrictEqual(readCalls(brand), [], `--${flag} reached no target`);
     }
   });
 

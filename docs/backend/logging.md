@@ -54,7 +54,7 @@ Every verb attaches it through `BaseCommand#attachVerbLog(verb)` for the `logs/`
 
 ## What gets captured
 
-`npx omega test` writes one test log, `logs/test.log`: the verb's own lines plus the runner child's whole output, which flows through the verb's streams. The runner child writes no `dist/` file of its own. When the run starts its own emulator, the emulator's traffic also lands in `dist/emulator.log` (it delegates to the emulator command).
+`npx omega test` writes one test log, `logs/test.log`: the verb's own lines plus the kit's runner's whole output, which flows through the verb's streams. The runner writes no `dist/` file of its own. When the run starts its own emulator, the emulator's traffic also lands in `dist/emulator.log` (it delegates to the emulator command).
 
 All files are gitignored (`logs/` as a directory, `dist/` output via `*.log`). Reset sentinels (`*.log.reset`), the watch trigger file, and `test-mode.json` live separately in `<projectDir>/.temp/` — they're transient internal signals with no debugging value.
 

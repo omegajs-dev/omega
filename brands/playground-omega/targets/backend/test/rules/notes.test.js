@@ -7,135 +7,95 @@
  * Seeded through the Admin SDK (rules bypassed), then exercised as the notes
  * personas test/_init.js declares.
  *
- * Run (from this target): npx omega test rules/notes
+ * Run (from this target): npx omega test test/rules/notes.test.js
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { defineCases } = require('@omega.js/backend/test');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, steps } = require('@omega.js/backend/test');
 
 const NOTE = 'notes/rules-note';
 
 // The compiled artifact firebase.json points the emulator at
 const COMPILED_RULES = path.join(__dirname, '..', '..', 'dist', 'firestore.rules');
 
-module.exports = defineCases({
-  description: 'Firestore rules for notes and the user notes counter',
-  type: 'suite',
-  timeout: 30000,
+describe('Firestore rules for notes and the user notes counter', () => {
+  const step = steps();
 
-  tests: [
-    {
-      name: 'seed-a-note',
+  test('seed-a-note', step(async () => {
+    const { accounts, firestore } = await emulator();
+    const owner = accounts['notes-owner'].uid;
 
-      async run({ firestore, accounts }) {
-        const owner = accounts['notes-owner'].uid;
+    await firestore.set(NOTE, { id: 'rules-note', owner, text: 'Rules' });
+  }));
 
-        await firestore.set(NOTE, { id: 'rules-note', owner, text: 'Rules' });
-      },
-    },
+  test('the-owner-reads-the-note', step(async () => {
+    const { rules } = await emulator();
+    await rules.expectSuccess(rules.asAccount('notes-owner').doc(NOTE).get());
+  }));
 
-    {
-      name: 'the-owner-reads-the-note',
+  test('another-account-cannot-read-the-note', step(async () => {
+    const { rules } = await emulator();
+    await rules.expectFailure(rules.asAccount('notes-other').doc(NOTE).get());
+  }));
 
-      async run({ rules }) {
-        await rules.expectSuccess(rules.asAccount('notes-owner').doc(NOTE).get());
-      },
-    },
+  test('a-signed-out-visitor-cannot-read-the-note', step(async () => {
+    const { rules } = await emulator();
+    await rules.expectFailure(rules.asAnonymous().doc(NOTE).get());
+  }));
 
-    {
-      name: 'another-account-cannot-read-the-note',
+  test('the-owner-creates-a-note-in-their-own-name', step(async () => {
+    const { accounts, rules } = await emulator();
+    const owner = accounts['notes-owner'].uid;
 
-      async run({ rules }) {
-        await rules.expectFailure(rules.asAccount('notes-other').doc(NOTE).get());
-      },
-    },
+    await rules.expectSuccess(
+      rules.asAccount('notes-owner').doc('notes/rules-own').set({ id: 'rules-own', owner, text: 'Mine' }),
+    );
+  }));
 
-    {
-      name: 'a-signed-out-visitor-cannot-read-the-note',
+  test('nobody-creates-a-note-in-another-accounts-name', step(async () => {
+    const { accounts, rules } = await emulator();
+    const victim = accounts['notes-owner'].uid;
 
-      async run({ rules }) {
-        await rules.expectFailure(rules.asAnonymous().doc(NOTE).get());
-      },
-    },
+    await rules.expectFailure(
+      rules.asAccount('notes-other').doc('notes/rules-forged').set({ id: 'rules-forged', owner: victim, text: 'Forged' }),
+    );
+  }));
 
-    {
-      name: 'the-owner-creates-a-note-in-their-own-name',
+  test('the-owner-cannot-hand-the-note-to-another-account', step(async () => {
+    const { accounts, rules } = await emulator();
+    await rules.expectFailure(
+      rules.asAccount('notes-owner').doc(NOTE).update({ owner: accounts['notes-other'].uid }),
+    );
+  }));
 
-      async run({ rules, accounts }) {
-        const owner = accounts['notes-owner'].uid;
+  test('another-account-cannot-delete-the-note', step(async () => {
+    const { rules } = await emulator();
+    await rules.expectFailure(rules.asAccount('notes-other').doc(NOTE).delete());
+  }));
 
-        await rules.expectSuccess(
-          rules.asAccount('notes-owner').doc('notes/rules-own').set({ id: 'rules-own', owner, text: 'Mine' }),
-        );
-      },
-    },
+  test('the-owner-deletes-the-note', step(async () => {
+    const { rules } = await emulator();
+    await rules.expectSuccess(rules.asAccount('notes-owner').doc(NOTE).delete());
+  }));
 
-    {
-      name: 'nobody-creates-a-note-in-another-accounts-name',
+  test('the-owner-cannot-write-their-notes-counter', step(async () => {
+    const { accounts, rules } = await emulator();
+    const userPath = `users/${accounts['notes-owner'].uid}`;
 
-      async run({ rules, accounts }) {
-        const victim = accounts['notes-owner'].uid;
+    await rules.expectFailure(rules.asAccount('notes-owner').doc(userPath).update({ notes: { created: 999 } }));
+  }));
 
-        await rules.expectFailure(
-          rules.asAccount('notes-other').doc('notes/rules-forged').set({ id: 'rules-forged', owner: victim, text: 'Forged' }),
-        );
-      },
-    },
+  test('the-owner-still-writes-another-own-field', step(async () => {
+    const { accounts, rules } = await emulator();
+    const userPath = `users/${accounts['notes-owner'].uid}`;
 
-    {
-      name: 'the-owner-cannot-hand-the-note-to-another-account',
+    await rules.expectSuccess(rules.asAccount('notes-owner').doc(userPath).update({ 'personal.name.first': 'Noted' }));
+  }));
 
-      async run({ rules, accounts }) {
-        await rules.expectFailure(
-          rules.asAccount('notes-owner').doc(NOTE).update({ owner: accounts['notes-other'].uid }),
-        );
-      },
-    },
+  test('notes-stats-is-gone-from-the-compiled-rules', step(async () => {
+    const compiled = fs.readFileSync(COMPILED_RULES, 'utf8');
 
-    {
-      name: 'another-account-cannot-delete-the-note',
-
-      async run({ rules }) {
-        await rules.expectFailure(rules.asAccount('notes-other').doc(NOTE).delete());
-      },
-    },
-
-    {
-      name: 'the-owner-deletes-the-note',
-
-      async run({ rules }) {
-        await rules.expectSuccess(rules.asAccount('notes-owner').doc(NOTE).delete());
-      },
-    },
-
-    {
-      name: 'the-owner-cannot-write-their-notes-counter',
-
-      async run({ rules, accounts }) {
-        const userPath = `users/${accounts['notes-owner'].uid}`;
-
-        await rules.expectFailure(rules.asAccount('notes-owner').doc(userPath).update({ notes: { created: 999 } }));
-      },
-    },
-
-    {
-      name: 'the-owner-still-writes-another-own-field',
-
-      async run({ rules, accounts }) {
-        const userPath = `users/${accounts['notes-owner'].uid}`;
-
-        await rules.expectSuccess(rules.asAccount('notes-owner').doc(userPath).update({ 'personal.name.first': 'Noted' }));
-      },
-    },
-
-    {
-      name: 'notes-stats-is-gone-from-the-compiled-rules',
-
-      async run({ expect }) {
-        const compiled = fs.readFileSync(COMPILED_RULES, 'utf8');
-
-        expect(/match\s+\/notes-stats\//.test(compiled), 'the sibling counter collection still has a rule').toBe(false);
-      },
-    },
-  ],
+    assert.strictEqual(/match\s+\/notes-stats\//.test(compiled), false, 'the sibling counter collection still has a rule');
+  }));
 });

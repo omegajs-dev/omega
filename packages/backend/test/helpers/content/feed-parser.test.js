@@ -2,13 +2,12 @@
  * Test: content/feed-parser
  * Unit tests for the RSS 2.0, Atom 1.0, and JSON Feed parser + article content extractor.
  *
- * Run: npx omega test helpers/content/feed-parser
- *
  * Pure function tests (parseFeed, stripHtml, extractElement) — required
  * directly and called with plain inputs. NOT a mock.
  */
 const { parseFeed, stripHtml, extractTextFromHtml } = require('../../../dist/omega/libraries/content/feed-parser.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 // --- Sample feeds for testing ---
 
@@ -113,417 +112,280 @@ const RSSAPP_FORMAT = JSON.stringify({
   ],
 });
 
-module.exports = defineCases({
-  description: 'content/feed-parser',
-  type: 'group',
+describe('content/feed-parser', () => {
+  // ============================
+  // RSS 2.0 PARSING
+  // ============================
+  test('rss-parses-standard-items', async () => {
+    const { items } = parseFeed(RSS_FULL);
+    assert.strictEqual(items.length, 2, 'should parse 2 items');
+    assert.strictEqual(items[0].title, 'First Article Title');
+    assert.strictEqual(items[1].title, 'Second Article Title');
+  });
 
-  tests: [
-    // ============================
-    // RSS 2.0 PARSING
-    // ============================
-    {
-      name: 'rss-parses-standard-items',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_FULL);
-        expect(items.length, 'should parse 2 items').toBe(2);
-        expect(items[0].title).toBe('First Article Title');
-        expect(items[1].title).toBe('Second Article Title');
-      },
-    },
+  test('rss-extracts-guid-as-id', async () => {
+    const { items } = parseFeed(RSS_FULL);
+    assert.strictEqual(items[0].id, 'https://example.com/article-1', 'text guid');
+    assert.strictEqual(items[1].id, 'article-2-id', 'guid with isPermaLink attr');
+  });
 
-    {
-      name: 'rss-extracts-guid-as-id',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_FULL);
-        expect(items[0].id, 'text guid').toBe('https://example.com/article-1');
-        expect(items[1].id, 'guid with isPermaLink attr').toBe('article-2-id');
-      },
-    },
+  test('rss-extracts-link-as-url', async () => {
+    const { items } = parseFeed(RSS_FULL);
+    assert.strictEqual(items[0].url, 'https://example.com/article-1');
+    assert.strictEqual(items[1].url, 'https://example.com/article-2');
+  });
 
-    {
-      name: 'rss-extracts-link-as-url',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_FULL);
-        expect(items[0].url).toBe('https://example.com/article-1');
-        expect(items[1].url).toBe('https://example.com/article-2');
-      },
-    },
+  test('rss-extracts-description-as-summary', async () => {
+    const { items } = parseFeed(RSS_FULL);
+    assert.strictEqual(items[0].summary, 'Short description of the first article.');
+  });
 
-    {
-      name: 'rss-extracts-description-as-summary',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_FULL);
-        expect(items[0].summary).toBe('Short description of the first article.');
-      },
-    },
+  test('rss-extracts-content-encoded-as-content', async () => {
+    const { items } = parseFeed(RSS_FULL);
+    assert.ok(items[0].content.includes('Full content of the first article'), 'has content:encoded text');
+    assert.ok(!items[0].content.includes('<p>'), 'HTML stripped from content');
+  });
 
-    {
-      name: 'rss-extracts-content-encoded-as-content',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_FULL);
-        expect(items[0].content.includes('Full content of the first article'), 'has content:encoded text').toBeTruthy();
-        expect(!items[0].content.includes('<p>'), 'HTML stripped from content').toBeTruthy();
-      },
-    },
+  test('rss-falls-back-to-description-when-no-content-encoded', async () => {
+    const { items } = parseFeed(RSS_FULL);
+    assert.strictEqual(items[1].content, 'Short description of the second article.');
+  });
 
-    {
-      name: 'rss-falls-back-to-description-when-no-content-encoded',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_FULL);
-        expect(items[1].content).toBe('Short description of the second article.');
-      },
-    },
+  test('rss-extracts-pubdate', async () => {
+    const { items } = parseFeed(RSS_FULL);
+    assert.strictEqual(items[0].publishedAt, 'Mon, 16 Jun 2025 10:00:00 GMT');
+  });
 
-    {
-      name: 'rss-extracts-pubdate',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_FULL);
-        expect(items[0].publishedAt).toBe('Mon, 16 Jun 2025 10:00:00 GMT');
-      },
-    },
+  test('rss-handles-missing-optional-fields', async () => {
+    const { items } = parseFeed(RSS_MINIMAL);
+    assert.strictEqual(items.length, 1);
+    assert.strictEqual(items[0].title, 'Only Title');
+    assert.strictEqual(items[0].url, 'https://example.com/only');
+    assert.strictEqual(items[0].summary, '', 'no description');
+    assert.strictEqual(items[0].publishedAt, '', 'no pubDate');
+  });
 
-    {
-      name: 'rss-handles-missing-optional-fields',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_MINIMAL);
-        expect(items.length).toBe(1);
-        expect(items[0].title).toBe('Only Title');
-        expect(items[0].url).toBe('https://example.com/only');
-        expect(items[0].summary, 'no description').toBe('');
-        expect(items[0].publishedAt, 'no pubDate').toBe('');
-      },
-    },
+  test('rss-preserves-item-order', async () => {
+    const { items } = parseFeed(RSS_FULL);
+    assert.strictEqual(items[0].title, 'First Article Title', 'first item is first');
+    assert.strictEqual(items[1].title, 'Second Article Title', 'second item is second');
+  });
 
-    {
-      name: 'rss-preserves-item-order',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_FULL);
-        expect(items[0].title, 'first item is first').toBe('First Article Title');
-        expect(items[1].title, 'second item is second').toBe('Second Article Title');
-      },
-    },
+  test('rss-empty-channel-returns-empty-items', async () => {
+    const { items } = parseFeed(RSS_EMPTY_CHANNEL);
+    assert.strictEqual(items.length, 0);
+  });
 
-    {
-      name: 'rss-empty-channel-returns-empty-items',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_EMPTY_CHANNEL);
-        expect(items.length).toBe(0);
-      },
-    },
+  // ============================
+  // ATOM 1.0 PARSING
+  // ============================
+  test('atom-parses-standard-entries', async () => {
+    const { items } = parseFeed(ATOM_FULL);
+    assert.strictEqual(items.length, 2, 'should parse 2 entries');
+    assert.strictEqual(items[0].title, 'Atom Entry One');
+  });
 
-    // ============================
-    // ATOM 1.0 PARSING
-    // ============================
-    {
-      name: 'atom-parses-standard-entries',
-      async run({ expect }) {
-        const { items } = parseFeed(ATOM_FULL);
-        expect(items.length, 'should parse 2 entries').toBe(2);
-        expect(items[0].title).toBe('Atom Entry One');
-      },
-    },
+  test('atom-extracts-id', async () => {
+    const { items } = parseFeed(ATOM_FULL);
+    assert.strictEqual(items[0].id, 'urn:uuid:entry-1');
+    assert.strictEqual(items[1].id, 'urn:uuid:entry-2');
+  });
 
-    {
-      name: 'atom-extracts-id',
-      async run({ expect }) {
-        const { items } = parseFeed(ATOM_FULL);
-        expect(items[0].id).toBe('urn:uuid:entry-1');
-        expect(items[1].id).toBe('urn:uuid:entry-2');
-      },
-    },
+  test('atom-picks-alternate-link-href', async () => {
+    const { items } = parseFeed(ATOM_FULL);
+    assert.strictEqual(items[0].url, 'https://example.com/atom-1', 'picks rel=alternate over enclosure');
+  });
 
-    {
-      name: 'atom-picks-alternate-link-href',
-      async run({ expect }) {
-        const { items } = parseFeed(ATOM_FULL);
-        expect(items[0].url, 'picks rel=alternate over enclosure').toBe('https://example.com/atom-1');
-      },
-    },
+  test('atom-falls-back-to-first-link-when-no-rel', async () => {
+    const { items } = parseFeed(ATOM_FULL);
+    assert.strictEqual(items[1].url, 'https://example.com/atom-2', 'link without rel');
+  });
 
-    {
-      name: 'atom-falls-back-to-first-link-when-no-rel',
-      async run({ expect }) {
-        const { items } = parseFeed(ATOM_FULL);
-        expect(items[1].url, 'link without rel').toBe('https://example.com/atom-2');
-      },
-    },
+  test('atom-extracts-summary-and-content', async () => {
+    const { items } = parseFeed(ATOM_FULL);
+    assert.strictEqual(items[0].summary, 'Summary of entry one.');
+    assert.strictEqual(items[0].content, 'Full content of entry one.');
+  });
 
-    {
-      name: 'atom-extracts-summary-and-content',
-      async run({ expect }) {
-        const { items } = parseFeed(ATOM_FULL);
-        expect(items[0].summary).toBe('Summary of entry one.');
-        expect(items[0].content).toBe('Full content of entry one.');
-      },
-    },
+  test('atom-extracts-published-or-updated', async () => {
+    const { items } = parseFeed(ATOM_FULL);
+    assert.strictEqual(items[0].publishedAt, '2025-06-16T10:00:00Z', 'published');
+    assert.strictEqual(items[1].publishedAt, '2025-06-17T12:00:00Z', 'updated fallback');
+  });
 
-    {
-      name: 'atom-extracts-published-or-updated',
-      async run({ expect }) {
-        const { items } = parseFeed(ATOM_FULL);
-        expect(items[0].publishedAt, 'published').toBe('2025-06-16T10:00:00Z');
-        expect(items[1].publishedAt, 'updated fallback').toBe('2025-06-17T12:00:00Z');
-      },
-    },
+  test('atom-empty-feed-returns-empty-items', async () => {
+    const { items } = parseFeed(ATOM_EMPTY);
+    assert.strictEqual(items.length, 0);
+  });
 
-    {
-      name: 'atom-empty-feed-returns-empty-items',
-      async run({ expect }) {
-        const { items } = parseFeed(ATOM_EMPTY);
-        expect(items.length).toBe(0);
-      },
-    },
+  // ============================
+  // JSON FEED PARSING
+  // ============================
+  test('json-parses-standard-items', async () => {
+    const { items } = parseFeed(JSON_FEED);
+    assert.strictEqual(items.length, 2);
+    assert.strictEqual(items[0].title, 'JSON Article One');
+    assert.strictEqual(items[1].title, 'JSON Article Two');
+  });
 
-    // ============================
-    // JSON FEED PARSING
-    // ============================
-    {
-      name: 'json-parses-standard-items',
-      async run({ expect }) {
-        const { items } = parseFeed(JSON_FEED);
-        expect(items.length).toBe(2);
-        expect(items[0].title).toBe('JSON Article One');
-        expect(items[1].title).toBe('JSON Article Two');
-      },
-    },
+  test('json-extracts-id-and-url', async () => {
+    const { items } = parseFeed(JSON_FEED);
+    assert.strictEqual(items[0].id, 'json-1');
+    assert.strictEqual(items[0].url, 'https://example.com/json-1');
+  });
 
-    {
-      name: 'json-extracts-id-and-url',
-      async run({ expect }) {
-        const { items } = parseFeed(JSON_FEED);
-        expect(items[0].id).toBe('json-1');
-        expect(items[0].url).toBe('https://example.com/json-1');
-      },
-    },
+  test('json-prefers-content-html-over-content-text', async () => {
+    const { items } = parseFeed(JSON_FEED);
+    assert.strictEqual(items[0].content, '<p>Full HTML content.</p>');
+  });
 
-    {
-      name: 'json-prefers-content-html-over-content-text',
-      async run({ expect }) {
-        const { items } = parseFeed(JSON_FEED);
-        expect(items[0].content).toBe('<p>Full HTML content.</p>');
-      },
-    },
+  test('json-falls-back-to-content-text', async () => {
+    const { items } = parseFeed(JSON_FEED);
+    assert.strictEqual(items[1].content, 'Second article text.');
+  });
 
-    {
-      name: 'json-falls-back-to-content-text',
-      async run({ expect }) {
-        const { items } = parseFeed(JSON_FEED);
-        expect(items[1].content).toBe('Second article text.');
-      },
-    },
+  test('json-extracts-dates', async () => {
+    const { items } = parseFeed(JSON_FEED);
+    assert.strictEqual(items[0].publishedAt, '2025-06-16T10:00:00Z', 'date_published');
+    assert.strictEqual(items[1].publishedAt, '2025-06-17T12:00:00Z', 'date_modified fallback');
+  });
 
-    {
-      name: 'json-extracts-dates',
-      async run({ expect }) {
-        const { items } = parseFeed(JSON_FEED);
-        expect(items[0].publishedAt, 'date_published').toBe('2025-06-16T10:00:00Z');
-        expect(items[1].publishedAt, 'date_modified fallback').toBe('2025-06-17T12:00:00Z');
-      },
-    },
+  test('json-handles-rssapp-format', async () => {
+    const { items } = parseFeed(RSSAPP_FORMAT);
+    assert.strictEqual(items.length, 1);
+    assert.strictEqual(items[0].title, 'RSS.app Item');
+    assert.strictEqual(items[0].content, 'Content from RSS.app feed.');
+  });
 
-    {
-      name: 'json-handles-rssapp-format',
-      async run({ expect }) {
-        const { items } = parseFeed(RSSAPP_FORMAT);
-        expect(items.length).toBe(1);
-        expect(items[0].title).toBe('RSS.app Item');
-        expect(items[0].content).toBe('Content from RSS.app feed.');
-      },
-    },
+  test('json-empty-items-returns-empty', async () => {
+    const { items } = parseFeed(JSON.stringify({ items: [] }));
+    assert.strictEqual(items.length, 0);
+  });
 
-    {
-      name: 'json-empty-items-returns-empty',
-      async run({ expect }) {
-        const { items } = parseFeed(JSON.stringify({ items: [] }));
-        expect(items.length).toBe(0);
-      },
-    },
+  // ============================
+  // EDGE CASES
+  // ============================
+  test('returns-empty-for-null-input', async () => {
+    assert.deepStrictEqual(parseFeed(null), { items: [] });
+  });
 
-    // ============================
-    // EDGE CASES
-    // ============================
-    {
-      name: 'returns-empty-for-null-input',
-      async run({ expect }) {
-        expect(parseFeed(null)).toEqual({ items: [] });
-      },
-    },
+  test('returns-empty-for-undefined-input', async () => {
+    assert.deepStrictEqual(parseFeed(undefined), { items: [] });
+  });
 
-    {
-      name: 'returns-empty-for-undefined-input',
-      async run({ expect }) {
-        expect(parseFeed(undefined)).toEqual({ items: [] });
-      },
-    },
+  test('returns-empty-for-empty-string', async () => {
+    assert.deepStrictEqual(parseFeed(''), { items: [] });
+  });
 
-    {
-      name: 'returns-empty-for-empty-string',
-      async run({ expect }) {
-        expect(parseFeed('')).toEqual({ items: [] });
-      },
-    },
+  test('returns-empty-for-invalid-xml', async () => {
+    const { items } = parseFeed('<not<valid>xml');
+    assert.strictEqual(items.length, 0);
+  });
 
-    {
-      name: 'returns-empty-for-invalid-xml',
-      async run({ expect }) {
-        const { items } = parseFeed('<not<valid>xml');
-        expect(items.length).toBe(0);
-      },
-    },
+  test('returns-empty-for-non-feed-json', async () => {
+    const { items } = parseFeed(JSON.stringify({ data: [1, 2, 3] }));
+    assert.strictEqual(items.length, 0);
+  });
 
-    {
-      name: 'returns-empty-for-non-feed-json',
-      async run({ expect }) {
-        const { items } = parseFeed(JSON.stringify({ data: [1, 2, 3] }));
-        expect(items.length).toBe(0);
-      },
-    },
+  test('returns-empty-for-plain-text', async () => {
+    const { items } = parseFeed('just some plain text content');
+    assert.strictEqual(items.length, 0);
+  });
 
-    {
-      name: 'returns-empty-for-plain-text',
-      async run({ expect }) {
-        const { items } = parseFeed('just some plain text content');
-        expect(items.length).toBe(0);
-      },
-    },
+  test('handles-bom-prefix', async () => {
+    const withBom = `﻿${RSS_MINIMAL}`;
+    const { items } = parseFeed(withBom);
+    assert.strictEqual(items.length, 1, 'BOM does not break parsing');
+    assert.strictEqual(items[0].title, 'Only Title');
+  });
 
-    {
-      name: 'handles-bom-prefix',
-      async run({ expect }) {
-        const withBom = '﻿' + RSS_MINIMAL;
-        const { items } = parseFeed(withBom);
-        expect(items.length, 'BOM does not break parsing').toBe(1);
-        expect(items[0].title).toBe('Only Title');
-      },
-    },
+  test('handles-namespace-prefixed-elements', async () => {
+    const { items } = parseFeed(RSS_FULL);
+    assert.ok(items[0].content.includes('Full content'), 'content:encoded parsed despite namespace');
+  });
 
-    {
-      name: 'handles-namespace-prefixed-elements',
-      async run({ expect }) {
-        const { items } = parseFeed(RSS_FULL);
-        expect(items[0].content.includes('Full content'), 'content:encoded parsed despite namespace').toBeTruthy();
-      },
-    },
+  test('truncates-long-content', async () => {
+    const longContent = 'x'.repeat(20000);
+    const feed = JSON.stringify({
+      items: [{ id: '1', title: 'Long', url: 'https://example.com', content_text: longContent }],
+    });
+    const { items } = parseFeed(feed);
+    assert.ok(items[0].content.length <= 1024 * 14, 'content truncated to 14KB');
+  });
 
-    {
-      name: 'truncates-long-content',
-      async run({ expect }) {
-        const longContent = 'x'.repeat(20000);
-        const feed = JSON.stringify({
-          items: [{ id: '1', title: 'Long', url: 'https://example.com', content_text: longContent }],
-        });
-        const { items } = parseFeed(feed);
-        expect(items[0].content.length <= 1024 * 14, 'content truncated to 14KB').toBeTruthy();
-      },
-    },
+  test('truncates-long-summary', async () => {
+    const longSummary = 'y'.repeat(1000);
+    const feed = JSON.stringify({
+      items: [{ id: '1', title: 'Long Summary', url: 'https://example.com', summary: longSummary }],
+    });
+    const { items } = parseFeed(feed);
+    assert.ok(items[0].summary.length <= 500, 'summary truncated to 500 chars');
+  });
 
-    {
-      name: 'truncates-long-summary',
-      async run({ expect }) {
-        const longSummary = 'y'.repeat(1000);
-        const feed = JSON.stringify({
-          items: [{ id: '1', title: 'Long Summary', url: 'https://example.com', summary: longSummary }],
-        });
-        const { items } = parseFeed(feed);
-        expect(items[0].summary.length <= 500, 'summary truncated to 500 chars').toBeTruthy();
-      },
-    },
+  // ============================
+  // STRIP HTML
+  // ============================
+  test('stripHtml-removes-tags', async () => {
+    assert.strictEqual(stripHtml('<p>Hello <strong>world</strong></p>'), 'Hello world');
+  });
 
-    // ============================
-    // STRIP HTML
-    // ============================
-    {
-      name: 'stripHtml-removes-tags',
-      async run({ expect }) {
-        expect(stripHtml('<p>Hello <strong>world</strong></p>')).toBe('Hello world');
-      },
-    },
+  test('stripHtml-normalizes-whitespace', async () => {
+    assert.strictEqual(stripHtml('<p>Hello</p>   <p>World</p>'), 'Hello World');
+  });
 
-    {
-      name: 'stripHtml-normalizes-whitespace',
-      async run({ expect }) {
-        expect(stripHtml('<p>Hello</p>   <p>World</p>')).toBe('Hello World');
-      },
-    },
+  test('stripHtml-handles-empty-string', async () => {
+    assert.strictEqual(stripHtml(''), '');
+  });
 
-    {
-      name: 'stripHtml-handles-empty-string',
-      async run({ expect }) {
-        expect(stripHtml('')).toBe('');
-      },
-    },
+  // ============================
+  // EXTRACT TEXT FROM HTML (Cheerio)
+  // ============================
+  test('extractTextFromHtml-extracts-from-article-tag', async () => {
+    const html = '<html><body><nav>Menu</nav><article class="post"><p>Article content</p></article><footer>Footer</footer></body></html>';
+    const text = extractTextFromHtml(html);
+    assert.ok(text.includes('Article content'), 'extracts article text');
+    assert.ok(!text.includes('Menu'), 'nav removed');
+    assert.ok(!text.includes('Footer'), 'footer removed');
+  });
 
-    // ============================
-    // EXTRACT TEXT FROM HTML (Cheerio)
-    // ============================
-    {
-      name: 'extractTextFromHtml-extracts-from-article-tag',
-      async run({ expect }) {
-        const html = '<html><body><nav>Menu</nav><article class="post"><p>Article content</p></article><footer>Footer</footer></body></html>';
-        const text = extractTextFromHtml(html);
-        expect(text.includes('Article content'), 'extracts article text').toBeTruthy();
-        expect(!text.includes('Menu'), 'nav removed').toBeTruthy();
-        expect(!text.includes('Footer'), 'footer removed').toBeTruthy();
-      },
-    },
+  test('extractTextFromHtml-falls-back-to-main', async () => {
+    const html = '<html><body><main><p>Main content</p></main><aside>Sidebar</aside></body></html>';
+    const text = extractTextFromHtml(html);
+    assert.ok(text.includes('Main content'), 'extracts main text');
+    assert.ok(!text.includes('Sidebar'), 'aside removed');
+  });
 
-    {
-      name: 'extractTextFromHtml-falls-back-to-main',
-      async run({ expect }) {
-        const html = '<html><body><main><p>Main content</p></main><aside>Sidebar</aside></body></html>';
-        const text = extractTextFromHtml(html);
-        expect(text.includes('Main content'), 'extracts main text').toBeTruthy();
-        expect(!text.includes('Sidebar'), 'aside removed').toBeTruthy();
-      },
-    },
+  test('extractTextFromHtml-falls-back-to-body', async () => {
+    const html = '<html><body><p>Body content here</p></body></html>';
+    const text = extractTextFromHtml(html);
+    assert.ok(text.includes('Body content here'), 'extracts body text');
+  });
 
-    {
-      name: 'extractTextFromHtml-falls-back-to-body',
-      async run({ expect }) {
-        const html = '<html><body><p>Body content here</p></body></html>';
-        const text = extractTextFromHtml(html);
-        expect(text.includes('Body content here'), 'extracts body text').toBeTruthy();
-      },
-    },
+  test('extractTextFromHtml-strips-scripts-and-styles', async () => {
+    const html = '<html><body><article><script>alert("xss")</script><style>.x{color:red}</style><p>Clean text</p></article></body></html>';
+    const text = extractTextFromHtml(html);
+    assert.ok(text.includes('Clean text'), 'keeps article text');
+    assert.ok(!text.includes('alert'), 'script removed');
+    assert.ok(!text.includes('color'), 'style removed');
+  });
 
-    {
-      name: 'extractTextFromHtml-strips-scripts-and-styles',
-      async run({ expect }) {
-        const html = '<html><body><article><script>alert("xss")</script><style>.x{color:red}</style><p>Clean text</p></article></body></html>';
-        const text = extractTextFromHtml(html);
-        expect(text.includes('Clean text'), 'keeps article text').toBeTruthy();
-        expect(!text.includes('alert'), 'script removed').toBeTruthy();
-        expect(!text.includes('color'), 'style removed').toBeTruthy();
-      },
-    },
+  test('extractTextFromHtml-strips-forms-and-buttons', async () => {
+    const html = '<html><body><article><p>Article text</p><form><input placeholder="Email"><button>Subscribe</button></form></article></body></html>';
+    const text = extractTextFromHtml(html);
+    assert.ok(text.includes('Article text'), 'keeps article text');
+    assert.ok(!text.includes('Subscribe'), 'button removed');
+  });
 
-    {
-      name: 'extractTextFromHtml-strips-forms-and-buttons',
-      async run({ expect }) {
-        const html = '<html><body><article><p>Article text</p><form><input placeholder="Email"><button>Subscribe</button></form></article></body></html>';
-        const text = extractTextFromHtml(html);
-        expect(text.includes('Article text'), 'keeps article text').toBeTruthy();
-        expect(!text.includes('Subscribe'), 'button removed').toBeTruthy();
-      },
-    },
+  test('extractTextFromHtml-strips-ad-classes', async () => {
+    const html = '<html><body><article><p>Real content</p><div class="advertisement">Buy stuff</div><div class="social-share">Share this</div></article></body></html>';
+    const text = extractTextFromHtml(html);
+    assert.ok(text.includes('Real content'), 'keeps article text');
+    assert.ok(!text.includes('Buy stuff'), 'ad removed');
+    assert.ok(!text.includes('Share this'), 'social share removed');
+  });
 
-    {
-      name: 'extractTextFromHtml-strips-ad-classes',
-      async run({ expect }) {
-        const html = '<html><body><article><p>Real content</p><div class="advertisement">Buy stuff</div><div class="social-share">Share this</div></article></body></html>';
-        const text = extractTextFromHtml(html);
-        expect(text.includes('Real content'), 'keeps article text').toBeTruthy();
-        expect(!text.includes('Buy stuff'), 'ad removed').toBeTruthy();
-        expect(!text.includes('Share this'), 'social share removed').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'extractTextFromHtml-returns-empty-for-empty-html',
-      async run({ expect }) {
-        expect(extractTextFromHtml('')).toBe('');
-        expect(extractTextFromHtml('<html><body></body></html>')).toBe('');
-      },
-    },
-  ],
+  test('extractTextFromHtml-returns-empty-for-empty-html', async () => {
+    assert.strictEqual(extractTextFromHtml(''), '');
+    assert.strictEqual(extractTextFromHtml('<html><body></body></html>'), '');
+  });
 });

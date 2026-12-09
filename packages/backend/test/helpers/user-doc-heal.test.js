@@ -15,15 +15,14 @@
  * here — an established account whose doc is deleted — because that is the state
  * the wild produces, and the accounts are IMPORTED so their creationTime is a
  * real one the signup window can be tested on both sides of.
- *
- * Run: npx omega test framework:helpers/user-doc-heal
  */
 
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const onCreate = loadHandler(require.resolve('../../dist/omega/events/auth/on-create.js'));
 const beforeSignIn = loadHandler(require.resolve('../../dist/omega/events/auth/before-signin.js'));
 const { buildUserDoc, healUserDoc, HEAL_TAG } = require('../../dist/omega/libraries/user-doc.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
 
 // The 1st-gen EventContext shape for a user creation — what the trigger hands the
@@ -162,373 +161,345 @@ async function cleanup(omega, uid) {
   await admin.firestore().doc(`users/${uid}`).delete().catch(() => {});
 }
 
-module.exports = defineCases({
-  description: 'a missing user doc heals at sign-in (idempotent, order-proof)',
-  type: 'group',
-  timeout: 60000,
+describe('a missing user doc heals at sign-in (idempotent, order-proof)', () => {
+  test('a-signed-in-user-with-a-doc-is-never-rewritten', async () => {
+    const { accounts, firestore, omega } = await emulator();
+    const uid = accounts.basic.uid;
+    const idToken = await mintIdToken(omega, uid);
 
-  tests: [
-    {
-      name: 'a-signed-in-user-with-a-doc-is-never-rewritten',
-      run: async ({ expect, omega, accounts, firestore }) => {
-        const uid = accounts.basic.uid;
-        const idToken = await mintIdToken(omega, uid);
-
-        // Snapshot AFTER the sign-in that minted the token — the pin is on the
-        // authentication, not on what a sign-in itself is entitled to update.
-        const before = await firestore.get(`users/${uid}`);
-
-        expect(before?.auth?.uid, `precondition: users/${uid} should already exist`).toBeTruthy();
-
-        const ctx = contextFor(omega, idToken);
-        const user = await ctx.authenticate();
-
-        expect(user.authenticated, 'a persona with a doc authenticates').toBe(true);
-        expect(user.auth.uid, 'the authenticated uid is the token subject').toBe(uid);
-
-        const after = await firestore.get(`users/${uid}`);
-
-        expect(after, 'authenticating a user who HAS a doc must write nothing').toEqual(before);
-      },
-    },
-
-    {
-      name: 'a-missing-doc-is-recreated-at-signin',
-      run: async ({ expect, omega, firestore }) => {
-        const uid = '_test-heal-missing-doc';
-
-        try {
-          const authUser = await agedAuthUser(omega, uid);
-          const idToken = await mintIdToken(omega, uid);
-
-          expect(await firestore.get(`users/${uid}`), 'precondition: the doc is missing').toBe(null);
+    // Snapshot AFTER the sign-in that minted the token: the pin is on the
+    // authentication, not on what a sign-in itself is entitled to update.
+    const before = await firestore.get(`users/${uid}`);
 
-          const ctx = contextFor(omega, idToken);
-          const user = await ctx.authenticate();
-
-          expect(user.authenticated, 'the healed caller authenticates on the same request').toBe(true);
-
-          const healed = await firestore.get(`users/${uid}`);
-
-          expect(healed, 'the doc exists again').toBeTruthy();
-          expect(healed.auth.uid, 'the doc carries its uid').toBe(uid);
-          expect(healed.auth.email, 'the doc carries the Auth email').toBe(authUser.email);
-          expect(healed.api?.privateKey, 'the doc carries a generated api key, like a signup doc').toBeTruthy();
-          expect(healed.metadata.tag, 'the doc says out loud that it was healed').toBe(HEAL_TAG);
-
-          // An account this old signed up long ago: re-running the signup flow at
-          // it (welcome emails, affiliate credit, marketing sync) is not a heal
-          expect(healed.flags.signupProcessed, 'a healed account is not sent back through signup').toBe(true);
-
-          // The shape is auth:on-create's, not a second hand-rolled one
-          const born = buildUserDoc({ ctx, user: authUser, tag: 'auth:on-create' });
-
-          expect(shapeOf(healed), 'the healed doc has the shape a signup writes').toEqual(shapeOf(born));
-          expect(healed.metadata.created, 'metadata.created comes from the Auth record').toEqual(born.metadata.created);
-        } finally {
-          await cleanup(omega, uid);
-        }
-      },
-    },
-
-    {
-      name: 'the-doc-a-signin-leaves-behind-is-healed-not-trusted',
-      run: async ({ expect, omega, firestore }) => {
-        const uid = '_test-heal-signin-residue';
-
-        try {
-          const authUser = await agedAuthUser(omega, uid);
-          const idToken = await mintIdToken(omega, uid);
-
-          // The REAL blocking handler every sign-in runs through: it merge-writes
-          // activity onto users/{uid}, so a doc-less account reaches authenticate()
-          // carrying a doc that is not an account.
-          await beforeSignIn({
-            omega: omega,
-            ctx: new Context(omega, {}, { functionName: 'omega_authBeforeSignIn' }),
-            user: authUser,
-            context: SIGNIN_CONTEXT,
-          });
-
-          const residue = await firestore.get(`users/${uid}`);
-
-          expect(residue, 'precondition: the sign-in left a doc').toBeTruthy();
-          expect(residue.auth, 'precondition: that doc is not an account').toBe(undefined);
-
-          const user = await contextFor(omega, idToken).authenticate();
-
-          expect(user.authenticated, 'a caller whose doc is nothing but sign-in residue is healed and authenticated').toBe(true);
-
-          const healed = await firestore.get(`users/${uid}`);
-
-          expect(healed.auth.uid, 'the residue is healed into a real account doc').toBe(uid);
-          expect(healed.activity.geolocation.ip, 'the heal keeps what the sign-in already wrote').toBe(SIGNIN_CONTEXT.ipAddress);
-          expect(healed.api?.privateKey, 'the account gets the api keys it never had').toBeTruthy();
-        } finally {
-          await cleanup(omega, uid);
-        }
-      },
-    },
-
-    {
-      name: 'on-create-then-heal-converges-without-clobbering',
-      run: async ({ expect, omega, firestore }) => {
-        const uid = '_test-heal-race-create-first';
-
-        try {
-          await runOnCreate(omega, await agedAuthUser(omega, uid));
-
-          // Age the doc the way the live database ages one: a leaf the schema
-          // gained after this account signed up. Reshaping those is the manual
-          // users migration's job alone — a heal that finds a real doc must leave
-          // it exactly as it is, drift included.
-          const admin = omega.firebase.admin;
-
-          await admin.firestore().doc(`users/${uid}`)
-            .update({ 'subscription.trial.claimed': admin.firestore.FieldValue.delete() });
-
-          const born = await firestore.get(`users/${uid}`);
-
-          expect(born.metadata.tag, 'precondition: on-create wrote the doc').toBe('auth:on-create');
-          expect(born.subscription.trial.claimed, 'precondition: the doc is missing a schema leaf').toBe(undefined);
-
-          const ctx = new Context(omega, {}, { functionName: 'omega_api' });
-          const returned = await healUserDoc({
-            ctx: ctx,
-            admin: omega.firebase.admin,
-            uid: uid,
-          });
-
-          const after = await firestore.get(`users/${uid}`);
-
-          expect(after, 'a heal arriving second must leave on-create\'s doc exactly as it is').toEqual(born);
-          expect(returned.api.privateKey, 'the heal reports the doc that survived').toBe(born.api.privateKey);
-          expect(after.metadata.tag, 'the tag still names the seam that created it').toBe('auth:on-create');
-        } finally {
-          await cleanup(omega, uid);
-        }
-      },
-    },
-
-    {
-      name: 'heal-then-on-create-converges-without-duplicating',
-      run: async ({ expect, omega, firestore }) => {
-        const uid = '_test-heal-race-heal-first';
-
-        try {
-          // An established account whose doc went missing, healed first
-          const authUser = await agedAuthUser(omega, uid);
-          const ctx = new Context(omega, {}, { functionName: 'omega_api' });
-
-          await healUserDoc({
-            ctx: ctx,
-            admin: omega.firebase.admin,
-            uid: uid,
-          });
-
-          const healed = await firestore.get(`users/${uid}`);
-
-          expect(healed.metadata.tag, 'precondition: the heal wrote the doc').toBe(HEAL_TAG);
-
-          // The trigger arrives afterward with the REAL Auth record it fires on
-          await runOnCreate(omega, authUser);
-
-          const after = await firestore.get(`users/${uid}`);
-
-          expect(after, 'on-create arriving second must skip the doc the heal wrote').toEqual(healed);
-          expect(after.api.privateKey, 'no second set of api keys was minted').toBe(healed.api.privateKey);
-        } finally {
-          await cleanup(omega, uid);
-        }
-      },
-    },
-
-    {
-      name: 'a-healed-account-can-make-an-authenticated-request-immediately',
-      run: async ({ expect, omega, http, firestore }) => {
-        const uid = '_test-heal-authenticated-request';
-
-        try {
-          await agedAuthUser(omega, uid);
-          const idToken = await mintIdToken(omega, uid);
-
-          expect(await firestore.get(`users/${uid}`), 'precondition: the doc is missing').toBe(null);
-
-          http.setAuth('bearer', { token: idToken });
-
-          // The route is a normal authenticated read — the heal happens inside the
-          // request that would previously have answered 401
-          const first = await http.get('omega/user/subscription', {});
-
-          expect(first, 'the request that healed the account also succeeds').toBeSuccess();
-          expect(first, 'the account answers with its subscription').toHaveProperty('data.subscription');
-          expect(await firestore.get(`users/${uid}`), 'the doc exists after the request').toBeTruthy();
-
-          const second = await http.get('omega/user/subscription', {});
-
-          expect(second, 'the next request succeeds too, healing nothing').toBeSuccess();
-          expect((await firestore.get(`users/${uid}`)).metadata.tag, 'the second request wrote no new doc').toBe(HEAL_TAG);
-        } finally {
-          await cleanup(omega, uid);
-        }
-      },
-    },
-
-    {
-      name: 'a-token-whose-account-is-gone-is-never-healed',
-      run: async ({ expect, omega, firestore }) => {
-        const uid = '_test-heal-deleted-account';
-
-        try {
-          await agedAuthUser(omega, uid);
-          const idToken = await mintIdToken(omega, uid);
-
-          // The account goes away while its token is still inside its hour
-          await omega.firebase.admin.auth().deleteUser(uid);
-
-          const ctx = contextFor(omega, idToken);
-          const user = await ctx.authenticate();
-
-          expect(user.authenticated, 'a deleted account does not authenticate').toBe(false);
-          expect(await firestore.get(`users/${uid}`), 'the heal must never mint a doc with no auth user behind it').toBe(null);
-        } finally {
-          await cleanup(omega, uid);
-        }
-      },
-    },
-
-    {
-      name: 'the-heal-refuses-a-uid-with-no-auth-user',
-      run: async ({ expect, omega, firestore }) => {
-        // The seam above cannot reach the heal for a deleted account — the
-        // emulator's verifyIdToken refuses the token first. The guard itself is
-        // what keeps the auth-less doc #399 refuses from being minted here, so it
-        // is pinned directly: no auth user, no doc, ever.
-        const uid = '_test-heal-no-auth-user';
-
-        try {
-          await omega.firebase.admin.firestore().doc(`users/${uid}`).delete();
-
-          const ctx = new Context(omega, {}, { functionName: 'omega_api' });
-          const healed = await healUserDoc({
-            ctx: ctx,
-            admin: omega.firebase.admin,
-            uid: uid,
-          });
-
-          expect(healed, 'the heal reports nothing to heal').toBe(null);
-          expect(await firestore.get(`users/${uid}`), 'no doc is written for a uid this project never authenticated').toBe(null);
-        } finally {
-          await cleanup(omega, uid);
-        }
-      },
-    },
-
-    {
-      name: 'a-signup-still-in-flight-is-left-to-on-create',
-      run: async ({ expect, omega, firestore }) => {
-        // The interleaving that made this window necessary: a brand-new account
-        // makes an authenticated request BEFORE auth:on-create has run. A heal
-        // there would write the doc, and on-create's own "already exists" check
-        // would then skip the account for good — no consumer hook, ever, and an
-        // ordinary signup logged as out of sync.
-        const uid = '_test-heal-signup-in-flight';
-
-        try {
-          const authUser = await freshAuthUser(omega, uid);
-          const age = Date.now() - new Date(authUser.metadata?.creationTime || 0).getTime();
-
-          expect(age < 120000, `precondition: the record should be brand new, Auth says ${authUser.metadata?.creationTime} (${Math.round(age / 1000)}s old)`).toBeTruthy();
-
-          const ctx = new Context(omega, {}, { functionName: 'omega_api' });
-
-          const healed = await healUserDoc({
-            ctx: ctx,
-            admin: omega.firebase.admin,
-            uid: uid,
-          });
-
-          expect(healed, 'the heal stands down inside the signup window').toBe(null);
-          expect(await firestore.get(`users/${uid}`), 'the doc is still on-create\'s to write').toBe(null);
-
-          // on-create arrives and does its FULL job, early return untaken
-          await runOnCreate(omega, authUser);
-
-          const born = await firestore.get(`users/${uid}`);
-
-          expect(born.metadata.tag, 'the signup doc is on-create\'s, tag and all').toBe('auth:on-create');
-          expect(born.flags.signupProcessed, 'a real new signup still has its signup flow ahead of it').toBe(false);
-        } finally {
-          await cleanup(omega, uid);
-        }
-      },
-    },
-
-    {
-      name: 'a-signup-window-caller-with-residue-still-authenticates',
-      run: async ({ expect, omega, firestore }) => {
-        // The stand-down must not cost a caller the answer they used to get. A
-        // signup still in flight has a doc holding nothing but before-signin's
-        // activity, and that doc authenticated its caller before the heal existed
-        // — /user/signup itself arrives this way, and its 30s poll for the doc is
-        // behind that authentication.
-        const uid = '_test-heal-window-residue';
-
-        try {
-          const authUser = await freshAuthUser(omega, uid);
-          const idToken = await mintIdToken(omega, uid);
-
-          await beforeSignIn({
-            omega: omega,
-            ctx: new Context(omega, {}, { functionName: 'omega_authBeforeSignIn' }),
-            user: authUser,
-            context: SIGNIN_CONTEXT,
-          });
-
-          const residue = await firestore.get(`users/${uid}`);
-
-          expect(residue, 'precondition: the sign-in left a doc').toBeTruthy();
-          expect(residue.auth, 'precondition: that doc is not an account yet').toBe(undefined);
-
-          const user = await contextFor(omega, idToken).authenticate();
-
-          expect(user.authenticated, 'a signup in flight authenticates on its residue, exactly as it did before the heal existed').toBe(true);
-
-          const after = await firestore.get(`users/${uid}`);
-
-          expect(after.auth, 'the heal still wrote nothing inside the window').toBe(undefined);
-          expect(after.metadata.tag, 'nothing tagged this doc a heal').toBe(undefined);
-        } finally {
-          await cleanup(omega, uid);
-        }
-      },
-    },
-
-    {
-      name: 'an-anonymous-account-is-never-given-a-doc',
-      run: async ({ expect, omega, firestore }) => {
-        // Anonymous accounts get no user doc anywhere in the framework — the heal
-        // reads the record the same way auth:on-create does.
-        const uid = '_test-heal-anonymous';
-
-        try {
-          const authUser = await agedAuthUser(omega, uid, { anonymous: true });
-
-          expect(authUser.providerData, 'precondition: the record has no provider behind it').toEqual([]);
-
-          const ctx = new Context(omega, {}, { functionName: 'omega_api' });
-          const healed = await healUserDoc({
-            ctx: ctx,
-            admin: omega.firebase.admin,
-            uid: uid,
-          });
-
-          expect(healed, 'the heal refuses an anonymous account').toBe(null);
-          expect(await firestore.get(`users/${uid}`), 'no doc is written for one').toBe(null);
-        } finally {
-          await cleanup(omega, uid);
-        }
-      },
-    },
-  ],
+    assert.ok(before?.auth?.uid, `precondition: users/${uid} should already exist`);
+
+    const ctx = contextFor(omega, idToken);
+    const user = await ctx.authenticate();
+
+    assert.strictEqual(user.authenticated, true, 'a persona with a doc authenticates');
+    assert.strictEqual(user.auth.uid, uid, 'the authenticated uid is the token subject');
+
+    const after = await firestore.get(`users/${uid}`);
+
+    assert.deepStrictEqual(after, before, 'authenticating a user who HAS a doc must write nothing');
+  });
+
+  test('a-missing-doc-is-recreated-at-signin', async () => {
+    const { firestore, omega } = await emulator();
+    const uid = '_test-heal-missing-doc';
+
+    try {
+      const authUser = await agedAuthUser(omega, uid);
+      const idToken = await mintIdToken(omega, uid);
+
+      assert.strictEqual(await firestore.get(`users/${uid}`), null, 'precondition: the doc is missing');
+
+      const ctx = contextFor(omega, idToken);
+      const user = await ctx.authenticate();
+
+      assert.strictEqual(user.authenticated, true, 'the healed caller authenticates on the same request');
+
+      const healed = await firestore.get(`users/${uid}`);
+
+      assert.ok(healed, 'the doc exists again');
+      assert.strictEqual(healed.auth.uid, uid, 'the doc carries its uid');
+      assert.strictEqual(healed.auth.email, authUser.email, 'the doc carries the Auth email');
+      assert.ok(healed.api?.privateKey, 'the doc carries a generated api key, like a signup doc');
+      assert.strictEqual(healed.metadata.tag, HEAL_TAG, 'the doc says out loud that it was healed');
+
+      // An account this old signed up long ago: re-running the signup flow at
+      // it (welcome emails, affiliate credit, marketing sync) is not a heal
+      assert.strictEqual(healed.flags.signupProcessed, true, 'a healed account is not sent back through signup');
+
+      // The shape is auth:on-create's, not a second hand-rolled one
+      const born = buildUserDoc({ ctx, user: authUser, tag: 'auth:on-create' });
+
+      assert.deepStrictEqual(shapeOf(healed), shapeOf(born), 'the healed doc has the shape a signup writes');
+      assert.deepStrictEqual(healed.metadata.created, born.metadata.created, 'metadata.created comes from the Auth record');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
+
+  test('the-doc-a-signin-leaves-behind-is-healed-not-trusted', async () => {
+    const { firestore, omega } = await emulator();
+    const uid = '_test-heal-signin-residue';
+
+    try {
+      const authUser = await agedAuthUser(omega, uid);
+      const idToken = await mintIdToken(omega, uid);
+
+      // The REAL blocking handler every sign-in runs through: it merge-writes
+      // activity onto users/{uid}, so a doc-less account reaches authenticate()
+      // carrying a doc that is not an account.
+      await beforeSignIn({
+        omega: omega,
+        ctx: new Context(omega, {}, { functionName: 'omega_authBeforeSignIn' }),
+        user: authUser,
+        context: SIGNIN_CONTEXT,
+      });
+
+      const residue = await firestore.get(`users/${uid}`);
+
+      assert.ok(residue, 'precondition: the sign-in left a doc');
+      assert.strictEqual(residue.auth, undefined, 'precondition: that doc is not an account');
+
+      const user = await contextFor(omega, idToken).authenticate();
+
+      assert.strictEqual(user.authenticated, true, 'a caller whose doc is nothing but sign-in residue is healed and authenticated');
+
+      const healed = await firestore.get(`users/${uid}`);
+
+      assert.strictEqual(healed.auth.uid, uid, 'the residue is healed into a real account doc');
+      assert.strictEqual(healed.activity.geolocation.ip, SIGNIN_CONTEXT.ipAddress, 'the heal keeps what the sign-in already wrote');
+      assert.ok(healed.api?.privateKey, 'the account gets the api keys it never had');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
+
+  test('on-create-then-heal-converges-without-clobbering', async () => {
+    const { firestore, omega } = await emulator();
+    const uid = '_test-heal-race-create-first';
+
+    try {
+      await runOnCreate(omega, await agedAuthUser(omega, uid));
+
+      // Age the doc the way the live database ages one: a leaf the schema
+      // gained after this account signed up. Reshaping those is the manual
+      // users migration's job alone: a heal that finds a real doc must leave
+      // it exactly as it is, drift included.
+      const admin = omega.firebase.admin;
+
+      await admin.firestore().doc(`users/${uid}`)
+        .update({ 'subscription.trial.claimed': admin.firestore.FieldValue.delete() });
+
+      const born = await firestore.get(`users/${uid}`);
+
+      assert.strictEqual(born.metadata.tag, 'auth:on-create', 'precondition: on-create wrote the doc');
+      assert.strictEqual(born.subscription.trial.claimed, undefined, 'precondition: the doc is missing a schema leaf');
+
+      const ctx = new Context(omega, {}, { functionName: 'omega_api' });
+      const returned = await healUserDoc({
+        ctx: ctx,
+        admin: omega.firebase.admin,
+        uid: uid,
+      });
+
+      const after = await firestore.get(`users/${uid}`);
+
+      assert.deepStrictEqual(after, born, 'a heal arriving second must leave on-create\'s doc exactly as it is');
+      assert.strictEqual(returned.api.privateKey, born.api.privateKey, 'the heal reports the doc that survived');
+      assert.strictEqual(after.metadata.tag, 'auth:on-create', 'the tag still names the seam that created it');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
+
+  test('heal-then-on-create-converges-without-duplicating', async () => {
+    const { firestore, omega } = await emulator();
+    const uid = '_test-heal-race-heal-first';
+
+    try {
+      // An established account whose doc went missing, healed first
+      const authUser = await agedAuthUser(omega, uid);
+      const ctx = new Context(omega, {}, { functionName: 'omega_api' });
+
+      await healUserDoc({
+        ctx: ctx,
+        admin: omega.firebase.admin,
+        uid: uid,
+      });
+
+      const healed = await firestore.get(`users/${uid}`);
+
+      assert.strictEqual(healed.metadata.tag, HEAL_TAG, 'precondition: the heal wrote the doc');
+
+      // The trigger arrives afterward with the REAL Auth record it fires on
+      await runOnCreate(omega, authUser);
+
+      const after = await firestore.get(`users/${uid}`);
+
+      assert.deepStrictEqual(after, healed, 'on-create arriving second must skip the doc the heal wrote');
+      assert.strictEqual(after.api.privateKey, healed.api.privateKey, 'no second set of api keys was minted');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
+
+  test('a-healed-account-can-make-an-authenticated-request-immediately', async () => {
+    const { http, firestore, omega } = await emulator();
+    const uid = '_test-heal-authenticated-request';
+
+    try {
+      await agedAuthUser(omega, uid);
+      const idToken = await mintIdToken(omega, uid);
+
+      assert.strictEqual(await firestore.get(`users/${uid}`), null, 'precondition: the doc is missing');
+
+      // A client of the case's own, sending the ID token as its Bearer header
+      const signedIn = http.withPrivateKey(idToken);
+
+      // The route is a normal authenticated read: the heal happens inside the
+      // request that would otherwise answer 401
+      const first = await signedIn.get('omega/user/subscription', {});
+
+      assertSuccess(first, 'the request that healed the account also succeeds');
+      assert.ok(Object.hasOwn(first.data, 'subscription'), 'the account answers with its subscription');
+      const healed = await firestore.get(`users/${uid}`);
+      assert.ok(healed, 'the doc exists after the request');
+
+      const second = await signedIn.get('omega/user/subscription', {});
+
+      assertSuccess(second, 'the next request succeeds too, healing nothing');
+      assert.strictEqual((await firestore.get(`users/${uid}`)).metadata.tag, HEAL_TAG, 'the second request wrote no new doc');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
+
+  test('a-token-whose-account-is-gone-is-never-healed', async () => {
+    const { firestore, omega } = await emulator();
+    const uid = '_test-heal-deleted-account';
+
+    try {
+      await agedAuthUser(omega, uid);
+      const idToken = await mintIdToken(omega, uid);
+
+      // The account goes away while its token is still inside its hour
+      await omega.firebase.admin.auth().deleteUser(uid);
+
+      const ctx = contextFor(omega, idToken);
+      const user = await ctx.authenticate();
+
+      assert.strictEqual(user.authenticated, false, 'a deleted account does not authenticate');
+      assert.strictEqual(await firestore.get(`users/${uid}`), null, 'the heal must never mint a doc with no auth user behind it');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
+
+  test('the-heal-refuses-a-uid-with-no-auth-user', async () => {
+    const { firestore, omega } = await emulator();
+    // The seam above cannot reach the heal for a deleted account: the
+    // emulator's verifyIdToken refuses the token first. The guard itself
+    // keeps an auth-less doc from being minted here, so it is pinned
+    // directly: no auth user, no doc, ever.
+    const uid = '_test-heal-no-auth-user';
+
+    try {
+      await omega.firebase.admin.firestore().doc(`users/${uid}`).delete();
+
+      const ctx = new Context(omega, {}, { functionName: 'omega_api' });
+      const healed = await healUserDoc({
+        ctx: ctx,
+        admin: omega.firebase.admin,
+        uid: uid,
+      });
+
+      assert.strictEqual(healed, null, 'the heal reports nothing to heal');
+      assert.strictEqual(await firestore.get(`users/${uid}`), null, 'no doc is written for a uid this project never authenticated');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
+
+  test('a-signup-still-in-flight-is-left-to-on-create', async () => {
+    const { firestore, omega } = await emulator();
+    // A brand-new account can make an authenticated request BEFORE
+    // auth:on-create has run. A heal there would write the doc, and
+    // on-create's "already exists" check would skip the account for good:
+    // no consumer hook, ever, and an ordinary signup logged as out of sync.
+    const uid = '_test-heal-signup-in-flight';
+
+    try {
+      const authUser = await freshAuthUser(omega, uid);
+      const age = Date.now() - new Date(authUser.metadata?.creationTime || 0).getTime();
+
+      assert.ok(age < 120000, `precondition: the record should be brand new, Auth says ${authUser.metadata?.creationTime} (${Math.round(age / 1000)}s old)`);
+
+      const ctx = new Context(omega, {}, { functionName: 'omega_api' });
+
+      const healed = await healUserDoc({
+        ctx: ctx,
+        admin: omega.firebase.admin,
+        uid: uid,
+      });
+
+      assert.strictEqual(healed, null, 'the heal stands down inside the signup window');
+      assert.strictEqual(await firestore.get(`users/${uid}`), null, 'the doc is still on-create\'s to write');
+
+      // on-create arrives and does its FULL job, early return untaken
+      await runOnCreate(omega, authUser);
+
+      const born = await firestore.get(`users/${uid}`);
+
+      assert.strictEqual(born.metadata.tag, 'auth:on-create', 'the signup doc is on-create\'s, tag and all');
+      assert.strictEqual(born.flags.signupProcessed, false, 'a real new signup still has its signup flow ahead of it');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
+
+  test('a-signup-window-caller-with-residue-still-authenticates', async () => {
+    const { firestore, omega } = await emulator();
+    // The stand-down must still authenticate a signup in flight, whose doc
+    // holds nothing but before-signin's activity: /user/signup itself
+    // arrives this way, and its 30s poll for the doc sits behind that
+    // authentication.
+    const uid = '_test-heal-window-residue';
+
+    try {
+      const authUser = await freshAuthUser(omega, uid);
+      const idToken = await mintIdToken(omega, uid);
+
+      await beforeSignIn({
+        omega: omega,
+        ctx: new Context(omega, {}, { functionName: 'omega_authBeforeSignIn' }),
+        user: authUser,
+        context: SIGNIN_CONTEXT,
+      });
+
+      const residue = await firestore.get(`users/${uid}`);
+
+      assert.ok(residue, 'precondition: the sign-in left a doc');
+      assert.strictEqual(residue.auth, undefined, 'precondition: that doc is not an account yet');
+
+      const user = await contextFor(omega, idToken).authenticate();
+
+      assert.strictEqual(user.authenticated, true, 'a signup in flight authenticates on its residue, exactly as it did before the heal existed');
+
+      const after = await firestore.get(`users/${uid}`);
+
+      assert.strictEqual(after.auth, undefined, 'the heal still wrote nothing inside the window');
+      assert.strictEqual(after.metadata.tag, undefined, 'nothing tagged this doc a heal');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
+
+  test('an-anonymous-account-is-never-given-a-doc', async () => {
+    const { firestore, omega } = await emulator();
+    // Anonymous accounts get no user doc anywhere in the framework: the heal
+    // reads the record the same way auth:on-create does.
+    const uid = '_test-heal-anonymous';
+
+    try {
+      const authUser = await agedAuthUser(omega, uid, { anonymous: true });
+
+      assert.deepStrictEqual(authUser.providerData, [], 'precondition: the record has no provider behind it');
+
+      const ctx = new Context(omega, {}, { functionName: 'omega_api' });
+      const healed = await healUserDoc({
+        ctx: ctx,
+        admin: omega.firebase.admin,
+        uid: uid,
+      });
+
+      assert.strictEqual(healed, null, 'the heal refuses an anonymous account');
+      assert.strictEqual(await firestore.get(`users/${uid}`), null, 'no doc is written for one');
+    } finally {
+      await cleanup(omega, uid);
+    }
+  });
 });

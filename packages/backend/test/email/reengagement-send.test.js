@@ -9,8 +9,8 @@
  * a verified sender; an address with none fails by name and sends nothing.
  * Plain-node: the real stage 1 and Marketing library, fake provider API.
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 const { fakeProviderApi, withProviderApi, campaignCtx, visibleText, rowSenders } = require('./_campaign-harness.js');
 
 const HELLO = 'hello@acme.test';
@@ -63,63 +63,42 @@ async function runPrune({ verifiedSenders } = {}) {
   return { api, handed, answered };
 }
 
-module.exports = defineCases({
-  description: 'The re-engagement email carries its text and goes through the campaigns role only',
-  type: 'group',
+describe('The re-engagement email carries its text and goes through the campaigns role only', () => {
+  test('the rendered re-engagement email holds the text stage 1 wrote', async () => {
+    const { api, handed, answered } = await runPrune();
 
-  tests: [
-    {
-      name: 'the rendered re-engagement email holds the text stage 1 wrote',
+    assert.strictEqual(handed.length, 1, 'stage 1 sends one re-engagement campaign');
+    assert.strictEqual(api.singleSends().length, 1, `one Single Send is created, the send answered ${JSON.stringify(answered)}`);
 
-      async run() {
-        const { api, handed, answered } = await runPrune();
+    const body = visibleText(api.singleSends()[0].body.email_config.html_content);
+    const words = visibleText(longestText(handed[0])).match(/[A-Za-z]{6,}/g) || [];
+    const missing = words.filter((word) => !body.includes(word));
 
-        expect(handed.length, 'stage 1 sends one re-engagement campaign').toBe(1);
-        expect(api.singleSends().length, `one Single Send is created, the send answered ${JSON.stringify(answered)}`).toBe(1);
+    assert.ok(words.length > 5, `stage 1 hands over a message, got ${JSON.stringify(handed[0])}`);
+    assert.deepStrictEqual(missing, [], `every word of the message reaches the inbox, missing: ${missing.join(', ')}`);
+  });
 
-        const body = visibleText(api.singleSends()[0].body.email_config.html_content);
-        const words = visibleText(longestText(handed[0])).match(/[A-Za-z]{6,}/g) || [];
-        const missing = words.filter((word) => !body.includes(word));
+  test('the re-engagement email never becomes a Beehiiv post', async () => {
+    const { api } = await runPrune();
 
-        expect(words.length > 5, `stage 1 hands over a message, got ${JSON.stringify(handed[0])}`).toBeTruthy();
-        expect(missing, `every word of the message reaches the inbox, missing: ${missing.join(', ')}`).toEqual([]);
-      },
-    },
+    assert.deepStrictEqual(api.beehiivPosts().map((call) => call.body.recipients), [], 'no Beehiiv post is created for the engagement segments');
+  });
 
-    {
-      name: 'the re-engagement email never becomes a Beehiiv post',
+  test('the re-engagement email sends as the hello@ sender the rows verified', async () => {
+    const hello = rowSenders().find((sender) => sender.from_email === HELLO);
+    const { api, answered } = await runPrune();
 
-      async run() {
-        const { api } = await runPrune();
+    assert.ok(hello, `the rows verify a ${HELLO} sender`);
+    assert.deepStrictEqual(api.singleSends().map((call) => call.body.email_config.sender_id), [hello.id], `the Single Send carries the ${HELLO} sender's id, the send answered ${JSON.stringify(answered)}`);
+  });
 
-        expect(api.beehiivPosts().map((call) => call.body.recipients), 'no Beehiiv post is created for the engagement segments').toEqual([]);
-      },
-    },
+  test('a sender address with no verified sender fails its SendGrid leg by name and sends nothing', async () => {
+    const { api, answered } = await runPrune({ verifiedSenders: rowSenders().filter((sender) => sender.from_email !== HELLO) });
+    const leg = answered[0]?.campaigns;
 
-    {
-      name: 'the re-engagement email sends as the hello@ sender the rows verified',
-
-      async run() {
-        const hello = rowSenders().find((sender) => sender.from_email === HELLO);
-        const { api, answered } = await runPrune();
-
-        expect(hello, `the rows verify a ${HELLO} sender`).toBeTruthy();
-        expect(api.singleSends().map((call) => call.body.email_config.sender_id), `the Single Send carries the ${HELLO} sender's id, the send answered ${JSON.stringify(answered)}`).toEqual([hello.id]);
-      },
-    },
-
-    {
-      name: 'a sender address with no verified sender fails its SendGrid leg by name and sends nothing',
-
-      async run() {
-        const { api, answered } = await runPrune({ verifiedSenders: rowSenders().filter((sender) => sender.from_email !== HELLO) });
-        const leg = answered[0]?.campaigns;
-
-        expect(api.singleSends().length, 'no Single Send is created').toBe(0);
-        expect(api.beehiivPosts().length, 'no Beehiiv post is created').toBe(0);
-        expect(leg?.success, `the SendGrid leg fails, got ${JSON.stringify(answered)}`).toBe(false);
-        expect(String(leg?.error), 'the failure names the address').toContain(HELLO);
-      },
-    },
-  ],
+    assert.strictEqual(api.singleSends().length, 0, 'no Single Send is created');
+    assert.strictEqual(api.beehiivPosts().length, 0, 'no Beehiiv post is created');
+    assert.strictEqual(leg?.success, false, `the SendGrid leg fails, got ${JSON.stringify(answered)}`);
+    assert.ok(String(leg?.error).includes(HELLO), 'the failure names the address');
+  });
 });

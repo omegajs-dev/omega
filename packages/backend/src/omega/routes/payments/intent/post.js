@@ -165,6 +165,45 @@ export default async ({ ctx, omega, user, data }) => {
   // load that throws here is a framework bug, never the caller's
   const providerModule = loadProvider(path.join(import.meta.dirname, 'providers'), provider);
 
+  // Build timestamps
+  const now = powertools.timestamp(new Date(), { output: 'string' });
+  const nowUNIX = powertools.timestamp(now, { output: 'unix' });
+
+  // The intent is written whole BEFORE the provider is called: the call can set off
+  // the webhook, and the pipeline folds this doc's checkout context onto the order.
+  // Keyed by orderId for consistent lookup with payments-orders.
+  const intentRef = admin.firestore().doc(`payments-intents/${orderId}`);
+  const created = await intentRef.set({
+    id: orderId,
+    provider: provider,
+    owner: uid,
+    status: 'pending',
+    productId: productId,
+    type: productType,
+    frequency: frequency,
+    trial: trial,
+    attribution: attribution,
+    trackingConsent: trackingConsent,
+    // The CUSTOMER's request context: the webhook that completes the order comes
+    // from the provider's servers, so this is the one moment the backend hears
+    // their browser. Meta and TikTok match a server conversion on this pair, and
+    // the order fold copies it off the intent.
+    request: {
+      ip: ctx.request.geolocation?.ip || null,
+      userAgent: ctx.request.client?.userAgent || null,
+    },
+    discount: resolvedDiscount,
+    supplemental: supplemental,
+    metadata: {
+      created: {
+        timestamp: now,
+        timestampUNIX: nowUNIX,
+      },
+    },
+  });
+
+  ctx.log(`Saved payments-intents/${orderId}: uid=${uid}, product=${productId}, type=${productType}, frequency=${frequency}, trial=${trial}`);
+
   // Create the intent via the provider
   let result;
   try {
@@ -182,6 +221,8 @@ export default async ({ ctx, omega, user, data }) => {
       ctx,
     });
   } catch (e) {
+    await discardIntent({ intentRef, created, orderId, provider, ctx });
+
     // A REFUSAL the framework itself wrote is the one thing said out loud: a
     // discount code that covers the whole price leaves nothing for PayPal or
     // Coinbase to charge, and that is the buyer's own code and price to hear
@@ -200,45 +241,14 @@ export default async ({ ctx, omega, user, data }) => {
 
   ctx.log(`${provider} intent created: id=${result.id}, url=${result.url}`);
 
-  // Build timestamps
-  const now = powertools.timestamp(new Date(), { output: 'string' });
-  const nowUNIX = powertools.timestamp(now, { output: 'unix' });
-
-  // Save to payments-intents collection (keyed by orderId for consistent lookup with payments-orders)
-  await admin.firestore().doc(`payments-intents/${orderId}`).set({
-    id: orderId,
+  // Only the provider's own ids are added now, never the status: the webhook may
+  // already have completed this intent
+  await intentRef.update({
     intentId: result.id,
-    provider: provider,
-    owner: uid,
-    status: 'pending',
-    productId: productId,
-    type: productType,
-    frequency: frequency,
-    trial: trial,
-    attribution: attribution,
-    trackingConsent: trackingConsent,
-    // The CUSTOMER's request context, captured here because this is the only
-    // moment the backend hears from their browser: the webhook that completes
-    // the order arrives from the provider's servers. Meta and TikTok match a
-    // server conversion to the browsing session on exactly this pair
-    // ([#385](https://github.com/Omega-JS-Stack/omega/issues/385)), and the
-    // order fold copies it off the intent.
-    request: {
-      ip: ctx.request.geolocation?.ip || null,
-      userAgent: ctx.request.client?.userAgent || null,
-    },
-    discount: resolvedDiscount,
-    supplemental: supplemental,
     raw: result.raw,
-    metadata: {
-      created: {
-        timestamp: now,
-        timestampUNIX: nowUNIX,
-      },
-    },
   });
 
-  ctx.log(`Saved payments-intents/${orderId}: uid=${uid}, product=${productId}, type=${productType}, frequency=${frequency}, trial=${trial}`);
+  ctx.log(`Updated payments-intents/${orderId}: intentId=${result.id}`);
 
   // Tell the abandoned-cart sweep this shopper is mid-checkout. Asking for a
   // provider session is the loudest "buying it right now" the backend ever
@@ -296,6 +306,33 @@ async function findMissingPurchaser(admin, uid) {
   const userDoc = await admin.firestore().doc(`users/${uid}`).get();
 
   return userDoc.exists ? null : 'no user doc';
+}
+
+/**
+ * Remove the intent a failed provider call left with no checkout behind it. A call
+ * can fail after its provider fired a webhook, so the delete holds only while the
+ * doc is still the route's own write; a doc the pipeline wrote since stands.
+ *
+ * @param {object} options
+ * @param {object} options.intentRef - The payments-intents doc the route wrote
+ * @param {object} options.created - The WriteResult of that write
+ * @param {string} options.orderId - The order id, for the log line
+ * @param {string} options.provider - The provider id, for the log line
+ * @param {object} options.ctx - The request's Context
+ */
+async function discardIntent({ intentRef, created, orderId, provider, ctx }) {
+  try {
+    await intentRef.delete({ lastUpdateTime: created.writeTime });
+    ctx.log(`Deleted payments-intents/${orderId}: the ${provider} call failed`);
+  } catch (e) {
+    // FAILED_PRECONDITION: the pipeline wrote the doc after the route did
+    if (e.code === 9) {
+      ctx.warn(`Kept payments-intents/${orderId} after the failed ${provider} call: the webhook pipeline has written it`);
+      return;
+    }
+
+    ctx.error(`Failed to delete payments-intents/${orderId} after the failed ${provider} call: ${e.message}`);
+  }
 }
 
 /**

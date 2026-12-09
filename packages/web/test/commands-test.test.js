@@ -7,12 +7,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
-const { describe, test, before, run, mkTmp, marked, totals, SPAWN_DEADLINE } = require('@omega.js/web/test');
+const { describe, test, before, run, mkTmp, marked, totals, SPAWN_DEADLINE, VERB_DEADLINE } = require('@omega.js/web/test');
 const { webTarget, childEnv, CLI_RUN } = require('./lib/web-target.js');
 const { FANOUT_ENV, UNMATCHED_ENV } = require('@omega.js/devkit/test/scope');
-
-// A run holds a production build and a runner pass, so it gets several spawn deadlines.
-const VERB_DEADLINE = SPAWN_DEADLINE * 4;
 
 const SMOKE = [
   'the build wrote pages',
@@ -146,6 +143,16 @@ describe('omega test on a web target', () => {
       assert.ok(!fs.existsSync(path.join(dir, 'dist')), `${arg} built nothing`);
       assert.ok(!fs.existsSync(path.join(dir, 'env-seen.txt')), `${arg} ran no suite`);
     }
+  });
+
+  test('a path that names no suite in the target fails naming it, before the build', { timeout: VERB_DEADLINE }, () => {
+    const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
+    const result = runVerb(dir, ['test/nope.test.js']);
+
+    assert.strictEqual(result.status, 1, result.output);
+    assert.ok(result.output.includes('test/nope.test.js'), `the run names the path\n${result.output}`);
+    assert.ok(!fs.existsSync(path.join(dir, 'dist')), 'nothing built');
+    assert.ok(!fs.existsSync(path.join(dir, 'env-seen.txt')), 'no suite ran');
   });
 
   test('under a brand fan-out, a scope word is a miss: the no-match code 3, and nothing builds', () => {

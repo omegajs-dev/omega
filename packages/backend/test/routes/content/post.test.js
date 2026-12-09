@@ -5,56 +5,35 @@
  * Requires GitHub API key and a resolvable source repo (repo.owner + brand.id -> <brand.id>-omega)
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'General fetch post from GitHub',
-  type: 'group',
-  tests: [
-    // Test 1: Missing URL returns 400 error
-    {
-      name: 'missing-url-rejected',
-      auth: 'none',
-      timeout: 15000,
+const { describe, test, emulator, assertError } = require('@omega.js/backend/test');
+describe('General fetch post from GitHub', () => {
+  // Test 1: Missing URL returns 400 error
+  test('missing-url-rejected', async () => {
+    const { http } = await emulator();
+    const response = await http.get('omega/content/post', {});
 
-      async run({ http, expect }) {
-        const response = await http.get('omega/content/post', {});
+    assertError(response, 400, 'Missing URL should return 400');
+  });
 
-        expect(response, 'Missing URL should return 400').toBeError(400);
-      },
-    },
+  // Test 2: Non-existent post returns 404
+  // The route searches live GitHub (route 500s "not configured" without a token),
+  // so this only runs when GH_TOKEN is set, matching the mailbox-key skip pattern.
+  test('nonexistent-post-returns-404', { skip: !process.env.GH_TOKEN ? 'GH_TOKEN not set (content/post searches live GitHub)' : false }, async () => {
+    const { http } = await emulator();
+    const response = await http.get('omega/content/post', {
+      url: 'https://example.com/blog/this-post-definitely-does-not-exist-12345',
+    });
 
-    // Test 2: Non-existent post returns 404
-    // The route searches live GitHub (route 500s "not configured" without a token),
-    // so this only runs when GH_TOKEN is set — matches the mailbox-key skip pattern.
-    {
-      name: 'nonexistent-post-returns-404',
-      auth: 'none',
-      timeout: 30000,
-      skip: !process.env.GH_TOKEN ? 'GH_TOKEN not set (content/post searches live GitHub)' : false,
+    assertError(response, 404, 'Non-existent post should return 404');
+  });
 
-      async run({ http, expect }) {
-        const response = await http.get('omega/content/post', {
-          url: 'https://example.com/blog/this-post-definitely-does-not-exist-12345',
-        });
+  // Test 3: Authenticated user fetching non-existent post returns 404
+  test('authenticated-nonexistent-returns-404', { skip: !process.env.GH_TOKEN ? 'GH_TOKEN not set (content/post searches live GitHub)' : false }, async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.get('omega/content/post', {
+      url: 'https://example.com/blog/nonexistent-test-post-12345',
+    });
 
-        expect(response, 'Non-existent post should return 404').toBeError(404);
-      },
-    },
-
-    // Test 3: Authenticated user fetching non-existent post returns 404
-    {
-      name: 'authenticated-nonexistent-returns-404',
-      auth: 'basic',
-      timeout: 30000,
-      skip: !process.env.GH_TOKEN ? 'GH_TOKEN not set (content/post searches live GitHub)' : false,
-
-      async run({ http, expect }) {
-        const response = await http.get('omega/content/post', {
-          url: 'https://example.com/blog/nonexistent-test-post-12345',
-        });
-
-        expect(response, 'Non-existent post should return 404').toBeError(404);
-      },
-    },
-  ],
+    assertError(response, 404, 'Non-existent post should return 404');
+  });
 });

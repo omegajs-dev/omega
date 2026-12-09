@@ -12,12 +12,10 @@
  * The probe collections are BRAND-only paths compiled in through the same
  * merge-by-match pipeline a consumer uses — which also proves a brand's rules
  * can call the framework's helpers across the seam.
- *
- * Run: npx omega test backend:rules/field-helpers
  */
 const { assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
 const { compiledWith, environment } = require('./_environment.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = 'field-helpers-user';
 const EMAIL = `${UID}@test.com`;
@@ -82,228 +80,192 @@ async function seed(env, documents) {
   });
 }
 
-module.exports = defineCases({
-  description: 'Firestore rules: the framework field helpers on create and on update',
-  type: 'group',
-  timeout: 30000,
+describe('Firestore rules: the framework field helpers on create and on update', () => {
+  // The two halves of a write, each meaning what it says on both paths.
+  test('is-creating-field-and-is-updating-field-split-the-two-paths', async () => {
+    const env = await probeEnvironment('demo-field-helpers-split');
 
-  tests: [
-    // The two halves of a write, each meaning what it says on both paths.
-    {
-      name: 'is-creating-field-and-is-updating-field-split-the-two-paths',
-      auth: 'none',
+    try {
+      await seed(env, {
+        'probe-creating/existing': { a: 1 },
+        'probe-updating/existing': { a: 1 },
+      });
+      const db = env.authenticatedContext(UID, { email: EMAIL }).firestore();
 
-      async run() {
-        const env = await probeEnvironment('demo-field-helpers-split');
+      // isCreatingField: true only when the field arrives on a doc that
+      // does not carry it: the create path a write-only helper cannot see.
+      await assertSucceeds(db.doc('probe-creating/fresh').set({ a: 1 }));
+      await assertFails(db.doc('probe-creating/fresh-without-a').set({ z: 1 }));
+      await assertFails(db.doc('probe-creating/existing').set({ a: 2 }, { merge: true }));
 
-        try {
-          await seed(env, {
-            'probe-creating/existing': { a: 1 },
-            'probe-updating/existing': { a: 1 },
-          });
-          const db = env.authenticatedContext(UID, { email: EMAIL }).firestore();
+      // isUpdatingField: true only when an existing field CHANGES value.
+      await assertFails(db.doc('probe-updating/fresh').set({ a: 1 }));
+      await assertSucceeds(db.doc('probe-updating/existing').set({ a: 2 }, { merge: true }));
+      await assertFails(db.doc('probe-updating/existing').set({ a: 2 }, { merge: true }));
+    } finally {
+      await env.cleanup();
+    }
+  });
 
-          // isCreatingField: true only when the field arrives on a doc that
-          // does not carry it — the create path the v2 helper could not see.
-          await assertSucceeds(db.doc('probe-creating/fresh').set({ a: 1 }));
-          await assertFails(db.doc('probe-creating/fresh-without-a').set({ z: 1 }));
-          await assertFails(db.doc('probe-creating/existing').set({ a: 2 }, { merge: true }));
+  // The Spec's fifth test: the list form, correct on BOTH paths.
+  test('is-writing-any-is-correct-on-create-and-on-update', async () => {
+    const env = await probeEnvironment('demo-field-helpers-writing-any');
 
-          // isUpdatingField: true only when an existing field CHANGES value.
-          await assertFails(db.doc('probe-updating/fresh').set({ a: 1 }));
-          await assertSucceeds(db.doc('probe-updating/existing').set({ a: 2 }, { merge: true }));
-          await assertFails(db.doc('probe-updating/existing').set({ a: 2 }, { merge: true }));
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
+    try {
+      await seed(env, {
+        'probe-writing-any/existing': { a: 1, keep: true },
+        'probe-writing-any/removal': { a: 1, keep: true },
+        'probe-writing-any/untouched': { a: 1, keep: true },
+        'probe-writing/existing': { a: 1, keep: true },
+      });
+      const db = env.authenticatedContext(UID, { email: EMAIL }).firestore();
 
-    // The Spec's fifth test: the list form, correct on BOTH paths.
-    {
-      name: 'is-writing-any-is-correct-on-create-and-on-update',
-      auth: 'none',
+      // CREATE: a listed field arriving on a brand-new document counts.
+      await assertSucceeds(db.doc('probe-writing-any/fresh').set({ b: 2 }));
+      await assertFails(db.doc('probe-writing-any/fresh-unlisted').set({ z: 1 }));
 
-      async run() {
-        const env = await probeEnvironment('demo-field-helpers-writing-any');
+      // UPDATE: a listed field changing counts; the same value written
+      // back does not; removing one does.
+      await assertSucceeds(db.doc('probe-writing-any/existing').set({ a: 2 }, { merge: true }));
+      await assertFails(db.doc('probe-writing-any/untouched').set({ keep: false }, { merge: true }));
+      await assertSucceeds(db.doc('probe-writing-any/removal').set({ keep: true }));
 
-        try {
-          await seed(env, {
-            'probe-writing-any/existing': { a: 1, keep: true },
-            'probe-writing-any/removal': { a: 1, keep: true },
-            'probe-writing-any/untouched': { a: 1, keep: true },
-            'probe-writing/existing': { a: 1, keep: true },
-          });
-          const db = env.authenticatedContext(UID, { email: EMAIL }).firestore();
+      // …and the singular form is the same question about one field.
+      await assertSucceeds(db.doc('probe-writing/fresh').set({ a: 1 }));
+      await assertSucceeds(db.doc('probe-writing/existing').set({ a: 2 }, { merge: true }));
+      await assertFails(db.doc('probe-writing/existing').set({ keep: false }, { merge: true }));
+    } finally {
+      await env.cleanup();
+    }
+  });
 
-          // CREATE: a listed field arriving on a brand-new document counts.
-          await assertSucceeds(db.doc('probe-writing-any/fresh').set({ b: 2 }));
-          await assertFails(db.doc('probe-writing-any/fresh-unlisted').set({ z: 1 }));
+  // The owner-field idiom, offered to brands as a helper, and correct on
+  // every op: the STORED owner once the document exists, the INCOMING one on
+  // a create.
+  test('is-owner-reads-the-owner-field-by-uid-or-email', async () => {
+    const env = await probeEnvironment('demo-field-helpers-owner');
 
-          // UPDATE: a listed field changing counts; the same value written
-          // back does not; removing one does.
-          await assertSucceeds(db.doc('probe-writing-any/existing').set({ a: 2 }, { merge: true }));
-          await assertFails(db.doc('probe-writing-any/untouched').set({ keep: false }, { merge: true }));
-          await assertSucceeds(db.doc('probe-writing-any/removal').set({ keep: true }));
+    try {
+      await seed(env, {
+        'probe-owner/by-uid': { owner: UID, value: 1 },
+        'probe-owner/by-email': { owner: EMAIL, value: 1 },
+        'probe-owner/by-someone-else': { owner: 'another-user', value: 1 },
+        'probe-owner/unowned': { value: 1 },
+      });
+      const db = env.authenticatedContext(UID, { email: EMAIL }).firestore();
+      const verified = env.authenticatedContext(UID, { email: EMAIL, email_verified: true }).firestore();
 
-          // …and the singular form is the same question about one field.
-          await assertSucceeds(db.doc('probe-writing/fresh').set({ a: 1 }));
-          await assertSucceeds(db.doc('probe-writing/existing').set({ a: 2 }, { merge: true }));
-          await assertFails(db.doc('probe-writing/existing').set({ keep: false }, { merge: true }));
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
+      await assertSucceeds(db.doc('probe-owner/by-uid').set({ value: 2 }, { merge: true }));
+      // isOwner() answers through isUser(), so an EMAIL-keyed owner needs a
+      // verified token: an unproven claim on the address is not ownership.
+      await assertFails(db.doc('probe-owner/by-email').set({ value: 2 }, { merge: true }));
+      await assertSucceeds(verified.doc('probe-owner/by-email').set({ value: 2 }, { merge: true }));
+      await assertFails(db.doc('probe-owner/by-someone-else').set({ value: 2 }, { merge: true }));
+      // A doc with no owner key at all: null, not an error. The rule
+      // simply says no (an error would deny the same way, which is why
+      // isOwner() reads through `.get('owner', null)`).
+      await assertFails(db.doc('probe-owner/unowned').set({ value: 2 }, { merge: true }));
+      // CREATE: there is no stored owner to read, so the INCOMING one
+      // answers: a caller may open a document that names them.
+      await assertSucceeds(db.doc('probe-owner/fresh').set({ owner: UID }));
+      await assertFails(db.doc('probe-owner/fresh-for-someone-else').set({ owner: 'another-user' }));
+      // …and on an UPDATE the STORED owner still wins, so a write cannot
+      // hand itself a document it does not already own.
+      await assertFails(db.doc('probe-owner/by-someone-else').set({ owner: UID }, { merge: true }));
+      // DELETE carries no incoming data at all: the stored side answers
+      // there too (reading the incoming side would error and deny).
+      await assertSucceeds(db.doc('probe-owner/by-uid').delete());
+    } finally {
+      await env.cleanup();
+    }
+  });
 
-    // The owner-field idiom, offered to brands as a helper — and correct on
-    // every op: the STORED owner once the document exists, the INCOMING one on
-    // a create.
-    {
-      name: 'is-owner-reads-the-owner-field-by-uid-or-email',
-      auth: 'none',
+  // `isUser(identity)` answers "the caller IS this uid or this email". The
+  // EMAIL arm is only as trustworthy as the claim behind it: Firebase Auth
+  // lets anyone sign up claiming any address, so an unverified token whose
+  // email happens to match an email-keyed document must not match it.
+  test('the-is-user-email-arm-requires-a-verified-token', async () => {
+    const env = await probeEnvironment('demo-field-helpers-is-user');
 
-      async run() {
-        const env = await probeEnvironment('demo-field-helpers-owner');
+    try {
+      // The signup nobody proved: same address, no verification.
+      const claimed = 'claimed@test.com';
+      const unverified = env.authenticatedContext('is-user-unverified', { email: claimed }).firestore();
+      await assertFails(unverified.doc(`probe-is-user/${claimed}`).set({ a: 1 }));
 
-        try {
-          await seed(env, {
-            'probe-owner/by-uid': { owner: UID, value: 1 },
-            'probe-owner/by-email': { owner: EMAIL, value: 1 },
-            'probe-owner/by-someone-else': { owner: 'another-user', value: 1 },
-            'probe-owner/unowned': { value: 1 },
-          });
-          const db = env.authenticatedContext(UID, { email: EMAIL }).firestore();
-          const verified = env.authenticatedContext(UID, { email: EMAIL, email_verified: true }).firestore();
+      // The same address, verified this time.
+      const verified = env.authenticatedContext('is-user-verified', { email: claimed, email_verified: true }).firestore();
+      await assertSucceeds(verified.doc(`probe-is-user/${claimed}`).set({ a: 1 }));
 
-          await assertSucceeds(db.doc('probe-owner/by-uid').set({ value: 2 }, { merge: true }));
-          // isOwner() answers through isUser(), so an EMAIL-keyed owner needs a
-          // verified token — an unproven claim on the address is not ownership.
-          await assertFails(db.doc('probe-owner/by-email').set({ value: 2 }, { merge: true }));
-          await assertSucceeds(verified.doc('probe-owner/by-email').set({ value: 2 }, { merge: true }));
-          await assertFails(db.doc('probe-owner/by-someone-else').set({ value: 2 }, { merge: true }));
-          // A doc with no owner key at all: null, not an error — the rule
-          // simply says no (an error would deny the same way, which is why
-          // isOwner() reads through `.get('owner', null)`).
-          await assertFails(db.doc('probe-owner/unowned').set({ value: 2 }, { merge: true }));
-          // CREATE: there is no stored owner to read, so the INCOMING one
-          // answers — a caller may open a document that names them.
-          await assertSucceeds(db.doc('probe-owner/fresh').set({ owner: UID }));
-          await assertFails(db.doc('probe-owner/fresh-for-someone-else').set({ owner: 'another-user' }));
-          // …and on an UPDATE the STORED owner still wins, so a write cannot
-          // hand itself a document it does not already own.
-          await assertFails(db.doc('probe-owner/by-someone-else').set({ owner: UID }, { merge: true }));
-          // DELETE carries no incoming data at all: the stored side answers
-          // there too (reading the incoming side would error and deny).
-          await assertSucceeds(db.doc('probe-owner/by-uid').delete());
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
+      // The UID arm is unaffected: a uid is Firebase Auth's own value, so
+      // an unverified caller still matches a document keyed by their uid.
+      await assertSucceeds(unverified.doc('probe-is-user/is-user-unverified').set({ a: 1 }));
+      // …and neither arm matches somebody else.
+      await assertFails(unverified.doc('probe-is-user/is-user-verified').set({ a: 1 }));
+      await assertFails(env.unauthenticatedContext().firestore().doc(`probe-is-user/${claimed}`).set({ a: 1 }));
+    } finally {
+      await env.cleanup();
+    }
+  });
 
-    // `isUser(identity)` answers "the caller IS this uid or this email". The
-    // EMAIL arm is only as trustworthy as the claim behind it: Firebase Auth
-    // lets anyone sign up claiming any address, so an unverified token whose
-    // email happens to match an email-keyed document must not match it.
-    {
-      name: 'the-is-user-email-arm-requires-a-verified-token',
-      auth: 'none',
+  // The email gate reads the AUTH TOKEN, the one source a client cannot
+  // write. `users/{uid}.verifications` is written by NOTHING server-side, so
+  // a gate that read the stored field could only ever be satisfied by a
+  // client planting it on its own document first.
+  test('is-email-verified-reads-the-token-and-no-stored-field', async () => {
+    const env = await probeEnvironment('demo-field-helpers-email-verified');
 
-      async run() {
-        const env = await probeEnvironment('demo-field-helpers-is-user');
+    try {
+      // The forgery, planted with the rules OFF: the strongest version of
+      // what a client could ever get onto its own user document.
+      await seed(env, { [`users/${UID}`]: { verifications: { email: true } } });
 
-        try {
-          // The signup nobody proved: same address, no verification.
-          const claimed = 'claimed@test.com';
-          const unverified = env.authenticatedContext('is-user-unverified', { email: claimed }).firestore();
-          await assertFails(unverified.doc(`probe-is-user/${claimed}`).set({ a: 1 }));
+      const unverified = env.authenticatedContext(UID, { email: EMAIL }).firestore();
+      await assertFails(unverified.doc('probe-email-verified/forged').set({ a: 1 }));
 
-          // The same address, verified this time.
-          const verified = env.authenticatedContext('is-user-verified', { email: claimed, email_verified: true }).firestore();
-          await assertSucceeds(verified.doc(`probe-is-user/${claimed}`).set({ a: 1 }));
+      // A token carrying the claim passes, with no user document at all,
+      // and on the caller's very first request (no billed read either).
+      const verifiedUid = 'field-helpers-verified';
+      const verified = env.authenticatedContext(verifiedUid, { email: 'verified@test.com', email_verified: true }).firestore();
+      await assertSucceeds(verified.doc('probe-email-verified/token').set({ a: 1 }));
 
-          // The UID arm is unaffected — a uid is Firebase Auth's own value, so
-          // an unverified caller still matches a document keyed by their uid.
-          await assertSucceeds(unverified.doc('probe-is-user/is-user-unverified').set({ a: 1 }));
-          // …and neither arm matches somebody else.
-          await assertFails(unverified.doc('probe-is-user/is-user-verified').set({ a: 1 }));
-          await assertFails(env.unauthenticatedContext().firestore().doc(`probe-is-user/${claimed}`).set({ a: 1 }));
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
+      // …and a signed-out caller carries no token to read.
+      await assertFails(env.unauthenticatedContext().firestore().doc('probe-email-verified/anonymous').set({ a: 1 }));
 
-    // The email gate reads the AUTH TOKEN, the one source a client cannot
-    // write. `users/{uid}.verifications` is written by NOTHING server-side, so
-    // a gate that read the stored field could only ever be satisfied by a
-    // client planting it on its own document first.
-    {
-      name: 'is-email-verified-reads-the-token-and-no-stored-field',
-      auth: 'none',
+      // The belt: `verifications` is framework-owned, so a client cannot
+      // plant it through the rules in the first place.
+      await assertFails(verified.doc(`users/${verifiedUid}`).set({ verifications: { email: true } }));
+    } finally {
+      await env.cleanup();
+    }
+  });
 
-      async run() {
-        const env = await probeEnvironment('demo-field-helpers-email-verified');
+  // What the create path buys the framework's own user rule.
+  test('the-framework-field-guard-holds-on-create-as-well-as-update', async () => {
+    const env = await probeEnvironment('demo-field-helpers-user-create');
 
-        try {
-          // The forgery, planted with the rules OFF — the strongest version of
-          // what a client could ever get onto its own user document.
-          await seed(env, { [`users/${UID}`]: { verifications: { email: true } } });
+    try {
+      const db = env.authenticatedContext(UID, { email: EMAIL }).firestore();
 
-          const unverified = env.authenticatedContext(UID, { email: EMAIL }).firestore();
-          await assertFails(unverified.doc('probe-email-verified/forged').set({ a: 1 }));
-
-          // A token carrying the claim passes — with no user document at all,
-          // and on the caller's very first request (no billed read either).
-          const verifiedUid = 'field-helpers-verified';
-          const verified = env.authenticatedContext(verifiedUid, { email: 'verified@test.com', email_verified: true }).firestore();
-          await assertSucceeds(verified.doc('probe-email-verified/token').set({ a: 1 }));
-
-          // …and a signed-out caller carries no token to read.
-          await assertFails(env.unauthenticatedContext().firestore().doc('probe-email-verified/anonymous').set({ a: 1 }));
-
-          // The belt: `verifications` is framework-owned, so a client cannot
-          // plant it through the rules in the first place.
-          await assertFails(verified.doc(`users/${verifiedUid}`).set({ verifications: { email: true } }));
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
-
-    // What the create path buys the framework's own user rule.
-    {
-      name: 'the-framework-field-guard-holds-on-create-as-well-as-update',
-      auth: 'none',
-
-      async run() {
-        const env = await probeEnvironment('demo-field-helpers-user-create');
-
-        try {
-          const db = env.authenticatedContext(UID, { email: EMAIL }).firestore();
-
-          // A framework-owned key can never arrive from a client, not even on
-          // the document's first write (v2 denied this by ERRORING; v3 denies
-          // it by meaning it).
-          await assertFails(db.doc(`users/${UID}`).set({ roles: { admin: true } }));
-          await assertFails(db.doc(`users/${UID}`).set({ subscription: { status: 'active' } }));
-          // A user's own document, carrying only its own keys, is theirs.
-          await assertSucceeds(db.doc(`users/${UID}`).set({ streak: { days: 1 } }));
-          // Somebody else's is not.
-          await assertFails(db.doc('users/another-user').set({ streak: { days: 1 } }));
-          // …and the guard still holds on the update that follows.
-          await assertFails(db.doc(`users/${UID}`).set({ roles: { admin: true } }, { merge: true }));
-          await assertSucceeds(db.doc(`users/${UID}`).set({ streak: { days: 2 } }, { merge: true }));
-          // DELETE is not an op the users rule declares: an owner deleting
-          // their own document falls through to the admin catch-all and is
-          // denied by the RULE, never by an evaluation error (deleting carries
-          // no incoming data for a field helper to read).
-          await assertFails(db.doc(`users/${UID}`).delete());
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
-  ],
+      // A framework-owned key can never arrive from a client, not even on
+      // the document's first write (v2 denied this by ERRORING; v3 denies
+      // it by meaning it).
+      await assertFails(db.doc(`users/${UID}`).set({ roles: { admin: true } }));
+      await assertFails(db.doc(`users/${UID}`).set({ subscription: { status: 'active' } }));
+      // A user's own document, carrying only its own keys, is theirs.
+      await assertSucceeds(db.doc(`users/${UID}`).set({ streak: { days: 1 } }));
+      // Somebody else's is not.
+      await assertFails(db.doc('users/another-user').set({ streak: { days: 1 } }));
+      // …and the guard still holds on the update that follows.
+      await assertFails(db.doc(`users/${UID}`).set({ roles: { admin: true } }, { merge: true }));
+      await assertSucceeds(db.doc(`users/${UID}`).set({ streak: { days: 2 } }, { merge: true }));
+      // DELETE is not an op the users rule declares: an owner deleting
+      // their own document falls through to the admin catch-all and is
+      // denied by the RULE, never by an evaluation error (deleting carries
+      // no incoming data for a field helper to read).
+      await assertFails(db.doc(`users/${UID}`).delete());
+    } finally {
+      await env.cleanup();
+    }
+  });
 });

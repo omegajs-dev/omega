@@ -10,10 +10,10 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { STOP_SIGNALS } = require('../stop-signals.js');
 const { makeTempDir } = require('../temp-dir.js');
-const { SCOPE_WORDS, SCOPE_PREFIX, noMatchExitCode } = require('./scope.js');
+const { SCOPE_WORDS, SCOPE_PREFIX, FANOUT_ENV, noMatchExitCode, noMatchMessage, reportUnmatched } = require('./scope.js');
+const { withEnv } = require('./with-env.js');
 
-// The gone runner flags: `omega test` refuses each by name rather than ignore it.
-const GONE_FLAGS = ['layer', 'reporter', 'isolation', 'root', 'log'];
+const { GONE_FLAGS } = require('./gone-flags.js');
 
 // The kit's no-match knob: a run whose filter matched no case writes the filter to this file.
 const NO_MATCH_ENV = 'WORKKIT_TEST_NO_MATCH';
@@ -36,6 +36,19 @@ import(require('node:url').pathToFileURL(process.argv[1]).href);`;
  */
 function kitBin() {
   return path.join(path.dirname(require.resolve('workkit-core/test')), '..', 'bin', 'workkit.js');
+}
+
+/**
+ * The git env the kit's suite walk in `root` needs. An installed package's root
+ * sits in a `node_modules` folder a brand's git ignores, where the kit finds no
+ * suite; a git ceiling at its parent leaves the root in no work tree, which the
+ * kit reads as nothing ignored.
+ * @param {string} root - The folder the runner starts in.
+ * @returns {object} `GIT_CEILING_DIRECTORIES` for a root inside `node_modules`, else nothing.
+ */
+function kitGitEnv(root) {
+  const at = path.resolve(root);
+  return at.split(path.sep).includes('node_modules') ? { GIT_CEILING_DIRECTORIES: path.dirname(at) } : {};
 }
 
 /**
@@ -71,24 +84,51 @@ function suitePaths(root, paths) {
     return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
   };
   const named = paths.map((each) => path.resolve(root, each.replaceAll('\\', '/')));
-  const suites = findSuites(root, named.filter(inRoot));
+  // The door's walk reads git under this process's env and takes no env of its own.
+  const suites = withEnv(kitGitEnv(root), () => findSuites(root, named.filter(inRoot)));
   return paths.filter((each, at) => inRoot(named[at]) && suites.some((suite) => suite === named[at] || suite.startsWith(`${named[at]}${path.sep}`)));
 }
 
 /**
- * Run `workkit test` in `cwd` over `paths`, with `--filter=<filter>` when given.
+ * A verb's typed paths, checked against the suites under `root` before it
+ * prepares or boots anything. Each path naming no suite is logged by name;
+ * outside a brand fan-out any such path ends the run, and under one each is
+ * named to the walk and the run goes on with the rest, or answers the no-match code.
+ * @param {string} root - The folder the runner starts in.
+ * @param {string[]} typed - The paths as typed, from the cwd.
+ * @param {function(string): void} log - Prints one line (the verb's logger).
+ * @param {object} [env] - The environment the fan-out signal is read from (default process.env).
+ * @returns {{paths: string[], exitCode: number|null}} The carried paths from `root`, or the code to end the run with.
+ */
+function carriedPaths(root, typed, log, env = process.env) {
+  const fromRoot = typed.map((each) => path.relative(root, path.resolve(each)) || '.');
+  if (fromRoot.length === 0) return { paths: [], exitCode: null };
+
+  const carried = suitePaths(root, fromRoot);
+  const unmatched = typed.filter((each, at) => !carried.includes(fromRoot[at]));
+  unmatched.forEach((each) => log(noMatchMessage(each)));
+  if (!env[FANOUT_ENV] && unmatched.length > 0) return { paths: [], exitCode: 1 };
+  reportUnmatched(unmatched, env);
+  return carried.length === 0 ? { paths: [], exitCode: noMatchExitCode(env) } : { paths: carried, exitCode: null };
+}
+
+/**
+ * Run `workkit test` in `cwd` over `paths`, with `--filter=<filter>` and
+ * `--pool=<pool>` when given, the runner's environment this process's with `env` over it.
  * A filter that matches no case answers `noMatchExitCode()`, and a stop signal to
  * this process ends the runner and answers 130 once its output has passed through.
- * @param {{cwd: string, paths?: string[], filter?: string|null}} options - The folder the runner starts in, the suite paths (from `cwd`) and the case filter.
+ * @param {{cwd: string, paths?: string[], filter?: string|null, env?: object, pool?: number|null}} options - The folder the runner starts in, the suite paths (from `cwd`), the case filter, the env vars the runner and its suites get besides this process's, and how many suites run at once (the kit's own width when null).
  * @returns {Promise<number>} The runner's exit code; 1 when a signal ended it alone.
  */
-function runKit({ cwd, paths = [], filter = null }) {
-  const args = ['-e', KEEPER, kitBin(), 'test', ...(filter === null ? [] : [`--filter=${filter}`]), ...paths];
+function runKit({ cwd, paths = [], filter = null, env: extra = {}, pool = null }) {
+  const args = ['-e', KEEPER, kitBin(), 'test', ...(filter === null ? [] : [`--filter=${filter}`]), ...(pool === null ? [] : [`--pool=${pool}`]), ...paths];
   const scratch = filter === null ? null : makeTempDir('omega-run-kit-');
   const noMatchFile = scratch === null ? null : scratch.path('no-match');
   // The child writes to a pipe, so a person at a terminal keeps colour only when asked for it.
   const env = {
     ...process.env,
+    ...extra,
+    ...kitGitEnv(cwd),
     ...(process.stdout.isTTY ? { FORCE_COLOR: '1' } : {}),
     ...(noMatchFile === null ? {} : { [NO_MATCH_ENV]: noMatchFile }),
   };
@@ -128,4 +168,4 @@ function runKit({ cwd, paths = [], filter = null }) {
   });
 }
 
-module.exports = { runKit, kitArgs, suitePaths, NO_MATCH_ENV };
+module.exports = { runKit, kitArgs, suitePaths, carriedPaths, NO_MATCH_ENV };

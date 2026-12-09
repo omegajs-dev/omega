@@ -175,10 +175,10 @@ jobs:
           free -m
           nproc
 
-      # Full @omega.js/backend corpus (routes/events/rules/email/mcp) against the fresh consumer
-      - name: Sandbox backend corpus
+      # The sandbox backend target's own suites; the framework's own run in the backend suite step above
+      - name: Sandbox backend target suites
         working-directory: brands/sandbox-brand
-        run: npm run test:backend
+        run: npm test
 
       # Real stack, real browser: emulator + built website (@omega.js/client bundle) +
       # puppeteer signup → @omega.js/backend onCreate → signin → session persistence → subscription

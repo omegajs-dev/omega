@@ -30,15 +30,13 @@
  * true here, so the pipeline logs `… skipped (testing mode)` at exactly the point it
  * would otherwise email a real customer, post a real conversion, or write to a real
  * marketing list. Those lines ARE the three effects, counted.
- *
- * Run: npx omega test backend:events/payments/webhook-transition-claim
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const onWrite = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/on-write.js'));
 const { CLAIM_WINDOW_MS } = require('../../../dist/omega/events/firestore/payments-webhooks/transitions/index.js');
 const { buildAdmin, CONFIG, subscriptionPayload } = require('./_webhook-harness.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-claim-uid';
 const ORDER_ID = '_test-claim-order';
@@ -156,211 +154,179 @@ function seamCount(logs, seam) {
   return logs.filter((line) => line.includes(`${seam} skipped (testing mode)`)).length;
 }
 
-module.exports = defineCases({
-  description: 'Payment transitions: one claim per order per transition name gates the dispatch',
-  type: 'group',
-  timeout: 30000,
+describe('Payment transitions: one claim per order per transition name gates the dispatch', () => {
+  test('two-concurrent-webhooks-for-one-order-dispatch-new-subscription-once', async () => {
+    // The live sighting, reproduced: the subscription and the invoice event for
+    // ONE checkout, in flight together, both reading a user doc that still says
+    // basic. Detection is expected to fire twice: that is not the bug and is
+    // not what this fixes. Exactly one of them may ACT on it.
+    const { store, logs } = await runTriggers({
+      events: [
+        webhookDoc(CREATED_EVENT, 'customer.subscription.created'),
+        webhookDoc(INVOICE_EVENT, 'invoice.payment_succeeded'),
+      ],
+      seed: { [`users/${UID}`]: basicUser() },
+    });
 
-  tests: [
-    {
-      name: 'two-concurrent-webhooks-for-one-order-dispatch-new-subscription-once',
+    const detected = logs.filter((line) => line.includes('Transition detected: subscription/new-subscription'));
+    assert.strictEqual(detected.length, 2, `both runs must detect the transition, otherwise they never raced, got: ${logs.join(' | ')}`);
 
-      async run() {
-        // The live sighting, reproduced: the subscription and the invoice event for
-        // ONE checkout, in flight together, both reading a user doc that still says
-        // basic. Detection is expected to fire twice — that is not the bug and is
-        // not what this fixes. Exactly one of them may ACT on it.
-        const { store, logs } = await runTriggers({
-          events: [
-            webhookDoc(CREATED_EVENT, 'customer.subscription.created'),
-            webhookDoc(INVOICE_EVENT, 'invoice.payment_succeeded'),
-          ],
-          seed: { [`users/${UID}`]: basicUser() },
-        });
+    assert.strictEqual(dispatchCount(logs, 'new-subscription'), 1, `exactly one run may dispatch new-subscription, got: ${logs.join(' | ')}`);
 
-        const detected = logs.filter((line) => line.includes('Transition detected: subscription/new-subscription'));
-        expect(detected.length, `both runs must detect the transition — otherwise they never raced, got: ${logs.join(' | ')}`).toBe(2);
+    // The other two effects of the same transition, which the live sighting
+    // duplicated alongside the email: one conversion (GA4 deduplicates neither a
+    // custom `trial_start` nor a second event id) and one marketing sync.
+    assert.strictEqual(seamCount(logs, 'Payment analytics'), 1, `exactly one run may fire payment analytics, got: ${logs.join(' | ')}`);
+    assert.strictEqual(seamCount(logs, 'Marketing sync'), 1, `exactly one run may sync the marketing contact, got: ${logs.join(' | ')}`);
+    assert.ok(logs.some((line) => line.includes('Payment analytics suppressed (claimed by')), `the loser says why it tracked nothing, got: ${logs.join(' | ')}`);
+    assert.ok(logs.some((line) => line.includes('Marketing sync suppressed (claimed by')), `and why it synced nothing, got: ${logs.join(' | ')}`);
 
-        expect(dispatchCount(logs, 'new-subscription'), `exactly one run may dispatch new-subscription, got: ${logs.join(' | ')}`).toBe(1);
+    const claim = store.get(`payments-orders/${ORDER_ID}`).transitions['new-subscription'];
+    assert.ok([CREATED_EVENT, INVOICE_EVENT].includes(claim.eventId), 'the claim names the event that won it');
+    assert.ok(claim.timestampUNIX > 0, 'the claim is stamped');
 
-        // The other two effects of the same transition, which the live sighting
-        // duplicated alongside the email: one conversion (GA4 deduplicates neither a
-        // custom `trial_start` nor a second event id) and one marketing sync.
-        expect(seamCount(logs, 'Payment analytics'), `exactly one run may fire payment analytics, got: ${logs.join(' | ')}`).toBe(1);
-        expect(seamCount(logs, 'Marketing sync'), `exactly one run may sync the marketing contact, got: ${logs.join(' | ')}`).toBe(1);
-        expect(logs.some((line) => line.includes('Payment analytics suppressed (claimed by')), `the loser says why it tracked nothing, got: ${logs.join(' | ')}`).toBeTruthy();
-        expect(logs.some((line) => line.includes('Marketing sync suppressed (claimed by')), `and why it synced nothing, got: ${logs.join(' | ')}`).toBeTruthy();
+    const suppressed = logs.filter((line) => line.includes('Transition suppressed (claimed by'));
+    assert.strictEqual(suppressed.length, 1, `the loser says so, once, got: ${logs.join(' | ')}`);
+    assert.ok(suppressed[0].includes(`Transition suppressed (claimed by ${claim.eventId}): subscription/new-subscription on payments-orders/${ORDER_ID}`), `the suppression names the winner and the order, got: ${suppressed[0]}`);
 
-        const claim = store.get(`payments-orders/${ORDER_ID}`).transitions['new-subscription'];
-        expect([CREATED_EVENT, INVOICE_EVENT].includes(claim.eventId), 'the claim names the event that won it').toBeTruthy();
-        expect(claim.timestampUNIX > 0, 'the claim is stamped').toBeTruthy();
+    // Everything the claim does NOT change: both events are still acknowledged
+    // (a provider must stop redelivering them), both still record what they saw,
+    // and the subscriber is on the plan they paid for.
+    assert.strictEqual(store.get(`payments-webhooks/${CREATED_EVENT}`).status, 'completed', 'the first event completes');
+    assert.strictEqual(store.get(`payments-webhooks/${INVOICE_EVENT}`).status, 'completed', 'the second event completes too: suppression is not a failure');
+    assert.strictEqual(store.get(`users/${UID}`).subscription.product.id, 'premium', 'the subscriber is on the plan they bought');
+    assert.deepStrictEqual(store.get(`payments-orders/${ORDER_ID}`).requests, { cancellation: null, refund: null }, 'the order still gets its requests node: the claim writes the order doc first, so a bare existence test would have skipped it');
+  });
 
-        const suppressed = logs.filter((line) => line.includes('Transition suppressed (claimed by'));
-        expect(suppressed.length, `the loser says so, once, got: ${logs.join(' | ')}`).toBe(1);
-        expect(suppressed[0].includes(`Transition suppressed (claimed by ${claim.eventId}): subscription/new-subscription on payments-orders/${ORDER_ID}`), `the suppression names the winner and the order, got: ${suppressed[0]}`).toBeTruthy();
+  test('a-claim-already-on-the-order-suppresses-a-later-detection', async () => {
+    // The claim is durable, not just a tiebreaker for one instant: a redelivery
+    // that re-detects new-subscription (the user doc write never landed, so the
+    // diff still reads basic → premium) finds the claim and stays quiet. Taken a
+    // minute ago and still running, so it is well inside the claim window.
+    const claimedUNIX = nowUNIX() - 60;
 
-        // Everything the claim does NOT change: both events are still acknowledged
-        // (a provider must stop redelivering them), both still record what they saw,
-        // and the subscriber is on the plan they paid for.
-        expect(store.get(`payments-webhooks/${CREATED_EVENT}`).status, 'the first event completes').toBe('completed');
-        expect(store.get(`payments-webhooks/${INVOICE_EVENT}`).status, 'the second event completes too — suppression is not a failure').toBe('completed');
-        expect(store.get(`users/${UID}`).subscription.product.id, 'the subscriber is on the plan they bought').toBe('premium');
-        expect(store.get(`payments-orders/${ORDER_ID}`).requests, 'the order still gets its requests node — the claim writes the order doc first, so a bare existence test would have skipped it').toEqual({ cancellation: null, refund: null });
+    const { store, logs } = await runTriggers({
+      events: [webhookDoc(INVOICE_EVENT, 'invoice.payment_succeeded')],
+      seed: {
+        [`users/${UID}`]: basicUser(),
+        [`payments-orders/${ORDER_ID}`]: {
+          id: ORDER_ID,
+          type: 'subscription',
+          owner: UID,
+          resourceId: RESOURCE_ID,
+          transitions: { 'new-subscription': { eventId: CREATED_EVENT, status: 'claimed', ...stamp(claimedUNIX) } },
+          metadata: { created: stamp(claimedUNIX), updated: stamp(claimedUNIX) },
+        },
       },
-    },
+    });
 
-    {
-      name: 'a-claim-already-on-the-order-suppresses-a-later-detection',
+    assert.strictEqual(dispatchCount(logs, 'new-subscription'), 0, `nothing may dispatch against a claim, got: ${logs.join(' | ')}`);
+    assert.strictEqual(seamCount(logs, 'Payment analytics'), 0, `nor track against one, got: ${logs.join(' | ')}`);
+    assert.strictEqual(seamCount(logs, 'Marketing sync'), 0, `nor sync against one, got: ${logs.join(' | ')}`);
+    assert.ok(logs.some((line) => line.includes(`Transition suppressed (claimed by ${CREATED_EVENT})`)), `the skip names the event holding the claim, got: ${logs.join(' | ')}`);
+    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`).transitions['new-subscription'].eventId, CREATED_EVENT, 'the standing claim is left exactly as it was: a loser never overwrites the winner');
+  });
 
-      async run() {
-        // The claim is durable, not just a tiebreaker for one instant: a redelivery
-        // that re-detects new-subscription (the user doc write never landed, so the
-        // diff still reads basic → premium) finds the claim and stays quiet. Taken a
-        // minute ago and still running, so it is well inside the claim window.
-        const claimedUNIX = nowUNIX() - 60;
+  test('a-different-transition-on-the-same-order-still-fires', async () => {
+    // The claim is per NAME, not per order. The same subscription's later life
+    // (a cancellation here) has its own transition to send, and a spent
+    // new-subscription claim must not swallow it.
+    const claimedUNIX = nowUNIX() - 3600;
 
-        const { store, logs } = await runTriggers({
-          events: [webhookDoc(INVOICE_EVENT, 'invoice.payment_succeeded')],
-          seed: {
-            [`users/${UID}`]: basicUser(),
-            [`payments-orders/${ORDER_ID}`]: {
-              id: ORDER_ID,
-              type: 'subscription',
-              owner: UID,
-              resourceId: RESOURCE_ID,
-              transitions: { 'new-subscription': { eventId: CREATED_EVENT, status: 'claimed', ...stamp(claimedUNIX) } },
-              metadata: { created: stamp(claimedUNIX), updated: stamp(claimedUNIX) },
-            },
-          },
-        });
-
-        expect(dispatchCount(logs, 'new-subscription'), `nothing may dispatch against a claim, got: ${logs.join(' | ')}`).toBe(0);
-        expect(seamCount(logs, 'Payment analytics'), `nor track against one, got: ${logs.join(' | ')}`).toBe(0);
-        expect(seamCount(logs, 'Marketing sync'), `nor sync against one, got: ${logs.join(' | ')}`).toBe(0);
-        expect(logs.some((line) => line.includes(`Transition suppressed (claimed by ${CREATED_EVENT})`)), `the skip names the event holding the claim, got: ${logs.join(' | ')}`).toBeTruthy();
-        expect(store.get(`payments-orders/${ORDER_ID}`).transitions['new-subscription'].eventId, 'the standing claim is left exactly as it was — a loser never overwrites the winner').toBe(CREATED_EVENT);
+    const { store, logs } = await runTriggers({
+      events: [webhookDoc('_test-claim-subscription-deleted', 'customer.subscription.deleted', { status: 'canceled' })],
+      seed: {
+        [`users/${UID}`]: paidUser(),
+        [`payments-orders/${ORDER_ID}`]: {
+          id: ORDER_ID,
+          type: 'subscription',
+          owner: UID,
+          resourceId: RESOURCE_ID,
+          requests: { cancellation: null, refund: null },
+          transitions: { 'new-subscription': { eventId: CREATED_EVENT, ...stamp(claimedUNIX) } },
+          metadata: { created: stamp(claimedUNIX), updated: stamp(claimedUNIX) },
+        },
       },
-    },
+    });
 
-    {
-      name: 'a-different-transition-on-the-same-order-still-fires',
+    assert.strictEqual(dispatchCount(logs, 'subscription-cancelled'), 1, `the cancellation dispatches on its own name, got: ${logs.join(' | ')}`);
+    assert.strictEqual(seamCount(logs, 'Payment analytics'), 1, `and tracks, got: ${logs.join(' | ')}`);
+    assert.strictEqual(seamCount(logs, 'Marketing sync'), 1, `and syncs: a spent claim gates only its own name, got: ${logs.join(' | ')}`);
 
-      async run() {
-        // The claim is per NAME, not per order. The same subscription's later life —
-        // a cancellation here — has its own transition to send, and a spent
-        // new-subscription claim must not swallow it.
-        const claimedUNIX = nowUNIX() - 3600;
+    const claims = store.get(`payments-orders/${ORDER_ID}`).transitions;
+    assert.strictEqual(claims['subscription-cancelled'].eventId, '_test-claim-subscription-deleted', 'the cancellation takes its own claim');
+    assert.strictEqual(claims['new-subscription'].eventId, CREATED_EVENT, 'and the earlier claim stands beside it');
+  });
 
-        const { store, logs } = await runTriggers({
-          events: [webhookDoc('_test-claim-subscription-deleted', 'customer.subscription.deleted', { status: 'canceled' })],
-          seed: {
-            [`users/${UID}`]: paidUser(),
-            [`payments-orders/${ORDER_ID}`]: {
-              id: ORDER_ID,
-              type: 'subscription',
-              owner: UID,
-              resourceId: RESOURCE_ID,
-              requests: { cancellation: null, refund: null },
-              transitions: { 'new-subscription': { eventId: CREATED_EVENT, ...stamp(claimedUNIX) } },
-              metadata: { created: stamp(claimedUNIX), updated: stamp(claimedUNIX) },
-            },
-          },
-        });
+  test('a-claim-older-than-the-window-is-a-spent-one-and-the-transition-repeats', async () => {
+    // The order id is stable for the subscription's LIFE, so a repeatable
+    // transition (a second dunning cycle, a re-cancellation, a second plan
+    // change) re-detects a name the order carries. The claim speaks only for its
+    // window, or the first would swallow every repeat; the race is seconds wide.
+    const spentUNIX = nowUNIX() - (30 * 86400);
 
-        expect(dispatchCount(logs, 'subscription-cancelled'), `the cancellation dispatches on its own name, got: ${logs.join(' | ')}`).toBe(1);
-        expect(seamCount(logs, 'Payment analytics'), `and tracks, got: ${logs.join(' | ')}`).toBe(1);
-        expect(seamCount(logs, 'Marketing sync'), `and syncs — a spent claim gates only its own name, got: ${logs.join(' | ')}`).toBe(1);
-
-        const claims = store.get(`payments-orders/${ORDER_ID}`).transitions;
-        expect(claims['subscription-cancelled'].eventId, 'the cancellation takes its own claim').toBe('_test-claim-subscription-deleted');
-        expect(claims['new-subscription'].eventId, 'and the earlier claim stands beside it').toBe(CREATED_EVENT);
+    const { store, logs } = await runTriggers({
+      events: [webhookDoc('_test-claim-invoice-failed-2', 'invoice.payment_failed')],
+      seed: {
+        [`users/${UID}`]: paidUser(),
+        [`payments-orders/${ORDER_ID}`]: {
+          id: ORDER_ID,
+          type: 'subscription',
+          owner: UID,
+          resourceId: RESOURCE_ID,
+          requests: { cancellation: null, refund: null },
+          // What the FIRST dunning cycle left behind a month ago, finished
+          transitions: { 'payment-failed': { eventId: '_test-claim-invoice-failed-1', status: 'done', ...stamp(spentUNIX) } },
+          metadata: { created: stamp(spentUNIX), updated: stamp(spentUNIX) },
+        },
       },
-    },
+    });
 
-    {
-      name: 'a-claim-older-than-the-window-is-a-spent-one-and-the-transition-repeats',
+    assert.strictEqual(dispatchCount(logs, 'payment-failed'), 1, `the second dunning cycle dispatches, got: ${logs.join(' | ')}`);
+    assert.strictEqual(seamCount(logs, 'Payment analytics'), 1, `and tracks, got: ${logs.join(' | ')}`);
+    assert.strictEqual(seamCount(logs, 'Marketing sync'), 1, `and syncs, got: ${logs.join(' | ')}`);
 
-      async run() {
-        // The order id is stable for the subscription's LIFE, so every transition
-        // that can happen twice re-detects a name the order already carries: a
-        // second dunning cycle's payment-failed, a re-cancellation after an
-        // uncancel, a second plan change. Keyed on order + name alone, the first
-        // claim swallowed all of them — no dunning email, no analytics, no sync,
-        // for as long as the subscription lasted. The claim only speaks for its
-        // window; the race it settles is seconds wide.
-        const spentUNIX = nowUNIX() - (30 * 86400);
+    const claim = store.get(`payments-orders/${ORDER_ID}`).transitions['payment-failed'];
+    assert.strictEqual(claim.eventId, '_test-claim-invoice-failed-2', 'the spent claim is retaken by the event that repeated the transition');
+    assert.strictEqual(claim.status, 'done', 'and settles like any other');
+    assert.ok(claim.timestampUNIX > spentUNIX, 'restamped, so it speaks for its own window and no longer for the first cycle');
+    assert.ok(CLAIM_WINDOW_MS < 30 * 86400 * 1000, 'the fixture has to be older than the window it is testing');
+  });
 
-        const { store, logs } = await runTriggers({
-          events: [webhookDoc('_test-claim-invoice-failed-2', 'invoice.payment_failed')],
-          seed: {
-            [`users/${UID}`]: paidUser(),
-            [`payments-orders/${ORDER_ID}`]: {
-              id: ORDER_ID,
-              type: 'subscription',
-              owner: UID,
-              resourceId: RESOURCE_ID,
-              requests: { cancellation: null, refund: null },
-              // What the FIRST dunning cycle left behind a month ago, finished
-              transitions: { 'payment-failed': { eventId: '_test-claim-invoice-failed-1', status: 'done', ...stamp(spentUNIX) } },
-              metadata: { created: stamp(spentUNIX), updated: stamp(spentUNIX) },
-            },
-          },
-        });
+  test('a-run-that-failed-after-claiming-is-not-refused-by-its-own-claim', async () => {
+    // A claim can outlive its run: the winner claims, its state write fails, and
+    // the frequent cron re-runs THAT SAME event id. A claim with no outcome would
+    // refuse that retry forever, so `failed` is the one reclaimable state, as it
+    // is for the webhook doc itself and for a dispute alert.
+    const faulty = { writes: true };
 
-        expect(dispatchCount(logs, 'payment-failed'), `the second dunning cycle dispatches, got: ${logs.join(' | ')}`).toBe(1);
-        expect(seamCount(logs, 'Payment analytics'), `and tracks, got: ${logs.join(' | ')}`).toBe(1);
-        expect(seamCount(logs, 'Marketing sync'), `and syncs, got: ${logs.join(' | ')}`).toBe(1);
+    const { store, logs, run } = await runTriggers({
+      events: [webhookDoc(CREATED_EVENT, 'customer.subscription.created')],
+      seed: { [`users/${UID}`]: basicUser() },
+      // The batch: everything the run writes AFTER it claimed
+      failPath: (path) => faulty.writes && path === `users/${UID}`,
+    });
 
-        const claim = store.get(`payments-orders/${ORDER_ID}`).transitions['payment-failed'];
-        expect(claim.eventId, 'the spent claim is retaken by the event that repeated the transition').toBe('_test-claim-invoice-failed-2');
-        expect(claim.status, 'and settles like any other').toBe('done');
-        expect(claim.timestampUNIX > spentUNIX, 'restamped, so it speaks for its own window and no longer for the first cycle').toBeTruthy();
-        expect(CLAIM_WINDOW_MS < 30 * 86400 * 1000, 'the fixture has to be older than the window it is testing').toBeTruthy();
-      },
-    },
+    assert.strictEqual(store.get(`payments-webhooks/${CREATED_EVENT}`).status, 'failed', 'the run failed after it claimed');
+    assert.strictEqual(store.get(`users/${UID}`).subscription.product.id, 'basic', 'and wrote no subscription: that is what the retry is for');
 
-    {
-      name: 'a-run-that-failed-after-claiming-is-not-refused-by-its-own-claim',
+    const claim = store.get(`payments-orders/${ORDER_ID}`).transitions['new-subscription'];
+    assert.strictEqual(claim.status, 'failed', 'the claim records how the run ended, so a retry can tell abandoned from finished');
+    assert.strictEqual(claim.eventId, CREATED_EVENT, 'and still names the event that took it');
 
-      async run() {
-        // A claim can outlive the run that took it: the winner claims, then its state
-        // write fails. The webhook doc goes `failed` and the frequent cron re-runs
-        // THAT SAME event id (events/cron/frequent/retry-failed-webhooks.js) — and a
-        // claim carrying no outcome refused the retry forever, so the customer who
-        // paid got no order email, no conversion, no marketing sync, and no
-        // subscription. `failed` is the one reclaimable state, exactly as it is for
-        // the webhook doc itself and for a dispute alert.
-        const faulty = { writes: true };
+    // The sweep flips the failed doc back to pending, and the trigger sees the
+    // same event id a second time, with the fault cleared.
+    faulty.writes = false;
+    const mark = logs.length;
+    await run(webhookDoc(CREATED_EVENT, 'customer.subscription.created'));
+    const retryLogs = logs.slice(mark);
 
-        const { store, logs, run } = await runTriggers({
-          events: [webhookDoc(CREATED_EVENT, 'customer.subscription.created')],
-          seed: { [`users/${UID}`]: basicUser() },
-          // The batch — everything the run writes AFTER it claimed
-          failPath: (path) => faulty.writes && path === `users/${UID}`,
-        });
+    assert.strictEqual(dispatchCount(retryLogs, 'new-subscription'), 1, `the retry reclaims and dispatches once, got: ${retryLogs.join(' | ')}`);
+    assert.strictEqual(seamCount(retryLogs, 'Payment analytics'), 1, `and tracks once, got: ${retryLogs.join(' | ')}`);
+    assert.strictEqual(seamCount(retryLogs, 'Marketing sync'), 1, `and syncs once, got: ${retryLogs.join(' | ')}`);
 
-        expect(store.get(`payments-webhooks/${CREATED_EVENT}`).status, 'the run failed after it claimed').toBe('failed');
-        expect(store.get(`users/${UID}`).subscription.product.id, 'and wrote no subscription — that is what the retry is for').toBe('basic');
-
-        const claim = store.get(`payments-orders/${ORDER_ID}`).transitions['new-subscription'];
-        expect(claim.status, 'the claim records how the run ended, so a retry can tell abandoned from finished').toBe('failed');
-        expect(claim.eventId, 'and still names the event that took it').toBe(CREATED_EVENT);
-
-        // The sweep flips the failed doc back to pending, and the trigger sees the
-        // same event id a second time — with the fault cleared.
-        faulty.writes = false;
-        const mark = logs.length;
-        await run(webhookDoc(CREATED_EVENT, 'customer.subscription.created'));
-        const retryLogs = logs.slice(mark);
-
-        expect(dispatchCount(retryLogs, 'new-subscription'), `the retry reclaims and dispatches once, got: ${retryLogs.join(' | ')}`).toBe(1);
-        expect(seamCount(retryLogs, 'Payment analytics'), `and tracks once, got: ${retryLogs.join(' | ')}`).toBe(1);
-        expect(seamCount(retryLogs, 'Marketing sync'), `and syncs once, got: ${retryLogs.join(' | ')}`).toBe(1);
-
-        expect(store.get(`users/${UID}`).subscription.product.id, 'the subscriber ends up on the plan they paid for').toBe('premium');
-        expect(store.get(`payments-webhooks/${CREATED_EVENT}`).status, 'and the event completes').toBe('completed');
-        expect(store.get(`payments-orders/${ORDER_ID}`).transitions['new-subscription'].status, 'the claim that finished says so — a third run finds it spent, not retakeable').toBe('done');
-      },
-    },
-  ],
+    assert.strictEqual(store.get(`users/${UID}`).subscription.product.id, 'premium', 'the subscriber ends up on the plan they paid for');
+    assert.strictEqual(store.get(`payments-webhooks/${CREATED_EVENT}`).status, 'completed', 'and the event completes');
+    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`).transitions['new-subscription'].status, 'done', 'the claim that finished says so: a third run finds it spent, not retakeable');
+  });
 });

@@ -355,15 +355,9 @@ export default function devPalette() {
     personaSelect.value = personas.some((persona) => persona.localpart === localpart) ? localpart : '';
   };
 
-  // The seed OWNS the list ([#400](https://github.com/Omega-JS-Stack/omega/issues/400)):
-  // the backend labels its human-facing personas (`palette` in
-  // src/test/test-accounts.js) and hands them over here, so a persona seeded
-  // today is switchable today. There is deliberately no fallback list: a
-  // roster the emulator cannot answer leaves the placeholder standing alone
-  // and says why, exactly as every other control here reports it.
-  // `auth: false` because the roster is read BEFORE anybody is signed in: the
-  // route wants no token, and asking for one warns about the Authorization
-  // header it could not attach on every signed-out dev page load.
+  // The seed owns the list (`palette` in the backend's static and flows accounts),
+  // with no fallback: a roster the emulator cannot answer leaves the placeholder.
+  // `auth: false`: the roster is read before anybody signs in.
   const loadPersonas = async () => {
     try {
       const roster = await omega.request('/omega/test/roster', { auth: false });

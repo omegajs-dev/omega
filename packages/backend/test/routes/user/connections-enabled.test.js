@@ -1,6 +1,5 @@
 /**
  * Test: routes/user/connections, a provider the brand turned off.
- * Run (from the framework repo): npm test routes/user/connections-enabled
  *
  * With `connections.<provider>.enabled` false, `authorize`, `tokenize` and
  * `refresh` answer one 400 naming that key and run no grant step, while
@@ -19,7 +18,8 @@ const getRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/co
 const postRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/post.js'));
 const deleteRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/delete.js'));
 const { encryptState } = require('../../../dist/omega/routes/user/connections/_state.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, after, applyEnv, mkTmp } = require('@omega.js/backend/test');
 const { recordingFirestore } = require('../../helpers/_recording-firestore.js');
 
 const PROVIDER_ID = 'enabled-fixture-1071';
@@ -30,25 +30,11 @@ const USER_UID = 'user-1071';
 // global the cases read and reset.
 const CALL_STATE = '__omegaConnectionsEnabled1071';
 
-// The credentials the lane resolves for the fixture provider. Restored in
-// cleanup(): a run that leaves them behind changes what the next file reads.
-const originalEnv = {
-  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`]: process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`],
-  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`]: process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`],
-};
-
-process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`] = 'client-id-1071';
-process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`] = 'client-secret-1071';
-
-function restoreEnv() {
-  for (const [key, value] of Object.entries(originalEnv)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-}
+// The credentials the lane resolves for the fixture provider, put back after the file.
+const restoreEnv = applyEnv({
+  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`]: 'client-id-1071',
+  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`]: 'client-secret-1071',
+});
 
 const record = (step) => `(global['${CALL_STATE}'] = global['${CALL_STATE}'] || []).push('${step}');`;
 
@@ -94,7 +80,7 @@ function storedConnections() {
 
 /** The lane, wired with the provider switched to `enabled`. */
 function lane(enabled, docs) {
-  const cwd = jetpack.tmpDir({ prefix: 'omega-connections-1071' }).path();
+  const cwd = mkTmp('omega-connections-1071-');
 
   jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), PROVIDER_SOURCE);
 
@@ -160,11 +146,11 @@ function tokenizeInput() {
 }
 
 /** A refusal is a 400 naming the config key that turns the provider on. */
-function assertRefused(expect, response) {
+function assertRefused(response) {
   const message = typeof response.message === 'string' ? response.message : JSON.stringify(response.message);
 
-  expect(response.options.code, `the refusal is a 400: ${message}`).toBe(400);
-  expect(message.includes(`connections.${PROVIDER_ID}.enabled`), `the message names the key that turns it on: ${message}`).toBe(true);
+  assert.strictEqual(response.options.code, 400, `the refusal is a 400: ${message}`);
+  assert.strictEqual(message.includes(`connections.${PROVIDER_ID}.enabled`), true, `the message names the key that turns it on: ${message}`);
 
   return message;
 }
@@ -195,166 +181,133 @@ async function refusedResponses() {
   return [authorizeLane, tokenizeLane, refreshLane].map((entry) => answered(entry.responses));
 }
 
-module.exports = defineCases({
-  description: 'Connections: a provider the brand turned off',
-  type: 'group',
-
-  cleanup() {
+describe('Connections: a provider the brand turned off', () => {
+  after(() => {
     restoreEnv();
     delete global[CALL_STATE];
-  },
+  });
 
-  tests: [
-    {
-      name: 'authorize-refuses-an-off-provider-and-returns-no-url',
+  test('authorize-refuses-an-off-provider-and-returns-no-url', async () => {
+    const { ctx, responses, redirects } = lane(false);
 
-      async run({ expect }) {
-        const { ctx, responses, redirects } = lane(false);
+    await getRoute({
+      ctx,
+      user: userFor(false),
+      data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
+    });
 
-        await getRoute({
-          ctx,
-          user: userFor(false),
-          data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
-        });
+    const response = answered(responses);
 
-        const response = answered(responses);
+    assertRefused(response);
+    assert.strictEqual(response.message?.url, undefined, 'no authorization URL comes back');
+    assert.strictEqual(redirects.length, 0, 'and nobody is redirected to one');
+    assert.deepStrictEqual(stepsRun(), [], 'the authorize step never ran');
+  });
 
-        assertRefused(expect, response);
-        expect(response.message?.url, 'no authorization URL comes back').toBe(undefined);
-        expect(redirects.length, 'and nobody is redirected to one').toBe(0);
-        expect(stepsRun(), 'the authorize step never ran').toEqual([]);
-      },
-    },
+  test('tokenize-refuses-an-off-provider-before-any-exchange', async () => {
+    const { docs, data } = tokenizeInput();
+    const { ctx, writes, responses } = lane(false, docs);
 
-    {
-      name: 'tokenize-refuses-an-off-provider-before-any-exchange',
+    await postRoute({ ctx, user: userFor(false), data });
 
-      async run({ expect }) {
-        const { docs, data } = tokenizeInput();
-        const { ctx, writes, responses } = lane(false, docs);
+    assertRefused(answered(responses));
+    assert.deepStrictEqual(stepsRun(), [], 'no token exchange was attempted');
+    assert.strictEqual(writes.some((write) => write.path.startsWith('users/')), false, 'and no connection was recorded');
+  });
 
-        await postRoute({ ctx, user: userFor(false), data });
+  test('refresh-refuses-an-off-provider-and-calls-no-refresh', async () => {
+    const { ctx, writes, responses } = lane(false, { [`users/${USER_UID}`]: { connections: storedConnections() } });
 
-        assertRefused(expect, answered(responses));
-        expect(stepsRun(), 'no token exchange was attempted').toEqual([]);
-        expect(writes.some((write) => write.path.startsWith('users/')), 'and no connection was recorded').toBe(false);
-      },
-    },
+    await postRoute({
+      ctx,
+      user: userFor(true),
+      data: { provider: PROVIDER_ID, action: 'refresh' },
+    });
 
-    {
-      name: 'refresh-refuses-an-off-provider-and-calls-no-refresh',
+    assertRefused(answered(responses));
+    assert.deepStrictEqual(stepsRun(), [], 'no refresh call reached the provider');
+    assert.strictEqual(writes.some((write) => write.verb === 'set' && write.path === `users/${USER_UID}`), false, 'and no token was stored');
+  });
 
-      async run({ expect }) {
-        const { ctx, writes, responses } = lane(false, { [`users/${USER_UID}`]: { connections: storedConnections() } });
+  test('the-three-refused-actions-answer-one-and-the-same-error', async () => {
+    const [authorize, tokenize, refresh] = (await refusedResponses()).map((response) => assertRefused(response));
 
-        await postRoute({
-          ctx,
-          user: userFor(true),
-          data: { provider: PROVIDER_ID, action: 'refresh' },
-        });
+    assert.strictEqual(tokenize, authorize, 'tokenize answers the same message as authorize');
+    assert.strictEqual(refresh, authorize, 'and so does refresh');
+  });
 
-        assertRefused(expect, answered(responses));
-        expect(stepsRun(), 'no refresh call reached the provider').toEqual([]);
-        expect(writes.some((write) => write.verb === 'set' && write.path === `users/${USER_UID}`), 'and no token was stored').toBe(false);
-      },
-    },
+  test('status-still-answers-for-an-off-provider', async () => {
+    const { ctx, responses } = lane(false);
 
-    {
-      name: 'the-three-refused-actions-answer-one-and-the-same-error',
+    await getRoute({
+      ctx,
+      user: userFor(true),
+      data: { provider: PROVIDER_ID, action: 'status' },
+    });
 
-      async run({ expect }) {
-        const [authorize, tokenize, refresh] = (await refusedResponses()).map((response) => assertRefused(expect, response));
+    const response = answered(responses);
 
-        expect(tokenize, 'tokenize answers the same message as authorize').toBe(authorize);
-        expect(refresh, 'and so does refresh').toBe(authorize);
-      },
-    },
+    assert.strictEqual(response.options.code, undefined, `status is not refused: ${JSON.stringify(response.message)}`);
+    assert.strictEqual(response.message.status, 'connected', 'and it reads the stored record');
+  });
 
-    {
-      name: 'status-still-answers-for-an-off-provider',
+  test('delete-still-removes-an-off-providers-connection', async () => {
+    const { ctx, writes, responses } = lane(false);
 
-      async run({ expect }) {
-        const { ctx, responses } = lane(false);
+    await deleteRoute({
+      ctx,
+      user: userFor(true),
+      data: { provider: PROVIDER_ID },
+    });
 
-        await getRoute({
-          ctx,
-          user: userFor(true),
-          data: { provider: PROVIDER_ID, action: 'status' },
-        });
+    const response = answered(responses);
 
-        const response = answered(responses);
+    assert.strictEqual(response.options.code, undefined, `delete is not refused: ${JSON.stringify(response.message)}`);
+    assert.strictEqual(response.message.success, true, 'the disconnect succeeds');
 
-        expect(response.options.code, `status is not refused: ${JSON.stringify(response.message)}`).toBe(undefined);
-        expect(response.message.status, 'and it reads the stored record').toBe('connected');
-      },
-    },
+    const deleted = writes.find((write) => write.path === `users/${USER_UID}`);
+    const removed = deleted && (deleted.payload.connections?.[PROVIDER_ID]?.[IDENTITY_ID]
+      ?? deleted.payload[`connections.${PROVIDER_ID}.${IDENTITY_ID}`]);
 
-    {
-      name: 'delete-still-removes-an-off-providers-connection',
+    assert.ok(deleted, 'the record is deleted');
+    assert.strictEqual(removed?.methodName, 'FieldValue.delete', `and it is the one account's record that went: ${JSON.stringify(deleted?.payload)}`);
+  });
 
-      async run({ expect }) {
-        const { ctx, writes, responses } = lane(false);
+  test('authorize-tokenize-and-refresh-run-when-the-provider-is-on', async () => {
+    const authorizeLane = lane(true);
 
-        await deleteRoute({
-          ctx,
-          user: userFor(true),
-          data: { provider: PROVIDER_ID },
-        });
+    await getRoute({
+      ctx: authorizeLane.ctx,
+      user: userFor(false),
+      data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
+    });
 
-        const response = answered(responses);
+    const authorized = answered(authorizeLane.responses);
 
-        expect(response.options.code, `delete is not refused: ${JSON.stringify(response.message)}`).toBe(undefined);
-        expect(response.message.success, 'the disconnect succeeds').toBe(true);
+    assert.strictEqual(authorized.options.code, undefined, `authorize is not refused: ${JSON.stringify(authorized.message)}`);
+    assert.strictEqual(authorized.message.url, 'https://provider.test/a?state=x', "the provider's authorization URL comes back");
 
-        const deleted = writes.find((write) => write.path === `users/${USER_UID}`);
-        const removed = deleted && (deleted.payload.connections?.[PROVIDER_ID]?.[IDENTITY_ID]
-          ?? deleted.payload[`connections.${PROVIDER_ID}.${IDENTITY_ID}`]);
+    const { docs, data } = tokenizeInput();
+    const tokenizeLane = lane(true, docs);
 
-        expect(deleted, 'the record is deleted').toBeTruthy();
-        expect(removed?.methodName, `and it is the one account's record that went: ${JSON.stringify(deleted?.payload)}`).toBe('FieldValue.delete');
-      },
-    },
+    await postRoute({ ctx: tokenizeLane.ctx, user: userFor(false), data });
 
-    {
-      name: 'authorize-tokenize-and-refresh-run-when-the-provider-is-on',
+    const tokenized = answered(tokenizeLane.responses);
 
-      async run({ expect }) {
-        const authorizeLane = lane(true);
+    assert.strictEqual(tokenized.options.code, undefined, `tokenize is not refused: ${JSON.stringify(tokenized.message)}`);
+    assert.strictEqual(stepsRun().includes('exchange'), true, 'and the exchange ran');
 
-        await getRoute({
-          ctx: authorizeLane.ctx,
-          user: userFor(false),
-          data: { provider: PROVIDER_ID, action: 'authorize', redirect: false },
-        });
+    const refreshLane = lane(true, { [`users/${USER_UID}`]: { connections: storedConnections() } });
 
-        const authorized = answered(authorizeLane.responses);
+    await postRoute({
+      ctx: refreshLane.ctx,
+      user: userFor(true),
+      data: { provider: PROVIDER_ID, action: 'refresh' },
+    });
 
-        expect(authorized.options.code, `authorize is not refused: ${JSON.stringify(authorized.message)}`).toBe(undefined);
-        expect(authorized.message.url, "the provider's authorization URL comes back").toBe('https://provider.test/a?state=x');
+    const refreshed = answered(refreshLane.responses);
 
-        const { docs, data } = tokenizeInput();
-        const tokenizeLane = lane(true, docs);
-
-        await postRoute({ ctx: tokenizeLane.ctx, user: userFor(false), data });
-
-        const tokenized = answered(tokenizeLane.responses);
-
-        expect(tokenized.options.code, `tokenize is not refused: ${JSON.stringify(tokenized.message)}`).toBe(undefined);
-        expect(stepsRun().includes('exchange'), 'and the exchange ran').toBe(true);
-
-        const refreshLane = lane(true, { [`users/${USER_UID}`]: { connections: storedConnections() } });
-
-        await postRoute({
-          ctx: refreshLane.ctx,
-          user: userFor(true),
-          data: { provider: PROVIDER_ID, action: 'refresh' },
-        });
-
-        const refreshed = answered(refreshLane.responses);
-
-        expect(refreshed.options.code, `refresh is not refused: ${JSON.stringify(refreshed.message)}`).toBe(undefined);
-        expect(stepsRun(), 'and the refresh reached the provider once').toEqual(['refresh']);
-      },
-    },
-  ],
+    assert.strictEqual(refreshed.options.code, undefined, `refresh is not refused: ${JSON.stringify(refreshed.message)}`);
+    assert.deepStrictEqual(stepsRun(), ['refresh'], 'and the refresh reached the provider once');
+  });
 });

@@ -13,89 +13,59 @@
  * @see templates/firestore.framework.rules (compiled into dist/firestore.rules)
  */
 
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Firestore security rules for verts documents',
-  type: 'group',
-  timeout: 30000,
+const { describe, test, emulator } = require('@omega.js/backend/test');
+describe('Firestore security rules for verts documents', () => {
+  test('setup-vert-doc', async () => {
+    const { rules } = await emulator();
+    const adminDb = rules.asAccount('admin');
 
-  tests: [
-    {
-      name: 'setup-vert-doc',
-      auth: 'none',
+    await rules.expectSuccess(
+      adminDb.doc('verts/rules-test-vert').set({
+        id: 'rules-test-vert',
+        enabled: true,
+        title: 'Rules Test Vert',
+        link: 'https://rules-shop.example/item',
+        weight: 1,
+      })
+    );
+  });
 
-      async run({ rules }) {
-        const adminDb = rules.asAccount('admin');
+  test('anonymous-cannot-read-vert', async () => {
+    const { rules } = await emulator();
+    const db = rules.asAnonymous();
 
-        await rules.expectSuccess(
-          adminDb.doc('verts/rules-test-vert').set({
-            id: 'rules-test-vert',
-            enabled: true,
-            title: 'Rules Test Vert',
-            link: 'https://rules-shop.example/item',
-            weight: 1,
-          })
-        );
-      },
-    },
+    await rules.expectFailure(db.doc('verts/rules-test-vert').get());
+  });
 
-    {
-      name: 'anonymous-cannot-read-vert',
-      auth: 'none',
+  test('anonymous-cannot-write-vert', async () => {
+    const { rules } = await emulator();
+    const db = rules.asAnonymous();
 
-      async run({ rules }) {
-        const db = rules.asAnonymous();
+    await rules.expectFailure(
+      db.doc('verts/rules-anon-vert').set({ title: 'Nope' })
+    );
+  });
 
-        await rules.expectFailure(db.doc('verts/rules-test-vert').get());
-      },
-    },
+  test('user-cannot-read-vert', async () => {
+    const { rules } = await emulator();
+    const db = rules.asAccount('basic');
 
-    {
-      name: 'anonymous-cannot-write-vert',
-      auth: 'none',
+    await rules.expectFailure(db.doc('verts/rules-test-vert').get());
+  });
 
-      async run({ rules }) {
-        const db = rules.asAnonymous();
+  test('user-cannot-write-vert', async () => {
+    const { rules } = await emulator();
+    const db = rules.asAccount('basic');
 
-        await rules.expectFailure(
-          db.doc('verts/rules-anon-vert').set({ title: 'Nope' })
-        );
-      },
-    },
+    await rules.expectFailure(
+      db.doc('verts/rules-test-vert').update({ title: 'Hijacked' })
+    );
+  });
 
-    {
-      name: 'user-cannot-read-vert',
-      auth: 'none',
+  test('admin-can-read-vert', async () => {
+    const { rules } = await emulator();
+    const adminDb = rules.asAccount('admin');
 
-      async run({ rules }) {
-        const db = rules.asAccount('basic');
-
-        await rules.expectFailure(db.doc('verts/rules-test-vert').get());
-      },
-    },
-
-    {
-      name: 'user-cannot-write-vert',
-      auth: 'none',
-
-      async run({ rules }) {
-        const db = rules.asAccount('basic');
-
-        await rules.expectFailure(
-          db.doc('verts/rules-test-vert').update({ title: 'Hijacked' })
-        );
-      },
-    },
-
-    {
-      name: 'admin-can-read-vert',
-      auth: 'none',
-
-      async run({ rules }) {
-        const adminDb = rules.asAccount('admin');
-
-        await rules.expectSuccess(adminDb.doc('verts/rules-test-vert').get());
-      },
-    },
-  ],
+    await rules.expectSuccess(adminDb.doc('verts/rules-test-vert').get());
+  });
 });

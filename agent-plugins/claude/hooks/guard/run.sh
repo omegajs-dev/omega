@@ -195,7 +195,7 @@ case "$framework/$rel_target" in
   web/src/assets/css/main.scss|web/src/assets/js/main.js|web/src/assets/js/first-paint.js)
     exit 0
     ;;
-  backend/firestore.rules|backend/storage.rules|backend/firebase.json|backend/firestore.indexes.json|backend/remoteconfig.template.json|backend/public/*|backend/config/*|backend/storage-lifecycle-*.json)
+  backend/firestore.rules|backend/storage.rules|backend/firebase.json|backend/firestore.indexes.json|backend/remoteconfig.template.json|backend/public/*|backend/config/*)
     exit 0
     ;;
 esac

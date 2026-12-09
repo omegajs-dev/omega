@@ -2,8 +2,6 @@
  * Test: the seven handler loaders read an ES module's default export, and
  * refuse a `module.exports` handler by name
  *
- * Run: npx omega test backend:helpers/handler-loaders
- *
  * Routes, schemas, events, cron jobs, auth hooks, payment transitions and the
  * consumer `mcp.js` each load a file through the one loader. Per site, an ES
  * module handler runs with the payload that site hands it, and a CommonJS one
@@ -20,10 +18,9 @@ const transitions = require('../../dist/omega/events/firestore/payments-webhooks
 const { loadConsumerTools } = require('../../dist/mcp/utils.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { bootOmega } = require('./_boot-omega.js');
-const { captureOutput } = require('./_capture-output.js');
-const { scratch, settle, serveOnce } = require('./_handler-cases.js');
-const { withScratchHome } = require('./_scratch-home.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { settle, serveOnce } = require('./_handler-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, SPAWN_DEADLINE, writeTree, escapeRegex, captureWrites } = require('@omega.js/backend/test');
 
 const TRANSITIONS_DIR = path.dirname(require.resolve('../../dist/omega/events/firestore/payments-webhooks/transitions/index.js'));
 const CRON_ROUTE = require.resolve('../../dist/omega/routes/admin/cron/post.js');
@@ -34,6 +31,9 @@ const CRON_DIR = path.resolve(path.dirname(CRON_ROUTE), '../../../events/cron');
 
 // The one refusal every loader answers a CommonJS handler with
 const refusal = (file) => `${file} must be an ES module with one default export (export default async (...) => {})`;
+
+// A scratch tree of real handler files
+const scratch = (files) => writeTree(files, 'omega-backend-handlers-');
 
 // A fresh instance whose report() captures land in `reported`
 function makeOmega(cwd) {
@@ -89,271 +89,225 @@ const ECHO_ROUTE = `export default async ({ ctx, omega, user, data, usage, analy
 });
 `;
 
-module.exports = defineCases(withScratchHome({
-  description: 'The handler loaders: an ES module runs, a module.exports handler is refused',
-  type: 'group',
+describe('The handler loaders: an ES module runs, a module.exports handler is refused', () => {
+  // --- Routes ---
 
-  tests: [
-    // ─── Routes ───
+  test('routes-an-es-module-route-runs-with-the-request-payload', async () => {
+    const routesDir = scratch({ 'thing/get.js': ECHO_ROUTE });
 
-    {
-      name: 'routes-an-es-module-route-runs-with-the-request-payload',
-      async run({ expect, after }) {
-        const routesDir = scratch(after, { 'thing/get.js': ECHO_ROUTE });
+    const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, validate: false }), '/thing?n=7');
 
-        const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, validate: false }), '/thing?n=7');
+    assert.strictEqual(answer.status, 200, answer.text);
+    assert.deepStrictEqual(JSON.parse(answer.text), { data: { n: '7' }, signedOut: true, hasOmega: true, hasUsage: true, hasAnalytics: true });
+  });
 
-        expect(answer.status, answer.text).toBe(200);
-        expect(JSON.parse(answer.text)).toEqual({ data: { n: '7' }, signedOut: true, hasOmega: true, hasUsage: true, hasAnalytics: true });
-      },
-    },
+  test('routes-a-module-exports-route-is-refused-by-name', async () => {
+    const routesDir = scratch({ 'thing/get.js': "module.exports = async ({ ctx }) => ctx.respond({ ran: true });\n" });
 
-    {
-      name: 'routes-a-module-exports-route-is-refused-by-name',
-      async run({ expect, after }) {
-        const routesDir = scratch(after, { 'thing/get.js': "module.exports = async ({ ctx }) => ctx.respond({ ran: true });\n" });
+    const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, validate: false }), '/thing');
 
-        const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, validate: false }), '/thing');
+    assert.notStrictEqual(answer.status, 200, 'the route never answered');
+    assert.ok(answer.text.includes(refusal(path.join(routesDir, 'thing', 'get.js'))), answer.text);
+  });
 
-        expect(answer.status, 'the route never answered').not.toBe(200);
-        expect(answer.text).toContain(refusal(path.join(routesDir, 'thing', 'get.js')));
-      },
-    },
+  // --- Schemas ---
 
-    // ─── Schemas ───
+  test('schemas-an-es-module-schema-runs-with-the-request-parts', async () => {
+    const routesDir = scratch({ 'thing/get.js': ECHO_ROUTE });
+    const schemasDir = scratch({
+      'thing/get.js': `export default (context) => ({
+        n: { type: 'number', default: 0 },
+        parts: { type: 'string', default: Object.keys(context).sort().join(',') },
+      });
+      `,
+    });
 
-    {
-      name: 'schemas-an-es-module-schema-runs-with-the-request-parts',
-      async run({ expect, after }) {
-        const routesDir = scratch(after, { 'thing/get.js': ECHO_ROUTE });
-        const schemasDir = scratch(after, {
-          'thing/get.js': `export default (context) => ({
-            n: { type: 'number', default: 0 },
-            parts: { type: 'string', default: Object.keys(context).sort().join(',') },
-          });
-          `,
-        });
+    const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, schemasDir }), '/thing?n=7');
 
-        const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, schemasDir }), '/thing?n=7');
+    assert.strictEqual(answer.status, 200, answer.text);
+    assert.deepStrictEqual(JSON.parse(answer.text).data, { n: 7, parts: 'body,geolocation,headers,method,path,query,user' });
+  });
 
-        expect(answer.status, answer.text).toBe(200);
-        expect(JSON.parse(answer.text).data).toEqual({ n: 7, parts: 'body,geolocation,headers,method,path,query,user' });
-      },
-    },
+  test('schemas-a-module-exports-schema-is-refused-by-name', async () => {
+    const routesDir = scratch({ 'thing/get.js': ECHO_ROUTE });
+    const schemasDir = scratch({ 'thing/get.js': "module.exports = () => ({ n: { type: 'number', default: 0 } });\n" });
 
-    {
-      name: 'schemas-a-module-exports-schema-is-refused-by-name',
-      async run({ expect, after }) {
-        const routesDir = scratch(after, { 'thing/get.js': ECHO_ROUTE });
-        const schemasDir = scratch(after, { 'thing/get.js': "module.exports = () => ({ n: { type: 'number', default: 0 } });\n" });
+    const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, schemasDir }), '/thing?n=7');
 
-        const answer = await serveOnce(thingRoute(makeOmega(), { routesDir, schemasDir }), '/thing?n=7');
+    assert.notStrictEqual(answer.status, 200, 'the route never answered');
+    assert.ok(answer.text.includes(refusal(path.join(schemasDir, 'thing', 'get.js'))), answer.text);
+  });
 
-        expect(answer.status, 'the route never answered').not.toBe(200);
-        expect(answer.text).toContain(refusal(path.join(schemasDir, 'thing', 'get.js')));
-      },
-    },
+  // --- Events ---
 
-    // ─── Events ───
+  test('events-an-es-module-handler-runs-with-the-trigger-payload', async () => {
+    const dir = scratch({
+      'handler.js': `export default async ({ ctx, omega, user, context, change, snapshot }) => ({
+        hasCtx: typeof ctx.log === 'function',
+        hasOmega: omega === ctx.omega,
+        user,
+        eventId: context.eventId,
+        change,
+        snapshot,
+      });
+      `,
+    });
+    const payload = { user: { uid: 'uid_1' }, context: { eventId: 'evt_1' }, change: { before: 'a', after: 'b' }, snapshot: { id: 'doc_1' } };
 
-    {
-      name: 'events-an-es-module-handler-runs-with-the-trigger-payload',
-      async run({ expect, after }) {
-        const dir = scratch(after, {
-          'handler.js': `export default async ({ ctx, omega, user, context, change, snapshot }) => ({
-            hasCtx: typeof ctx.log === 'function',
-            hasOmega: omega === ctx.omega,
-            user,
-            eventId: context.eventId,
-            change,
-            snapshot,
-          });
-          `,
-        });
-        const payload = { user: { uid: 'uid_1' }, context: { eventId: 'evt_1' }, change: { before: 'a', after: 'b' }, snapshot: { id: 'doc_1' } };
+    const outcome = await settle(events.run(makeOmega(), path.join(dir, 'handler.js'), payload));
 
-        const outcome = await settle(events.run(makeOmega(), path.join(dir, 'handler.js'), payload));
+    assert.deepStrictEqual(outcome.resolved, { hasCtx: true, hasOmega: true, user: { uid: 'uid_1' }, eventId: 'evt_1', change: { before: 'a', after: 'b' }, snapshot: { id: 'doc_1' } });
+  });
 
-        expect(outcome.resolved).toEqual({ hasCtx: true, hasOmega: true, user: { uid: 'uid_1' }, eventId: 'evt_1', change: { before: 'a', after: 'b' }, snapshot: { id: 'doc_1' } });
-      },
-    },
+  test('events-a-module-exports-handler-is-refused-by-name', async () => {
+    const dir = scratch({ 'handler.js': "module.exports = async () => 'ran';\n" });
+    const file = path.join(dir, 'handler.js');
 
-    {
-      name: 'events-a-module-exports-handler-is-refused-by-name',
-      async run({ expect, after }) {
-        const dir = scratch(after, { 'handler.js': "module.exports = async () => 'ran';\n" });
-        const file = path.join(dir, 'handler.js');
+    const outcome = await settle(events.run(makeOmega(), file, {}));
 
-        const outcome = await settle(events.run(makeOmega(), file, {}));
+    assert.strictEqual(outcome.rejected instanceof Error, true, 'the trigger rejects');
+    assert.ok(errorText(outcome.rejected).includes(refusal(file)), errorText(outcome.rejected));
+  });
 
-        expect(outcome.rejected instanceof Error, 'the trigger rejects').toBe(true);
-        expect(errorText(outcome.rejected)).toContain(refusal(file));
-      },
-    },
+  // --- Cron jobs ---
 
-    // ─── Cron jobs ───
+  test('cron-an-es-module-job-runs-with-its-payload', async () => {
+    const jobsDir = scratch({
+      'job.js': `export default async ({ ctx, omega, context }) => {
+        context.ran = { hasCtx: typeof ctx.log === 'function', hasOmega: omega === ctx.omega };
+      };
+      `,
+    });
+    const omega = makeOmega();
+    const context = {};
 
-    {
-      name: 'cron-an-es-module-job-runs-with-its-payload',
-      async run({ expect, after }) {
-        const jobsDir = scratch(after, {
-          'job.js': `export default async ({ ctx, omega, context }) => {
-            context.ran = { hasCtx: typeof ctx.log === 'function', hasOmega: omega === ctx.omega };
-          };
-          `,
-        });
-        const omega = makeOmega();
-        const context = {};
+    await loadAndExecuteJobs('daily', jobsDir, omega, context);
 
-        await loadAndExecuteJobs('daily', jobsDir, omega, context);
+    assert.deepStrictEqual(context.ran, { hasCtx: true, hasOmega: true });
+    assert.strictEqual(omega.reported.length, 0, 'the job raised nothing');
+  });
 
-        expect(context.ran).toEqual({ hasCtx: true, hasOmega: true });
-        expect(omega.reported.length, 'the job raised nothing').toBe(0);
-      },
-    },
+  test('cron-a-module-exports-job-is-refused-by-name', async () => {
+    const jobsDir = scratch({ 'job.js': 'module.exports = async ({ context }) => { context.ran = true; };\n' });
+    const omega = makeOmega();
+    const context = {};
 
-    {
-      name: 'cron-a-module-exports-job-is-refused-by-name',
-      async run({ expect, after }) {
-        const jobsDir = scratch(after, { 'job.js': 'module.exports = async ({ context }) => { context.ran = true; };\n' });
-        const omega = makeOmega();
-        const context = {};
+    await loadAndExecuteJobs('daily', jobsDir, omega, context);
 
-        await loadAndExecuteJobs('daily', jobsDir, omega, context);
+    const reported = omega.reported.map(errorText).join('\n');
 
-        expect(context.ran, 'the job never ran').toBe(undefined);
-        expect(omega.reported.map(errorText).join('\n')).toContain(refusal(`${jobsDir}/job.js`));
-      },
-    },
+    assert.strictEqual(context.ran, undefined, 'the job never ran');
+    assert.ok(reported.includes(refusal(`${jobsDir}/job.js`)), reported);
+  });
 
-    // ─── The admin cron and hook routes ───
+  // --- The admin cron and hook routes ---
 
-    {
-      // The route reads <events/cron>/<id>.js, so the id is the climb to the scratch job
-      name: 'admin-cron-route-runs-an-es-module-job-and-answers-its-result',
-      async run({ expect, after }) {
-        const dir = scratch(after, {
-          'job.js': `export default async ({ ctx, omega, context }) => ({
-            hasCtx: typeof ctx.respond === 'function',
-            hasOmega: omega === ctx.omega,
-            context,
-          });
-          `,
-        });
-        const call = adminCall({}, { id: path.relative(CRON_DIR, path.join(dir, 'job')) });
+  // The route reads <events/cron>/<id>.js, so the id is the climb to the scratch job
+  test('admin-cron-route-runs-an-es-module-job-and-answers-its-result', async () => {
+    const dir = scratch({
+      'job.js': `export default async ({ ctx, omega, context }) => ({
+        hasCtx: typeof ctx.respond === 'function',
+        hasOmega: omega === ctx.omega,
+        context,
+      });
+      `,
+    });
+    const call = adminCall({}, { id: path.relative(CRON_DIR, path.join(dir, 'job')) });
 
-        await loadHandler(CRON_ROUTE)(call.payload);
+    await loadHandler(CRON_ROUTE)(call.payload);
 
-        expect(call.responses).toEqual([{ body: { hasCtx: true, hasOmega: true, context: {} }, code: 200 }]);
-      },
-    },
+    assert.deepStrictEqual(call.responses, [{ body: { hasCtx: true, hasOmega: true, context: {} }, code: 200 }]);
+  });
 
-    {
-      name: 'admin-hook-route-fails-loudly-on-a-module-exports-hook-naming-the-file',
-      async run({ expect, after }) {
-        const cwd = scratch(after, { 'old-hook.js': 'module.exports = async () => ({ ran: true });\n' });
-        const call = adminCall({ cwd }, { path: 'old-hook' });
+  test('admin-hook-route-fails-loudly-on-a-module-exports-hook-naming-the-file', async () => {
+    const cwd = scratch({ 'old-hook.js': 'module.exports = async () => ({ ran: true });\n' });
+    const call = adminCall({ cwd }, { path: 'old-hook' });
 
-        const outcome = await settle(loadHandler(HOOK_ROUTE)(call.payload));
+    const outcome = await settle(loadHandler(HOOK_ROUTE)(call.payload));
 
-        expect(call.responses, 'the route never answers "Hook not found"').toEqual([]);
-        expect(errorText(outcome.rejected)).toContain(refusal(path.join(cwd, 'old-hook.js')));
-      },
-    },
+    assert.deepStrictEqual(call.responses, [], 'the route never answers "Hook not found"');
+    assert.ok(errorText(outcome.rejected).includes(refusal(path.join(cwd, 'old-hook.js'))), errorText(outcome.rejected));
+  });
 
-    // ─── Auth hooks ───
+  // --- Auth hooks ---
 
-    {
-      name: 'auth-hooks-an-es-module-hook-runs-with-the-trigger-args',
-      async run({ expect, after }) {
-        const cwd = scratch(after, {
-          'hooks/auth/on-create.js': `export default async (args) => {
-            args.context.seen = { uid: args.user.uid, keys: Object.keys(args).sort() };
-          };
-          `,
-        });
-        const omega = makeOmega(cwd);
-        const context = {};
+  test('auth-hooks-an-es-module-hook-runs-with-the-trigger-args', async () => {
+    const cwd = scratch({
+      'hooks/auth/on-create.js': `export default async (args) => {
+        args.context.seen = { uid: args.user.uid, keys: Object.keys(args).sort() };
+      };
+      `,
+    });
+    const omega = makeOmega(cwd);
+    const context = {};
 
-        await runAuthHook('on-create', { omega, ctx: new Context(omega), user: { uid: 'uid_1' }, context });
+    await runAuthHook('on-create', { omega, ctx: new Context(omega), user: { uid: 'uid_1' }, context });
 
-        expect(context.seen).toEqual({ uid: 'uid_1', keys: ['context', 'ctx', 'omega', 'user'] });
-      },
-    },
+    assert.deepStrictEqual(context.seen, { uid: 'uid_1', keys: ['context', 'ctx', 'omega', 'user'] });
+  });
 
-    {
-      name: 'auth-hooks-a-module-exports-hook-is-refused-by-name',
-      async run({ expect, after }) {
-        const cwd = scratch(after, { 'hooks/auth/on-create.js': 'module.exports = async ({ context }) => { context.seen = true; };\n' });
-        const omega = makeOmega(cwd);
-        const context = {};
+  test('auth-hooks-a-module-exports-hook-is-refused-by-name', async () => {
+    const cwd = scratch({ 'hooks/auth/on-create.js': 'module.exports = async ({ context }) => { context.seen = true; };\n' });
+    const omega = makeOmega(cwd);
+    const context = {};
 
-        const outcome = await settle(runAuthHook('on-create', { omega, ctx: new Context(omega), user: { uid: 'uid_1' }, context }));
+    const outcome = await settle(runAuthHook('on-create', { omega, ctx: new Context(omega), user: { uid: 'uid_1' }, context }));
 
-        expect(context.seen, 'the hook never ran').toBe(undefined);
-        expect(errorText(outcome.rejected)).toContain(refusal(`${cwd}/hooks/auth/on-create.js`));
-      },
-    },
+    assert.strictEqual(context.seen, undefined, 'the hook never ran');
+    assert.ok(errorText(outcome.rejected).includes(refusal(`${cwd}/hooks/auth/on-create.js`)), errorText(outcome.rejected));
+  });
 
-    // ─── Payment transitions ───
+  // --- Payment transitions ---
 
-    {
-      // dispatch() reads <transitions>/<category>/<name>.js, so the category
-      // is the climb from the framework's transitions folder to the scratch one
-      name: 'transitions-an-es-module-handler-runs-with-the-transition-context',
-      async run({ expect, after, waitFor }) {
-        const dir = scratch(after, { 'scratch-transition.js': 'export default async (context) => { context.ran = typeof context.ctx.log; };\n' });
-        const omega = makeOmega();
-        const context = { ctx: new Context(omega), omega };
+  // dispatch() reads <transitions>/<category>/<name>.js, so the category
+  // is the climb from the framework's transitions folder to the scratch one
+  test('transitions-an-es-module-handler-runs-with-the-transition-context', async (t) => {
+    const dir = scratch({ 'scratch-transition.js': 'export default async (context) => { context.ran = typeof context.ctx.log; };\n' });
+    const omega = makeOmega();
+    const context = { ctx: new Context(omega), omega };
 
-        transitions.dispatch('scratch-transition', path.relative(TRANSITIONS_DIR, dir), context);
+    transitions.dispatch('scratch-transition', path.relative(TRANSITIONS_DIR, dir), context);
 
-        await waitFor(() => context.ran);
-        expect(context.ran).toBe('function');
-      },
-    },
+    await t.waitFor(() => assert.ok(context.ran), { timeout: SPAWN_DEADLINE });
+    assert.strictEqual(context.ran, 'function');
+  });
 
-    {
-      name: 'transitions-a-module-exports-handler-is-refused-by-name',
-      async run({ expect, after }) {
-        const dir = scratch(after, { 'scratch-transition.js': 'module.exports = async (context) => { context.ran = true; };\n' });
-        const omega = makeOmega();
-        const context = { ctx: new Context(omega), omega };
+  test('transitions-a-module-exports-handler-is-refused-by-name', async (t) => {
+    const dir = scratch({ 'scratch-transition.js': 'module.exports = async (context) => { context.ran = true; };\n' });
+    const omega = makeOmega();
+    const context = { ctx: new Context(omega), omega };
 
-        const output = await captureOutput(() => transitions.dispatch('scratch-transition', path.relative(TRANSITIONS_DIR, dir), context));
+    const writes = captureWrites(t);
+    await transitions.dispatch('scratch-transition', path.relative(TRANSITIONS_DIR, dir), context);
+    writes.stop();
+    const reported = omega.reported.map(errorText).join('\n');
 
-        expect(context.ran, 'the handler never ran').toBe(undefined);
-        expect(output.stdout + output.stderr, 'the log says the file failed to load, not that it is missing').toContain('failed to load');
-        expect(omega.reported.map(errorText).join('\n'), 'the load failure is reported').toContain(refusal(path.join(dir, 'scratch-transition.js')));
-      },
-    },
+    assert.strictEqual(context.ran, undefined, 'the handler never ran');
+    assert.ok([...writes.stdout, ...writes.stderr].join('').includes('failed to load'), 'the log says the file failed to load, not that it is missing');
+    assert.ok(reported.includes(refusal(path.join(dir, 'scratch-transition.js'))), `the load failure is reported: ${reported}`);
+  });
 
-    // ─── The consumer mcp.js ───
+  // --- The consumer mcp.js ---
 
-    {
-      name: 'mcp-an-es-module-tool-list-loads',
-      async run({ expect, after }) {
-        const cwd = scratch(after, {
-          'mcp.js': "export default [{ name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes' }];\n",
-        });
+  test('mcp-an-es-module-tool-list-loads', async () => {
+    const cwd = scratch({
+      'mcp.js': "export default [{ name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes' }];\n",
+    });
 
-        expect(loadConsumerTools(cwd)).toEqual([
-          { name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes', role: 'admin', _consumer: true },
-        ]);
-      },
-    },
+    assert.deepStrictEqual(loadConsumerTools(cwd), [
+      { name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes', role: 'admin', _consumer: true },
+    ]);
+  });
 
-    {
-      // A CommonJS tool list throws by name rather than answering no tools
-      name: 'mcp-a-module-exports-tool-list-is-refused-by-name',
-      async run({ expect, after }) {
-        const cwd = scratch(after, {
-          'mcp.js': "module.exports = [{ name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes' }];\n",
-        });
+  // A CommonJS tool list throws by name rather than answering no tools
+  test('mcp-a-module-exports-tool-list-is-refused-by-name', async () => {
+    const cwd = scratch({
+      'mcp.js': "module.exports = [{ name: 'list_notes', description: 'List notes', method: 'GET', path: '/notes' }];\n",
+    });
 
-        // The one handler whose default export is an array, so its refusal names that form
-        expect(() => loadConsumerTools(cwd)).toThrow(`${path.join(cwd, 'mcp.js')} must be an ES module with one default export (export default [ ... ])`);
-      },
-    },
-  ],
-}));
+    // The one handler whose default export is an array, so its refusal names that form
+    const refused = `${path.join(cwd, 'mcp.js')} must be an ES module with one default export (export default [ ... ])`;
+
+    assert.throws(() => loadConsumerTools(cwd), { message: new RegExp(escapeRegex(refused)) });
+  });
+});

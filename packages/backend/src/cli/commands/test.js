@@ -1,15 +1,32 @@
+/**
+ * `omega test [paths] [--filter=<text>]` in a backend target: check and stage
+ * the target, check the paths against the suites before anything boots, boot
+ * or adopt the emulator, seed it and run each `test/_init.js` setup once, then
+ * start the kit's runner one suite at a time and exit with its code. The run's
+ * facts reach each suite through `emulator()`. In the package itself the run is
+ * its own suites against the sandbox brand's backend target.
+ */
 const BaseCommand = require('./base-command');
-const os = require('os');
 const path = require('path');
 const fs = require('fs');
-const { spawnShell } = require('../utils/spawn-shell');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
-const { readPortsFile, portsToEnv, CLASSIC_PORTS } = require('@omega.js/config');
+const { readPortsFile, CLASSIC_PORTS } = require('@omega.js/config');
+const { setEnvironment } = require('@omega.js/config/environment');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { writeJson } = require('@omega.js/devkit/write-json');
-const { writeTestMode, captureSyncedEnv, SYNCED_ENV_KEYS } = require('../../test/utils/test-mode-file');
+const { makeTempDir } = require('@omega.js/devkit/temp-dir');
+const { runKit, kitArgs, suitePaths, carriedPaths } = require('@omega.js/devkit/test/run-kit');
+const { InitHookError } = require('@omega.js/devkit/test/init-hooks');
+const { exitFlushed } = require('@omega.js/devkit/test/exit');
+const { startExtendedMode } = require('@omega.js/devkit/test/extended-mode-warning');
+const { writeTestMode, captureSyncedEnv } = require('../../test/utils/test-mode-file');
+const { EXTENDED_MODE_LINES } = require('../../test/extended-mode-lines.js');
+const { RUN_FACTS_ENV, writeRunFacts } = require('../../test/run-facts.js');
+const { declaredLanes } = require('../../utils/test-lanes.js');
+const { runEnv, prepareRun, PreflightError } = require('../utils/test-run.js');
+const { decideEmulatorAdoption, readHubLocatorProjectId } = require('../utils/emulator-adoption.js');
 const EmulatorCommand = require('./emulator');
 const { isCustomProject, refuseWhenToolsMissing } = require('../utils/project-type');
 const { runTargetChecks } = require('../utils/target-checks');
@@ -24,192 +41,77 @@ const FIXTURE_ENV = {
   OMEGA_NAMESPACE: '00000000-0000-0000-0000-000000000000',
 };
 
-// Where a running hub publishes WHO it is: firebase-tools writes
-// `${os.tmpdir()}/hub-<projectId>.json` ({version, origins, pid}) for the life
-// of the stack. The file name IS the identity — the hub's own
-// `GET /emulators` answers a map of emulator → listen info and has never
-// carried a project id, so the read that asked it for one always came back
-// empty ([#258](https://github.com/Omega-JS-Stack/omega/issues/258)).
-const HUB_LOCATOR_PREFIX = 'hub-';
-const HUB_LOCATOR_SUFFIX = '.json';
+// The package root (src/cli/commands or dist/cli/commands, three up): its `test/` holds its own suites.
+const BACKEND_ROOT = path.resolve(__dirname, '..', '..', '..');
+const BUNDLED_FIXTURE = path.resolve(__dirname, '..', '..', 'test', 'fixtures', 'firebase-project');
+// The project the package's own suites run against, in the monorepo.
+const SANDBOX_TARGET = path.resolve(BACKEND_ROOT, '..', '..', 'brands', 'sandbox-brand', 'targets', 'backend');
 
-/**
- * Does a process with this pid exist right now?
- *
- * Signal 0 checks for existence without delivering anything. EPERM means it
- * exists and belongs to another user — still alive, which is the question.
- * @param {number} pid
- * @returns {boolean}
- */
-function isProcessAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 1) {
-    return false;
-  }
-
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-}
-
-/**
- * The project id of the emulator whose HUB is listening on `hubPort`, read
- * from the locator files firebase-tools publishes.
- *
- * A locator only counts when it claims THIS port and its pid is still alive —
- * firebase-tools does not always remove the file, so a crashed run's leftover
- * would otherwise name a hub that is long gone. Two live claims on one port
- * mean one of them is a stale file whose pid got recycled, and nothing says
- * which: ambiguous reads as unproven, the same safe fall-through as no file at
- * all ([#258](https://github.com/Omega-JS-Stack/omega/issues/258)).
- * @param {number} hubPort - The hub port to identify.
- * @param {string} [tmpDir] - Where locators live (defaults to os.tmpdir()).
- * @returns {string|null} The project id, or null when unproven.
- */
-function readHubLocatorProjectId(hubPort, tmpDir) {
-  const dir = tmpDir || os.tmpdir();
-  const claimants = new Set();
-
-  for (const name of jetpack.list(dir) || []) {
-    if (!name.startsWith(HUB_LOCATOR_PREFIX) || !name.endsWith(HUB_LOCATOR_SUFFIX)) {
-      continue;
-    }
-
-    const projectId = name.slice(HUB_LOCATOR_PREFIX.length, -HUB_LOCATOR_SUFFIX.length);
-    if (!projectId) {
-      continue;
-    }
-
-    let locator;
-    try {
-      locator = jetpack.read(path.join(dir, name), 'json');
-    } catch (error) {
-      continue; // Not a locator, or half-written
-    }
-
-    const onThisPort = (locator?.origins || []).some((origin) => {
-      try {
-        return Number(new URL(origin).port) === Number(hubPort);
-      } catch (error) {
-        return false;
-      }
-    });
-
-    if (onThisPort && isProcessAlive(Number(locator.pid))) {
-      claimants.add(projectId);
-    }
-  }
-
-  return claimants.size === 1 ? [...claimants][0] : null;
-}
-
-/**
- * Adopt the emulator already listening on our functions port, or allocate
- * fresh ports and boot our own?
- *
- * A bare port probe answered "something is listening", which the run read as
- * "our emulator is up" — so another brand's stack on the classic ports got
- * adopted and the run died on a health fetch against the wrong project
- * ([#258](https://github.com/Omega-JS-Stack/omega/issues/258)). Adoption now
- * needs PROOF of identity: unproven falls through to the N7 bump path, which
- * relocates around the incumbent exactly as a second brand's boot does.
- * @param {object} evidence
- * @param {boolean} evidence.portInUse - Something is listening on the functions port.
- * @param {boolean} [evidence.ownsPortsFile] - This project's own live ports file publishes that port.
- * @param {string|null} evidence.runningProjectId - Project id the listener reports (null when unreadable).
- * @param {string|null} evidence.expectedProjectId - Project id this run belongs to.
- * @returns {{adopt: boolean, reason: string, runningProjectId: string|null}}
- */
-function decideEmulatorAdoption({ portInUse, ownsPortsFile, runningProjectId, expectedProjectId }) {
-  const decision = { adopt: false, reason: 'no-emulator', runningProjectId: runningProjectId || null };
-
-  if (!portInUse) {
-    return decision;
-  }
-
-  // This project's .temp/ports.json, written by OUR emulator and read only
-  // while its writer is alive. The hub is NOT allocated by N7, so a bumped run
-  // shares it with whoever booted first — this is the proof that still holds.
-  if (ownsPortsFile) {
-    return { ...decision, adopt: true, reason: 'ports-file' };
-  }
-
-  if (!runningProjectId || !expectedProjectId) {
-    return { ...decision, reason: 'unidentified' };
-  }
-
-  if (runningProjectId !== expectedProjectId) {
-    return { ...decision, reason: 'project-mismatch' };
-  }
-
-  return { ...decision, adopt: true, reason: 'project-match' };
-}
+// One emulator serves the run, so its suites run one at a time.
+const POOL = 1;
 
 class TestCommand extends BaseCommand {
   async execute() {
+    const code = await this.run();
+    // The run's firebase-admin and runner host hold handles open, so the verb ends the process
+    exitFlushed(code);
+    return code;
+  }
+
+  async run() {
     const self = this.main;
     const argv = self.argv;
 
+    const { paths, filter, refused, exitCode } = kitArgs(argv);
+    if (refused !== null) {
+      this.logError(refused);
+      return exitCode;
+    }
+
+    // The verb, its setups and every suite read `testing`; the emulator child is booted for it too
+    setEnvironment('testing');
+
     // Tee THIS process to <targetRoot>/logs/test.log: the setup lines, the port
-    // summary, the emulator boot, and the runner child, whose output flows
-    // through this process's streams.
+    // summary, the emulator boot, and the runner, whose output flows through this process's streams.
     this.attachVerbLog('test');
 
-    // Under --reporter=json stdout carries the runner child's one document alone:
-    // every other line this verb writes (its own, the target checks', the
-    // emulator boot's) goes to stderr
-    if (argv.reporter === 'json') {
-      this.writeDocument = process.stdout.write.bind(process.stdout);
-      process.stdout.write = process.stderr.write.bind(process.stderr);
-    }
+    // Set before the test-mode file is written below, so the running emulator follows it too
+    if (argv.extended) startExtendedMode((line) => this.logWarning(line), EXTENDED_MODE_LINES);
 
-    // `--extended` CLI shorthand for the shared, unprefixed TEST_EXTENDED_MODE
-    // env var (the same switch on every framework). Either the flag OR the
-    // env var opts into REAL external services (default skipped). Set this
-    // BEFORE the captureSyncedEnv/writeTestMode pre-flight below so the flag
-    // flows into the emulator's test-mode.json too — making
-    // `npx omega test --extended` equivalent to `TEST_EXTENDED_MODE=true npx omega test`.
-    if (argv.extended) {
-      process.env.TEST_EXTENDED_MODE = 'true';
-    }
-
-    // Framework self-test: when `npx omega test` is run from the @omega.js/backend repo
-    // (no firebase.json in cwd), boot the bundled fixture project under
-    // src/test/fixtures/firebase-project (OMEGA_TEST_BOOT_PROJECT forces it).
+    // In the package itself: its own suites, against the sandbox brand's backend target
     const isSelfTest = this.setupSelfTest();
+    if (isSelfTest && !jetpack.exists(self.firebaseProjectPath)) {
+      this.logError(`The self-test's project is not at ${self.firebaseProjectPath}: set OMEGA_TEST_BOOT_PROJECT to a backend target`);
+      return 1;
+    }
 
-    // The AUDIT half of the retired `omega setup` (#675): the target checks
-    // run before anything boots, healing what they can and halting on what
-    // they cannot. Skipped on the framework self-test — the bundled fixture is
-    // not a consumer target to heal, and the checks would rewrite it.
-    if (!isSelfTest) {
+    // A lane's suites are the framework's, so a lane run starts the runner in the package too
+    const kitRoot = isSelfTest || argv.lane ? BACKEND_ROOT : self.firebaseProjectPath;
+    // The kit takes no path outside the folder it starts in, so a target suite cannot ride a lane run
+    if (argv.lane && !isSelfTest) {
+      const own = this.targetSuitePaths(paths);
+      if (own.length > 0) {
+        this.logError(`A --lane=${argv.lane} run starts in @omega.js/backend and takes none of the target's suites: run ${own.join(' ')} in its own omega test`);
+        return 1;
+      }
+    }
+
+    // The target checks run before anything boots, healing what they can and
+    // halting on what they cannot; the bundled fixture is no target to heal.
+    if (self.firebaseProjectPath !== BUNDLED_FIXTURE) {
       // The scaffold first: a fresh target's firebase.json does not exist until it runs.
       await this.runEnsureTarget();
       this.ui.section('Target checks');
       await runTargetChecks(self);
     }
 
+    const carried = carriedPaths(kitRoot, paths, (line) => this.log(line));
+    if (carried.exitCode !== null) return carried.exitCode;
+    const kitPaths = carried.paths;
+
     // functions/ is staged output (src/dist pillar): stage fresh so the run
-    // reads current src + composed config. The auto-start emulator path stages
-    // again inside startEmulators — idempotent and cheap; THIS call covers the
-    // existing-emulator path, where nothing else would refresh the tree.
-    // A test lane composes its .env for TESTING (#586): the run's own
-    // OMEGA_ENVIRONMENT=testing is set on the emulator child, not on this
-    // process, so the environment is named here rather than sniffed.
+    // reads current src + composed config, the adopt path included.
     await this.ensureStaged({ environment: 'testing' });
-
-    // Get test paths from CLI args (e.g., "bem test admin/" or "bem test general/generate-uuid")
-    const testPaths = (argv._ || []).slice(1); // Remove 'test' from args
-
-    // On self-test with no explicit target, run only the boot smoke suite —
-    // the fast inner loop. The FULL suite also passes against the fixture
-    // (`npm test -- backend:`): it carries corpus-parity payment config and
-    // boot-syncs the canonical rules for exactly that.
-    if (isSelfTest && testPaths.length === 0) {
-      testPaths.push('backend:boot');
-    }
 
     // Determine the project directory
     const projectDir = self.firebaseProjectPath;
@@ -249,11 +151,9 @@ class TestCommand extends BaseCommand {
       return 1;
     }
 
-    // Opt-in lanes. OFF by default and gated on conditions the default suite
-    // must never depend on (credentials, the network, a CLI). A gate that
-    // refuses prints ONE line and the run exits clean — a skipped lane is a
-    // normal outcome, not a failure
-    // ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+    // A lane is off by default, its gate refusing in one line and a clean exit (a skip).
+    // A lane run is its lane's suites beside any typed paths; a bare self-test is every own suite.
+    const run = { root: kitRoot, paths: kitPaths, filter };
     if (argv.lane) {
       const gate = this.openLane(argv.lane);
 
@@ -262,30 +162,25 @@ class TestCommand extends BaseCommand {
       }
 
       this.lane = gate;
-      testPaths.push(`backend:${gate.laneModule.LANE}`);
+      run.paths = [...kitPaths, `test/${gate.laneModule.LANE}`];
+    } else if (isSelfTest && paths.length === 0) {
+      run.paths = this.ownSuitePaths();
     }
 
-    // Build unified test config object
-    // Use hosting URL for all API requests (rewrites to omega_api function)
+    // Every request goes to the hosting URL, whose rewrites reach omega_api
     const testConfig = {
       ...projectConfig,
       apiUrl: `http://127.0.0.1:${emulatorPorts.hosting}`,
       projectDir,
-      testPaths,
       emulatorPorts,
-      isFrameworkSelfTest: isSelfTest, // gates the boot/ smoke layer (excluded for consumers)
       custom: isCustomProject(projectDir),
-      // The runner's own flags; `--lane` rides the lane's env instead
-      filter: argv.filter,
-      layer: argv.layer,
-      reporter: argv.reporter,
     };
 
-    // A custom-server backend has no emulator to boot: the runner goes straight
-    // to the discovered suites, and one that needs the emulator fails on its own
+    // A custom-server backend has no emulator to boot: the suites run straight
+    // away, and one that needs the emulator fails on its own
     if (testConfig.custom) {
       this.log(chalk.cyan('Custom-server backend: running the suites with no emulator'));
-      return this.runRunnerChild(this.buildTestCommand(testConfig), functionsDir);
+      return this.runWithLane(testConfig, run);
     }
 
     // Adopt the running emulator only when it PROVES it is ours — a listener on
@@ -302,28 +197,22 @@ class TestCommand extends BaseCommand {
     if (adoption.adopt) {
       this.log(chalk.cyan('Running tests against EXISTING emulator'));
 
-      // The forwarder needs the RESOLVED port, so it starts here rather than at
-      // the gate — and stops in the finally, so a failed run never leaves a
-      // `stripe listen` behind holding the terminal.
-      const laneSession = await this.startLane(testConfig, emulatorPorts);
+      // A clean emulator.log for this run, when the running emulator watches for the ask
+      await this.requestEmulatorLogReset(projectDir);
 
-      try {
-        return await this.runTestsDirectly(this.buildTestCommand({ ...testConfig, laneEnv: laneSession.env }), functionsDir, emulatorPorts);
-      } finally {
-        laneSession.stop();
-      }
-    } else {
-      if (adoption.reason === 'project-mismatch') {
-        this.log(chalk.yellow(`  Port ${emulatorPorts.functions} belongs to project "${adoption.runningProjectId}", not "${projectConfig.cloud?.config?.projectId}" — booting this project's own emulator on free ports.`));
-      } else if (adoption.reason === 'unidentified') {
-        this.log(chalk.yellow(`  Port ${emulatorPorts.functions} is in use by a listener that does not identify itself — booting this project's own emulator on free ports.`));
-      }
-
-      this.log(chalk.cyan('Starting emulator and running tests...'));
-      // The command is built INSIDE runEmulatorTests, after boot — allocation
-      // may bump ports, and a pre-built command would bake the stale ones.
-      await this.runEmulatorTests(testConfig, functionsDir);
+      this.logPorts(emulatorPorts);
+      return this.runWithLane(testConfig, run);
     }
+
+    if (adoption.reason === 'project-mismatch') {
+      this.log(chalk.yellow(`  Port ${emulatorPorts.functions} belongs to project "${adoption.runningProjectId}", not "${projectConfig.cloud?.config?.projectId}": booting this project's own emulator on free ports.`));
+    } else if (adoption.reason === 'unidentified') {
+      this.log(chalk.yellow(`  Port ${emulatorPorts.functions} is in use by a listener that does not identify itself: booting this project's own emulator on free ports.`));
+    }
+
+    this.log(chalk.cyan('Starting emulator and running tests...'));
+    // The run's ports are resolved INSIDE runEmulatorTests, after boot: allocation may bump them
+    return this.runEmulatorTests(testConfig, run);
   }
 
   /**
@@ -361,18 +250,36 @@ class TestCommand extends BaseCommand {
   }
 
   /**
+   * Run the suites with an opened lane up around them: started against the
+   * run's RESOLVED ports, stopped in the finally, so a failed run never leaves
+   * a `stripe listen` behind holding the terminal. Every run path ends here.
+   * @param {object} config - The run's config, its ports the resolved ones.
+   * @param {{root: string, paths: string[], filter: string|null}} run - Where the runner starts, on what.
+   * @returns {Promise<number>} The runner's exit code (runSuites).
+   */
+  async runWithLane(config, run) {
+    const laneSession = await this.startLane(config);
+
+    try {
+      return await this.runSuites(config, run, laneSession.env);
+    } finally {
+      laneSession.stop();
+    }
+  }
+
+  /**
    * Bring an opened lane up against the RESOLVED emulator ports
    *
-   * Creates the Stripe fixtures the brand's catalogue needs (idempotently — a
+   * Creates the Stripe fixtures the brand's catalogue needs (idempotently: a
    * rerun reuses them) and starts the forwarder, handing back the env the runner
    * child needs and the stop the caller owes it. No lane opened = an inert
-   * session, so both run paths call this unconditionally.
+   * session, so every run path calls this unconditionally.
    *
-   * @param {object} testConfig - The resolved test config
-   * @param {object} emulatorPorts - The port map the emulator actually took
+   * @param {object} testConfig - The run's config, `emulatorPorts` the port map the run actually took
    * @returns {Promise<{ env: object, stop: function }>}
    */
-  async startLane(testConfig, emulatorPorts) {
+  async startLane(testConfig) {
+    const { emulatorPorts } = testConfig;
     const inert = { env: {}, stop: () => {} };
 
     if (!this.lane) {
@@ -486,46 +393,56 @@ class TestCommand extends BaseCommand {
   }
 
   /**
-   * Build the test command with environment variables
-   */
-  /**
-   * Framework self-test detection + fixture wiring.
+   * Framework self-test detection.
    *
    * When `npx omega test` runs from a directory that is NOT a Firebase project
-   * (no firebase.json) AND is the @omega.js/backend repo (or OMEGA_TEST_BOOT_PROJECT
-   * is set), point the run at the bundled fixture project and link the local
-   * framework + firebase deps into it so the emulator's function workers resolve
-   * them. Returns true if self-test wiring was applied.
+   * (no firebase.json) AND is the @omega.js/backend package (or OMEGA_TEST_BOOT_PROJECT
+   * is set), point the run at the sandbox brand's backend target, or the
+   * project OMEGA_TEST_BOOT_PROJECT names. The bundled fixture, named so, is
+   * wired up first (wireBundledFixture). Returns true on a self-test.
    */
   setupSelfTest() {
     const self = this.main;
 
-    // Normal consumer run — cwd is already a Firebase project. Nothing to do.
+    // Normal consumer run: cwd is already a Firebase project. Nothing to do.
     if (jetpack.exists(path.join(self.firebaseProjectPath, 'firebase.json'))) {
       return false;
     }
 
-    // Self-test if OMEGA_TEST_BOOT_PROJECT is set, or cwd is the @omega.js/backend repo.
+    // Self-test if OMEGA_TEST_BOOT_PROJECT is set, or cwd is the @omega.js/backend package.
     let isSelfTest = !!process.env.OMEGA_TEST_BOOT_PROJECT;
     if (!isSelfTest) {
       try {
         isSelfTest = require(path.join(process.cwd(), 'package.json')).name === '@omega.js/backend';
-      } catch (_) { /* no package.json — not a self-test */ }
+      } catch (_) { /* no package.json: not a self-test */ }
     }
     if (!isSelfTest) {
       return false;
     }
 
-    const bundledFixture = path.resolve(__dirname, '..', '..', 'test', 'fixtures', 'firebase-project');
-    const fixture = process.env.OMEGA_TEST_BOOT_PROJECT
+    const project = process.env.OMEGA_TEST_BOOT_PROJECT
       ? path.resolve(process.env.OMEGA_TEST_BOOT_PROJECT)
-      : bundledFixture;
+      : SANDBOX_TARGET;
 
-    fixtureScratchHome(fixture, bundledFixture);
+    fixtureScratchHome(project, BUNDLED_FIXTURE);
 
-    process.env.OMEGA_TEST_BOOT_PROJECT = fixture;
-    self.firebaseProjectPath = fixture;
+    process.env.OMEGA_TEST_BOOT_PROJECT = project;
+    self.firebaseProjectPath = project;
+    this.log(chalk.cyan(`  Self-test: the package's suites against ${project}`));
 
+    if (project === BUNDLED_FIXTURE) {
+      this.wireBundledFixture(project);
+    }
+    return true;
+  }
+
+  /**
+   * Make the bundled fixture bootable: its test-only keys, a throwaway service
+   * account and `.env`, its rules source, and the local framework + firebase
+   * deps linked in so the emulator's function workers resolve them.
+   * @param {string} fixture - The bundled fixture's root.
+   */
+  wireBundledFixture(fixture) {
     // The test HTTP client and the emulated functions (which inherit this
     // process env) share the fixture's test-only keys; a shell value wins.
     for (const [name, value] of Object.entries(FIXTURE_ENV)) process.env[name] = process.env[name] || value;
@@ -539,8 +456,6 @@ class TestCommand extends BaseCommand {
     this.ensureFixtureEnv(fixture);
     this.ensureFixtureRules(fixture);
     this.linkFixtureDeps(fixture);
-    this.log(chalk.cyan(`  Self-test: booting bundled fixture project (${fixture})`));
-    return true;
   }
 
   /**
@@ -669,52 +584,6 @@ class TestCommand extends BaseCommand {
     }
   }
 
-  buildTestCommand(testConfig) {
-    const testScriptPath = path.join(__dirname, '..', '..', 'test', 'run-tests.js');
-
-    // The RESOLVED port map, minus the TLS front. The runner loads route
-    // handlers IN-PROCESS, so its instance's URL getters answer from
-    // OMEGA_*_PORT the same way a function worker's do — unset, they fell back
-    // to the classic 5002, which under `omega emulator`'s HTTPS default is the
-    // mkcert proxy, not hosting: the test provider's auto-webhook followed the
-    // proxy's 307 to https and died on a cert this process has no CA for
-    // ([#291](https://github.com/Omega-JS-Stack/omega/issues/291)). `https` is
-    // deliberately dropped — the runner is a plain-http client of the stack
-    // (its own apiUrl already is), so it gets hosting's internal port.
-    const { https: _tlsFront, ...plainHttpPorts } = testConfig.emulatorPorts;
-
-    // Pass entire config as base64-encoded JSON to avoid shell escaping issues
-    const testEnv = {
-      ...portsToEnv(plainHttpPorts),
-      OMEGA_TEST_CONFIG: Buffer.from(JSON.stringify(testConfig)).toString('base64'),
-      FIRESTORE_EMULATOR_HOST: `127.0.0.1:${testConfig.emulatorPorts.firestore}`,
-      FIREBASE_AUTH_EMULATOR_HOST: `127.0.0.1:${testConfig.emulatorPorts.auth}`,
-      // The project the emulator booted with — resolved from the same config
-      // the emulator command boots on (loadProjectConfig hard-fails without it).
-      // The runner's admin app and the wipe's auth bulk-clear both read it, and
-      // the wipe's URL names a project the emulator answers 200 for whether it
-      // knows it or not: without this the wipe cleared a project nothing in the
-      // run ever touched and reported success
-      // ([#292](https://github.com/Omega-JS-Stack/omega/issues/292)).
-      GCLOUD_PROJECT: testConfig.cloud.config.projectId,
-      // GCLOUD_PROJECT alone makes the child's init-time environment read as
-      // production, which wakes the firebase-functions logger compat shim and
-      // turns every test line into JSON. Name the one input before
-      // omega.initialize() looks.
-      OMEGA_ENVIRONMENT: 'testing',
-      // An opt-in lane's own environment: the lane name the runner's discovery
-      // gates on, plus whatever the lane brought up (the forwarder's signing
-      // secret). Empty on every default run.
-      ...(testConfig.laneEnv || {}),
-    };
-
-    const envString = Object.entries(testEnv)
-      .map(([key, value]) => `${key}='${value}'`)
-      .join(' ');
-
-    return `${envString} node "${testScriptPath}"`;
-  }
-
   /**
    * Check if emulator is already running
    * @param {object} emulatorPorts - The port map this run expects.
@@ -777,153 +646,110 @@ class TestCommand extends BaseCommand {
   }
 
   /**
-   * Run tests directly (emulator already running)
-   * @returns {Promise<number>} The runner child's exit code
+   * The package's own suite folders and files under `test/`, each opt-in lane's left out.
+   * @returns {string[]} Suite paths from the package root.
    */
-  async runTestsDirectly(testCommand, functionsDir, emulatorPorts) {
-    const projectDir = this.main.firebaseProjectPath;
+  ownSuitePaths() {
+    const lanes = declaredLanes();
+    const entries = jetpack.list(path.join(BACKEND_ROOT, 'test'))
+      .filter((name) => !lanes.includes(name))
+      .map((name) => `test/${name}`);
+    return suitePaths(BACKEND_ROOT, entries);
+  }
 
-    // Ask the running emulator process to roll emulator.log so this test run gets a
-    // clean slate. We touch a sentinel file the emulator polls for (every ~500ms) and
-    // wait briefly for it to be consumed. If the emulator isn't watching (older @omega.js/backend
-    // version, or not started via `npx omega emulator`), we time out silently — the log
-    // just won't be fresh, tests still run normally.
-    await this.requestEmulatorLogReset(projectDir);
+  /**
+   * The typed paths that name a suite of the target's own, by the kit's walk.
+   * @param {string[]} typed - The paths as typed, from the cwd.
+   * @returns {string[]} Those paths, from the target root.
+   */
+  targetSuitePaths(typed) {
+    const root = this.main.firebaseProjectPath;
+    return suitePaths(root, typed.map((each) => path.relative(root, path.resolve(each)) || '.'));
+  }
 
+  logPorts(emulatorPorts) {
     this.log(chalk.gray(`  Hosting: http://127.0.0.1:${emulatorPorts.hosting}`));
     this.log(chalk.gray(`  Firestore: 127.0.0.1:${emulatorPorts.firestore}`));
     this.log(chalk.gray(`  Auth: 127.0.0.1:${emulatorPorts.auth}`));
     this.log(chalk.gray(`  UI: http://127.0.0.1:${emulatorPorts.ui}`));
-
-    return this.runRunnerChild(testCommand, functionsDir);
   }
 
   /**
-   * Run the test-runner child, its output teed to logs/test.log.
-   * @param {string} testCommand - From buildTestCommand
-   * @param {string} functionsDir - The child's cwd
-   * @param {function} [onChild] - Receives the child once spawned
-   * @returns {Promise<number>} The child's exit code
+   * Run the suites against a stack that is up (or, on a custom backend, none):
+   * check and seed it once and run the setups in this process, write the run's
+   * facts, then start the kit's runner one suite at a time.
+   * @param {object} config - The run's config, its ports the resolved ones.
+   * @param {{root: string, paths: string[], filter: string|null}} run - Where the runner starts, on what.
+   * @param {object} [laneEnv] - What an opened lane brought up.
+   * @returns {Promise<number>} The runner's exit code; 1 on a failed check or a broken hook.
    */
-  runRunnerChild(testCommand, functionsDir, onChild) {
-    // The child's lines flow through THIS process's streams, which the verb's
-    // one tee (attachVerbLog) holds
-    const child = spawnShell(testCommand, {
-      cwd: functionsDir,
-      env: { ...process.env, FORCE_COLOR: '1' },
-      stdio: ['inherit', 'pipe', 'pipe'],
-    });
+  async runSuites(config, run, laneEnv = {}) {
+    const env = runEnv(config, laneEnv);
+    // firebase-admin and the runner host in this process read the stack's hosts from its env
+    Object.assign(process.env, env);
 
-    const writeOut = this.writeDocument || ((data) => process.stdout.write(data));
-    child.stdout.on('data', (data) => writeOut(data));
-    child.stderr.on('data', (data) => process.stderr.write(data));
-
-    if (onChild) {
-      onChild(child);
+    let seeded;
+    try {
+      seeded = await prepareRun(config);
+    } catch (error) {
+      if (!(error instanceof PreflightError) && !(error instanceof InitHookError)) throw error;
+      this.logError(error.message);
+      return 1;
     }
 
-    // The runner's OWN exit code, kept: a no-match answers with a code of its
-    // own inside a brand-root fan-out, which collapsing to 1 would hide
-    return new Promise((resolve, reject) => {
-      child.on('error', reject);
-      child.on('close', (code) => resolve(code ?? 1));
-    });
+    const scratch = makeTempDir('omega-test-run-');
+    try {
+      const facts = writeRunFacts(scratch.path(), { config, ...seeded });
+      return await runKit({ cwd: run.root, paths: run.paths, filter: run.filter, pool: POOL, env: { ...env, [RUN_FACTS_ENV]: facts } });
+    } finally {
+      scratch.remove();
+    }
   }
 
   /**
-   * Run tests with Firebase emulator (starts emulator, runs tests, shuts down).
-   * The emulator's output lands in `emulator.log` (EmulatorCommand), the test
-   * runner child's in this verb's own `logs/test.log`.
+   * Boot this project's own emulator, run the suites against it, and shut it down.
+   * The emulator's output lands in `emulator.log` (EmulatorCommand).
+   * @param {object} config - The run's config.
+   * @param {{root: string, paths: string[], filter: string|null}} run - Where the runner starts, on what.
+   * @returns {Promise<number>} The runner's exit code; 1 when the stack never came up.
    */
-  async runEmulatorTests(testConfig, functionsDir) {
+  async runEmulatorTests(config, run) {
     if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'test', ['java', 'firebase'])) {
-      process.exit(1);
+      return 1;
     }
 
     this.log(chalk.gray('  Starting Firebase emulator...\n'));
 
-    const emulatorCmd = new EmulatorCommand(this.main);
     let started;
-
     try {
-      started = await emulatorCmd.startEmulators({ environment: 'testing' });
+      started = await new EmulatorCommand(this.main).startEmulators({ environment: 'testing' });
     } catch (error) {
       this.logError(`Emulator error: ${error.message || error}`);
-      process.exit(1);
+      return 1;
     }
 
     const { shutdown, exitPromise, emulatorPorts } = started;
 
-    // The forwarder needs the RESOLVED port too, so it starts after the boot
-    const laneSession = await this.startLane(testConfig, emulatorPorts);
-
-    // Build the test command from the RESOLVED ports — allocation may have
-    // bumped them off the firebase.json values testConfig was seeded with.
-    const testCommand = this.buildTestCommand({
-      ...testConfig,
-      apiUrl: `http://127.0.0.1:${emulatorPorts.hosting}`,
-      emulatorPorts,
-      laneEnv: laneSession.env,
-    });
-
-    // ONE handler, three signals: this run OWNS the stack it just booted, so
-    // every way it is asked to stop takes the same teardown. Wired to SIGINT
-    // alone, a supervisor's SIGTERM or a closed terminal's SIGHUP took Node's
-    // default action and orphaned the whole firebase tree onto PID 1 — the
-    // [#629](https://github.com/Omega-JS-Stack/omega/issues/629) defect on this
-    // sibling path ([#722](https://github.com/Omega-JS-Stack/omega/issues/722)).
-    //
-    // The signal is DIRECTED at this pid, so it reaches the CLI and nothing
-    // else: the test runner spawned below is this run's child, not its
-    // co-signee, and a teardown that only stops the emulator leaves the suites
-    // running orphaned to PID 1. It is therefore signalled by hand, and the
-    // handler is reentrancy-guarded — a second signal arriving mid-teardown
-    // (SIGINT then SIGTERM is exactly how a supervisor escalates) would
-    // otherwise start the whole thing again underneath the first.
-    let testChild = null;
+    // ONE handler, three signals: this run owns the stack it booted, so every way
+    // it is asked to stop takes the same teardown, once. The runner ends through
+    // runKit, which hears the same signals; a second signal mid-teardown is ignored.
     let stopping = false;
-
     const onStopSignal = async () => {
-      if (stopping) {
-        return;
-      }
-
+      if (stopping) return;
       stopping = true;
-
       this.log(chalk.gray('\n  Shutting down emulator...'));
-
-      if (testChild && testChild.exitCode === null && testChild.signalCode === null) {
-        try { testChild.kill('SIGTERM'); } catch (e) { /* already gone */ }
-      }
-
       await shutdown();
       process.exit(130);
     };
     STOP_SIGNALS.forEach((signal) => process.on(signal, onStopSignal));
 
-    // Print the same connection summary the existing-emulator path shows
-    this.log('');
-    this.log(chalk.gray(`  Hosting: http://127.0.0.1:${emulatorPorts.hosting}`));
-    this.log(chalk.gray(`  Firestore: 127.0.0.1:${emulatorPorts.firestore}`));
-    this.log(chalk.gray(`  Auth: 127.0.0.1:${emulatorPorts.auth}`));
-    this.log(chalk.gray(`  UI: http://127.0.0.1:${emulatorPorts.ui}`));
-
-    let testExitCode = 0;
-
     try {
-      testExitCode = await this.runRunnerChild(testCommand, functionsDir, (child) => { testChild = child; });
-    } catch (error) {
-      this.logError(`Test runner error: ${error.message || error}`);
-      testExitCode = 1;
+      this.log('');
+      this.logPorts(emulatorPorts);
+      return await this.runWithLane({ ...config, apiUrl: `http://127.0.0.1:${emulatorPorts.hosting}`, emulatorPorts }, run);
     } finally {
-      laneSession.stop();
-
-      // A stop signal owns the teardown AND the exit from the moment it
-      // arrives: this path is only reached at all because the handler killed
-      // the child this run was waiting on. Tearing down again here would
-      // signal the stack out from under it — and dropping the handlers would
-      // hand the next signal back to Node's default action mid-teardown. So
-      // the process is left to the handler's own exit.
+      // A stop signal owns the teardown and the exit from the moment it arrives:
+      // tearing down here too would signal the stack out from under it.
       if (stopping) {
         await new Promise(() => {});
       }
@@ -932,16 +758,8 @@ class TestCommand extends BaseCommand {
       await shutdown();
       await exitPromise;
     }
-
-    process.exit(testExitCode);
   }
 }
 
-// Static, alongside the pipeline's precedent — the adopt-or-bump decision is
-// pure, so tests exercise it directly instead of through a booted emulator, and
-// the identity read takes a tmp dir so real locator files can stand in for a
-// running hub.
-TestCommand.decideEmulatorAdoption = decideEmulatorAdoption;
-TestCommand.readHubLocatorProjectId = readHubLocatorProjectId;
 
 module.exports = TestCommand;

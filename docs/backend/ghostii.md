@@ -188,24 +188,25 @@ The brand's `instructions` field is injected into both templates and can overrid
 ### Unit tests (fast, free)
 
 ```bash
-npx omega test mgr:helpers/content/feed-parser          # 32 tests: RSS/Atom/JSON parsing, edge cases
-npx omega test mgr:helpers/content/ghostii-write-article # 15 tests: override pass-through, sourceContent
-npx omega test mgr:helpers/content/blog-auto-publisher   # 25+ tests: source detection, feed processing, tracking
-npx omega test mgr:helpers/content/ghostii-blocks        # 8 tests: blocksToPost()
+# In packages/backend
+npm test -- test/helpers/content/feed-parser.test.js          # 32 tests: RSS/Atom/JSON parsing, edge cases
+npm test -- test/helpers/content/ghostii-write-article.test.js # 15 tests: override pass-through, sourceContent
+npm test -- test/helpers/content/blog-auto-publisher.test.js   # 25+ tests: source detection, feed processing, tracking
+npm test -- test/helpers/content/ghostii-blocks.test.js        # 8 tests: blocksToPost()
 ```
 
 ### Blog generation (full AI pipeline)
 
 ```bash
-# Config check only (fast, free)
-npx omega test mgr:content/blog-generate
+# In packages/backend. Config check only (fast, free)
+npm test -- test/content/blog-generate.test.js
 
 # Full AI pipeline — generates article, does NOT publish
-BLOG_NO_PUBLISH=1 TEST_EXTENDED_MODE=1 npx omega test mgr:content/blog-generate
+BLOG_NO_PUBLISH=1 TEST_EXTENDED_MODE=1 npm test -- test/content/blog-generate.test.js
 
 # Override source type
 BLOG_SOURCE='$feed:https://feeds.arstechnica.com/arstechnica/index' \
-  BLOG_NO_PUBLISH=1 TEST_EXTENDED_MODE=1 npx omega test mgr:content/blog-generate
+  BLOG_NO_PUBLISH=1 TEST_EXTENDED_MODE=1 npm test -- test/content/blog-generate.test.js
 ```
 
 | Env var | Description |
@@ -219,11 +220,11 @@ BLOG_SOURCE='$feed:https://feeds.arstechnica.com/arstechnica/index' \
 
 ```bash
 # Fixture render only (fast, free)
-npx omega test mgr:email/newsletter-generate
+npm test -- test/email/newsletter-generate.test.js
 
 # Full AI pipeline with feed source — generates newsletter, does NOT publish article
 NEWSLETTER_SOURCE='$feed:https://feeds.arstechnica.com/arstechnica/index' \
-  NEWSLETTER_NO_IMAGES=1 TEST_EXTENDED_MODE=1 npx omega test mgr:email/newsletter-generate
+  NEWSLETTER_NO_IMAGES=1 TEST_EXTENDED_MODE=1 npm test -- test/email/newsletter-generate.test.js
 ```
 
 | Env var | Description |

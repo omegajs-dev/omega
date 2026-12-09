@@ -1,26 +1,22 @@
 /**
- * Consent gate test — verifies Marketing.add()/sync() skip users whose
+ * Consent gate test: verifies Marketing.add()/sync() skip users whose
  * consent.marketing.status is the literal string 'revoked' (and ONLY then).
  *
- * Plain-node control-flow test (no emulator, no providers, no network):
- * - isMarketingRevoked() — the pure gate semantic (revoked-only skip).
- * - sync() — gate fires after doc resolution, BEFORE validation/providers, so a
- *   revoked doc returns { blocked: 'consent', email } with zero I/O. Proceed cases
- *   stop at the testing-mode provider guard (ctx.isTesting() → true here).
- * - add() — by-email lookup runs through a minimal in-memory firestore stand-in to
- *   exercise add()'s wiring (block on revoked, proceed on no-user, fail open on
- *   lookup error). The emulator suites (test/routes/marketing/*) remain the
- *   integration surface for the real Firestore paths.
+ * Plain-node (no emulator, no providers, no network): sync()'s gate fires before
+ * validation and providers, so a revoked doc returns { blocked: 'consent', email }
+ * with zero I/O; add()'s by-email lookup runs on an in-memory firestore stand-in
+ * (block on revoked, proceed on no-user, fail open on lookup error). The emulator
+ * suites under test/routes/marketing/ cover the real Firestore paths.
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const Marketing = require('../../../dist/omega/libraries/email/marketing/index.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
 
 const { isMarketingRevoked } = Marketing;
 
-// Proceed cases must stop at the testing-mode provider guard — never let an ambient
+// Proceed cases must stop at the testing-mode provider guard: never let an ambient
 // TEST_EXTENDED_MODE (or provider API keys) in the shell turn this into a live call.
-delete process.env.TEST_EXTENDED_MODE;
+applyEnv(['TEST_EXTENDED_MODE']);
 
 // ─── isMarketingRevoked(): ONLY the literal 'revoked' blocks ───
 const GATE_CASES = [
@@ -39,7 +35,7 @@ const GATE_CASES = [
 ];
 
 /**
- * Minimal ctx — just what the Marketing constructor + gate paths read.
+ * Minimal ctx: just what the Marketing constructor + gate paths read.
  * isTesting() → true so proceed cases stop at the provider guard (no network).
  */
 function buildAssistant(admin) {
@@ -114,150 +110,108 @@ const GRANTED_DOC = {
 
 const LEGACY_DOC = {
   auth: { email: 'legacy.user@gmail.com' },
-  // No consent field at all — pre-consent-system user, must keep syncing
+  // No consent field at all: pre-consent-system user, must keep syncing
 };
 
-module.exports = defineCases({
-  description: 'Marketing consent gate (revoked-only skip on add/sync)',
-  type: 'group',
-  tests: [
-    // ─── 1. isMarketingRevoked() semantics ───
-    ...GATE_CASES.map(({ name, doc, expected }) => ({
-      name: `isMarketingRevoked: ${name}`,
+describe('Marketing consent gate (revoked-only skip on add/sync)', () => {
+  // ─── 1. isMarketingRevoked() semantics ───
+  for (const { name, doc, expected } of GATE_CASES) {
+    test(`isMarketingRevoked: ${name}`, () => {
+      const actual = isMarketingRevoked(doc);
 
-      run() {
-        const actual = isMarketingRevoked(doc);
+      assert.strictEqual(actual, expected, `Expected ${expected}, got ${actual}`);
+    });
+  }
 
-        expect(actual, `Expected ${expected}, got ${actual}`).toBe(expected);
-      },
-    })),
+  // ─── 2. sync() blocks a revoked doc (gate fires before validation/providers) ───
+  test('sync(): blocks revoked doc', async () => {
+    const { ctx, calls } = buildAssistant(null);
+    const result = await new Marketing(ctx).sync(REVOKED_DOC);
 
-    // ─── 2. sync() blocks a revoked doc (gate fires before validation/providers) ───
-    {
-      name: 'sync(): blocks revoked doc',
+    assert.strictEqual(result.blocked, 'consent', `Expected blocked='consent', got ${JSON.stringify(result)}`);
+    assert.strictEqual(result.email, 'revoked.user@gmail.com', `blocked result must include the email, got ${JSON.stringify(result)}`);
+    assert.strictEqual(calls.warns.length, 1, `revoked skip must log a warn, got ${calls.warns.length}`);
+  });
 
-      async run() {
-        const { ctx, calls } = buildAssistant(null);
-        const result = await new Marketing(ctx).sync(REVOKED_DOC);
+  // ─── 3. sync() proceeds on missing consent (legacy user) ───
+  test('sync(): proceeds on missing consent', async () => {
+    const { ctx } = buildAssistant(null);
+    const result = await new Marketing(ctx).sync(LEGACY_DOC);
 
-        expect(result.blocked, `Expected blocked='consent', got ${JSON.stringify(result)}`).toBe('consent');
-        expect(result.email, `blocked result must include the email, got ${JSON.stringify(result)}`).toBe('revoked.user@gmail.com');
-        expect(calls.warns.length, `revoked skip must log a warn, got ${calls.warns.length}`).toBe(1);
-      },
-    },
+    assert.strictEqual(result.blocked, undefined, `Expected no block, got ${JSON.stringify(result)}`);
+  });
 
-    // ─── 3. sync() proceeds on missing consent (legacy user) ───
-    {
-      name: 'sync(): proceeds on missing consent',
+  // ─── 4. sync() proceeds on granted consent ───
+  test('sync(): proceeds on granted consent', async () => {
+    const { ctx } = buildAssistant(null);
+    const result = await new Marketing(ctx).sync(GRANTED_DOC);
 
-      async run() {
-        const { ctx } = buildAssistant(null);
-        const result = await new Marketing(ctx).sync(LEGACY_DOC);
+    assert.strictEqual(result.blocked, undefined, `Expected no block, got ${JSON.stringify(result)}`);
+  });
 
-        expect(result.blocked, `Expected no block, got ${JSON.stringify(result)}`).toBe(undefined);
-      },
-    },
+  // ─── 5. sync() by uid blocks when the fetched doc is revoked ───
+  test('sync(uid): blocks revoked fetched doc', async () => {
+    const { admin, captured } = buildAdmin({ userDoc: REVOKED_DOC });
+    const { ctx } = buildAssistant(admin);
+    const result = await new Marketing(ctx).sync('revoked-uid');
 
-    // ─── 4. sync() proceeds on granted consent ───
-    {
-      name: 'sync(): proceeds on granted consent',
+    assert.strictEqual(result.blocked, 'consent', `Expected blocked='consent', got ${JSON.stringify(result)}`);
+    assert.strictEqual(captured.docPaths[0], 'users/revoked-uid', `Expected a users/{uid} fetch, got ${JSON.stringify(captured.docPaths)}`);
+  });
 
-      async run() {
-        const { ctx } = buildAssistant(null);
-        const result = await new Marketing(ctx).sync(GRANTED_DOC);
+  // ─── 6. add() blocks when the email maps to a revoked user ───
+  test('add(): blocks revoked user by email', async () => {
+    const { admin, captured } = buildAdmin({ userDoc: REVOKED_DOC });
+    const { ctx, calls } = buildAssistant(admin);
+    const result = await new Marketing(ctx).add({ email: 'revoked.user@gmail.com' });
 
-        expect(result.blocked, `Expected no block, got ${JSON.stringify(result)}`).toBe(undefined);
-      },
-    },
+    assert.strictEqual(result.blocked, 'consent', `Expected blocked='consent', got ${JSON.stringify(result)}`);
+    assert.strictEqual(result.email, 'revoked.user@gmail.com', `blocked result must include the email, got ${JSON.stringify(result)}`);
+    assert.strictEqual(calls.warns.length, 1, `revoked skip must log a warn, got ${calls.warns.length}`);
 
-    // ─── 5. sync() by uid blocks when the fetched doc is revoked ───
-    {
-      name: 'sync(uid): blocks revoked fetched doc',
+    const query = captured.queries[0];
 
-      async run() {
-        const { admin, captured } = buildAdmin({ userDoc: REVOKED_DOC });
-        const { ctx } = buildAssistant(admin);
-        const result = await new Marketing(ctx).sync('revoked-uid');
+    assert.ok(query
+        && query.collection === 'users'
+        && query.field === 'auth.email'
+        && query.op === '=='
+        && query.value === 'revoked.user@gmail.com', `add() must look up users by auth.email (the webhook-provider query), got ${JSON.stringify(query)}`);
+  });
 
-        expect(result.blocked, `Expected blocked='consent', got ${JSON.stringify(result)}`).toBe('consent');
-        expect(captured.docPaths[0], `Expected a users/{uid} fetch, got ${JSON.stringify(captured.docPaths)}`).toBe('users/revoked-uid');
-      },
-    },
+  // ─── 7. add() normalizes the email for the lookup ───
+  test('add(): lookup trims + lowercases the email', async () => {
+    const { admin, captured } = buildAdmin({ userDoc: null });
+    const { ctx } = buildAssistant(admin);
+    await new Marketing(ctx).add({ email: '  Revoked.User@GMAIL.com  ' });
 
-    // ─── 6. add() blocks when the email maps to a revoked user ───
-    {
-      name: 'add(): blocks revoked user by email',
+    assert.strictEqual(captured.queries[0]?.value, 'revoked.user@gmail.com', `Got ${JSON.stringify(captured.queries[0])}`);
+  });
 
-      async run() {
-        const { admin, captured } = buildAdmin({ userDoc: REVOKED_DOC });
-        const { ctx, calls } = buildAssistant(admin);
-        const result = await new Marketing(ctx).add({ email: 'revoked.user@gmail.com' });
+  // ─── 8. add() proceeds when no user doc exists (pure newsletter contact) ───
+  test('add(): proceeds when no user doc exists', async () => {
+    const { admin } = buildAdmin({ userDoc: null });
+    const { ctx } = buildAssistant(admin);
+    const result = await new Marketing(ctx).add({ email: 'newsletter.reader@gmail.com' });
 
-        expect(result.blocked, `Expected blocked='consent', got ${JSON.stringify(result)}`).toBe('consent');
-        expect(result.email, `blocked result must include the email, got ${JSON.stringify(result)}`).toBe('revoked.user@gmail.com');
-        expect(calls.warns.length, `revoked skip must log a warn, got ${calls.warns.length}`).toBe(1);
+    assert.strictEqual(result.blocked, undefined, `Expected no block, got ${JSON.stringify(result)}`);
+  });
 
-        const query = captured.queries[0];
+  // ─── 9. add() proceeds when the matched user has no consent field (legacy) ───
+  test('add(): proceeds on legacy user (no consent field)', async () => {
+    const { admin } = buildAdmin({ userDoc: LEGACY_DOC });
+    const { ctx } = buildAssistant(admin);
+    const result = await new Marketing(ctx).add({ email: 'legacy.user@gmail.com' });
 
-        expect(query
-            && query.collection === 'users'
-            && query.field === 'auth.email'
-            && query.op === '=='
-            && query.value === 'revoked.user@gmail.com', `add() must look up users by auth.email (the webhook-provider query), got ${JSON.stringify(query)}`).toBeTruthy();
-      },
-    },
+    assert.strictEqual(result.blocked, undefined, `Expected no block, got ${JSON.stringify(result)}`);
+  });
 
-    // ─── 7. add() normalizes the email for the lookup ───
-    {
-      name: 'add(): lookup trims + lowercases the email',
+  // ─── 10. add() fails open when the lookup errors ───
+  test('add(): fails open on lookup error', async () => {
+    const { admin } = buildAdmin({ failLookup: true });
+    const { ctx, calls } = buildAssistant(admin);
+    const result = await new Marketing(ctx).add({ email: 'someone@gmail.com' });
 
-      async run() {
-        const { admin, captured } = buildAdmin({ userDoc: null });
-        const { ctx } = buildAssistant(admin);
-        await new Marketing(ctx).add({ email: '  Revoked.User@GMAIL.com  ' });
-
-        expect(captured.queries[0]?.value, `Got ${JSON.stringify(captured.queries[0])}`).toBe('revoked.user@gmail.com');
-      },
-    },
-
-    // ─── 8. add() proceeds when no user doc exists (pure newsletter contact) ───
-    {
-      name: 'add(): proceeds when no user doc exists',
-
-      async run() {
-        const { admin } = buildAdmin({ userDoc: null });
-        const { ctx } = buildAssistant(admin);
-        const result = await new Marketing(ctx).add({ email: 'newsletter.reader@gmail.com' });
-
-        expect(result.blocked, `Expected no block, got ${JSON.stringify(result)}`).toBe(undefined);
-      },
-    },
-
-    // ─── 9. add() proceeds when the matched user has no consent field (legacy) ───
-    {
-      name: 'add(): proceeds on legacy user (no consent field)',
-
-      async run() {
-        const { admin } = buildAdmin({ userDoc: LEGACY_DOC });
-        const { ctx } = buildAssistant(admin);
-        const result = await new Marketing(ctx).add({ email: 'legacy.user@gmail.com' });
-
-        expect(result.blocked, `Expected no block, got ${JSON.stringify(result)}`).toBe(undefined);
-      },
-    },
-
-    // ─── 10. add() fails open when the lookup errors ───
-    {
-      name: 'add(): fails open on lookup error',
-
-      async run() {
-        const { admin } = buildAdmin({ failLookup: true });
-        const { ctx, calls } = buildAssistant(admin);
-        const result = await new Marketing(ctx).add({ email: 'someone@gmail.com' });
-
-        expect(result.blocked, `Expected no block, got ${JSON.stringify(result)}`).toBe(undefined);
-        expect(calls.errors.length, `lookup error must be logged, got ${calls.errors.length}`).toBe(1);
-      },
-    },
-  ],
+    assert.strictEqual(result.blocked, undefined, `Expected no block, got ${JSON.stringify(result)}`);
+    assert.strictEqual(calls.errors.length, 1, `lookup error must be logged, got ${calls.errors.length}`);
+  });
 });

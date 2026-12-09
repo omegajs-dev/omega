@@ -7,96 +7,86 @@
  * Product-agnostic: resolves the first paid product from config.payment.products
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Payment journey: cancel endpoint → cancellation pending',
-  type: 'suite',
-  timeout: 30000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+describe('Payment journey: cancel endpoint → cancellation pending', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      name: 'setup-paid-subscription',
-      async run({ accounts, firestore, expect, state, config, http, waitFor, skip, payments }) {
-        const uid = accounts['journey-payments-cancel-route'].uid;
-        // Resolve first paid product from config. If the brand has none configured,
-        // skip the entire journey — this is a config-gap, not a code failure.
-        const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
-        if (!paidProduct) {
-          skip('No paid product configured in this brand');
-        }
+  test('setup-paid-subscription', step(async (t) => {
+    const { http, accounts, firestore, config, payments } = await emulator();
+    const uid = accounts['journey-payments-cancel-route'].uid;
+    // Resolve first paid product from config. If the brand has none configured,
+    // skip the entire journey: this is a config-gap, not a code failure.
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    if (!paidProduct) {
+      return t.skip('No paid product configured in this brand');
+    }
 
-        state.uid = uid;
-        state.paidProductId = paidProduct.id;
-        state.product = payments.products[paidProduct.id];
-        // Create subscription via test intent — auto-fires webhook pipeline
-        const response = await http.as('journey-payments-cancel-route').post('omega/payments/intent', {
-          provider: 'test',
-          productId: paidProduct.id,
-          frequency: state.product.frequency,
-        });
-        expect(response, 'Intent should succeed').toBeSuccess();
-        state.orderId = response.data.orderId;
+    state.uid = uid;
+    state.paidProductId = paidProduct.id;
+    state.product = payments.products[paidProduct.id];
+    // Create subscription via test intent, which auto-fires the webhook pipeline
+    const response = await http.as('journey-payments-cancel-route').post('omega/payments/intent', {
+      provider: 'test',
+      productId: paidProduct.id,
+      frequency: state.product.frequency,
+    });
+    assertSuccess(response, 'Intent should succeed');
+    state.orderId = response.data.orderId;
 
-        // Wait for subscription to activate
-        await waitFor(async () => {
-          const userDoc = await firestore.get(`users/${uid}`);
-          return userDoc?.subscription?.product?.id === paidProduct.id;
-        }, 15000, 500);
+    // Wait for subscription to activate
+    await t.waitFor(async () => {
+      const userDoc = await firestore.get(`users/${uid}`);
+      assert.ok(userDoc?.subscription?.product?.id === paidProduct.id);
+    }, { timeout: 15000, interval: 500 });
 
-        const userDoc = await firestore.get(`users/${uid}`);
-        expect(userDoc.subscription?.product?.id, `Should be ${paidProduct.id}`).toBe(paidProduct.id);
-        expect(userDoc.subscription?.status, 'Should be active').toBe('active');
-        expect(userDoc.subscription?.cancellation?.pending, 'Should not be pending cancellation').toBe(false);
-      },
-    },
+    const userDoc = await firestore.get(`users/${uid}`);
+    assert.strictEqual(userDoc.subscription?.product?.id, paidProduct.id, `Should be ${paidProduct.id}`);
+    assert.strictEqual(userDoc.subscription?.status, 'active', 'Should be active');
+    assert.strictEqual(userDoc.subscription?.cancellation?.pending, false, 'Should not be pending cancellation');
+  }));
 
-    {
-      name: 'call-cancel-endpoint',
-      async run({ http, expect }) {
-        // Test provider writes a payments-webhooks doc directly,
-        // triggering the on-write pipeline automatically — no manual webhook needed.
-        // skipGuards bypasses the 24-hour subscription-age guard.
-        const response = await http.as('journey-payments-cancel-route').post('omega/payments/cancel', {
-          confirmed: true,
-          reason: 'Too expensive',
-          feedback: 'Would return at a lower price',
-          skipGuards: true,
-        });
+  test('call-cancel-endpoint', step(async () => {
+    const { http } = await emulator();
+    // Test provider writes a payments-webhooks doc directly,
+    // triggering the on-write pipeline automatically: no manual webhook needed.
+    // skipGuards bypasses the 24-hour subscription-age guard.
+    const response = await http.as('journey-payments-cancel-route').post('omega/payments/cancel', {
+      confirmed: true,
+      reason: 'Too expensive',
+      feedback: 'Would return at a lower price',
+      skipGuards: true,
+    });
 
-        expect(response, 'Cancel endpoint should succeed').toBeSuccess();
-        expect(response.data.success, 'Should return { success: true }').toBe(true);
-      },
-    },
+    assertSuccess(response, 'Cancel endpoint should succeed');
+    assert.strictEqual(response.data.success, true, 'Should return { success: true }');
+  }));
 
-    {
-      name: 'verify-cancellation-pending',
-      async run({ firestore, expect, state, waitFor }) {
-        // Poll user doc until the on-write pipeline updates subscription state
-        await waitFor(async () => {
-          const userDoc = await firestore.get(`users/${state.uid}`);
-          return userDoc?.subscription?.cancellation?.pending === true;
-        }, 15000, 500);
+  test('verify-cancellation-pending', step(async (t) => {
+    const { firestore } = await emulator();
+    // Poll user doc until the on-write pipeline updates subscription state
+    await t.waitFor(async () => {
+      const userDoc = await firestore.get(`users/${state.uid}`);
+      assert.ok(userDoc?.subscription?.cancellation?.pending === true);
+    }, { timeout: 15000, interval: 500 });
 
-        const userDoc = await firestore.get(`users/${state.uid}`);
-        expect(userDoc.subscription.status, 'Status should still be active').toBe('active');
-        expect(userDoc.subscription.cancellation.pending, 'Cancellation should be pending').toBe(true);
-        expect(userDoc.subscription.cancellation.date.timestampUNIX > 0, 'Cancellation date should be set').toBeTruthy();
-      },
-    },
+    const userDoc = await firestore.get(`users/${state.uid}`);
+    assert.strictEqual(userDoc.subscription.status, 'active', 'Status should still be active');
+    assert.strictEqual(userDoc.subscription.cancellation.pending, true, 'Cancellation should be pending');
+    assert.ok(userDoc.subscription.cancellation.date.timestampUNIX > 0, 'Cancellation date should be set');
+  }));
 
-    {
-      name: 'cancellation-request-stored',
-      async run({ firestore, expect, state }) {
-        const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
+  test('cancellation-request-stored', step(async () => {
+    const { firestore } = await emulator();
+    const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
 
-        expect(orderDoc, 'Order doc should exist').toBeTruthy();
-        expect(orderDoc.requests, 'requests field should exist').toBeTruthy();
-        expect(orderDoc.requests.cancellation, 'requests.cancellation should be populated').toBeTruthy();
-        expect(orderDoc.requests.cancellation.reason, 'Cancellation reason should match').toBe('Too expensive');
-        expect(orderDoc.requests.cancellation.feedback, 'Cancellation feedback should match').toBe('Would return at a lower price');
-        expect(orderDoc.requests.cancellation.date.timestampUNIX > 0, 'Cancellation date should be set').toBeTruthy();
-        expect(orderDoc.requests.refund, 'requests.refund should still be null').toBe(null);
-      },
-    },
-  ],
+    assert.ok(orderDoc, 'Order doc should exist');
+    assert.ok(orderDoc.requests, 'requests field should exist');
+    assert.ok(orderDoc.requests.cancellation, 'requests.cancellation should be populated');
+    assert.strictEqual(orderDoc.requests.cancellation.reason, 'Too expensive', 'Cancellation reason should match');
+    assert.strictEqual(orderDoc.requests.cancellation.feedback, 'Would return at a lower price', 'Cancellation feedback should match');
+    assert.ok(orderDoc.requests.cancellation.date.timestampUNIX > 0, 'Cancellation date should be set');
+    assert.strictEqual(orderDoc.requests.refund, null, 'requests.refund should still be null');
+  }));
 });

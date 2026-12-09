@@ -12,13 +12,12 @@
  * `config.apiUrl`, built from the same port map (`.temp/ports.json` →
  * `firebase.json` → classic) the runner's own http client uses. This is a
  * static tripwire — a literal lane port in a suite is the bug returning.
- *
- * Run: npx omega test backend:helpers/lane-url
  */
 const fs = require('fs');
 const path = require('path');
 const { stripComments, stripStrings } = require('../../dist/vendor/devkit/load-forms.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
 // A call of the global fetch: never a method (`client.fetch(`) or a longer name (`prefetch(`)
 const FETCH_CALL = /(?<![\w$.])fetch\s*\(/;
@@ -64,88 +63,63 @@ function suiteFiles() {
   return files;
 }
 
-module.exports = defineCases({
-  description: 'live-lane suites address the lane they booted',
-  type: 'group',
+describe('live-lane suites address the lane they booted', () => {
+  test('no-suite-hardcodes-a-lane-port', async () => {
+    const files = suiteFiles();
+    assert.strictEqual(files.length > 5, true, `live-lane suites found (${files.length} files)`);
 
-  tests: [
-    {
-      name: 'no-suite-hardcodes-a-lane-port',
-      async run({ expect }) {
-        const files = suiteFiles();
-        expect(files.length > 5, `live-lane suites found (${files.length} files)`).toBe(true);
+    for (const { relative, source } of files) {
+      for (const port of LANE_PORTS) {
+        const literal = new RegExp(`(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):${port}\\b`);
 
-        for (const { relative, source } of files) {
-          for (const port of LANE_PORTS) {
-            const literal = new RegExp(`(?:localhost|127\\.0\\.0\\.1|\\[::1\\]):${port}\\b`);
+        assert.strictEqual(literal.test(source), false, `${relative} hardcodes lane port ${port}: resolve it from config.apiUrl instead`);
+      }
+    }
+  });
 
-            expect(literal.test(source), `${relative} hardcodes lane port ${port} — resolve it from config.apiUrl instead`).toBe(false);
-          }
-        }
-      },
-    },
+  test('a-fetch-only-in-a-comment-a-string-or-another-name-is-not-a-fetch', async () => {
+    const sources = [
+      '// fetch(url) once hit the classic port\nconst n = 1;\n',
+      '/* fetch(url) */\nconst n = 1;\n',
+      "const why = 'never fetch(url) here';\n",
+      'const label = `fetch(${name})`;\n',
+      'await prefetch(url);\n',
+      'await client.fetch(url);\n',
+    ];
 
-    {
-      name: 'a-fetch-only-in-a-comment-a-string-or-another-name-is-not-a-fetch',
-      async run({ expect }) {
-        const sources = [
-          '// fetch(url) once hit the classic port\nconst n = 1;\n',
-          '/* fetch(url) */\nconst n = 1;\n',
-          "const why = 'never fetch(url) here';\n",
-          'const label = `fetch(${name})`;\n',
-          'await prefetch(url);\n',
-          'await client.fetch(url);\n',
-        ];
+    for (const source of sources) {
+      assert.strictEqual(fetchesOffTheLane(source), false, source);
+    }
+  });
 
-        for (const source of sources) {
-          expect(fetchesOffTheLane(source), source).toBe(false);
-        }
-      },
-    },
+  test('a-fetch-that-reads-the-lane-url-passes', async () => {
+    assert.strictEqual(fetchesOffTheLane('async run({ config }) {\n  await fetch(`${config.apiUrl}/omega/mcp`);\n}\n'), false);
+  });
 
-    {
-      name: 'a-fetch-that-reads-the-lane-url-passes',
-      async run({ expect }) {
-        expect(fetchesOffTheLane('async run({ config }) {\n  await fetch(`${config.apiUrl}/omega/mcp`);\n}\n')).toBe(false);
-      },
-    },
+  test('a-fetch-against-a-server-the-suite-started-on-port-0-passes', async () => {
+    const source = [
+      "const server = app.listen(0, '127.0.0.1');",
+      'const response = await fetch(`http://127.0.0.1:${server.address().port}/thing`);',
+      '',
+    ].join('\n');
 
-    {
-      name: 'a-fetch-against-a-server-the-suite-started-on-port-0-passes',
-      async run({ expect }) {
-        const source = [
-          "const server = app.listen(0, '127.0.0.1');",
-          'const response = await fetch(`http://127.0.0.1:${server.address().port}/thing`);',
-          '',
-        ].join('\n');
+    assert.strictEqual(fetchesOffTheLane(source), false);
+  });
 
-        expect(fetchesOffTheLane(source)).toBe(false);
-      },
-    },
+  test('a-fetch-that-does-neither-is-named', async () => {
+    assert.strictEqual(fetchesOffTheLane("await fetch('http://example.test/x');\n"), true, 'a fetch with no lane url and no own server');
+    assert.strictEqual(fetchesOffTheLane("// reads config.apiUrl\nawait fetch(url);\nconst s = 'app.listen(0)';\n"), true, 'the lane url or a listen in a comment or a string is not code');
+  });
 
-    {
-      name: 'a-fetch-that-does-neither-is-named',
-      async run({ expect }) {
-        expect(fetchesOffTheLane("await fetch('http://example.test/x');\n"), 'a fetch with no lane url and no own server').toBe(true);
-        expect(fetchesOffTheLane("// reads config.apiUrl\nawait fetch(url);\nconst s = 'app.listen(0)';\n"), 'the lane url or a listen in a comment or a string is not code').toBe(true);
-      },
-    },
+  test('every-fetching-suite-resolves-its-url-from-the-lane-config', async () => {
+    const named = suiteFiles().filter(({ source }) => fetchesOffTheLane(source)).map(({ relative }) => relative);
 
-    {
-      name: 'every-fetching-suite-resolves-its-url-from-the-lane-config',
-      async run({ expect }) {
-        const named = suiteFiles().filter(({ source }) => fetchesOffTheLane(source)).map(({ relative }) => relative);
+    assert.deepStrictEqual(named, [], `these suites fetch without reading config.apiUrl or starting their own server, so they cannot follow a bumped lane:\n${named.join('\n')}`);
+  });
 
-        expect(named, `these suites fetch without reading config.apiUrl or starting their own server, so they cannot follow a bumped lane:\n${named.join('\n')}`).toEqual([]);
-      },
-    },
-
-    {
-      name: 'the-runner-hands-every-test-the-lane-url',
-      async run({ expect, config }) {
-        expect(config.apiUrl, 'context config carries apiUrl').toBeTruthy();
-        expect(new URL(config.apiUrl).port, 'apiUrl names the hosting port THIS lane resolved').toBe(String(config.emulatorPorts.hosting));
-      },
-    },
-  ],
+  test('the-runner-hands-every-test-the-lane-url', async () => {
+    const { config } = await emulator();
+    assert.ok(config.apiUrl, 'context config carries apiUrl');
+    assert.strictEqual(new URL(config.apiUrl).port, String(config.emulatorPorts.hosting), 'apiUrl names the hosting port THIS lane resolved');
+  });
 });

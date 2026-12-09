@@ -2,20 +2,20 @@
  * Test: a port taken between the allocator's probe and firebase-tools' bind bumps and retries ONCE, against the
  * real firebase-tools child on a throwaway project far from the classic ports. Node's own EADDRINUSE wording is
  * parse-level only: firebase-tools' pre-bind check always reports first.
- * Run: cd brands/sandbox-brand/targets/backend && npx omega test backend:cli/emulator-port-retry
  */
 const fs = require('fs');
-const os = require('os');
 const net = require('net');
 const dgram = require('dgram');
 const path = require('path');
 const { spawn } = require('child_process');
 const jetpack = require('fs-jetpack');
+const assert = require('node:assert/strict');
 
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
 const { isPortFree, CLASSIC_PORTS } = require('../../dist/vendor/config/index.js');
-const { withScratchHome } = require('../helpers/_scratch-home.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+require('../../dist/vendor/devkit/test/temp-home.js');
+const { describe, test, mkTmp, withEnv, waitTimedOut, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { portEnvNow } = require('../runner/_backend-target.js');
 const frameworkPackage = require('../../package.json');
 
 // The names the allocator moves, then the ones firebase-tools binds on its own. Every one is declared, because
@@ -31,6 +31,9 @@ const WINDOW_COUNT = 5;
 let nextWindow = Math.floor(Math.random() * WINDOW_COUNT);
 
 const REALLOCATING = 'was taken while the stack came up; reallocating';
+
+// How long a stopped stack's ports get to come back free.
+const PORT_RELEASE_MS = 10000;
 
 /** The ports window `slot` (0 to WINDOW_COUNT - 1) declares: every declared name, and the websocket port. */
 function windowPorts(slot) {
@@ -59,7 +62,7 @@ async function freeWindowPorts() {
  * @param {string} [options.databaseRules] - A database rules path for firebase.json to name.
  */
 async function makeProject({ databaseRules } = {}) {
-  const projectDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-retry-')));
+  const projectDir = fs.realpathSync(mkTmp('omega-retry-'));
   const projectId = `demo-omega-retry-${path.basename(projectDir).slice(-6).toLowerCase()}`;
   const ports = await freeWindowPorts();
   const emulators = Object.fromEntries(DECLARED_NAMES.map((name) => [name, { port: ports[name] }]));
@@ -80,7 +83,7 @@ async function makeProject({ databaseRules } = {}) {
     emulators: { ...emulators, singleProjectMode: true },
   });
 
-  return { projectDir, ports, cleanup: () => jetpack.remove(projectDir) };
+  return { projectDir, ports };
 }
 
 /**
@@ -97,19 +100,6 @@ function bootCommand(projectDir) {
   command.reapMachineOrphans = async () => {};
 
   return { command, lines };
-}
-
-/** The OMEGA_*_PORT block a boot publishes, snapshotted so a case can put the door's own stack back. */
-function capturePortEnv() {
-  const keys = Object.keys(process.env).filter((key) => /^OMEGA_.*_PORT$/.test(key));
-  const prior = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
-
-  return () => {
-    for (const key of Object.keys(process.env)) {
-      if (/^OMEGA_.*_PORT$/.test(key) && !(key in prior)) delete process.env[key];
-    }
-    Object.assign(process.env, prior);
-  };
 }
 
 /** The map `.temp/ports.json` publishes right now, or null while there is none to read. */
@@ -189,13 +179,10 @@ async function heldOf(ports) {
   return unique.filter((port, index) => !free[index]);
 }
 
-/** The ports in `ports` still held once they have had 10 s to come back free. */
-async function stillHeld(waitFor, ports) {
-  try {
-    await waitFor(async () => (await heldOf(ports)).length === 0, 10000, 200);
-  } catch (error) {
-    // Out of time: the read below names whatever stayed held.
-  }
+/** The ports in `ports` still held once they have had PORT_RELEASE_MS to come back free. */
+async function stillHeld(t, ports) {
+  await t.waitFor(async () => assert.deepStrictEqual(await heldOf(ports), []), { timeout: PORT_RELEASE_MS, interval: 200 })
+    .catch((error) => { if (!waitTimedOut(error)) throw error; });
 
   return heldOf(ports);
 }
@@ -207,14 +194,12 @@ async function stillHeld(waitFor, ports) {
  * @param {Function} fn - Runs with `{ command, lines }` while the hold stands.
  */
 async function withBumpedBoot(project, fn) {
-  const restoreEnv = capturePortEnv();
   const storage = await listen(project.ports.storage);
 
   try {
-    return await fn(bootCommand(project.projectDir));
+    return await withEnv(portEnvNow(project.ports), () => fn(bootCommand(project.projectDir)));
   } finally {
     await release([storage]);
-    restoreEnv();
   }
 }
 
@@ -251,239 +236,185 @@ async function freeHighPort() {
   throw new Error(`every port in ${first}-${first + 19} is held, so the reap case has nowhere to listen`);
 }
 
-module.exports = defineCases(withScratchHome({
-  description: 'emulator boot bumps and retries once when a port is taken mid-bind',
-  type: 'group',
-  timeout: 120000,
+describe('emulator boot bumps and retries once when a port is taken mid-bind', () => {
+  test('a-port-taken-mid-bind-is-bumped-and-the-boot-retried-once', async (t) => {
+    const project = await makeProject();
+    const auth = holdPublishedAuth(project.projectDir, { every: false });
+    t.after(() => auth.release());
 
-  tests: [
-    {
-      name: 'a-port-taken-mid-bind-is-bumped-and-the-boot-retried-once',
-      async run({ expect, waitFor }) {
-        const project = await makeProject();
-        const auth = holdPublishedAuth(project.projectDir, { every: false });
+    await withBumpedBoot(project, async ({ command, lines }) => {
+      let stack = await command.startEmulators({ https: false });
 
-        try {
-          await withBumpedBoot(project, async ({ command, lines }) => {
-            let stack = await command.startEmulators({ https: false });
+      try {
+        const [first] = auth.maps;
+        const { auth: _firstAuth, ...firstOthers } = first;
+        const { auth: retryAuth, ...retryOthers } = publishedPorts(project.projectDir);
 
-            try {
-              const [first] = auth.maps;
-              const { auth: _firstAuth, ...firstOthers } = first;
-              const { auth: retryAuth, ...retryOthers } = publishedPorts(project.projectDir);
+        assert.strictEqual(auth.state.error, null, 'the hold took the published auth port before firebase-tools did');
+        assert.strictEqual(lines.filter((line) => line.includes(REALLOCATING)).length, 1, 'one reallocation, then the stack came up');
+        assert.notStrictEqual(stack.emulatorPorts.auth, first.auth, 'the stack that came up is off the held port');
+        assert.ok(stack.bumped.includes('auth'), 'the moved name is reported as bumped');
+        assert.strictEqual(retryAuth, stack.emulatorPorts.auth, 'the ports file siblings read carries the new auth port');
+        assert.deepStrictEqual(retryOthers, firstOthers, 'every other name kept its first allocation');
 
-              expect(auth.state.error, 'the hold took the published auth port before firebase-tools did').toBe(null);
-              expect(lines.filter((line) => line.includes(REALLOCATING)).length, 'one reallocation, then the stack came up').toBe(1);
-              expect(stack.emulatorPorts.auth, 'the stack that came up is off the held port').not.toBe(first.auth);
-              expect(stack.bumped.includes('auth'), 'the moved name is reported as bumped').toBeTruthy();
-              expect(retryAuth, 'the ports file siblings read carries the new auth port').toBe(stack.emulatorPorts.auth);
-              expect(retryOthers, 'every other name kept its first allocation').toEqual(firstOthers);
+        // The held auth and storage ports are this test's own listeners, not the stack's.
+        const { storage: _storage, auth: _auth, ...declared } = project.ports;
+        const bound = [...Object.values(stack.emulatorPorts), ...Object.values(declared)];
 
-              // The held auth and storage ports are this test's own listeners, not the stack's.
-              const { storage: _storage, auth: _auth, ...declared } = project.ports;
-              const bound = [...Object.values(stack.emulatorPorts), ...Object.values(declared)];
+        await stack.shutdown();
+        stack = null;
 
-              await stack.shutdown();
-              stack = null;
+        assert.deepStrictEqual(await stillHeld(t, bound), [], 'the stop path freed every port the stack bound');
+      } finally {
+        if (stack) await stack.shutdown();
+      }
+    });
+  });
 
-              expect(await stillHeld(waitFor, bound), 'the stop path freed every port the stack bound').toEqual([]);
-            } finally {
-              if (stack) await stack.shutdown();
-            }
-          });
-        } finally {
-          await auth.release();
-          project.cleanup();
-        }
-      },
-    },
+  test('a-udp-socket-on-a-wanted-port-moves-that-name-before-the-first-attempt', async (t) => {
+    // firebase-tools on macOS counts a UDP socket as a taken port, so the allocator moves off it up front and
+    // the boot never spends its one retry on it.
+    const project = await makeProject();
+    const releaseUdp = await holdUdp(project.ports.auth);
+    t.after(releaseUdp);
 
-    {
-      name: 'a-udp-socket-on-a-wanted-port-moves-that-name-before-the-first-attempt',
-      async run({ expect }) {
-        // firebase-tools on macOS counts a UDP socket as a taken port, so the allocator moves off it up front and
-        // the boot never spends its one retry on it.
-        const project = await makeProject();
-        const releaseUdp = await holdUdp(project.ports.auth);
+    await withBumpedBoot(project, async ({ command }) => {
+      const stack = await command.startEmulators({ https: false });
 
-        try {
-          await withBumpedBoot(project, async ({ command }) => {
-            const stack = await command.startEmulators({ https: false });
+      try {
+        // Storage is the hold withBumpedBoot keeps, so it moves too.
+        const kept = ALLOCATED_NAMES.filter((name) => name !== 'auth' && name !== 'storage');
+        const keptPorts = (map) => Object.fromEntries(kept.map((name) => [name, map[name]]));
 
-            try {
-              // Storage is the hold withBumpedBoot keeps, so it moves too.
-              const kept = ALLOCATED_NAMES.filter((name) => name !== 'auth' && name !== 'storage');
-              const keptPorts = (map) => Object.fromEntries(kept.map((name) => [name, map[name]]));
+        assert.strictEqual(command.activeAttempt, 1, 'the stack came up on its first attempt');
+        assert.notStrictEqual(stack.emulatorPorts.auth, project.ports.auth, 'auth moved off the held UDP port');
+        assert.deepStrictEqual(keptPorts(stack.emulatorPorts), keptPorts(project.ports), 'every other name kept its wanted port');
+      } finally {
+        await stack.shutdown();
+      }
+    });
+  });
 
-              expect(command.activeAttempt, 'the stack came up on its first attempt').toBe(1);
-              expect(stack.emulatorPorts.auth, 'auth moved off the held UDP port').not.toBe(project.ports.auth);
-              expect(keptPorts(stack.emulatorPorts), 'every other name kept its wanted port').toEqual(keptPorts(project.ports));
-            } finally {
-              await stack.shutdown();
-            }
-          });
-        } finally {
-          await releaseUdp();
-          project.cleanup();
-        }
-      },
-    },
+  test('a-second-bind-failure-names-the-port-and-its-holder', async (t) => {
+    // Twice on the same wall is not a race any more: the report names the port, and the holder lsof finds
+    // for it (this test process), and never signals it.
+    const project = await makeProject();
+    const auth = holdPublishedAuth(project.projectDir, { every: true });
+    let failure = null;
 
-    {
-      name: 'a-second-bind-failure-names-the-port-and-its-holder',
-      async run({ expect, waitFor }) {
-        // Twice on the same wall is not a race any more: the report names the port, and the holder lsof finds
-        // for it (this test process), and never signals it.
-        const project = await makeProject();
-        const auth = holdPublishedAuth(project.projectDir, { every: true });
-        let failure = null;
+    try {
+      failure = await withBumpedBoot(project, ({ command }) => bootFailure(command));
+    } finally {
+      await auth.release();
+    }
 
-        try {
-          failure = await withBumpedBoot(project, ({ command }) => bootFailure(command));
-        } finally {
-          await auth.release();
-        }
+    const second = auth.maps[1]?.auth;
+    const touched = [...Object.values(project.ports), ...auth.maps.flatMap((map) => Object.values(map))];
 
-        try {
-          const second = auth.maps[1]?.auth;
-          const touched = [...Object.values(project.ports), ...auth.maps.flatMap((map) => Object.values(map))];
+    assert.match(failure?.message, new RegExp(`port ${second} \\(auth\\)`), 'the report names the port the retry could not bind');
+    assert.match(failure.message, new RegExp(`held by pid ${process.pid}\\b`), 'and the process holding it');
+    assert.strictEqual(auth.state.error, null, 'the hold took each published auth port before firebase-tools did');
+    assert.strictEqual(auth.maps.length, 2, 'ONE retry, never a loop');
+    assert.deepStrictEqual(await stillHeld(t, touched), [], 'nothing of the stack is left listening');
+  });
 
-          expect(failure?.message, 'the report names the port the retry could not bind').toMatch(new RegExp(`port ${second} \\(auth\\)`));
-          expect(failure.message, 'and the process holding it').toMatch(new RegExp(`held by pid ${process.pid}\\b`));
-          expect(auth.state.error, 'the hold took each published auth port before firebase-tools did').toBe(null);
-          expect(auth.maps.length, 'ONE retry, never a loop').toBe(2);
-          expect(await stillHeld(waitFor, touched), 'nothing of the stack is left listening').toEqual([]);
-        } finally {
-          project.cleanup();
-        }
-      },
-    },
+  test('a-failure-with-no-port-in-it-is-not-retried', async (t) => {
+    // A rules file that does not exist: firebase-tools refuses the database emulator and exits before ready,
+    // naming no port. The retry is for the race this run can do something about, so this fails once.
+    const project = await makeProject({ databaseRules: 'missing/database.rules.json' });
 
-    {
-      name: 'a-failure-with-no-port-in-it-is-not-retried',
-      async run({ expect, waitFor }) {
-        // A rules file that does not exist: firebase-tools refuses the database emulator and exits before ready,
-        // naming no port. The retry is for the race this run can do something about, so this fails once.
-        const project = await makeProject({ databaseRules: 'missing/database.rules.json' });
+    await withBumpedBoot(project, async ({ command, lines }) => {
+      const failure = await bootFailure(command);
 
-        try {
-          await withBumpedBoot(project, async ({ command, lines }) => {
-            const failure = await bootFailure(command);
+      assert.ok(!lines.some((line) => line.includes(REALLOCATING)), 'one attempt, no reallocation');
+      assert.strictEqual(failure?.addressInUsePort, undefined, 'the failure carries no port tag');
+      assert.match(failure?.message, /exited before ready/, 'the boot fails the way it always did');
+      const { storage: _held, ...declared } = project.ports;
 
-            expect(lines.some((line) => line.includes(REALLOCATING)), 'one attempt, no reallocation').toBeFalsy();
-            expect(failure?.addressInUsePort, 'the failure carries no port tag').toBe(undefined);
-            expect(failure?.message, 'the boot fails the way it always did').toMatch(/exited before ready/);
-            const { storage: _held, ...declared } = project.ports;
+      assert.deepStrictEqual(await stillHeld(t, Object.values(declared)), [], 'nothing of the stack is left listening');
+    });
+  });
 
-            expect(await stillHeld(waitFor, Object.values(declared)), 'nothing of the stack is left listening').toEqual([]);
-          });
-        } finally {
-          project.cleanup();
-        }
-      },
-    },
+  test('a-close-from-an-attempt-no-longer-in-charge-leaves-the-published-files-alone', async () => {
+    // The real close handler of a real stack, read after a newer attempt took the token: a late close from a
+    // dead first attempt must not unpublish the stack that is actually up, nor delete the config it runs on.
+    const project = await makeProject();
+    const resolvedConfig = path.join(project.projectDir, 'firebase.resolved.json');
 
-    {
-      name: 'a-close-from-an-attempt-no-longer-in-charge-leaves-the-published-files-alone',
-      async run({ expect }) {
-        // The real close handler of a real stack, read after a newer attempt took the token: a late close from a
-        // dead first attempt must not unpublish the stack that is actually up, nor delete the config it runs on.
-        const project = await makeProject();
-        const resolvedConfig = path.join(project.projectDir, 'firebase.resolved.json');
+    await withBumpedBoot(project, async ({ command }) => {
+      const stack = await command.startEmulators({ https: false });
 
-        try {
-          await withBumpedBoot(project, async ({ command }) => {
-            const stack = await command.startEmulators({ https: false });
+      command.activeAttempt += 1;
+      await stack.shutdown();
 
-            command.activeAttempt += 1;
-            await stack.shutdown();
+      assert.strictEqual(publishedPorts(project.projectDir)?.auth, stack.emulatorPorts.auth, "the stale close leaves the newer attempt's ports file");
+      assert.ok(jetpack.exists(resolvedConfig), 'and the config it is running on');
+    });
+  });
 
-            expect(publishedPorts(project.projectDir)?.auth, "the stale close leaves the newer attempt's ports file").toBe(stack.emulatorPorts.auth);
-            expect(jetpack.exists(resolvedConfig), 'and the config it is running on').toBeTruthy();
-          });
-        } finally {
-          project.cleanup();
-        }
-      },
-    },
+  test('a-port-taken-line-in-either-wording-names-only-a-port-this-run-allocated', () => {
+    const warning = '⚠  database: Port 9001 is not open on localhost (127.0.0.1,::1), could not start Database Emulator.';
+    const output = `${warning}\nError: Could not start Database Emulator, port taken.\n`;
+    const nodeWording = '⚠  emulators: Error: listen EADDRINUSE: address already in use 127.0.0.1:9099';
 
-    {
-      name: 'a-port-taken-line-in-either-wording-names-only-a-port-this-run-allocated',
-      run({ expect }) {
-        const warning = '⚠  database: Port 9001 is not open on localhost (127.0.0.1,::1), could not start Database Emulator.';
-        const output = `${warning}\nError: Could not start Database Emulator, port taken.\n`;
-        const nodeWording = '⚠  emulators: Error: listen EADDRINUSE: address already in use 127.0.0.1:9099';
+    assert.strictEqual(EmulatorCommand.addressInUsePort(warning, [9099, 9001]), 9001, 'the warning names an allocated port');
+    assert.strictEqual(EmulatorCommand.addressInUsePort(output, [9099, 9001]), 9001, 'the whole exit reads as that same port');
+    assert.strictEqual(EmulatorCommand.addressInUsePort(output, [9099, 9002]), null, 'a port this run never allocated is no bump');
+    assert.strictEqual(EmulatorCommand.addressInUsePort(nodeWording, [9099, 9001]), 9099, "node's own bind failure reads the same");
+    assert.strictEqual(EmulatorCommand.addressInUsePort('Error: listen EADDRINUSE: address already in use :::9099', [9099]), 9099, 'in its IPv6 form too');
+    assert.strictEqual(EmulatorCommand.addressInUsePort(nodeWording, [9001]), null, 'and names no bump for a port this run never asked for');
+  });
 
-        expect(EmulatorCommand.addressInUsePort(warning, [9099, 9001]), 'the warning names an allocated port').toBe(9001);
-        expect(EmulatorCommand.addressInUsePort(output, [9099, 9001]), 'the whole exit reads as that same port').toBe(9001);
-        expect(EmulatorCommand.addressInUsePort(output, [9099, 9002]), 'a port this run never allocated is no bump').toBe(null);
-        expect(EmulatorCommand.addressInUsePort(nodeWording, [9099, 9001]), "node's own bind failure reads the same").toBe(9099);
-        expect(EmulatorCommand.addressInUsePort('Error: listen EADDRINUSE: address already in use :::9099', [9099]), 'in its IPv6 form too').toBe(9099);
-        expect(EmulatorCommand.addressInUsePort(nodeWording, [9001]), 'and names no bump for a port this run never asked for').toBe(null);
-      },
-    },
+  test('every-window-port-sits-below-the-short-lived-range-and-off-the-classic-ports', () => {
+    // A window inside the range a machine hands out for short-lived sockets meets a stray one by chance.
+    const declared = Array.from({ length: WINDOW_COUNT }, (_, slot) => Object.values(windowPorts(slot))).flat();
+    const classic = new Set(Object.values(CLASSIC_PORTS));
 
-    {
-      name: 'every-window-port-sits-below-the-short-lived-range-and-off-the-classic-ports',
-      run({ expect }) {
-        // A window inside the range a machine hands out for short-lived sockets meets a stray one by chance.
-        const declared = Array.from({ length: WINDOW_COUNT }, (_, slot) => Object.values(windowPorts(slot))).flat();
-        const classic = new Set(Object.values(CLASSIC_PORTS));
+    assert.deepStrictEqual(declared.filter((port) => port >= 32768), [], 'every window port is below 32768');
+    assert.deepStrictEqual(declared.filter((port) => classic.has(port)), [], 'no window port is a classic port');
+  });
 
-        expect(declared.filter((port) => port >= 32768), 'every window port is below 32768').toEqual([]);
-        expect(declared.filter((port) => classic.has(port)), 'no window port is a classic port').toEqual([]);
-      },
-    },
+  test('the-stale-reap-takes-a-sigterm-survivor-down-and-waits-for-its-port', async (t) => {
+    // A dead run's survivor: orphaned to PID 1, ignoring SIGTERM, holding a port. The reap proves it is this
+    // project's by its live row, escalates, and asks about the port only once the pid is gone.
+    const projectDir = fs.realpathSync(mkTmp('omega-retry-reap-'));
+    const projectId = 'demo-omega-retry-reap';
+    const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: {}, options: {} });
+    const survivorPath = path.join(projectDir, 'emulator-survivor.js');
+    const stateFile = path.join(projectDir, 'survivor.pid');
+    const lines = [];
 
-    {
-      name: 'the-stale-reap-takes-a-sigterm-survivor-down-and-waits-for-its-port',
-      timeout: 30000,
-      async run({ expect, waitFor }) {
-        // A dead run's survivor: orphaned to PID 1, ignoring SIGTERM, holding a port. The reap proves it is this
-        // project's by its live row, escalates, and asks about the port only once the pid is gone.
-        const projectDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-retry-reap-')));
-        const projectId = 'demo-omega-retry-reap';
-        const command = new EmulatorCommand({ firebaseProjectPath: projectDir, argv: {}, options: {} });
-        const survivorPath = path.join(projectDir, 'emulator-survivor.js');
-        const stateFile = path.join(projectDir, 'survivor.pid');
-        const lines = [];
-        let pid = null;
+    command.log = (message) => lines.push(String(message));
+    command.logWarning = (message) => lines.push(String(message));
+    jetpack.write(survivorPath, SURVIVOR_SOURCE);
+    // Only ever the survivor this case started, and only while its live row is still that survivor.
+    t.after(() => {
+      const survivorPid = Number(jetpack.read(stateFile));
+      if (survivorPid && EmulatorCommand.readProcessInfo(survivorPid)?.command.includes(survivorPath)) process.kill(survivorPid, 'SIGKILL');
+    });
 
-        command.log = (message) => lines.push(String(message));
-        command.logWarning = (message) => lines.push(String(message));
-        jetpack.write(survivorPath, SURVIVOR_SOURCE);
+    const port = await freeHighPort();
+    const launcher = spawn(process.execPath, ['-e', LAUNCHER_SOURCE, survivorPath, '--project_id', projectId, String(port), stateFile], { stdio: 'ignore' });
 
-        try {
-          const port = await freeHighPort();
-          const launcher = spawn(process.execPath, ['-e', LAUNCHER_SOURCE, survivorPath, '--project_id', projectId, String(port), stateFile], { stdio: 'ignore' });
+    await new Promise((resolve) => launcher.once('exit', resolve));
+    await t.waitFor(() => assert.ok(jetpack.exists(stateFile), 'the survivor is listening'), { timeout: SPAWN_DEADLINE, interval: 20 });
+    const pid = Number(jetpack.read(stateFile));
 
-          await new Promise((resolve) => launcher.once('exit', resolve));
-          await waitFor(() => jetpack.exists(stateFile), 5000, 20);
-          pid = Number(jetpack.read(stateFile));
+    jetpack.write(command.getTempPath('emulator-pids.json'), {
+      pids: [pid],
+      projectId,
+      rootPid: launcher.pid,
+      ports: { firestore: port },
+      startedAt: new Date().toISOString(),
+    });
 
-          jetpack.write(command.getTempPath('emulator-pids.json'), {
-            pids: [pid],
-            projectId,
-            rootPid: launcher.pid,
-            ports: { firestore: port },
-            startedAt: new Date().toISOString(),
-          });
+    await command.reapStaleRecordedProcesses(command.readEmulatorOwnership());
 
-          await command.reapStaleRecordedProcesses(command.readEmulatorOwnership());
-
-          expect(jetpack.exists(`${stateFile}.sigterm`), 'the survivor got SIGTERM first, and stayed').toBeTruthy();
-          expect(lines.join('\n'), 'so the reap escalated').toMatch(/Reaped 1 recorded process left by a previous run \(1 needed SIGKILL\)/);
-          expect(EmulatorCommand.readProcessInfo(pid), 'and the pid is gone').toBe(null);
-          expect(await isPortFree(port), 'its port reads free').toBeTruthy();
-          expect(lines.join('\n').includes('still closing'), 'and was never reported as held').toBeFalsy();
-        } finally {
-          // Only ever the survivor this case started (its pid file re-read, in case the wait above timed
-          // out before it wrote), and only while its live row is still that survivor.
-          const survivorPid = Number(jetpack.read(stateFile)) || pid;
-          if (survivorPid && EmulatorCommand.readProcessInfo(survivorPid)?.command.includes(survivorPath)) process.kill(survivorPid, 'SIGKILL');
-          jetpack.remove(projectDir);
-        }
-      },
-    },
-  ],
-}));
+    assert.ok(jetpack.exists(`${stateFile}.sigterm`), 'the survivor got SIGTERM first, and stayed');
+    assert.match(lines.join('\n'), /Reaped 1 recorded process left by a previous run \(1 needed SIGKILL\)/, 'so the reap escalated');
+    assert.strictEqual(EmulatorCommand.readProcessInfo(pid), null, 'and the pid is gone');
+    const portFree = await isPortFree(port);
+    assert.ok(portFree, 'its port reads free');
+    assert.ok(!lines.join('\n').includes('still closing'), 'and was never reported as held');
+  });
+});

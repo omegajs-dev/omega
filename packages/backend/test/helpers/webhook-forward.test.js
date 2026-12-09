@@ -22,8 +22,8 @@
 
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const route = loadHandler(require.resolve('../../dist/omega/routes/marketing/webhook/forward/post.js'));
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
-const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
+const assert = require('node:assert/strict');
+const { describe, test, before, after, withEnv } = require('@omega.js/backend/test');
 
 // The stand-in sits at globalThis.fetch, the network boundary wonderful-fetch
 // calls on every request. Each call is recorded as it reached the wire: the
@@ -105,280 +105,235 @@ function resetFetchMock() {
   fetchMockBehavior = () => ({ received: true });
 }
 
-module.exports = defineCases({
-  description: 'webhook/forward unit tests (mocked admin + fetch)',
-  type: 'group',
-
-  setup() {
+describe('webhook/forward unit tests (mocked admin + fetch)', () => {
+  before(() => {
     globalThis.fetch = standInFetch;
-  },
-
-  cleanup() {
+  });
+  after(() => {
     globalThis.fetch = realFetch;
-  },
+  });
 
-  tests: [
-    // ─── Gating ───
+  // ─── Gating ───
+  test('returns-404-when-the-brand-belongs-to-a-company', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' } });
+      const omega = makeOmega({ company: { id: 'itw-creative-works', url: 'https://itwcreativeworks.com', images: {} } }); // belongs to a company
+      const admin = makeAdminMock([]);
 
-    {
-      name: 'returns-404-when-the-brand-belongs-to-a-company',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' } });
-          const omega = makeOmega({ company: { id: 'itw-creative-works', url: 'https://itwcreativeworks.com', images: {} } }); // belongs to a company
-          const admin = makeAdminMock([]);
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+      assert.strictEqual(ctx._responses.length, 1, 'should respond once');
+      assert.strictEqual(ctx._responses[0].code, 404, 'should return 404');
+      assert.strictEqual(fetchCalls.length, 0, 'should NOT call fetch when gated');
+    });
+  });
 
-          expect(ctx._responses.length, 'should respond once').toBe(1);
-          expect(ctx._responses[0].code, 'should return 404').toBe(404);
-          expect(fetchCalls.length, 'should NOT call fetch when gated').toBe(0);
-        });
-      },
-    },
+  test('allows-route-when-the-brand-is-the-company', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' } });
+      const omega = makeOmega({ company: { id: 'self', url: 'https://itwcreativeworks.com', images: {} } });
+      const admin = makeAdminMock([]); // No brands, but route still reaches the fan-out step
 
-    {
-      name: 'allows-route-when-the-brand-is-the-company',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' } });
-          const omega = makeOmega({ company: { id: 'self', url: 'https://itwcreativeworks.com', images: {} } });
-          const admin = makeAdminMock([]); // No brands — but route still reaches the fan-out step
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+      assert.strictEqual(ctx._responses[0].code, 200, "should return 200 when company.id is 'self'");
+      assert.strictEqual(ctx._responses[0].data.forwarded, 0, 'no brands means 0 forwarded');
+    });
+  });
 
-          expect(ctx._responses[0].code, "should return 200 when company.id is 'self'").toBe(200);
-          expect(ctx._responses[0].data.forwarded, 'no brands means 0 forwarded').toBe(0);
-        });
-      },
-    },
+  // ─── Auth ───
+  test('rejects-missing-provider', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      const ctx = makeAssistant({ query: { key: 'test-key' } }); // no provider
+      const omega = makeOmega();
+      const admin = makeAdminMock([]);
 
-    // ─── Auth ───
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-    {
-      name: 'rejects-missing-provider',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          const ctx = makeAssistant({ query: { key: 'test-key' } }); // no provider
-          const omega = makeOmega();
-          const admin = makeAdminMock([]);
+      assert.strictEqual(ctx._responses[0].code, 400, 'missing provider → 400');
+    });
+  });
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+  test('rejects-missing-key', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      const ctx = makeAssistant({ query: { provider: 'sendgrid' } }); // no key
+      const omega = makeOmega();
+      const admin = makeAdminMock([]);
 
-          expect(ctx._responses[0].code, 'missing provider → 400').toBe(400);
-        });
-      },
-    },
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-    {
-      name: 'rejects-missing-key',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          const ctx = makeAssistant({ query: { provider: 'sendgrid' } }); // no key
-          const omega = makeOmega();
-          const admin = makeAdminMock([]);
+      assert.strictEqual(ctx._responses[0].code, 401, 'missing key → 401');
+    });
+  });
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+  test('rejects-wrong-key', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'real-key' }, async () => {
+      resetFetchMock();
+      const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'wrong-key' } });
+      const omega = makeOmega();
+      const admin = makeAdminMock([]);
 
-          expect(ctx._responses[0].code, 'missing key → 401').toBe(401);
-        });
-      },
-    },
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-    {
-      name: 'rejects-wrong-key',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'real-key' }, async () => {
-          resetFetchMock();
-          const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'wrong-key' } });
-          const omega = makeOmega();
-          const admin = makeAdminMock([]);
+      assert.strictEqual(ctx._responses[0].code, 401, 'wrong key → 401');
+    });
+  });
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+  // ─── Fan-out logic ───
+  test('derives-api-url-from-brand-url-and-fans-out', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      const body = [{ sg_event_id: 'evt1', event: 'group_unsubscribe', email: 't@example.com' }];
+      const ctx = makeAssistant({
+        query: { provider: 'sendgrid', key: 'test-key' },
+        body,
+      });
+      const omega = makeOmega();
+      const admin = makeAdminMock([
+        { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
+        { id: 'chatsy', data: { brand: { id: 'chatsy', url: 'https://chatsy.com' } } },
+      ]);
 
-          expect(ctx._responses[0].code, 'wrong key → 401').toBe(401);
-        });
-      },
-    },
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-    // ─── Fan-out logic ───
+      assert.strictEqual(fetchCalls.length, 2, 'should fan out to both brands');
+      assert.strictEqual(fetchCalls[0].url, 'https://api.somiibo.com/omega/marketing/webhook?provider=sendgrid&key=test-key', 'first child URL derived correctly');
+      assert.strictEqual(fetchCalls[1].url, 'https://api.chatsy.com/omega/marketing/webhook?provider=sendgrid&key=test-key', 'second child URL derived correctly');
+      assert.deepStrictEqual(fetchCalls[0].body, body, 'raw body forwarded unchanged');
+      assert.strictEqual(ctx._responses[0].data.succeeded, 2, '2 children succeeded');
+    });
+  });
 
-    {
-      name: 'derives-api-url-from-brand-url-and-fans-out',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          const body = [{ sg_event_id: 'evt1', event: 'group_unsubscribe', email: 't@example.com' }];
-          const ctx = makeAssistant({
-            query: { provider: 'sendgrid', key: 'test-key' },
-            body,
-          });
-          const omega = makeOmega();
-          const admin = makeAdminMock([
-            { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
-            { id: 'chatsy', data: { brand: { id: 'chatsy', url: 'https://chatsy.com' } } },
-          ]);
+  test('forwards-raw-body-unchanged-for-beehiiv', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      const body = {
+        id: 'beehiiv-evt1',
+        event: 'subscription.unsubscribed',
+        email: 'x@example.com',
+        publication_id: 'pub_abc',
+      };
+      const ctx = makeAssistant({
+        query: { provider: 'beehiiv', key: 'test-key' },
+        body,
+      });
+      const omega = makeOmega();
+      const admin = makeAdminMock([
+        { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
+      ]);
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-          expect(fetchCalls.length, 'should fan out to both brands').toBe(2);
-          expect(fetchCalls[0].url, 'first child URL derived correctly').toBe('https://api.somiibo.com/omega/marketing/webhook?provider=sendgrid&key=test-key');
-          expect(fetchCalls[1].url, 'second child URL derived correctly').toBe('https://api.chatsy.com/omega/marketing/webhook?provider=sendgrid&key=test-key');
-          expect(fetchCalls[0].body, 'raw body forwarded unchanged').toEqual(body);
-          expect(ctx._responses[0].data.succeeded, '2 children succeeded').toBe(2);
-        });
-      },
-    },
+      assert.strictEqual(fetchCalls.length, 1);
+      assert.ok(fetchCalls[0].url.includes('provider=beehiiv'), 'provider param preserved');
+      assert.deepStrictEqual(fetchCalls[0].body, body, 'raw Beehiiv body forwarded unchanged');
+    });
+  });
 
-    {
-      name: 'forwards-raw-body-unchanged-for-beehiiv',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          const body = {
-            id: 'beehiiv-evt1',
-            event: 'subscription.unsubscribed',
-            email: 'x@example.com',
-            publication_id: 'pub_abc',
-          };
-          const ctx = makeAssistant({
-            query: { provider: 'beehiiv', key: 'test-key' },
-            body,
-          });
-          const omega = makeOmega();
-          const admin = makeAdminMock([
-            { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
-          ]);
+  test('skips-brands-without-brand-url', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' }, body: [] });
+      const omega = makeOmega();
+      const admin = makeAdminMock([
+        { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
+        { id: 'partial-brand', data: { brand: { id: 'partial-brand' /* no url */ } } },
+        { id: 'no-brand-key', data: { /* no brand at all */ } },
+      ]);
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-          expect(fetchCalls.length).toBe(1);
-          expect(fetchCalls[0].url.includes('provider=beehiiv'), 'provider param preserved').toBeTruthy();
-          expect(fetchCalls[0].body, 'raw Beehiiv body forwarded unchanged').toEqual(body);
-        });
-      },
-    },
+      assert.strictEqual(fetchCalls.length, 1, 'only the brand with a URL should be fanned to');
+      assert.ok(fetchCalls[0].url.includes('api.somiibo.com'), 'somiibo was the one called');
+    });
+  });
 
-    {
-      name: 'skips-brands-without-brand-url',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' }, body: [] });
-          const omega = makeOmega();
-          const admin = makeAdminMock([
-            { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
-            { id: 'partial-brand', data: { brand: { id: 'partial-brand' /* no url */ } } },
-            { id: 'no-brand-key', data: { /* no brand at all */ } },
-          ]);
+  test('failure-isolation-one-bad-child-does-not-break-others', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      fetchMockBehavior = (url) => {
+        if (url.includes('chatsy.com')) {
+          throw new Error('connection refused');
+        }
+        return { received: true };
+      };
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+      const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' }, body: [] });
+      const omega = makeOmega();
+      const admin = makeAdminMock([
+        { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
+        { id: 'chatsy', data: { brand: { id: 'chatsy', url: 'https://chatsy.com' } } },
+        { id: 'dashqr', data: { brand: { id: 'dashqr', url: 'https://dashqr.com' } } },
+      ]);
 
-          expect(fetchCalls.length, 'only the brand with a URL should be fanned to').toBe(1);
-          expect(fetchCalls[0].url.includes('api.somiibo.com'), 'somiibo was the one called').toBeTruthy();
-        });
-      },
-    },
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-    {
-      name: 'failure-isolation-one-bad-child-does-not-break-others',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          fetchMockBehavior = (url) => {
-            if (url.includes('chatsy.com')) {
-              throw new Error('connection refused');
-            }
-            return { received: true };
-          };
+      assert.strictEqual(fetchCalls.length, 3, 'all 3 children attempted');
+      const response = ctx._responses[0];
+      assert.strictEqual(response.code, 200, 'response is still 200: provider should not retry parent');
+      assert.strictEqual(response.data.succeeded, 2, '2 children succeeded');
+      assert.strictEqual(response.data.failed, 1, '1 child failed');
+      assert.ok(response.data.failures, 'failures array populated');
+      assert.strictEqual(response.data.failures[0].brandId, 'chatsy', 'failure entry names the brand');
+    });
+  });
 
-          const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' }, body: [] });
-          const omega = makeOmega();
-          const admin = makeAdminMock([
-            { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
-            { id: 'chatsy', data: { brand: { id: 'chatsy', url: 'https://chatsy.com' } } },
-            { id: 'dashqr', data: { brand: { id: 'dashqr', url: 'https://dashqr.com' } } },
-          ]);
+  test('invalid-brand-url-counted-as-failure-not-thrown', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' }, body: [] });
+      const omega = makeOmega();
+      const admin = makeAdminMock([
+        { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
+        { id: 'broken', data: { brand: { id: 'broken', url: 'not-a-valid-url' } } },
+      ]);
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-          expect(fetchCalls.length, 'all 3 children attempted').toBe(3);
-          const response = ctx._responses[0];
-          expect(response.code, 'response is still 200 — provider should not retry parent').toBe(200);
-          expect(response.data.succeeded, '2 children succeeded').toBe(2);
-          expect(response.data.failed, '1 child failed').toBe(1);
-          expect(response.data.failures, 'failures array populated').toBeTruthy();
-          expect(response.data.failures[0].brandId, 'failure entry names the brand').toBe('chatsy');
-        });
-      },
-    },
+      const response = ctx._responses[0];
+      assert.strictEqual(response.code, 200, 'route still returns 200');
+      assert.strictEqual(response.data.succeeded, 1, 'somiibo succeeded');
+      assert.strictEqual(response.data.failed, 1, 'broken brand counted as failed');
+      assert.strictEqual(fetchCalls.length, 1, 'only the valid URL was actually fetched');
+    });
+  });
 
-    {
-      name: 'invalid-brand-url-counted-as-failure-not-thrown',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' }, body: [] });
-          const omega = makeOmega();
-          const admin = makeAdminMock([
-            { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
-            { id: 'broken', data: { brand: { id: 'broken', url: 'not-a-valid-url' } } },
-          ]);
+  test('self-is-included-in-fanout', async () => {
+    // The parent's own brand IS expected to be in the brands collection.
+    // It should be fanned to via HTTP like any other brand, so its own
+    // @omega.js/backend processes its own user updates the same way as siblings.
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' }, body: [] });
+      const omega = makeOmega({ brand: { id: 'itw-creative-works' } });
+      const admin = makeAdminMock([
+        { id: 'itw-creative-works', data: { brand: { id: 'itw-creative-works', url: 'https://itwcreativeworks.com' } } },
+        { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
+      ]);
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-          const response = ctx._responses[0];
-          expect(response.code, 'route still returns 200').toBe(200);
-          expect(response.data.succeeded, 'somiibo succeeded').toBe(1);
-          expect(response.data.failed, 'broken brand counted as failed').toBe(1);
-          expect(fetchCalls.length, 'only the valid URL was actually fetched').toBe(1);
-        });
-      },
-    },
+      assert.strictEqual(fetchCalls.length, 2, 'parent fans out to ALL brands including itself');
+      assert.ok(fetchCalls.some(c => c.url.includes('api.itwcreativeworks.com')), 'self IS in the fan-out target list');
+    });
+  });
 
-    {
-      name: 'self-is-included-in-fanout',
-      async run({ expect }) {
-        // The parent's own brand IS expected to be in the brands collection.
-        // It should be fanned to via HTTP like any other brand, so its own
-        // @omega.js/backend processes its own user updates the same way as siblings.
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' }, body: [] });
-          const omega = makeOmega({ brand: { id: 'itw-creative-works' } });
-          const admin = makeAdminMock([
-            { id: 'itw-creative-works', data: { brand: { id: 'itw-creative-works', url: 'https://itwcreativeworks.com' } } },
-            { id: 'somiibo', data: { brand: { id: 'somiibo', url: 'https://somiibo.com' } } },
-          ]);
+  test('zero-brands-handled-gracefully', async () => {
+    await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
+      resetFetchMock();
+      const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' }, body: [] });
+      const omega = makeOmega();
+      const admin = makeAdminMock([]);
 
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
+      await route({ ctx, omega: { ...omega, firebase: { admin } } });
 
-          expect(fetchCalls.length, 'parent fans out to ALL brands including itself').toBe(2);
-          expect(fetchCalls.some(c => c.url.includes('api.itwcreativeworks.com')), 'self IS in the fan-out target list').toBeTruthy();
-        });
-      },
-    },
-
-    {
-      name: 'zero-brands-handled-gracefully',
-      async run({ expect }) {
-        await withEnv({ OMEGA_WEBHOOK_KEY: 'test-key' }, async () => {
-          resetFetchMock();
-          const ctx = makeAssistant({ query: { provider: 'sendgrid', key: 'test-key' }, body: [] });
-          const omega = makeOmega();
-          const admin = makeAdminMock([]);
-
-          await route({ ctx, omega: { ...omega, firebase: { admin } } });
-
-          expect(fetchCalls.length).toBe(0);
-          expect(ctx._responses[0].code, 'still 200 with no brands').toBe(200);
-          expect(ctx._responses[0].data.forwarded).toBe(0);
-        });
-      },
-    },
-  ],
+      assert.strictEqual(fetchCalls.length, 0);
+      assert.strictEqual(ctx._responses[0].code, 200, 'still 200 with no brands');
+      assert.strictEqual(ctx._responses[0].data.forwarded, 0);
+    });
+  });
 });

@@ -43,6 +43,9 @@ describe('cli', () => {
 
     // A value flag needs no declaration at all: the audit gates keep their numbers.
     assert.strictEqual(parse(['audit', '--max-lcp', '1300']).maxLcp, '1300');
+
+    // A gone switch keeps the path after it, so the run refuses the flag rather than eat the path.
+    assert.deepStrictEqual(parse(['test', '--offline', 'test/x.test.js'])._, ['test', 'test/x.test.js']);
   });
 
   test('update: --dry-run reaches devkit runUpdate as dryRun, and a bare run installs', async () => {

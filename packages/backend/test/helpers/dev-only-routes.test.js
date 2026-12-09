@@ -7,8 +7,6 @@
  * the request pipeline covers the whole folder, so a NEW test route is gated the
  * day it lands instead of the day somebody remembers to copy a guard.
  *
- * Run: npx omega test framework:helpers/dev-only-routes
- *
  * The decision is pure (route name + environment), so it runs here directly
  * with the REAL omega resolving the environment — nothing is hand-rolled.
  * The wiring half is proven by the emulator itself: every `test/routes/test/*`
@@ -18,8 +16,8 @@
 const fs = require('fs');
 const path = require('path');
 const pipeline = require('../../dist/omega/pipeline.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
-const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, withEnv } = require('@omega.js/backend/test');
 
 const { isDevOnlyRouteBlocked, isRouteOutsideRoutesDir, DEV_ONLY_ROUTE_FOLDER } = pipeline;
 
@@ -51,151 +49,123 @@ const CLEARED = {
   TERM_PROGRAM: undefined,
 };
 
-module.exports = defineCases({
-  description: 'Development-only route folder gate',
-  type: 'group',
+describe('Development-only route folder gate', () => {
+  test('the folder is not empty — the disk read this suite depends on works', async () => {
+    const routes = listDevOnlyRoutes();
 
-  tests: [
-    {
-      name: 'the folder is not empty — the disk read this suite depends on works',
-      async run({ expect }) {
-        const routes = listDevOnlyRoutes();
+    assert.ok(routes.length > 1, `Expected several ${DEV_ONLY_ROUTE_FOLDER}/ routes, got ${routes.length}`);
+    assert.ok(routes.includes('test/usage'), 'the usage route is one of them');
+    assert.ok(routes.includes('test/redirect'), 'and the redirect route');
+  });
 
-        expect(routes.length > 1, `Expected several ${DEV_ONLY_ROUTE_FOLDER}/ routes, got ${routes.length}`).toBeTruthy();
-        expect(routes, 'the usage route is one of them').toContain('test/usage');
-        expect(routes, 'and the redirect route').toContain('test/redirect');
-      },
-    },
+  test('every route in the dev-only folder is refused in production', async () => {
+    const { omega } = await emulator();
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
+      const environment = omega.getEnvironment();
+      assert.strictEqual(environment, 'production', 'the real omega resolves production');
 
-    {
-      name: 'every route in the dev-only folder is refused in production',
-      async run({ omega, expect }) {
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
-          const environment = omega.getEnvironment();
-          expect(environment, 'the real omega resolves production').toBe('production');
+      for (const route of listDevOnlyRoutes()) {
+        assert.strictEqual(isDevOnlyRouteBlocked(route, environment), true, `${route} should be refused in production`);
+      }
+    });
+  });
 
-          for (const route of listDevOnlyRoutes()) {
-            expect(isDevOnlyRouteBlocked(route, environment), `${route} should be refused in production`).toBe(true);
-          }
-        });
-      },
-    },
+  test('a route added to the folder later is refused without touching the guard', async () => {
+    const { omega } = await emulator();
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
+      // Not a file that exists: the point is that the gate keys off the
+      // FOLDER, so a handler nobody has written yet is already covered.
+      assert.strictEqual(isDevOnlyRouteBlocked(`${DEV_ONLY_ROUTE_FOLDER}/some-future-debug-route`, omega.getEnvironment()), true, 'a not-yet-written test route is gated by default');
+    });
+  });
 
-    {
-      name: 'a route added to the folder later is refused without touching the guard',
-      async run({ omega, expect }) {
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
-          // Not a file that exists — the point is that the gate keys off the
-          // FOLDER, so a handler nobody has written yet is already covered.
-          expect(isDevOnlyRouteBlocked(`${DEV_ONLY_ROUTE_FOLDER}/some-future-debug-route`, omega.getEnvironment()), 'a not-yet-written test route is gated by default').toBe(true);
-        });
-      },
-    },
+  test('the same routes serve under the emulator (development AND testing)', async () => {
+    const { omega } = await emulator();
+    const scenarios = [
+      { env: { OMEGA_ENVIRONMENT: 'development' }, wanted: 'development' },
+      { env: { OMEGA_ENVIRONMENT: 'testing' }, wanted: 'testing' },
+    ];
 
-    {
-      name: 'the same routes serve under the emulator (development AND testing)',
-      async run({ omega, expect }) {
-        const scenarios = [
-          { env: { OMEGA_ENVIRONMENT: 'development' }, expect: 'development' },
-          { env: { OMEGA_ENVIRONMENT: 'testing' }, expect: 'testing' },
-        ];
+    for (const scenario of scenarios) {
+      withEnv({ ...CLEARED, ...scenario.env }, () => {
+        const environment = omega.getEnvironment();
+        assert.strictEqual(environment, scenario.wanted, `the real omega resolves ${scenario.wanted}`);
 
-        for (const scenario of scenarios) {
-          withEnv({ ...CLEARED, ...scenario.env }, () => {
-            const environment = omega.getEnvironment();
-            expect(environment, `the real omega resolves ${scenario.expect}`).toBe(scenario.expect);
-
-            for (const route of listDevOnlyRoutes()) {
-              expect(isDevOnlyRouteBlocked(route, environment), `${route} must still serve in ${scenario.expect}`).toBe(false);
-            }
-          });
+        for (const route of listDevOnlyRoutes()) {
+          assert.strictEqual(isDevOnlyRouteBlocked(route, environment), false, `${route} must still serve in ${scenario.wanted}`);
         }
-      },
-    },
+      });
+    }
+  });
 
-    {
-      name: 'test/health is no carve-out either — the folder gate has none',
-      async run({ omega, expect }) {
-        // It WAS the one exception: @omega.js/manager's live API check read it
-        // on a PRODUCTION host, so gating it would have broken `omega manage`
-        // against a real brand. The probe is a REAL route now (`routes/health`,
-        // covered by test/routes/health.test.js) and every reader points there,
-        // so the exception list — and the mechanism behind it — is gone.
-        expect(pipeline.DEV_ONLY_ROUTE_EXCEPTIONS, 'the exception mechanism is gone, not just emptied').toBe(undefined);
+  test('test/health is no carve-out either — the folder gate has none', async () => {
+    const { omega } = await emulator();
+    // @omega.js/manager's live API check on a PRODUCTION host reads the REAL
+    // `routes/health` route (covered by test/routes/health.test.js), so the
+    // folder gate carries no exception list and no mechanism for one.
+    assert.strictEqual(pipeline.DEV_ONLY_ROUTE_EXCEPTIONS, undefined, 'the exception mechanism is gone, not just emptied');
 
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
-          expect(isDevOnlyRouteBlocked('test/health', omega.getEnvironment()), 'the old probe path is refused in production like every other test route').toBe(true);
-        });
-      },
-    },
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
+      assert.strictEqual(isDevOnlyRouteBlocked('test/health', omega.getEnvironment()), true, 'the old probe path is refused in production like every other test route');
+    });
+  });
 
-    {
-      name: 'routes outside the folder are never gated',
-      async run({ omega, expect }) {
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
-          const environment = omega.getEnvironment();
+  test('routes outside the folder are never gated', async () => {
+    const { omega } = await emulator();
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
+      const environment = omega.getEnvironment();
 
-          for (const route of ['', 'user/sign-up', 'payments/intent', 'general/uuid', 'testing/thing', 'contest']) {
-            expect(isDevOnlyRouteBlocked(route, environment), `${route || '<root>'} is a real route and must answer in production`).toBe(false);
-          }
-        });
-      },
-    },
+      for (const route of ['', 'user/sign-up', 'payments/intent', 'general/uuid', 'testing/thing', 'contest']) {
+        assert.strictEqual(isDevOnlyRouteBlocked(route, environment), false, `${route || '<root>'} is a real route and must answer in production`);
+      }
+    });
+  });
 
-    {
-      name: 'the URL shapes the function path hands in are normalized before the check',
-      async run({ omega, expect }) {
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
-          const environment = omega.getEnvironment();
+  test('the URL shapes the function path hands in are normalized before the check', async () => {
+    const { omega } = await emulator();
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
+      const environment = omega.getEnvironment();
 
-          // The router takes routePath straight off the request URL, so a
-          // trailing slash, a .js suffix or a case variant must not walk past
-          // the gate.
-          for (const route of ['test/usage', 'test/usage/', '/test/usage', 'test/usage.js', 'TEST/usage', 'Test/Usage']) {
-            expect(isDevOnlyRouteBlocked(route, environment), `${route} is refused in production`).toBe(true);
-          }
+      // The router takes routePath straight off the request URL, so a
+      // trailing slash, a .js suffix or a case variant must not walk past
+      // the gate.
+      for (const route of ['test/usage', 'test/usage/', '/test/usage', 'test/usage.js', 'TEST/usage', 'Test/Usage']) {
+        assert.strictEqual(isDevOnlyRouteBlocked(route, environment), true, `${route} is refused in production`);
+      }
 
-          // Dot segments: the loader's path.resolve() collapses these to
-          // routes/test/usage, so the gate has to read them the same way or a
-          // caller reaches the handler with a `./` in front of it.
-          for (const route of ['./test/usage', './/test/usage', 'x/../test/usage', './/./test/usage']) {
-            expect(isDevOnlyRouteBlocked(route, environment), `${route} resolves into the folder and is refused`).toBe(true);
-          }
-        });
-      },
-    },
+      // Dot segments: the loader's path.resolve() collapses these to
+      // routes/test/usage, so the gate has to read them the same way or a
+      // caller reaches the handler with a `./` in front of it.
+      for (const route of ['./test/usage', './/test/usage', 'x/../test/usage', './/./test/usage']) {
+        assert.strictEqual(isDevOnlyRouteBlocked(route, environment), true, `${route} resolves into the folder and is refused`);
+      }
+    });
+  });
 
-    {
-      name: 'a route path may not escape the routes directory',
-      async run({ expect }) {
-        // path.resolve() rewrites the path the loader require()s, so these are
-        // refused on their SHAPE — environment plays no part.
-        const escaping = [
-          // Climbs out: `/omega/../schemas/test/usage` require()s a schema
-          // module as a handler.
-          '../schemas/test/usage',
-          '../../etc/passwd',
-          // Climbs out and back IN — resolves to routes/test/usage, so the
-          // folder gate alone never sees a `test` first segment.
-          '../routes/test/usage',
-          // Absolute: path.resolve() would hand it the whole filesystem.
-          '/schemas/test/usage',
-          '//schemas/test/usage',
-        ];
+  test('a route path may not escape the routes directory', async () => {
+    // path.resolve() rewrites the path the loader require()s, so these are
+    // refused on their SHAPE; environment plays no part.
+    const escaping = [
+      // Climbs out: `/omega/../schemas/test/usage` require()s a schema
+      // module as a handler.
+      '../schemas/test/usage',
+      '../../etc/passwd',
+      // Climbs out and back IN: resolves to routes/test/usage, so the
+      // folder gate alone never sees a `test` first segment.
+      '../routes/test/usage',
+      // Absolute: path.resolve() would hand it the whole filesystem.
+      '/schemas/test/usage',
+      '//schemas/test/usage',
+    ];
 
-        for (const route of escaping) {
-          expect(isRouteOutsideRoutesDir(route), `${route} must be refused before the loader sees it`).toBe(true);
-        }
-      },
-    },
+    for (const route of escaping) {
+      assert.strictEqual(isRouteOutsideRoutesDir(route), true, `${route} must be refused before the loader sees it`);
+    }
+  });
 
-    {
-      name: 'ordinary route paths are not mistaken for an escape',
-      async run({ expect }) {
-        for (const route of ['', 'test/usage', './test/usage', 'x/../test/usage', 'user/sign-up', 'general/uuid', 'items/export']) {
-          expect(isRouteOutsideRoutesDir(route), `${route || '<root>'} stays inside the routes directory`).toBe(false);
-        }
-      },
-    },
-  ],
+  test('ordinary route paths are not mistaken for an escape', async () => {
+    for (const route of ['', 'test/usage', './test/usage', 'x/../test/usage', 'user/sign-up', 'general/uuid', 'items/export']) {
+      assert.strictEqual(isRouteOutsideRoutesDir(route), false, `${route || '<root>'} stays inside the routes directory`);
+    }
+  });
 });

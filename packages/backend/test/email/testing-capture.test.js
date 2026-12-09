@@ -20,125 +20,92 @@
  *
  * The extended lane is asserted through the GATE only, never through a send: an
  * extended send delivers real mail, and no test may do that.
- *
- * Run: npx omega test framework:email/testing-capture
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
-const os = require('os');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const capture = require('../../dist/test/utils/email-capture.js');
 const { TEMP_DIR_NAME } = require('../../dist/test/utils/test-mode-file.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, withEnv, mkTmp } = require('@omega.js/backend/test');
 
 // A stand-in project root for the store tests, so they never disturb the real
 // project's `.temp/` (which the mailer case below uses for real).
-const SCRATCH_DIR = path.join(os.tmpdir(), '_test-omega-email-capture');
+const SCRATCH_DIR = mkTmp('_test-omega-email-capture-');
 const scratchOmega = () => ({ cwd: path.join(SCRATCH_DIR, 'dist') });
 
 /** A testing ctx, and its extended twin */
 const testingCtx = { isTesting: () => true };
 const productionCtx = { isTesting: () => false };
 
-module.exports = defineCases({
-  description: 'Testing-mode email capture: the sink that stands in for SendGrid (#774)',
-  type: 'group',
+describe('Testing-mode email capture: the sink that stands in for SendGrid (#774)', () => {
+  test('testing-mode captures, extended mode and production do not', () => withEnv(['TEST_EXTENDED_MODE'], () => {
+    assert.strictEqual(capture.isCapturing(testingCtx), true, 'a testing send is captured');
+    assert.strictEqual(capture.isCapturing(productionCtx), false, 'a production send is delivered');
 
-  tests: [
-    {
-      name: 'testing-mode captures, extended mode and production do not',
+    // The lane that deliberately sends real mail is untouched by the capture.
+    withEnv({ TEST_EXTENDED_MODE: 'true' }, () => {
+      assert.strictEqual(capture.isCapturing(testingCtx), false, 'extended mode still delivers');
+    });
 
-      run() {
-        const wasExtended = process.env.TEST_EXTENDED_MODE;
-        delete process.env.TEST_EXTENDED_MODE;
+    // Read per call, never cached: the test command flips this on a RUNNING
+    // emulator through .temp/test-mode.json.
+    assert.strictEqual(capture.isCapturing(testingCtx), true, 'and flips back within the same process');
 
-        try {
-          expect(capture.isCapturing(testingCtx), 'a testing send is captured').toBe(true);
-          expect(capture.isCapturing(productionCtx), 'a production send is delivered').toBe(false);
+    // The one direction a fallback must never take: a ctx that cannot answer
+    // would read as "not testing", which hands a test's email to SendGrid.
+    assert.throws(() => capture.isCapturing({}), { message: /no isTesting/ }, 'a ctx that cannot answer fails loudly');
+    assert.throws(() => capture.isCapturing(null), { message: /no isTesting/ }, 'and so does no ctx at all');
+  }));
 
-          // The lane that deliberately sends real mail is untouched by #774.
-          process.env.TEST_EXTENDED_MODE = 'true';
-          expect(capture.isCapturing(testingCtx), 'extended mode still delivers').toBe(false);
+  test('the store sits beside the test-mode file, one project up from the staged tree', () => {
+    const omega = scratchOmega();
 
-          // Read per call, never cached: the test command flips this on a RUNNING
-          // emulator through .temp/test-mode.json.
-          delete process.env.TEST_EXTENDED_MODE;
-          expect(capture.isCapturing(testingCtx), 'and flips back within the same process').toBe(true);
+    // The emulator's workers and the test runner are different processes with
+    // different staged trees; the parent of each is the same project root,
+    // which is exactly how the test-mode watcher finds the file it shares.
+    assert.strictEqual(capture.resolveProjectDir(omega), SCRATCH_DIR, 'the project root is the parent of omega.cwd');
+    assert.strictEqual(capture.getCaptureFilePath(SCRATCH_DIR), path.join(SCRATCH_DIR, TEMP_DIR_NAME, capture.CAPTURE_FILENAME), 'and the store lives in the same .temp/ as test-mode.json');
 
-          // The one direction a fallback must never take: a ctx that cannot answer
-          // would read as "not testing", which hands a test's email to SendGrid.
-          expect(() => capture.isCapturing({}), 'a ctx that cannot answer fails loudly').toThrow(/no isTesting/);
-          expect(() => capture.isCapturing(null), 'and so does no ctx at all').toThrow(/no isTesting/);
-        } finally {
-          if (wasExtended === undefined) {
-            delete process.env.TEST_EXTENDED_MODE;
-          } else {
-            process.env.TEST_EXTENDED_MODE = wasExtended;
-          }
-        }
-      },
-    },
+    assert.throws(() => capture.resolveProjectDir({}), { message: /omega\.cwd is unset/ }, 'a omega that never booted fails loudly rather than writing to some other directory');
+  });
 
-    {
-      name: 'the store sits beside the test-mode file, one project up from the staged tree',
+  test('records round-trip through the store, in send order, and clear empties it', () => {
+    const omega = scratchOmega();
 
-      run() {
-        const omega = scratchOmega();
+    capture.clearCaptured(omega);
+    assert.deepStrictEqual(capture.readCaptured(omega), [], 'a missing store reads as no emails, never as an error');
 
-        // The emulator's workers and the test runner are different processes with
-        // different staged trees; the parent of each is the same project root,
-        // which is exactly how the test-mode watcher finds the file it shares.
-        expect(capture.resolveProjectDir(omega), 'the project root is the parent of omega.cwd').toBe(SCRATCH_DIR);
-        expect(capture.getCaptureFilePath(SCRATCH_DIR), 'and the store lives in the same .temp/ as test-mode.json').toBe(path.join(SCRATCH_DIR, TEMP_DIR_NAME, capture.CAPTURE_FILENAME));
+    capture.recordCaptured(omega, {
+      to: [{ email: 'first@test.dev', name: 'First' }],
+      template: 'card',
+      subject: 'Welcome aboard',
+      html: '<p>Hello <strong>First</strong></p>',
+    });
+    capture.recordCaptured(omega, {
+      to: [{ email: 'second@test.dev' }, { email: 'cc@test.dev' }],
+      template: 'order',
+      subject: 'Your order',
+      html: '<p>Receipt</p>',
+      sendAt: 1900000000,
+    });
 
-        expect(() => capture.resolveProjectDir({}), 'a omega that never booted fails loudly rather than writing to some other directory').toThrow(/omega\.cwd is unset/);
-      },
-    },
+    const records = capture.readCaptured(omega);
 
-    {
-      name: 'records round-trip through the store, in send order, and clear empties it',
+    assert.strictEqual(records.length, 2, 'both sends are recorded');
+    assert.deepStrictEqual(records[0].to, ['first@test.dev'], 'the record names the recipient by address');
+    assert.strictEqual(records[0].template, 'card');
+    assert.strictEqual(records[0].subject, 'Welcome aboard');
+    assert.strictEqual(records[0].summary, 'Hello First', 'and carries the rendered text');
+    assert.strictEqual(records[0].sendAt, null, 'an immediate send is scheduled for nothing');
+    assert.deepStrictEqual(records[1].to, ['second@test.dev', 'cc@test.dev'], 'every recipient of a send lands in one record');
+    assert.strictEqual(records[1].sendAt, 1900000000, 'a scheduled send records the second it is due');
 
-      run() {
-        const omega = scratchOmega();
+    capture.clearCaptured(omega);
+    assert.deepStrictEqual(capture.readCaptured(omega), [], 'clear empties the store, so a test reads only its own act');
+  });
 
-        capture.clearCaptured(omega);
-        expect(capture.readCaptured(omega), 'a missing store reads as no emails, never as an error').toEqual([]);
-
-        capture.recordCaptured(omega, {
-          to: [{ email: 'first@test.dev', name: 'First' }],
-          template: 'card',
-          subject: 'Welcome aboard',
-          html: '<p>Hello <strong>First</strong></p>',
-        });
-        capture.recordCaptured(omega, {
-          to: [{ email: 'second@test.dev' }, { email: 'cc@test.dev' }],
-          template: 'order',
-          subject: 'Your order',
-          html: '<p>Receipt</p>',
-          sendAt: 1900000000,
-        });
-
-        const records = capture.readCaptured(omega);
-
-        expect(records.length, 'both sends are recorded').toBe(2);
-        expect(records[0].to, 'the record names the recipient by address').toEqual(['first@test.dev']);
-        expect(records[0].template).toBe('card');
-        expect(records[0].subject).toBe('Welcome aboard');
-        expect(records[0].summary, 'and carries the rendered text').toBe('Hello First');
-        expect(records[0].sendAt, 'an immediate send is scheduled for nothing').toBe(null);
-        expect(records[1].to, 'every recipient of a send lands in one record').toEqual(['second@test.dev', 'cc@test.dev']);
-        expect(records[1].sendAt, 'a scheduled send records the second it is due').toBe(1900000000);
-
-        capture.clearCaptured(omega);
-        expect(capture.readCaptured(omega), 'clear empties the store, so a test reads only its own act').toEqual([]);
-      },
-    },
-
-    {
-      name: 'a rendered body reduces to the visible text a test asserts against',
-
-      run() {
-        const html = `
+  test('a rendered body reduces to the visible text a test asserts against', () => {
+    const html = `
           <style>.x { color: red; }</style>
           <!-- a comment -->
           <h2>Order&nbsp;confirmed</h2>
@@ -146,96 +113,83 @@ module.exports = defineCases({
           <p>&#128512; &ndash; total</p>
         `;
 
-        expect(capture.summarize(html), 'styles and markup drop out, entities decode, whitespace collapses').toBe('Order confirmed Sandbox Brand&Co Premium Billed monthly 😀 – total');
-        expect(capture.summarize(''), 'an empty body summarizes to nothing').toBe('');
-        expect(capture.summarize(undefined), 'and so does a missing one').toBe('');
-        expect(capture.summarize('x'.repeat(capture.SUMMARY_LIMIT + 500)).length, 'a long body is capped').toBe(capture.SUMMARY_LIMIT);
+    assert.strictEqual(capture.summarize(html), 'Order confirmed Sandbox Brand&Co Premium Billed monthly 😀 – total', 'styles and markup drop out, entities decode, whitespace collapses');
+    assert.strictEqual(capture.summarize(''), '', 'an empty body summarizes to nothing');
+    assert.strictEqual(capture.summarize(undefined), '', 'and so does a missing one');
+    assert.strictEqual(capture.summarize('x'.repeat(capture.SUMMARY_LIMIT + 500)).length, capture.SUMMARY_LIMIT, 'a long body is capped');
+  });
+
+  test('a record stays inside the atomic-append bound, so two processes never tear a line', () => {
+    const omega = scratchOmega();
+
+    capture.clearCaptured(omega);
+    capture.recordCaptured(omega, {
+      to: [{ email: 'huge@test.dev' }],
+      template: 'card',
+      subject: 'A very long email',
+      // Every character survives summarize() as itself, so this is the worst case
+      html: 'w'.repeat(50000),
+    });
+
+    const contents = jetpack.read(capture.getCaptureFilePath(SCRATCH_DIR), 'utf8');
+    const lines = contents.split('\n').filter((line) => line.trim());
+
+    assert.strictEqual(lines.length, 1, 'one send is one line');
+    assert.ok(lines[0].length <= capture.LINE_LIMIT, `a record must fit the PIPE_BUF bound the appends rely on, got ${lines[0].length}`);
+    assert.strictEqual(capture.readCaptured(omega).length, 1, 'and it still parses');
+
+    capture.clearCaptured(omega);
+    jetpack.remove(SCRATCH_DIR);
+  });
+
+  test('a record that cannot be trimmed under the bound throws instead of tearing the store', () => {
+    const omega = scratchOmega();
+
+    capture.clearCaptured(omega);
+
+    // The bound lives on the ENVELOPE too: a recipient list this long fills the
+    // line on its own, so there is nothing left for the summary to give back.
+    // Appending it would tear a concurrent process's line and lose both records.
+    const bulk = Array.from({ length: 200 }, (unused, index) => ({ email: `_test-bulk-${index}@a-fairly-long-domain.example.com` }));
+
+    assert.throws(() => capture.recordCaptured(omega, { to: bulk, template: 'card', subject: 'Bulk', html: '<p>hi</p>' }), { message: /nothing left to trim/ }, 'an unrecordable send fails loudly rather than corrupting the store');
+    assert.deepStrictEqual(capture.readCaptured(omega), [], 'and nothing was written');
+
+    jetpack.remove(SCRATCH_DIR);
+  });
+
+  test('the mailer records instead of sending, past a real render', async () => {
+    const { omega, ctx } = await emulator();
+    // The REAL mailer, the REAL brand, the REAL MJML render: only the delivery
+    // is replaced, so a template that throws fails here.
+    capture.clearCaptured(omega);
+
+    const result = await ctx.email.send({
+      sender: 'account',
+      to: '_test.capture-seam@test.dev',
+      subject: 'The seam records this one',
+      template: 'card',
+      categories: ['account/checkup'],
+      copy: false,
+      data: {
+        content: {
+          title: 'Captured',
+          message: 'This email was never handed to SendGrid.',
+        },
       },
-    },
+    });
 
-    {
-      name: 'a record stays inside the atomic-append bound, so two processes never tear a line',
+    assert.strictEqual(result.status, 'captured', 'a testing send reports what happened to it');
+    assert.ok(result.options.content[0].value.includes('<html'), 'and it went through the full render on the way');
 
-      run() {
-        const omega = scratchOmega();
+    const records = capture.readCaptured(omega);
 
-        capture.clearCaptured(omega);
-        capture.recordCaptured(omega, {
-          to: [{ email: 'huge@test.dev' }],
-          template: 'card',
-          subject: 'A very long email',
-          // Every character survives summarize() as itself, so this is the worst case
-          html: 'w'.repeat(50000),
-        });
+    assert.strictEqual(records.length, 1, `exactly one email was recorded, got ${records.length}`);
+    assert.deepStrictEqual(records[0].to, ['_test.capture-seam@test.dev']);
+    assert.strictEqual(records[0].template, 'card');
+    assert.strictEqual(records[0].subject, 'The seam records this one');
+    assert.match(records[0].summary, /This email was never handed to SendGrid\./, 'the summary carries the rendered body text');
 
-        const contents = jetpack.read(capture.getCaptureFilePath(SCRATCH_DIR), 'utf8');
-        const lines = contents.split('\n').filter((line) => line.trim());
-
-        expect(lines.length, 'one send is one line').toBe(1);
-        expect(lines[0].length <= capture.LINE_LIMIT, `a record must fit the PIPE_BUF bound the appends rely on, got ${lines[0].length}`).toBeTruthy();
-        expect(capture.readCaptured(omega).length, 'and it still parses').toBe(1);
-
-        capture.clearCaptured(omega);
-        jetpack.remove(SCRATCH_DIR);
-      },
-    },
-
-    {
-      name: 'a record that cannot be trimmed under the bound throws instead of tearing the store',
-
-      run() {
-        const omega = scratchOmega();
-
-        capture.clearCaptured(omega);
-
-        // The bound lives on the ENVELOPE too: a recipient list this long fills the
-        // line on its own, so there is nothing left for the summary to give back.
-        // Appending it would tear a concurrent process's line and lose both records.
-        const bulk = Array.from({ length: 200 }, (unused, index) => ({ email: `_test-bulk-${index}@a-fairly-long-domain.example.com` }));
-
-        expect(() => capture.recordCaptured(omega, { to: bulk, template: 'card', subject: 'Bulk', html: '<p>hi</p>' }), 'an unrecordable send fails loudly rather than corrupting the store').toThrow(/nothing left to trim/);
-        expect(capture.readCaptured(omega), 'and nothing was written').toEqual([]);
-
-        jetpack.remove(SCRATCH_DIR);
-      },
-    },
-
-    {
-      name: 'the mailer records instead of sending, past a real render',
-
-      async run({ omega, ctx }) {
-        // The REAL mailer, the REAL brand, the REAL MJML render — only the delivery
-        // is replaced. A template that throws (the #640 signoff crash) fails here.
-        capture.clearCaptured(omega);
-
-        const result = await ctx.email.send({
-          sender: 'account',
-          to: '_test.capture-seam@test.dev',
-          subject: 'The seam records this one',
-          template: 'card',
-          categories: ['account/checkup'],
-          copy: false,
-          data: {
-            content: {
-              title: 'Captured',
-              message: 'This email was never handed to SendGrid.',
-            },
-          },
-        });
-
-        expect(result.status, 'a testing send reports what happened to it').toBe('captured');
-        expect(result.options.content[0].value.includes('<html'), 'and it went through the full render on the way').toBeTruthy();
-
-        const records = capture.readCaptured(omega);
-
-        expect(records.length, `exactly one email was recorded, got ${records.length}`).toBe(1);
-        expect(records[0].to).toEqual(['_test.capture-seam@test.dev']);
-        expect(records[0].template).toBe('card');
-        expect(records[0].subject).toBe('The seam records this one');
-        expect(records[0].summary, 'the summary carries the rendered body text').toMatch(/This email was never handed to SendGrid\./);
-
-        capture.clearCaptured(omega);
-      },
-    },
-  ],
+    capture.clearCaptured(omega);
+  });
 });

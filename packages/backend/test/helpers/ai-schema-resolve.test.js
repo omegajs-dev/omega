@@ -6,7 +6,8 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const OpenAI = require('../../dist/omega/libraries/ai/providers/openai.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, after } = require('@omega.js/backend/test');
 const { resolveSchema } = OpenAI._internals;
 
 function noopLog() {}
@@ -31,95 +32,66 @@ function ensureFixtures() {
   jetpack.write(INVALID_SCHEMA_PATH, '{ not valid json !!!');
 }
 
-module.exports = defineCases({
-  description: 'AI schema resolution (inline vs file path)',
-  type: 'group',
-
-  tests: [
-    {
-      name: 'undefined-returns-undefined',
-      async run({ expect }) {
-        expect(resolveSchema(undefined, noopLog), 'undefined → undefined').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'null-returns-undefined',
-      async run({ expect }) {
-        expect(resolveSchema(null, noopLog), 'null → undefined').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'false-returns-undefined',
-      async run({ expect }) {
-        expect(resolveSchema(false, noopLog), 'false → undefined').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'inline-object-returned-as-is',
-      async run({ expect }) {
-        const inline = { type: 'object', properties: { x: { type: 'string' } } };
-        const result = resolveSchema(inline, noopLog);
-        expect(result, 'inline schema passed through unchanged').toEqual(inline);
-      },
-    },
-
-    {
-      name: 'path-loads-json-file',
-      async run({ expect }) {
-        ensureFixtures();
-        const result = resolveSchema({ path: VALID_SCHEMA_PATH }, noopLog);
-        expect(result, 'loaded schema matches fixture').toEqual(VALID_SCHEMA);
-      },
-    },
-
-    {
-      name: 'path-not-found-throws',
-      async run({ expect }) {
-        let threw = false;
-        try {
-          resolveSchema({ path: '/nonexistent/schema.json' }, noopLog);
-        } catch (e) {
-          threw = true;
-          expect(e.message.includes('not found'), 'error mentions not found').toBe(true);
-        }
-        expect(threw, 'should throw on missing file').toBe(true);
-      },
-    },
-
-    {
-      name: 'path-to-directory-throws',
-      async run({ expect }) {
-        ensureFixtures();
-        let threw = false;
-        try {
-          resolveSchema({ path: FIXTURES_DIR }, noopLog);
-        } catch (e) {
-          threw = true;
-          expect(e.message.includes('is a directory'), 'error mentions directory').toBe(true);
-        }
-        expect(threw, 'should throw on directory path').toBe(true);
-      },
-    },
-
-    {
-      name: 'invalid-json-throws',
-      async run({ expect }) {
-        ensureFixtures();
-        let threw = false;
-        try {
-          resolveSchema({ path: INVALID_SCHEMA_PATH }, noopLog);
-        } catch (e) {
-          threw = true;
-        }
-        expect(threw, 'should throw on invalid JSON').toBe(true);
-      },
-    },
-  ],
-
-  async cleanup() {
+describe('AI schema resolution (inline vs file path)', () => {
+  after(async () => {
     jetpack.remove(FIXTURES_DIR);
-  },
+  });
+
+  test('undefined-returns-undefined', async () => {
+    assert.strictEqual(resolveSchema(undefined, noopLog), undefined, 'undefined → undefined');
+  });
+
+  test('null-returns-undefined', async () => {
+    assert.strictEqual(resolveSchema(null, noopLog), undefined, 'null → undefined');
+  });
+
+  test('false-returns-undefined', async () => {
+    assert.strictEqual(resolveSchema(false, noopLog), undefined, 'false → undefined');
+  });
+
+  test('inline-object-returned-as-is', async () => {
+    const inline = { type: 'object', properties: { x: { type: 'string' } } };
+    const result = resolveSchema(inline, noopLog);
+    assert.deepStrictEqual(result, inline, 'inline schema passed through unchanged');
+  });
+
+  test('path-loads-json-file', async () => {
+    ensureFixtures();
+    const result = resolveSchema({ path: VALID_SCHEMA_PATH }, noopLog);
+    assert.deepStrictEqual(result, VALID_SCHEMA, 'loaded schema matches fixture');
+  });
+
+  test('path-not-found-throws', async () => {
+    let threw = false;
+    try {
+      resolveSchema({ path: '/nonexistent/schema.json' }, noopLog);
+    } catch (e) {
+      threw = true;
+      assert.strictEqual(e.message.includes('not found'), true, 'error mentions not found');
+    }
+    assert.strictEqual(threw, true, 'should throw on missing file');
+  });
+
+  test('path-to-directory-throws', async () => {
+    ensureFixtures();
+    let threw = false;
+    try {
+      resolveSchema({ path: FIXTURES_DIR }, noopLog);
+    } catch (e) {
+      threw = true;
+      assert.strictEqual(e.message.includes('is a directory'), true, 'error mentions directory');
+    }
+    assert.strictEqual(threw, true, 'should throw on directory path');
+  });
+
+  test('invalid-json-throws', async () => {
+    ensureFixtures();
+    let threw = false;
+    try {
+      resolveSchema({ path: INVALID_SCHEMA_PATH }, noopLog);
+    } catch (e) {
+      threw = true;
+    }
+    assert.strictEqual(threw, true, 'should throw on invalid JSON');
+  });
 });

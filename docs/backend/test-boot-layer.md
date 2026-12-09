@@ -1,6 +1,8 @@
 # Test Framework — Boot Layer
 
-The `boot` layer is @omega.js/backend's framework self-test. When `npx omega test` runs from the @omega.js/backend repo itself (no `firebase.json` in cwd), the runner boots a **bundled fixture Firebase project**, brings up the emulator against it, and runs the `test/boot/` smoke suite. It replaces the old "you can't run tests from the framework repo" gap with a deterministic pass/fail. @omega.js/backend's equivalent of the extension's `OMEGA_TEST_BOOT_PROJECT` boot layer and web's site-boot layer.
+- The `test/boot/` suites are @omega.js/backend's framework smoke, part of its own `npm test` ([test-framework.md](test-framework.md#self-test-the-packages-own-suites)).
+- That self-test runs against the sandbox brand's backend target by default; `OMEGA_TEST_BOOT_PROJECT` points it at the **bundled fixture Firebase project** instead, and the verb brings up the emulator against it.
+- @omega.js/backend's equivalent of the extension's `OMEGA_TEST_BOOT_PROJECT` boot layer and web's site-boot layer.
 
 ## What boot tests verify
 
@@ -14,24 +16,18 @@ If the boot smoke passes, the framework at minimum *boots a consumer backend end
 
 ## Test file shape
 
-Same `{ description, type, tests }` contract as every other @omega.js/backend suite — the boot suite is just scoped to the `test/boot/` directory and gated to self-test runs:
+- The same shape as every other @omega.js/backend suite ([test-framework.md](test-framework.md#the-shape-of-a-suite)): `describe` and `test` from the door, helpers from `emulator()`.
+- The boot suites sit in the package's `test/boot/`, so only the package's own run reaches them.
 
 ```js
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { describe, test, emulator, assertSuccess } = require('@omega.js/backend/test');
 
-module.exports = defineCases({
-  description: 'Boot smoke — fixture emulator + omega_api reachable',
-  type: 'group',
-  timeout: 30000,
-  tests: [
-    {
-      name: 'omega_api-health-responds-over-hosting-rewrite',
-      async run({ http, expect }) {
-        const response = await http.get('omega/health');
-        expect(response, 'omega_api /health should respond through the emulator').toBeSuccess();
-      },
-    },
-  ],
+describe('Boot smoke: fixture emulator + omega_api reachable', () => {
+  test('omega_api-health-responds-over-hosting-rewrite', async () => {
+    const { http } = await emulator();
+    const response = await http.get('omega/health');
+    assertSuccess(response, 'omega_api /health should respond through the emulator');
+  });
 });
 ```
 
@@ -52,15 +48,18 @@ Two packaging details keep the fixture sound: the fixture's `.firebaserc` is **r
 
 | Env | Purpose |
 |---|---|
-| `OMEGA_TEST_BOOT_PROJECT` | Root of a Firebase project to boot instead of the bundled fixture. Auto-set to `src/test/fixtures/firebase-project` when @omega.js/backend tests itself; set it explicitly to self-test against a **real consumer** (e.g. `brands/playground-omega/targets/backend`) without `cd`-ing into it. |
+| `OMEGA_TEST_BOOT_PROJECT` | Root of a Firebase project the package's own `npm test` runs against instead of the sandbox brand's backend target. Set it to the bundled fixture (`dist/test/fixtures/firebase-project`), or to a **real consumer** (e.g. `brands/playground-omega/targets/backend`) without `cd`-ing into it. |
 
 ## What happens in a consumer run
 
-The `boot/` smoke is **excluded from real-consumer runs** (devkit's discovery, `discoverSuites` in `packages/devkit/src/test/discovery.js`, skips a framework `boot/` unless the run is the framework's self-test): it targets the bundled fixture, so it would be redundant noise in a consumer's suite. Consumers run the full `routes`/`events`/`rules` suites against their own emulator as normal.
+- A consumer's `omega test` starts the kit's runner in its own target, so the framework's `test/boot/` is never among its suites.
+- Consumers run their own `routes`/`events`/`rules` suites against their own emulator as normal.
 
 ## Why this exists
 
-@omega.js/backend has no pure-logic test layer: every `routes`/`events`/`rules` suite needs a live emulator + a real project. The boot layer is the fast, self-contained smoke proving the framework still boots a consumer backend from the repo itself, the @omega.js/backend analog of "does the extension load?" (extension) / "does the site boot?" (web), and it stays the bare-`npm test` default for speed. The FULL framework suite also passes against the fixture (`npm test -- backend:`): the fixture carries corpus-parity payment config and boot-syncs the canonical rules exactly for that (cp131), so a consumer context is no longer required to run everything.
+- @omega.js/backend has no pure-logic test layer: every `routes`/`events`/`rules` suite needs a live emulator + a real project.
+- The boot suites are the fast smoke proving the framework still boots a consumer backend, the @omega.js/backend analog of "does the extension load?" (extension) / "does the site boot?" (web): `npm test -- test/boot` runs them alone.
+- The FULL framework suite also passes against the fixture (`OMEGA_TEST_BOOT_PROJECT` naming it): the fixture carries corpus-parity payment config and boot-syncs the canonical rules exactly for that.
 
 ## See also
 

@@ -14,9 +14,11 @@
 // target (mirrors the framework bins).
 // `--reset-assets` is deliberately NOT here: it is value-TAKING (bare resets
 // both kinds, `=logos`/`=templates` names one, services/assets/lib/reset.js).
+const { GONE_SWITCHES } = require('@omega.js/devkit/test/gone-flags');
+
 const BOOLEAN_FLAGS = [
   'continue-on-error', 'dry-run', 'execute', 'manage', 'all', 'full', 'verify', 'publish', 'extended',
-  'verbose', 'strict', 'major', 'force-fresh', 'local', 'dev', 'json', 'offline',
+  'verbose', 'strict', 'major', 'force-fresh', 'local', 'dev', 'json', ...GONE_SWITCHES,
 ];
 
 async function run() {

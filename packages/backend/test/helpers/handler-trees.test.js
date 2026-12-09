@@ -1,8 +1,6 @@
 /**
  * Test: every framework handler is an ES module the one loader answers
  *
- * Run: npx omega test backend:helpers/handler-trees
- *
  * Each file a loader loads under dist/omega's routes, schemas and events goes
  * through loadHandler and must answer a function. Loading is the proof: a file
  * keeping `module.exports` is refused, and an ES module keeping a top-level
@@ -11,10 +9,9 @@
  * cron schedule and its jobs, a Firestore trigger, a payment transition.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, writeTree, runOk } = require('@omega.js/backend/test');
 
 const DIST = path.join(__dirname, '..', '..', 'dist', 'omega');
 const LOADER = path.join(DIST, 'libraries', 'load-handler.js');
@@ -54,8 +51,8 @@ function handlerFiles() {
   return [...methodFiles('routes'), ...methodFiles('schemas'), ...eventFiles];
 }
 
-// A child process loads them: an ES module cannot be unloaded, and this one
-// process is shared with every later suite that swaps a module in require.cache
+// A child process loads them: an ES module cannot be unloaded, and this
+// file's process stays clear of every handler module it would cache
 const CHILD = `
 const fs = require('node:fs');
 const [loader, list, out] = process.argv.slice(2);
@@ -72,28 +69,15 @@ for (const file of JSON.parse(fs.readFileSync(list, 'utf8'))) {
 fs.writeFileSync(out, JSON.stringify(failures));
 `;
 
-module.exports = defineCases({
-  description: 'Every framework handler loads through loadHandler as a function',
-  type: 'group',
+describe('Every framework handler loads through loadHandler as a function', () => {
+  test('every-handler-under-routes-schemas-and-events-answers-a-function', async () => {
+    const files = handlerFiles();
+    assert.strictEqual(files.length, 195, 'the handler set the loaders load');
 
-  tests: [
-    {
-      name: 'every-handler-under-routes-schemas-and-events-answers-a-function',
-      async run({ expect, after }) {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-backend-handler-trees-'));
-        after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const dir = writeTree({ 'child.js': CHILD, 'files.json': JSON.stringify(files) }, 'omega-backend-handler-trees-');
 
-        const files = handlerFiles();
-        expect(files.length, 'the handler set the loaders load').toBe(195);
+    runOk(process.execPath, [path.join(dir, 'child.js'), LOADER, path.join(dir, 'files.json'), path.join(dir, 'failures.json')]);
 
-        fs.writeFileSync(path.join(dir, 'child.js'), CHILD);
-        fs.writeFileSync(path.join(dir, 'files.json'), JSON.stringify(files));
-
-        const child = spawnSync(process.execPath, [path.join(dir, 'child.js'), LOADER, path.join(dir, 'files.json'), path.join(dir, 'failures.json')], { encoding: 'utf8' });
-        expect(child.status, child.stderr).toBe(0);
-
-        expect(JSON.parse(fs.readFileSync(path.join(dir, 'failures.json'), 'utf8'))).toEqual([]);
-      },
-    },
-  ],
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'failures.json'), 'utf8')), []);
+  });
 });

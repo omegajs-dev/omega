@@ -17,11 +17,10 @@
  *
  * The HTTP call is the one thing stubbed: reading a credit note back needs live
  * Chargebee credentials. Everything under test runs for real.
- *
- * Run: npx omega test backend:helpers/payment/chargebee/refund-details
  */
 const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
-const defineCases = require('../../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const CREDIT_NOTE_ID = 'cn_test_refund_details';
 const ENDPOINT = `/credit_notes/${CREDIT_NOTE_ID}`;
@@ -76,123 +75,102 @@ function envelope({ total = 99999, transaction = null } = {}) {
   };
 }
 
-module.exports = defineCases({
-  description: 'Chargebee getRefundDetails() reads the credit note Chargebee answered for',
-  type: 'group',
+describe('Chargebee getRefundDetails() reads the credit note Chargebee answered for', () => {
+  test('reads-the-credit-note-back-by-its-id', async () => {
+    const calls = [];
+    const responses = {
+      [ENDPOINT]: { credit_note: { id: CREDIT_NOTE_ID, total: 999, currency_code: 'usd', reason_code: 'product_unsatisfactory' } },
+    };
 
-  tests: [
-    {
-      name: 'reads-the-credit-note-back-by-its-id',
-      async run({ expect }) {
-        const calls = [];
-        const responses = {
-          [ENDPOINT]: { credit_note: { id: CREDIT_NOTE_ID, total: 999, currency_code: 'usd', reason_code: 'product_unsatisfactory' } },
-        };
+    const details = await withChargebeeRequest(requestReturning(responses, calls), () => {
+      return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: envelope({}) });
+    });
 
-        const details = await withChargebeeRequest(requestReturning(responses, calls), () => {
-          return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: envelope({}) });
-        });
+    assert.strictEqual(calls.length, 1, 'The credit note is read once');
+    assert.strictEqual(calls[0], ENDPOINT, 'By the id the payload names: an identifier, nothing more');
+    assert.strictEqual(details.amount, '9.99', 'The amount is Chargebee\'s record of the credit note');
+    assert.strictEqual(details.currency, 'USD', 'The currency comes off the same record');
+    assert.strictEqual(details.reason, 'product_unsatisfactory', 'And so does the reason');
+  });
 
-        expect(calls.length, 'The credit note is read once').toBe(1);
-        expect(calls[0], 'By the id the payload names — an identifier, nothing more').toBe(ENDPOINT);
-        expect(details.amount, 'The amount is Chargebee\'s record of the credit note').toBe('9.99');
-        expect(details.currency, 'The currency comes off the same record').toBe('USD');
-        expect(details.reason, 'And so does the reason').toBe('product_unsatisfactory');
-      },
-    },
+  test('reads-the-transaction-back-when-there-is-no-credit-note', async () => {
+    // A gateway refund issued without a credit note has a trusted record too.
+    // Its id is the lookup KEY, exactly like the credit note's: the envelope's
+    // own transaction amount is still never read.
+    const calls = [];
+    const raw = envelope({ transaction: { id: TRANSACTION_ID, amount: 99999, currency_code: 'USD' } });
+    const responses = {
+      [TRANSACTION_ENDPOINT]: { transaction: { id: TRANSACTION_ID, type: 'refund', amount: 999, currency_code: 'usd', subscription_id: SUBSCRIPTION_RESOURCE.id } },
+    };
 
-    {
-      name: 'reads-the-transaction-back-when-there-is-no-credit-note',
-      async run({ expect }) {
-        // A gateway refund issued without a credit note has a trusted record too.
-        // Its id is the lookup KEY, exactly like the credit note's — the envelope's
-        // own transaction amount is still never read
-        // ([#534](https://github.com/Omega-JS-Stack/omega/issues/534)).
-        const calls = [];
-        const raw = envelope({ transaction: { id: TRANSACTION_ID, amount: 99999, currency_code: 'USD' } });
-        const responses = {
-          [TRANSACTION_ENDPOINT]: { transaction: { id: TRANSACTION_ID, type: 'refund', amount: 999, currency_code: 'usd', subscription_id: SUBSCRIPTION_RESOURCE.id } },
-        };
+    delete raw.content.credit_note;
 
-        delete raw.content.credit_note;
+    const details = await withChargebeeRequest(requestReturning(responses, calls), () => {
+      return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, resourceType: 'subscription' });
+    });
 
-        const details = await withChargebeeRequest(requestReturning(responses, calls), () => {
-          return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, resourceType: 'subscription' });
-        });
+    assert.strictEqual(calls[0], TRANSACTION_ENDPOINT, 'The transaction is read back by the id the payload names');
+    assert.strictEqual(details.amount, '9.99', 'The amount is Chargebee\'s record of the transaction');
+    assert.notStrictEqual(details.amount, '999.99', 'Never the number the envelope carried');
+    assert.strictEqual(details.currency, 'USD', 'The currency comes off the same record');
+  });
 
-        expect(calls[0], 'The transaction is read back by the id the payload names').toBe(TRANSACTION_ENDPOINT);
-        expect(details.amount, 'The amount is Chargebee\'s record of the transaction').toBe('9.99');
-        expect(details.amount, 'Never the number the envelope carried').not.toBe('999.99');
-        expect(details.currency, 'The currency comes off the same record').toBe('USD');
-      },
-    },
+  test('a-transaction-that-settled-another-subscription-is-refused', async () => {
+    // The fallback's id is the caller's, so it is linked back like every other
+    // refund lookup.
+    const raw = envelope({ transaction: { id: TRANSACTION_ID, amount: 99999, currency_code: 'USD' } });
+    const responses = {
+      [TRANSACTION_ENDPOINT]: { transaction: { id: TRANSACTION_ID, type: 'refund', amount: 999, currency_code: 'usd', subscription_id: 'cb_sub_someone_else' } },
+    };
 
-    {
-      name: 'a-transaction-that-settled-another-subscription-is-refused',
-      async run({ expect }) {
-        // The fallback's id is the caller's, so it is linked back like every other
-        // refund lookup ([#532](https://github.com/Omega-JS-Stack/omega/issues/532)).
-        const raw = envelope({ transaction: { id: TRANSACTION_ID, amount: 99999, currency_code: 'USD' } });
-        const responses = {
-          [TRANSACTION_ENDPOINT]: { transaction: { id: TRANSACTION_ID, type: 'refund', amount: 999, currency_code: 'usd', subscription_id: 'cb_sub_someone_else' } },
-        };
+    delete raw.content.credit_note;
 
-        delete raw.content.credit_note;
+    let threw = null;
 
-        let threw = null;
+    try {
+      await withChargebeeRequest(requestReturning(responses, []), () => {
+        return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, resourceType: 'subscription' });
+      });
+    } catch (e) {
+      threw = e;
+    }
 
-        try {
-          await withChargebeeRequest(requestReturning(responses, []), () => {
-            return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, resourceType: 'subscription' });
-          });
-        } catch (e) {
-          threw = e;
-        }
+    assert.ok(threw, 'A record about another order must not answer for this one');
+    assert.strictEqual(threw.refundNotLinked, true, 'It is a linkage refusal, not a lookup failure');
+    assert.strictEqual(threw.linkedTo, 'cb_sub_someone_else', 'And it names what the transaction really settled');
+  });
 
-        expect(threw, 'A record about another order must not answer for this one').toBeTruthy();
-        expect(threw.refundNotLinked, 'It is a linkage refusal, not a lookup failure').toBe(true);
-        expect(threw.linkedTo, 'And it names what the transaction really settled').toBe('cb_sub_someone_else');
-      },
-    },
+  test('an-event-naming-neither-record-reports-no-amount', async () => {
+    const warnings = [];
+    const calls = [];
+    const raw = envelope({});
 
-    {
-      name: 'an-event-naming-neither-record-reports-no-amount',
-      async run({ expect }) {
-        const warnings = [];
-        const calls = [];
-        const raw = envelope({});
+    delete raw.content.credit_note;
 
-        delete raw.content.credit_note;
+    const details = await withChargebeeRequest(requestReturning({}, calls), () => {
+      return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, ctx: { warn: (m) => warnings.push(m) } });
+    });
 
-        const details = await withChargebeeRequest(requestReturning({}, calls), () => {
-          return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: raw, ctx: { warn: (m) => warnings.push(m) } });
-        });
+    assert.strictEqual(calls.length, 0, 'There is nothing to ask Chargebee about');
+    assert.strictEqual(details.amount, null, 'The refund is recorded with no amount rather than with the payload\'s');
+    assert.strictEqual(warnings.length, 1, 'And the gap is said out loud');
+  });
 
-        expect(calls.length, 'There is nothing to ask Chargebee about').toBe(0);
-        expect(details.amount, 'The refund is recorded with no amount rather than with the payload\'s').toBe(null);
-        expect(warnings.length, 'And the gap is said out loud').toBe(1);
-      },
-    },
+  test('a-failed-credit-note-lookup-throws-rather-than-answering-with-the-payload', async () => {
+    // An amount that cannot be verified is not written at all.
+    let threw = null;
 
-    {
-      name: 'a-failed-credit-note-lookup-throws-rather-than-answering-with-the-payload',
-      async run({ expect }) {
-        // An amount that cannot be verified is not written at all ([#506]).
-        let threw = null;
+    try {
+      await withChargebeeRequest(requestReturning({}, []), () => {
+        return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: envelope({}) });
+      });
+    } catch (e) {
+      threw = e;
+    }
 
-        try {
-          await withChargebeeRequest(requestReturning({}, []), () => {
-            return Chargebee.getRefundDetails(SUBSCRIPTION_RESOURCE, { raw: envelope({}) });
-          });
-        } catch (e) {
-          threw = e;
-        }
-
-        expect(threw, 'A failed lookup must throw').toBeTruthy();
-        expect(threw.notFound, 'A credit note Chargebee does not have is a terminal miss, classified by the same seam').toBe(true);
-        expect(threw.resourceType, 'The failure names the lookup that missed').toBe('credit_note');
-        expect(threw.resourceId, 'And the id it missed on').toBe(CREDIT_NOTE_ID);
-      },
-    },
-  ],
+    assert.ok(threw, 'A failed lookup must throw');
+    assert.strictEqual(threw.notFound, true, 'A credit note Chargebee does not have is a terminal miss, classified by the same seam');
+    assert.strictEqual(threw.resourceType, 'credit_note', 'The failure names the lookup that missed');
+    assert.strictEqual(threw.resourceId, CREDIT_NOTE_ID, 'And the id it missed on');
+  });
 });

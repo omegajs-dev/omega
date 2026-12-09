@@ -5,36 +5,30 @@ const powertools = require('node-powertools');
 const _ = require('lodash');
 
 class IndexesCommand extends BaseCommand {
-  async get(filePath = undefined, log = true) {
+  async get() {
     const self = this.main;
     
     return new Promise(async (resolve, reject) => {
-      const finalPath = `${self.firebaseProjectPath}/${filePath || 'firestore.indexes.json'}`;
-      let existingIndexes;
-
-      // Read existing indexes
+      const finalPath = `${self.firebaseProjectPath}/firestore.indexes.json`;
+      // Read, not require: the live pull below rewrites this same path, and require would cache it.
+      // A broken local file is what the pull replaces, so it compares as no file.
+      let existingIndexes = null;
       try {
-        existingIndexes = require(`${self.firebaseProjectPath}/firestore.indexes.json`);
+        existingIndexes = jetpack.read(finalPath, 'json');
       } catch (e) {
-        if (log !== false) {
-          console.error('Failed to read existing local indexes', e);
-        }
+        console.error('Failed to read existing local indexes', e);
       }
 
       // Run the command
       await powertools.execute(`firebase firestore:indexes > ${finalPath}`, { log: true })
         .then((output) => {
-          const newIndexes = require(finalPath);
+          const newIndexes = jetpack.read(finalPath, 'json');
 
-          // Log
-          if (log !== false) {
-            this.logSuccess(`Saving indexes to: ${finalPath}`);
+          this.logSuccess(`Saving indexes to: ${finalPath}`);
 
-            // Check if the indexes are different
-            const equal = _.isEqual(newIndexes, existingIndexes);
-            if (!equal) {
-              this.logError(`The live and local index files did not match and have been overwritten by the ${chalk.bold('live indexes')}`);
-            }
+          // Check if the indexes are different
+          if (!_.isEqual(newIndexes, existingIndexes)) {
+            this.logError(`The live and local index files did not match and have been overwritten by the ${chalk.bold('live indexes')}`);
           }
 
           // Return

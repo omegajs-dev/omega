@@ -1,42 +1,31 @@
 /**
- * Test: the stack `omega test` starts for itself goes down on EVERY stop signal
- * ([#722](https://github.com/Omega-JS-Stack/omega/issues/722)).
- *
- * `omega test` boots its own emulator when there is none to adopt, and it wired
- * the teardown to SIGINT alone. A run stopped any other way — a supervisor's
- * SIGTERM, a closed terminal's SIGHUP — took Node's default action instead: the
- * CLI process died where it stood and the whole firebase tree it had spawned
- * reparented to PID 1, exactly the [#629](https://github.com/Omega-JS-Stack/omega/issues/629)
- * defect on the sibling path.
- *
- * Run: npx omega test backend:cli/test-stack-shutdown
+ * Test: the stack `omega test` starts for itself goes down on EVERY stop signal,
+ * and the kit runner it started goes with it. A run stopped by a supervisor's
+ * SIGTERM or a closed terminal's SIGHUP must not die where it stands and leave
+ * the firebase tree it spawned on PID 1.
  *
  * The run under test is a REAL child process, detached into its own process
- * group: a signal is only a signal when it arrives at a process, and an
- * in-process case can call the stop path but never prove SIGHUP reaches it. No
- * emulator is booted — startEmulators is the one seam replaced, because what
- * the signal path owes its caller is decided by what it does with the HANDLE,
- * not by how the handle came to be. The test runner it spawns is a `sleep`, so
- * the run idles the way a real one does while its suites run.
+ * group: a signal is only a signal when it arrives at a process. No emulator
+ * is booted: startEmulators is the one seam replaced, since what the signal
+ * path owes is decided by what it does with the HANDLE. The suites it runs are
+ * the real kit runner over one suite that holds, as a real run idles.
  */
-const os = require('os');
-const path = require('path');
-const { spawn, execSync } = require('child_process');
-const jetpack = require('fs-jetpack');
-const powertools = require('node-powertools');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { describe, test, start, alive, pidIn, mkTmp, SPAWN_DEADLINE } = require('@omega.js/backend/test');
 
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
-
-// The run, in its own process. startEmulators hands back the same three things
-// a real boot does — a shutdown, a promise that never settles on its own (the
-// child outlives the suites), and a resolved port map — and records the one
-// thing under test: whether the teardown was reached at all.
+// The run, in its own process. startEmulators hands back what a real boot does:
+// a shutdown, a promise that never settles on its own, and a resolved port map.
+// The state file counts each time the teardown was ENTERED ('teardown', the
+// handler's first line) and each time it finished ('shutdown').
 const SIGNAL_DRIVER = `
 const fs = require('fs');
-const [, , commandPath, emulatorPath, projectDir, statePath, readyPath] = process.argv;
+const [, , commandPath, emulatorPath, runKitPath, projectDir, statePath, holdRoot] = process.argv;
 
 const TestCommand = require(commandPath);
 const EmulatorCommand = require(emulatorPath);
+const { runKit } = require(runKitPath);
 
 EmulatorCommand.prototype.startEmulators = async () => ({
   // Slow on purpose: a real teardown signals a tree and waits on ports, and a
@@ -50,226 +39,120 @@ EmulatorCommand.prototype.startEmulators = async () => ({
 });
 
 const command = new TestCommand({ firebaseProjectPath: projectDir, argv: {}, options: {} });
-
-// 'UI: http://' is the last line the run prints before it spawns its test
-// child, and it prints AFTER the stop handlers are registered, which is what
-// the parent must not race. 'Shutting down' is the handler's own first line,
-// so the state file counts how many times the teardown was ENTERED, not just
-// whether it finished.
 command.log = (message) => {
-  const text = String(message);
-
-  if (/Shutting down emulator/.test(text)) fs.appendFileSync(statePath, 'teardown\\n');
-  if (/UI: http:\\/\\//.test(text)) fs.writeFileSync(readyPath, 'ready');
+  if (/Shutting down emulator/.test(String(message))) fs.appendFileSync(statePath, 'teardown\\n');
 };
 command.logError = () => {};
 command.logWarning = () => {};
 command.startLane = async () => ({ env: {}, stop: () => {} });
-command.buildTestCommand = () => 'sleep 30';
+command.runSuites = () => runKit({ cwd: holdRoot, paths: ['hold.test.js'] });
 
-command.runEmulatorTests({}, projectDir).catch(() => {});
+command.runEmulatorTests({}, {}).catch(() => {});
+`;
+
+// The one suite the run's kit runner holds on: it names that runner (its
+// worker's parent) beside it, then waits to be ended.
+const HOLD_SUITE = `const fs = require('node:fs');
+const path = require('node:path');
+const { test, parentPid } = require(${JSON.stringify(require.resolve('@omega.js/backend/test'))});
+
+test('hold', async () => {
+  fs.writeFileSync(path.join(__dirname, 'runner.pid'), String(parentPid(process.ppid)));
+  await new Promise((resolve) => setTimeout(resolve, 100000));
+});
 `;
 
 /**
- * Poll until `check` passes or the window closes.
- * @param {Function} check - Returns truthy when the wait is over.
- * @param {number} timeoutMs - How long to keep looking.
- * @returns {Promise<boolean>} Whether it passed inside the window.
+ * Start the driver, and wait until the run's kit runner holds on its suite:
+ * stop handlers registered, stack "up", suites running.
+ * @param {object} t - The case's context.
+ * @returns {Promise<object>} The started run, its runner's pid and its state file's reader.
  */
-async function waitUntil(check, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-
-  while (Date.now() < deadline) {
-    if (check()) {
-      return true;
-    }
-
-    await powertools.wait(50);
-  }
-
-  return check();
-}
-
-/**
- * The command line a pid is running right now, or '' when it is gone.
- * @param {number} pid - The pid to read.
- * @returns {string}
- */
-function commandOf(pid) {
-  try {
-    return execSync(`ps -o command= -p ${Number(pid)} 2>/dev/null`, { encoding: 'utf8' }).trim();
-  } catch (error) {
-    return '';
-  }
-}
-
-/**
- * The run's ONE child: the test runner it spawned. Read from the process table
- * rather than reported by the driver, because what is on trial is whether a
- * real process is still there after the run is gone.
- * @param {number} pid - The run's pid.
- * @returns {number|null}
- */
-function testRunnerPid(pid) {
-  try {
-    const found = execSync(`pgrep -P ${Number(pid)} 2>/dev/null`, { encoding: 'utf8' }).trim().split('\n')[0];
-    return found ? Number(found) : null;
-  } catch (error) {
-    return null;
-  }
-}
-
-/**
- * Boot the driver and wait for the run to reach the point where it is waiting
- * on its test child — stop handlers registered, stack "up".
- */
-async function bootedRun() {
-  const dir = path.join(os.tmpdir(), `omega-test-signal-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+async function bootedRun(t) {
+  const dir = mkTmp('omega-test-signal-');
+  const holdRoot = mkTmp('omega-test-signal-hold-');
   const statePath = path.join(dir, 'state.txt');
-  const readyPath = path.join(dir, 'ready.txt');
+  const runnerFile = path.join(holdRoot, 'runner.pid');
 
-  // getLogsPath() writes test.log into dist/ — the one real directory the run
-  // touches, inside this throwaway project.
-  jetpack.dir(path.join(dir, 'dist'));
-  jetpack.write(path.join(dir, 'driver.js'), SIGNAL_DRIVER);
+  // getLogsPath() writes test.log into dist/: the one real folder the run touches.
+  fs.mkdirSync(path.join(dir, 'dist'));
+  fs.writeFileSync(path.join(dir, 'driver.js'), SIGNAL_DRIVER);
+  fs.writeFileSync(path.join(holdRoot, 'hold.test.js'), HOLD_SUITE);
 
-  // Detached: the run gets its OWN process group, so the signal below lands on
-  // that ONE process and nothing else — the strictly harder case, and the one
-  // a supervisor's stop and a closed terminal both produce.
-  const child = spawn(process.execPath, [
+  // Detached: the run leads its OWN process group, so the signal lands on that
+  // ONE process, as a supervisor's stop and a closed terminal both deliver it.
+  const run = start(process.execPath, [
     path.join(dir, 'driver.js'),
     require.resolve('../../dist/cli/commands/test.js'),
     require.resolve('../../dist/cli/commands/emulator.js'),
+    require.resolve('../../dist/vendor/devkit/test/run-kit.js'),
     dir,
     statePath,
-    readyPath,
-  ], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    detached: true,
+    holdRoot,
+  ], { detached: true, deadline: SPAWN_DEADLINE * 2 });
+  t.after(async () => {
+    const runner = pidIn(runnerFile);
+    if (runner > 0 && alive(runner)) process.kill(runner, 'SIGKILL');
+    await run.end('SIGKILL');
   });
 
-  let output = '';
-  child.stdout.on('data', (data) => { output += data.toString(); });
-  child.stderr.on('data', (data) => { output += data.toString(); });
-
-  let exit = null;
-  child.once('exit', (code, signal) => { exit = { code: code, signal: signal }; });
-
-  const ready = await waitUntil(() => jetpack.exists(readyPath), 60000);
-
-  // The test runner is spawned on the very next line the run executes, and it
-  // is the half of the stack the signal does NOT reach on its own.
-  let runnerPid = null;
-  await waitUntil(() => {
-    runnerPid = testRunnerPid(child.pid);
-    return runnerPid !== null;
-  }, 30000);
+  await t.waitFor(() => assert.ok(pidIn(runnerFile) > 0, `the run reached its suites\n${run.output()}`), { timeout: SPAWN_DEADLINE });
 
   return {
-    child: child,
-    ready: ready,
-    runnerPid: runnerPid,
-    output: () => output,
-    exit: () => exit,
-    state: () => String(jetpack.read(statePath) || ''),
-    cleanup: () => {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* already gone */ }
-      try { process.kill(child.pid, 'SIGKILL'); } catch (e) { /* already gone */ }
-      jetpack.remove(dir);
-    },
+    run,
+    runner: pidIn(runnerFile),
+    state: () => (fs.existsSync(statePath) ? fs.readFileSync(statePath, 'utf8') : ''),
   };
 }
 
 /**
  * Boot the run, signal it, and prove it took its teardown instead of dying.
- * The only process signalled is the one this case spawned.
- * @param {Function} expect - The case's expect.
+ * The only process signalled is the one this case started.
+ * @param {object} t - The case's context.
  * @param {string} signal - The stop signal under test.
  */
-async function tearsDownOn(expect, signal) {
-  const run = await bootedRun();
+async function tearsDownOn(t, signal) {
+  const { run, runner, state } = await bootedRun(t);
 
-  try {
-    expect(run.ready, `the run must come up before it can be stopped: ${run.output()}`).toBe(true);
-    expect(typeof run.runnerPid, `the run must reach its test runner before it is stopped: ${run.output()}`).toBe('number');
+  process.kill(run.pid, signal);
+  const exit = await run.done;
 
-    process.kill(run.child.pid, signal);
+  assert.strictEqual(state().includes('shutdown'), true, `${signal} must run the emulator teardown, not Node's default action\n${run.output()}`);
+  assert.strictEqual(exit.status, 130, `a signalled run exits 130 on ${signal}, got ${JSON.stringify(exit)}`);
 
-    expect(await waitUntil(() => run.exit() !== null, 30000), `the run must exit on ${signal}: ${run.output()}`).toBe(true);
-    expect(run.state().includes('shutdown'), `${signal} must run the emulator teardown, not Node's default action`).toBe(true);
-    expect(run.exit().code, `a signalled run exits 130 on ${signal}, got ${JSON.stringify(run.exit())}`).toBe(130);
-
-    // The signal is DIRECTED at the CLI pid, so it never reaches the test
-    // runner: unless the teardown takes the child down itself, the suites keep
-    // running orphaned to PID 1 long after the run that owns them is gone.
-    const runnerGone = await waitUntil(() => !commandOf(run.runnerPid), 10000);
-    expect(runnerGone, `${signal} must take the test runner down too — pid ${run.runnerPid} still running ${JSON.stringify(commandOf(run.runnerPid))}`).toBe(true);
-  } finally {
-    run.cleanup();
-  }
+  // The signal is DIRECTED at the verb's pid, never its runner: unless the
+  // run takes the runner down itself, the suites keep running on PID 1.
+  await t.waitFor(() => assert.strictEqual(alive(runner), false, `${signal} must take the kit runner down too, pid ${runner}`), { timeout: SPAWN_DEADLINE });
 }
 
-module.exports = defineCases({
-  description: 'omega test: the auto-started emulator stack goes down on every stop signal',
-  type: 'group',
-  timeout: 120000,
+describe('omega test: the auto-started emulator stack goes down on every stop signal', { skip: process.platform === 'win32' && 'no process groups on Windows' }, () => {
+  test('ctrl-c-tears-the-auto-started-stack-down', { timeout: SPAWN_DEADLINE * 4 }, async (t) => {
+    await tearsDownOn(t, 'SIGINT');
+  });
 
-  tests: [
-    {
-      name: 'ctrl-c-tears-the-auto-started-stack-down',
-      timeout: 120000,
-      async run({ expect }) {
-        // The one signal this path always handled — it must survive the trio.
-        await tearsDownOn(expect, 'SIGINT');
-      },
-    },
+  test('a-programmatic-stop-tears-the-auto-started-stack-down', { timeout: SPAWN_DEADLINE * 4 }, async (t) => {
+    // SIGTERM is how anything but a terminal stops a run: a supervisor, a harness, `kill` with no flag.
+    await tearsDownOn(t, 'SIGTERM');
+  });
 
-    {
-      name: 'a-programmatic-stop-tears-the-auto-started-stack-down',
-      timeout: 120000,
-      async run({ expect }) {
-        // SIGTERM is how anything but a terminal stops a run: a supervisor, a
-        // harness, `kill` with no flag. It killed the CLI outright and left the
-        // emulator it had spawned behind.
-        await tearsDownOn(expect, 'SIGTERM');
-      },
-    },
+  test('a-closed-terminal-tears-the-auto-started-stack-down', { timeout: SPAWN_DEADLINE * 4 }, async (t) => {
+    // Closing the window on a running `omega test` sends SIGHUP.
+    await tearsDownOn(t, 'SIGHUP');
+  });
 
-    {
-      name: 'a-closed-terminal-tears-the-auto-started-stack-down',
-      timeout: 120000,
-      async run({ expect }) {
-        // Closing the window on a running `omega test` sends SIGHUP, and it
-        // orphaned the same tree onto PID 1.
-        await tearsDownOn(expect, 'SIGHUP');
-      },
-    },
+  test('a-second-stop-signal-does-not-start-a-second-teardown', { timeout: SPAWN_DEADLINE * 4 }, async (t) => {
+    // An impatient Ctrl+C, and a supervisor's escalation, send a second signal
+    // while the first teardown still runs; it must not tear the stack down twice.
+    const { run, state } = await bootedRun(t);
 
-    {
-      name: 'a-second-stop-signal-does-not-start-a-second-teardown',
-      timeout: 120000,
-      async run({ expect }) {
-        // Impatient Ctrl+C, and a supervisor's escalation, both send a second
-        // signal while the first teardown is still running. Unguarded, the
-        // handler runs again underneath it and tears the same stack down twice.
-        const run = await bootedRun();
+    process.kill(run.pid, 'SIGINT');
+    await t.waitFor(() => assert.ok(state().includes('teardown'), 'the first teardown started'), { timeout: SPAWN_DEADLINE, interval: 1 });
 
-        try {
-          expect(run.ready, `the run must come up before it can be stopped: ${run.output()}`).toBe(true);
+    assert.strictEqual(run.child.exitCode, null, 'the second signal must land while the first teardown is still running');
+    process.kill(run.pid, 'SIGINT');
+    await run.done;
 
-          process.kill(run.child.pid, 'SIGINT');
-          await powertools.wait(100);
-
-          expect(run.exit(), 'the second signal must land while the first teardown is still running').toBe(null);
-          try { process.kill(run.child.pid, 'SIGINT'); } catch (e) { /* raced the exit */ }
-
-          expect(await waitUntil(() => run.exit() !== null, 30000), `the run must exit: ${run.output()}`).toBe(true);
-          expect(run.state().split('teardown').length - 1, `the teardown is ENTERED once, got ${JSON.stringify(run.state())}`).toBe(1);
-          expect(run.state().includes('shutdown'), `the one teardown still runs to completion, got ${JSON.stringify(run.state())}`).toBe(true);
-        } finally {
-          run.cleanup();
-        }
-      },
-    },
-  ],
+    assert.strictEqual(state().split('teardown').length - 1, 1, `the teardown is ENTERED once, got ${JSON.stringify(state())}`);
+    assert.strictEqual(state().includes('shutdown'), true, `the one teardown still runs to completion, got ${JSON.stringify(state())}`);
+  });
 });

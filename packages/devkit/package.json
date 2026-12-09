@@ -78,6 +78,7 @@
     "./build-json": "./src/build-json.js",
     "./test": "./src/test/index.js",
     "./test/run-kit": "./src/test/run-kit.js",
+    "./test/gone-flags": "./src/test/gone-flags.js",
     "./test/init-hooks": "./src/test/init-hooks.js",
     "./test/define-cases": "./src/test/define-cases.js",
     "./test/scope": "./src/test/scope.js",

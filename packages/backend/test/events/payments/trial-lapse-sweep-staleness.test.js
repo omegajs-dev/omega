@@ -22,15 +22,13 @@
  * re-run of the whole block when a read document changed underneath — so the retry
  * is exercised rather than assumed. The emulator suite (trial-lapse-sweep.test.js)
  * stays the integration surface for the sweep's happy paths.
- *
- * Run: npx omega test backend:events/payments/trial-lapse-sweep-staleness
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const sweep = loadHandler(require.resolve('../../../dist/omega/events/cron/daily/trial-lapse-sweep.js'));
 const { isNewerThanSweep } = require('../../../dist/omega/events/cron/helpers/trial-lapse-sweep.js');
 const { buildAdmin, CONFIG } = require('./_webhook-harness.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const DAY = 24 * 60 * 60;
 
@@ -93,80 +91,62 @@ async function runSweep({ user, onRead = null } = {}) {
   return { store, logs };
 }
 
-module.exports = defineCases({
-  description: 'Trial-lapse sweep: the staleness guard and its write are one transaction',
-  type: 'group',
-  timeout: 30000,
+describe('Trial-lapse sweep: the staleness guard and its write are one transaction', () => {
+  test('a-write-in-the-same-second-as-the-read-counts-as-newer', async () => {
+    // The guard's whole predicate, at the resolution the stamps actually carry.
+    // A strict `>` answers false on the equal case, so the sweep would call a
+    // webhook from its own second "older" and write over it.
+    assert.strictEqual(isNewerThanSweep(1000, 1000), true, 'a write inside the sweep read\'s own second is NEWER, not older');
+    assert.strictEqual(isNewerThanSweep(1001, 1000), true, 'a later write is newer');
+    assert.strictEqual(isNewerThanSweep(999, 1000), false, 'a write from before the read is genuinely older');
+    assert.strictEqual(isNewerThanSweep(0, 1000), false, 'a subscription nobody has stamped is not newer');
+    assert.strictEqual(isNewerThanSweep(undefined, 1000), false, 'an unstamped subscription reads as 0, not NaN');
+  });
 
-  tests: [
-    {
-      name: 'a-write-in-the-same-second-as-the-read-counts-as-newer',
+  test('an-uncontended-candidate-still-lapses', async () => {
+    const { store } = await runSweep({ user: candidate() });
+    const swept = store.get(`users/${UID}`);
 
-      async run() {
-        // The guard's whole predicate, at the resolution the stamps actually carry.
-        // Under the strict `>` this replaced, the equal case answered false — the
-        // sweep called a webhook from its own second "older" and wrote over it.
-        expect(isNewerThanSweep(1000, 1000), 'a write inside the sweep read\'s own second is NEWER, not older').toBe(true);
-        expect(isNewerThanSweep(1001, 1000), 'a later write is newer').toBe(true);
-        expect(isNewerThanSweep(999, 1000), 'a write from before the read is genuinely older').toBe(false);
-        expect(isNewerThanSweep(0, 1000), 'a subscription nobody has stamped is not newer').toBe(false);
-        expect(isNewerThanSweep(undefined, 1000), 'an unstamped subscription reads as 0, not NaN').toBe(false);
-      },
-    },
+    assert.strictEqual(swept.subscription.trial.outcome, 'lapsed', 'the provider has no such subscription, so the trial lapsed');
+    assert.strictEqual(swept.subscription.status, 'cancelled', 'a lapsed trial ends cancelled');
+    assert.strictEqual(swept.subscription.product.id, 'basic', 'a lapsed trial ends on basic');
+  });
 
-    {
-      name: 'an-uncontended-candidate-still-lapses',
+  test('a-webhook-landing-between-the-guard-and-the-write-is-never-clobbered', async () => {
+    // The window the transaction closes: the sweep re-reads a candidate that is
+    // still a candidate, and the provider's own trial-end webhook commits before
+    // the sweep's write goes out. Written THROUGH the stand-in, so the document
+    // version moves and the transaction is genuinely contended.
+    let contended = false;
 
-      async run() {
-        const { store } = await runSweep({ user: candidate() });
-        const swept = store.get(`users/${UID}`);
+    const { store, logs } = await runSweep({
+      user: candidate(),
+      onRead: (path, { write }) => {
+        if (contended || path !== `users/${UID}`) {
+          return;
+        }
 
-        expect(swept.subscription.trial.outcome, 'the provider has no such subscription — the trial lapsed').toBe('lapsed');
-        expect(swept.subscription.status, 'a lapsed trial ends cancelled').toBe('cancelled');
-        expect(swept.subscription.product.id, 'a lapsed trial ends on basic').toBe('basic');
-      },
-    },
+        contended = true;
 
-    {
-      name: 'a-webhook-landing-between-the-guard-and-the-write-is-never-clobbered',
-
-      async run() {
-        // The window the transaction closes: the sweep re-reads a candidate that is
-        // still a candidate, and the provider's own trial-end webhook commits before
-        // the sweep's write goes out. Written THROUGH the stand-in, so the document
-        // version moves and the transaction is genuinely contended.
-        let contended = false;
-
-        const { store, logs } = await runSweep({
-          user: candidate(),
-          onRead: (path, { write }) => {
-            if (contended || path !== `users/${UID}`) {
-              return;
-            }
-
-            contended = true;
-
-            // What the webhook pipeline writes when it converts the trial itself:
-            // the term moved out past the trial end, and the write is stamped.
-            write(path, {
-              subscription: {
-                status: 'active',
-                product: { id: 'premium', name: 'Premium' },
-                expires: stamp(Math.floor(Date.now() / 1000) + 25 * DAY),
-                payment: { updatedBy: { date: stamp(Math.floor(Date.now() / 1000) + 5) } },
-              },
-            }, { merge: true });
+        // What the webhook pipeline writes when it converts the trial itself:
+        // the term moved out past the trial end, and the write is stamped.
+        write(path, {
+          subscription: {
+            status: 'active',
+            product: { id: 'premium', name: 'Premium' },
+            expires: stamp(Math.floor(Date.now() / 1000) + 25 * DAY),
+            payment: { updatedBy: { date: stamp(Math.floor(Date.now() / 1000) + 5) } },
           },
-        });
-
-        const swept = store.get(`users/${UID}`);
-
-        expect(contended, 'the contending write must actually have run — otherwise this proves nothing').toBeTruthy();
-        expect(swept.subscription.status, 'the webhook\'s state survives: the subscriber is still active').toBe('active');
-        expect(swept.subscription.product.id, 'the webhook\'s product survives — the sweep did not reset it to basic').toBe('premium');
-        expect(swept.subscription.trial.outcome, 'and no lapse was stamped over it').toBe(undefined);
-        expect(logs.some((line) => line.includes('a newer subscription write landed')), `the re-run must SAY it skipped on staleness, got: ${logs.join(' | ')}`).toBeTruthy();
+        }, { merge: true });
       },
-    },
-  ],
+    });
+
+    const swept = store.get(`users/${UID}`);
+
+    assert.ok(contended, 'the contending write must actually have run, otherwise this proves nothing');
+    assert.strictEqual(swept.subscription.status, 'active', 'the webhook\'s state survives: the subscriber is still active');
+    assert.strictEqual(swept.subscription.product.id, 'premium', 'the webhook\'s product survives: the sweep did not reset it to basic');
+    assert.strictEqual(swept.subscription.trial.outcome, undefined, 'and no lapse was stamped over it');
+    assert.ok(logs.some((line) => line.includes('a newer subscription write landed')), `the re-run must SAY it skipped on staleness, got: ${logs.join(' | ')}`);
+  });
 });

@@ -5,7 +5,8 @@
 const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
 
 const FIXTURE_INVOICE = require('../../../fixtures/chargebee/invoice-one-time.json');
-const defineCases = require('../../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const MOCK_CONFIG = {
   payment: {
@@ -23,126 +24,82 @@ function toUnifiedOneTime(rawResource, options) {
   return Chargebee.toUnifiedOneTime(rawResource, { config: MOCK_CONFIG, ...options });
 }
 
-module.exports = defineCases({
-  description: 'Chargebee toUnifiedOneTime() transformation',
-  type: 'group',
+describe('Chargebee toUnifiedOneTime() transformation', () => {
+  test('status-paid-to-completed', async () => {
+    const result = toUnifiedOneTime({ status: 'paid' });
+    assert.strictEqual(result.status, 'completed', 'paid → completed');
+  });
 
-  tests: [
-    {
-      name: 'status-paid-to-completed',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ status: 'paid' });
-        expect(result.status, 'paid → completed').toBe('completed');
-      },
-    },
+  test('status-not-paid-to-failed', async () => {
+    const result = toUnifiedOneTime({ status: 'not_paid' });
+    assert.strictEqual(result.status, 'failed', 'not_paid → failed');
+  });
 
-    {
-      name: 'status-not-paid-to-failed',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ status: 'not_paid' });
-        expect(result.status, 'not_paid → failed').toBe('failed');
-      },
-    },
+  test('status-payment-due-to-failed', async () => {
+    const result = toUnifiedOneTime({ status: 'payment_due' });
+    assert.strictEqual(result.status, 'failed', 'payment_due → failed');
+  });
 
-    {
-      name: 'status-payment-due-to-failed',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ status: 'payment_due' });
-        expect(result.status, 'payment_due → failed').toBe('failed');
-      },
-    },
+  test('status-unknown-passthrough', async () => {
+    const result = toUnifiedOneTime({ status: 'pending' });
+    assert.strictEqual(result.status, 'pending', 'Other statuses pass through');
+  });
 
-    {
-      name: 'status-unknown-passthrough',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ status: 'pending' });
-        expect(result.status, 'Other statuses pass through').toBe('pending');
-      },
-    },
+  test('provider-always-chargebee', async () => {
+    const result = toUnifiedOneTime({});
+    assert.strictEqual(result.payment.provider, 'chargebee', 'Provider should be chargebee');
+  });
 
-    {
-      name: 'provider-always-chargebee',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({});
-        expect(result.payment.provider, 'Provider should be chargebee').toBe('chargebee');
-      },
-    },
+  test('resource-id-from-invoice-id', async () => {
+    const result = toUnifiedOneTime({ id: 'inv_123' });
+    assert.strictEqual(result.payment.resourceId, 'inv_123', 'resourceId from invoice id');
+  });
 
-    {
-      name: 'resource-id-from-invoice-id',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ id: 'inv_123' });
-        expect(result.payment.resourceId, 'resourceId from invoice id').toBe('inv_123');
-      },
-    },
+  test('order-id-from-meta-data', async () => {
+    const result = toUnifiedOneTime({ meta_data: '{"orderId":"1234-5678-9012"}' });
+    assert.strictEqual(result.payment.orderId, '1234-5678-9012', 'orderId from meta_data');
+  });
 
-    {
-      name: 'order-id-from-meta-data',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ meta_data: '{"orderId":"1234-5678-9012"}' });
-        expect(result.payment.orderId, 'orderId from meta_data').toBe('1234-5678-9012');
-      },
-    },
+  test('order-id-from-cf-legacy', async () => {
+    const result = toUnifiedOneTime({ cf_clientorderid: 'legacy-order' });
+    assert.strictEqual(result.payment.orderId, 'legacy-order', 'orderId from cf_clientorderid');
+  });
 
-    {
-      name: 'order-id-from-cf-legacy',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ cf_clientorderid: 'legacy-order' });
-        expect(result.payment.orderId, 'orderId from cf_clientorderid').toBe('legacy-order');
-      },
-    },
+  test('product-resolves-from-meta-data', async () => {
+    const result = toUnifiedOneTime({
+      meta_data: '{"productId":"credits-100"}',
+      status: 'paid',
+    });
+    assert.strictEqual(result.product.id, 'credits-100', 'Product resolved from meta_data');
+    assert.strictEqual(result.product.name, '100 Credits', 'Product name resolved');
+  });
 
-    {
-      name: 'product-resolves-from-meta-data',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({
-          meta_data: '{"productId":"credits-100"}',
-          status: 'paid',
-        });
-        expect(result.product.id, 'Product resolved from meta_data').toBe('credits-100');
-        expect(result.product.name, 'Product name resolved').toBe('100 Credits');
-      },
-    },
+  test('product-unknown-when-no-meta-data', async () => {
+    const result = toUnifiedOneTime({});
+    assert.strictEqual(result.product.id, 'unknown', 'No productId → unknown');
+  });
 
-    {
-      name: 'product-unknown-when-no-meta-data',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({});
-        expect(result.product.id, 'No productId → unknown').toBe('unknown');
-      },
-    },
+  test('event-metadata-passed-through', async () => {
+    const result = toUnifiedOneTime({}, { eventName: 'invoice_generated', eventId: 'ev_inv' });
+    assert.strictEqual(result.payment.updatedBy.event.name, 'invoice_generated', 'Event name');
+    assert.strictEqual(result.payment.updatedBy.event.id, 'ev_inv', 'Event ID');
+  });
 
-    {
-      name: 'event-metadata-passed-through',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({}, { eventName: 'invoice_generated', eventId: 'ev_inv' });
-        expect(result.payment.updatedBy.event.name, 'Event name').toBe('invoice_generated');
-        expect(result.payment.updatedBy.event.id, 'Event ID').toBe('ev_inv');
-      },
-    },
+  test('fixture-invoice-one-time', async () => {
+    const result = toUnifiedOneTime(FIXTURE_INVOICE);
+    assert.strictEqual(result.status, 'completed', 'Fixture paid → completed');
+    assert.strictEqual(result.payment.provider, 'chargebee', 'Provider is chargebee');
+    assert.strictEqual(result.payment.resourceId, FIXTURE_INVOICE.id, 'Resource ID matches fixture');
+    assert.strictEqual(result.payment.orderId, '6789-0123-4567', 'Order ID from meta_data');
+    assert.strictEqual(result.product.id, 'credits-100', 'Product from meta_data productId');
+  });
 
-    {
-      name: 'fixture-invoice-one-time',
-      async run({ expect }) {
-        const result = toUnifiedOneTime(FIXTURE_INVOICE);
-        expect(result.status, 'Fixture paid → completed').toBe('completed');
-        expect(result.payment.provider, 'Provider is chargebee').toBe('chargebee');
-        expect(result.payment.resourceId, 'Resource ID matches fixture').toBe(FIXTURE_INVOICE.id);
-        expect(result.payment.orderId, 'Order ID from meta_data').toBe('6789-0123-4567');
-        expect(result.product.id, 'Product from meta_data productId').toBe('credits-100');
-      },
-    },
-
-    {
-      name: 'unified-shape-complete',
-      async run({ expect }) {
-        const result = toUnifiedOneTime(FIXTURE_INVOICE);
-        expect(result.product, 'Should have product').toBeTruthy();
-        expect(result.status, 'Should have status').toBeTruthy();
-        expect(result.payment, 'Should have payment').toBeTruthy();
-        expect(result.payment.updatedBy, 'Should have updatedBy').toBeTruthy();
-        expect(result.payment.updatedBy.date, 'Should have updatedBy.date').toBeTruthy();
-      },
-    },
-  ],
+  test('unified-shape-complete', async () => {
+    const result = toUnifiedOneTime(FIXTURE_INVOICE);
+    assert.ok(result.product, 'Should have product');
+    assert.ok(result.status, 'Should have status');
+    assert.ok(result.payment, 'Should have payment');
+    assert.ok(result.payment.updatedBy, 'Should have updatedBy');
+    assert.ok(result.payment.updatedBy.date, 'Should have updatedBy.date');
+  });
 });

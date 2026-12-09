@@ -15,129 +15,119 @@
  * If no such product exists, the test skips gracefully.
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Payment journey: webhook with legacy product ID → correct product resolution',
-  type: 'suite',
-  timeout: 30000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+describe('Payment journey: webhook with legacy product ID → correct product resolution', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      name: 'find-product-with-legacy-ids',
-      async run({ accounts, expect, state, config }) {
-        const uid = accounts['journey-payments-legacy-product'].uid;
-        state.uid = uid;
+  test('find-product-with-legacy-ids', step(async () => {
+    const { accounts, config } = await emulator();
+    const uid = accounts['journey-payments-legacy-product'].uid;
+    state.uid = uid;
 
-        // Find a paid product that has legacy Stripe product IDs configured
-        const productWithLegacy = config.payment?.products?.find(
-          p => p.id !== 'basic'
-            && p.prices?.monthly
-            && p.stripe?.legacyProductIds?.length > 0,
-        );
+    // Find a paid product that has legacy Stripe product IDs configured
+    const productWithLegacy = config.payment?.products?.find(
+      p => p.id !== 'basic'
+        && p.prices?.monthly
+        && p.stripe?.legacyProductIds?.length > 0,
+    );
 
-        if (!productWithLegacy) {
-          state.skip = true;
-          console.log('No product with stripe.legacyProductIds found in config — skipping legacy product ID test');
-          return;
-        }
+    if (!productWithLegacy) {
+      state.skip = true;
+      console.log('No product with stripe.legacyProductIds found in config, skipping legacy product ID test');
+      return;
+    }
 
-        state.skip = false;
-        state.productId = productWithLegacy.id;
-        state.productName = productWithLegacy.name;
-        state.currentStripeProductId = productWithLegacy.stripe.productId;
-        state.legacyStripeProductId = productWithLegacy.stripe.legacyProductIds[0];
+    state.skip = false;
+    state.productId = productWithLegacy.id;
+    state.productName = productWithLegacy.name;
+    state.currentStripeProductId = productWithLegacy.stripe.productId;
+    state.legacyStripeProductId = productWithLegacy.stripe.legacyProductIds[0];
 
-        expect(state.legacyStripeProductId, 'Legacy product ID should exist').toBeTruthy();
-        expect(state.legacyStripeProductId, 'Legacy ID should differ from current ID').not.toBe(state.currentStripeProductId);
+    assert.ok(state.legacyStripeProductId, 'Legacy product ID should exist');
+    assert.notStrictEqual(state.legacyStripeProductId, state.currentStripeProductId, 'Legacy ID should differ from current ID');
+  }));
+
+  test('send-webhook-with-legacy-product-id', step(async () => {
+    const { http, config } = await emulator();
+    if (state.skip) {
+      return;
+    }
+
+    const futureDate = new Date();
+    futureDate.setMonth(futureDate.getMonth() + 1);
+
+    state.legacyEventId = `_test-evt-journey-legacy-prod-${Date.now()}`;
+    state.subscriptionId = `sub_test_legacy_${Date.now()}`;
+
+    // Send a subscription created webhook with the LEGACY product ID
+    // This simulates an existing subscriber whose Stripe subscription still
+    // references the old product ID from before migration
+    const response = await http.as('none').post(`omega/payments/webhook?provider=test&key=${config.webhookKey}`, {
+      id: state.legacyEventId,
+      type: 'customer.subscription.created',
+      data: {
+        object: {
+          id: state.subscriptionId,
+          object: 'subscription',
+          status: 'active',
+          metadata: { uid: state.uid },
+          cancel_at_period_end: false,
+          canceled_at: null,
+          current_period_end: Math.floor(futureDate.getTime() / 1000),
+          current_period_start: Math.floor(Date.now() / 1000),
+          start_date: Math.floor(Date.now() / 1000),
+          trial_start: null,
+          trial_end: null,
+          // KEY: use the LEGACY product ID, not the current one
+          plan: { product: state.legacyStripeProductId, interval: 'month' },
+        },
       },
-    },
+    });
 
-    {
-      name: 'send-webhook-with-legacy-product-id',
-      async run({ http, expect, state, config }) {
-        if (state.skip) {
-          return;
-        }
+    assertSuccess(response, 'Webhook with legacy product ID should be accepted');
+  }));
 
-        const futureDate = new Date();
-        futureDate.setMonth(futureDate.getMonth() + 1);
+  test('legacy-product-resolved-correctly', step(async (t) => {
+    const { firestore } = await emulator();
+    if (state.skip) {
+      return;
+    }
 
-        state.legacyEventId = `_test-evt-journey-legacy-prod-${Date.now()}`;
-        state.subscriptionId = `sub_test_legacy_${Date.now()}`;
+    // Wait for webhook to complete
+    await t.waitFor(async () => {
+      const doc = await firestore.get(`payments-webhooks/${state.legacyEventId}`);
+      assert.ok(doc?.status === 'completed' || doc?.status === 'failed');
+    }, { timeout: 15000, interval: 500 });
 
-        // Send a subscription created webhook with the LEGACY product ID
-        // This simulates an existing subscriber whose Stripe subscription still
-        // references the old product ID from before migration
-        const response = await http.as('none').post(`omega/payments/webhook?provider=test&key=${config.webhookKey}`, {
-          id: state.legacyEventId,
-          type: 'customer.subscription.created',
-          data: {
-            object: {
-              id: state.subscriptionId,
-              object: 'subscription',
-              status: 'active',
-              metadata: { uid: state.uid },
-              cancel_at_period_end: false,
-              canceled_at: null,
-              current_period_end: Math.floor(futureDate.getTime() / 1000),
-              current_period_start: Math.floor(Date.now() / 1000),
-              start_date: Math.floor(Date.now() / 1000),
-              trial_start: null,
-              trial_end: null,
-              // KEY: use the LEGACY product ID, not the current one
-              plan: { product: state.legacyStripeProductId, interval: 'month' },
-            },
-          },
-        });
+    const webhookDoc = await firestore.get(`payments-webhooks/${state.legacyEventId}`);
+    assert.strictEqual(webhookDoc.status, 'completed', 'Webhook should complete successfully');
+    assert.strictEqual(webhookDoc.transition, 'new-subscription', 'Transition should be new-subscription');
 
-        expect(response, 'Webhook with legacy product ID should be accepted').toBeSuccess();
-      },
-    },
+    // Core assertion: the legacy product ID resolved to the correct current product
+    const userDoc = await firestore.get(`users/${state.uid}`);
+    assert.strictEqual(userDoc.subscription.product.id, state.productId, `Legacy product ID "${state.legacyStripeProductId}" should resolve to "${state.productId}" (not "basic")`);
+    assert.strictEqual(userDoc.subscription.status, 'active', 'Status should be active');
+    assert.strictEqual(userDoc.subscription.payment.provider, 'test', 'Provider should be test');
+  }));
 
-    {
-      name: 'legacy-product-resolved-correctly',
-      async run({ firestore, expect, state, waitFor }) {
-        if (state.skip) {
-          return;
-        }
+  test('order-doc-has-correct-product', step(async () => {
+    const { firestore } = await emulator();
+    if (state.skip) {
+      return;
+    }
 
-        // Wait for webhook to complete
-        await waitFor(async () => {
-          const doc = await firestore.get(`payments-webhooks/${state.legacyEventId}`);
-          return doc?.status === 'completed' || doc?.status === 'failed';
-        }, 15000, 500);
+    // Find the order doc: a legacy webhook may not have an orderId from metadata,
+    // so look it up by resourceId
+    const orderQuery = await firestore.query('payments-orders', {
+      where: [{ field: 'resourceId', op: '==', value: state.subscriptionId }],
+      limit: 1,
+    });
 
-        const webhookDoc = await firestore.get(`payments-webhooks/${state.legacyEventId}`);
-        expect(webhookDoc.status, 'Webhook should complete successfully').toBe('completed');
-        expect(webhookDoc.transition, 'Transition should be new-subscription').toBe('new-subscription');
-
-        // Core assertion: the legacy product ID resolved to the correct current product
-        const userDoc = await firestore.get(`users/${state.uid}`);
-        expect(userDoc.subscription.product.id, `Legacy product ID "${state.legacyStripeProductId}" should resolve to "${state.productId}" (not "basic")`).toBe(state.productId);
-        expect(userDoc.subscription.status, 'Status should be active').toBe('active');
-        expect(userDoc.subscription.payment.provider, 'Provider should be test').toBe('test');
-      },
-    },
-
-    {
-      name: 'order-doc-has-correct-product',
-      async run({ firestore, expect, state }) {
-        if (state.skip) {
-          return;
-        }
-
-        // Find the order doc — legacy webhook may not have an orderId from metadata,
-        // so look it up by resourceId
-        const orderQuery = await firestore.query('payments-orders', {
-          where: [{ field: 'resourceId', op: '==', value: state.subscriptionId }],
-          limit: 1,
-        });
-
-        if (orderQuery && orderQuery.length > 0) {
-          const orderDoc = orderQuery[0];
-          expect(orderDoc.unified?.product?.id, `Order unified product should be "${state.productId}"`).toBe(state.productId);
-        }
-      },
-    },
-  ],
+    if (orderQuery && orderQuery.length > 0) {
+      const orderDoc = orderQuery[0];
+      assert.strictEqual(orderDoc.unified?.product?.id, state.productId, `Order unified product should be "${state.productId}"`);
+    }
+  }));
 });

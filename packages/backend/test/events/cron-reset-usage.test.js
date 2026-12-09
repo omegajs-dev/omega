@@ -17,11 +17,11 @@
  * collection walk and the document write, and both are recorded here rather
  * than performed — which is what makes the resulting patch assertable.
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
 
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const resetUsage = loadHandler(require.resolve('../../dist/omega/events/cron/daily/reset-usage.js'));
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const CATALOG = {
   saves: { name: 'Saves', usage: {} },
@@ -66,47 +66,30 @@ async function runCron() {
   return { writes, usage };
 }
 
-module.exports = defineCases({
-  description: 'Daily usage reset cron',
-  type: 'group',
+describe('Daily usage reset cron', () => {
+  test('every counter block resets — a counter the catalog never defined included', async () => {
+    const { writes } = await runCron();
 
-  tests: [
-    {
-      name: 'every counter block resets — a counter the catalog never defined included',
+    assert.strictEqual(writes.length, 1, 'one write per user, however many counters moved');
 
-      async run() {
-        const { writes } = await runCron();
+    const written = writes[0].usage;
 
-        expect(writes.length, 'one write per user, however many counters moved').toBe(1);
+    assert.strictEqual(written.saves.daily, 0, 'the catalog feature reset');
+    assert.strictEqual(written['email-preferences'].daily, 0, 'and so did the framework gate the catalog never defines, the counter that used to grow forever');
+  });
 
-        const written = writes[0].usage;
+  test('the month counter survives a day that is not the 1st', async () => {
+    const { writes } = await runCron();
+    const written = writes[0].usage;
+    const isFirst = new Date().getDate() === 1;
 
-        expect(written.saves.daily, 'the catalog feature reset').toBe(0);
-        expect(written['email-preferences'].daily, 'and so did the framework gate the catalog never defines — the counter that used to grow forever').toBe(0);
-      },
-    },
+    assert.strictEqual(written.saves.monthly, isFirst ? 0 : 40, 'the month resets on the 1st and only then');
+    assert.strictEqual(written.saves.total, 900, 'the all-time counter never resets');
+  });
 
-    {
-      name: 'the month counter survives a day that is not the 1st',
+  test('overrides are never touched — a reset is not a revoke', async () => {
+    const { writes } = await runCron();
 
-      async run() {
-        const { writes } = await runCron();
-        const written = writes[0].usage;
-        const isFirst = new Date().getDate() === 1;
-
-        expect(written.saves.monthly, 'the month resets on the 1st and only then').toBe(isFirst ? 0 : 40);
-        expect(written.saves.total, 'the all-time counter never resets').toBe(900);
-      },
-    },
-
-    {
-      name: 'overrides are never touched — a reset is not a revoke',
-
-      async run() {
-        const { writes } = await runCron();
-
-        expect(writes[0].usage.overrides, 'the granted credits survive the sweep').toEqual({ saves: 500 });
-      },
-    },
-  ],
+    assert.deepStrictEqual(writes[0].usage.overrides, { saves: 500 }, 'the granted credits survive the sweep');
+  });
 });

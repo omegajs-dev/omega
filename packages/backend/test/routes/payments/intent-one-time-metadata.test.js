@@ -11,12 +11,11 @@
  * The SDK is the one thing stubbed: creating a session needs a live Stripe
  * account. The price lookup, the customer resolution and the session params
  * themselves are the real code paths.
- *
- * Run: npx omega test backend:routes/payments/intent-one-time-metadata
  */
 const StripeLib = require('../../../dist/omega/libraries/payment/providers/stripe.js');
 const stripeIntent = require('../../../dist/omega/routes/payments/intent/providers/stripe.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-intent-metadata-uid';
 const ORDER_ID = '1212-3434-5656';
@@ -88,35 +87,21 @@ async function createOneTimeIntent() {
   return captured.params;
 }
 
-module.exports = defineCases({
-  description: 'Payment intent: one-time charge metadata',
-  type: 'group',
-  timeout: 15000,
+describe('Payment intent: one-time charge metadata', () => {
+  test('stamps-the-product-on-the-payment-intent', async () => {
+    const params = await createOneTimeIntent();
 
-  tests: [
-    {
-      name: 'stamps-the-product-on-the-payment-intent',
-      auth: 'none',
-      async run({ expect }) {
-        const params = await createOneTimeIntent();
+    assert.strictEqual(params.mode, 'payment', 'A one-time product checks out in payment mode');
+    assert.strictEqual(params.payment_intent_data.metadata.productId, ONE_TIME_PRODUCT.id, 'The charge must be able to say what was bought');
+    assert.strictEqual(params.payment_intent_data.metadata.uid, UID, 'The uid stays on the charge');
+    assert.strictEqual(params.payment_intent_data.metadata.orderId, ORDER_ID, 'The orderId stays on the charge');
+  });
 
-        expect(params.mode, 'A one-time product checks out in payment mode').toBe('payment');
-        expect(params.payment_intent_data.metadata.productId, 'The charge must be able to say what was bought').toBe(ONE_TIME_PRODUCT.id);
-        expect(params.payment_intent_data.metadata.uid, 'The uid stays on the charge').toBe(UID);
-        expect(params.payment_intent_data.metadata.orderId, 'The orderId stays on the charge').toBe(ORDER_ID);
-      },
-    },
+  test('the-session-metadata-is-unchanged', async () => {
+    const params = await createOneTimeIntent();
 
-    {
-      name: 'the-session-metadata-is-unchanged',
-      auth: 'none',
-      async run({ expect }) {
-        const params = await createOneTimeIntent();
-
-        expect(params.metadata.productId, 'The session still carries the product').toBe(ONE_TIME_PRODUCT.id);
-        expect(params.metadata.uid, 'The session still carries the uid').toBe(UID);
-        expect(params.metadata.orderId, 'The session still carries the orderId').toBe(ORDER_ID);
-      },
-    },
-  ],
+    assert.strictEqual(params.metadata.productId, ONE_TIME_PRODUCT.id, 'The session still carries the product');
+    assert.strictEqual(params.metadata.uid, UID, 'The session still carries the uid');
+    assert.strictEqual(params.metadata.orderId, ORDER_ID, 'The session still carries the orderId');
+  });
 });

@@ -5,206 +5,142 @@
  * DELETE signs out all sessions (revokes refresh tokens and clears session data)
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'User sessions (get and sign-out)',
-  type: 'group',
-  tests: [
-    // --- GET /user/sessions tests ---
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+describe('User sessions (get and sign-out)', () => {
+  // --- GET /user/sessions tests ---
+  // Test 1: Authenticated user can get sessions
+  test('get-authenticated-user-succeeds', async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.get('omega/user/sessions', {});
 
-    // Test 1: Authenticated user can get sessions
-    {
-      name: 'get-authenticated-user-succeeds',
-      auth: 'basic',
-      timeout: 15000,
+    assertSuccess(response, 'Get active sessions should succeed for authenticated user');
+    assert.strictEqual(typeof response.data, 'object', 'Response data should be an object');
+  });
 
-      async run({ http, expect }) {
-        const response = await http.get('omega/user/sessions', {});
+  // Test 2: Default session id is 'app'
+  test('get-default-session-is-app', async () => {
+    const http = (await emulator()).http.as('basic');
+    // With no id specified, should query sessions/app
+    const response = await http.get('omega/user/sessions', {});
 
-        expect(response, 'Get active sessions should succeed for authenticated user').toBeSuccess();
-        expect(typeof response.data === 'object', 'Response data should be an object').toBeTruthy();
-      },
-    },
+    assertSuccess(response, 'Get active sessions should succeed');
+    // Response is an object (may be empty if no sessions)
+    assert.notStrictEqual(response.data, undefined, 'Response should have data');
+  });
 
-    // Test 2: Default session id is 'app'
-    {
-      name: 'get-default-session-is-app',
-      auth: 'basic',
-      timeout: 15000,
+  // Test 3: Custom session id
+  test('get-custom-session-id', async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.get('omega/user/sessions', {
+      id: 'custom-session-type',
+    });
 
-      async run({ http, expect }) {
-        // With no id specified, should query sessions/app
-        const response = await http.get('omega/user/sessions', {});
+    assertSuccess(response, 'Get active sessions with custom id should succeed');
+    assert.strictEqual(typeof response.data, 'object', 'Response data should be an object');
+  });
 
-        expect(response, 'Get active sessions should succeed').toBeSuccess();
-        // Response is an object (may be empty if no sessions)
-        expect(response.data !== undefined, 'Response should have data').toBeTruthy();
-      },
-    },
+  // Test 4: Empty sessions returns empty object
+  test('get-no-sessions-returns-empty', async () => {
+    const http = (await emulator()).http.as('basic');
+    // Query a session type that definitely doesn't exist
+    const response = await http.get('omega/user/sessions', {
+      id: 'nonexistent-session-type-12345',
+    });
 
-    // Test 3: Custom session id
-    {
-      name: 'get-custom-session-id',
-      auth: 'basic',
-      timeout: 15000,
+    assertSuccess(response, 'Get sessions for empty type should succeed');
+    assert.strictEqual(Object.keys(response.data).length, 0, 'Empty session type should return empty object');
+  });
 
-      async run({ http, expect }) {
-        const response = await http.get('omega/user/sessions', {
-          id: 'custom-session-type',
-        });
+  // Test 5: The seeded persona's own devices come back
+  test('get-returns-the-personas-seeded-sessions', async () => {
+    const { accounts } = await emulator();
+    const http = (await emulator()).http.as('premium-active');
+    const response = await http.get('omega/user/sessions', {});
 
-        expect(response, 'Get active sessions with custom id should succeed').toBeSuccess();
-        expect(typeof response.data === 'object', 'Response data should be an object').toBeTruthy();
-      },
-    },
+    assertSuccess(response, 'Get active sessions should succeed');
 
-    // Test 4: Empty sessions returns empty object
-    {
-      name: 'get-no-sessions-returns-empty',
-      auth: 'basic',
-      timeout: 15000,
+    // The boot seed writes these into the Realtime Database from OUTSIDE the
+    // functions runtime, so this is also the proof it wrote the namespace
+    // this route reads (src/test/session-fixtures.js sessionsDatabase).
+    const sessions = response.data || {};
+    const ids = Object.keys(sessions).filter((id) => id.startsWith('_test-session-premium-active-'));
 
-      async run({ http, expect }) {
-        // Query a session type that definitely doesn't exist
-        const response = await http.get('omega/user/sessions', {
-          id: 'nonexistent-session-type-12345',
-        });
+    assert.ok(ids.length >= 2, `The Premium persona is seeded as signed in on several devices, so its sessions must come back (got ${Object.keys(sessions).length} session(s))`);
 
-        expect(response, 'Get sessions for empty type should succeed').toBeSuccess();
-        expect(Object.keys(response.data).length === 0, 'Empty session type should return empty object').toBeTruthy();
-      },
-    },
+    for (const id of ids) {
+      assert.strictEqual(sessions[id].uid, accounts['premium-active'].uid, `Session ${id} should belong to the persona`);
+      assert.ok(sessions[id].platform, `Session ${id} should name its platform`);
+      assert.ok(sessions[id].timestampUNIX > 0, `Session ${id} should record its last check-in`);
+    }
+  });
 
-    // Test 5: The seeded persona's own devices come back (#343)
-    {
-      name: 'get-returns-the-personas-seeded-sessions',
-      auth: 'premium-active',
-      timeout: 15000,
+  // Test 6: Admin can get sessions
+  test('get-admin-succeeds', async () => {
+    const http = (await emulator()).http.as('admin');
+    const response = await http.get('omega/user/sessions', {});
 
-      async run({ http, expect, accounts }) {
-        const response = await http.get('omega/user/sessions', {});
+    assertSuccess(response, 'Get active sessions should succeed for admin');
+  });
 
-        expect(response, 'Get active sessions should succeed').toBeSuccess();
+  // Test 7: Unauthenticated GET request fails
+  test('get-unauthenticated-rejected', async () => {
+    const { http } = await emulator();
+    const response = await http.get('omega/user/sessions', {});
 
-        // The boot seed writes these into the Realtime Database from OUTSIDE the
-        // functions runtime, so this is also the proof it wrote the namespace
-        // this route reads (src/test/test-accounts.js sessionsDatabase).
-        const sessions = response.data || {};
-        const ids = Object.keys(sessions).filter((id) => id.startsWith('_test-session-premium-active-'));
+    assertError(response, 401, 'Get active sessions should fail without authentication');
+  });
 
-        expect(ids.length >= 2, `The Premium persona is seeded as signed in on several devices, so its sessions must come back (got ${Object.keys(sessions).length} session(s))`).toBeTruthy();
+  // --- DELETE /user/sessions tests ---
+  // Test 8: Authenticated user can sign out all sessions
+  test('delete-authenticated-user-succeeds', async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.delete('omega/user/sessions', {});
 
-        for (const id of ids) {
-          expect(sessions[id].uid, `Session ${id} should belong to the persona`).toBe(accounts['premium-active'].uid);
-          expect(sessions[id].platform, `Session ${id} should name its platform`).toBeTruthy();
-          expect(sessions[id].timestampUNIX > 0, `Session ${id} should record its last check-in`).toBeTruthy();
-        }
-      },
-    },
+    assertSuccess(response, 'Sign out all sessions should succeed for authenticated user');
+    assert.notStrictEqual(response.data.sessions, undefined, 'Response should contain sessions count');
+    assert.notStrictEqual(response.data.message, undefined, 'Response should contain message');
+    assert.strictEqual(typeof response.data.sessions, 'number', 'sessions should be a number');
+    assert.ok(response.data.sessions >= 0, 'sessions count should be non-negative');
+  });
 
-    // Test 6: Admin can get sessions
-    {
-      name: 'get-admin-succeeds',
-      auth: 'admin',
-      timeout: 15000,
+  // Test 9: Custom session id for delete
+  test('delete-custom-session-id', async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.delete('omega/user/sessions', {
+      id: 'custom-session-type',
+    });
 
-      async run({ http, expect }) {
-        const response = await http.get('omega/user/sessions', {});
+    assertSuccess(response, 'Sign out with custom session id should succeed');
+    assert.notStrictEqual(response.data.sessions, undefined, 'Response should contain sessions count');
+  });
 
-        expect(response, 'Get active sessions should succeed for admin').toBeSuccess();
-      },
-    },
+  // Test 10: Premium user can sign out all sessions
+  // Note: admin key admin doesn't have auth.uid, so we test with premium user instead
+  test('delete-premium-user-succeeds', async () => {
+    const http = (await emulator()).http.as('premium-active');
+    const response = await http.delete('omega/user/sessions', {});
 
-    // Test 7: Unauthenticated GET request fails
-    {
-      name: 'get-unauthenticated-rejected',
-      auth: 'none',
-      timeout: 15000,
+    assertSuccess(response, 'Sign out all sessions should succeed for premium user');
+    assert.notStrictEqual(response.data.sessions, undefined, 'Response should contain sessions count');
+  });
 
-      async run({ http, expect }) {
-        const response = await http.get('omega/user/sessions', {});
+  // Test 11: Multiple calls are idempotent
+  test('delete-idempotent-operation', async () => {
+    const http = (await emulator()).http.as('basic');
+    // Call twice in a row - both should succeed
+    const response1 = await http.delete('omega/user/sessions', {});
+    const response2 = await http.delete('omega/user/sessions', {});
 
-        expect(response, 'Get active sessions should fail without authentication').toBeError(401);
-      },
-    },
+    assertSuccess(response1, 'First sign out should succeed');
+    assertSuccess(response2, 'Second sign out should succeed (idempotent)');
+  });
 
-    // --- DELETE /user/sessions tests ---
+  // Test 12: Unauthenticated DELETE request fails
+  test('delete-unauthenticated-rejected', async () => {
+    const { http } = await emulator();
+    const response = await http.delete('omega/user/sessions', {});
 
-    // Test 8: Authenticated user can sign out all sessions
-    {
-      name: 'delete-authenticated-user-succeeds',
-      auth: 'basic',
-      timeout: 30000, // Longer timeout due to session cleanup
-
-      async run({ http, expect }) {
-        const response = await http.delete('omega/user/sessions', {});
-
-        expect(response, 'Sign out all sessions should succeed for authenticated user').toBeSuccess();
-        expect(response, 'Response should contain sessions count').toHaveProperty('data.sessions');
-        expect(response, 'Response should contain message').toHaveProperty('data.message');
-        expect(typeof response.data.sessions === 'number', 'sessions should be a number').toBeTruthy();
-        expect(response.data.sessions >= 0, 'sessions count should be non-negative').toBeTruthy();
-      },
-    },
-
-    // Test 9: Custom session id for delete
-    {
-      name: 'delete-custom-session-id',
-      auth: 'basic',
-      timeout: 30000,
-
-      async run({ http, expect }) {
-        const response = await http.delete('omega/user/sessions', {
-          id: 'custom-session-type',
-        });
-
-        expect(response, 'Sign out with custom session id should succeed').toBeSuccess();
-        expect(response, 'Response should contain sessions count').toHaveProperty('data.sessions');
-      },
-    },
-
-    // Test 10: Premium user can sign out all sessions
-    // Note: admin key admin doesn't have auth.uid, so we test with premium user instead
-    {
-      name: 'delete-premium-user-succeeds',
-      auth: 'premium-active',
-      timeout: 30000,
-
-      async run({ http, expect }) {
-        const response = await http.delete('omega/user/sessions', {});
-
-        expect(response, 'Sign out all sessions should succeed for premium user').toBeSuccess();
-        expect(response, 'Response should contain sessions count').toHaveProperty('data.sessions');
-      },
-    },
-
-    // Test 11: Multiple calls are idempotent
-    {
-      name: 'delete-idempotent-operation',
-      auth: 'basic',
-      timeout: 30000,
-
-      async run({ http, expect }) {
-        // Call twice in a row - both should succeed
-        const response1 = await http.delete('omega/user/sessions', {});
-        const response2 = await http.delete('omega/user/sessions', {});
-
-        expect(response1, 'First sign out should succeed').toBeSuccess();
-        expect(response2, 'Second sign out should succeed (idempotent)').toBeSuccess();
-      },
-    },
-
-    // Test 12: Unauthenticated DELETE request fails
-    {
-      name: 'delete-unauthenticated-rejected',
-      auth: 'none',
-      timeout: 15000,
-
-      async run({ http, expect }) {
-        const response = await http.delete('omega/user/sessions', {});
-
-        expect(response, 'Sign out all sessions should fail without authentication').toBeError(401);
-      },
-    },
-  ],
+    assertError(response, 401, 'Sign out all sessions should fail without authentication');
+  });
 });

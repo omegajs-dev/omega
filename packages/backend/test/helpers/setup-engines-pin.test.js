@@ -8,60 +8,43 @@
  * omega.initialize() version mismatch).
  */
 const path = require('path');
-const os = require('os');
 const fs = require('fs');
 
 const { ensureTargetOffline } = require('./_ensure-target-offline.js');
 const frameworkPackage = require('../../package.json');
-const { withScratchHome } = require('./_scratch-home.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+require('../../dist/vendor/devkit/test/temp-home.js');
+const assert = require('node:assert/strict');
+const { describe, test, writeTree } = require('@omega.js/backend/test');
 
 // ensureTarget() against a bare manifest in a temp dir runs the REAL stamp
 async function runScaffoldPackageJson(manifest) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engines-pin-'));
-  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest, null, 2));
+  const dir = writeTree({ 'package.json': JSON.stringify(manifest, null, 2) }, 'engines-pin-');
 
   await ensureTargetOffline({ projectDir: dir });
 
-  const written = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-  fs.rmSync(dir, { recursive: true, force: true });
-  return written;
+  return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
 }
 
-module.exports = defineCases(withScratchHome({
-  description: 'ensureTarget engines.node pin (framework SSOT, never ambient)',
-  type: 'group',
+describe('ensureTarget engines.node pin (framework SSOT, never ambient)', () => {
+  test('fresh-app-gets-the-framework-pin', async () => {
+    const frameworkMajor = String(parseInt(frameworkPackage.omega.functionsRuntime, 10));
+    const written = await runScaffoldPackageJson({ name: 'pin-test-app' });
 
-  tests: [
-    {
-      name: 'fresh-app-gets-the-framework-pin',
-      async run({ expect }) {
-        const frameworkMajor = String(parseInt(frameworkPackage.omega.functionsRuntime, 10));
-        const written = await runScaffoldPackageJson({ name: 'pin-test-app' });
+    assert.strictEqual(written.engines.node, frameworkMajor, `engines.node must be the framework's pinned runtime (${frameworkMajor}), independent of the node running the scaffold (${process.versions.node})`);
+  });
 
-        expect(written.engines.node, `engines.node must be the framework's pinned runtime (${frameworkMajor}), independent of the node running the scaffold (${process.versions.node})`).toBe(frameworkMajor);
-      },
-    },
+  test('existing-engines-survive-untouched', async () => {
+    const written = await runScaffoldPackageJson({ name: 'pin-test-app', engines: { node: '20' } });
 
-    {
-      name: 'existing-engines-survive-untouched',
-      async run({ expect }) {
-        const written = await runScaffoldPackageJson({ name: 'pin-test-app', engines: { node: '20' } });
+    assert.strictEqual(written.engines.node, '20', 'a consumer-authored engines.node is never overwritten');
+  });
 
-        expect(written.engines.node, 'a consumer-authored engines.node is never overwritten').toBe('20');
-      },
-    },
+  test('nvmrc-lockstep-fix-writes-the-same-major', async () => {
+    // The nvmrc target check heals .nvmrc to `v<engines.node>/*`; with
+    // engines stamped from the framework pin, both files must agree
+    const frameworkMajor = String(parseInt(frameworkPackage.omega.functionsRuntime, 10));
+    const written = await runScaffoldPackageJson({ name: 'pin-test-app' });
 
-    {
-      name: 'nvmrc-lockstep-fix-writes-the-same-major',
-      async run({ expect }) {
-        // The nvmrc target check heals .nvmrc to `v<engines.node>/*` — with
-        // engines stamped from the framework pin, both files must agree
-        const frameworkMajor = String(parseInt(frameworkPackage.omega.functionsRuntime, 10));
-        const written = await runScaffoldPackageJson({ name: 'pin-test-app' });
-
-        expect(`v${written.engines.node}/*`, '.nvmrc heal target (v<engines>/*) matches the framework pin').toBe(`v${frameworkMajor}/*`);
-      },
-    },
-  ],
-}));
+    assert.strictEqual(`v${written.engines.node}/*`, `v${frameworkMajor}/*`, '.nvmrc heal target (v<engines>/*) matches the framework pin');
+  });
+});

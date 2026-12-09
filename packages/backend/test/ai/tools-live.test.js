@@ -11,7 +11,8 @@
  */
 const Anthropic = require('../../dist/omega/libraries/ai/providers/anthropic.js');
 const OpenAI = require('../../dist/omega/libraries/ai/providers/openai.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const WEATHER_TOOL = {
   name: 'get_weather',
@@ -53,103 +54,87 @@ function skipReason(keys) {
   return false;
 }
 
-module.exports = defineCases({
-  description: 'Live AI tool loops (anthropic + openai)',
-  type: 'group',
-  tests: [
-    {
-      name: 'anthropic-two-step-tool-loop',
-      timeout: 120000,
-      skip: skipReason(['ANTHROPIC_API_KEY']),
+describe('Live AI tool loops (anthropic + openai)', () => {
+  test('anthropic-two-step-tool-loop', { skip: skipReason(['ANTHROPIC_API_KEY']) || false }, async function () {
+    const provider = new Anthropic(directAssistant());
 
-      async run({ expect }) {
-        const provider = new Anthropic(directAssistant());
+    const base = [
+      { role: 'system', content: SYSTEM },
+      { role: 'user', content: QUESTION },
+    ];
 
-        const base = [
-          { role: 'system', content: SYSTEM },
-          { role: 'user', content: QUESTION },
-        ];
+    // Step 1: the model must call the tool
+    const first = await provider.request({
+      model: 'claude-haiku-4-5',
+      maxTokens: 1024,
+      messages: base,
+      tools: { list: [WEATHER_TOOL], choice: 'required' },
+    });
 
-        // Step 1 — the model must call the tool
-        const first = await provider.request({
-          model: 'claude-haiku-4-5',
-          maxTokens: 1024,
-          messages: base,
-          tools: { list: [WEATHER_TOOL], choice: 'required' },
-        });
+    assert.strictEqual(first.stopReason, 'tool_use', 'first turn stops for tool use');
+    assert.strictEqual(first.toolCalls.length >= 1, true, 'at least one tool call');
+    assert.strictEqual(first.toolCalls[0].name, 'get_weather', 'called the weather tool');
+    assert.strictEqual(String(first.toolCalls[0].arguments.city || '').toLowerCase().includes('paris'), true, 'extracted the city');
 
-        expect(first.stopReason, 'first turn stops for tool use').toBe('tool_use');
-        expect(first.toolCalls.length >= 1, 'at least one tool call').toBe(true);
-        expect(first.toolCalls[0].name, 'called the weather tool').toBe('get_weather');
-        expect(String(first.toolCalls[0].arguments.city || '').toLowerCase().includes('paris'), 'extracted the city').toBe(true);
+    // Step 2: replay the raw ctx blocks + tool result, get the answer
+    const second = await provider.request({
+      model: 'claude-haiku-4-5',
+      maxTokens: 1024,
+      messages: [
+        ...base,
+        { role: 'assistant', content: first.raw.content },
+        { role: 'tool', toolCallId: first.toolCalls[0].id, content: TOOL_RESULT },
+      ],
+      tools: { list: [WEATHER_TOOL] },
+    });
 
-        // Step 2 — replay the raw ctx blocks + tool result, get the answer
-        const second = await provider.request({
-          model: 'claude-haiku-4-5',
-          maxTokens: 1024,
-          messages: [
-            ...base,
-            { role: 'assistant', content: first.raw.content },
-            { role: 'tool', toolCallId: first.toolCalls[0].id, content: TOOL_RESULT },
-          ],
-          tools: { list: [WEATHER_TOOL] },
-        });
+    assert.strictEqual(second.stopReason, 'end', 'second turn is final');
+    assert.strictEqual(second.toolCalls.length, 0, 'no further tool calls');
 
-        expect(second.stopReason, 'second turn is final').toBe('end');
-        expect(second.toolCalls.length, 'no further tool calls').toBe(0);
+    const answer = String(second.content).toLowerCase();
+    assert.strictEqual(answer.includes('21') || answer.includes('sunny'), true, `final answer uses the tool result (got: ${String(second.content).slice(0, 200)})`);
+    assert.strictEqual(second.tokens.total.count > 0, true, 'tokens accounted');
+  });
 
-        const answer = String(second.content).toLowerCase();
-        expect(answer.includes('21') || answer.includes('sunny'), `final answer uses the tool result (got: ${String(second.content).slice(0, 200)})`).toBe(true);
-        expect(second.tokens.total.count > 0, 'tokens accounted').toBe(true);
-      },
-    },
+  test('openai-two-step-tool-loop', { skip: skipReason(['OPENAI_API_KEY']) || false }, async function () {
+    const provider = new OpenAI(directAssistant());
 
-    {
-      name: 'openai-two-step-tool-loop',
-      timeout: 120000,
-      skip: skipReason(['OPENAI_API_KEY']),
+    const base = [
+      { role: 'system', content: SYSTEM },
+      { role: 'user', content: QUESTION },
+    ];
 
-      async run({ expect }) {
-        const provider = new OpenAI(directAssistant());
+    // Step 1: the model must call the tool
+    const first = await provider.request({
+      model: 'gpt-5-nano',
+      maxTokens: 2048,
+      moderate: false,
+      messages: base,
+      tools: { list: [WEATHER_TOOL], choice: 'required' },
+    });
 
-        const base = [
-          { role: 'system', content: SYSTEM },
-          { role: 'user', content: QUESTION },
-        ];
+    assert.strictEqual(first.stopReason, 'tool_use', 'first turn stops for tool use');
+    assert.strictEqual(first.toolCalls.length >= 1, true, 'at least one tool call');
+    assert.strictEqual(first.toolCalls[0].name, 'get_weather', 'called the weather tool');
+    assert.strictEqual(String(first.toolCalls[0].arguments.city || '').toLowerCase().includes('paris'), true, 'extracted the city');
 
-        // Step 1 — the model must call the tool
-        const first = await provider.request({
-          model: 'gpt-5-nano',
-          maxTokens: 2048,
-          moderate: false,
-          messages: base,
-          tools: { list: [WEATHER_TOOL], choice: 'required' },
-        });
+    // Step 2: replay normalized toolCalls + tool result, get the answer
+    const second = await provider.request({
+      model: 'gpt-5-nano',
+      maxTokens: 2048,
+      moderate: false,
+      messages: [
+        ...base,
+        { role: 'assistant', toolCalls: first.toolCalls },
+        { role: 'tool', toolCallId: first.toolCalls[0].id, content: TOOL_RESULT },
+      ],
+      tools: { list: [WEATHER_TOOL] },
+    });
 
-        expect(first.stopReason, 'first turn stops for tool use').toBe('tool_use');
-        expect(first.toolCalls.length >= 1, 'at least one tool call').toBe(true);
-        expect(first.toolCalls[0].name, 'called the weather tool').toBe('get_weather');
-        expect(String(first.toolCalls[0].arguments.city || '').toLowerCase().includes('paris'), 'extracted the city').toBe(true);
+    assert.strictEqual(second.stopReason, 'end', 'second turn is final');
+    assert.strictEqual(second.toolCalls.length, 0, 'no further tool calls');
 
-        // Step 2 — replay normalized toolCalls + tool result, get the answer
-        const second = await provider.request({
-          model: 'gpt-5-nano',
-          maxTokens: 2048,
-          moderate: false,
-          messages: [
-            ...base,
-            { role: 'assistant', toolCalls: first.toolCalls },
-            { role: 'tool', toolCallId: first.toolCalls[0].id, content: TOOL_RESULT },
-          ],
-          tools: { list: [WEATHER_TOOL] },
-        });
-
-        expect(second.stopReason, 'second turn is final').toBe('end');
-        expect(second.toolCalls.length, 'no further tool calls').toBe(0);
-
-        const answer = String(second.content).toLowerCase();
-        expect(answer.includes('21') || answer.includes('sunny'), `final answer uses the tool result (got: ${String(second.content).slice(0, 200)})`).toBe(true);
-      },
-    },
-  ],
+    const answer = String(second.content).toLowerCase();
+    assert.strictEqual(answer.includes('21') || answer.includes('sunny'), true, `final answer uses the tool result (got: ${String(second.content).slice(0, 200)})`);
+  });
 });

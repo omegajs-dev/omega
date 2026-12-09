@@ -1,17 +1,14 @@
 /**
- * target-checks — the AUDIT half of the retired `omega setup`
- * ([#675](https://github.com/Omega-JS-Stack/omega/issues/675)).
- *
- * The setup command had two halves: write the local files if missing (now
- * `ensureTarget()`, which every verb runs through `ensureStaged`) and CHECK
- * the target, healing what it can. The checks ride `omega test` and, offline,
- * `omega dev`: the registry under cli/commands/setup-tests runs before the
- * emulator boots, and a check nothing can fix halts the run.
+ * target-checks: CHECK the target, healing what it can (`ensureTarget()`
+ * writes the missing local files). The checks ride `omega test` and `omega
+ * dev` and are local-only: no check reads or writes the live project. The
+ * registry under cli/commands/setup-tests runs before the emulator boots, and
+ * a check nothing can fix halts the run.
  *
  * The registry reads its state off the `main` object (`self.package`,
  * `self.gitignore`, `self.omegaConfigJSON`, `self.projectId`, the generated
  * rules on `self.default`), so `loadFiles` + `getRulesFile` below are the
- * preamble every run needs — the same one `runSetup()` did before the split.
+ * preamble every run needs.
  */
 const path = require('path');
 const chalk = require('chalk').default;
@@ -125,8 +122,8 @@ async function runTargetChecks(main) {
   // `// ========== OMEGA Rules (v2.0.0) ==========`
   main.default.rulesVersionRegex = new RegExp(`========== OMEGA Rules \\(v${escapeRegex(RULES_VERSION)}\\) ==========`);
 
-  // Resolve project info — the checks read projectId (demo-* gating, live
-  // index sync, campaign seeding). ensureTarget() guarantees .firebaserc.
+  // Resolve project info: the checks read projectId (demo-* gating, console
+  // URLs). ensureTarget() guarantees .firebaserc.
   main.projectId = main.firebaseRC.projects?.default;
   main.projectUrl = `https://console.firebase.google.com/project/${main.projectId}`;
   main.apiUrl = omegaConfig.apiAddress(main.omegaConfigJSON.brand?.url || '', main.projectId);

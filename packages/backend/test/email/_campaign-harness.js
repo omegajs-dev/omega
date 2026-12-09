@@ -4,7 +4,7 @@
  * The providers capture `wonderful-fetch` at module load, so the email library
  * and the crons are loaded FRESH behind a stub in the require cache (the idiom
  * of email/marketing/custom-fields-catalog.test.js), and every cache entry is
- * put back afterwards: the runner shares one process. The fake answers only
+ * put back afterwards, so a later case in the file sees the real modules. The fake answers only
  * the endpoints a send reaches and throws on anything else, so no call can
  * leave the machine. `_`-prefixed: a helper, never a suite.
  */
@@ -17,7 +17,7 @@ const FRESH_DIRS = [
 ];
 const FETCH_PATH = require.resolve('wonderful-fetch');
 const omega = require('../../dist/omega/index.js');
-const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
+const { withEnv } = require('@omega.js/backend/test');
 
 const BRAND = {
   id: 'acme',

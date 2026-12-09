@@ -14,8 +14,6 @@
  * the result never carries a key whose value is undefined — for every entry in the
  * table, so a code added tomorrow is covered without touching this file.
  *
- * Run: npx omega test framework:helpers/payment/discount-codes
- *
  * firebase-admin's document validation is the real thing here, not a stand-in: it
  * runs synchronously inside set(), before any I/O, so the check needs no live
  * Firestore. The returned promise is deliberately never awaited (the write itself
@@ -23,7 +21,8 @@
  */
 const admin = require('firebase-admin');
 const discountCodes = require('../../../dist/omega/libraries/payment/discount-codes.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const { DISCOUNT_CODES, validate } = discountCodes;
 
@@ -59,79 +58,58 @@ function refusedBy(discount) {
   }
 }
 
-module.exports = defineCases({
-  description: 'Discount codes: the validate() contract',
-  type: 'group',
-  timeout: 15000,
+describe('Discount codes: the validate() contract', () => {
+  test('the-table-is-not-empty-so-this-suite-covers-something', async () => {
+    assert.ok(Object.keys(DISCOUNT_CODES).length > 1, 'Several codes should be seeded');
+  });
 
-  tests: [
-    {
-      name: 'the-table-is-not-empty-so-this-suite-covers-something',
-      async run({ expect }) {
-        expect(Object.keys(DISCOUNT_CODES).length > 1, 'Several codes should be seeded').toBeTruthy();
-      },
-    },
+  test('every-code-validates-into-a-firestore-writable-object', async () => {
+    for (const code of Object.keys(DISCOUNT_CODES)) {
+      const result = validate(code);
 
-    {
-      name: 'every-code-validates-into-a-firestore-writable-object',
-      async run({ expect }) {
-        for (const code of Object.keys(DISCOUNT_CODES)) {
-          const result = validate(code);
+      assert.strictEqual(result.valid, true, `${code} should validate (eligibility is skipped with no user)`);
 
-          expect(result.valid, `${code} should validate (eligibility is skipped with no user)`).toBe(true);
+      const refusal = refusedBy(result);
 
-          const refusal = refusedBy(result);
+      assert.strictEqual(refusal, null, `${code}: the intent route writes this object, and Firestore refused it: ${refusal?.message?.split('\n')[0]}`);
+    }
+  });
 
-          expect(refusal, `${code}: the intent route writes this object — Firestore refused it: ${refusal?.message?.split('\n')[0]}`).toBe(null);
-        }
-      },
-    },
+  test('a-validated-code-carries-only-the-shape-it-has', async () => {
+    for (const [code, entry] of Object.entries(DISCOUNT_CODES)) {
+      const result = validate(code);
 
-    {
-      name: 'a-validated-code-carries-only-the-shape-it-has',
-      async run({ expect }) {
-        for (const [code, entry] of Object.entries(DISCOUNT_CODES)) {
-          const result = validate(code);
+      if (entry.percent !== undefined) {
+        assert.strictEqual(result.percent, entry.percent, `${code} should report its percent`);
+        assert.strictEqual('amount' in result, false, `${code} is percent-based: it must not carry an amount key at all`);
+      } else {
+        assert.strictEqual(result.amount, entry.amount, `${code} should report its amount`);
+        assert.strictEqual('percent' in result, false, `${code} is amount-based: it must not carry a percent key at all`);
+      }
 
-          if (entry.percent !== undefined) {
-            expect(result.percent, `${code} should report its percent`).toBe(entry.percent);
-            expect('amount' in result, `${code} is percent-based — it must not carry an amount key at all`).toBe(false);
-          } else {
-            expect(result.amount, `${code} should report its amount`).toBe(entry.amount);
-            expect('percent' in result, `${code} is amount-based — it must not carry a percent key at all`).toBe(false);
-          }
+      for (const [key, value] of Object.entries(result)) {
+        assert.notStrictEqual(value, undefined, `${code}.${key} is undefined, and Firestore refuses the whole document`);
+      }
+    }
+  });
 
-          for (const [key, value] of Object.entries(result)) {
-            expect(value, `${code}.${key} is undefined — Firestore refuses the whole document`).not.toBe(undefined);
-          }
-        }
-      },
-    },
+  test('every-table-entry-declares-exactly-one-shape', async () => {
+    // The readers downstream branch on the shape (the providers' coupon
+    // params, the order email's promo line), so a code carrying both, or
+    // neither, has no defined meaning at any of them.
+    for (const [code, entry] of Object.entries(DISCOUNT_CODES)) {
+      const shapes = [entry.percent, entry.amount].filter((v) => v !== undefined);
 
-    {
-      name: 'every-table-entry-declares-exactly-one-shape',
-      async run({ expect }) {
-        // The readers downstream branch on the shape (the providers' coupon
-        // params, the order email's promo line) — a code carrying both, or
-        // neither, has no defined meaning at any of them.
-        for (const [code, entry] of Object.entries(DISCOUNT_CODES)) {
-          const shapes = [entry.percent, entry.amount].filter((v) => v !== undefined);
+      assert.strictEqual(shapes.length, 1, `${code} should declare exactly one of percent/amount, found ${shapes.length}`);
+      assert.ok(shapes[0] > 0, `${code}'s discount should be a positive number`);
+    }
+  });
 
-          expect(shapes.length, `${code} should declare exactly one of percent/amount, found ${shapes.length}`).toBe(1);
-          expect(shapes[0] > 0, `${code}'s discount should be a positive number`).toBeTruthy();
-        }
-      },
-    },
+  test('a-refused-code-is-writable-too', async () => {
+    // The route only persists a VALID result today, but the invalid shape is
+    // one object away from the same write path
+    const refusal = refusedBy(validate('NOT-A-REAL-CODE'));
 
-    {
-      name: 'a-refused-code-is-writable-too',
-      async run({ expect }) {
-        // The route only persists a VALID result today, but the invalid shape is
-        // one object away from the same write path
-        const refusal = refusedBy(validate('NOT-A-REAL-CODE'));
-
-        expect(refusal, `An invalid result should be writable too: ${refusal?.message?.split('\n')[0]}`).toBe(null);
-      },
-    },
-  ],
+    assert.strictEqual(refusal, null, `An invalid result should be writable too: ${refusal?.message?.split('\n')[0]}`);
+  });
 });

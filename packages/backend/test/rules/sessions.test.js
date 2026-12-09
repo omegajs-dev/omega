@@ -19,7 +19,7 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
 const { envPort, CLASSIC_PORTS } = require('../../dist/vendor/config/index.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { describe, test } = require('@omega.js/backend/test');
 
 // The REAL shipped ruleset, read straight from templates/ — the same file the
 // verbs' scaffold copies into a brand's target root as `database.rules.json`
@@ -68,103 +68,72 @@ async function environment() {
   return env;
 }
 
-module.exports = defineCases({
-  description: 'Realtime Database security rules for sessions',
-  type: 'group',
-  timeout: 30000,
+describe('Realtime Database security rules for sessions', () => {
+  test('own-uid-query-read-passes', async () => {
+    const env = await environment();
 
-  tests: [
-    {
-      name: 'own-uid-query-read-passes',
-      auth: 'none',
+    try {
+      const db = env.authenticatedContext(OWNER).database();
 
-      async run() {
-        const env = await environment();
+      await assertSucceeds(db.ref(ROOM).orderByChild('uid').equalTo(OWNER).once('value'));
+    } finally {
+      await env.cleanup();
+    }
+  });
 
-        try {
-          const db = env.authenticatedContext(OWNER).database();
+  test('cross-uid-query-read-denied', async () => {
+    const env = await environment();
 
-          await assertSucceeds(db.ref(ROOM).orderByChild('uid').equalTo(OWNER).once('value'));
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
+    try {
+      const db = env.authenticatedContext(OWNER).database();
 
-    {
-      name: 'cross-uid-query-read-denied',
-      auth: 'none',
+      await assertFails(db.ref(ROOM).orderByChild('uid').equalTo(OTHER).once('value'));
+    } finally {
+      await env.cleanup();
+    }
+  });
 
-      async run() {
-        const env = await environment();
+  test('unfiltered-list-read-denied', async () => {
+    const env = await environment();
 
-        try {
-          const db = env.authenticatedContext(OWNER).database();
+    try {
+      const db = env.authenticatedContext(OWNER).database();
 
-          await assertFails(db.ref(ROOM).orderByChild('uid').equalTo(OTHER).once('value'));
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
+      // The tree above the room, where every room would come back at once
+      await assertFails(db.ref('sessions').once('value'));
+      // …and the room with no `equalTo` filter: the enumeration vector the
+      // room rule exists to close
+      await assertFails(db.ref(ROOM).once('value'));
+    } finally {
+      await env.cleanup();
+    }
+  });
 
-    {
-      name: 'unfiltered-list-read-denied',
-      auth: 'none',
+  test('point-read-of-another-users-session-denied', async () => {
+    const env = await environment();
 
-      async run() {
-        const env = await environment();
+    try {
+      const db = env.authenticatedContext(OWNER).database();
 
-        try {
-          const db = env.authenticatedContext(OWNER).database();
+      await assertFails(db.ref(`${ROOM}/${OTHER_SESSION}`).once('value'));
+    } finally {
+      await env.cleanup();
+    }
+  });
 
-          // The tree above the room, where every room would come back at once
-          await assertFails(db.ref('sessions').once('value'));
-          // …and the room with no `equalTo` filter — the enumeration vector the
-          // room rule exists to close
-          await assertFails(db.ref(ROOM).once('value'));
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
+  test('client-write-of-another-users-session-denied', async () => {
+    const env = await environment();
 
-    {
-      name: 'point-read-of-another-users-session-denied',
-      auth: 'none',
+    try {
+      const db = env.authenticatedContext(OWNER).database();
 
-      async run() {
-        const env = await environment();
-
-        try {
-          const db = env.authenticatedContext(OWNER).database();
-
-          await assertFails(db.ref(`${ROOM}/${OTHER_SESSION}`).once('value'));
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
-
-    {
-      name: 'client-write-of-another-users-session-denied',
-      auth: 'none',
-
-      async run() {
-        const env = await environment();
-
-        try {
-          const db = env.authenticatedContext(OWNER).database();
-
-          await assertFails(db.ref(`${ROOM}/${OTHER_SESSION}`).set({
-            uid: OTHER,
-            platform: 'hijacked',
-            timestampUNIX: 1787000001,
-          }));
-        } finally {
-          await env.cleanup();
-        }
-      },
-    },
-  ],
+      await assertFails(db.ref(`${ROOM}/${OTHER_SESSION}`).set({
+        uid: OTHER,
+        platform: 'hijacked',
+        timestampUNIX: 1787000001,
+      }));
+    } finally {
+      await env.cleanup();
+    }
+  });
 });

@@ -1,7 +1,7 @@
 /**
  * Standalone persona-seeding module: the single orchestration point for
- * populating an emulator with test accounts. Called by BOTH the test run (the
- * `emulator` layer driver, emulator-driver.js) and the standalone emulator
+ * populating an emulator with test accounts. Called by BOTH the test verb (its
+ * once-per-run preparation, cli/utils/test-run.js) and the standalone emulator
  * command (emulator.js).
  *
  * The `test/_init.js` hooks load through devkit's one loader; a hook's
@@ -10,6 +10,7 @@
 const path = require('path');
 const chalk = require('chalk').default;
 const testAccounts = require('./test-accounts.js');
+const { assertEmulator } = require('./emulator-admin.js');
 const { loadInitHooks, runInitSetups, InitHookError } = require('@omega.js/devkit/test/init-hooks');
 
 /**
@@ -36,8 +37,8 @@ function hookAccounts(hooks) {
 }
 
 /**
- * The backend's two test roots, in run order: the runner's roots, and the
- * roots whose `_init.js` hooks a seed reads.
+ * The backend's two test roots, in run order: the roots whose `_init.js`
+ * hooks a run's seed and setups read.
  * @param {string} projectDir - Firebase project directory (holds test/)
  * @returns {Array<{dir: string, label: string}>} The framework root, then the project's
  */
@@ -85,9 +86,9 @@ function loadSeedAccounts({ projectDir, config, omega }) {
 
 /**
  * Seed the emulator with test personas: wipe, create accounts, fetch keys. The
- * hooks' `setup` functions are not run here: devkit's runner runs them.
+ * hooks' `setup` functions are not run here: their caller runs them.
  * @param {object} options
- * @param {object} options.admin       - Firebase Admin SDK instance (connected to emulator)
+ * @param {object} options.admin       - Firebase Admin SDK from emulatorAdmin (any other is refused)
  * @param {string} options.domain      - Brand domain (for email templates)
  * @param {object} options.config      - Resolved brand config
  * @param {Array<{file: string, label: string, hook: object}>} options.hooks - The `_init.js` hooks devkit loaded
@@ -95,6 +96,8 @@ function loadSeedAccounts({ projectDir, config, omega }) {
  * @returns {Promise<{ accounts: object, extraAccounts: object, created: number }>} The seeded accounts, plus the test/_init.js table
  */
 async function seed({ admin, domain, config, hooks, quiet }) {
+  // Only an app emulatorAdmin made, every client the emulator's, before the first write
+  assertEmulator(admin, { firestore: true, auth: true, database: admin.database(), ownApp: true });
   const log = quiet ? () => {} : (msg) => process.stdout.write(msg);
   const logLn = quiet ? () => {} : (msg) => console.log(msg);
 

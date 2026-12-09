@@ -18,6 +18,7 @@
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
+const { mkTmp, writeTree, applyEnv } = require('@omega.js/backend/test');
 
 const { loadConfig } = require('./_shared-config.js');
 const Utilities = require('../../dist/omega/services/utilities.js');
@@ -29,19 +30,15 @@ const Utilities = require('../../dist/omega/services/utilities.js');
  * @returns {object} The composed config a route receives as `omega.config`.
  */
 function brandConfig(targets) {
-  const root = jetpack.tmpDir({ prefix: 'cms-target-' }).path();
-
-  jetpack.write(path.join(root, 'config', 'omega.json5'), `{
+  const root = writeTree({
+    'config/omega.json5': `{
     brand: { id: 'acme', name: 'Acme' },
     repo: { provider: 'github', owner: 'Acme-Org' },
     targets: ${JSON.stringify(targets)},
-  }`);
+  }`,
+  }, 'cms-target-');
 
-  try {
-    return loadConfig(root, 'backend', { record: false }).config;
-  } finally {
-    jetpack.remove(root);
-  }
+  return loadConfig(root, 'backend', { record: false }).config;
 }
 
 /**
@@ -81,7 +78,7 @@ function recordingCtx(omega, options) {
   return {
     sent: sent,
     omega: omega,
-    tmpdir: jetpack.tmpDir({ prefix: 'cms-target-tmp-' }).path(),
+    tmpdir: mkTmp('cms-target-tmp-'),
     meta: { startTime: { timestamp: settings.now || new Date().toISOString() } },
     request: { data: settings.data || {} },
     log() {},
@@ -180,20 +177,15 @@ function githubDouble(options) {
  */
 async function withGithub(github, fn) {
   const originalFetch = globalThis.fetch;
-  const originalToken = process.env.GH_TOKEN;
+  const restoreEnv = applyEnv({ GH_TOKEN: 'test-token' });
 
   globalThis.fetch = github.fetch;
-  process.env.GH_TOKEN = 'test-token';
 
   try {
     return await fn();
   } finally {
     globalThis.fetch = originalFetch;
-    if (originalToken === undefined) {
-      delete process.env.GH_TOKEN;
-    } else {
-      process.env.GH_TOKEN = originalToken;
-    }
+    restoreEnv();
   }
 }
 

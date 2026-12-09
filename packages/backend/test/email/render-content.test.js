@@ -10,16 +10,18 @@
  *
  * Plain-node unit test (no emulator, no network).
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
 const { renderContent } = require('../../dist/omega/libraries/email/prepare.js');
 const { escapeHtml } = require('../../dist/omega/libraries/email/constants.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+
+// A transactional build signs its unsubscribe link, so the file needs a key.
+applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
 
 // The integration checks below prove the trust decision actually reaches the rendered
 // SendGrid payload — a unit test on renderContent alone would still pass if build()
 // stopped threading the flag. Each build runs once and is shared by its assertions.
 function transactionalBuild(settings) {
-  process.env.UNSUBSCRIBE_HMAC_KEY = process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key';
 
   const Transactional = require('../../dist/omega/libraries/email/transactional/index.js');
   const omega = {
@@ -53,195 +55,124 @@ const buildTrusted = () => (trustedBuild = trustedBuild || transactionalBuild({
   data: { content: { title: 'Alert', message: '<strong>Details:</strong>\n<ul>\n<li>Amount: $5</li>\n</ul>' } },
 }));
 
-module.exports = defineCases({
-  description: 'Email renderContent trust split (untrusted escapes, trusted renders)',
-  type: 'group',
-  tests: [
-    // ---------- Untrusted lane: payloads come out inert ----------
+describe('Email renderContent trust split (untrusted escapes, trusted renders)', () => {
+  // ---------- Untrusted lane: payloads come out inert ----------
+  test('untrusted <script> payload renders as inert text', () => {
+    const out = renderContent({ content: 'Hello <script>alert("xss")</script> there' });
 
-    {
-      name: 'untrusted <script> payload renders as inert text',
+    assert.ok(!/<script/i.test(out), `live <script> survived: ${out}`);
+    assert.ok(out.includes('&lt;script&gt;'), `payload was not escaped: ${out}`);
+  });
 
-      run() {
-        const out = renderContent({ content: 'Hello <script>alert("xss")</script> there' });
+  test('untrusted <img onerror> payload renders as inert text', () => {
+    const out = renderContent({ content: '<img src=x onerror="alert(1)">' });
 
-        expect(!/<script/i.test(out), `live <script> survived: ${out}`).toBeTruthy();
-        expect(out.includes('&lt;script&gt;'), `payload was not escaped: ${out}`).toBeTruthy();
-      },
-    },
+    assert.ok(!/<img/i.test(out), `live <img> survived: ${out}`);
+    assert.ok(out.includes('&lt;img'), `payload was not escaped: ${out}`);
+  });
 
-    {
-      name: 'untrusted <img onerror> payload renders as inert text',
+  test('untrusted is the DEFAULT — no flag means escaped', () => {
+    // The security property is the default, not an opt-in.
+    const out = renderContent({ content: '<iframe src="evil"></iframe>' });
 
-      run() {
-        const out = renderContent({ content: '<img src=x onerror="alert(1)">' });
+    assert.ok(!/<iframe/i.test(out), `live <iframe> survived: ${out}`);
+  });
 
-        expect(!/<img/i.test(out), `live <img> survived: ${out}`).toBeTruthy();
-        expect(out.includes('&lt;img'), `payload was not escaped: ${out}`).toBeTruthy();
-      },
-    },
+  test('untrusted anchor payload cannot inject an onclick handler', () => {
+    const out = renderContent({ content: '<a href="#" onclick="steal()">click</a>' });
 
-    {
-      name: 'untrusted is the DEFAULT — no flag means escaped',
+    assert.ok(!/onclick/i.test(out) || out.includes('&lt;a'), `live handler survived: ${out}`);
+    assert.ok(out.includes('&lt;a'), `anchor was not escaped: ${out}`);
+  });
 
-      run() {
-        // The security property is the default, not an opt-in.
-        const out = renderContent({ content: '<iframe src="evil"></iframe>' });
+  test('untrusted content still renders real markdown', () => {
+    // Escaping raw HTML must not cost us markdown: bold/links/lists still work.
+    const out = renderContent({ content: '**bold** and [link](https://example.com)' });
 
-        expect(!/<iframe/i.test(out), `live <iframe> survived: ${out}`).toBeTruthy();
-      },
-    },
+    assert.ok(out.includes('<strong>bold</strong>'), `markdown bold lost: ${out}`);
+    assert.ok(out.includes('<a href="https://example.com">link</a>'), `markdown link lost: ${out}`);
+  });
 
-    {
-      name: 'untrusted anchor payload cannot inject an onclick handler',
+  // ---------- Trusted lane: first-party markup still renders ----------
+  test('first-party template markup renders live with trusted: true', () => {
+    const markup = '<strong>Alert Details:</strong>\n<ul>\n<li>Amount: $5</li>\n</ul>';
+    const out = renderContent({ content: markup, trusted: true });
 
-      run() {
-        const out = renderContent({ content: '<a href="#" onclick="steal()">click</a>' });
+    assert.ok(out.includes('<strong>Alert Details:</strong>'), `markup was escaped: ${out}`);
+    assert.ok(out.includes('<ul>') && out.includes('<li>'), `list markup lost: ${out}`);
+  });
 
-        expect(!/onclick/i.test(out) || out.includes('&lt;a'), `live handler survived: ${out}`).toBeTruthy();
-        expect(out.includes('&lt;a'), `anchor was not escaped: ${out}`).toBeTruthy();
-      },
-    },
+  test('trusted markup with escaped third-party values stays inert (the alert-email model)', () => {
+    // Exactly what the dispute alert does: first-party <li> markup, escaped webhook value.
+    const hostile = '<script>alert(1)</script>';
+    const out = renderContent({
+      content: `<ul>\n<li><strong>Customer Email:</strong> ${escapeHtml(hostile)}</li>\n</ul>`,
+      trusted: true,
+    });
 
-    {
-      name: 'untrusted content still renders real markdown',
+    assert.ok(out.includes('<li>'), `first-party markup lost: ${out}`);
+    assert.ok(!/<script/i.test(out), `escaped value still injected: ${out}`);
+    assert.ok(out.includes('&lt;script&gt;'), `value was not escaped: ${out}`);
+  });
 
-      run() {
-        // Escaping raw HTML must not cost us markdown — bold/links/lists still work.
-        const out = renderContent({ content: '**bold** and [link](https://example.com)' });
+  // ---------- The pre-rendered html lane ----------
+  test('pre-rendered html passes through untouched and skips markdown', () => {
+    const out = renderContent({ content: '**ignored**', html: '<p>first-party <b>html</b></p>' });
 
-        expect(out.includes('<strong>bold</strong>'), `markdown bold lost: ${out}`).toBeTruthy();
-        expect(out.includes('<a href="https://example.com">link</a>'), `markdown link lost: ${out}`).toBeTruthy();
-      },
-    },
+    assert.strictEqual(out, '<p>first-party <b>html</b></p>');
+  });
 
-    // ---------- Trusted lane: first-party markup still renders ----------
+  // ---------- UTM tagging survives the split ----------
+  test('UTM tagging still applies on the untrusted lane', () => {
+    const out = renderContent(
+      { content: '[link](https://example.com/page)' },
+      { brandUrl: 'https://example.com', brandId: 'testbrand', campaign: 'welcome', type: 'transactional' },
+    );
 
-    {
-      name: 'first-party template markup renders live with trusted: true',
+    assert.ok(out.includes('utm_source=testbrand'), `UTM not applied: ${out}`);
+    assert.ok(out.includes('utm_campaign=welcome'), `UTM campaign missing: ${out}`);
+  });
 
-      run() {
-        const markup = '<strong>Alert Details:</strong>\n<ul>\n<li>Amount: $5</li>\n</ul>';
-        const out = renderContent({ content: markup, trusted: true });
+  test('UTM tagging still applies on the trusted lane', () => {
+    const out = renderContent(
+      { content: '<a href="https://example.com/page">link</a>', trusted: true },
+      { brandUrl: 'https://example.com', brandId: 'testbrand', campaign: 'alert', type: 'transactional' },
+    );
 
-        expect(out.includes('<strong>Alert Details:</strong>'), `markup was escaped: ${out}`).toBeTruthy();
-        expect(out.includes('<ul>') && out.includes('<li>'), `list markup lost: ${out}`).toBeTruthy();
-      },
-    },
+    assert.ok(out.includes('utm_source=testbrand'), `UTM not applied: ${out}`);
+  });
 
-    {
-      name: 'trusted markup with escaped third-party values stays inert (the alert-email model)',
+  // ---------- Empty / passthrough behavior unchanged ----------
+  test('empty content returns empty string', () => {
+    assert.strictEqual(renderContent({}), '');
+    assert.strictEqual(renderContent({ content: '' }), '');
+  });
 
-      run() {
-        // Exactly what the dispute alert does: first-party <li> markup, escaped webhook value.
-        const hostile = '<script>alert(1)</script>';
-        const out = renderContent({
-          content: `<ul>\n<li><strong>Customer Email:</strong> ${escapeHtml(hostile)}</li>\n</ul>`,
-          trusted: true,
-        });
+  // ---------- escapeHtml itself ----------
+  test('escapeHtml neutralizes the injection characters', () => {
+    assert.strictEqual(escapeHtml('<b>&"'), '&lt;b&gt;&amp;&quot;');
+  });
 
-        expect(out.includes('<li>'), `first-party markup lost: ${out}`).toBeTruthy();
-        expect(!/<script/i.test(out), `escaped value still injected: ${out}`).toBeTruthy();
-        expect(out.includes('&lt;script&gt;'), `value was not escaped: ${out}`).toBeTruthy();
-      },
-    },
+  test('escapeHtml renders 0 and false rather than dropping them', () => {
+    // Amounts and flags land in alert emails, so a falsy value must still print.
+    assert.strictEqual(escapeHtml(0), '0');
+    assert.strictEqual(escapeHtml(false), 'false');
+    assert.strictEqual(escapeHtml(null), '');
+    assert.strictEqual(escapeHtml(undefined), '');
+  });
 
-    // ---------- The pre-rendered html lane ----------
+  // ---------- Integration: the flag survives the whole transactional build ----------
+  test('built email: untrusted payload is inert in the final HTML', async () => {
+    const untrusted = await buildUntrusted();
 
-    {
-      name: 'pre-rendered html passes through untouched and skips markdown',
+    assert.ok(!/<script/i.test(untrusted), 'live <script> reached the SendGrid payload');
+    assert.ok(untrusted.includes('&lt;script&gt;'), 'payload was not escaped in the final HTML');
+  });
 
-      run() {
-        const out = renderContent({ content: '**ignored**', html: '<p>first-party <b>html</b></p>' });
+  test('built email: first-party alert markup still renders in the final HTML', async () => {
+    const trusted = await buildTrusted();
 
-        expect(out).toBe('<p>first-party <b>html</b></p>');
-      },
-    },
-
-    // ---------- UTM tagging survives the split ----------
-
-    {
-      name: 'UTM tagging still applies on the untrusted lane',
-
-      run() {
-        const out = renderContent(
-          { content: '[link](https://example.com/page)' },
-          { brandUrl: 'https://example.com', brandId: 'testbrand', campaign: 'welcome', type: 'transactional' },
-        );
-
-        expect(out.includes('utm_source=testbrand'), `UTM not applied: ${out}`).toBeTruthy();
-        expect(out.includes('utm_campaign=welcome'), `UTM campaign missing: ${out}`).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'UTM tagging still applies on the trusted lane',
-
-      run() {
-        const out = renderContent(
-          { content: '<a href="https://example.com/page">link</a>', trusted: true },
-          { brandUrl: 'https://example.com', brandId: 'testbrand', campaign: 'alert', type: 'transactional' },
-        );
-
-        expect(out.includes('utm_source=testbrand'), `UTM not applied: ${out}`).toBeTruthy();
-      },
-    },
-
-    // ---------- Empty / passthrough behavior unchanged ----------
-
-    {
-      name: 'empty content returns empty string',
-
-      run() {
-        expect(renderContent({})).toBe('');
-        expect(renderContent({ content: '' })).toBe('');
-      },
-    },
-
-    // ---------- escapeHtml itself ----------
-
-    {
-      name: 'escapeHtml neutralizes the injection characters',
-
-      run() {
-        expect(escapeHtml('<b>&"')).toBe('&lt;b&gt;&amp;&quot;');
-      },
-    },
-
-    {
-      name: 'escapeHtml renders 0 and false rather than dropping them',
-
-      run() {
-        // Amounts and flags land in alert emails — a falsy value must still print.
-        expect(escapeHtml(0)).toBe('0');
-        expect(escapeHtml(false)).toBe('false');
-        expect(escapeHtml(null)).toBe('');
-        expect(escapeHtml(undefined)).toBe('');
-      },
-    },
-
-    // ---------- Integration: the flag survives the whole transactional build ----------
-
-    {
-      name: 'built email: untrusted payload is inert in the final HTML',
-
-      async run() {
-        const untrusted = await buildUntrusted();
-
-        expect(!/<script/i.test(untrusted), 'live <script> reached the SendGrid payload').toBeTruthy();
-        expect(untrusted.includes('&lt;script&gt;'), 'payload was not escaped in the final HTML').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'built email: first-party alert markup still renders in the final HTML',
-
-      async run() {
-        const trusted = await buildTrusted();
-
-        expect(trusted.includes('<strong>Details:</strong>'), 'first-party markup was escaped').toBeTruthy();
-        expect(/<ul>/i.test(trusted), 'first-party list markup was lost').toBeTruthy();
-      },
-    },
-  ],
+    assert.ok(trusted.includes('<strong>Details:</strong>'), 'first-party markup was escaped');
+    assert.ok(/<ul>/i.test(trusted), 'first-party list markup was lost');
+  });
 });

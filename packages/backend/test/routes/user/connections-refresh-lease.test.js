@@ -1,34 +1,15 @@
 /**
- * Test: routes/user/connections — the refresh lease
- * ([#783](https://github.com/Omega-JS-Stack/omega/issues/783)).
+ * Test: routes/user/connections: the refresh lease, taken in a Firestore
+ * transaction, so two instances never spend one one-time refresh token twice.
+ * Pinned: an absent or 30s-stale lease is WON, a fresh one LOST with nothing
+ * written; a winner (failing or not) removes the lease in its own write; a loser
+ * never touches the provider, answering the stored token or a 409 naming the
+ * stalled refresh; both answer `{ success: true, token }`.
  *
- * Run (from the framework repo): npm test routes/user/connections-refresh-lease
- *
- * A backend never runs as ONE process. Two instances refreshing the same user's
- * same provider at once spend a one-time refresh token twice (Twitch rotates its
- * own on every use): the loser's exchange is refused, and the token it writes
- * back is dead. Nothing serialized them — no in-flight map could, since the
- * other refresh is in another process. What does is a LEASE on the record,
- * taken in a Firestore transaction.
- *
- * What this pins:
- *
- *   1. the transaction decides: an absent lease and a lease older than 30
- *      seconds are both WON; a fresh one is LOST, with nothing written;
- *   2. a winner runs the provider once, stores the token and removes the lease
- *      in the same write — and a FAILING winner removes it too, so a crash never
- *      wedges the record past the expiry;
- *   3. a loser never touches the provider: it waits for the stored token and
- *      answers it, or answers 409 naming the stalled refresh and writes nothing;
- *   4. both paths answer `{ success: true, token }`.
- *
- * Everything is offline. The offline lane has no Firestore, so the seam is the
- * `admin` handle the route already takes: an in-memory store that applies a
- * `set(..., { merge: true })` the way Firestore does (deep merge, and
- * `FieldValue.delete()` removes the key) and answers a transaction from the same
- * documents. No emulator, no network, no provider.
+ * Offline: the seam is the route's `admin` handle, an in-memory store that
+ * merges a `set(..., { merge: true })` as Firestore does (`FieldValue.delete()`
+ * removes the key) and answers a transaction from the same documents.
  */
-
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { FieldValue } = require('firebase-admin/firestore');
@@ -43,7 +24,8 @@ const {
   LEASE_TTL_SECONDS,
 } = require('../../../dist/omega/routes/user/connections/_lease.js');
 const { REFRESH_TIMEOUT_MS } = require('../../../dist/omega/routes/user/connections/_grant.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, after, applyEnv, mkTmp, SPAWN_DEADLINE } = require('@omega.js/backend/test');
 
 const PROVIDER_ID = 'lease-fixture-783';
 const PROVIDER_ENV_KEY = 'LEASE_FIXTURE_783';
@@ -52,29 +34,15 @@ const USER_UID = 'user-783';
 // The one linked account: the record is keyed by the identity the fixture answers
 const IDENTITY_ID = 'fixture-user';
 
-// The one sentinel a merge removes a field with — `FieldValue.delete()` is a
+// The one sentinel a merge removes a field with: `FieldValue.delete()` is a
 // singleton, so the store below compares it by identity.
 const DELETE = FieldValue.delete();
 
-// The credentials the lane resolves for the fixture provider. Restored in
-// cleanup() — a run that leaves them behind changes what the next file reads.
-const originalEnv = {
-  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`]: process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`],
-  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`]: process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`],
-};
-
-process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`] = 'client-id-783';
-process.env[`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`] = 'client-secret-783';
-
-function restoreEnv() {
-  for (const [key, value] of Object.entries(originalEnv)) {
-    if (value === undefined) {
-      delete process.env[key];
-    } else {
-      process.env[key] = value;
-    }
-  }
-}
+// The credentials the lane resolves for the fixture provider, put back after the file.
+const restoreEnv = applyEnv({
+  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_ID`]: 'client-id-783',
+  [`CONNECTIONS_${PROVIDER_ENV_KEY}_CLIENT_SECRET`]: 'client-secret-783',
+});
 
 // The provider module is loaded from a FILE by the lane's own resolver, so what
 // its refresh was called with lives where both the file and the case can see it:
@@ -211,7 +179,7 @@ function leaseFirestore(docs, onRead) {
 
 /** The lane, wired: a brand provider dir, the store above, and a ctx. */
 function lane({ docs, provider, onRead } = {}) {
-  const cwd = jetpack.tmpDir({ prefix: 'omega-connections-783' }).path();
+  const cwd = mkTmp('omega-connections-783-');
 
   jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), provider || providerSource());
 
@@ -260,445 +228,382 @@ function recordIn(docs) {
   return docs[`users/${USER_UID}`]?.connections?.[PROVIDER_ID]?.[IDENTITY_ID] || {};
 }
 
-module.exports = defineCases({
-  description: 'Connections refresh: the cross-instance lease',
-  type: 'group',
-
-  cleanup() {
+describe('Connections refresh: the cross-instance lease', () => {
+  after(() => {
     restoreEnv();
     delete global[CALL_STATE];
-  },
+  });
 
-  tests: [
-    {
-      // The lease has to outlive the call it protects. The refresh POST used to
-      // carry a 60s timeout under a 30s lease, so a slow provider let a second
-      // caller reclaim the lease and spend the same one-time refresh token —
-      // the exact race the lease exists to stop.
-      name: 'the-lease-outlives-the-refresh-call-it-protects',
+  // The lease has to outlive the call it protects: a refresh POST allowed
+  // longer than the lease would let a second caller reclaim it and spend the
+  // same one-time refresh token, the exact race the lease exists to stop.
+  test('the-lease-outlives-the-refresh-call-it-protects', async () => {
+    assert.strictEqual(LEASE_TTL_SECONDS * 1000 > REFRESH_TIMEOUT_MS, true, `the ${LEASE_TTL_SECONDS}s lease must outlast the ${REFRESH_TIMEOUT_MS}ms refresh timeout`);
+    assert.strictEqual(REFRESH_TIMEOUT_MS, 20000, 'the refresh step is the shorter call (the exchange keeps its 60s: it holds no lease)');
 
-      async run({ expect }) {
-        expect(LEASE_TTL_SECONDS * 1000 > REFRESH_TIMEOUT_MS, `the ${LEASE_TTL_SECONDS}s lease must outlast the ${REFRESH_TIMEOUT_MS}ms refresh timeout`).toBe(true);
-        expect(REFRESH_TIMEOUT_MS, 'the refresh step is the shorter call (the exchange keeps its 60s — it holds no lease)').toBe(20000);
+    // The relationship is enforced at LOAD, not just here: the module refuses
+    // to boot rather than run with a lease that can expire under a refresh
+    const source = jetpack.read(path.join(__dirname, '../../../dist/omega/routes/user/connections/_lease.js'));
 
-        // The relationship is enforced at LOAD, not just here: the module refuses
-        // to boot rather than run with a lease that can expire under a refresh
-        const source = jetpack.read(path.join(__dirname, '../../../dist/omega/routes/user/connections/_lease.js'));
+    assert.match(source, /LEASE_TTL_SECONDS \* 1000 <= REFRESH_TIMEOUT_MS/, 'the guard reads the one home of the timeout, so the two cannot drift');
+    assert.match(source, /throw new Error/, 'and it throws: a programmer error, not a warning');
+  });
 
-        expect(source, 'the guard reads the one home of the timeout, so the two cannot drift').toMatch(/LEASE_TTL_SECONDS \* 1000 <= REFRESH_TIMEOUT_MS/);
-        expect(source, 'and it throws — a programmer error, not a warning').toMatch(/throw new Error/);
+  test('a-record-with-no-lease-is-won-and-the-note-is-written', async () => {
+    const { admin, docs, writes } = leaseFirestore({
+      [`users/${USER_UID}`]: storedRecord({ updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
+    });
+
+    const lease = await acquireRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
+
+    assert.strictEqual(lease.won, true, 'nobody holds the record, so this caller refreshes');
+    assert.strictEqual(lease.updatedUNIX, 1700000000, 'and it carries the updated stamp seen at entry, for a loser to watch');
+    assert.strictEqual(lease.token.refresh_token, 'refresh-783', 'plus the stored token AS THE TRANSACTION SAW IT: the one the winner spends');
+
+    assert.strictEqual(writes.length, 1, 'one write, and it is the transaction\'s');
+    assert.strictEqual(writes[0].verb, 'transaction.set', 'taken IN the transaction: two instances reading the same absent lease cannot both write one');
+    assert.strictEqual(writes[0].path, `users/${USER_UID}`, 'on the user document');
+
+    const note = recordIn(docs).refreshing;
+
+    assert.ok(note, 'the note is on the record');
+    assert.strictEqual(note.instance, INSTANCE_ID, 'naming this process');
+    assert.strictEqual(note.instance, lease.lease.instance, 'the same id the caller was handed');
+    assert.strictEqual(typeof note.timestampUNIX, 'number', 'with the seconds stamp the expiry is measured on');
+    assert.strictEqual(Math.floor(new Date(note.timestamp).getTime() / 1000), note.timestampUNIX, 'and the ISO twin every stamp in this codebase carries, of the same instant');
+    assert.strictEqual(recordIn(docs).token.access_token, 'access-old', 'and nothing else on the record moved');
+  });
+
+  test('a-lease-older-than-the-expiry-is-taken-over', async () => {
+    const stale = heldLease(LEASE_TTL_SECONDS + 5);
+
+    const { admin, docs } = leaseFirestore({
+      [`users/${USER_UID}`]: storedRecord({ refreshing: stale }),
+    });
+
+    const lease = await acquireRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
+
+    assert.strictEqual(lease.won, true, `a lease older than ${LEASE_TTL_SECONDS}s is stale: the instance holding it died, and the record cannot stay locked forever`);
+    assert.strictEqual(recordIn(docs).refreshing.instance, INSTANCE_ID, 'and the note is now this process\'s');
+    assert.notStrictEqual(recordIn(docs).refreshing.timestampUNIX, stale.timestampUNIX, 'stamped now, so the next caller measures against THIS refresh');
+  });
+
+  test('a-fresh-lease-is-lost-and-nothing-is-written', async () => {
+    const held = heldLease(5);
+
+    const { admin, docs, writes } = leaseFirestore({
+      [`users/${USER_UID}`]: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
+    });
+
+    const lease = await acquireRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
+
+    assert.strictEqual(lease.won, false, 'another instance is spending the refresh token right now');
+    assert.strictEqual(lease.lease.instance, held.instance, 'and the loser is told which one');
+    assert.strictEqual(lease.updatedUNIX, 1700000000, 'plus the stamp to watch for movement past');
+    assert.strictEqual(writes.length, 0, 'a loser writes nothing: not even its own note');
+    assert.strictEqual(recordIn(docs).refreshing.instance, held.instance, "the holder's note is untouched");
+  });
+
+  test('clearing-the-lease-removes-the-note-and-nothing-else', async () => {
+    const { admin, docs } = leaseFirestore({
+      [`users/${USER_UID}`]: storedRecord({ refreshing: heldLease(1, INSTANCE_ID) }),
+    });
+
+    await clearRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
+
+    assert.strictEqual('refreshing' in recordIn(docs), false, 'the note is gone, so the next caller wins immediately');
+    assert.strictEqual(recordIn(docs).token.refresh_token, 'refresh-783', 'and the token it was taken over is still stored');
+    assert.strictEqual(recordIn(docs).type, 'oauth2', 'as is the kind of connection this is');
+  });
+
+  test('a-waiting-loser-gives-up-when-the-refresh-never-settles', async () => {
+    const { admin, reads } = leaseFirestore({
+      [`users/${USER_UID}`]: storedRecord({ refreshing: heldLease(1), updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
+    });
+
+    // The window is the contract (500ms polls, 10s); the case drives a short
+    // one so the give-up path costs the suite milliseconds, not ten seconds
+    const waited = await awaitRefreshedToken({
+      admin,
+      uid: USER_UID,
+      provider: PROVIDER_ID,
+      id: IDENTITY_ID,
+      since: 1700000000,
+      pollMs: 10,
+      timeoutMs: 50,
+    });
+
+    assert.strictEqual(waited.outcome, 'timeout', 'the lease never cleared and the stamp never moved, so the wait gives up');
+    assert.strictEqual(waited.token, null, 'with no token to answer');
+    assert.strictEqual(reads.length > 1, true, `and it re-read the record rather than deciding once: ${reads.length} reads`);
+  });
+
+  test('the-winner-stores-the-token-clears-the-lease-and-answers-it', async () => {
+    resetRefreshCalls();
+
+    const { ctx, docs, writes, responses } = lane({ docs: { [`users/${USER_UID}`]: storedRecord() } });
+
+    await postRoute({
+      ctx,
+      user: userWithConnection(),
+      data: { provider: PROVIDER_ID, action: 'refresh' },
+    });
+
+    const response = answered(responses);
+
+    assert.strictEqual(response.options.code, undefined, `the refresh succeeded: ${JSON.stringify(response.message)}`);
+    assert.strictEqual(response.message.success, true, 'reporting success');
+    assert.strictEqual(response.message.token.access_token, 'refreshed-783', 'and the answer CARRIES the token, so a trusted service refreshes and reads in one call');
+    assert.strictEqual(response.message.token.refresh_token, 'rotated-783', 'the rotated refresh token included');
+    assert.strictEqual(refreshCalls(), 1, 'the provider ran once');
+
+    const record = recordIn(docs);
+
+    assert.strictEqual(record.token.access_token, 'refreshed-783', 'the stored token is the new one');
+    assert.strictEqual(record.updated.timestampUNIX, ctx.meta.startTime.timestampUNIX, 'stamped with the request');
+    assert.strictEqual('refreshing' in record, false, 'and the lease is gone');
+
+    const storeWrite = writes.find((entry) => entry.verb === 'set');
+
+    assert.ok(storeWrite, 'the token landed in a plain merge write');
+    assert.strictEqual(storeWrite.payload.connections[PROVIDER_ID][IDENTITY_ID].refreshing, DELETE, 'which removes the lease in the SAME write: the record is never one write away from consistent');
+    assert.strictEqual(writes.filter((entry) => entry.verb === 'set').length, 1, 'and there is no second write to clear it');
+  });
+
+  // The pre-lease read can be one rotation old: it happens before the
+  // transaction, and another instance may have finished a refresh in
+  // between. Spending a SUPERSEDED refresh token is the bug this issue is
+  // about, so the winner uses what the transaction saw.
+  test('the-winner-spends-the-token-the-transaction-saw', async () => {
+    resetRefreshCalls();
+
+    // Firestore holds a rotated token; the caller's own (pre-lease) record
+    // still carries the superseded one
+    const rotated = storedRecord();
+
+    rotated.connections[PROVIDER_ID][IDENTITY_ID].token = { access_token: 'access-newer', refresh_token: 'rotated-elsewhere-783' };
+
+    const { ctx, docs, responses } = lane({ docs: { [`users/${USER_UID}`]: rotated } });
+
+    await postRoute({
+      ctx,
+      user: userWithConnection(),
+      data: { provider: PROVIDER_ID, action: 'refresh' },
+    });
+
+    assert.strictEqual(answered(responses).options.code, undefined, 'the refresh succeeded');
+    assert.deepStrictEqual(refreshTokensSpent(), ['rotated-elsewhere-783'], "the provider was handed the record's CURRENT refresh token, never the pre-lease one");
+    assert.strictEqual(recordIn(docs).token.access_token, 'refreshed-783', 'and the new token landed');
+  });
+
+  // The record was disconnected between the pre-lease read and the
+  // transaction. There is nothing to spend, and the pre-lease token is not a
+  // fallback: refreshing a connection the user just removed is worse than a
+  // 400.
+  test('a-record-that-vanished-under-the-lease-is-the-same-400', async () => {
+    resetRefreshCalls();
+
+    const { ctx, docs, responses } = lane({ docs: {} });
+
+    await postRoute({
+      ctx,
+      user: userWithConnection(),
+      data: { provider: PROVIDER_ID, action: 'refresh' },
+    });
+
+    const response = answered(responses);
+
+    assert.strictEqual(response.options.code, 400, `the same 400 the pre-lease check answers: ${response.message}`);
+    assert.strictEqual(response.message, 'No refresh token found', 'with the same message');
+    assert.strictEqual(refreshCalls(), 0, 'the provider was never called');
+    assert.strictEqual('refreshing' in recordIn(docs), false, 'and the lease it took on the way in is gone');
+  });
+
+  test('a-winner-whose-provider-fails-still-clears-the-lease', async () => {
+    resetRefreshCalls();
+
+    const { ctx, docs, writes, responses } = lane({
+      docs: { [`users/${USER_UID}`]: storedRecord() },
+      provider: providerSource({ fail: true }),
+    });
+
+    await postRoute({
+      ctx,
+      user: userWithConnection(),
+      data: { provider: PROVIDER_ID, action: 'refresh' },
+    });
+
+    const response = answered(responses);
+
+    assert.strictEqual(response.options.code, 500, `the provider failure is still reported: ${response.message}`);
+    assert.match(response.message, /Token refresh failed/, 'with its own message');
+
+    const record = recordIn(docs);
+
+    assert.strictEqual(writes.some((entry) => entry.verb === 'transaction.set'), true, 'the lease WAS taken: this caller ran the provider');
+    assert.strictEqual('refreshing' in record, false, 'and it is gone, so a crash never wedges the record for the whole expiry');
+    assert.strictEqual(writes.some((entry) => entry.verb === 'set'), true, 'the clear is its own write on the failure path (the success path folds it into the token write)');
+    assert.strictEqual(record.token.access_token, 'access-old', 'the stored token is untouched: there was no new one');
+  });
+
+  test('a-loser-answers-the-stored-token-once-the-record-moves', async () => {
+    resetRefreshCalls();
+
+    const held = heldLease(1);
+    const since = Math.floor(Date.now() / 1000) - 60;
+
+    // The winner is another INSTANCE: it holds the lease, and its write
+    // lands under this caller while it waits (read 2 moves the stamp, and
+    // the note stays: a loser settles on either).
+    const { ctx, writes, responses } = lane({
+      docs: {
+        [`users/${USER_UID}`]: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: since } }),
       },
-    },
-
-    {
-      name: 'a-record-with-no-lease-is-won-and-the-note-is-written',
-
-      async run({ expect }) {
-        const { admin, docs, writes } = leaseFirestore({
-          [`users/${USER_UID}`]: storedRecord({ updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
-        });
-
-        const lease = await acquireRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
-
-        expect(lease.won, 'nobody holds the record, so this caller refreshes').toBe(true);
-        expect(lease.updatedUNIX, 'and it carries the updated stamp seen at entry, for a loser to watch').toBe(1700000000);
-        expect(lease.token.refresh_token, 'plus the stored token AS THE TRANSACTION SAW IT — the one the winner spends').toBe('refresh-783');
-
-        expect(writes.length, 'one write, and it is the transaction\'s').toBe(1);
-        expect(writes[0].verb, 'taken IN the transaction — two instances reading the same absent lease cannot both write one').toBe('transaction.set');
-        expect(writes[0].path, 'on the user document').toBe(`users/${USER_UID}`);
-
-        const note = recordIn(docs).refreshing;
-
-        expect(note, 'the note is on the record').toBeTruthy();
-        expect(note.instance, 'naming this process').toBe(INSTANCE_ID);
-        expect(note.instance, 'the same id the caller was handed').toBe(lease.lease.instance);
-        expect(typeof note.timestampUNIX, 'with the seconds stamp the expiry is measured on').toBe('number');
-        expect(Math.floor(new Date(note.timestamp).getTime() / 1000), 'and the ISO twin every stamp in this codebase carries, of the same instant').toBe(note.timestampUNIX);
-        expect(recordIn(docs).token.access_token, 'and nothing else on the record moved').toBe('access-old');
-      },
-    },
-
-    {
-      name: 'a-lease-older-than-the-expiry-is-taken-over',
-
-      async run({ expect }) {
-        const stale = heldLease(LEASE_TTL_SECONDS + 5);
-
-        const { admin, docs } = leaseFirestore({
-          [`users/${USER_UID}`]: storedRecord({ refreshing: stale }),
-        });
-
-        const lease = await acquireRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
-
-        expect(lease.won, `a lease older than ${LEASE_TTL_SECONDS}s is stale — the instance holding it died, and the record cannot stay locked forever`).toBe(true);
-        expect(recordIn(docs).refreshing.instance, 'and the note is now this process\'s').toBe(INSTANCE_ID);
-        expect(recordIn(docs).refreshing.timestampUNIX, 'stamped now, so the next caller measures against THIS refresh').not.toBe(stale.timestampUNIX);
-      },
-    },
-
-    {
-      name: 'a-fresh-lease-is-lost-and-nothing-is-written',
-
-      async run({ expect }) {
-        const held = heldLease(5);
-
-        const { admin, docs, writes } = leaseFirestore({
-          [`users/${USER_UID}`]: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
-        });
-
-        const lease = await acquireRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
-
-        expect(lease.won, 'another instance is spending the refresh token right now').toBe(false);
-        expect(lease.lease.instance, 'and the loser is told which one').toBe(held.instance);
-        expect(lease.updatedUNIX, 'plus the stamp to watch for movement past').toBe(1700000000);
-        expect(writes.length, 'a loser writes nothing — not even its own note').toBe(0);
-        expect(recordIn(docs).refreshing.instance, "the holder's note is untouched").toBe(held.instance);
-      },
-    },
-
-    {
-      name: 'clearing-the-lease-removes-the-note-and-nothing-else',
-
-      async run({ expect }) {
-        const { admin, docs } = leaseFirestore({
-          [`users/${USER_UID}`]: storedRecord({ refreshing: heldLease(1, INSTANCE_ID) }),
-        });
-
-        await clearRefreshLease({ admin, uid: USER_UID, provider: PROVIDER_ID, id: IDENTITY_ID });
-
-        expect('refreshing' in recordIn(docs), 'the note is gone, so the next caller wins immediately').toBe(false);
-        expect(recordIn(docs).token.refresh_token, 'and the token it was taken over is still stored').toBe('refresh-783');
-        expect(recordIn(docs).type, 'as is the kind of connection this is').toBe('oauth2');
-      },
-    },
-
-    {
-      name: 'a-waiting-loser-gives-up-when-the-refresh-never-settles',
-
-      async run({ expect }) {
-        const { admin, reads } = leaseFirestore({
-          [`users/${USER_UID}`]: storedRecord({ refreshing: heldLease(1), updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
-        });
-
-        // The window is the contract (500ms polls, 10s); the case drives a short
-        // one so the give-up path costs the suite milliseconds, not ten seconds
-        const waited = await awaitRefreshedToken({
-          admin,
-          uid: USER_UID,
-          provider: PROVIDER_ID,
-          id: IDENTITY_ID,
-          since: 1700000000,
-          pollMs: 10,
-          timeoutMs: 50,
-        });
-
-        expect(waited.outcome, 'the lease never cleared and the stamp never moved, so the wait gives up').toBe('timeout');
-        expect(waited.token, 'with no token to answer').toBe(null);
-        expect(reads.length > 1, `and it re-read the record rather than deciding once: ${reads.length} reads`).toBe(true);
-      },
-    },
-
-    {
-      name: 'the-winner-stores-the-token-clears-the-lease-and-answers-it',
-
-      async run({ expect }) {
-        resetRefreshCalls();
-
-        const { ctx, docs, writes, responses } = lane({ docs: { [`users/${USER_UID}`]: storedRecord() } });
-
-        await postRoute({
-          ctx,
-          user: userWithConnection(),
-          data: { provider: PROVIDER_ID, action: 'refresh' },
-        });
-
-        const response = answered(responses);
-
-        expect(response.options.code, `the refresh succeeded: ${JSON.stringify(response.message)}`).toBe(undefined);
-        expect(response.message.success, 'reporting success').toBe(true);
-        expect(response.message.token.access_token, 'and the answer CARRIES the token, so a trusted service refreshes and reads in one call').toBe('refreshed-783');
-        expect(response.message.token.refresh_token, 'the rotated refresh token included').toBe('rotated-783');
-        expect(refreshCalls(), 'the provider ran once').toBe(1);
-
-        const record = recordIn(docs);
-
-        expect(record.token.access_token, 'the stored token is the new one').toBe('refreshed-783');
-        expect(record.updated.timestampUNIX, 'stamped with the request').toBe(ctx.meta.startTime.timestampUNIX);
-        expect('refreshing' in record, 'and the lease is gone').toBe(false);
-
-        const storeWrite = writes.find((entry) => entry.verb === 'set');
-
-        expect(storeWrite, 'the token landed in a plain merge write').toBeTruthy();
-        expect(storeWrite.payload.connections[PROVIDER_ID][IDENTITY_ID].refreshing, 'which removes the lease in the SAME write — the record is never one write away from consistent').toBe(DELETE);
-        expect(writes.filter((entry) => entry.verb === 'set').length, 'and there is no second write to clear it').toBe(1);
-      },
-    },
-
-    {
-      // The pre-lease read can be one rotation old: it happens before the
-      // transaction, and another instance may have finished a refresh in
-      // between. Spending a SUPERSEDED refresh token is the bug this issue is
-      // about, so the winner uses what the transaction saw.
-      name: 'the-winner-spends-the-token-the-transaction-saw',
-
-      async run({ expect }) {
-        resetRefreshCalls();
-
-        // Firestore holds a rotated token; the caller's own (pre-lease) record
-        // still carries the superseded one
-        const rotated = storedRecord();
-
-        rotated.connections[PROVIDER_ID][IDENTITY_ID].token = { access_token: 'access-newer', refresh_token: 'rotated-elsewhere-783' };
-
-        const { ctx, docs, responses } = lane({ docs: { [`users/${USER_UID}`]: rotated } });
-
-        await postRoute({
-          ctx,
-          user: userWithConnection(),
-          data: { provider: PROVIDER_ID, action: 'refresh' },
-        });
-
-        expect(answered(responses).options.code, 'the refresh succeeded').toBe(undefined);
-        expect(refreshTokensSpent(), "the provider was handed the record's CURRENT refresh token, never the pre-lease one").toEqual(['rotated-elsewhere-783']);
-        expect(recordIn(docs).token.access_token, 'and the new token landed').toBe('refreshed-783');
-      },
-    },
-
-    {
-      // The record was disconnected between the pre-lease read and the
-      // transaction. There is nothing to spend, and the pre-lease token is not a
-      // fallback: refreshing a connection the user just removed is worse than a
-      // 400.
-      name: 'a-record-that-vanished-under-the-lease-is-the-same-400',
-
-      async run({ expect }) {
-        resetRefreshCalls();
-
-        const { ctx, docs, responses } = lane({ docs: {} });
-
-        await postRoute({
-          ctx,
-          user: userWithConnection(),
-          data: { provider: PROVIDER_ID, action: 'refresh' },
-        });
-
-        const response = answered(responses);
-
-        expect(response.options.code, `the same 400 the pre-lease check answers: ${response.message}`).toBe(400);
-        expect(response.message, 'with the same message').toBe('No refresh token found');
-        expect(refreshCalls(), 'the provider was never called').toBe(0);
-        expect('refreshing' in recordIn(docs), 'and the lease it took on the way in is gone').toBe(false);
-      },
-    },
-
-    {
-      name: 'a-winner-whose-provider-fails-still-clears-the-lease',
-
-      async run({ expect }) {
-        resetRefreshCalls();
-
-        const { ctx, docs, writes, responses } = lane({
-          docs: { [`users/${USER_UID}`]: storedRecord() },
-          provider: providerSource({ fail: true }),
-        });
-
-        await postRoute({
-          ctx,
-          user: userWithConnection(),
-          data: { provider: PROVIDER_ID, action: 'refresh' },
-        });
-
-        const response = answered(responses);
-
-        expect(response.options.code, `the provider failure is still reported: ${response.message}`).toBe(500);
-        expect(response.message, 'with its own message').toMatch(/Token refresh failed/);
-
-        const record = recordIn(docs);
-
-        expect(writes.some((entry) => entry.verb === 'transaction.set'), 'the lease WAS taken — this caller ran the provider').toBe(true);
-        expect('refreshing' in record, 'and it is gone, so a crash never wedges the record for the whole expiry').toBe(false);
-        expect(writes.some((entry) => entry.verb === 'set'), 'the clear is its own write on the failure path (the success path folds it into the token write)').toBe(true);
-        expect(record.token.access_token, 'the stored token is untouched — there was no new one').toBe('access-old');
-      },
-    },
-
-    {
-      name: 'a-loser-answers-the-stored-token-once-the-record-moves',
-
-      async run({ expect }) {
-        resetRefreshCalls();
-
-        const held = heldLease(1);
-        const since = Math.floor(Date.now() / 1000) - 60;
-
-        // The winner is another INSTANCE: it holds the lease, and its write
-        // lands under this caller while it waits (read 2 moves the stamp, and
-        // the note stays — a loser settles on either).
-        const { ctx, writes, responses } = lane({
-          docs: {
-            [`users/${USER_UID}`]: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: since } }),
-          },
-          onRead: (count, docs) => {
-            if (count === 2) {
-              docs[`users/${USER_UID}`].connections[PROVIDER_ID][IDENTITY_ID].token = { access_token: 'refreshed-elsewhere-783', refresh_token: 'rotated-783' };
-              docs[`users/${USER_UID}`].connections[PROVIDER_ID][IDENTITY_ID].updated = { timestamp: 'now', timestampUNIX: since + 30 };
-            }
-          },
-        });
-
-        await postRoute({
-          ctx,
-          user: userWithConnection(),
-          data: { provider: PROVIDER_ID, action: 'refresh' },
-        });
-
-        const response = answered(responses);
-
-        expect(response.options.code, `the loser answers success, not an error: ${JSON.stringify(response.message)}`).toBe(undefined);
-        expect(response.message.token.access_token, "and the token is the WINNER's, read back from the record").toBe('refreshed-elsewhere-783');
-        expect(refreshCalls(), 'the loser never touched the provider — the refresh token is one-time and the winner is spending it').toBe(0);
-        expect(writes.length, 'and it wrote nothing at all').toBe(0);
-      },
-    },
-
-    {
-      // The winner's own provider call failed, so it cleared the note without
-      // writing a token. The record still holds the PRE-refresh token — which the
-      // provider may already have invalidated — so answering it as a success
-      // would hand back a dead credential.
-      name: 'a-loser-answers-409-when-the-winners-refresh-never-completed',
-
-      async run({ expect }) {
-        resetRefreshCalls();
-
-        const since = Math.floor(Date.now() / 1000) - 60;
-
-        const { ctx, writes, responses } = lane({
-          docs: {
-            [`users/${USER_UID}`]: storedRecord({ refreshing: heldLease(1), updated: { timestamp: 'then', timestampUNIX: since } }),
-          },
-          onRead: (count, docs) => {
-            // The winner's failure path: the note goes, the stamp does not move
-            if (count === 2) {
-              delete docs[`users/${USER_UID}`].connections[PROVIDER_ID][IDENTITY_ID].refreshing;
-            }
-          },
-        });
-
-        await postRoute({
-          ctx,
-          user: userWithConnection(),
-          data: { provider: PROVIDER_ID, action: 'refresh' },
-        });
-
-        const response = answered(responses);
-
-        expect(response.options.code, `an abandoned refresh is a conflict, not a token: ${response.message}`).toBe(409);
-        expect(response.message, 'and the message says the refresh never completed, not that it stalled').toBe(`The refresh of ${PROVIDER_ID} started by another instance did not complete. Try again.`);
-        expect(refreshCalls(), 'this caller still never touched the provider').toBe(0);
-        expect(writes.length, 'and wrote nothing — a retry wins the lease outright').toBe(0);
-      },
-    },
-
-    {
-      name: 'a-winner-and-a-loser-at-once-spend-the-refresh-token-once',
-
-      async run({ expect }) {
-        resetRefreshCalls();
-
-        const docs = { [`users/${USER_UID}`]: storedRecord() };
-        const cwd = jetpack.tmpDir({ prefix: 'omega-connections-783-pair' }).path();
-
-        jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), providerSource({ delayMs: 300 }));
-
-        // ONE store, two callers — the shape two Cloud Functions instances have
-        const store = leaseFirestore(docs);
-
-        const callers = [0, 1].map(() => {
-          const responses = [];
-
-          return {
-            responses,
-            ctx: {
-              omega: {
-                cwd,
-                firebase: { admin: store.admin },
-                project: { websiteUrl: 'https://brand.test' },
-                config: {},
-              },
-              metadata: () => ({}),
-              log() {},
-              respond: (message, options) => {
-                responses.push({ message, options: options || {} });
-                return { message, options: options || {} };
-              },
-              meta: { startTime: { timestamp: 'now', timestampUNIX: Math.floor(Date.now() / 1000) } },
-            },
-          };
-        });
-
-        const call = (caller) => postRoute({
-          ctx: caller.ctx,
-          user: userWithConnection(),
-          data: { provider: PROVIDER_ID, action: 'refresh' },
-        });
-
-        const first = call(callers[0]);
-
-        // The second caller arrives while the first is at the provider
-        await new Promise((resolve) => setTimeout(resolve, 50));
-
-        const second = call(callers[1]);
-
-        await Promise.all([first, second]);
-
-        expect(refreshCalls(), 'the provider was called ONCE across the pair — the whole point: a rotating refresh token spent twice leaves a dead token stored').toBe(1);
-
-        const answers = callers.map((caller) => answered(caller.responses));
-
-        for (const answer of answers) {
-          expect(answer.options.code, `both callers get a token, not an error: ${JSON.stringify(answer.message)}`).toBe(undefined);
-          expect(answer.message.success, 'both report success').toBe(true);
-          expect(answer.message.token.access_token, 'and both answer the same stored token').toBe('refreshed-783');
+      onRead: (count, docs) => {
+        if (count === 2) {
+          docs[`users/${USER_UID}`].connections[PROVIDER_ID][IDENTITY_ID].token = { access_token: 'refreshed-elsewhere-783', refresh_token: 'rotated-783' };
+          docs[`users/${USER_UID}`].connections[PROVIDER_ID][IDENTITY_ID].updated = { timestamp: 'now', timestampUNIX: since + 30 };
         }
-
-        expect('refreshing' in recordIn(docs), 'the lease is gone when the pair is done').toBe(false);
-        expect(store.writes.filter((entry) => entry.verb === 'transaction.set').length, 'only one caller ever wrote a lease note').toBe(1);
       },
-    },
+    });
 
-    {
-      // The one case that costs its own SLA: the loser polls the real 500ms for
-      // the real 10 seconds, because the 409 IS that window expiring.
-      name: 'a-loser-times-out-with-a-409-naming-the-stalled-refresh',
-      timeout: 30000,
+    await postRoute({
+      ctx,
+      user: userWithConnection(),
+      data: { provider: PROVIDER_ID, action: 'refresh' },
+    });
 
-      async run({ expect }) {
-        resetRefreshCalls();
+    const response = answered(responses);
 
-        const held = heldLease(1);
+    assert.strictEqual(response.options.code, undefined, `the loser answers success, not an error: ${JSON.stringify(response.message)}`);
+    assert.strictEqual(response.message.token.access_token, 'refreshed-elsewhere-783', "and the token is the WINNER's, read back from the record");
+    assert.strictEqual(refreshCalls(), 0, 'the loser never touched the provider: the refresh token is one-time and the winner is spending it');
+    assert.strictEqual(writes.length, 0, 'and it wrote nothing at all');
+  });
 
-        const { ctx, writes, responses } = lane({
-          docs: {
-            [`users/${USER_UID}`]: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
+  // The winner's own provider call failed, so it cleared the note without
+  // writing a token. The record still holds the PRE-refresh token: which the
+  // provider may already have invalidated: so answering it as a success
+  // would hand back a dead credential.
+  test('a-loser-answers-409-when-the-winners-refresh-never-completed', async () => {
+    resetRefreshCalls();
+
+    const since = Math.floor(Date.now() / 1000) - 60;
+
+    const { ctx, writes, responses } = lane({
+      docs: {
+        [`users/${USER_UID}`]: storedRecord({ refreshing: heldLease(1), updated: { timestamp: 'then', timestampUNIX: since } }),
+      },
+      onRead: (count, docs) => {
+        // The winner's failure path: the note goes, the stamp does not move
+        if (count === 2) {
+          delete docs[`users/${USER_UID}`].connections[PROVIDER_ID][IDENTITY_ID].refreshing;
+        }
+      },
+    });
+
+    await postRoute({
+      ctx,
+      user: userWithConnection(),
+      data: { provider: PROVIDER_ID, action: 'refresh' },
+    });
+
+    const response = answered(responses);
+
+    assert.strictEqual(response.options.code, 409, `an abandoned refresh is a conflict, not a token: ${response.message}`);
+    assert.strictEqual(response.message, `The refresh of ${PROVIDER_ID} started by another instance did not complete. Try again.`, 'and the message says the refresh never completed, not that it stalled');
+    assert.strictEqual(refreshCalls(), 0, 'this caller still never touched the provider');
+    assert.strictEqual(writes.length, 0, 'and wrote nothing: a retry wins the lease outright');
+  });
+
+  test('a-winner-and-a-loser-at-once-spend-the-refresh-token-once', async (t) => {
+    resetRefreshCalls();
+
+    const docs = { [`users/${USER_UID}`]: storedRecord() };
+    const cwd = mkTmp('omega-connections-783-pair-');
+
+    jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), providerSource({ delayMs: 300 }));
+
+    // ONE store, two callers: the shape two Cloud Functions instances have
+    const store = leaseFirestore(docs);
+
+    const callers = [0, 1].map(() => {
+      const responses = [];
+
+      return {
+        responses,
+        ctx: {
+          omega: {
+            cwd,
+            firebase: { admin: store.admin },
+            project: { websiteUrl: 'https://brand.test' },
+            config: {},
           },
-        });
+          metadata: () => ({}),
+          log() {},
+          respond: (message, options) => {
+            responses.push({ message, options: options || {} });
+            return { message, options: options || {} };
+          },
+          meta: { startTime: { timestamp: 'now', timestampUNIX: Math.floor(Date.now() / 1000) } },
+        },
+      };
+    });
 
-        await postRoute({
-          ctx,
-          user: userWithConnection(),
-          data: { provider: PROVIDER_ID, action: 'refresh' },
-        });
+    const call = (caller) => postRoute({
+      ctx: caller.ctx,
+      user: userWithConnection(),
+      data: { provider: PROVIDER_ID, action: 'refresh' },
+    });
 
-        const response = answered(responses);
+    const first = call(callers[0]);
 
-        expect(response.options.code, `a refresh that never settles is a conflict, not a success: ${response.message}`).toBe(409);
-        expect(response.message, `and the message names the stalled refresh: ${response.message}`).toMatch(new RegExp(held.instance));
-        expect(response.message, 'and the provider it is stuck on').toMatch(new RegExp(PROVIDER_ID));
-        expect(refreshCalls(), 'the provider was never called').toBe(0);
-        expect(writes.length, 'and nothing was written — no token, no lease, no stamp').toBe(0);
+    // The second caller arrives while the first is at the provider
+    await t.waitFor(() => assert.strictEqual(refreshCalls(), 1, 'the first caller is at the provider'), { timeout: SPAWN_DEADLINE });
+
+    const second = call(callers[1]);
+
+    await Promise.all([first, second]);
+
+    assert.strictEqual(refreshCalls(), 1, 'the provider was called ONCE across the pair: the whole point: a rotating refresh token spent twice leaves a dead token stored');
+
+    const answers = callers.map((caller) => answered(caller.responses));
+
+    for (const answer of answers) {
+      assert.strictEqual(answer.options.code, undefined, `both callers get a token, not an error: ${JSON.stringify(answer.message)}`);
+      assert.strictEqual(answer.message.success, true, 'both report success');
+      assert.strictEqual(answer.message.token.access_token, 'refreshed-783', 'and both answer the same stored token');
+    }
+
+    assert.strictEqual('refreshing' in recordIn(docs), false, 'the lease is gone when the pair is done');
+    assert.strictEqual(store.writes.filter((entry) => entry.verb === 'transaction.set').length, 1, 'only one caller ever wrote a lease note');
+  });
+
+  // The one case that costs its own SLA: the loser polls the real 500ms for
+  // the real 10 seconds, because the 409 IS that window expiring.
+  test('a-loser-times-out-with-a-409-naming-the-stalled-refresh', async () => {
+    resetRefreshCalls();
+
+    const held = heldLease(1);
+
+    const { ctx, writes, responses } = lane({
+      docs: {
+        [`users/${USER_UID}`]: storedRecord({ refreshing: held, updated: { timestamp: 'then', timestampUNIX: 1700000000 } }),
       },
-    },
-  ],
+    });
+
+    await postRoute({
+      ctx,
+      user: userWithConnection(),
+      data: { provider: PROVIDER_ID, action: 'refresh' },
+    });
+
+    const response = answered(responses);
+
+    assert.strictEqual(response.options.code, 409, `a refresh that never settles is a conflict, not a success: ${response.message}`);
+    assert.match(response.message, new RegExp(held.instance), `and the message names the stalled refresh: ${response.message}`);
+    assert.match(response.message, new RegExp(PROVIDER_ID), 'and the provider it is stuck on');
+    assert.strictEqual(refreshCalls(), 0, 'the provider was never called');
+    assert.strictEqual(writes.length, 0, 'and nothing was written: no token, no lease, no stamp');
+  });
 });

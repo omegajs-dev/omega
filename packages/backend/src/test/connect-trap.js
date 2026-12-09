@@ -70,4 +70,9 @@ function install() {
   return globalThis[MARKER];
 }
 
-module.exports = { install, isLoopback, LOOPBACK, MARKER };
+/** Install the trap on a plain run: an extended or lane run exists to reach real services. */
+function installForPlainRun(env = process.env) {
+  if (!env.TEST_EXTENDED_MODE && !env.OMEGA_TEST_LANE) install();
+}
+
+module.exports = { install, installForPlainRun, isLoopback, LOOPBACK, MARKER };

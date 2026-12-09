@@ -8,57 +8,32 @@
  * `ensureTarget()` (every verb, through ensureStaged) and the target checks
  * in `omega test`.
  *
- * Run: npx omega test backend:cli/setup-retired
+ * Run (from packages/backend): npm test -- test/cli/setup-retired.test.js
  */
 const { COMMANDS, tokensOf, matchCommand, defaultCommand, buildHelpText } = require('../../dist/cli/command-table.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, captureConsole } = require('@omega.js/backend/test');
 
-module.exports = defineCases({
-  description: 'The setup command is retired — the verbs carry its work',
-  type: 'group',
+describe('The setup command is retired — the verbs carry its work', () => {
+  test('no-setup-entry-in-the-table', async () => {
+    const tokens = COMMANDS.flatMap(tokensOf);
 
-  tests: [
-    {
-      name: 'no-setup-entry-in-the-table',
-      auth: 'none',
+    assert.strictEqual(tokens.includes('setup'), false, 'nothing dispatches `omega setup`');
+    assert.strictEqual(buildHelpText().includes('setup'), false, 'nothing lists it either');
+  });
 
-      async run({ expect }) {
-        const tokens = COMMANDS.flatMap(tokensOf);
+  test('no-command-claims-the-default-slot', async () => {
+    assert.strictEqual(COMMANDS.some((command) => command.default), false, 'no command holds the default slot');
+    assert.strictEqual(defaultCommand(), undefined, 'defaultCommand() answers "none" instead of throwing');
+  });
 
-        expect(tokens.includes('setup'), 'nothing dispatches `omega setup`').toBe(false);
-        expect(buildHelpText().includes('setup'), 'nothing lists it either').toBe(false);
-      },
-    },
+  test('a-bare-invocation-resolves-to-help', async (t) => {
+    const help = COMMANDS.find((command) => command.name === 'help');
+    const lines = captureConsole(t);
 
-    {
-      name: 'no-command-claims-the-default-slot',
-      auth: 'none',
+    help.run();
 
-      async run({ expect }) {
-        expect(COMMANDS.some((command) => command.default), 'setup was the only default — nothing inherits the slot').toBe(false);
-        expect(defaultCommand(), 'defaultCommand() answers "none" instead of throwing').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'a-bare-invocation-resolves-to-help',
-      auth: 'none',
-
-      async run({ expect }) {
-        const help = COMMANDS.find((command) => command.name === 'help');
-        const lines = [];
-        const original = console.log;
-
-        console.log = (...args) => lines.push(args.map(String).join(' '));
-        try {
-          help.run();
-        } finally {
-          console.log = original;
-        }
-
-        expect(lines.join('\n'), 'the fallback prints the listing').toMatch(/^Usage: omega <command>/);
-        expect(matchCommand(help, {}), 'help still only matches when it is named').toBe(false);
-      },
-    },
-  ],
+    assert.match(lines.join('\n'), /^Usage: omega <command>/, 'the fallback prints the listing');
+    assert.strictEqual(matchCommand(help, {}), false, 'help still only matches when it is named');
+  });
 });

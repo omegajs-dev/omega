@@ -10,14 +10,13 @@
  *
  * The `test` portal provider answers with the returnUrl it was handed, so the
  * response IS the assertion about what the provider would have received.
- *
- * Run: npx omega test backend:routes/payments/portal-return-url
  */
 const { buildUser, callHandler } = require('./_route-harness.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/portal/post.js'));
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
 // Where the route sends a caller whose returnUrl it refused.
 const DEFAULT_RETURN = (omega) => new URL('/dashboard/account#billing', omega.project.websiteUrl).toString();
@@ -44,65 +43,44 @@ function openPortal(omega, returnUrl) {
   });
 }
 
-module.exports = defineCases({
-  description: 'Payment portal endpoint: returnUrl is same-origin only',
-  type: 'group',
-  timeout: 15000,
+describe('Payment portal endpoint: returnUrl is same-origin only', () => {
+  test('an-off-brand-return-url-falls-back', async () => {
+    const { omega } = await emulator();
+    const sent = await openPortal(omega, 'https://evil.example/steal');
 
-  tests: [
-    {
-      name: 'an-off-brand-return-url-falls-back',
-      auth: 'none',
-      async run({ expect, omega }) {
-        const sent = await openPortal(omega, 'https://evil.example/steal');
+    assert.strictEqual(sent.code, 200, `The portal should still open, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+    assert.strictEqual(sent.body.url, DEFAULT_RETURN(omega), 'An off-brand host must never reach the provider');
+  });
 
-        expect(sent.code, `The portal should still open, got ${sent.code}: ${JSON.stringify(sent.body)}`).toBe(200);
-        expect(sent.body.url, 'An off-brand host must never reach the provider').toBe(DEFAULT_RETURN(omega));
-      },
-    },
+  test('a-look-alike-host-falls-back', async () => {
+    const { omega } = await emulator();
+    // The classic near-miss: the brand's origin as a prefix of somebody else's host
+    const origin = new URL(omega.project.websiteUrl).origin;
+    const sent = await openPortal(omega, `${origin}.evil.example/dashboard/account`);
 
-    {
-      name: 'a-look-alike-host-falls-back',
-      auth: 'none',
-      async run({ expect, omega }) {
-        // The classic near-miss: the brand's origin as a prefix of somebody else's host
-        const origin = new URL(omega.project.websiteUrl).origin;
-        const sent = await openPortal(omega, `${origin}.evil.example/dashboard/account`);
+    assert.strictEqual(sent.body.url, DEFAULT_RETURN(omega), 'A host that merely starts with the brand origin must not pass');
+  });
 
-        expect(sent.body.url, 'A host that merely starts with the brand origin must not pass').toBe(DEFAULT_RETURN(omega));
-      },
-    },
+  test('an-unparseable-return-url-falls-back', async () => {
+    const { omega } = await emulator();
+    const sent = await openPortal(omega, 'not a url at all');
 
-    {
-      name: 'an-unparseable-return-url-falls-back',
-      auth: 'none',
-      async run({ expect, omega }) {
-        const sent = await openPortal(omega, 'not a url at all');
+    assert.strictEqual(sent.body.url, DEFAULT_RETURN(omega), 'An unparseable value must fall back, never be forwarded');
+  });
 
-        expect(sent.body.url, 'An unparseable value must fall back, never be forwarded').toBe(DEFAULT_RETURN(omega));
-      },
-    },
+  test('a-missing-return-url-falls-back', async () => {
+    const { omega } = await emulator();
+    const sent = await openPortal(omega, null);
 
-    {
-      name: 'a-missing-return-url-falls-back',
-      auth: 'none',
-      async run({ expect, omega }) {
-        const sent = await openPortal(omega, null);
+    assert.strictEqual(sent.body.url, DEFAULT_RETURN(omega), 'No returnUrl should still return to the brand');
+  });
 
-        expect(sent.body.url, 'No returnUrl should still return to the brand').toBe(DEFAULT_RETURN(omega));
-      },
-    },
+  test('the-brands-own-return-url-passes-through', async () => {
+    const { omega } = await emulator();
+    const returnUrl = new URL('/dashboard/account?tab=invoices', omega.project.websiteUrl).toString();
 
-    {
-      name: 'the-brands-own-return-url-passes-through',
-      auth: 'none',
-      async run({ expect, omega }) {
-        const returnUrl = new URL('/dashboard/account?tab=invoices', omega.project.websiteUrl).toString();
+    const sent = await openPortal(omega, returnUrl);
 
-        const sent = await openPortal(omega, returnUrl);
-
-        expect(sent.body.url, "The brand's own URL should be honored exactly as asked").toBe(returnUrl);
-      },
-    },
-  ],
+    assert.strictEqual(sent.body.url, returnUrl, "The brand's own URL should be honored exactly as asked");
+  });
 });

@@ -2,7 +2,7 @@
  * The sign-in lanes' own personas: machinery (no `palette` label), one per root
  * lane that signs in. Each lane asks `GET /test/roster?machinery=true` for its
  * persona and signs in with the shared test password, so no suite mints an
- * account of its own. test-accounts.js seeds them as STATIC accounts, because a
+ * account of its own. static-accounts.js seeds them as STATIC accounts, because a
  * sign-in needs an established user the consent guard lets through.
  */
 

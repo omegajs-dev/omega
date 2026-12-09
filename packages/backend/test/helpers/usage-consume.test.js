@@ -26,11 +26,10 @@
  * the only thing standing in for I/O is `write()` — recorded rather than sent,
  * which is what makes the payload assertable at all.
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
-
 const Usage = require('../../dist/omega/services/usage.js');
 const { User } = require('../../dist/omega/helpers/account.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 // A 31-day month, so ceil(100 / 31) = 4 is a number the assertions can name.
 const IN_MARCH = new Date('2026-03-10T12:00:00.000Z');
@@ -156,504 +155,379 @@ function seller(overrides) {
   };
 }
 
-module.exports = defineCases({
-  description: 'Usage.consume() — the counted-feature gate',
-  type: 'group',
+describe('Usage.consume() — the counted-feature gate', () => {
+  test('building the counter reads nothing — the account resolves on the FIRST consume', async () => {
+    const { usage, ctx } = attach(account());
 
-  tests: [
-    {
-      name: 'building the counter reads nothing — the account resolves on the FIRST consume',
+    assert.strictEqual(ctx.state.authenticated, 0, 'building the counter must cost no read');
+    assert.strictEqual(usage.resolved, false);
 
-      async run() {
-        const { usage, ctx } = attach(account());
+    await usage.consume('saves');
+    await usage.consume('saves');
 
-        expect(ctx.state.authenticated, 'building the counter must cost no read').toBe(0);
-        expect(usage.resolved).toBe(false);
+    assert.strictEqual(ctx.state.authenticated, 1, 'the account resolves once, on first use');
+  });
 
-        await usage.consume('saves');
-        await usage.consume('saves');
+  test('the counter counts on the account authenticate() resolved, read once', async () => {
+    const { usage, ctx } = attach(account({ usage: { saves: { monthly: 7, daily: 0 } } }));
 
-        expect(ctx.state.authenticated, 'the account resolves once, on first use').toBe(1);
-      },
-    },
+    const state = await usage.read('saves');
 
-    {
-      name: 'the counter counts on the account authenticate() resolved, read once',
+    await usage.read('saves');
 
-      async run() {
-        const { usage, ctx } = attach(account({ usage: { saves: { monthly: 7, daily: 0 } } }));
+    assert.strictEqual(ctx.state.authenticated, 1, 'no second token verification, no second user-doc read');
+    assert.strictEqual(state.used, 7, 'and the counter reads the account authenticate() resolved');
+  });
 
-        const state = await usage.read('saves');
+  test('a signed-OUT caller is refused loudly, never routed to the anonymous store', async () => {
+    // What ctx.authenticate() resolves for a caller with no credential: a
+    // full account SHAPE whose uid is null. Writing that would land on
+    // `users/null`, one document every anonymous caller on earth shares.
+    const { usage } = attach(null);
 
-        await usage.read('saves');
+    const consumed = await usage.consume('saves').catch((e) => e);
+    const read = await usage.read('saves').catch((e) => e);
 
-        expect(ctx.state.authenticated, 'no second token verification, no second user-doc read').toBe(1);
-        expect(state.used, 'and the counter reads the account authenticate() resolved').toBe(7);
-      },
-    },
+    for (const error of [consumed, read]) {
+      assert.ok(error instanceof Error, 'a signed-out caller must be refused');
+      assert.match(error.message, /no signed-in account to count against/i, error.message);
+      assert.match(error.message, /usage\.forKey/, 'and pointed at the explicit anonymous counter');
+    }
+  });
 
-    {
-      name: 'a signed-OUT caller is refused loudly, never routed to the anonymous store',
+  test('consume counts, writes, and returns what is left of both counters', async () => {
+    const { usage, writes } = attach(account({ usage: { saves: { monthly: 30, daily: 1, total: 500 } } }));
 
-      async run() {
-        // What ctx.authenticate() resolves for a caller with no credential: a
-        // full account SHAPE whose uid is null. Writing that would land on
-        // `users/null`, one document every anonymous caller on earth shares.
-        const { usage } = attach(null);
+    const left = await usage.consume('saves');
 
-        const consumed = await usage.consume('saves').catch((e) => e);
-        const read = await usage.read('saves').catch((e) => e);
+    assert.deepStrictEqual(left, { used: 31, left: 69, day: { used: 2, left: 2 } }, JSON.stringify(left));
+    assert.strictEqual(writes.length, 1, 'one write per consume');
+    assert.strictEqual(writes[0].patch.usage.saves.total, 501, 'total never resets and still moved');
+  });
 
-        for (const error of [consumed, read]) {
-          expect(error instanceof Error, 'a signed-out caller must be refused').toBeTruthy();
-          expect(error.message, error.message).toMatch(/no signed-in account to count against/i);
-          expect(error.message, 'and pointed at the explicit anonymous counter').toMatch(/usage\.forKey/);
-        }
-      },
-    },
+  test('a write carries the touched feature ONLY — never the whole usage object', async () => {
+    const { usage, writes } = attach(account({
+      usage: { saves: { monthly: 1, daily: 1 }, exports: { monthly: 9, daily: 9 } },
+    }));
 
-    {
-      name: 'consume counts, writes, and returns what is left of both counters',
+    await usage.consume('saves');
 
-      async run() {
-        const { usage, writes } = attach(account({ usage: { saves: { monthly: 30, daily: 1, total: 500 } } }));
+    assert.deepStrictEqual(Object.keys(writes[0].patch.usage), ['saves'], JSON.stringify(writes[0].patch));
+  });
 
-        const left = await usage.consume('saves');
+  test('the DAY share refuses first when the month still has room', async () => {
+    // ceil(100/31) = 4 a day; 4 already spent today, 4 spent this month
+    const { usage } = attach(account({ usage: { saves: { monthly: 4, daily: 4 } } }));
 
-        expect(left, JSON.stringify(left)).toEqual({ used: 31, left: 69, day: { used: 2, left: 2 } });
-        expect(writes.length, 'one write per consume').toBe(1);
-        expect(writes[0].patch.usage.saves.total, 'total never resets and still moved').toBe(501);
-      },
-    },
+    const error = await usage.consume('saves').catch((e) => e);
 
-    {
-      name: 'a write carries the touched feature ONLY — never the whole usage object',
+    assert.ok(error instanceof Error, 'over the day share must refuse');
+    assert.strictEqual(error.code, 429);
+    assert.match(error.message, /try again tomorrow/i, error.message);
+  });
 
-      async run() {
-        const { usage, writes } = attach(account({
-          usage: { saves: { monthly: 1, daily: 1 }, exports: { monthly: 9, daily: 9 } },
-        }));
+  test('a spent MONTH is never sold as "tomorrow" — the month is checked first', async () => {
+    // The month is gone, but today's counter is untouched
+    const { usage } = attach(account({ usage: { saves: { monthly: 100, daily: 0 } } }));
 
-        await usage.consume('saves');
+    const error = await usage.consume('saves').catch((e) => e);
 
-        expect(Object.keys(writes[0].patch.usage), JSON.stringify(writes[0].patch)).toEqual(['saves']);
-      },
-    },
+    assert.strictEqual(error.code, 429);
+    assert.match(error.message, /upgrade/i, error.message);
+    assert.doesNotMatch(error.message, /tomorrow/i, error.message);
+  });
 
-    {
-      name: 'the DAY share refuses first when the month still has room',
+  test('a refusal counts nothing and writes nothing', async () => {
+    const { usage, writes } = attach(account({ usage: { saves: { monthly: 100, daily: 0 } } }));
 
-      async run() {
-        // ceil(100/31) = 4 a day; 4 already spent today, 4 spent this month
-        const { usage } = attach(account({ usage: { saves: { monthly: 4, daily: 4 } } }));
+    await usage.consume('saves').catch(() => {});
 
-        const error = await usage.consume('saves').catch((e) => e);
+    assert.deepStrictEqual(writes, [], 'a refused call must leave the counters alone');
+    assert.strictEqual(usage.user.usage.saves.monthly, 100);
+  });
 
-        expect(error instanceof Error, 'over the day share must refuse').toBeTruthy();
-        expect(error.code).toBe(429);
-        expect(error.message, error.message).toMatch(/try again tomorrow/i);
-      },
-    },
+  test('an amount larger than what is left refuses before it counts', async () => {
+    const { usage } = attach(account({ usage: { saves: { monthly: 98, daily: 0 } } }));
 
-    {
-      name: 'a spent MONTH is never sold as "tomorrow" — the month is checked first',
+    const error = await usage.consume('saves', 3).catch((e) => e);
 
-      async run() {
-        // The month is gone, but today's counter is untouched
-        const { usage } = attach(account({ usage: { saves: { monthly: 100, daily: 0 } } }));
+    assert.strictEqual(error.code, 429, 'consuming 3 with 2 left must refuse, not overshoot');
+  });
 
-        const error = await usage.consume('saves').catch((e) => e);
+  test('pace: false has no day cap — the month is the only gate', async () => {
+    const { usage } = attach(account({ usage: { exports: { monthly: 0, daily: 19 } } }));
 
-        expect(error.code).toBe(429);
-        expect(error.message, error.message).toMatch(/upgrade/i);
-        expect(error.message, error.message).not.toMatch(/tomorrow/i);
-      },
-    },
+    const left = await usage.consume('exports');
 
-    {
-      name: 'a refusal counts nothing and writes nothing',
+    assert.deepStrictEqual(left.day, { used: 20, left: -1 }, JSON.stringify(left));
+  });
 
-      async run() {
-        const { usage, writes } = attach(account({ usage: { saves: { monthly: 100, daily: 0 } } }));
+  test('a per-user override wins over the plan, day share and all', async () => {
+    const { usage } = attach(account({
+      usage: { saves: { monthly: 100, daily: 0 }, overrides: { saves: 300 } },
+    }));
 
-        await usage.consume('saves').catch(() => {});
+    const left = await usage.consume('saves');
 
-        expect(writes, 'a refused call must leave the counters alone').toEqual([]);
-        expect(usage.user.usage.saves.monthly).toBe(100);
-      },
-    },
+    assert.strictEqual(left.used, 101, 'the plan said 100, the override says otherwise');
+    assert.strictEqual(left.left, 199);
+    assert.strictEqual(left.day.left, 9, 'ceil(300/31) = 10, one just spent');
+  });
 
-    {
-      name: 'an amount larger than what is left refuses before it counts',
+  test('unlimited never refuses and still counts', async () => {
+    const { usage } = attach(account({
+      subscription: { product: { id: 'premium' }, status: 'active' },
+      usage: { saves: { monthly: 99999, daily: 5000 } },
+    }));
 
-      async run() {
-        const { usage } = attach(account({ usage: { saves: { monthly: 98, daily: 0 } } }));
+    const left = await usage.consume('saves');
 
-        const error = await usage.consume('saves', 3).catch((e) => e);
+    assert.strictEqual(left.left, -1, 'unlimited stays unlimited');
+    assert.strictEqual(left.used, 100000, 'and the record stays honest');
+  });
 
-        expect(error.code, 'consuming 3 with 2 left must refuse, not overshoot').toBe(429);
-      },
-    },
+  test('a feature the plan never names is a limit of zero — every call refuses', async () => {
+    // `support` is a perk on premium and absent from basic; `saves` here is
+    // the counted case: a plan that names no number promises nothing
+    const { usage } = attach(account({
+      subscription: { product: { id: 'nonexistent-tier' }, status: 'active' },
+      usage: {},
+    }));
 
-    {
-      name: 'pace: false has no day cap — the month is the only gate',
+    // An unknown product id falls back to `basic`, which does name saves,
+    // so pin the case on a plan that genuinely omits the number
+    usage.getProduct = () => ({ id: 'hollow', features: {} });
 
-      async run() {
-        const { usage } = attach(account({ usage: { exports: { monthly: 0, daily: 19 } } }));
+    const error = await usage.consume('saves').catch((e) => e);
 
-        const left = await usage.consume('exports');
+    assert.strictEqual(error.code, 429, error.message);
+    assert.match(error.message, /all 0 of your Saves/i, error.message);
+  });
 
-        expect(left.day, JSON.stringify(left)).toEqual({ used: 20, left: -1 });
-      },
-    },
+  test('mirrors come from the CATALOG and the account owns the documents', async () => {
+    const { usage, writes } = attach(account({ owns: { teams: ['team-a', 'team-b'] } }));
 
-    {
-      name: 'a per-user override wins over the plan, day share and all',
+    await usage.consume('saves');
 
-      async run() {
-        const { usage } = attach(account({
-          usage: { saves: { monthly: 100, daily: 0 }, overrides: { saves: 300 } },
-        }));
+    assert.deepStrictEqual(writes[0].paths, ['teams/team-a', 'teams/team-b'], JSON.stringify(writes[0].paths));
+  });
 
-        const left = await usage.consume('saves');
+  test('a feature the catalog does not mirror writes nowhere else', async () => {
+    const { usage, writes } = attach(account({ owns: { teams: ['team-a'] } }));
 
-        expect(left.used, 'the plan said 100 — the override says otherwise').toBe(101);
-        expect(left.left).toBe(199);
-        expect(left.day.left, 'ceil(300/31) = 10, one just spent').toBe(9);
-      },
-    },
+    await usage.consume('exports');
 
-    {
-      name: 'unlimited never refuses and still counts',
+    assert.deepStrictEqual(writes[0].paths, [], JSON.stringify(writes[0].paths));
+  });
 
-      async run() {
-        const { usage } = attach(account({
-          subscription: { product: { id: 'premium' }, status: 'active' },
-          usage: { saves: { monthly: 99999, daily: 5000 } },
-        }));
+  test('read() reports without counting', async () => {
+    const { usage, writes } = attach(account({ usage: { saves: { monthly: 30, daily: 1 } } }));
 
-        const left = await usage.consume('saves');
+    const state = await usage.read('saves');
 
-        expect(left.left, 'unlimited stays unlimited').toBe(-1);
-        expect(left.used, 'and the record stays honest').toBe(100000);
-      },
-    },
+    assert.strictEqual(state.used, 30);
+    assert.strictEqual(state.left, 70);
+    assert.deepStrictEqual(writes, [], 'read must never write');
+  });
 
-    {
-      name: 'a feature the plan never names is a limit of zero — every call refuses',
+  test('forKey is a SEPARATE counter — a key never moves the signed-in user', async () => {
+    const { usage } = attach(account({ usage: { saves: { monthly: 30, daily: 1 } } }));
 
-      async run() {
-        // `support` is a perk on premium and absent from basic; `saves` here is
-        // the counted case: a plan that names no number promises nothing
-        const { usage } = attach(account({
-          subscription: { product: { id: 'nonexistent-tier' }, status: 'active' },
-          usage: {},
-        }));
+    const keyed = usage.forKey('203.0.113.7');
 
-        // An unknown product id falls back to `basic`, which does name saves —
-        // so pin the case on a plan that genuinely omits the number
-        usage.getProduct = () => ({ id: 'hollow', features: {} });
+    assert.notStrictEqual(keyed, usage, 'forKey returns its own counter');
+    assert.strictEqual(keyed.key, '203.0.113.7');
+    assert.strictEqual(usage.key, null, 'the original counter is untouched');
+    assert.deepStrictEqual(keyed.mirrorPaths('saves'), [], 'an anonymous key owns nothing to mirror to');
+  });
 
-        const error = await usage.consume('saves').catch((e) => e);
+  test('a feature the catalog does not define is a 500, not a silent gate', async () => {
+    const { usage } = attach(account());
 
-        expect(error.code, error.message).toBe(429);
-        expect(error.message, error.message).toMatch(/all 0 of your Saves/i);
-      },
-    },
+    const error = await usage.consume('teleport').catch((e) => e);
 
-    {
-      name: 'mirrors come from the CATALOG and the account owns the documents',
+    assert.strictEqual(error.code, 500, error.message);
+    assert.match(error.message, /features catalog/i, error.message);
+  });
 
-      async run() {
-        const { usage, writes } = attach(account({ owns: { teams: ['team-a', 'team-b'] } }));
+  test('a PERK cannot be consumed — it carries no meter', async () => {
+    const { usage } = attach(account());
 
-        await usage.consume('saves');
+    const error = await usage.consume('support').catch((e) => e);
 
-        expect(writes[0].paths, JSON.stringify(writes[0].paths)).toEqual(['teams/team-a', 'teams/team-b']);
-      },
-    },
+    assert.strictEqual(error.code, 500, error.message);
+    assert.match(error.message, /perk/i, error.message);
+  });
 
-    {
-      name: 'a feature the catalog does not mirror writes nowhere else',
+  test('an EXPLICIT limit gates a counter the catalog never defines', async () => {
+    // The signup-by-IP shape: a security control with its own config key
+    const { usage, writes } = attach(account({ usage: { signups: { monthly: 1, daily: 1 } } }), { catalog: {} });
 
-      async run() {
-        const { usage, writes } = attach(account({ owns: { teams: ['team-a'] } }));
+    const left = await usage.consume('signups', 1, { limit: 2 });
 
-        await usage.consume('exports');
+    assert.strictEqual(left.used, 2);
+    assert.strictEqual(left.left, 0);
+    assert.strictEqual(writes.length, 1);
 
-        expect(writes[0].paths, JSON.stringify(writes[0].paths)).toEqual([]);
-      },
-    },
+    const error = await usage.consume('signups', 1, { limit: 2 }).catch((e) => e);
 
-    {
-      name: 'read() reports without counting',
+    assert.strictEqual(error.code, 429, error.message);
+  });
 
-      async run() {
-        const { usage, writes } = attach(account({ usage: { saves: { monthly: 30, daily: 1 } } }));
+  test('a whitelisted API key never gets refused, and still counts', async () => {
+    const { usage } = attach(account({ usage: { saves: { monthly: 100, daily: 100 } } }));
 
-        const state = await usage.read('saves');
+    usage.addWhitelistKeys('sk_test_fake');
 
-        expect(state.used).toBe(30);
-        expect(state.left).toBe(70);
-        expect(writes, 'read must never write').toEqual([]);
-      },
-    },
+    const left = await usage.consume('saves');
 
-    {
-      name: 'forKey is a SEPARATE counter — a key never moves the signed-in user',
+    assert.strictEqual(left.used, 101, 'the record stays honest even when the gate stands down');
+  });
 
-      async run() {
-        const { usage } = attach(account({ usage: { saves: { monthly: 30, daily: 1 } } }));
+  test('limits() reports every counted feature, overrides applied; perks are not limits', async () => {
+    const { usage } = attach(account({ usage: { overrides: { saves: 250 } } }));
 
-        const keyed = usage.forKey('203.0.113.7');
+    assert.deepStrictEqual(usage.limits(), {}, 'nothing is known before the counter resolves');
 
-        expect(keyed, 'forKey returns its own counter').not.toBe(usage);
-        expect(keyed.key).toBe('203.0.113.7');
-        expect(usage.key, 'the original counter is untouched').toBe(null);
-        expect(keyed.mirrorPaths('saves'), 'an anonymous key owns nothing to mirror to').toEqual([]);
-      },
-    },
+    await usage.read('saves');
 
-    {
-      name: 'a feature the catalog does not define is a 500, not a silent gate',
+    assert.deepStrictEqual(usage.limits(), { saves: 250, exports: 20 }, JSON.stringify(usage.limits()));
+  });
 
-      async run() {
-        const { usage } = attach(account());
+  test('forUser refuses a missing or non-string uid at the call, before any I/O', async () => {
+    const { usage, ctx } = attach(account());
 
-        const error = await usage.consume('teleport').catch((e) => e);
+    for (const uid of [undefined, null, 42, { uid: SELLER_UID }]) {
+      let thrown = null;
 
-        expect(error.code, error.message).toBe(500);
-        expect(error.message, error.message).toMatch(/features catalog/i);
-      },
-    },
+      try {
+        usage.forUser(uid);
+      } catch (e) {
+        thrown = e;
+      }
 
-    {
-      name: 'a PERK cannot be consumed — it carries no meter',
+      assert.ok(thrown instanceof Error, `forUser(${JSON.stringify(uid)}) must throw synchronously`);
+    }
 
-      async run() {
-        const { usage } = attach(account());
+    assert.ok(usage.forUser(SELLER_UID), 'a string uid builds a counter');
+    assert.deepStrictEqual(ctx.state.reads, [], 'building a counter reads nothing');
+  });
 
-        const error = await usage.consume('support').catch((e) => e);
+  test('forUser(uid).read() reports the OTHER account\'s plan and counters, not the caller\'s', async () => {
+    // The caller is on basic (exports 20) with 3 used; the seller is on
+    // premium (exports 500) with 12 used
+    const { usage, ctx } = attach(account({ usage: { exports: { monthly: 3, daily: 3 } } }), {
+      docs: { [`users/${SELLER_UID}`]: seller({ subscription: { product: { id: 'premium' }, status: 'active' }, usage: { exports: { monthly: 12, daily: 2 } } }) },
+    });
 
-        expect(error.code, error.message).toBe(500);
-        expect(error.message, error.message).toMatch(/perk/i);
-      },
-    },
+    const state = await usage.forUser(SELLER_UID).read('exports');
 
-    {
-      name: 'an EXPLICIT limit gates a counter the catalog never defines',
+    assert.strictEqual(state.limit, 500, JSON.stringify(state));
+    assert.strictEqual(state.used, 12, JSON.stringify(state));
+    assert.strictEqual(state.left, 488, JSON.stringify(state));
+    assert.deepStrictEqual(ctx.state.reads, [`users/${SELLER_UID}`], 'the account is read from its own document');
+  });
 
-      async run() {
-        // The signup-by-IP shape: a security control with its own config key
-        const { usage, writes } = attach(account({ usage: { signups: { monthly: 1, daily: 1 } } }), { catalog: {} });
+  test('forUser(uid).consume() writes the other account and its mirrors, and never the caller', async () => {
+    const { usage, writes } = attach(account({ owns: { teams: ['team-caller'] } }), {
+      docs: { [`users/${SELLER_UID}`]: seller({ owns: { teams: ['team-seller'] }, usage: { saves: { monthly: 3, daily: 0 } } }) },
+    });
 
-        const left = await usage.consume('signups', 1, { limit: 2 });
+    const other = usage.forUser(SELLER_UID);
+    const otherWrites = recordWrites(other);
 
-        expect(left.used).toBe(2);
-        expect(left.left).toBe(0);
-        expect(writes.length).toBe(1);
+    const left = await other.consume('saves');
 
-        const error = await usage.consume('signups', 1, { limit: 2 }).catch((e) => e);
+    assert.strictEqual(left.used, 4, JSON.stringify(left));
+    assert.strictEqual(otherWrites.length, 1, 'one write per consume');
+    assert.strictEqual(otherWrites[0].uid, SELLER_UID, 'the write targets the other account\'s document');
+    assert.deepStrictEqual(otherWrites[0].paths, ['teams/team-seller'], JSON.stringify(otherWrites[0].paths));
+    assert.strictEqual(otherWrites[0].patch.usage.saves.monthly, 4);
+    assert.deepStrictEqual(writes, [], 'the caller\'s own counter must write nothing');
+  });
 
-        expect(error.code, error.message).toBe(429);
-      },
-    },
+  test('forUser(uid).consume() refuses past the other account\'s month, however rich the caller', async () => {
+    // The caller's premium saves are unlimited; the seller's basic month is spent
+    const { usage } = attach(account({ subscription: { product: { id: 'premium' }, status: 'active' } }), {
+      docs: { [`users/${SELLER_UID}`]: seller({ usage: { saves: { monthly: 100, daily: 0 } } }) },
+    });
 
-    {
-      name: 'a whitelisted API key never gets refused, and still counts',
+    const other = usage.forUser(SELLER_UID);
+    const otherWrites = recordWrites(other);
 
-      async run() {
-        const { usage } = attach(account({ usage: { saves: { monthly: 100, daily: 100 } } }));
+    const error = await other.consume('saves').catch((e) => e);
 
-        usage.addWhitelistKeys('sk_test_fake');
+    assert.ok(error instanceof Error, 'over the other account\'s month must refuse');
+    assert.strictEqual(error.code, 429, error.message);
+    assert.deepStrictEqual(otherWrites, [], 'a refusal writes nothing');
+  });
 
-        const left = await usage.consume('saves');
+  test('a whitelisted caller key buys no free uses on another account', async () => {
+    const { usage } = attach(account(), {
+      docs: { [`users/${SELLER_UID}`]: seller({ usage: { saves: { monthly: 100, daily: 0 } } }) },
+    });
 
-        expect(left.used, 'the record stays honest even when the gate stands down').toBe(101);
-      },
-    },
+    usage.addWhitelistKeys('sk_test_fake');
 
-    {
-      name: 'limits() reports every counted feature, overrides applied; perks are not limits',
+    const other = usage.forUser(SELLER_UID);
 
-      async run() {
-        const { usage } = attach(account({ usage: { overrides: { saves: 250 } } }));
+    recordWrites(other);
 
-        expect(usage.limits(), 'nothing is known before the counter resolves').toEqual({});
+    const error = await other.consume('saves').catch((e) => e);
 
-        await usage.read('saves');
+    assert.ok(error instanceof Error, 'the caller\'s whitelist must not stand the other account\'s gate down');
+    assert.strictEqual(error.code, 429, error.message);
+  });
 
-        expect(usage.limits(), JSON.stringify(usage.limits())).toEqual({ saves: 250, exports: 20 });
-      },
-    },
+  test('a uid with no account document is a 404 naming the uid, and nothing is written', async () => {
+    const { usage, writes } = attach(account(), { docs: {} });
 
-    {
-      name: 'forUser refuses a missing or non-string uid at the call, before any I/O',
+    const other = usage.forUser('ghost-uid');
+    const otherWrites = recordWrites(other);
 
-      async run() {
-        const { usage, ctx } = attach(account());
+    const resolved = await Promise.resolve().then(() => other.resolve()).catch((e) => e);
 
-        for (const uid of [undefined, null, 42, { uid: SELLER_UID }]) {
-          let thrown = null;
+    assert.ok(resolved instanceof Error, 'resolve() must refuse a missing account');
+    assert.strictEqual(resolved.code, 404, resolved.message);
+    assert.ok(resolved.message.includes('ghost-uid'), resolved.message);
 
-          try {
-            usage.forUser(uid);
-          } catch (e) {
-            thrown = e;
-          }
+    const consumed = await other.consume('saves').catch((e) => e);
 
-          expect(thrown instanceof Error, `forUser(${JSON.stringify(uid)}) must throw synchronously`).toBeTruthy();
-        }
+    assert.ok(consumed instanceof Error, 'consume() must refuse a missing account');
+    assert.strictEqual(consumed.code, 404, consumed.message);
+    assert.deepStrictEqual(otherWrites, [], 'a missing account is never created');
+    assert.deepStrictEqual(writes, [], 'and the caller is never charged instead');
+  });
 
-        expect(usage.forUser(SELLER_UID), 'a string uid builds a counter').toBeTruthy();
-        expect(ctx.state.reads, 'building a counter reads nothing').toEqual([]);
-      },
-    },
+  test('a signed-OUT caller can count against another account: authenticate() is never called', async () => {
+    const { usage, ctx } = attach(null, {
+      docs: { [`users/${SELLER_UID}`]: seller({ usage: { saves: { monthly: 30, daily: 1 } } }) },
+    });
 
-    {
-      name: 'forUser(uid).read() reports the OTHER account\'s plan and counters, not the caller\'s',
+    const other = usage.forUser(SELLER_UID);
 
-      async run() {
-        // The caller is on basic (exports 20) with 3 used; the seller is on
-        // premium (exports 500) with 12 used
-        const { usage, ctx } = attach(account({ usage: { exports: { monthly: 3, daily: 3 } } }), {
-          docs: { [`users/${SELLER_UID}`]: seller({ subscription: { product: { id: 'premium' }, status: 'active' }, usage: { exports: { monthly: 12, daily: 2 } } }) },
-        });
+    recordWrites(other);
 
-        const state = await usage.forUser(SELLER_UID).read('exports');
+    const state = await other.read('saves');
+    const left = await other.consume('saves');
 
-        expect(state.limit, JSON.stringify(state)).toBe(500);
-        expect(state.used, JSON.stringify(state)).toBe(12);
-        expect(state.left, JSON.stringify(state)).toBe(488);
-        expect(ctx.state.reads, 'the account is read from its own document').toEqual([`users/${SELLER_UID}`]);
-      },
-    },
+    assert.strictEqual(state.used, 30, JSON.stringify(state));
+    assert.strictEqual(left.used, 31, JSON.stringify(left));
+    assert.strictEqual(ctx.state.authenticated, 0, 'the caller\'s identity is never asked for');
+  });
 
-    {
-      name: 'forUser(uid).consume() writes the other account and its mirrors, and never the caller',
+  test('an account document with no auth.uid still counts under users/{uid}', async () => {
+    const { usage } = attach(account(), {
+      docs: { [`users/${SELLER_UID}`]: seller({ auth: {}, usage: { saves: { monthly: 3, daily: 0 } } }) },
+    });
 
-      async run() {
-        const { usage, writes } = attach(account({ owns: { teams: ['team-caller'] } }), {
-          docs: { [`users/${SELLER_UID}`]: seller({ owns: { teams: ['team-seller'] }, usage: { saves: { monthly: 3, daily: 0 } } }) },
-        });
+    const other = usage.forUser(SELLER_UID);
+    const otherWrites = recordWrites(other);
 
-        const other = usage.forUser(SELLER_UID);
-        const otherWrites = recordWrites(other);
+    const left = await other.consume('saves');
 
-        const left = await other.consume('saves');
-
-        expect(left.used, JSON.stringify(left)).toBe(4);
-        expect(otherWrites.length, 'one write per consume').toBe(1);
-        expect(otherWrites[0].uid, 'the write targets the other account\'s document').toBe(SELLER_UID);
-        expect(otherWrites[0].paths, JSON.stringify(otherWrites[0].paths)).toEqual(['teams/team-seller']);
-        expect(otherWrites[0].patch.usage.saves.monthly).toBe(4);
-        expect(writes, 'the caller\'s own counter must write nothing').toEqual([]);
-      },
-    },
-
-    {
-      name: 'forUser(uid).consume() refuses past the other account\'s month, however rich the caller',
-
-      async run() {
-        // The caller's premium saves are unlimited; the seller's basic month is spent
-        const { usage } = attach(account({ subscription: { product: { id: 'premium' }, status: 'active' } }), {
-          docs: { [`users/${SELLER_UID}`]: seller({ usage: { saves: { monthly: 100, daily: 0 } } }) },
-        });
-
-        const other = usage.forUser(SELLER_UID);
-        const otherWrites = recordWrites(other);
-
-        const error = await other.consume('saves').catch((e) => e);
-
-        expect(error instanceof Error, 'over the other account\'s month must refuse').toBeTruthy();
-        expect(error.code, error.message).toBe(429);
-        expect(otherWrites, 'a refusal writes nothing').toEqual([]);
-      },
-    },
-
-    {
-      name: 'a whitelisted caller key buys no free uses on another account',
-
-      async run() {
-        const { usage } = attach(account(), {
-          docs: { [`users/${SELLER_UID}`]: seller({ usage: { saves: { monthly: 100, daily: 0 } } }) },
-        });
-
-        usage.addWhitelistKeys('sk_test_fake');
-
-        const other = usage.forUser(SELLER_UID);
-
-        recordWrites(other);
-
-        const error = await other.consume('saves').catch((e) => e);
-
-        expect(error instanceof Error, 'the caller\'s whitelist must not stand the other account\'s gate down').toBeTruthy();
-        expect(error.code, error.message).toBe(429);
-      },
-    },
-
-    {
-      name: 'a uid with no account document is a 404 naming the uid, and nothing is written',
-
-      async run() {
-        const { usage, writes } = attach(account(), { docs: {} });
-
-        const other = usage.forUser('ghost-uid');
-        const otherWrites = recordWrites(other);
-
-        const resolved = await Promise.resolve().then(() => other.resolve()).catch((e) => e);
-
-        expect(resolved instanceof Error, 'resolve() must refuse a missing account').toBeTruthy();
-        expect(resolved.code, resolved.message).toBe(404);
-        expect(resolved.message, resolved.message).toContain('ghost-uid');
-
-        const consumed = await other.consume('saves').catch((e) => e);
-
-        expect(consumed instanceof Error, 'consume() must refuse a missing account').toBeTruthy();
-        expect(consumed.code, consumed.message).toBe(404);
-        expect(otherWrites, 'a missing account is never created').toEqual([]);
-        expect(writes, 'and the caller is never charged instead').toEqual([]);
-      },
-    },
-
-    {
-      name: 'a signed-OUT caller can count against another account: authenticate() is never called',
-
-      async run() {
-        const { usage, ctx } = attach(null, {
-          docs: { [`users/${SELLER_UID}`]: seller({ usage: { saves: { monthly: 30, daily: 1 } } }) },
-        });
-
-        const other = usage.forUser(SELLER_UID);
-
-        recordWrites(other);
-
-        const state = await other.read('saves');
-        const left = await other.consume('saves');
-
-        expect(state.used, JSON.stringify(state)).toBe(30);
-        expect(left.used, JSON.stringify(left)).toBe(31);
-        expect(ctx.state.authenticated, 'the caller\'s identity is never asked for').toBe(0);
-      },
-    },
-
-    {
-      name: 'an account document with no auth.uid still counts under users/{uid}',
-
-      async run() {
-        const { usage } = attach(account(), {
-          docs: { [`users/${SELLER_UID}`]: seller({ auth: {}, usage: { saves: { monthly: 3, daily: 0 } } }) },
-        });
-
-        const other = usage.forUser(SELLER_UID);
-        const otherWrites = recordWrites(other);
-
-        const left = await other.consume('saves');
-
-        expect(left.used, JSON.stringify(left)).toBe(4);
-        expect(otherWrites.length, 'one write per consume').toBe(1);
-        expect(otherWrites[0].uid, 'the uid the counter was bound to fills the document\'s missing one').toBe(SELLER_UID);
-      },
-    },
-  ],
+    assert.strictEqual(left.used, 4, JSON.stringify(left));
+    assert.strictEqual(otherWrites.length, 1, 'one write per consume');
+    assert.strictEqual(otherWrites[0].uid, SELLER_UID, 'the uid the counter was bound to fills the document\'s missing one');
+  });
 });

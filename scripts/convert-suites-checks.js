@@ -9,7 +9,7 @@
 const {
   Left, requires, walk, parentMap, isFunction, patternNames, topBindings, refsOf, topFunction, shadowAt, matcherKind,
 } = require('./convert-suites-ast.js');
-const { DOORS, EXPECT_MODULES } = require('./convert-suites-doors.js');
+const { DOORS, EXPECT_MODULE } = require('./convert-suites-doors.js');
 
 // Names the kit's door lacks: `expect` maps to Node's checks, each read of the rest is a hand line.
 const GONE = ['expect', 'until', 'elapsedUntil', 'hasLaunchd'];
@@ -20,10 +20,28 @@ const LOOSE_METHODS = ['equal', 'notEqual', 'deepEqual', 'notDeepEqual'];
 const RELATIONS = { toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' };
 const PRIMARY = /^(Identifier|MemberExpression|CallExpression|Literal|ThisExpression|TemplateLiteral|ArrayExpression)$/;
 
-/** The module scope's `const <name> = require('@omega.js/devkit/test/expect')` statements: devkit's `expect`, taken whole. */
+const isExpectModule = (spec) => EXPECT_MODULE.test(spec);
+
+/** The module scope's `const <name> = require('<...>/devkit/test/expect')` statements: devkit's `expect`, taken whole. */
 function expectRequires(ast) {
   return ast.body.filter((s) => s.type === 'VariableDeclaration' && s.declarations.length === 1
-    && s.declarations[0].id.type === 'Identifier' && requires(s.declarations[0].init, (spec) => EXPECT_MODULES.includes(spec)));
+    && s.declarations[0].id.type === 'Identifier' && requires(s.declarations[0].init, isExpectModule));
+}
+
+/**
+ * A require of devkit's `expect` that `expectRequires` does not take (inside a function, destructured,
+ * handed on), whose checks the rewrite cannot follow.
+ * @param {object} ast - The file's tree.
+ * @returns {object|null} The first such `require(...)` call, or null.
+ */
+function strayExpectRequire(ast) {
+  const taken = new Set(expectRequires(ast).map((s) => s.declarations[0].init));
+  let stray = null;
+  walk(ast, (node) => {
+    if (!stray && requires(node, isExpectModule) && !taken.has(node)) stray = node;
+    return !stray;
+  });
+  return stray;
 }
 
 /** The reads of the module-scope binding `name` outside `decl`, the statement that binds it. */
@@ -354,5 +372,5 @@ function convertDoorChecks(text, ast, {
 }
 
 module.exports = {
-  mapChecks, convertDoorChecks, strictAssert, expectRequires, moduleRefs, par, GONE,
+  mapChecks, convertDoorChecks, strictAssert, expectRequires, strayExpectRequire, moduleRefs, par, GONE,
 };

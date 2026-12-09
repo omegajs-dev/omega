@@ -942,7 +942,7 @@ with what:
 | `@omega.js/desktop`'s main process, at `initialize()` | the `environment` its baked config carries, for a packaged app that has no parent lane |
 | `@omega.js/web`'s verbs | `production` for `omega build`, `development` for `omega dev`, `testing` for `omega test` |
 | the desktop test runners, the extension `test` verb | `testing` |
-| `@omega.js/backend`'s `omega test` (the runner child) and emulator (the Functions child), in the child env object | `testing` |
+| `@omega.js/backend`'s `omega test` (its own process, so the kit's runner and every suite inherit it) and emulator (the Functions child, in the child env object) | `testing` |
 
 `envEnvironment()` (in `src/env.js`) is the PRODUCER of that input, never a
 second reader of it: it is the sniff a lane runs ONCE to decide what to set, and

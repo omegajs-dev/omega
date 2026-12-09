@@ -13,8 +13,6 @@
  * shaped like the monorepo's own (built in a temp dir, so the suite resolves
  * inside a published install too) through the route, which is the fixture an
  * e2e would publish to.
- *
- * Run: npx omega test backend:routes/admin/cms-target-paths
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -32,7 +30,8 @@ const {
   withGithub,
   imageDownloader,
 } = require('../../helpers/_cms-target-harness.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
 const ONE_WEBSITE = { web: { type: 'web' }, backend: { type: 'backend' } };
 const TWO_WEBSITES = { web: { type: 'web' }, community: { type: 'web' }, backend: { type: 'backend' } };
@@ -89,145 +88,102 @@ function writtenPath(calls) {
   return put ? decodeURIComponent(put.url.split('/contents/')[1]) : null;
 }
 
-module.exports = defineCases({
-  description: 'CMS routes: every commit lands inside the web target',
-  type: 'group',
-  timeout: 30000,
+describe('CMS routes: every commit lands inside the web target', () => {
+  test('create-commits-the-post-and-its-images-under-the-target', async () => {
+    const run = await createAgainst(brandConfig(ONE_WEBSITE));
 
-  tests: [
-    {
-      name: 'create-commits-the-post-and-its-images-under-the-target',
-      auth: 'none',
+    assert.strictEqual(run.sent.code, 200, `the create should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
 
-      async run({ expect }) {
-        const run = await createAgainst(brandConfig(ONE_WEBSITE));
+    const paths = committedTree(run.calls).map((item) => item.path);
+    assert.strictEqual(paths.length, 2, `one header image and one post, got ${JSON.stringify(paths)}`);
+    // The date in the filename is the post's own (yesterday, local), so the
+    // FOLDER is what this pins: the target, then the site-relative path.
+    assert.match(paths[1], /^targets\/web\/src\/_posts\/2026\/guest\/\d{4}-\d{2}-\d{2}-a-post\.md$/, `the post lands in the target's own _posts folder, got ${paths[1]}`);
+    assert.match(paths[0], /^targets\/web\/src\/assets\/images\/blog\/post-1234\//, 'the header image lands in the target\'s own assets folder');
+    assert.strictEqual(run.settings.target, 'web', 'the response records which website the post belongs to');
+  });
 
-        expect(run.sent.code, `the create should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`).toBe(200);
+  test('create-publishes-the-target-own-workflow', async () => {
+    // D13: the dispatch has to name the target too, because a brand
+    // monorepo composes one workflow per target.
+    const run = await createAgainst(brandConfig(ONE_WEBSITE));
+    const dispatch = run.calls.find((call) => call.url.includes('/actions/workflows/'));
 
-        const paths = committedTree(run.calls).map((item) => item.path);
-        expect(paths.length, `one header image and one post, got ${JSON.stringify(paths)}`).toBe(2);
-        // The date in the filename is the post's own (yesterday, local), so the
-        // FOLDER is what this pins: the target, then the site-relative path.
-        expect(paths[1], `the post lands in the target's own _posts folder, got ${paths[1]}`).toMatch(/^targets\/web\/src\/_posts\/2026\/guest\/\d{4}-\d{2}-\d{2}-a-post\.md$/);
-        expect(paths[0], 'the header image lands in the target\'s own assets folder').toMatch(/^targets\/web\/src\/assets\/images\/blog\/post-1234\//);
-        expect(run.settings.target, 'the response records which website the post belongs to').toBe('web');
-      },
-    },
+    assert.ok(dispatch, 'a create dispatches the site build unless deploy: false');
+    assert.match(dispatch.url, /\/actions\/workflows\/web-build\.yml\/dispatches$/, `the web target's composed workflow is the one dispatched, got ${dispatch && dispatch.url}`);
+    assert.strictEqual(run.settings.deployDispatched, true);
+  });
 
-    {
-      name: 'create-publishes-the-target-own-workflow',
-      auth: 'none',
+  test('create-writes-into-the-named-target-when-the-brand-runs-several', async () => {
+    const run = await createAgainst(brandConfig(TWO_WEBSITES), { target: 'community' });
 
-      async run({ expect }) {
-        // D13: the dispatch has to name the target too, because a brand
-        // monorepo composes one workflow per target (#265).
-        const run = await createAgainst(brandConfig(ONE_WEBSITE));
-        const dispatch = run.calls.find((call) => call.url.includes('/actions/workflows/'));
+    assert.strictEqual(run.sent.code, 200, `the create should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
 
-        expect(dispatch, 'a create dispatches the site build unless deploy: false').toBeTruthy();
-        expect(dispatch.url, `the web target's composed workflow is the one dispatched, got ${dispatch && dispatch.url}`).toMatch(/\/actions\/workflows\/web-build\.yml\/dispatches$/);
-        expect(run.settings.deployDispatched).toBe(true);
-      },
-    },
+    const paths = committedTree(run.calls).map((item) => item.path);
+    assert.match(paths[1], /^targets\/community\/src\/_posts\/2026\/guest\/\d{4}-\d{2}-\d{2}-a-post\.md$/);
+    assert.match(paths[0], /^targets\/community\/src\/assets\/images\/blog\/post-1234\//);
 
-    {
-      name: 'create-writes-into-the-named-target-when-the-brand-runs-several',
-      auth: 'none',
+    const dispatch = run.calls.find((call) => call.url.includes('/actions/workflows/'));
+    assert.match(dispatch.url, /\/actions\/workflows\/community-build\.yml\/dispatches$/, 'the second website publishes through its own workflow');
+  });
 
-      async run({ expect }) {
-        const run = await createAgainst(brandConfig(TWO_WEBSITES), { target: 'community' });
+  test('create-refuses-an-unnamed-target-when-the-brand-runs-several', async () => {
+    const run = await createAgainst(brandConfig(TWO_WEBSITES));
 
-        expect(run.sent.code, `the create should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`).toBe(200);
+    assert.strictEqual(run.sent.code, 400, 'two websites and no name is the caller\'s error');
+    assert.match(run.sent.body, /Missing required parameter: target/);
+    assert.match(run.sent.body, /\[web, community\]/, 'the refusal names the websites to choose from');
+    assert.strictEqual(run.calls.length, 0, 'nothing may reach GitHub before the target is known');
+  });
 
-        const paths = committedTree(run.calls).map((item) => item.path);
-        expect(paths[1]).toMatch(/^targets\/community\/src\/_posts\/2026\/guest\/\d{4}-\d{2}-\d{2}-a-post\.md$/);
-        expect(paths[0]).toMatch(/^targets\/community\/src\/assets\/images\/blog\/post-1234\//);
+  test('repo-content-writes-the-site-relative-path-inside-the-target', async () => {
+    const run = await writeAgainst(brandConfig(ONE_WEBSITE), { path: 'src/assets/data/authors.json', content: '{}' });
 
-        const dispatch = run.calls.find((call) => call.url.includes('/actions/workflows/'));
-        expect(dispatch.url, 'the second website publishes through its own workflow').toMatch(/\/actions\/workflows\/community-build\.yml\/dispatches$/);
-      },
-    },
+    assert.strictEqual(run.sent.code, 200, `the write should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
+    assert.strictEqual(writtenPath(run.calls), 'targets/web/src/assets/data/authors.json');
+    assert.strictEqual(run.settings.path, 'src/assets/data/authors.json', 'the caller\'s path stays site-relative');
+    assert.strictEqual(run.settings.repoPath, 'targets/web/src/assets/data/authors.json', 'the response says where it landed');
+    assert.strictEqual(run.settings.target, 'web');
+  });
 
-    {
-      name: 'create-refuses-an-unnamed-target-when-the-brand-runs-several',
-      auth: 'none',
+  test('repo-content-refuses-an-unnamed-target-when-the-brand-runs-several', async () => {
+    const run = await writeAgainst(brandConfig(TWO_WEBSITES), { path: 'src/assets/data/authors.json', content: '{}' });
 
-      async run({ expect }) {
-        const run = await createAgainst(brandConfig(TWO_WEBSITES));
+    assert.strictEqual(run.sent.code, 400);
+    assert.match(run.sent.body, /\[web, community\]/);
+    assert.strictEqual(run.calls.length, 0, 'nothing may reach GitHub before the target is known');
+  });
 
-        expect(run.sent.code, 'two websites and no name is the caller\'s error').toBe(400);
-        expect(run.sent.body).toMatch(/Missing required parameter: target/);
-        expect(run.sent.body, 'the refusal names the websites to choose from').toMatch(/\[web, community\]/);
-        expect(run.calls.length, 'nothing may reach GitHub before the target is known').toBe(0);
-      },
-    },
+  test('the-sandbox-brand-config-lands-under-targets-web', async () => {
+    // A sandbox brand shaped like the monorepo's own (a brand layer naming both
+    // targets, a backend LOCAL layer under targets/backend), resolved by the
+    // real loader and run through the real route. Built here, not read out of
+    // brands/: a published install ships no such tree.
+    const root = mkTmp('cms-sandbox-brand-');
+    const sandbox = path.join(root, 'targets', 'backend');
 
-    {
-      name: 'repo-content-writes-the-site-relative-path-inside-the-target',
-      auth: 'none',
-
-      async run({ expect }) {
-        const run = await writeAgainst(brandConfig(ONE_WEBSITE), { path: 'src/assets/data/authors.json', content: '{}' });
-
-        expect(run.sent.code, `the write should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`).toBe(200);
-        expect(writtenPath(run.calls)).toBe('targets/web/src/assets/data/authors.json');
-        expect(run.settings.path, 'the caller\'s path stays site-relative').toBe('src/assets/data/authors.json');
-        expect(run.settings.repoPath, 'the response says where it landed').toBe('targets/web/src/assets/data/authors.json');
-        expect(run.settings.target).toBe('web');
-      },
-    },
-
-    {
-      name: 'repo-content-refuses-an-unnamed-target-when-the-brand-runs-several',
-      auth: 'none',
-
-      async run({ expect }) {
-        const run = await writeAgainst(brandConfig(TWO_WEBSITES), { path: 'src/assets/data/authors.json', content: '{}' });
-
-        expect(run.sent.code).toBe(400);
-        expect(run.sent.body).toMatch(/\[web, community\]/);
-        expect(run.calls.length, 'nothing may reach GitHub before the target is known').toBe(0);
-      },
-    },
-
-    {
-      name: 'the-sandbox-brand-config-lands-under-targets-web',
-      auth: 'none',
-
-      async run({ expect }) {
-        // The offline stand-in for the e2e the spec asks for: a sandbox brand
-        // shaped like the monorepo's own (a brand layer naming both targets, a
-        // backend LOCAL layer under targets/backend), resolved by the real
-        // loader from the target dir and run through the real route. The
-        // fixture is BUILT here rather than read out of brands/, because a
-        // published install ships no such tree ([#924](https://github.com/Omega-JS-Stack/omega/issues/924)).
-        const root = jetpack.tmpDir({ prefix: 'cms-sandbox-brand-' }).path();
-        const sandbox = path.join(root, 'targets', 'backend');
-
-        jetpack.write(path.join(root, 'config', 'omega.json5'), `{
+    jetpack.write(path.join(root, 'config', 'omega.json5'), `{
           brand: { id: 'sandbox-brand', name: 'Sandbox Brand' },
           targets: { web: { type: 'web' }, backend: { type: 'backend' } },
         }`);
-        jetpack.write(path.join(sandbox, 'config', 'omega.json5'), `{
+    jetpack.write(path.join(sandbox, 'config', 'omega.json5'), `{
           targets: { backend: { blog: { enabled: false } } },
         }`);
 
-        // The fixture is an offline demo brand and declares no `repo` block, so
-        // the owner is supplied here: the TARGETS half, which is what decides the
-        // path, is the fixture's own.
-        let resolved;
-        try {
-          resolved = loadConfig(sandbox, 'backend', { record: false }).config;
-        } finally {
-          jetpack.remove(root);
-        }
+    // The fixture is an offline demo brand and declares no `repo` block, so
+    // the owner is supplied here: the TARGETS half, which is what decides the
+    // path, is the fixture's own.
+    let resolved;
+    try {
+      resolved = loadConfig(sandbox, 'backend', { record: false }).config;
+    } finally {
+      jetpack.remove(root);
+    }
 
-        const config = { ...resolved, repo: { provider: 'github', owner: 'Demo-Org' } };
-        const run = await writeAgainst(config, { path: 'src/_posts/2026/guest/2026-01-14-a-post.md', content: 'post' });
+    const config = { ...resolved, repo: { provider: 'github', owner: 'Demo-Org' } };
+    const run = await writeAgainst(config, { path: 'src/_posts/2026/guest/2026-01-14-a-post.md', content: 'post' });
 
-        expect(run.sent.code, `the write should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`).toBe(200);
-        expect(writtenPath(run.calls), `the sandbox brand's post must land inside its web target, got ${writtenPath(run.calls)}`).toMatch(/^targets\/web\//);
-      },
-    },
-  ],
+    assert.strictEqual(run.sent.code, 200, `the write should succeed, got ${run.sent.code}: ${JSON.stringify(run.sent.body)}`);
+    assert.match(writtenPath(run.calls), /^targets\/web\//, `the sandbox brand's post must land inside its web target, got ${writtenPath(run.calls)}`);
+  });
 });

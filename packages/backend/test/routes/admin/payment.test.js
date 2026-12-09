@@ -4,8 +4,6 @@
  * whose default export is a class, and only for a product id the provider
  * name rule allows (lowercase letters, digits and hyphens)
  *
- * Run: npx omega test backend:routes/admin/payment
- *
  * Each case sends one real request through the `omega_api` dispatch, signed in
  * as the admin persona, with the instance's cwd at a scratch folder holding the
  * provider file.
@@ -14,10 +12,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { dispatch } = require('../../../dist/omega/router.js');
 const { bootOmega } = require('../../helpers/_boot-omega.js');
-const { captureOutput } = require('../../helpers/_capture-output.js');
-const { scratch, serveOnce } = require('../../helpers/_handler-cases.js');
-const { withScratchHome } = require('../../helpers/_scratch-home.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const { serveOnce } = require('../../helpers/_handler-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, writeTree, captureWrites } = require('@omega.js/backend/test');
 
 const PRODUCT_ID = 'scratch-product-2';
 const BODY = { payload: { details: { productIdGlobal: PRODUCT_ID } } };
@@ -72,66 +69,52 @@ const pay = (omega, admin, body) => serveOnce((req, res) => dispatch(omega, req,
   body,
 });
 
-module.exports = defineCases(withScratchHome({
-  description: 'Admin payment route: the consumer payment provider is an ES module class',
-  type: 'group',
+describe('Admin payment route: the consumer payment provider is an ES module class', () => {
+  test('an-es-module-provider-class-is-built-and-processes-the-payload', async () => {
+    const { accounts } = await emulator();
+    const omega = bootOmega();
+    omega.cwd = writeTree({ [`payment-providers/${PRODUCT_ID}.js`]: ESM_PROVIDER }, 'omega-backend-handlers-');
 
-  tests: [
-    {
-      name: 'an-es-module-provider-class-is-built-and-processes-the-payload',
-      async run({ expect, after, accounts }) {
-        const omega = bootOmega();
-        omega.cwd = scratch(after, { [`payment-providers/${PRODUCT_ID}.js`]: ESM_PROVIDER });
+    const answer = await pay(omega, accounts.admin, BODY);
 
-        const answer = await pay(omega, accounts.admin, BODY);
+    assert.strictEqual(answer.status, 200, answer.text);
+    assert.deepStrictEqual(JSON.parse(answer.text), { productId: PRODUCT_ID, hasOmega: true }, 'the route answers what process() returned');
+  });
 
-        expect(answer.status, answer.text).toBe(200);
-        expect(JSON.parse(answer.text), 'the route answers what process() returned').toEqual({ productId: PRODUCT_ID, hasOmega: true });
-      },
-    },
+  test('a-module-exports-provider-is-refused-by-name-and-answered-as-a-provider-that-failed-to-load', async (t) => {
+    const { accounts } = await emulator();
+    const omega = bootOmega();
+    omega.cwd = writeTree({ [`payment-providers/${PRODUCT_ID}.js`]: COMMONJS_PROVIDER }, 'omega-backend-handlers-');
+    const file = path.join(omega.cwd, 'payment-providers', `${PRODUCT_ID}.js`);
 
-    {
-      name: 'a-module-exports-provider-is-refused-by-name-and-answered-as-a-provider-that-failed-to-load',
-      async run({ expect, after, accounts }) {
-        const omega = bootOmega();
-        omega.cwd = scratch(after, { [`payment-providers/${PRODUCT_ID}.js`]: COMMONJS_PROVIDER });
-        const file = path.join(omega.cwd, 'payment-providers', `${PRODUCT_ID}.js`);
+    const writes = captureWrites(t);
+    const answer = await pay(omega, accounts.admin, BODY);
+    writes.stop();
 
-        let answer = null;
-        const output = await captureOutput(async () => {
-          answer = await pay(omega, accounts.admin, BODY);
-        });
+    assert.strictEqual(answer.status, 200, answer.text);
+    assert.deepStrictEqual(JSON.parse(answer.text), {}, 'the empty answer a provider that failed to load gets');
+    assert.strictEqual(fs.existsSync(path.join(omega.cwd, 'payment-providers', 'processed')), false, 'process() never ran');
+    assert.ok([...writes.stdout, ...writes.stderr].join('').includes(`${file} must be an ES module with one default export (`), 'the log names the file and the form it must take');
+  });
 
-        expect(answer.status, answer.text).toBe(200);
-        expect(JSON.parse(answer.text), 'the empty answer a provider that failed to load gets').toEqual({});
-        expect(fs.existsSync(path.join(omega.cwd, 'payment-providers', 'processed')), 'process() never ran').toBe(false);
-        expect(output.stdout + output.stderr, 'the log names the file and the form it must take').toContain(`${file} must be an ES module with one default export (`);
-      },
-    },
+  test('a-product-id-outside-the-provider-name-rule-answers-400-and-the-file-it-would-reach-is-never-loaded', async () => {
+    const { accounts } = await emulator();
+    const omega = bootOmega();
+    omega.cwd = writeTree(Object.fromEntries(REFUSED.map(({ reaches }) => [reaches, RECORDING_PROVIDER])), 'omega-backend-handlers-');
 
-    {
-      name: 'a-product-id-outside-the-provider-name-rule-answers-400-and-the-file-it-would-reach-is-never-loaded',
-      async run({ expect, after, accounts }) {
-        const omega = bootOmega();
-        omega.cwd = scratch(after, Object.fromEntries(REFUSED.map(({ reaches }) => [reaches, RECORDING_PROVIDER])));
+    for (const { id, reaches } of REFUSED) {
+      const answer = await pay(omega, accounts.admin, { payload: { details: { productIdGlobal: id } } });
 
-        for (const { id, reaches } of REFUSED) {
-          const answer = await pay(omega, accounts.admin, { payload: { details: { productIdGlobal: id } } });
+      assert.strictEqual(answer.status, 400, `${id}: ${answer.text}`);
+      assert.strictEqual(fs.existsSync(`${path.join(omega.cwd, reaches)}.loaded`), false, `${id}: ${reaches} was never loaded`);
+    }
+  });
 
-          expect(answer.status, `${id}: ${answer.text}`).toBe(400);
-          expect(fs.existsSync(`${path.join(omega.cwd, reaches)}.loaded`), `${id}: ${reaches} was never loaded`).toBe(false);
-        }
-      },
-    },
+  test('no-product-id-answers-400-no-product-id', async () => {
+    const { accounts } = await emulator();
+    const answer = await pay(bootOmega(), accounts.admin, { payload: { details: {} } });
 
-    {
-      name: 'no-product-id-answers-400-no-product-id',
-      async run({ expect, accounts }) {
-        const answer = await pay(bootOmega(), accounts.admin, { payload: { details: {} } });
-
-        expect(answer.status, answer.text).toBe(400);
-        expect(answer.text).toContain('No productId');
-      },
-    },
-  ],
-}));
+    assert.strictEqual(answer.status, 400, answer.text);
+    assert.ok(answer.text.includes('No productId'));
+  });
+});

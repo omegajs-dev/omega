@@ -22,13 +22,11 @@
  *
  * Plain-node control-flow test (no emulator, no network): the real trigger module
  * runs against the shared in-memory Firestore stand-in (_webhook-harness.js).
- *
- * Run: npx omega test backend:events/payments/webhook-uid-trust
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { runTrigger, subscriptionPayload } = require('./_webhook-harness.js');
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 // The subscriber the subscription actually belongs to, on Stripe's own record
 const OWNER_UID = '_test-uid-trust-owner';
@@ -85,119 +83,85 @@ function runForgedEvent() {
   });
 }
 
-module.exports = defineCases({
-  description: 'A webhook write is steered by the uid on the provider\'s record, never by the uid its payload claimed',
-  type: 'group',
-  timeout: 30000,
+describe('A webhook write is steered by the uid on the provider\'s record, never by the uid its payload claimed', () => {
+  test('a forged uid on a real subscription writes nothing to the forged uid', async () => {
+    const { store } = await runForgedEvent();
 
-  tests: [
-    {
-      name: 'a forged uid on a real subscription writes nothing to the forged uid',
+    assert.ok(!store.get(`users/${FORGED_UID}`), 'the uid the caller chose must never receive a subscription it did not buy');
+    assert.ok(!store.get(`payments-orders/${FORGED_ORDER_ID}`), 'nor the order behind it');
+    assert.ok(!store.get(`payments-intents/${FORGED_ORDER_ID}`), 'nor an intent closed out for it');
+  });
 
-      async run() {
-        const { store } = await runForgedEvent();
+  test('the real owner is not written either — a refused event acts on nobody', async () => {
+    const { store } = await runForgedEvent();
 
-        expect(!store.get(`users/${FORGED_UID}`), 'the uid the caller chose must never receive a subscription it did not buy').toBeTruthy();
-        expect(!store.get(`payments-orders/${FORGED_ORDER_ID}`), 'nor the order behind it').toBeTruthy();
-        expect(!store.get(`payments-intents/${FORGED_ORDER_ID}`), 'nor an intent closed out for it').toBeTruthy();
-      },
-    },
+    assert.ok(!store.get(`users/${OWNER_UID}`), 'a mismatch is refused, not redirected: nothing about this event is trustworthy enough to act on');
+    assert.ok(!store.get(`payments-orders/${OWNER_ORDER_ID}`), 'and no order is written under the real owner');
+  });
 
-    {
-      name: 'the real owner is not written either — a refused event acts on nobody',
+  test('the refusal is acknowledged on the event doc and names both uids', async () => {
+    const { store } = await runForgedEvent();
+    const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-      async run() {
-        const { store } = await runForgedEvent();
+    assert.strictEqual(event.status, 'completed', 'no retry can make the payload agree with the provider, so the event must not be redelivered forever');
+    assert.strictEqual(event.refusal?.reason, 'uid-mismatch', 'the stamp names what is wrong');
+    assert.strictEqual(event.refusal?.payloadUid, FORGED_UID, 'the stamp names the uid the payload claimed');
+    assert.strictEqual(event.refusal?.providerUid, OWNER_UID, 'and the uid the provider\'s record actually carries');
+    assert.strictEqual(event.transition, null, 'nothing happened to a subscription, so the trail must not say it did');
+    assert.ok(!event.retryCount, 'a terminal decision never burns the retry ladder');
+  });
 
-        expect(!store.get(`users/${OWNER_UID}`), 'a mismatch is refused, not redirected: nothing about this event is trustworthy enough to act on').toBeTruthy();
-        expect(!store.get(`payments-orders/${OWNER_ORDER_ID}`), 'and no order is written under the real owner').toBeTruthy();
-      },
-    },
+  test('the refusal is loud and names the provider, the resource and both uids', async () => {
+    const { logs } = await runForgedEvent();
+    const output = logs.join('\n');
 
-    {
-      name: 'the refusal is acknowledged on the event doc and names both uids',
+    assert.match(output, /UID MISMATCH/, 'the refusal is loud');
+    assert.match(output, /stripe/, 'the log names the provider that was asked');
+    assert.match(output, new RegExp(`subscription ${RESOURCE_ID}`), 'the log names the resource the event claimed');
+    assert.match(output, new RegExp(FORGED_UID), 'the log names the claimed uid');
+    assert.match(output, new RegExp(OWNER_UID), 'and the uid the provider answered with');
+  });
 
-      async run() {
-        const { store } = await runForgedEvent();
-        const event = store.get(`payments-webhooks/${EVENT_ID}`);
+  test('a payload uid that AGREES with the provider still writes as before', async () => {
+    const { store } = await runSubscriptionUpdated({
+      payloadUid: OWNER_UID,
+      payloadOrderId: OWNER_ORDER_ID,
+      recordMetadata: { uid: OWNER_UID, orderId: OWNER_ORDER_ID },
+    });
 
-        expect(event.status, 'no retry can make the payload agree with the provider — the event must not be redelivered forever').toBe('completed');
-        expect(event.refusal?.reason, 'the stamp names what is wrong').toBe('uid-mismatch');
-        expect(event.refusal?.payloadUid, 'the stamp names the uid the payload claimed').toBe(FORGED_UID);
-        expect(event.refusal?.providerUid, 'and the uid the provider\'s record actually carries').toBe(OWNER_UID);
-        expect(event.transition, 'nothing happened to a subscription, so the trail must not say it did').toBe(null);
-        expect(!event.retryCount, 'a terminal decision never burns the retry ladder').toBeTruthy();
-      },
-    },
+    assert.ok(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'an event whose claim matches the record is refused nothing');
+    assert.strictEqual(store.get(`users/${OWNER_UID}`)?.subscription?.status, 'active', 'the subscription lands on the owner\'s doc');
+    assert.strictEqual(store.get(`payments-orders/${OWNER_ORDER_ID}`)?.owner, OWNER_UID, 'the order is written as before');
+  });
 
-    {
-      name: 'the refusal is loud and names the provider, the resource and both uids',
+  test('a provider record with no uid on it lets the payload steer, loudly', async () => {
+    // Chargebee hosted-page checkouts are the real instance of this: the
+    // subscription carries no meta_data until the backfill runs. There is
+    // nothing to check the payload against, so it steers, and the log says so.
+    const { store, logs } = await runSubscriptionUpdated({
+      payloadUid: FORGED_UID,
+      payloadOrderId: FORGED_ORDER_ID,
+      recordMetadata: { orderId: FORGED_ORDER_ID },
+    });
 
-      async run() {
-        const { logs } = await runForgedEvent();
-        const output = logs.join('\n');
+    assert.ok(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'with no provider uid to disagree with, there is no mismatch to refuse');
+    assert.strictEqual(store.get(`users/${FORGED_UID}`)?.subscription?.status, 'active', 'the payload uid steers the write');
+    assert.match(logs.join('\n'), /UID FALLBACK/, 'the fallback is named out loud: this write was never cross-checked');
+  });
 
-        expect(output, 'the refusal is loud').toMatch(/UID MISMATCH/);
-        expect(output, 'the log names the provider that was asked').toMatch(/stripe/);
-        expect(output, 'the log names the resource the event claimed').toMatch(new RegExp(`subscription ${RESOURCE_ID}`));
-        expect(output, 'the log names the claimed uid').toMatch(new RegExp(FORGED_UID));
-        expect(output, 'and the uid the provider answered with').toMatch(new RegExp(OWNER_UID));
-      },
-    },
+  test('a payload with no uid at all still resolves it from the provider record', async () => {
+    // The provider-record resolution path (PayPal PAYMENT.SALE): the
+    // payload carries no uid, so the provider's record is the only source.
+    const { store } = await runSubscriptionUpdated({
+      payloadUid: null,
+      payloadOrderId: OWNER_ORDER_ID,
+      recordMetadata: { uid: OWNER_UID, orderId: OWNER_ORDER_ID },
+    });
 
-    {
-      name: 'a payload uid that AGREES with the provider still writes as before',
+    const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-      async run() {
-        const { store } = await runSubscriptionUpdated({
-          payloadUid: OWNER_UID,
-          payloadOrderId: OWNER_ORDER_ID,
-          recordMetadata: { uid: OWNER_UID, orderId: OWNER_ORDER_ID },
-        });
-
-        expect(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'an event whose claim matches the record is refused nothing').toBeTruthy();
-        expect(store.get(`users/${OWNER_UID}`)?.subscription?.status, 'the subscription lands on the owner\'s doc').toBe('active');
-        expect(store.get(`payments-orders/${OWNER_ORDER_ID}`)?.owner, 'the order is written as before').toBe(OWNER_UID);
-      },
-    },
-
-    {
-      name: 'a provider record with no uid on it lets the payload steer, loudly',
-
-      async run() {
-        // Chargebee hosted-page checkouts are the real instance of this: the
-        // subscription carries no meta_data until the backfill runs. There is
-        // nothing to check the payload against, so it steers — and the log says so.
-        const { store, logs } = await runSubscriptionUpdated({
-          payloadUid: FORGED_UID,
-          payloadOrderId: FORGED_ORDER_ID,
-          recordMetadata: { orderId: FORGED_ORDER_ID },
-        });
-
-        expect(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'with no provider uid to disagree with, there is no mismatch to refuse').toBeTruthy();
-        expect(store.get(`users/${FORGED_UID}`)?.subscription?.status, 'the payload uid steers the write').toBe('active');
-        expect(logs.join('\n'), 'the fallback is named out loud — this write was never cross-checked').toMatch(/UID FALLBACK/);
-      },
-    },
-
-    {
-      name: 'a payload with no uid at all still resolves it from the provider record',
-
-      async run() {
-        // The pre-existing resolution path ([#347] PayPal PAYMENT.SALE) — the
-        // payload carries no uid, so the provider's record is the only source.
-        const { store } = await runSubscriptionUpdated({
-          payloadUid: null,
-          payloadOrderId: OWNER_ORDER_ID,
-          recordMetadata: { uid: OWNER_UID, orderId: OWNER_ORDER_ID },
-        });
-
-        const event = store.get(`payments-webhooks/${EVENT_ID}`);
-
-        expect(!event.refusal, 'a payload that claims nothing contradicts nothing').toBeTruthy();
-        expect(event.owner, 'the resolved uid is persisted on the event doc').toBe(OWNER_UID);
-        expect(store.get(`users/${OWNER_UID}`)?.subscription?.status, 'the subscription lands on the uid the provider named').toBe('active');
-      },
-    },
-  ],
+    assert.ok(!event.refusal, 'a payload that claims nothing contradicts nothing');
+    assert.strictEqual(event.owner, OWNER_UID, 'the resolved uid is persisted on the event doc');
+    assert.strictEqual(store.get(`users/${OWNER_UID}`)?.subscription?.status, 'active', 'the subscription lands on the uid the provider named');
+  });
 });

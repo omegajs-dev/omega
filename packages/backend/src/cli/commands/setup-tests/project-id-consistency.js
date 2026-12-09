@@ -185,10 +185,9 @@ class ProjectIdConsistencyTest extends BaseTest {
     }
 
     // Later checks read the SHARED setup context (isDemoProject gates, console
-    // URLs) — self.projectId was snapshotted from .firebaserc at boot, so a
-    // rewrite here must refresh it or a demo→real swap keeps demo semantics
-    // for the rest of the run (caught live: check 39 skipped seeding
-    // omegajs-playground because self still said demo-omega).
+    // URLs): self.projectId was snapshotted from .firebaserc at boot, so a
+    // rewrite here must refresh it or a demo-to-real swap keeps demo semantics
+    // for the rest of the run.
     this.self.projectId = expectedProjectId;
     this.self.projectUrl = `https://console.firebase.google.com/project/${expectedProjectId}`;
     if (this.self.firebaseRC?.projects) {

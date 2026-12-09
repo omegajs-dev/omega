@@ -18,13 +18,12 @@
  * answers with. What the refund itself moved is a lookup of its own —
  * [refund-details.test.js](refund-details.test.js)
  * ([#510](https://github.com/Omega-JS-Stack/omega/issues/510)).
- *
- * Run: npx omega test backend:helpers/payment/paypal/fetch-capture
  */
 const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
 
 const FIXTURE_CAPTURE = require('../../../fixtures/paypal/capture-completed.json');
-const defineCases = require('../../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const CAPTURE_ID = FIXTURE_CAPTURE.id;
 const CAPTURE_ENDPOINT = `/v2/payments/captures/${CAPTURE_ID}`;
@@ -57,67 +56,53 @@ function requestReturning(responses, calls) {
   };
 }
 
-module.exports = defineCases({
-  description: 'PayPal fetchResource() capture retrieval',
-  type: 'group',
+describe('PayPal fetchResource() capture retrieval', () => {
+  test('retrieves-the-capture', async () => {
+    const calls = [];
+    const responses = { [CAPTURE_ENDPOINT]: FIXTURE_CAPTURE };
 
-  tests: [
-    {
-      name: 'retrieves-the-capture',
-      async run({ expect }) {
-        const calls = [];
-        const responses = { [CAPTURE_ENDPOINT]: FIXTURE_CAPTURE };
+    const resource = await withPayPalRequest(requestReturning(responses, calls), () => {
+      return PayPal.fetchResource('capture', CAPTURE_ID, {});
+    });
 
-        const resource = await withPayPalRequest(requestReturning(responses, calls), () => {
-          return PayPal.fetchResource('capture', CAPTURE_ID, {});
-        });
+    assert.strictEqual(resource.id, CAPTURE_ID, 'The capture itself is the resource');
+    assert.strictEqual(resource.status, 'REFUNDED', 'The live capture status comes through');
+    assert.strictEqual(calls.length, 1, 'The capture should be read once: a v2 capture needs no second call');
+    assert.strictEqual(calls[0], CAPTURE_ENDPOINT, 'The fetch should GET the v2 captures endpoint');
+  });
 
-        expect(resource.id, 'The capture itself is the resource').toBe(CAPTURE_ID);
-        expect(resource.status, 'The live capture status comes through').toBe('REFUNDED');
-        expect(calls.length, 'The capture should be read once — a v2 capture needs no second call').toBe(1);
-        expect(calls[0], 'The fetch should GET the v2 captures endpoint').toBe(CAPTURE_ENDPOINT);
-      },
-    },
+  test('the-capture-carries-its-identifiers-directly', async () => {
+    // The whole reason the v1 sale branch does not fit: a v2 capture holds
+    // our custom_id itself, so nothing has to be folded onto it.
+    const responses = { [CAPTURE_ENDPOINT]: FIXTURE_CAPTURE };
 
-    {
-      name: 'the-capture-carries-its-identifiers-directly',
-      async run({ expect }) {
-        // The whole reason the v1 sale branch does not fit: a v2 capture holds
-        // our custom_id itself, so nothing has to be folded onto it.
-        const responses = { [CAPTURE_ENDPOINT]: FIXTURE_CAPTURE };
+    const resource = await withPayPalRequest(requestReturning(responses, []), () => {
+      return PayPal.fetchResource('capture', CAPTURE_ID, {});
+    });
 
-        const resource = await withPayPalRequest(requestReturning(responses, []), () => {
-          return PayPal.fetchResource('capture', CAPTURE_ID, {});
-        });
+    assert.strictEqual(PayPal.getUid(resource), 'test-user-123', 'The uid reads straight off the capture');
+    assert.strictEqual(PayPal.getOrderId(resource), 'ord-test-456', 'The orderId reads straight off the capture');
+    assert.strictEqual(PayPal.toUnifiedOneTime(resource, {}).product.id, 'credits-100', 'The productId reads straight off the capture');
+  });
 
-        expect(PayPal.getUid(resource), 'The uid reads straight off the capture').toBe('test-user-123');
-        expect(PayPal.getOrderId(resource), 'The orderId reads straight off the capture').toBe('ord-test-456');
-        expect(PayPal.toUnifiedOneTime(resource, {}).product.id, 'The productId reads straight off the capture').toBe('credits-100');
-      },
-    },
+  test('a-failed-fetch-throws-rather-than-answering-with-the-payload', async () => {
+    // The capture the pipeline acts on is the one PayPal answered with. A fetch
+    // that fails has no answer to give.
+    let threw = null;
 
-    {
-      name: 'a-failed-fetch-throws-rather-than-answering-with-the-payload',
-      async run({ expect }) {
-        // The capture the pipeline acts on is the one PayPal answered with. A fetch
-        // that fails has no answer to give ([#506]).
-        let threw = null;
+    try {
+      await withPayPalRequest(
+        async () => {
+          throw new Error('PayPal API unreachable');
+        },
+        () => PayPal.fetchResource('capture', CAPTURE_ID, {}),
+      );
+    } catch (e) {
+      threw = e;
+    }
 
-        try {
-          await withPayPalRequest(
-            async () => {
-              throw new Error('PayPal API unreachable');
-            },
-            () => PayPal.fetchResource('capture', CAPTURE_ID, {}),
-          );
-        } catch (e) {
-          threw = e;
-        }
-
-        expect(threw, 'A failed fetch must throw').toBeTruthy();
-        expect(threw.notFound, 'An unreachable PayPal is transient, not a capture that does not exist').toBe(false);
-        expect(threw.message, 'The failure says the lookup never got an answer').toMatch(/could not be reached/);
-      },
-    },
-  ],
+    assert.ok(threw, 'A failed fetch must throw');
+    assert.strictEqual(threw.notFound, false, 'An unreachable PayPal is transient, not a capture that does not exist');
+    assert.match(threw.message, /could not be reached/, 'The failure says the lookup never got an answer');
+  });
 });

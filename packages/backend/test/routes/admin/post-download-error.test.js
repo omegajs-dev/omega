@@ -1,67 +1,45 @@
 /**
  * Test: routes/admin/post/images.formatImageDownloadError, the readable
  * image-download error messages of the admin/post route.
- *
- * Run (from the framework repo): npm test routes/admin/post-download-error
- *
- * Contract:
+ * * Contract:
  *   - Raw HTML error bodies (CDN 404 pages) are stripped to their text, so
  *     consumers surface "Could not download image (<url>): 404", not markup.
  *   - The failing image URL is always included, naming WHICH image broke.
  *   - Long reasons are truncated; empty reasons fall back to "unknown error".
  */
 const images = require('../../../dist/omega/routes/admin/post/images.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const { formatImageDownloadError } = images;
 
 const SRC = 'https://images.unsplash.com/photos/ux-prism-qv5lQ4DwOS8';
 
-module.exports = defineCases({
-  description: 'routes/admin/post/images.formatImageDownloadError',
-  type: 'group',
+describe('routes/admin/post/images.formatImageDownloadError', () => {
+  test('strips-html-404-body', async () => {
+    // The exact CDN response body from a real failed sponsorship publish
+    const err = new Error('<html><body>404</body></html>');
 
-  tests: [
-    {
-      name: 'strips-html-404-body',
-      async run({ expect }) {
-        // The exact CDN response body from a real failed sponsorship publish
-        const err = new Error('<html><body>404</body></html>');
+    assert.strictEqual(formatImageDownloadError(SRC, err), `Could not download image (${SRC}): 404`, 'HTML tags are stripped, the status text and image URL survive');
+  });
 
-        expect(formatImageDownloadError(SRC, err), 'HTML tags are stripped, the status text and image URL survive').toBe(`Could not download image (${SRC}): 404`);
-      },
-    },
+  test('plain-message-passes-through', async () => {
+    assert.strictEqual(formatImageDownloadError(SRC, new Error('socket hang up')), `Could not download image (${SRC}): socket hang up`, 'Plain reasons are included as-is');
+  });
 
-    {
-      name: 'plain-message-passes-through',
-      async run({ expect }) {
-        expect(formatImageDownloadError(SRC, new Error('socket hang up')), 'Plain reasons are included as-is').toBe(`Could not download image (${SRC}): socket hang up`);
-      },
-    },
+  test('truncates-long-reasons', async () => {
+    const result = formatImageDownloadError(SRC, new Error('x'.repeat(500)));
 
-    {
-      name: 'truncates-long-reasons',
-      async run({ expect }) {
-        const result = formatImageDownloadError(SRC, new Error('x'.repeat(500)));
+    assert.ok(result.endsWith('...'), 'Truncated reasons end with an ellipsis');
+    assert.ok(result.length < 300, 'Reason is capped well below the raw length');
+  });
 
-        expect(result.endsWith('...'), 'Truncated reasons end with an ellipsis').toBeTruthy();
-        expect(result.length < 300, 'Reason is capped well below the raw length').toBeTruthy();
-      },
-    },
+  test('empty-reason-falls-back', async () => {
+    assert.strictEqual(formatImageDownloadError(SRC, new Error('<html></html>')), `Could not download image (${SRC}): unknown error`, 'Tag-only bodies fall back to a generic reason');
+    assert.strictEqual(formatImageDownloadError(SRC, new Error('')), `Could not download image (${SRC}): unknown error`, 'Empty messages fall back to a generic reason (not the stringified "Error")');
+  });
 
-    {
-      name: 'empty-reason-falls-back',
-      async run({ expect }) {
-        expect(formatImageDownloadError(SRC, new Error('<html></html>')), 'Tag-only bodies fall back to a generic reason').toBe(`Could not download image (${SRC}): unknown error`);
-        expect(formatImageDownloadError(SRC, new Error('')), 'Empty messages fall back to a generic reason (not the stringified "Error")').toBe(`Could not download image (${SRC}): unknown error`);
-      },
-    },
-
-    {
-      name: 'handles-non-error-values',
-      async run({ expect }) {
-        expect(formatImageDownloadError(SRC, 'ECONNRESET'), 'Plain string rejections are handled').toBe(`Could not download image (${SRC}): ECONNRESET`);
-      },
-    },
-  ],
+  test('handles-non-error-values', async () => {
+    assert.strictEqual(formatImageDownloadError(SRC, 'ECONNRESET'), `Could not download image (${SRC}): ECONNRESET`, 'Plain string rejections are handled');
+  });
 });

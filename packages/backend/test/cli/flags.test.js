@@ -8,103 +8,82 @@
  * undeclared BOOLEAN eats the next positional. The list of value-less flags
  * and this test share one home (src/cli/flags.js).
  *
- * Run: npx omega test backend:cli/flags
+ * Run (from packages/backend): npm test -- test/cli/flags.test.js
  */
 const { parseArgv } = require('../../dist/vendor/devkit/argv.js');
 const { BOOLEAN_FLAGS, MULTIPLE_FLAGS } = require('../../dist/cli/flags.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 // The same parse shape src/cli/index.js builds.
 function parse(argvLine) {
   return parseArgv(argvLine, { booleans: BOOLEAN_FLAGS, multiples: MULTIPLE_FLAGS });
 }
 
-module.exports = defineCases({
-  description: 'CLI flag declarations: flags never swallow positionals, values never fall through',
-  type: 'group',
+describe('CLI flag declarations: flags never swallow positionals, values never fall through', () => {
+  test('production-is-a-declared-boolean', async () => {
+    assert.strictEqual(BOOLEAN_FLAGS.includes('production'), true, 'production must be in the declared boolean list');
+  });
 
-  tests: [
-    {
-      name: 'production-is-a-declared-boolean',
-      async run({ expect }) {
-        expect(BOOLEAN_FLAGS.includes('production'), 'production must be in the declared boolean list').toBe(true);
-      },
-    },
+  test('flag-before-positional-keeps-the-positional', async () => {
+    const argv = parse(['firestore:delete', '--production', 'users/abc123']);
+    assert.strictEqual(argv.production, true, '--production should parse as a boolean');
+    assert.deepStrictEqual(argv._, ['firestore:delete', 'users/abc123'], 'the doc path must survive as a positional');
+  });
 
-    {
-      name: 'flag-before-positional-keeps-the-positional',
-      async run({ expect }) {
-        const argv = parse(['firestore:delete', '--production', 'users/abc123']);
-        expect(argv.production, '--production should parse as a boolean').toBe(true);
-        expect(argv._, 'the doc path must survive as a positional').toEqual(['firestore:delete', 'users/abc123']);
-      },
-    },
+  test('every-declared-flag-keeps-positionals', async () => {
+    BOOLEAN_FLAGS.forEach((flag) => {
+      const argv = parse(['some:command', `--${flag}`, 'positional-arg']);
+      assert.strictEqual(argv[flag], true, `--${flag} should parse as a boolean`);
+      assert.deepStrictEqual(argv._, ['some:command', 'positional-arg'], `--${flag} must not swallow the next positional`);
+    });
+  });
 
-    {
-      name: 'every-declared-flag-keeps-positionals',
-      async run({ expect }) {
-        BOOLEAN_FLAGS.forEach((flag) => {
-          const argv = parse(['some:command', `--${flag}`, 'positional-arg']);
-          expect(argv[flag], `--${flag} should parse as a boolean`).toBe(true);
-          expect(argv._, `--${flag} must not swallow the next positional`).toEqual(['some:command', 'positional-arg']);
-        });
-      },
-    },
+  test('a-gone-value-less-test-flag-keeps-the-path-after-it', async () => {
+    for (const flag of ['offline', 'seed-campaigns']) {
+      const argv = parse(['test', `--${flag}`, 'test/x.test.js']);
+      assert.deepStrictEqual(argv._, ['test', 'test/x.test.js'], `--${flag} must not swallow the path`);
+    }
+  });
 
-    {
-      name: 'an-undeclared-flag-still-takes-its-value',
-      async run({ expect }) {
-        // The value rule needs no list: nothing declares --only, and
-        // `omega deploy --only hosting` is a documented spelling.
-        const argv = parse(['deploy', '--only', 'hosting']);
-        expect(argv.only).toBe('hosting');
-        expect(argv._).toEqual(['deploy']);
-        expect(BOOLEAN_FLAGS.includes('only'), 'declaring it value-less is what WOULD break it').toBe(false);
-      },
-    },
+  test('an-undeclared-flag-still-takes-its-value', async () => {
+    // The value rule needs no list: nothing declares --only, and
+    // `omega deploy --only hosting` is a documented spelling.
+    const argv = parse(['deploy', '--only', 'hosting']);
+    assert.strictEqual(argv.only, 'hosting');
+    assert.deepStrictEqual(argv._, ['deploy']);
+    assert.strictEqual(BOOLEAN_FLAGS.includes('only'), false, 'declaring it value-less is what WOULD break it');
+  });
 
-    {
-      name: 'the-update-flags-are-value-less-and-keep-the-next-token',
-      async run({ expect }) {
-        // `--dry-run`, `--major` and `--force-fresh` take no value (devkit's
-        // runUpdate reads all three as booleans), so none may eat a positional.
-        for (const flag of ['dry-run', 'major', 'force-fresh']) {
-          expect(BOOLEAN_FLAGS.includes(flag), `--${flag} must be declared boolean`).toBe(true);
-        }
-        const argv = parse(['update', '--dry-run', 'extra']);
-        expect(argv.dryRun).toBe(true);
-        expect(argv._).toEqual(['update', 'extra']);
-      },
-    },
+  test('the-update-flags-are-value-less-and-keep-the-next-token', async () => {
+    // `--dry-run`, `--major` and `--force-fresh` take no value (devkit's
+    // runUpdate reads all three as booleans), so none may eat a positional.
+    for (const flag of ['dry-run', 'major', 'force-fresh']) {
+      assert.strictEqual(BOOLEAN_FLAGS.includes(flag), true, `--${flag} must be declared boolean`);
+    }
+    const argv = parse(['update', '--dry-run', 'extra']);
+    assert.strictEqual(argv.dryRun, true);
+    assert.deepStrictEqual(argv._, ['update', 'extra']);
+  });
 
-    {
-      name: 'a-declared-boolean-before-a-value-flag-keeps-both',
-      async run({ expect }) {
-        const argv = parse(['deploy', '--dry-run', '--only', 'functions']);
-        expect(argv.dryRun).toBe(true);
-        expect(argv.only).toBe('functions');
-        expect(argv._).toEqual(['deploy']);
-      },
-    },
+  test('a-declared-boolean-before-a-value-flag-keeps-both', async () => {
+    const argv = parse(['deploy', '--dry-run', '--only', 'functions']);
+    assert.strictEqual(argv.dryRun, true);
+    assert.strictEqual(argv.only, 'functions');
+    assert.deepStrictEqual(argv._, ['deploy']);
+  });
 
-    {
-      name: 'where-accumulates-and-a-single-clause-stays-a-string',
-      async run({ expect }) {
-        expect(parse(['firestore:query', '--where', 'a==1', '--where', 'b==2']).where).toEqual(['a==1', 'b==2']);
-        expect(parse(['firestore:query', '--where', 'a==1']).where).toBe('a==1');
-      },
-    },
+  test('where-accumulates-and-a-single-clause-stays-a-string', async () => {
+    assert.deepStrictEqual(parse(['firestore:query', '--where', 'a==1', '--where', 'b==2']).where, ['a==1', 'b==2']);
+    assert.strictEqual(parse(['firestore:query', '--where', 'a==1']).where, 'a==1');
+  });
 
-    {
-      name: 'no-negation-sets-the-positive-flag-false',
-      async run({ expect }) {
-        // `argv.https !== false` / `argv.seed !== false` / `argv.merge !== false`
-        // are how the emulator and firestore commands read these.
-        const argv = parse(['emulator', '--no-https', '--no-seed', '--no-merge']);
-        expect(argv.https).toBe(false);
-        expect(argv.seed).toBe(false);
-        expect(argv.merge).toBe(false);
-      },
-    },
-  ],
+  test('no-negation-sets-the-positive-flag-false', async () => {
+    // `argv.https !== false` / `argv.seed !== false` / `argv.merge !== false`
+    // are how the emulator and firestore commands read these.
+    const argv = parse(['emulator', '--no-https', '--no-seed', '--no-merge']);
+    assert.strictEqual(argv.https, false);
+    assert.strictEqual(argv.seed, false);
+    assert.strictEqual(argv.merge, false);
+  });
 });

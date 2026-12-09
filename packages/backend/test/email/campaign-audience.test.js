@@ -10,8 +10,8 @@
  * Plain-node: the real Marketing library against the fake provider API in
  * _campaign-harness.js, so what is asserted is what each provider was sent.
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 const { brandConfig, fakeProviderApi, withProviderApi, campaignCtx } = require('./_campaign-harness.js');
 
 // The account's segments as SendGrid lists them, each with a one-line query.
@@ -57,162 +57,121 @@ function failures({ thrown, result }, roles) {
 
   const answered = (roles || Object.keys(result || {})).map((role) => result?.[role]);
 
-  expect(answered.length > 0 && answered.every((entry) => entry && entry.success === false), `every requested role must fail, got ${JSON.stringify(result)}`).toBeTruthy();
+  assert.ok(answered.length > 0 && answered.every((entry) => entry && entry.success === false), `every requested role must fail, got ${JSON.stringify(result)}`);
 
   return answered;
 }
 
 function expectFailureNames(outcome, roles, key) {
   for (const failure of failures(outcome, roles)) {
-    expect(String(failure.error), `the failure names the key ${key}`).toContain(key);
-    expect(failure.code, `a permanent fault is a coded 400, got ${failure.code}`).toBe(400);
+    assert.ok(String(failure.error).includes(key), `the failure names the key ${key}`);
+    assert.strictEqual(failure.code, 400, `a permanent fault is a coded 400, got ${failure.code}`);
   }
 }
 
-module.exports = defineCases({
-  description: 'A campaign audience that resolves to nothing fails before anything is sent',
-  type: 'group',
+describe('A campaign audience that resolves to nothing fails before anything is sent', () => {
+  test('no segments, no lists and no brand list is no audience: nothing is sent, as a coded 400', async () => {
+    const config = brandConfig();
+    delete config.marketing.campaigns.providers.sendgrid.listId;
 
-  tests: [
-    {
-      name: 'no segments, no lists and no brand list is no audience: nothing is sent, as a coded 400',
+    const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS });
+    const outcome = await attempt(api, campaign({ providers: ['campaigns'] }), config);
 
-      async run() {
-        const config = brandConfig();
-        delete config.marketing.campaigns.providers.sendgrid.listId;
+    assert.deepStrictEqual(api.singleSends().map((call) => call.body.send_to), [], 'a send with no audience at all never reaches SendGrid');
+    failures(outcome, ['campaigns']).forEach((failure) => assert.strictEqual(failure.code, 400, `no audience is a permanent fault, got ${JSON.stringify(failure)}`));
+  });
 
-        const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS });
-        const outcome = await attempt(api, campaign({ providers: ['campaigns'] }), config);
+  test('a listing outage with no code fails its own role, and the other role still sends', async () => {
+    const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: null });
+    const { thrown, result } = await attempt(api, campaign({ providers: ['campaigns', 'newsletter'], segments: ['subscription_free'] }));
 
-        expect(api.singleSends().map((call) => call.body.send_to), 'a send with no audience at all never reaches SendGrid').toEqual([]);
-        failures(outcome, ['campaigns']).forEach((failure) => expect(failure.code, `no audience is a permanent fault, got ${JSON.stringify(failure)}`).toBe(400));
+    assert.strictEqual(thrown, undefined, `a transient outage never throws the whole campaign, got ${thrown?.message}`);
+    assert.strictEqual(api.singleSends().length, 1, `the campaigns role still sends, got ${JSON.stringify(result)}`);
+    assert.strictEqual(result?.campaigns?.success, true, 'the campaigns role answers its send');
+    assert.strictEqual(result?.newsletter?.success, false, `the newsletter role answers its own failure, got ${JSON.stringify(result?.newsletter)}`);
+    assert.strictEqual(result?.newsletter?.code, undefined, 'an outage is not a permanent fault');
+    assert.strictEqual(api.beehiivPosts().length, 0, 'the failed role posts nothing');
+  });
+
+  test('a campaign naming no segments lists no segments on either provider', async () => {
+    const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
+
+    await attempt(api, campaign({ providers: ['campaigns', 'newsletter'] }));
+
+    assert.deepStrictEqual(api.segmentListings().map((call) => call.url), [], 'no segment key, so no segment listing');
+  });
+
+  test('a coded 400 on one role\'s audience holds the other role\'s send', async () => {
+    // SendGrid has this segment; the publication does not, a permanent fault
+    const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
+    const { thrown, result } = await attempt(api, campaign({ providers: ['campaigns', 'newsletter'], segments: ['engagement_inactive_5m'] }));
+    const failed = thrown ? [{ error: thrown.message, code: thrown.code }] : Object.values(result || {}).filter((entry) => entry?.success === false);
+
+    assert.deepStrictEqual(api.beehiivPosts().map((call) => call.body.recipients), [], 'the faulted role sends nothing');
+    assert.deepStrictEqual(api.singleSends().map((call) => call.body.send_to), [], 'the healthy role is held too, so the campaign never half-sends');
+    assert.ok(failed.some((failure) => String(failure.error).includes('engagement_inactive_5m') && failure.code === 400), `the fault names the key as a coded 400, got ${JSON.stringify(thrown?.message || result)}`);
+  });
+
+  test('a providers word that is no role sends nothing on any role and the failure names it', async () => {
+    const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
+    const outcome = await attempt(api, campaign({ providers: ['sendgrid'], segments: ['subscription_free'] }));
+
+    assert.deepStrictEqual(api.singleSends().map((call) => call.body.send_to), [], 'no Single Send goes out for a provider id in place of a role');
+    assert.deepStrictEqual(api.beehiivPosts().map((call) => call.body.recipients), [], 'no Beehiiv post goes out for a provider id in place of a role');
+    expectFailureNames(outcome, null, 'sendgrid');
+  });
+
+  test('an unknown segment key sends nothing and the failure names it', async () => {
+    const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
+    const roles = ['campaigns', 'newsletter'];
+    const outcome = await attempt(api, campaign({ providers: roles, segments: ['subscription_freee'] }));
+
+    assert.deepStrictEqual(api.singleSends().map((call) => call.body.send_to), [], 'no Single Send is created for an unknown key');
+    assert.deepStrictEqual(api.beehiivPosts().map((call) => call.body.recipients), [], 'no Beehiiv post is created for an unknown key');
+    expectFailureNames(outcome, roles, 'subscription_freee');
+  });
+
+  test('a requested segment with no query sends nothing and the failure names it', async () => {
+    const api = fakeProviderApi({
+      sendgridSegments: { ...SENDGRID_SEGMENTS, subscription_paid: { id: 'sg_paid', query: null } },
+    });
+    const outcome = await attempt(api, campaign({ providers: ['campaigns'], segments: ['subscription_paid'] }));
+
+    assert.deepStrictEqual(api.singleSends().map((call) => call.body.send_to), [], 'a segment with no query is no audience, so no Single Send');
+    expectFailureNames(outcome, ['campaigns'], 'subscription_paid');
+  });
+
+  test('a segment query written across lines reaches the brand-scoped segment whole', async () => {
+    const api = fakeProviderApi({
+      sendgridSegments: {
+        subscription_paid: {
+          id: 'sg_paid',
+          query: [
+            'SELECT c.contact_id, c.updated_at FROM contact_data as c',
+            'WHERE "subscription_status" = \'active\'',
+            '  AND "subscription_plan" != \'basic\'',
+          ].join('\n'),
+        },
       },
-    },
+    });
 
-    {
-      name: 'a listing outage with no code fails its own role, and the other role still sends',
+    await attempt(api, campaign({ providers: ['campaigns'], segments: ['subscription_paid'] }));
 
-      async run() {
-        const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: null });
-        const { thrown, result } = await attempt(api, campaign({ providers: ['campaigns', 'newsletter'], segments: ['subscription_free'] }));
+    const scoped = api.tempSegments().map((call) => call.body.query_dsl);
 
-        expect(thrown, `a transient outage never throws the whole campaign, got ${thrown?.message}`).toBe(undefined);
-        expect(api.singleSends().length, `the campaigns role still sends, got ${JSON.stringify(result)}`).toBe(1);
-        expect(result?.campaigns?.success, 'the campaigns role answers its send').toBe(true);
-        expect(result?.newsletter?.success, `the newsletter role answers its own failure, got ${JSON.stringify(result?.newsletter)}`).toBe(false);
-        expect(result?.newsletter?.code, 'an outage is not a permanent fault').toBe(undefined);
-        expect(api.beehiivPosts().length, 'the failed role posts nothing').toBe(0);
-      },
-    },
+    assert.strictEqual(scoped.length, 1, `one brand-scoped segment is created, got ${JSON.stringify(scoped)}`);
+    assert.ok(scoped[0].includes('"subscription_status" = \'active\''), 'the first line\'s condition is kept');
+    assert.ok(scoped[0].includes('"subscription_plan" != \'basic\''), 'the condition on the next line is kept, so the audience is not widened');
+    assert.ok(scoped[0].includes('"brand_id" = \'acme\''), 'the audience is still scoped to the brand');
+  });
 
-    {
-      name: 'a campaign naming no segments lists no segments on either provider',
+  test('a key Beehiiv cannot resolve sends no post and the failure names it', async () => {
+    // A real segment key that the publication has no segment for: Beehiiv
+    // segments cannot be created by API, so this is a live shape.
+    const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
+    const outcome = await attempt(api, campaign({ providers: ['newsletter'], segments: ['engagement_inactive_5m'] }));
 
-      async run() {
-        const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
-
-        await attempt(api, campaign({ providers: ['campaigns', 'newsletter'] }));
-
-        expect(api.segmentListings().map((call) => call.url), 'no segment key, so no segment listing').toEqual([]);
-      },
-    },
-
-    {
-      name: 'a coded 400 on one role\'s audience holds the other role\'s send',
-
-      async run() {
-        // SendGrid has this segment; the publication does not, a permanent fault
-        const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
-        const { thrown, result } = await attempt(api, campaign({ providers: ['campaigns', 'newsletter'], segments: ['engagement_inactive_5m'] }));
-        const failed = thrown ? [{ error: thrown.message, code: thrown.code }] : Object.values(result || {}).filter((entry) => entry?.success === false);
-
-        expect(api.beehiivPosts().map((call) => call.body.recipients), 'the faulted role sends nothing').toEqual([]);
-        expect(api.singleSends().map((call) => call.body.send_to), 'the healthy role is held too, so the campaign never half-sends').toEqual([]);
-        expect(failed.some((failure) => String(failure.error).includes('engagement_inactive_5m') && failure.code === 400), `the fault names the key as a coded 400, got ${JSON.stringify(thrown?.message || result)}`).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'a providers word that is no role sends nothing on any role and the failure names it',
-
-      async run() {
-        const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
-        const outcome = await attempt(api, campaign({ providers: ['sendgrid'], segments: ['subscription_free'] }));
-
-        expect(api.singleSends().map((call) => call.body.send_to), 'no Single Send goes out for a provider id in place of a role').toEqual([]);
-        expect(api.beehiivPosts().map((call) => call.body.recipients), 'no Beehiiv post goes out for a provider id in place of a role').toEqual([]);
-        expectFailureNames(outcome, null, 'sendgrid');
-      },
-    },
-
-    {
-      name: 'an unknown segment key sends nothing and the failure names it',
-
-      async run() {
-        const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
-        const roles = ['campaigns', 'newsletter'];
-        const outcome = await attempt(api, campaign({ providers: roles, segments: ['subscription_freee'] }));
-
-        expect(api.singleSends().map((call) => call.body.send_to), 'no Single Send is created for an unknown key').toEqual([]);
-        expect(api.beehiivPosts().map((call) => call.body.recipients), 'no Beehiiv post is created for an unknown key').toEqual([]);
-        expectFailureNames(outcome, roles, 'subscription_freee');
-      },
-    },
-
-    {
-      name: 'a requested segment with no query sends nothing and the failure names it',
-
-      async run() {
-        const api = fakeProviderApi({
-          sendgridSegments: { ...SENDGRID_SEGMENTS, subscription_paid: { id: 'sg_paid', query: null } },
-        });
-        const outcome = await attempt(api, campaign({ providers: ['campaigns'], segments: ['subscription_paid'] }));
-
-        expect(api.singleSends().map((call) => call.body.send_to), 'a segment with no query is no audience, so no Single Send').toEqual([]);
-        expectFailureNames(outcome, ['campaigns'], 'subscription_paid');
-      },
-    },
-
-    {
-      name: 'a segment query written across lines reaches the brand-scoped segment whole',
-
-      async run() {
-        const api = fakeProviderApi({
-          sendgridSegments: {
-            subscription_paid: {
-              id: 'sg_paid',
-              query: [
-                'SELECT c.contact_id, c.updated_at FROM contact_data as c',
-                'WHERE "subscription_status" = \'active\'',
-                '  AND "subscription_plan" != \'basic\'',
-              ].join('\n'),
-            },
-          },
-        });
-
-        await attempt(api, campaign({ providers: ['campaigns'], segments: ['subscription_paid'] }));
-
-        const scoped = api.tempSegments().map((call) => call.body.query_dsl);
-
-        expect(scoped.length, `one brand-scoped segment is created, got ${JSON.stringify(scoped)}`).toBe(1);
-        expect(scoped[0], 'the first line\'s condition is kept').toContain('"subscription_status" = \'active\'');
-        expect(scoped[0], 'the condition on the next line is kept, so the audience is not widened').toContain('"subscription_plan" != \'basic\'');
-        expect(scoped[0], 'the audience is still scoped to the brand').toContain('"brand_id" = \'acme\'');
-      },
-    },
-
-    {
-      name: 'a key Beehiiv cannot resolve sends no post and the failure names it',
-
-      async run() {
-        // A real segment key that the publication has no segment for: Beehiiv
-        // segments cannot be created by API, so this is a live shape.
-        const api = fakeProviderApi({ sendgridSegments: SENDGRID_SEGMENTS, beehiivSegments: BEEHIIV_SEGMENTS });
-        const outcome = await attempt(api, campaign({ providers: ['newsletter'], segments: ['engagement_inactive_5m'] }));
-
-        expect(api.beehiivPosts().map((call) => call.body.recipients), 'no post goes out to a raw, unresolved key').toEqual([]);
-        expectFailureNames(outcome, ['newsletter'], 'engagement_inactive_5m');
-      },
-    },
-  ],
+    assert.deepStrictEqual(api.beehiivPosts().map((call) => call.body.recipients), [], 'no post goes out to a raw, unresolved key');
+    expectFailureNames(outcome, ['newsletter'], 'engagement_inactive_5m');
+  });
 });

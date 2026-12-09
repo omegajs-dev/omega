@@ -71,13 +71,10 @@ function getCaptureFilePath(projectDir) {
 /**
  * Resolve the consumer project root from a booted Omega instance.
  *
- * `omega.cwd` is the staged tree the process booted with, and it is
- * `<projectDir>/dist` in BOTH processes — the test runner boots there
- * (src/test/run-tests.js) and so do the emulator's function workers, whose source
- * directory `firebase.json` names is `dist`. So the parent is the project root
- * either way, which is exactly how the test-mode watcher resolves the file it
- * shares with the test command (src/manager/index.js).
- *
+ * `omega.cwd` is the staged tree the process booted with, `<projectDir>/dist`
+ * in BOTH processes: a test run's runner host boots there
+ * (src/test/runner-host.js), and so do the emulator's function workers. So the
+ * parent is the project root either way, as the test-mode watcher resolves it.
  * @param {object} omega - A booted Omega instance
  * @returns {string} The consumer project root
  */

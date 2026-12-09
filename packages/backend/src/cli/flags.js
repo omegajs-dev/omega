@@ -16,9 +16,12 @@
  * still reads as a plain string (commands/firestore.js parseWhereClauses).
  */
 
+const { GONE_SWITCHES } = require('@omega.js/devkit/test/gone-flags');
+
 const BOOLEAN_FLAGS = [
-  'extended', 'legacy', 'force', 'raw', 'emulator', 'seed', 'seed-campaigns', 'production',
-  'offline', 'direct', 'dry-run', 'secrets', 'https', 'merge', 'major', 'force-fresh',
+  'extended', 'legacy', 'force', 'raw', 'emulator', 'seed', 'production',
+  'direct', 'dry-run', 'secrets', 'https', 'merge', 'major', 'force-fresh',
+  ...GONE_SWITCHES,
 ];
 
 const MULTIPLE_FLAGS = ['where'];

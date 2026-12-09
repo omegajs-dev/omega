@@ -22,7 +22,7 @@ const SERIAL = [
   'packages/config',
   // Its `test` script re-prepares the dist other suites read.
   'packages/client',
-  // A real emulator stack from the classic ports.
+  // Every backend suite, against the sandbox brand's one emulator stack.
   'packages/backend',
   // Real emulators, and it rewrites the sandbox brand mid-run.
   'packages/manager',

@@ -9,7 +9,8 @@
 const dgram = require('node:dgram');
 const dns = require('node:dns');
 const { validate, isDisposable, isCorporate, DEFAULT_CHECKS, ALL_CHECKS } = require('../../dist/omega/libraries/email/validation.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, withEnv } = require('@omega.js/backend/test');
 
 const HAS_MAILBOX_API_KEY = !!(process.env.NEVERBOUNCE_API_KEY || process.env.ZEROBOUNCE_API_KEY);
 
@@ -42,774 +43,468 @@ function dnsReply(query, rcode) {
 /**
  * Start a real DNS server on loopback that answers every query with `rcode`, and
  * point node's resolver at it until the case ends.
+ * @param {object} t - The case's context, whose `after` restores the resolver and closes the server.
  * @param {number} rcode - The response code every query gets.
- * @param {Function} after - The case's `after`, which restores the resolver and closes the server.
  * @returns {Promise<void>} Resolves once the server listens and the resolver points at it.
  */
-async function pointDnsAtServerAnswering(rcode, after) {
+async function pointDnsAtServerAnswering(t, rcode) {
   const socket = dgram.createSocket('udp4');
   socket.on('message', (query, from) => socket.send(dnsReply(query, rcode), from.port, from.address));
   await new Promise((resolve) => socket.bind(0, '127.0.0.1', resolve));
 
   const servers = dns.getServers();
-  after(async () => {
+  t.after(async () => {
     dns.setServers(servers);
     await new Promise((resolve) => socket.close(resolve));
   });
   dns.setServers([`127.0.0.1:${socket.address().port}`]);
 }
 
-module.exports = defineCases({
-  description: 'Email validation',
-  type: 'group',
-  tests: [
-    // --- Format checks ---
-
-    {
-      name: 'format-valid-email-passes',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@gmail.com');
-
-        expect(result.valid, 'Valid email should pass').toBe(true);
-        expect(result, 'Format check should pass').toHaveProperty('checks.format.valid', true);
-      },
-    },
-
-    {
-      name: 'format-no-at-sign-fails',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('not-a-valid-email');
-
-        expect(result.valid, 'Missing @ should fail').toBe(false);
-        expect(result, 'Format check should fail').toHaveProperty('checks.format.valid', false);
-      },
-    },
-
-    {
-      name: 'format-no-domain-fails',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('user@');
-
-        expect(result.valid, 'Missing domain should fail').toBe(false);
-        expect(result, 'Format check should fail').toHaveProperty('checks.format.valid', false);
-      },
-    },
-
-    {
-      name: 'format-empty-string-fails',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('');
-
-        expect(result.valid, 'Empty string should fail').toBe(false);
-        expect(result, 'Format check should fail').toHaveProperty('checks.format.valid', false);
-      },
-    },
-
-    {
-      name: 'format-spaces-fails',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('user name@gmail.com');
-
-        expect(result.valid, 'Spaces should fail').toBe(false);
-        expect(result, 'Format check should fail').toHaveProperty('checks.format.valid', false);
-      },
-    },
-
-    // --- Local part checks ---
-
-    {
-      name: 'localpart-test-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('test@gmail.com');
-
-        expect(result.valid, '"test" local part should be blocked').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.localPart.blocked', true);
-        expect(result, 'Should include the local part').toHaveProperty('checks.localPart.localPart', 'test');
-      },
-    },
-
-    {
-      name: 'localpart-noreply-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('noreply@company.com');
-
-        expect(result.valid, '"noreply" local part should be blocked').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.localPart.blocked', true);
-      },
-    },
-
-    {
-      name: 'localpart-admin-allowed',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('admin@company.com');
-
-        expect(result.valid, '"admin" local part should be allowed (team/role address)').toBe(true);
-        expect(result, 'localPart check should pass').toHaveProperty('checks.localPart.valid', true);
-      },
-    },
-
-    {
-      name: 'localpart-all-numeric-allowed',
-      timeout: 5000,
-
-      async run({ expect }) {
-        // All-numeric local parts are legitimate (QQ emails like 1549482839@qq.com,
-        // student IDs) — the ^\d+$ pattern was removed in v5.5.6 after NeverBounce
-        // confirmed real users were being blocked.
-        const result = await validate('123456@gmail.com');
-
-        expect(result.valid, 'All-numeric local part should be allowed').toBe(true);
-        expect(result, 'localPart check should pass').toHaveProperty('checks.localPart.valid', true);
-      },
-    },
-
-    {
-      name: 'localpart-repeating-chars-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('aaaa@gmail.com');
-
-        expect(result.valid, 'Repeating chars should be blocked').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.localPart.blocked', true);
-      },
-    },
-
-    {
-      name: 'localpart-keyboard-walk-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('asdf@gmail.com');
-
-        expect(result.valid, 'Keyboard walk should be blocked').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.localPart.blocked', true);
-      },
-    },
-
-    {
-      name: 'localpart-test-prefix-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('test.user@gmail.com');
-
-        expect(result.valid, '"test." prefix should be blocked').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.localPart.blocked', true);
-      },
-    },
-
-    {
-      name: 'localpart-letter-plus-numbers-allowed',
-      timeout: 5000,
-
-      async run({ expect }) {
-        // Short letter + numbers local parts are legitimate (real Gmail users like
-        // mi1925973, hk9526802) — the ^[a-z]{1,2}\d+$ pattern was removed in v5.5.6
-        // after NeverBounce confirmed real users were being blocked.
-        const result = await validate('a123@gmail.com');
-
-        expect(result.valid, 'Single letter + numbers should be allowed').toBe(true);
-        expect(result, 'localPart check should pass').toHaveProperty('checks.localPart.valid', true);
-      },
-    },
-
-    {
-      name: 'localpart-plus-suffix-stripped-before-check',
-      timeout: 5000,
-
-      async run({ expect }) {
-        // "test+something" → strips to "test" → blocked
-        const result = await validate('test+newsletter@gmail.com');
-
-        expect(result.valid, '"test+suffix" should still be blocked (strips +suffix first)').toBe(false);
-        expect(result, 'Should be blocked after stripping suffix').toHaveProperty('checks.localPart.blocked', true);
-      },
-    },
-
-    {
-      name: 'localpart-backend-suffix-allowed-on-real-names',
-      timeout: 5000,
-
-      async run({ expect }) {
-        // "rachel.greene+bem" → strips to "rachel.greene" → allowed
-        const result = await validate('rachel.greene+bem@gmail.com');
-
-        expect(result.valid, 'Real name with +bem suffix should pass').toBe(true);
-        expect(result, 'Local part check should pass').toHaveProperty('checks.localPart.valid', true);
-      },
-    },
-
-    {
-      name: 'localpart-real-name-passes',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('john.smith@company.com');
-
-        expect(result.valid, 'Real name should pass').toBe(true);
-        expect(result, 'Local part check should pass').toHaveProperty('checks.localPart.valid', true);
-      },
-    },
-
-    {
-      name: 'localpart-single-real-name-passes',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel@company.com');
-
-        expect(result.valid, 'Single real name should pass').toBe(true);
-        expect(result, 'Local part check should pass').toHaveProperty('checks.localPart.valid', true);
-      },
-    },
-
-    // --- Disposable domain checks ---
-
-    {
-      name: 'disposable-mailinator-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@mailinator.com');
-
-        expect(result.valid, 'Mailinator should be invalid').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.disposable.blocked', true);
-        expect(result, 'Should include blocked domain').toHaveProperty('checks.disposable.domain', 'mailinator.com');
-      },
-    },
-
-    {
-      name: 'disposable-guerrillamail-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@guerrillamail.com');
-
-        expect(result.valid, 'GuerrillaMail should be invalid').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.disposable.blocked', true);
-      },
-    },
-
-    {
-      name: 'disposable-tempmail-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@temp-mail.org');
-
-        expect(result.valid, 'temp-mail.org should be invalid').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.disposable.blocked', true);
-      },
-    },
-
-    {
-      name: 'valid-gmail-passes-disposable',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@gmail.com');
-
-        expect(result.valid, 'Gmail should be valid').toBe(true);
-        expect(result, 'Should pass disposable check').toHaveProperty('checks.disposable.valid', true);
-        expect(result, 'Should not be blocked').toHaveProperty('checks.disposable.blocked', false);
-      },
-    },
-
-    {
-      name: 'valid-custom-domain-passes',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('ian@somiibo.com');
-
-        expect(result.valid, 'Custom domain should be valid').toBe(true);
-        expect(result, 'Should pass disposable check').toHaveProperty('checks.disposable.valid', true);
-      },
-    },
-
-    // --- Corporate / social-media domain checks ---
-
-    {
-      name: 'corporate-meta-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('ian@meta.com');
-
-        expect(result.valid, 'meta.com should be blocked').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.corporate.blocked', true);
-        expect(result, 'Should include blocked domain').toHaveProperty('checks.corporate.domain', 'meta.com');
-        expect(result, 'Should have human-readable reason').toHaveProperty('checks.corporate.reason', 'Corporate/social-media domain');
-      },
-    },
-
-    {
-      name: 'corporate-instagram-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@instagram.com');
-
-        expect(result.valid, 'instagram.com should be blocked').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.corporate.blocked', true);
-      },
-    },
-
-    {
-      name: 'corporate-soundcloud-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('user@soundcloud.com');
-
-        expect(result.valid, 'soundcloud.com should be blocked').toBe(false);
-        expect(result, 'Should be flagged as blocked').toHaveProperty('checks.corporate.blocked', true);
-      },
-    },
-
-    {
-      name: 'corporate-gmail-allowed',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@gmail.com');
-
-        expect(result.valid, 'gmail.com should NOT be flagged as corporate').toBe(true);
-        expect(result, 'Corporate check should pass').toHaveProperty('checks.corporate.valid', true);
-        expect(result, 'Should not be blocked').toHaveProperty('checks.corporate.blocked', false);
-      },
-    },
-
-    {
-      name: 'corporate-runs-before-localpart',
-      timeout: 5000,
-
-      async run({ expect }) {
-        // "test@meta.com" would be blocked by BOTH corporate and localPart;
-        // corporate runs first, so we should see corporate (not localPart) in the result.
-        const result = await validate('test@meta.com');
-
-        expect(result.valid, 'Should be blocked').toBe(false);
-        expect(result, 'Corporate should be the failure reason').toHaveProperty('checks.corporate.blocked', true);
-        expect(result.checks.localPart, 'localPart should not run after corporate fails').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'corporate-can-be-skipped-via-checks-option',
-      timeout: 5000,
-
-      async run({ expect }) {
-        // Allow a caller to bypass the corporate check (e.g., during signup, where Meta employees are real users)
-        const result = await validate('ian@meta.com', { checks: ['format', 'disposable', 'localPart'] });
-
-        expect(result.valid, 'Without corporate check, meta.com should pass').toBe(true);
-        expect(result.checks.corporate, 'corporate should not run').toBe(undefined);
-      },
-    },
-
-    // --- Typo domain checks ---
-
-    {
-      name: 'typo-gamil-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@gamil.com');
-
-        expect(result.valid, 'gamil.com should be blocked as a typo of gmail.com').toBe(false);
-        expect(result, 'Typo check should fail').toHaveProperty('checks.typo.valid', false);
-        expect(result, 'Should report the matched prefix').toHaveProperty('checks.typo.matchedPrefix', 'gamil.');
-        expect(result, 'Should have human-readable reason').toHaveProperty('checks.typo.reason', 'Likely misspelled domain');
-      },
-    },
-
-    {
-      name: 'typo-gmail-con-blocked',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@gmail.con');
-
-        expect(result.valid, 'gmail.con should be blocked as a typo TLD').toBe(false);
-        expect(result, 'Typo check should fail').toHaveProperty('checks.typo.valid', false);
-      },
-    },
-
-    {
-      name: 'typo-correct-domains-pass',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const gmail = await validate('rachel.greene@gmail.com');
-        const hotmail = await validate('rachel.greene@hotmail.com');
-
-        expect(gmail.valid, 'gmail.com should pass').toBe(true);
-        expect(gmail, 'Typo check should pass for gmail.com').toHaveProperty('checks.typo.valid', true);
-        expect(hotmail.valid, 'hotmail.com should pass').toBe(true);
-        expect(hotmail, 'Typo check should pass for hotmail.com').toHaveProperty('checks.typo.valid', true);
-      },
-    },
-
-    // --- isCorporate helper ---
-
-    {
-      name: 'isCorporate-social-domain-detected',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(isCorporate('user@meta.com'), 'meta.com should be corporate').toBe(true);
-        expect(isCorporate('user@instagram.com'), 'instagram.com should be corporate').toBe(true);
-        expect(isCorporate('user@soundcloud.com'), 'soundcloud.com should be corporate').toBe(true);
-        expect(isCorporate('user@tiktok.com'), 'tiktok.com should be corporate').toBe(true);
-        expect(isCorporate('user@linkedin.com'), 'linkedin.com should be corporate').toBe(true);
-      },
-    },
-
-    {
-      name: 'isCorporate-legitimate-domain-passes',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(isCorporate('user@gmail.com'), 'gmail.com should not be corporate').toBe(false);
-        expect(isCorporate('user@somiibo.com'), 'Custom domain should not be corporate').toBe(false);
-        expect(isCorporate('user@mailinator.com'), 'Disposable is a separate category').toBe(false);
-      },
-    },
-
-    {
-      name: 'isCorporate-accepts-domain-only',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(isCorporate('meta.com'), 'Should work with bare domain').toBe(true);
-        expect(isCorporate('gmail.com'), 'Should work with bare domain').toBe(false);
-      },
-    },
-
-    {
-      name: 'isCorporate-handles-edge-cases',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(isCorporate(''), 'Empty string should return false').toBe(false);
-        expect(isCorporate(null), 'Null should return false').toBe(false);
-        expect(isCorporate(undefined), 'Undefined should return false').toBe(false);
-      },
-    },
-
-    {
-      name: 'isCorporate-case-insensitive',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(isCorporate('user@META.COM'), 'Should be case-insensitive').toBe(true);
-        expect(isCorporate('USER@Instagram.Com'), 'Should be case-insensitive').toBe(true);
-      },
-    },
-
-    // --- isDisposable helper ---
-
-    {
-      name: 'isDisposable-vendor-domain-detected',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(isDisposable('user@mailinator.com'), 'mailinator.com should be disposable').toBe(true);
-        expect(isDisposable('user@guerrillamail.com'), 'guerrillamail.com should be disposable').toBe(true);
-      },
-    },
-
-    {
-      name: 'isDisposable-custom-domain-detected',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(isDisposable('user@sharebot.net'), 'Custom list domain should be disposable').toBe(true);
-        expect(isDisposable('user@pickmemail.com'), 'Custom list domain should be disposable').toBe(true);
-      },
-    },
-
-    {
-      name: 'isDisposable-legitimate-domain-passes',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(isDisposable('user@gmail.com'), 'gmail.com should not be disposable').toBe(false);
-        expect(isDisposable('user@somiibo.com'), 'Custom domain should not be disposable').toBe(false);
-      },
-    },
-
-    {
-      name: 'isDisposable-accepts-domain-only',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(isDisposable('mailinator.com'), 'Should work with bare domain').toBe(true);
-        expect(isDisposable('gmail.com'), 'Should work with bare domain').toBe(false);
-      },
-    },
-
-    {
-      name: 'isDisposable-handles-edge-cases',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(isDisposable(''), 'Empty string should return false').toBe(false);
-        expect(isDisposable(null), 'Null should return false').toBe(false);
-        expect(isDisposable(undefined), 'Undefined should return false').toBe(false);
-      },
-    },
-
-    // --- Selective checks ---
-
-    {
-      name: 'checks-format-only',
-      timeout: 5000,
-
-      async run({ expect }) {
-        // "test@gmail.com" normally blocked by localPart, but only running format
-        const result = await validate('test@gmail.com', { checks: ['format'] });
-
-        expect(result.valid, 'Should pass with only format check').toBe(true);
-        expect(result, 'Format should pass').toHaveProperty('checks.format.valid', true);
-        expect(result.checks.localPart, 'localPart should not run').toBe(undefined);
-        expect(result.checks.disposable, 'disposable should not run').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'checks-format-and-disposable-skips-localpart',
-      timeout: 5000,
-
-      async run({ expect }) {
-        // "test@gmail.com" would be blocked by localPart, but we only run format + disposable
-        const result = await validate('test@gmail.com', { checks: ['format', 'disposable'] });
-
-        expect(result.valid, 'Should pass without localPart check').toBe(true);
-        expect(result, 'Format should pass').toHaveProperty('checks.format.valid', true);
-        expect(result, 'Disposable should pass').toHaveProperty('checks.disposable.blocked', false);
-        expect(result.checks.localPart, 'localPart should not run').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'checks-format-and-disposable-still-blocks-disposable',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@mailinator.com', { checks: ['format', 'disposable'] });
-
-        expect(result.valid, 'Disposable should still fail').toBe(false);
-        expect(result, 'Should be blocked').toHaveProperty('checks.disposable.blocked', true);
-      },
-    },
-
-    {
-      name: 'checks-default-matches-expected',
-      timeout: 5000,
-
-      async run({ expect }) {
-        expect(DEFAULT_CHECKS, 'DEFAULT_CHECKS should be all free sync checks (no dns/mailbox)').toEqual(['format', 'disposable', 'corporate', 'localPart', 'typo']);
-        expect(ALL_CHECKS, 'ALL_CHECKS should add dns + mailbox').toEqual(['format', 'disposable', 'corporate', 'localPart', 'typo', 'dns', 'mailbox']);
-      },
-    },
-
-    // --- DNS check behavior ---
-
-    {
-      name: 'dns-not-in-default-checks',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@gmail.com');
-
-        expect(result.valid, 'Should be valid').toBe(true);
-        expect(result.checks.dns, 'DNS should not run with default checks (async/slow — opt-in)').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'dns-valid-domain-passes',
-      timeout: 15000,
-
-      async run({ expect }) {
-        // Offline-safe: on network errors the dns check is skipped (valid stays true);
-        // only definitive no-MX/NXDOMAIN answers block.
-        const result = await validate('rachel.greene@gmail.com', { checks: ['format', 'dns'] });
-
-        expect(result.valid, 'gmail.com should pass the DNS check').toBe(true);
-        expect(result, 'Should have dns check result').toHaveProperty('checks.dns');
-      },
-    },
-
-    {
-      name: 'dns-nonexistent-domain-fails',
-      timeout: 15000,
-      skip: !process.env.TEST_EXTENDED_MODE
-        ? 'TEST_EXTENDED_MODE not set (requires live DNS resolution)'
-        : false,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@thisdomaindoesnotexist99887766.com', { checks: ['format', 'dns'] });
-
-        expect(result.valid, 'Nonexistent domain should fail the DNS check').toBe(false);
-        expect(result, 'DNS check should fail').toHaveProperty('checks.dns.valid', false);
-      },
-    },
-
-    {
-      name: 'dns-server-failure-skips-the-check',
-
-      async run({ expect, after }) {
-        await pointDnsAtServerAnswering(RCODE_SERVFAIL, after);
-        const result = await validate('rachel.greene@gmail.com', { checks: ['format', 'dns'] });
-
-        expect(result.valid, 'A DNS server failure (SERVFAIL) should not block the address').toBe(true);
-        expect(result.checks.dns, 'SERVFAIL should skip the DNS check').toEqual({ valid: true, skipped: true, reason: 'DNS error: ESERVFAIL' });
-      },
-    },
-
-    {
-      name: 'dns-nxdomain-answer-fails',
-
-      async run({ expect, after }) {
-        await pointDnsAtServerAnswering(RCODE_NXDOMAIN, after);
-        const result = await validate('rachel.greene@gmail.com', { checks: ['format', 'dns'] });
-
-        expect(result.valid, 'An NXDOMAIN answer should fail the DNS check').toBe(false);
-        expect(result, 'NXDOMAIN should block with its reason').toHaveProperty('checks.dns.reason', 'DNS lookup failed: ENOTFOUND');
-        expect(result, 'DNS check should fail').toHaveProperty('checks.dns.valid', false);
-      },
-    },
-
-    // --- Mailbox verification behavior ---
-
-    {
-      name: 'mailbox-not-in-default-checks',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const result = await validate('rachel.greene@gmail.com');
-
-        expect(result.valid, 'Should be valid').toBe(true);
-        expect(result.checks.mailbox, 'Mailbox should not run with default checks').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'mailbox-skipped-without-api-key',
-      timeout: 5000,
-
-      async run({ expect }) {
-        const originalNB = process.env.NEVERBOUNCE_API_KEY;
-        const originalZB = process.env.ZEROBOUNCE_API_KEY;
-        delete process.env.NEVERBOUNCE_API_KEY;
-        delete process.env.ZEROBOUNCE_API_KEY;
-
-        try {
-          const result = await validate('rachel.greene@gmail.com', { checks: ALL_CHECKS });
-
-          expect(result.valid, 'Should still be valid').toBe(true);
-          expect(result, 'Should have mailbox check').toHaveProperty('checks.mailbox');
-          expect(result, 'Should be marked as skipped').toHaveProperty('checks.mailbox.skipped', true);
-        } finally {
-          if (originalNB) {
-            process.env.NEVERBOUNCE_API_KEY = originalNB;
-          }
-          if (originalZB) {
-            process.env.ZEROBOUNCE_API_KEY = originalZB;
-          }
-        }
-      },
-    },
-
-    // --- Mailbox verification API checks (require TEST_EXTENDED_MODE + mailbox API key) ---
-
-    {
-      name: 'mailbox-valid-email-passes',
-      timeout: 15000,
-      skip: !process.env.TEST_EXTENDED_MODE || !HAS_MAILBOX_API_KEY
-        ? 'TEST_EXTENDED_MODE or mailbox API key not set'
-        : false,
-
-      async run({ expect, skip }) {
-        const result = await validate('disposable@gmail.com', { checks: ALL_CHECKS });
-
-        // Provider errors fail open as { valid: true, error } with NO status field —
-        // out of credits, bad key, timeouts. Nothing assertable; skip.
-        if (result.checks.mailbox?.error) {
-          skip(`Mailbox verification unavailable: ${result.checks.mailbox.error}`);
-        }
-
-        expect(result, 'Should have mailbox check').toHaveProperty('checks.mailbox');
-        expect(result, 'Should have status').toHaveProperty('checks.mailbox.status');
-      },
-    },
-
-    {
-      name: 'mailbox-not-called-when-dns-fails',
-      timeout: 15000,
-      skip: !process.env.TEST_EXTENDED_MODE || !HAS_MAILBOX_API_KEY
-        ? 'TEST_EXTENDED_MODE or mailbox API key not set'
-        : false,
-
-      async run({ expect, skip }) {
-        const result = await validate('rachel.greene@thisfakedomain99999.com', { checks: ALL_CHECKS });
-
-        // Transient resolver errors fail open (dns: { valid: true, skipped: true })
-        // and let mailbox run — the short-circuit can't be observed that run.
-        if (result.checks.dns?.skipped) {
-          skip(`DNS lookup errored (${result.checks.dns.reason}) — cannot observe short-circuit`);
-        }
-
-        expect(result.valid, 'Fake domain should be invalid').toBe(false);
-        expect(result, 'DNS check should fail (NXDOMAIN)').toHaveProperty('checks.dns.valid', false);
-        expect(result.checks.mailbox, 'Mailbox must NOT run after dns fails — the short-circuit saves a paid API call').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'mailbox-nonexistent-mailbox-not-valid',
-      timeout: 15000,
-      skip: !process.env.TEST_EXTENDED_MODE || !HAS_MAILBOX_API_KEY
-        ? 'TEST_EXTENDED_MODE or mailbox API key not set'
-        : false,
-
-      async run({ expect, skip }) {
-        // Real-MX domain (gmail passes dns) with a fabricated local part — this is
-        // the case that actually reaches the paid mailbox provider.
-        const result = await validate('rachel.greene.zk84qx@gmail.com', { checks: ALL_CHECKS });
-
-        expect(result, 'Should have mailbox check').toHaveProperty('checks.mailbox');
-
-        const mb = result.checks.mailbox;
-
-        // Provider errors fail open as { valid: true, error } with NO status; skip.
-        if (mb.error) {
-          skip(`Mailbox verification unavailable: ${mb.error}`);
-        }
-
-        expect(mb, 'Should have status').toHaveProperty('status');
-        expect(mb.status, 'Fabricated gmail mailbox should not verify as valid').not.toBe('valid');
-      },
-    },
-  ],
+describe('Email validation', () => {
+  // --- Format checks ---
+  test('format-valid-email-passes', async () => {
+    const result = await validate('rachel.greene@gmail.com');
+
+    assert.strictEqual(result.valid, true, 'Valid email should pass');
+    assert.strictEqual(result.checks.format.valid, true, 'Format check should pass');
+  });
+
+  test('format-no-at-sign-fails', async () => {
+    const result = await validate('not-a-valid-email');
+
+    assert.strictEqual(result.valid, false, 'Missing @ should fail');
+    assert.strictEqual(result.checks.format.valid, false, 'Format check should fail');
+  });
+
+  test('format-no-domain-fails', async () => {
+    const result = await validate('user@');
+
+    assert.strictEqual(result.valid, false, 'Missing domain should fail');
+    assert.strictEqual(result.checks.format.valid, false, 'Format check should fail');
+  });
+
+  test('format-empty-string-fails', async () => {
+    const result = await validate('');
+
+    assert.strictEqual(result.valid, false, 'Empty string should fail');
+    assert.strictEqual(result.checks.format.valid, false, 'Format check should fail');
+  });
+
+  test('format-spaces-fails', async () => {
+    const result = await validate('user name@gmail.com');
+
+    assert.strictEqual(result.valid, false, 'Spaces should fail');
+    assert.strictEqual(result.checks.format.valid, false, 'Format check should fail');
+  });
+
+  // --- Local part checks ---
+  test('localpart-test-blocked', async () => {
+    const result = await validate('test@gmail.com');
+
+    assert.strictEqual(result.valid, false, '"test" local part should be blocked');
+    assert.strictEqual(result.checks.localPart.blocked, true, 'Should be flagged as blocked');
+    assert.strictEqual(result.checks.localPart.localPart, 'test', 'Should include the local part');
+  });
+
+  test('localpart-noreply-blocked', async () => {
+    const result = await validate('noreply@company.com');
+
+    assert.strictEqual(result.valid, false, '"noreply" local part should be blocked');
+    assert.strictEqual(result.checks.localPart.blocked, true, 'Should be flagged as blocked');
+  });
+
+  test('localpart-admin-allowed', async () => {
+    const result = await validate('admin@company.com');
+
+    assert.strictEqual(result.valid, true, '"admin" local part should be allowed (team/role address)');
+    assert.strictEqual(result.checks.localPart.valid, true, 'localPart check should pass');
+  });
+
+  test('localpart-all-numeric-allowed', async () => {
+    // All-numeric local parts are legitimate (QQ emails like 1549482839@qq.com,
+    // student IDs): the ^\d+$ pattern was removed in v5.5.6 after NeverBounce
+    // confirmed real users were being blocked.
+    const result = await validate('123456@gmail.com');
+
+    assert.strictEqual(result.valid, true, 'All-numeric local part should be allowed');
+    assert.strictEqual(result.checks.localPart.valid, true, 'localPart check should pass');
+  });
+
+  test('localpart-repeating-chars-blocked', async () => {
+    const result = await validate('aaaa@gmail.com');
+
+    assert.strictEqual(result.valid, false, 'Repeating chars should be blocked');
+    assert.strictEqual(result.checks.localPart.blocked, true, 'Should be flagged as blocked');
+  });
+
+  test('localpart-keyboard-walk-blocked', async () => {
+    const result = await validate('asdf@gmail.com');
+
+    assert.strictEqual(result.valid, false, 'Keyboard walk should be blocked');
+    assert.strictEqual(result.checks.localPart.blocked, true, 'Should be flagged as blocked');
+  });
+
+  test('localpart-test-prefix-blocked', async () => {
+    const result = await validate('test.user@gmail.com');
+
+    assert.strictEqual(result.valid, false, '"test." prefix should be blocked');
+    assert.strictEqual(result.checks.localPart.blocked, true, 'Should be flagged as blocked');
+  });
+
+  test('localpart-letter-plus-numbers-allowed', async () => {
+    // Short letter + numbers local parts are legitimate (real Gmail users like
+    // mi1925973, hk9526802): the ^[a-z]{1,2}\d+$ pattern was removed in v5.5.6
+    // after NeverBounce confirmed real users were being blocked.
+    const result = await validate('a123@gmail.com');
+
+    assert.strictEqual(result.valid, true, 'Single letter + numbers should be allowed');
+    assert.strictEqual(result.checks.localPart.valid, true, 'localPart check should pass');
+  });
+
+  test('localpart-plus-suffix-stripped-before-check', async () => {
+    // "test+something" → strips to "test" → blocked
+    const result = await validate('test+newsletter@gmail.com');
+
+    assert.strictEqual(result.valid, false, '"test+suffix" should still be blocked (strips +suffix first)');
+    assert.strictEqual(result.checks.localPart.blocked, true, 'Should be blocked after stripping suffix');
+  });
+
+  test('localpart-backend-suffix-allowed-on-real-names', async () => {
+    // "rachel.greene+bem" → strips to "rachel.greene" → allowed
+    const result = await validate('rachel.greene+bem@gmail.com');
+
+    assert.strictEqual(result.valid, true, 'Real name with +bem suffix should pass');
+    assert.strictEqual(result.checks.localPart.valid, true, 'Local part check should pass');
+  });
+
+  test('localpart-real-name-passes', async () => {
+    const result = await validate('john.smith@company.com');
+
+    assert.strictEqual(result.valid, true, 'Real name should pass');
+    assert.strictEqual(result.checks.localPart.valid, true, 'Local part check should pass');
+  });
+
+  test('localpart-single-real-name-passes', async () => {
+    const result = await validate('rachel@company.com');
+
+    assert.strictEqual(result.valid, true, 'Single real name should pass');
+    assert.strictEqual(result.checks.localPart.valid, true, 'Local part check should pass');
+  });
+
+  // --- Disposable domain checks ---
+  test('disposable-mailinator-blocked', async () => {
+    const result = await validate('rachel.greene@mailinator.com');
+
+    assert.strictEqual(result.valid, false, 'Mailinator should be invalid');
+    assert.strictEqual(result.checks.disposable.blocked, true, 'Should be flagged as blocked');
+    assert.strictEqual(result.checks.disposable.domain, 'mailinator.com', 'Should include blocked domain');
+  });
+
+  test('disposable-guerrillamail-blocked', async () => {
+    const result = await validate('rachel.greene@guerrillamail.com');
+
+    assert.strictEqual(result.valid, false, 'GuerrillaMail should be invalid');
+    assert.strictEqual(result.checks.disposable.blocked, true, 'Should be flagged as blocked');
+  });
+
+  test('disposable-tempmail-blocked', async () => {
+    const result = await validate('rachel.greene@temp-mail.org');
+
+    assert.strictEqual(result.valid, false, 'temp-mail.org should be invalid');
+    assert.strictEqual(result.checks.disposable.blocked, true, 'Should be flagged as blocked');
+  });
+
+  test('valid-gmail-passes-disposable', async () => {
+    const result = await validate('rachel.greene@gmail.com');
+
+    assert.strictEqual(result.valid, true, 'Gmail should be valid');
+    assert.strictEqual(result.checks.disposable.valid, true, 'Should pass disposable check');
+    assert.strictEqual(result.checks.disposable.blocked, false, 'Should not be blocked');
+  });
+
+  test('valid-custom-domain-passes', async () => {
+    const result = await validate('ian@somiibo.com');
+
+    assert.strictEqual(result.valid, true, 'Custom domain should be valid');
+    assert.strictEqual(result.checks.disposable.valid, true, 'Should pass disposable check');
+  });
+
+  // --- Corporate / social-media domain checks ---
+  test('corporate-meta-blocked', async () => {
+    const result = await validate('ian@meta.com');
+
+    assert.strictEqual(result.valid, false, 'meta.com should be blocked');
+    assert.strictEqual(result.checks.corporate.blocked, true, 'Should be flagged as blocked');
+    assert.strictEqual(result.checks.corporate.domain, 'meta.com', 'Should include blocked domain');
+    assert.strictEqual(result.checks.corporate.reason, 'Corporate/social-media domain', 'Should have human-readable reason');
+  });
+
+  test('corporate-instagram-blocked', async () => {
+    const result = await validate('rachel.greene@instagram.com');
+
+    assert.strictEqual(result.valid, false, 'instagram.com should be blocked');
+    assert.strictEqual(result.checks.corporate.blocked, true, 'Should be flagged as blocked');
+  });
+
+  test('corporate-soundcloud-blocked', async () => {
+    const result = await validate('user@soundcloud.com');
+
+    assert.strictEqual(result.valid, false, 'soundcloud.com should be blocked');
+    assert.strictEqual(result.checks.corporate.blocked, true, 'Should be flagged as blocked');
+  });
+
+  test('corporate-gmail-allowed', async () => {
+    const result = await validate('rachel.greene@gmail.com');
+
+    assert.strictEqual(result.valid, true, 'gmail.com should NOT be flagged as corporate');
+    assert.strictEqual(result.checks.corporate.valid, true, 'Corporate check should pass');
+    assert.strictEqual(result.checks.corporate.blocked, false, 'Should not be blocked');
+  });
+
+  test('corporate-runs-before-localpart', async () => {
+    // "test@meta.com" would be blocked by BOTH corporate and localPart;
+    // corporate runs first, so we should see corporate (not localPart) in the result.
+    const result = await validate('test@meta.com');
+
+    assert.strictEqual(result.valid, false, 'Should be blocked');
+    assert.strictEqual(result.checks.corporate.blocked, true, 'Corporate should be the failure reason');
+    assert.strictEqual(result.checks.localPart, undefined, 'localPart should not run after corporate fails');
+  });
+
+  test('corporate-can-be-skipped-via-checks-option', async () => {
+    // Allow a caller to bypass the corporate check (e.g., during signup, where Meta employees are real users)
+    const result = await validate('ian@meta.com', { checks: ['format', 'disposable', 'localPart'] });
+
+    assert.strictEqual(result.valid, true, 'Without corporate check, meta.com should pass');
+    assert.strictEqual(result.checks.corporate, undefined, 'corporate should not run');
+  });
+
+  // --- Typo domain checks ---
+  test('typo-gamil-blocked', async () => {
+    const result = await validate('rachel.greene@gamil.com');
+
+    assert.strictEqual(result.valid, false, 'gamil.com should be blocked as a typo of gmail.com');
+    assert.strictEqual(result.checks.typo.valid, false, 'Typo check should fail');
+    assert.strictEqual(result.checks.typo.matchedPrefix, 'gamil.', 'Should report the matched prefix');
+    assert.strictEqual(result.checks.typo.reason, 'Likely misspelled domain', 'Should have human-readable reason');
+  });
+
+  test('typo-gmail-con-blocked', async () => {
+    const result = await validate('rachel.greene@gmail.con');
+
+    assert.strictEqual(result.valid, false, 'gmail.con should be blocked as a typo TLD');
+    assert.strictEqual(result.checks.typo.valid, false, 'Typo check should fail');
+  });
+
+  test('typo-correct-domains-pass', async () => {
+    const gmail = await validate('rachel.greene@gmail.com');
+    const hotmail = await validate('rachel.greene@hotmail.com');
+
+    assert.strictEqual(gmail.valid, true, 'gmail.com should pass');
+    assert.strictEqual(gmail.checks.typo.valid, true, 'Typo check should pass for gmail.com');
+    assert.strictEqual(hotmail.valid, true, 'hotmail.com should pass');
+    assert.strictEqual(hotmail.checks.typo.valid, true, 'Typo check should pass for hotmail.com');
+  });
+
+  // --- isCorporate helper ---
+  test('isCorporate-social-domain-detected', async () => {
+    assert.strictEqual(isCorporate('user@meta.com'), true, 'meta.com should be corporate');
+    assert.strictEqual(isCorporate('user@instagram.com'), true, 'instagram.com should be corporate');
+    assert.strictEqual(isCorporate('user@soundcloud.com'), true, 'soundcloud.com should be corporate');
+    assert.strictEqual(isCorporate('user@tiktok.com'), true, 'tiktok.com should be corporate');
+    assert.strictEqual(isCorporate('user@linkedin.com'), true, 'linkedin.com should be corporate');
+  });
+
+  test('isCorporate-legitimate-domain-passes', async () => {
+    assert.strictEqual(isCorporate('user@gmail.com'), false, 'gmail.com should not be corporate');
+    assert.strictEqual(isCorporate('user@somiibo.com'), false, 'Custom domain should not be corporate');
+    assert.strictEqual(isCorporate('user@mailinator.com'), false, 'Disposable is a separate category');
+  });
+
+  test('isCorporate-accepts-domain-only', async () => {
+    assert.strictEqual(isCorporate('meta.com'), true, 'Should work with bare domain');
+    assert.strictEqual(isCorporate('gmail.com'), false, 'Should work with bare domain');
+  });
+
+  test('isCorporate-handles-edge-cases', async () => {
+    assert.strictEqual(isCorporate(''), false, 'Empty string should return false');
+    assert.strictEqual(isCorporate(null), false, 'Null should return false');
+    assert.strictEqual(isCorporate(undefined), false, 'Undefined should return false');
+  });
+
+  test('isCorporate-case-insensitive', async () => {
+    assert.strictEqual(isCorporate('user@META.COM'), true, 'Should be case-insensitive');
+    assert.strictEqual(isCorporate('USER@Instagram.Com'), true, 'Should be case-insensitive');
+  });
+
+  // --- isDisposable helper ---
+  test('isDisposable-vendor-domain-detected', async () => {
+    assert.strictEqual(isDisposable('user@mailinator.com'), true, 'mailinator.com should be disposable');
+    assert.strictEqual(isDisposable('user@guerrillamail.com'), true, 'guerrillamail.com should be disposable');
+  });
+
+  test('isDisposable-custom-domain-detected', async () => {
+    assert.strictEqual(isDisposable('user@sharebot.net'), true, 'Custom list domain should be disposable');
+    assert.strictEqual(isDisposable('user@pickmemail.com'), true, 'Custom list domain should be disposable');
+  });
+
+  test('isDisposable-legitimate-domain-passes', async () => {
+    assert.strictEqual(isDisposable('user@gmail.com'), false, 'gmail.com should not be disposable');
+    assert.strictEqual(isDisposable('user@somiibo.com'), false, 'Custom domain should not be disposable');
+  });
+
+  test('isDisposable-accepts-domain-only', async () => {
+    assert.strictEqual(isDisposable('mailinator.com'), true, 'Should work with bare domain');
+    assert.strictEqual(isDisposable('gmail.com'), false, 'Should work with bare domain');
+  });
+
+  test('isDisposable-handles-edge-cases', async () => {
+    assert.strictEqual(isDisposable(''), false, 'Empty string should return false');
+    assert.strictEqual(isDisposable(null), false, 'Null should return false');
+    assert.strictEqual(isDisposable(undefined), false, 'Undefined should return false');
+  });
+
+  // --- Selective checks ---
+  test('checks-format-only', async () => {
+    // "test@gmail.com" normally blocked by localPart, but only running format
+    const result = await validate('test@gmail.com', { checks: ['format'] });
+
+    assert.strictEqual(result.valid, true, 'Should pass with only format check');
+    assert.strictEqual(result.checks.format.valid, true, 'Format should pass');
+    assert.strictEqual(result.checks.localPart, undefined, 'localPart should not run');
+    assert.strictEqual(result.checks.disposable, undefined, 'disposable should not run');
+  });
+
+  test('checks-format-and-disposable-skips-localpart', async () => {
+    // "test@gmail.com" would be blocked by localPart, but we only run format + disposable
+    const result = await validate('test@gmail.com', { checks: ['format', 'disposable'] });
+
+    assert.strictEqual(result.valid, true, 'Should pass without localPart check');
+    assert.strictEqual(result.checks.format.valid, true, 'Format should pass');
+    assert.strictEqual(result.checks.disposable.blocked, false, 'Disposable should pass');
+    assert.strictEqual(result.checks.localPart, undefined, 'localPart should not run');
+  });
+
+  test('checks-format-and-disposable-still-blocks-disposable', async () => {
+    const result = await validate('rachel.greene@mailinator.com', { checks: ['format', 'disposable'] });
+
+    assert.strictEqual(result.valid, false, 'Disposable should still fail');
+    assert.strictEqual(result.checks.disposable.blocked, true, 'Should be blocked');
+  });
+
+  test('checks-default-matches-expected', async () => {
+    assert.deepStrictEqual(DEFAULT_CHECKS, ['format', 'disposable', 'corporate', 'localPart', 'typo'], 'DEFAULT_CHECKS should be all free sync checks (no dns/mailbox)');
+    assert.deepStrictEqual(ALL_CHECKS, ['format', 'disposable', 'corporate', 'localPart', 'typo', 'dns', 'mailbox'], 'ALL_CHECKS should add dns + mailbox');
+  });
+
+  // --- DNS check behavior ---
+  test('dns-not-in-default-checks', async () => {
+    const result = await validate('rachel.greene@gmail.com');
+
+    assert.strictEqual(result.valid, true, 'Should be valid');
+    assert.strictEqual(result.checks.dns, undefined, 'DNS should not run with default checks (async/slow: opt-in)');
+  });
+
+  test('dns-valid-domain-passes', async () => {
+    // Offline-safe: on network errors the dns check is skipped (valid stays true);
+    // only definitive no-MX/NXDOMAIN answers block.
+    const result = await validate('rachel.greene@gmail.com', { checks: ['format', 'dns'] });
+
+    assert.strictEqual(result.valid, true, 'gmail.com should pass the DNS check');
+    assert.notStrictEqual(result.checks.dns, undefined, 'Should have dns check result');
+  });
+
+  test('dns-nonexistent-domain-fails', { skip: !process.env.TEST_EXTENDED_MODE
+    ? 'TEST_EXTENDED_MODE not set (requires live DNS resolution)'
+    : false }, async () => {
+    const result = await validate('rachel.greene@thisdomaindoesnotexist99887766.com', { checks: ['format', 'dns'] });
+
+    assert.strictEqual(result.valid, false, 'Nonexistent domain should fail the DNS check');
+    assert.strictEqual(result.checks.dns.valid, false, 'DNS check should fail');
+  });
+
+  test('dns-server-failure-skips-the-check', async (t) => {
+    await pointDnsAtServerAnswering(t, RCODE_SERVFAIL);
+    const result = await validate('rachel.greene@gmail.com', { checks: ['format', 'dns'] });
+
+    assert.strictEqual(result.valid, true, 'A DNS server failure (SERVFAIL) should not block the address');
+    assert.deepStrictEqual(result.checks.dns, { valid: true, skipped: true, reason: 'DNS error: ESERVFAIL' }, 'SERVFAIL should skip the DNS check');
+  });
+
+  test('dns-nxdomain-answer-fails', async (t) => {
+    await pointDnsAtServerAnswering(t, RCODE_NXDOMAIN);
+    const result = await validate('rachel.greene@gmail.com', { checks: ['format', 'dns'] });
+
+    assert.strictEqual(result.valid, false, 'An NXDOMAIN answer should fail the DNS check');
+    assert.strictEqual(result.checks.dns.reason, 'DNS lookup failed: ENOTFOUND', 'NXDOMAIN should block with its reason');
+    assert.strictEqual(result.checks.dns.valid, false, 'DNS check should fail');
+  });
+
+  // --- Mailbox verification behavior ---
+  test('mailbox-not-in-default-checks', async () => {
+    const result = await validate('rachel.greene@gmail.com');
+
+    assert.strictEqual(result.valid, true, 'Should be valid');
+    assert.strictEqual(result.checks.mailbox, undefined, 'Mailbox should not run with default checks');
+  });
+
+  test('mailbox-skipped-without-api-key', () => withEnv(['NEVERBOUNCE_API_KEY', 'ZEROBOUNCE_API_KEY'], async () => {
+    const result = await validate('rachel.greene@gmail.com', { checks: ALL_CHECKS });
+
+    assert.strictEqual(result.valid, true, 'Should still be valid');
+    assert.notStrictEqual(result.checks.mailbox, undefined, 'Should have mailbox check');
+    assert.strictEqual(result.checks.mailbox.skipped, true, 'Should be marked as skipped');
+  }));
+
+  // --- Mailbox verification API checks (require TEST_EXTENDED_MODE + mailbox API key) ---
+  test('mailbox-valid-email-passes', { skip: !process.env.TEST_EXTENDED_MODE || !HAS_MAILBOX_API_KEY
+    ? 'TEST_EXTENDED_MODE or mailbox API key not set'
+    : false }, async (t) => {
+    const result = await validate('disposable@gmail.com', { checks: ALL_CHECKS });
+
+    // Provider errors fail open as { valid: true, error } with NO status field:
+    // out of credits, bad key, timeouts. Nothing assertable; skip.
+    if (result.checks.mailbox?.error) {
+      return t.skip(`Mailbox verification unavailable: ${result.checks.mailbox.error}`);
+    }
+
+    assert.notStrictEqual(result.checks.mailbox, undefined, 'Should have mailbox check');
+    assert.notStrictEqual(result.checks.mailbox.status, undefined, 'Should have status');
+  });
+
+  test('mailbox-not-called-when-dns-fails', { skip: !process.env.TEST_EXTENDED_MODE || !HAS_MAILBOX_API_KEY
+    ? 'TEST_EXTENDED_MODE or mailbox API key not set'
+    : false }, async (t) => {
+    const result = await validate('rachel.greene@thisfakedomain99999.com', { checks: ALL_CHECKS });
+
+    // Transient resolver errors fail open (dns: { valid: true, skipped: true })
+    // and let mailbox run: the short-circuit can't be observed that run.
+    if (result.checks.dns?.skipped) {
+      return t.skip(`DNS lookup errored (${result.checks.dns.reason}): cannot observe short-circuit`);
+    }
+
+    assert.strictEqual(result.valid, false, 'Fake domain should be invalid');
+    assert.strictEqual(result.checks.dns.valid, false, 'DNS check should fail (NXDOMAIN)');
+    assert.strictEqual(result.checks.mailbox, undefined, 'Mailbox must NOT run after dns fails: the short-circuit saves a paid API call');
+  });
+
+  test('mailbox-nonexistent-mailbox-not-valid', { skip: !process.env.TEST_EXTENDED_MODE || !HAS_MAILBOX_API_KEY
+    ? 'TEST_EXTENDED_MODE or mailbox API key not set'
+    : false }, async (t) => {
+    // Real-MX domain (gmail passes dns) with a fabricated local part: this is
+    // the case that actually reaches the paid mailbox provider.
+    const result = await validate('rachel.greene.zk84qx@gmail.com', { checks: ALL_CHECKS });
+
+    assert.notStrictEqual(result.checks.mailbox, undefined, 'Should have mailbox check');
+
+    const mb = result.checks.mailbox;
+
+    // Provider errors fail open as { valid: true, error } with NO status; skip.
+    if (mb.error) {
+      return t.skip(`Mailbox verification unavailable: ${mb.error}`);
+    }
+
+    assert.ok('status' in mb, 'Should have status');
+    assert.notStrictEqual(mb.status, 'valid', 'Fabricated gmail mailbox should not verify as valid');
+  });
 });

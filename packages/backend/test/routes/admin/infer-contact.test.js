@@ -4,217 +4,158 @@
  *
  * AI inference tests only run when TEST_EXTENDED_MODE is set (requires OPENAI_API_KEY)
  */
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Admin infer contact',
-  type: 'group',
-  tests: [
-    // ─── Auth rejection ───
+describe('Admin infer contact', () => {
+  // ─── Auth rejection ───
+  test('unauthenticated-rejected', async () => {
+    const { http } = await emulator();
+    const response = await http.post('omega/admin/infer-contact', {
+      email: 'john.smith@gmail.com',
+    });
 
-    {
-      name: 'unauthenticated-rejected',
-      auth: 'none',
-      timeout: 15000,
+    assertError(response, 401, 'Should reject unauthenticated requests');
+  });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/admin/infer-contact', {
-          email: 'john.smith@gmail.com',
-        });
+  test('non-admin-rejected', async () => {
+    const http = (await emulator()).http.as('user');
+    const response = await http.post('omega/admin/infer-contact', {
+      email: 'john.smith@gmail.com',
+    });
 
-        expect(response, 'Should reject unauthenticated requests').toBeError(401);
-      },
-    },
+    assertError(response, 403, 'Should reject non-admin users');
+  });
 
-    {
-      name: 'non-admin-rejected',
-      auth: 'user',
-      timeout: 15000,
+  // ─── Single email ───
+  test('single-email-returns-result', { skip: !process.env.TEST_EXTENDED_MODE
+    ? 'TEST_EXTENDED_MODE not set (skipping inference test)'
+    : false }, async () => {
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/admin/infer-contact', {
+      email: 'john.smith@gmail.com',
+    });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/admin/infer-contact', {
-          email: 'john.smith@gmail.com',
-        });
+    assertSuccess(response, 'Should succeed for admin');
+    assert.notStrictEqual(response.data.results, undefined, 'Should have results array');
+    assert.strictEqual(response.data.results.length, 1, 'Should have 1 result');
 
-        expect(response, 'Should reject non-admin users').toBeError(403);
-      },
-    },
+    const result = response.data.results[0];
+    assert.strictEqual(result.email, 'john.smith@gmail.com', 'Should include email');
+    assert.ok('firstName' in result, 'Should have firstName field');
+    assert.ok('lastName' in result, 'Should have lastName field');
+    assert.ok('method' in result, 'Should include method');
+    assert.ok('confidence' in result, 'Should include confidence');
+    assert.strictEqual(result.method, 'ai', 'Should use AI method');
+  });
 
-    // ─── Single email ───
+  // ─── Batch emails ───
+  test('batch-emails-returns-all-results', async () => {
+    const http = (await emulator()).http.as('admin');
+    const emails = [
+      'sarah.connor@skynet.io',
+      'bob-jones@hotmail.com',
+      'admin@acme.com',
+    ];
 
-    {
-      name: 'single-email-returns-result',
-      auth: 'admin',
-      timeout: 30000,
-      skip: !process.env.TEST_EXTENDED_MODE
-        ? 'TEST_EXTENDED_MODE not set (skipping inference test)'
-        : false,
+    const response = await http.post('omega/admin/infer-contact', { emails });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/admin/infer-contact', {
-          email: 'john.smith@gmail.com',
-        });
+    assertSuccess(response, 'Should succeed for batch');
+    assert.strictEqual(response.data.results.length, 3, 'Should have 3 results');
 
-        expect(response, 'Should succeed for admin').toBeSuccess();
-        expect(response, 'Should have results array').toHaveProperty('data.results');
-        expect(response.data.results.length, 'Should have 1 result').toBe(1);
+    // Verify each email is in results
+    for (let i = 0; i < emails.length; i++) {
+      assert.strictEqual(response.data.results[i].email, emails[i], `Result ${i} should match input email`);
+    }
+  });
 
-        const result = response.data.results[0];
-        expect(result.email, 'Should include email').toBe('john.smith@gmail.com');
-        expect(result, 'Should have firstName field').toHaveProperty('firstName');
-        expect(result, 'Should have lastName field').toHaveProperty('lastName');
-        expect(result, 'Should include method').toHaveProperty('method');
-        expect(result, 'Should include confidence').toHaveProperty('confidence');
-        expect(result.method, 'Should use AI method').toBe('ai');
-      },
-    },
+  // ─── Name parsing (requires AI) ───
+  test('regex-parses-dot-separated-names', { skip: !process.env.TEST_EXTENDED_MODE
+    ? 'TEST_EXTENDED_MODE not set (skipping inference test)'
+    : false }, async () => {
+    const http = (await emulator()).http.as('admin');
+    // Use a name unlikely to trigger the "fictional/brand" rejection in the AI prompt.
+    // The infer-contact prompt rejects placeholder + fictional names (e.g. alice.wonderland,
+    // john.doe). Use a generic-but-realistic name to exercise dot-separated parsing.
+    const response = await http.post('omega/admin/infer-contact', {
+      email: 'sarah.martinez@example.com',
+    });
 
-    // ─── Batch emails ───
+    assertSuccess(response);
+    const result = response.data.results[0];
 
-    {
-      name: 'batch-emails-returns-all-results',
-      auth: 'admin',
-      timeout: 60000,
+    assert.strictEqual(result.firstName, 'Sarah', 'Should parse first name');
+    assert.strictEqual(result.lastName, 'Martinez', 'Should parse last name');
+  });
 
-      async run({ http, expect }) {
-        const emails = [
-          'sarah.connor@skynet.io',
-          'bob-jones@hotmail.com',
-          'admin@acme.com',
-        ];
+  test('infers-company-from-custom-domain', { skip: !process.env.TEST_EXTENDED_MODE
+    ? 'TEST_EXTENDED_MODE not set (skipping inference test)'
+    : false }, async () => {
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/admin/infer-contact', {
+      email: 'ceo@my-startup.com',
+    });
 
-        const response = await http.post('omega/admin/infer-contact', { emails });
+    assertSuccess(response);
+    const result = response.data.results[0];
+    assert.ok(result.company, 'Should infer company from custom domain');
+  });
 
-        expect(response, 'Should succeed for batch').toBeSuccess();
-        expect(response.data.results.length, 'Should have 3 results').toBe(3);
+  test('no-company-from-generic-domain', { skip: !process.env.TEST_EXTENDED_MODE
+    ? 'TEST_EXTENDED_MODE not set (skipping inference test)'
+    : false }, async () => {
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/admin/infer-contact', {
+      email: 'someone@gmail.com',
+    });
 
-        // Verify each email is in results
-        for (let i = 0; i < emails.length; i++) {
-          expect(response.data.results[i].email, `Result ${i} should match input email`).toBe(emails[i]);
-        }
-      },
-    },
+    assertSuccess(response);
+    const result = response.data.results[0];
+    assert.strictEqual(result.company, '', 'Should not infer company from gmail');
+  });
 
-    // ─── Name parsing (requires AI) ───
+  // ─── AI inference (requires TEST_EXTENDED_MODE) ───
+  test('ai-inference', { skip: !process.env.TEST_EXTENDED_MODE
+    ? 'TEST_EXTENDED_MODE not set (skipping AI inference test)'
+    : false }, async () => {
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/admin/infer-contact', {
+      emails: [
+        'john.smith@microsoft.com',
+        'xkcd42@gmail.com',
+        'bobs.burgers@example.com',
+      ],
+    });
 
-    {
-      name: 'regex-parses-dot-separated-names',
-      auth: 'admin',
-      timeout: 30000,
-      skip: !process.env.TEST_EXTENDED_MODE
-        ? 'TEST_EXTENDED_MODE not set (skipping inference test)'
-        : false,
+    assertSuccess(response, 'AI inference should succeed');
 
-      async run({ http, expect }) {
-        // Use a name unlikely to trigger the "fictional/brand" rejection in the AI prompt.
-        // The infer-contact prompt rejects placeholder + fictional names (e.g. alice.wonderland,
-        // john.doe). Use a generic-but-realistic name to exercise dot-separated parsing.
-        const response = await http.post('omega/admin/infer-contact', {
-          email: 'sarah.martinez@example.com',
-        });
+    const results = response.data.results;
+    assert.strictEqual(results.length, 3, 'Should have 3 results');
 
-        expect(response).toBeSuccess();
-        const result = response.data.results[0];
+    // Verify structure: AI may return empty names but shape must be correct
+    for (const r of results) {
+      assert.ok('firstName' in r, `${r.email}: should have firstName`);
+      assert.ok('lastName' in r, `${r.email}: should have lastName`);
+      assert.ok('method' in r, `${r.email}: should have method`);
+      assert.ok('confidence' in r, `${r.email}: should have confidence`);
+    }
 
-        expect(result.firstName, 'Should parse first name').toBe('Sarah');
-        expect(result.lastName, 'Should parse last name').toBe('Martinez');
-      },
-    },
+    // john.smith@microsoft.com: AI should parse this but may flake
+    const john = results.find(r => r.email === 'john.smith@microsoft.com');
+    assert.strictEqual(john.method, 'ai', 'Should use AI method');
+    if (!john.firstName) {
+      console.warn('AI flake: john.smith@microsoft.com returned empty firstName (non-fatal)');
+    }
+  });
 
-    {
-      name: 'infers-company-from-custom-domain',
-      auth: 'admin',
-      timeout: 30000,
-      skip: !process.env.TEST_EXTENDED_MODE
-        ? 'TEST_EXTENDED_MODE not set (skipping inference test)'
-        : false,
+  // ─── Edge cases ───
+  test('empty-emails-array-returns-empty', async () => {
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/admin/infer-contact', {
+      emails: [],
+    });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/admin/infer-contact', {
-          email: 'ceo@my-startup.com',
-        });
-
-        expect(response).toBeSuccess();
-        const result = response.data.results[0];
-        expect(result.company, 'Should infer company from custom domain').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'no-company-from-generic-domain',
-      auth: 'admin',
-      timeout: 30000,
-      skip: !process.env.TEST_EXTENDED_MODE
-        ? 'TEST_EXTENDED_MODE not set (skipping inference test)'
-        : false,
-
-      async run({ http, expect }) {
-        const response = await http.post('omega/admin/infer-contact', {
-          email: 'someone@gmail.com',
-        });
-
-        expect(response).toBeSuccess();
-        const result = response.data.results[0];
-        expect(result.company, 'Should not infer company from gmail').toBe('');
-      },
-    },
-
-    // ─── AI inference (requires TEST_EXTENDED_MODE) ───
-
-    {
-      name: 'ai-inference',
-      auth: 'admin',
-      timeout: 60000,
-      skip: !process.env.TEST_EXTENDED_MODE
-        ? 'TEST_EXTENDED_MODE not set (skipping AI inference test)'
-        : false,
-
-      async run({ http, expect }) {
-        const response = await http.post('omega/admin/infer-contact', {
-          emails: [
-            'john.smith@microsoft.com',
-            'xkcd42@gmail.com',
-            'bobs.burgers@example.com',
-          ],
-        });
-
-        expect(response, 'AI inference should succeed').toBeSuccess();
-
-        const results = response.data.results;
-        expect(results.length, 'Should have 3 results').toBe(3);
-
-        // Verify structure — AI may return empty names but shape must be correct
-        for (const r of results) {
-          expect(r, `${r.email}: should have firstName`).toHaveProperty('firstName');
-          expect(r, `${r.email}: should have lastName`).toHaveProperty('lastName');
-          expect(r, `${r.email}: should have method`).toHaveProperty('method');
-          expect(r, `${r.email}: should have confidence`).toHaveProperty('confidence');
-        }
-
-        // john.smith@microsoft.com — AI should parse this but may flake
-        const john = results.find(r => r.email === 'john.smith@microsoft.com');
-        expect(john.method, 'Should use AI method').toBe('ai');
-        if (!john.firstName) {
-          console.warn('AI flake: john.smith@microsoft.com returned empty firstName (non-fatal)');
-        }
-      },
-    },
-
-    // ─── Edge cases ───
-
-    {
-      name: 'empty-emails-array-returns-empty',
-      auth: 'admin',
-      timeout: 15000,
-
-      async run({ http, expect }) {
-        const response = await http.post('omega/admin/infer-contact', {
-          emails: [],
-        });
-
-        expect(response).toBeSuccess();
-        expect(response.data.results.length, 'Empty input should return empty results').toBe(0);
-      },
-    },
-  ],
+    assertSuccess(response);
+    assert.strictEqual(response.data.results.length, 0, 'Empty input should return empty results');
+  });
 });

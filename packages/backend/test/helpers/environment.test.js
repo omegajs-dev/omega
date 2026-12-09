@@ -4,8 +4,6 @@
  * builders (getApiUrl / getFunctionsUrl / getWebsiteUrl + parent variants), and the
  * ctx→omega forwarding.
  *
- * Run: npx omega test backend:helpers/environment
- *
  * Contract (see docs/backend/environment-detection.md):
  *   - getEnvironment() is @omega.js/config's, the ONE environment module every
  *     OMEGA target answers from ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)).
@@ -35,8 +33,8 @@
 // ([#834](https://github.com/Omega-JS-Stack/omega/issues/834)). The env read
 // stays this file's own, so a getter that stopped honouring the injected map
 // still fails here.
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
-const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, withEnv } = require('@omega.js/backend/test');
 const { CLASSIC_PORTS, envEnvironment } = require('../../dist/vendor/config/index.js');
 function localPort(name) {
   return process.env[`OMEGA_${name.toUpperCase()}_PORT`] || CLASSIC_PORTS[name];
@@ -52,258 +50,218 @@ const CLEARED = {
   TERM_PROGRAM: undefined,
 };
 
-module.exports = defineCases({
-  description: 'Environment detection + URL helpers',
-  type: 'group',
+describe('Environment detection + URL helpers', () => {
+  // ─── getEnvironment() resolution + precedence ───
+  test('getEnvironment: the one input is the answer, whatever the ambient signals say', async () => {
+    const { omega } = await emulator();
+    // The boot resolved the input once; nothing re-sniffs ENVIRONMENT or
+    // FUNCTIONS_EMULATOR at read time.
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }, () => {
+      assert.strictEqual(omega.getEnvironment(), 'testing');
+    });
+  });
 
-  tests: [
-    // ─── getEnvironment() resolution + precedence ───
+  test('getEnvironment: production when the lane named production', async () => {
+    const { omega } = await emulator();
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
+      assert.strictEqual(omega.getEnvironment(), 'production');
+    });
+  });
 
-    {
-      name: 'getEnvironment: the one input is the answer, whatever the ambient signals say',
-      async run({ omega, expect }) {
-        // The boot resolved the input once; nothing re-sniffs ENVIRONMENT or
-        // FUNCTIONS_EMULATOR at read time any more (#817).
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }, () => {
-          expect(omega.getEnvironment()).toBe('testing');
-        });
-      },
-    },
-    {
-      name: 'getEnvironment: production when the lane named production',
-      async run({ omega, expect }) {
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
-          expect(omega.getEnvironment()).toBe('production');
-        });
-      },
-    },
-    {
-      name: 'getEnvironment: development when the lane named development',
-      async run({ omega, expect }) {
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
-          expect(omega.getEnvironment()).toBe('development');
-        });
-      },
-    },
-    {
-      name: 'the boot resolves the input from the ambient answer: FUNCTIONS_EMULATOR is development',
-      async run({ omega, expect }) {
-        // envEnvironment() is the PRODUCER of the input, and the boot runs it
-        // once. Its ambient rules are unchanged: an emulator run is development.
-        withEnv({ ...CLEARED, FUNCTIONS_EMULATOR: 'true' }, () => {
-          expect(envEnvironment()).toBe('development');
-        });
-        withEnv({ ...CLEARED, ENVIRONMENT: 'production' }, () => {
-          expect(envEnvironment()).toBe('production');
-        });
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }, () => {
-          expect(envEnvironment(), 'a test run is not production, whatever else says').toBe('testing');
-        });
-        withEnv(CLEARED, () => {
-          expect(envEnvironment(), 'no signal is production, a deployed function carries none').toBe('production');
-        });
-        // And the input, once named, wins over every ambient signal.
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development', ENVIRONMENT: 'production' }, () => {
-          expect(envEnvironment()).toBe('development');
-        });
-      },
-    },
-    {
-      name: 'getEnvironment: NO default, a missing input is a loud error naming the variable',
-      async run({ omega, expect }) {
-        // The four framework copies this replaced each had their own default,
-        // and they disagreed (#817). There is none here: a process whose lane
-        // never named an environment says so instead of guessing one.
-        withEnv(CLEARED, () => {
-          let thrown = null;
+  test('getEnvironment: development when the lane named development', async () => {
+    const { omega } = await emulator();
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
+      assert.strictEqual(omega.getEnvironment(), 'development');
+    });
+  });
 
-          try {
-            omega.getEnvironment();
-          } catch (error) {
-            thrown = error;
-          }
+  test('the boot resolves the input from the ambient answer: FUNCTIONS_EMULATOR is development', async () => {
+    const { omega } = await emulator();
+    // envEnvironment() is the PRODUCER of the input, and the boot runs it
+    // once. Its ambient rules are unchanged: an emulator run is development.
+    withEnv({ ...CLEARED, FUNCTIONS_EMULATOR: 'true' }, () => {
+      assert.strictEqual(envEnvironment(), 'development');
+    });
+    withEnv({ ...CLEARED, ENVIRONMENT: 'production' }, () => {
+      assert.strictEqual(envEnvironment(), 'production');
+    });
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }, () => {
+      assert.strictEqual(envEnvironment(), 'testing', 'a test run is not production, whatever else says');
+    });
+    withEnv(CLEARED, () => {
+      assert.strictEqual(envEnvironment(), 'production', 'no signal is production, a deployed function carries none');
+    });
+    // And the input, once named, wins over every ambient signal.
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development', ENVIRONMENT: 'production' }, () => {
+      assert.strictEqual(envEnvironment(), 'development');
+    });
+  });
 
-          expect(thrown, 'a process whose lane named no environment must refuse, never answer').toBeTruthy();
-          expect(thrown.message, `the refusal names the variable, got: ${thrown && thrown.message}`).toMatch(/OMEGA_ENVIRONMENT/);
-        });
-      },
-    },
+  test('getEnvironment: NO default, a missing input is a loud error naming the variable', async () => {
+    const { omega } = await emulator();
+    // There is no default here: a process whose lane
+    // never named an environment says so instead of guessing one.
+    withEnv(CLEARED, () => {
+      let thrown = null;
 
-    {
-      name: 'the test lane names testing through the one input, here and in the Functions runtime',
-      auth: 'none',
-      async run({ omega, http, expect }) {
-        // The lane (the gate) sets OMEGA_ENVIRONMENT=testing on every child it
-        // starts and no other test-run name, so this process reads it untouched.
-        expect(process.env.OMEGA_ENVIRONMENT, 'the runner child carries the one input').toBe('testing');
-        expect(process.env.OMEGA_TEST_MODE, 'the retired test-mode flag is set by no lane').toBe(undefined);
-        expect(omega.isTesting(), 'isTesting() answers the test run').toBe(true);
+      try {
+        omega.getEnvironment();
+      } catch (error) {
+        thrown = error;
+      }
 
-        const response = await http.as('none').get('omega/health');
+      assert.ok(thrown, 'a process whose lane named no environment must refuse, never answer');
+      assert.match(thrown.message, /OMEGA_ENVIRONMENT/, `the refusal names the variable, got: ${thrown && thrown.message}`);
+    });
+  });
 
-        expect(response, 'the liveness probe answers').toBeSuccess();
-        expect(response.data.environment, 'the Functions runtime resolves testing from the same input').toBe('testing');
-      },
-    },
+  test('the test lane names testing through the one input, here and in the Functions runtime', async () => {
+    const { http, omega } = await emulator();
+    // The lane (the gate) sets OMEGA_ENVIRONMENT=testing on every child it
+    // starts and no other test-run name, so this process reads it untouched.
+    assert.strictEqual(process.env.OMEGA_ENVIRONMENT, 'testing', 'the runner child carries the one input');
+    assert.strictEqual(process.env.OMEGA_TEST_MODE, undefined, 'the retired test-mode flag is set by no lane');
+    assert.strictEqual(omega.isTesting(), true, 'isTesting() answers the test run');
 
-    // ─── The KEY invariant: is*() derive from getEnvironment() and can NEVER disagree ───
+    const response = await http.as('none').get('omega/health');
 
-    {
-      name: 'invariant: is*() exactly matches getEnvironment() across every scenario',
-      async run({ omega, expect }) {
-        const scenarios = [
-          { env: { OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }, expect: 'testing' },
-          { env: { OMEGA_ENVIRONMENT: 'production' },                     expect: 'production' },
-          { env: { OMEGA_ENVIRONMENT: 'development' },                    expect: 'development' },
-        ];
-        for (const s of scenarios) {
-          withEnv({ ...CLEARED, ...s.env }, () => {
-            const e = omega.getEnvironment();
-            expect(e, `getEnvironment for ${JSON.stringify(s.env)}`).toBe(s.expect);
-            // Each is*() must equal (getEnvironment() === its value) — no independent reads.
-            expect(omega.isDevelopment(), `isDevelopment for ${e}`).toBe(e === 'development');
-            expect(omega.isTesting(), `isTesting for ${e}`).toBe(e === 'testing');
-            expect(omega.isProduction(), `isProduction for ${e}`).toBe(e === 'production');
-          });
-        }
-      },
-    },
-    {
-      name: 'invariant: exactly one of is*() is true in every scenario (mutually exclusive)',
-      async run({ omega, expect }) {
-        const envs = [
-          { OMEGA_ENVIRONMENT: 'testing' },
-          { OMEGA_ENVIRONMENT: 'production' },
-          { OMEGA_ENVIRONMENT: 'development' },
-        ];
-        for (const env of envs) {
-          withEnv({ ...CLEARED, ...env }, () => {
-            const trueCount = [omega.isDevelopment(), omega.isTesting(), omega.isProduction()]
-              .filter(Boolean).length;
-            expect(trueCount, `exactly one true for ${JSON.stringify(env)}`).toBe(1);
-          });
-        }
-      },
-    },
-    {
-      name: 'isProduction is a real positive check (NOT just !isDevelopment) — false in testing',
-      async run({ omega, expect }) {
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
-          expect(omega.isDevelopment(), 'isDevelopment false in testing').toBe(false);
-          expect(omega.isProduction(), 'isProduction false in testing').toBe(false);
-          expect(omega.isTesting(), 'isTesting true in testing').toBe(true);
-        });
-      },
-    },
+    assertSuccess(response, 'the liveness probe answers');
+    assert.strictEqual(response.data.environment, 'testing', 'the Functions runtime resolves testing from the same input');
+  });
 
-    // ─── ctx forwards to the Omega instance (identical results) ───
+  // ─── The KEY invariant: is*() derive from getEnvironment() and can NEVER disagree ───
+  test('invariant: is*() exactly matches getEnvironment() across every scenario', async () => {
+    const { omega } = await emulator();
+    const scenarios = [
+      { env: { OMEGA_ENVIRONMENT: 'testing', ENVIRONMENT: 'production' }, wanted: 'testing' },
+      { env: { OMEGA_ENVIRONMENT: 'production' },                     wanted: 'production' },
+      { env: { OMEGA_ENVIRONMENT: 'development' },                    wanted: 'development' },
+    ];
+    for (const s of scenarios) {
+      withEnv({ ...CLEARED, ...s.env }, () => {
+        const e = omega.getEnvironment();
+        assert.strictEqual(e, s.wanted, `getEnvironment for ${JSON.stringify(s.env)}`);
+        // Each is*() must equal (getEnvironment() === its value): no independent reads.
+        assert.strictEqual(omega.isDevelopment(), e === 'development', `isDevelopment for ${e}`);
+        assert.strictEqual(omega.isTesting(), e === 'testing', `isTesting for ${e}`);
+        assert.strictEqual(omega.isProduction(), e === 'production', `isProduction for ${e}`);
+      });
+    }
+  });
 
-    {
-      name: 'ctx forwards getEnvironment()/is*() to the omega (identical)',
-      async run({ omega, ctx, expect }) {
-        const cases = [
-          { OMEGA_ENVIRONMENT: 'testing' },
-          { OMEGA_ENVIRONMENT: 'production' },
-          { OMEGA_ENVIRONMENT: 'development' },
-        ];
-        for (const env of cases) {
-          withEnv({ ...CLEARED, ...env }, () => {
-            expect(ctx.getEnvironment(), 'getEnvironment forward').toBe(omega.getEnvironment());
-            expect(ctx.isDevelopment(), 'isDevelopment forward').toBe(omega.isDevelopment());
-            expect(ctx.isTesting(), 'isTesting forward').toBe(omega.isTesting());
-            expect(ctx.isProduction(), 'isProduction forward').toBe(omega.isProduction());
-          });
-        }
-      },
-    },
+  test('invariant: exactly one of is*() is true in every scenario (mutually exclusive)', async () => {
+    const { omega } = await emulator();
+    const envs = [
+      { OMEGA_ENVIRONMENT: 'testing' },
+      { OMEGA_ENVIRONMENT: 'production' },
+      { OMEGA_ENVIRONMENT: 'development' },
+    ];
+    for (const env of envs) {
+      withEnv({ ...CLEARED, ...env }, () => {
+        const trueCount = [omega.isDevelopment(), omega.isTesting(), omega.isProduction()]
+          .filter(Boolean).length;
+        assert.strictEqual(trueCount, 1, `exactly one true for ${JSON.stringify(env)}`);
+      });
+    }
+  });
 
-    // ─── URL helpers: local in dev/testing, production otherwise ───
+  test('isProduction is a real positive check (NOT just !isDevelopment) — false in testing', async () => {
+    const { omega } = await emulator();
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
+      assert.strictEqual(omega.isDevelopment(), false, 'isDevelopment false in testing');
+      assert.strictEqual(omega.isProduction(), false, 'isProduction false in testing');
+      assert.strictEqual(omega.isTesting(), true, 'isTesting true in testing');
+    });
+  });
 
-    {
-      name: 'getApiUrl: localhost in development AND testing, prod otherwise',
-      async run({ omega, expect }) {
-        const hosting = `http://localhost:${localPort('hosting')}`;
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
-          expect(omega.getApiUrl(), 'dev → localhost').toBe(hosting);
-        });
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
-          expect(omega.getApiUrl(), 'testing → localhost').toBe(hosting);
-        });
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
-          expect(omega.getApiUrl(), 'prod → api.<domain>').toMatch(/^https:\/\/api\./);
-        });
-      },
-    },
-    {
-      name: 'getApiUrl: explicit env arg overrides current environment',
-      async run({ omega, expect }) {
-        // Under the test harness we're in 'testing', but an explicit arg forces the mapping.
-        expect(omega.getApiUrl('development'), "arg 'development' → localhost").toBe(`http://localhost:${localPort('hosting')}`);
-        expect(omega.getApiUrl('production'), "arg 'production' → prod").toMatch(/^https:\/\/api\./);
-      },
-    },
-    {
-      name: 'getFunctionsUrl: localhost in development AND testing, cloudfunctions otherwise',
-      async run({ omega, expect }) {
-        const functions = new RegExp(`^http://localhost:${localPort('functions')}/`);
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
-          expect(omega.getFunctionsUrl(), `dev → localhost:${localPort('functions')}`).toMatch(functions);
-        });
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
-          expect(omega.getFunctionsUrl(), `testing → localhost:${localPort('functions')}`).toMatch(functions);
-        });
-        withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
-          expect(omega.getFunctionsUrl(), 'prod → cloudfunctions.net').toMatch(/cloudfunctions\.net$/);
-        });
-      },
-    },
-    {
-      name: 'getWebsiteUrl: localhost:4000 in development AND testing, brand.url otherwise',
-      async run({ omega, expect }) {
-        // The scheme follows the local https stack (cp177): OMEGA_HTTPS_PORT set
-        // (this process runs behind the mkcert proxy) → the website dev server
-        // shares the same mkcert default → https. Unset → both sides plain http.
-        // Controlled explicitly in BOTH directions so ambient env can't skew it.
-        const savedHttpsPort = process.env.OMEGA_HTTPS_PORT;
-        const website = localPort('website');
-        try {
-          delete process.env.OMEGA_HTTPS_PORT;
-          withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
-            expect(omega.getWebsiteUrl(), `dev → localhost:${website}`).toBe(`http://localhost:${website}`);
-          });
-          withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
-            expect(omega.getWebsiteUrl(), `testing → localhost:${website}`).toBe(`http://localhost:${website}`);
-          });
+  // ─── ctx forwards to the Omega instance (identical results) ───
+  test('ctx forwards getEnvironment()/is*() to the omega (identical)', async () => {
+    const { omega, ctx } = await emulator();
+    const cases = [
+      { OMEGA_ENVIRONMENT: 'testing' },
+      { OMEGA_ENVIRONMENT: 'production' },
+      { OMEGA_ENVIRONMENT: 'development' },
+    ];
+    for (const env of cases) {
+      withEnv({ ...CLEARED, ...env }, () => {
+        assert.strictEqual(ctx.getEnvironment(), omega.getEnvironment(), 'getEnvironment forward');
+        assert.strictEqual(ctx.isDevelopment(), omega.isDevelopment(), 'isDevelopment forward');
+        assert.strictEqual(ctx.isTesting(), omega.isTesting(), 'isTesting forward');
+        assert.strictEqual(ctx.isProduction(), omega.isProduction(), 'isProduction forward');
+      });
+    }
+  });
 
-          process.env.OMEGA_HTTPS_PORT = '5002';
-          withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
-            expect(omega.getWebsiteUrl(), 'dev behind the https proxy → https website').toBe(`https://localhost:${website}`);
-          });
+  // ─── URL helpers: local in dev/testing, production otherwise ───
+  test('getApiUrl: localhost in development AND testing, prod otherwise', async () => {
+    const { omega } = await emulator();
+    const hosting = `http://localhost:${localPort('hosting')}`;
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
+      assert.strictEqual(omega.getApiUrl(), hosting, 'dev → localhost');
+    });
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
+      assert.strictEqual(omega.getApiUrl(), hosting, 'testing → localhost');
+    });
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
+      assert.match(omega.getApiUrl(), /^https:\/\/api\./, 'prod → api.<domain>');
+    });
+  });
 
-          withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
-            const url = omega.getWebsiteUrl();
-            expect(url.includes('localhost'), 'prod → NOT localhost').toBe(false);
-          });
-        } finally {
-          if (savedHttpsPort === undefined) delete process.env.OMEGA_HTTPS_PORT;
-          else process.env.OMEGA_HTTPS_PORT = savedHttpsPort;
-        }
-      },
-    },
+  test('getApiUrl: explicit env arg overrides current environment', async () => {
+    const { omega } = await emulator();
+    // Under the test harness we're in 'testing', but an explicit arg forces the mapping.
+    assert.strictEqual(omega.getApiUrl('development'), `http://localhost:${localPort('hosting')}`, "arg 'development' → localhost");
+    assert.match(omega.getApiUrl('production'), /^https:\/\/api\./, "arg 'production' → prod");
+  });
 
-    // ─── Parent helpers ALWAYS resolve live (never localhost), even in dev/testing ───
+  test('getFunctionsUrl: localhost in development AND testing, cloudfunctions otherwise', async () => {
+    const { omega } = await emulator();
+    const functions = new RegExp(`^http://localhost:${localPort('functions')}/`);
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'development' }, () => {
+      assert.match(omega.getFunctionsUrl(), functions, `dev → localhost:${localPort('functions')}`);
+    });
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'testing' }, () => {
+      assert.match(omega.getFunctionsUrl(), functions, `testing → localhost:${localPort('functions')}`);
+    });
+    withEnv({ ...CLEARED, OMEGA_ENVIRONMENT: 'production' }, () => {
+      assert.match(omega.getFunctionsUrl(), /cloudfunctions\.net$/, 'prod → cloudfunctions.net');
+    });
+  });
 
-    {
-      name: 'getParentApiUrl / getParentUrl never redirect to localhost (always live)',
-      async run({ omega, expect }) {
-        // Even under the test harness ('testing'), the parent is a real remote server.
-        const parentUrl = omega.getParentUrl();
-        const parentApi = omega.getParentApiUrl();
-        expect((parentUrl || '').includes('localhost'), 'getParentUrl not localhost').toBe(false);
-        expect((parentApi || '').includes('localhost'), 'getParentApiUrl not localhost').toBe(false);
-        // When set, the parent API URL carries the api. subdomain.
-        if (parentApi) expect(parentApi, 'parent api uses api. subdomain').toMatch(/^https:\/\/api\./);
-      },
-    },
-  ],
+  test('getWebsiteUrl: localhost:4000 in development AND testing, brand.url otherwise', async () => {
+    const { omega } = await emulator();
+    // The scheme follows the local https stack (cp177): OMEGA_HTTPS_PORT set
+    // (this process runs behind the mkcert proxy) → the website dev server
+    // shares the same mkcert default → https. Unset → both sides plain http.
+    // Controlled explicitly in BOTH directions so ambient env can't skew it.
+    const website = localPort('website');
+    const plain = { ...CLEARED, OMEGA_HTTPS_PORT: undefined };
+    const proxied = { ...CLEARED, OMEGA_HTTPS_PORT: '5002' };
+
+    withEnv({ ...plain, OMEGA_ENVIRONMENT: 'development' }, () => {
+      assert.strictEqual(omega.getWebsiteUrl(), `http://localhost:${website}`, `dev → localhost:${website}`);
+    });
+    withEnv({ ...plain, OMEGA_ENVIRONMENT: 'testing' }, () => {
+      assert.strictEqual(omega.getWebsiteUrl(), `http://localhost:${website}`, `testing → localhost:${website}`);
+    });
+    withEnv({ ...proxied, OMEGA_ENVIRONMENT: 'development' }, () => {
+      assert.strictEqual(omega.getWebsiteUrl(), `https://localhost:${website}`, 'dev behind the https proxy → https website');
+    });
+    withEnv({ ...proxied, OMEGA_ENVIRONMENT: 'production' }, () => {
+      const url = omega.getWebsiteUrl();
+      assert.strictEqual(url.includes('localhost'), false, 'prod → NOT localhost');
+    });
+  });
+
+  // ─── Parent helpers ALWAYS resolve live (never localhost), even in dev/testing ───
+  test('getParentApiUrl / getParentUrl never redirect to localhost (always live)', async () => {
+    const { omega } = await emulator();
+    // Even under the test harness ('testing'), the parent is a real remote server.
+    const parentUrl = omega.getParentUrl();
+    const parentApi = omega.getParentApiUrl();
+    assert.strictEqual((parentUrl || '').includes('localhost'), false, 'getParentUrl not localhost');
+    assert.strictEqual((parentApi || '').includes('localhost'), false, 'getParentApiUrl not localhost');
+    // When set, the parent API URL carries the api. subdomain.
+    if (parentApi) assert.match(parentApi, /^https:\/\/api\./, 'parent api uses api. subdomain');
+  });
 });

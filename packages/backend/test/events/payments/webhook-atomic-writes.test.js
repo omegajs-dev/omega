@@ -14,9 +14,9 @@
  * only reachable by making one write fail, which is exactly what the stand-in
  * does. The emulator suites stay the integration surface for the happy paths.
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { runTrigger } = require('./_webhook-harness.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-atomic-uid';
 const ORDER_ID = '4242-4242-4242';
@@ -34,36 +34,22 @@ function runEvent({ failPath } = {}) {
   });
 }
 
-module.exports = defineCases({
-  description: 'Webhook pipeline writes are atomic (no split payment state)',
-  type: 'group',
-  timeout: 30000,
+describe('Webhook pipeline writes are atomic (no split payment state)', () => {
+  test('a healthy event writes the subscription, the order and the intent', async () => {
+    const { store } = await runEvent();
 
-  tests: [
-    {
-      name: 'a healthy event writes the subscription, the order and the intent',
+    assert.strictEqual(store.get(`users/${UID}`)?.subscription?.status, 'active', 'the subscription lands');
+    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`)?.owner, UID, 'the order lands');
+    assert.strictEqual(store.get(`payments-intents/${ORDER_ID}`)?.status, 'completed', 'the intent is closed out');
+    assert.strictEqual(store.get(`payments-webhooks/${EVENT_ID}`)?.status, 'completed', 'the webhook completes');
+  });
 
-      async run() {
-        const { store } = await runEvent();
+  test('a failed order write leaves NO subscription behind it', async () => {
+    const { store } = await runEvent({ failPath: `payments-orders/${ORDER_ID}` });
 
-        expect(store.get(`users/${UID}`)?.subscription?.status, 'the subscription lands').toBe('active');
-        expect(store.get(`payments-orders/${ORDER_ID}`)?.owner, 'the order lands').toBe(UID);
-        expect(store.get(`payments-intents/${ORDER_ID}`)?.status, 'the intent is closed out').toBe('completed');
-        expect(store.get(`payments-webhooks/${EVENT_ID}`)?.status, 'the webhook completes').toBe('completed');
-      },
-    },
-
-    {
-      name: 'a failed order write leaves NO subscription behind it',
-
-      async run() {
-        const { store } = await runEvent({ failPath: `payments-orders/${ORDER_ID}` });
-
-        expect(!store.get(`users/${UID}`)?.subscription, 'the user must not be left paid with no order').toBeTruthy();
-        expect(!store.get(`payments-orders/${ORDER_ID}`), 'the order write is the one that failed').toBeTruthy();
-        expect(store.get(`payments-intents/${ORDER_ID}`)?.status, 'the failure path still closes the intent').toBe('failed');
-        expect(store.get(`payments-webhooks/${EVENT_ID}`)?.status, 'the webhook is marked failed').toBe('failed');
-      },
-    },
-  ],
+    assert.ok(!store.get(`users/${UID}`)?.subscription, 'the user must not be left paid with no order');
+    assert.ok(!store.get(`payments-orders/${ORDER_ID}`), 'the order write is the one that failed');
+    assert.strictEqual(store.get(`payments-intents/${ORDER_ID}`)?.status, 'failed', 'the failure path still closes the intent');
+    assert.strictEqual(store.get(`payments-webhooks/${EVENT_ID}`)?.status, 'failed', 'the webhook is marked failed');
+  });
 });

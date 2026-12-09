@@ -9,17 +9,17 @@
  * because self still said demo-omega).
  */
 
-const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const ProjectIdConsistencyTest = require('../../dist/cli/commands/setup-tests/project-id-consistency.js');
-const { withScratchHome } = require('../helpers/_scratch-home.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+require('../../dist/vendor/devkit/test/temp-home.js');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
 function stage(configProjectId, firebasercProjectId) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'backend-pid-'));
+  const tmp = mkTmp('backend-pid-');
 
   jetpack.write(path.join(tmp, 'config', 'omega.json5'), [
     '{',
@@ -34,41 +34,32 @@ function stage(configProjectId, firebasercProjectId) {
   return tmp;
 }
 
-module.exports = defineCases(withScratchHome({
-  description: 'Project-id consistency — fix refreshes the shared setup context',
-  type: 'group',
-  timeout: 30000,
+describe('Project-id consistency: fix refreshes the shared setup context', () => {
+  test('demo-to-real-swap-refreshes-self-projectid', async () => {
+    const tmp = stage('real-project-abc', 'demo-stale');
+    const self = {
+      firebaseProjectPath: tmp,
+      projectId: 'demo-stale',
+      projectUrl: 'https://console.firebase.google.com/project/demo-stale',
+      firebaseRC: { projects: { default: 'demo-stale' } },
+    };
 
-  tests: [
-    {
-      name: 'demo-to-real-swap-refreshes-self-projectid',
-      async run({ expect }) {
-        const tmp = stage('real-project-abc', 'demo-stale');
-        const self = {
-          firebaseProjectPath: tmp,
-          projectId: 'demo-stale',
-          projectUrl: 'https://console.firebase.google.com/project/demo-stale',
-          firebaseRC: { projects: { default: 'demo-stale' } },
-        };
+    const check = new ProjectIdConsistencyTest({ main: self });
+    assert.strictEqual(await check.run(), false, 'mismatch detected');
 
-        const check = new ProjectIdConsistencyTest({ main: self });
-        expect(await check.run(), 'mismatch detected').toBe(false);
+    await check.fix();
 
-        await check.fix();
+    // The derived artifact follows config…
+    const firebaserc = JSON.parse(jetpack.read(path.join(tmp, '.firebaserc')));
+    assert.strictEqual(firebaserc.projects.default, 'real-project-abc', '.firebaserc rewritten from config');
 
-        // The derived artifact follows config…
-        const firebaserc = JSON.parse(jetpack.read(path.join(tmp, '.firebaserc')));
-        expect(firebaserc.projects.default, '.firebaserc rewritten from config').toBe('real-project-abc');
+    // …and the SHARED context follows too: later checks must see truth
+    assert.strictEqual(self.projectId, 'real-project-abc', 'self.projectId refreshed');
+    assert.strictEqual(self.firebaseRC.projects.default, 'real-project-abc', 'self.firebaseRC refreshed');
+    assert.ok(self.projectUrl.includes('real-project-abc'), 'self.projectUrl refreshed');
+    assert.strictEqual(check.isDemoProject, false, 'demo gate now reads the real id');
 
-        // …and the SHARED context follows too — later checks must see truth
-        expect(self.projectId, 'self.projectId refreshed').toBe('real-project-abc');
-        expect(self.firebaseRC.projects.default, 'self.firebaseRC refreshed').toBe('real-project-abc');
-        expect(self.projectUrl.includes('real-project-abc'), 'self.projectUrl refreshed').toBeTruthy();
-        expect(check.isDemoProject, 'demo gate now reads the real id').toBe(false);
-
-        expect(await check.run(), 'idempotent: rerun passes').toBe(true);
-        jetpack.remove(tmp);
-      },
-    },
-  ],
-}));
+    assert.strictEqual(await check.run(), true, 'idempotent: rerun passes');
+    jetpack.remove(tmp);
+  });
+});

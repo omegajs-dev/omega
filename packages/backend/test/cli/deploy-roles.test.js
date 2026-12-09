@@ -1,28 +1,16 @@
 /**
  * Test: the deploy-roles precheck step, which predicts the ONE failure a
- * dispatched backend deploy hits that a laptop deploy never did
- * ([#878](https://github.com/Omega-JS-Stack/omega/issues/878)).
+ * dispatched backend deploy hits that a laptop deploy never does. A runner
+ * deploys as the Admin SDK service account, and a functions deploy also ACTS AS
+ * the two default runtime accounts, where `roles/iam.serviceAccountUser` counts
+ * only on each account's own policy. The step reads both policies, names a
+ * missing grant with the exact `add-iam-policy-binding` command, and is SOFT
+ * everywhere else. Offline: a temp brand, and `powertools.execute` swapped for a
+ * recorder that answers per command.
  *
- * A runner deploys as the Admin SDK service account. That key carries the
- * project roles the manage walk grants, but a functions deploy also ACTS AS the
- * two default runtime accounts, and `roles/iam.serviceAccountUser` counts only
- * where it is granted: on each runtime account's own policy. Without it the
- * runner stops at "Missing permissions required for functions deploy", after
- * the checkout, the install and the stage.
- *
- * What these tests hold the step to: it reads both policies, it names a missing
- * grant with the exact `add-iam-policy-binding` command, and it is SOFT
- * everywhere else, because a laptop with no gcloud is the ordinary case and a
- * precheck reports rather than blocks.
- *
- * Offline by construction: the brand is a temp dir and `powertools.execute` is
- * swapped for a recorder that answers per command, so no gcloud, no project and
- * no credential is touched.
- *
- * Run: npx omega test backend:cli/deploy-roles
+ * Run (from packages/backend): npm test -- test/cli/deploy-roles.test.js
  */
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
@@ -30,8 +18,9 @@ const powertools = require('node-powertools');
 
 const { verifyDeployRoles } = require('../../dist/cli/utils/deploy-roles.js');
 const { deployPrecheck, STEPS } = require('../../dist/cli/utils/deploy-precheck.js');
-const { withScratchHome } = require('../helpers/_scratch-home.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+require('../../dist/vendor/devkit/test/temp-home.js');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
 const PROJECT = 'fixture-project';
 const PROJECT_NUMBER = '987654321';
@@ -50,7 +39,7 @@ const ACT_AS_ROLE = 'roles/iam.serviceAccountUser';
  * @returns {{ root: string, targetDir: string }}
  */
 function seedBrand({ key = true, projectId = true } = {}) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-deploy-roles-')));
+  const root = fs.realpathSync(mkTmp('omega-deploy-roles-'));
   const targetDir = path.join(root, 'targets', 'backend');
 
   jetpack.write(path.join(root, 'config', 'omega.json5'), JSON.stringify({
@@ -119,137 +108,116 @@ function recordingLogger() {
   };
 }
 
-module.exports = defineCases(withScratchHome({
-  description: 'deploy roles (#878): the precheck names the actAs grant a runner deploy needs',
-  type: 'group',
-  timeout: 60000,
+describe('deploy roles (#878): the precheck names the actAs grant a runner deploy needs', () => {
+  test('both runtime accounts carry the grant: the step reads both policies and says so', async () => {
+    const { root, targetDir } = seedBrand();
+    const recorder = shellRecorder({
+      [APPSPOT_SA]: [`serviceAccount:${CLIENT_EMAIL}`],
+      [COMPUTE_SA]: [`serviceAccount:${CLIENT_EMAIL}`],
+    });
+    const restore = recorder.install();
+    const logger = recordingLogger();
 
-  tests: [
-    {
-      name: 'both runtime accounts carry the grant: the step reads both policies and says so',
-      async run({ expect }) {
-        const { root, targetDir } = seedBrand();
-        const recorder = shellRecorder({
-          [APPSPOT_SA]: [`serviceAccount:${CLIENT_EMAIL}`],
-          [COMPUTE_SA]: [`serviceAccount:${CLIENT_EMAIL}`],
-        });
-        const restore = recorder.install();
-        const logger = recordingLogger();
+    try {
+      await verifyDeployRoles({ targetDir, logger });
 
-        try {
-          await verifyDeployRoles({ targetDir, logger });
+      assert.strictEqual(recorder.commands.length, 3, `the describe plus one policy read per account (ran: ${recorder.commands.join(' | ')})`);
+      assert.ok(recorder.commands[0].includes(`gcloud projects describe ${PROJECT}`), 'the project number is what names the compute account');
+      assert.ok(recorder.commands.some((command) => command.includes(`get-iam-policy ${APPSPOT_SA}`)), 'the App Engine account is read');
+      assert.ok(recorder.commands.some((command) => command.includes(`get-iam-policy ${COMPUTE_SA}`)), 'the compute account is read');
+      assert.ok(logger.logged.join('\n').includes('Deploy roles verified'), `one verified line (got: ${logger.logged.join(' | ')})`);
+      assert.deepStrictEqual(logger.warned, [], 'and nothing to warn about');
+    } finally {
+      restore();
+      jetpack.remove(root);
+    }
+  });
 
-          expect(recorder.commands.length, `the describe plus one policy read per account (ran: ${recorder.commands.join(' | ')})`).toBe(3);
-          expect(recorder.commands[0].includes(`gcloud projects describe ${PROJECT}`), 'the project number is what names the compute account').toBeTruthy();
-          expect(recorder.commands.some((command) => command.includes(`get-iam-policy ${APPSPOT_SA}`)), 'the App Engine account is read').toBeTruthy();
-          expect(recorder.commands.some((command) => command.includes(`get-iam-policy ${COMPUTE_SA}`)), 'the compute account is read').toBeTruthy();
-          expect(logger.logged.join('\n').includes('Deploy roles verified'), `one verified line (got: ${logger.logged.join(' | ')})`).toBeTruthy();
-          expect(logger.warned, 'and nothing to warn about').toEqual([]);
-        } finally {
-          restore();
-          jetpack.remove(root);
-        }
-      },
-    },
+  test('a grant missing on the App Engine account THROWS with the exact gcloud command', async () => {
+    const { root, targetDir } = seedBrand();
+    const recorder = shellRecorder({
+      [APPSPOT_SA]: [],
+      [COMPUTE_SA]: [`serviceAccount:${CLIENT_EMAIL}`],
+    });
+    const restore = recorder.install();
+    const logger = recordingLogger();
 
-    {
-      name: 'a grant missing on the App Engine account THROWS with the exact gcloud command',
-      async run({ expect }) {
-        const { root, targetDir } = seedBrand();
-        const recorder = shellRecorder({
-          [APPSPOT_SA]: [],
-          [COMPUTE_SA]: [`serviceAccount:${CLIENT_EMAIL}`],
-        });
-        const restore = recorder.install();
-        const logger = recordingLogger();
+    try {
+      let thrown = null;
+      try {
+        await verifyDeployRoles({ targetDir, logger });
+      } catch (error) {
+        thrown = error;
+      }
 
-        try {
-          let thrown = null;
-          try {
-            await verifyDeployRoles({ targetDir, logger });
-          } catch (error) {
-            thrown = error;
-          }
+      assert.ok(thrown, 'a missing grant is a finding, not a log line');
+      assert.ok(thrown.message.includes(ACT_AS_ROLE), 'the message names the role');
+      assert.ok(thrown.message.includes(APPSPOT_SA), 'and the account it is missing on');
+      assert.ok(thrown.message.includes('omega manage'), 'and the walk that grants it');
+      assert.ok(thrown.message.includes(`gcloud iam service-accounts add-iam-policy-binding ${APPSPOT_SA} --project ${PROJECT} --member="serviceAccount:${CLIENT_EMAIL}" --role="${ACT_AS_ROLE}"`), `the by-hand command is exact (got: ${thrown.message})`);
+      assert.ok(!thrown.message.includes(`add-iam-policy-binding ${COMPUTE_SA}`), 'the account that already carries it is not named as a fix');
+    } finally {
+      restore();
+      jetpack.remove(root);
+    }
+  });
 
-          expect(thrown, 'a missing grant is a finding, not a log line').toBeTruthy();
-          expect(thrown.message.includes(ACT_AS_ROLE), 'the message names the role').toBeTruthy();
-          expect(thrown.message.includes(APPSPOT_SA), 'and the account it is missing on').toBeTruthy();
-          expect(thrown.message.includes('omega manage'), 'and the walk that grants it').toBeTruthy();
-          expect(thrown.message.includes(`gcloud iam service-accounts add-iam-policy-binding ${APPSPOT_SA} --project ${PROJECT} --member="serviceAccount:${CLIENT_EMAIL}" --role="${ACT_AS_ROLE}"`), `the by-hand command is exact (got: ${thrown.message})`).toBeTruthy();
-          expect(!thrown.message.includes(`add-iam-policy-binding ${COMPUTE_SA}`), 'the account that already carries it is not named as a fix').toBeTruthy();
-        } finally {
-          restore();
-          jetpack.remove(root);
-        }
-      },
-    },
+  test('a gcloud that cannot answer is an ordinary laptop, so it warns and returns', async () => {
+    const { root, targetDir } = seedBrand();
+    const recorder = shellRecorder({}, new Error('gcloud: command not found'));
+    const restore = recorder.install();
+    const logger = recordingLogger();
 
-    {
-      name: 'a gcloud that cannot answer is an ordinary laptop, so it warns and returns',
-      async run({ expect }) {
-        const { root, targetDir } = seedBrand();
-        const recorder = shellRecorder({}, new Error('gcloud: command not found'));
-        const restore = recorder.install();
-        const logger = recordingLogger();
+    try {
+      await verifyDeployRoles({ targetDir, logger });
 
-        try {
-          await verifyDeployRoles({ targetDir, logger });
+      assert.strictEqual(logger.warned.length, 1, `one warn line (got: ${logger.warned.join(' | ')})`);
+      assert.ok(logger.warned[0].includes('Could not verify the deploy roles'), 'named as an unverified check, never as a finding');
+      assert.ok(logger.warned[0].includes('gcloud: command not found'), 'carrying what gcloud said');
+    } finally {
+      restore();
+      jetpack.remove(root);
+    }
+  });
 
-          expect(logger.warned.length, `one warn line (got: ${logger.warned.join(' | ')})`).toBe(1);
-          expect(logger.warned[0].includes('Could not verify the deploy roles'), 'named as an unverified check, never as a finding').toBeTruthy();
-          expect(logger.warned[0].includes('gcloud: command not found'), 'carrying what gcloud said').toBeTruthy();
-        } finally {
-          restore();
-          jetpack.remove(root);
-        }
-      },
-    },
+  test('no service-account key: the check skips out loud and shells out for nothing', async () => {
+    const { root, targetDir } = seedBrand({ key: false });
+    const recorder = shellRecorder({});
+    const restore = recorder.install();
+    const logger = recordingLogger();
 
-    {
-      name: 'no service-account key: the check skips out loud and shells out for nothing',
-      async run({ expect }) {
-        const { root, targetDir } = seedBrand({ key: false });
-        const recorder = shellRecorder({});
-        const restore = recorder.install();
-        const logger = recordingLogger();
+    try {
+      await verifyDeployRoles({ targetDir, logger });
 
-        try {
-          await verifyDeployRoles({ targetDir, logger });
+      assert.deepStrictEqual(recorder.commands, [], 'there is no identity to check, so nothing is asked');
+      assert.strictEqual(logger.logged.length, 1, `one skip line (got: ${logger.logged.join(' | ')})`);
+      assert.ok(logger.logged[0].includes('service-account key'), 'which says what is missing');
+    } finally {
+      restore();
+      jetpack.remove(root);
+    }
+  });
 
-          expect(recorder.commands, 'there is no identity to check, so nothing is asked').toEqual([]);
-          expect(logger.logged.length, `one skip line (got: ${logger.logged.join(' | ')})`).toBe(1);
-          expect(logger.logged[0].includes('service-account key'), 'which says what is missing').toBeTruthy();
-        } finally {
-          restore();
-          jetpack.remove(root);
-        }
-      },
-    },
+  test('through the real precheck runner a missing grant is a WARNING, and the deploy proceeds', async () => {
+    const { root, targetDir } = seedBrand();
+    const recorder = shellRecorder({ [APPSPOT_SA]: [], [COMPUTE_SA]: [] });
+    const restore = recorder.install();
+    const logger = recordingLogger();
 
-    {
-      name: 'through the real precheck runner a missing grant is a WARNING, and the deploy proceeds',
-      async run({ expect }) {
-        const { root, targetDir } = seedBrand();
-        const recorder = shellRecorder({ [APPSPOT_SA]: [], [COMPUTE_SA]: [] });
-        const restore = recorder.install();
-        const logger = recordingLogger();
+    try {
+      // Only this step: push-secrets calls `gh`, which a unit run never does.
+      const steps = STEPS.filter((step) => step.name === 'verify-deploy-roles');
+      assert.strictEqual(steps.length, 1, 'the step is in the real list');
 
-        try {
-          // Only this step: push-secrets calls `gh`, which a unit run never does.
-          const steps = STEPS.filter((step) => step.name === 'verify-deploy-roles');
-          expect(steps.length, 'the step is in the real list').toBe(1);
+      const result = await deployPrecheck({ projectDir: targetDir, options: {}, logger, steps });
 
-          const result = await deployPrecheck({ projectDir: targetDir, options: {}, logger, steps });
-
-          expect(result.ran, 'a step that threw did not finish').toEqual([]);
-          expect(logger.warned.join('\n').includes('verify-deploy-roles failed during the deploy precheck (non-fatal)'), 'the runner reports it softly').toBeTruthy();
-          expect(logger.warned.join('\n').includes(`add-iam-policy-binding ${APPSPOT_SA}`), 'and the fix reaches the operator').toBeTruthy();
-          expect(STEPS.map((step) => step.name), 'the cheap read runs before the publish').toEqual(['verify-deploy-roles', 'push-secrets']);
-        } finally {
-          restore();
-          jetpack.remove(root);
-        }
-      },
-    },
-  ],
-}));
+      assert.deepStrictEqual(result.ran, [], 'a step that threw did not finish');
+      assert.ok(logger.warned.join('\n').includes('verify-deploy-roles failed during the deploy precheck (non-fatal)'), 'the runner reports it softly');
+      assert.ok(logger.warned.join('\n').includes(`add-iam-policy-binding ${APPSPOT_SA}`), 'and the fix reaches the operator');
+      assert.deepStrictEqual(STEPS.map((step) => step.name), ['verify-deploy-roles', 'push-secrets'], 'the cheap read runs before the publish');
+    } finally {
+      restore();
+      jetpack.remove(root);
+    }
+  });
+});

@@ -13,7 +13,8 @@
  */
 const AI = require('../../dist/omega/libraries/ai/index.js');
 const { emptyTokens, buildTokens, addTokens } = require('../../dist/omega/libraries/ai/tokens.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 // No Omega instance — the test provider falls back to isTesting(), which the test
 // lane's OMEGA_ENVIRONMENT=testing answers
@@ -39,104 +40,80 @@ const LONG_CALL = {
   ],
 };
 
-module.exports = defineCases({
-  description: 'AI token accounting (per-call usage, parallel callers)',
-  type: 'group',
-  tests: [
-    // ─── tokens.js pure helpers ───
+describe('AI token accounting (per-call usage, parallel callers)', () => {
+  // ─── tokens.js pure helpers ───
+  test('build-tokens-computes-counts-and-prices-for-one-call', async () => {
+    const tokens = buildTokens(1000, 500, { input: 2, output: 10 });
 
-    {
-      name: 'build-tokens-computes-counts-and-prices-for-one-call',
-      async run({ expect }) {
-        const tokens = buildTokens(1000, 500, { input: 2, output: 10 });
+    assert.strictEqual(tokens.input.count, 1000, 'input count');
+    assert.strictEqual(tokens.output.count, 500, 'output count');
+    assert.strictEqual(tokens.total.count, 1500, 'total count');
+    assert.strictEqual(tokens.input.price, 0.002, 'input price per 1M');
+    assert.strictEqual(tokens.output.price, 0.005, 'output price per 1M');
+    assert.strictEqual(tokens.total.price, 0.007, 'total price');
+  });
 
-        expect(tokens.input.count, 'input count').toBe(1000);
-        expect(tokens.output.count, 'output count').toBe(500);
-        expect(tokens.total.count, 'total count').toBe(1500);
-        expect(tokens.input.price, 'input price per 1M').toBe(0.002);
-        expect(tokens.output.price, 'output price per 1M').toBe(0.005);
-        expect(tokens.total.price, 'total price').toBe(0.007);
-      },
-    },
+  test('build-tokens-treats-missing-usage-as-zero', async () => {
+    const tokens = buildTokens(undefined, undefined, { input: 2, output: 10 });
 
-    {
-      name: 'build-tokens-treats-missing-usage-as-zero',
-      async run({ expect }) {
-        const tokens = buildTokens(undefined, undefined, { input: 2, output: 10 });
+    assert.deepStrictEqual(tokens, emptyTokens(), 'missing usage → zeroed report');
+  });
 
-        expect(tokens, 'missing usage → zeroed report').toEqual(emptyTokens());
-      },
-    },
+  test('add-tokens-accumulates-calls-into-a-running-counter', async () => {
+    const running = emptyTokens();
+    const modelConfig = { input: 10, output: 100 };
 
-    {
-      name: 'add-tokens-accumulates-calls-into-a-running-counter',
-      async run({ expect }) {
-        const running = emptyTokens();
-        const modelConfig = { input: 10, output: 100 };
+    addTokens(running, buildTokens(100000, 50000, modelConfig));
+    addTokens(running, buildTokens(300000, 150000, modelConfig));
 
-        addTokens(running, buildTokens(100000, 50000, modelConfig));
-        addTokens(running, buildTokens(300000, 150000, modelConfig));
+    assert.strictEqual(running.input.count, 400000, 'input counts summed');
+    assert.strictEqual(running.output.count, 200000, 'output counts summed');
+    assert.strictEqual(running.total.count, 600000, 'total count summed');
+    assert.strictEqual(running.input.price, 4, 'input prices summed');
+    assert.strictEqual(running.output.price, 20, 'output prices summed');
+    assert.strictEqual(running.total.price, 24, 'total price summed');
+  });
 
-        expect(running.input.count, 'input counts summed').toBe(400000);
-        expect(running.output.count, 'output counts summed').toBe(200000);
-        expect(running.total.count, 'total count summed').toBe(600000);
-        expect(running.input.price, 'input prices summed').toBe(4);
-        expect(running.output.price, 'output prices summed').toBe(20);
-        expect(running.total.price, 'total price summed').toBe(24);
-      },
-    },
+  // ─── ai.request(): usage belongs to the call that made it ───
+  test('sequential-calls-each-report-only-their-own-usage', async () => {
+    const ai = makeAI();
 
-    // ─── ai.request(): usage belongs to the call that made it ───
+    const first = await ai.request(SHORT_CALL);
+    const second = await ai.request(SHORT_CALL);
 
-    {
-      name: 'sequential-calls-each-report-only-their-own-usage',
-      async run({ expect }) {
-        const ai = makeAI();
+    assert.deepStrictEqual(second.tokens, first.tokens, 'identical calls report identical usage');
+    assert.strictEqual(ai.tokens.total.count, first.tokens.total.count + second.tokens.total.count, 'instance counter is the sum of both calls');
+  });
 
-        const first = await ai.request(SHORT_CALL);
-        const second = await ai.request(SHORT_CALL);
+  test('parallel-calls-report-their-own-usage-not-the-running-total', async () => {
+    // Reference: what each call reports with nothing else in flight
+    const shortAlone = (await makeAI().request(SHORT_CALL)).tokens;
+    const longAlone = (await makeAI().request(LONG_CALL)).tokens;
 
-        expect(second.tokens, 'identical calls report identical usage').toEqual(first.tokens);
-        expect(ai.tokens.total.count, 'instance counter is the sum of both calls').toBe(first.tokens.total.count + second.tokens.total.count);
-      },
-    },
+    assert.strictEqual(longAlone.input.count > shortAlone.input.count, true, 'the two calls have distinct usage');
 
-    {
-      name: 'parallel-calls-report-their-own-usage-not-the-running-total',
-      async run({ expect }) {
-        // Reference: what each call reports with nothing else in flight
-        const shortAlone = (await makeAI().request(SHORT_CALL)).tokens;
-        const longAlone = (await makeAI().request(LONG_CALL)).tokens;
+    // Same AI instance, both in flight, resolving out of order (the long
+    // call is delayed, so the short call finishes first)
+    const ai = makeAI();
+    const [long, short] = await Promise.all([
+      ai.request(LONG_CALL),
+      ai.request(SHORT_CALL),
+    ]);
 
-        expect(longAlone.input.count > shortAlone.input.count, 'the two calls have distinct usage').toBe(true);
+    assert.deepStrictEqual(short.tokens, shortAlone, 'short caller reads its own response usage');
+    assert.deepStrictEqual(long.tokens, longAlone, 'long caller reads its own response usage');
+    assert.notStrictEqual(short.tokens, long.tokens, 'callers do not share one tokens object');
+    assert.strictEqual(ai.tokens.total.count, shortAlone.total.count + longAlone.total.count, 'instance counter still totals every call');
+  });
 
-        // Same AI instance, both in flight, resolving out of order (the long
-        // call is delayed, so the short call finishes first)
-        const ai = makeAI();
-        const [long, short] = await Promise.all([
-          ai.request(LONG_CALL),
-          ai.request(SHORT_CALL),
-        ]);
+  test('parallel-calls-do-not-mutate-an-earlier-callers-report', async () => {
+    const ai = makeAI();
 
-        expect(short.tokens, 'short caller reads its own response usage').toEqual(shortAlone);
-        expect(long.tokens, 'long caller reads its own response usage').toEqual(longAlone);
-        expect(short.tokens, 'callers do not share one tokens object').not.toBe(long.tokens);
-        expect(ai.tokens.total.count, 'instance counter still totals every call').toBe(shortAlone.total.count + longAlone.total.count);
-      },
-    },
+    const first = await ai.request(SHORT_CALL);
+    const snapshot = JSON.parse(JSON.stringify(first.tokens));
 
-    {
-      name: 'parallel-calls-do-not-mutate-an-earlier-callers-report',
-      async run({ expect }) {
-        const ai = makeAI();
+    await ai.request(LONG_CALL);
 
-        const first = await ai.request(SHORT_CALL);
-        const snapshot = JSON.parse(JSON.stringify(first.tokens));
-
-        await ai.request(LONG_CALL);
-
-        expect(first.tokens, 'a later call cannot change an earlier report').toEqual(snapshot);
-      },
-    },
-  ],
+    assert.deepStrictEqual(first.tokens, snapshot, 'a later call cannot change an earlier report');
+  });
 });

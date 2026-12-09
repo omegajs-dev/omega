@@ -45,6 +45,27 @@ describe('captureConsole', () => {
     assert.deepStrictEqual(lines, ['one', 'two', 'three']);
   });
 
+  test('raw keeps each call\'s own arguments per method, unjoined, and puts the console back', async (t) => {
+    const before = snapshot();
+    const record = { secret: 'inside-an-object' };
+    let calls;
+
+    await t.test('the captured case', (inner) => {
+      calls = captureConsole(inner, ['log', 'debug'], { raw: true });
+      console.log('prefix', record);
+      console.debug('a debug line');
+      console.log();
+    });
+
+    assert.deepStrictEqual(Object.keys(calls), ['log', 'debug']);
+    assert.strictEqual(calls.log.length, 2, 'one entry per call');
+    assert.strictEqual(calls.log[0][0], 'prefix', 'the first argument by position');
+    assert.strictEqual(calls.log[0][1], record, 'an object argument is the object itself');
+    assert.deepStrictEqual(calls.log[1], [], 'a call with no arguments is an empty list');
+    assert.deepStrictEqual(calls.debug, [['a debug line']]);
+    assert.strictEqual(console.log, before.log, 'console.log is back as it was');
+  });
+
   test('two captures and a silencer in one case each work and leave the console as it was', async (t) => {
     const before = snapshot();
     let all;

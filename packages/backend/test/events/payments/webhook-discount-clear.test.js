@@ -19,9 +19,9 @@
  * subscription that is already gone) without minting a persona and a payment
  * history per permutation.
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { runTrigger } = require('./_webhook-harness.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-discount-clear-uid';
 const ORDER_ID = '5252-5252-5252';
@@ -68,110 +68,80 @@ function runEvent({ resourceId, seed }) {
   });
 }
 
-module.exports = defineCases({
-  description: 'Webhook pipeline clears a discount the new subscription never claimed',
-  type: 'group',
-  timeout: 30000,
+describe('Webhook pipeline clears a discount the new subscription never claimed', () => {
+  test('a resubscribe clears the discount claimed on the subscription that ended', async () => {
+    const { store } = await runEvent({
+      resourceId: NEW_RESOURCE_ID,
+      seed: subscriberSeed(claimedDiscount(OLD_RESOURCE_ID), OLD_RESOURCE_ID),
+    });
 
-  tests: [
-    {
-      name: 'a resubscribe clears the discount claimed on the subscription that ended',
+    const subscription = store.get(`users/${UID}`).subscription;
 
-      async run() {
-        const { store } = await runEvent({
-          resourceId: NEW_RESOURCE_ID,
-          seed: subscriberSeed(claimedDiscount(OLD_RESOURCE_ID), OLD_RESOURCE_ID),
-        });
+    assert.strictEqual(subscription.payment.resourceId, NEW_RESOURCE_ID, 'the new subscription is the one on the account');
+    assert.strictEqual(subscription.discount.valid, false, 'the old claim is no longer a discount');
+    assert.strictEqual(subscription.discount.code, null, 'nothing names a coupon that ended with the old subscription');
+    assert.strictEqual(subscription.discount.percent, 0, 'and it is worth nothing');
+    assert.strictEqual(subscription.discount.amount, 0, 'in either shape');
+    assert.strictEqual(subscription.discount.duration, null);
+    assert.strictEqual(subscription.discount.source, null, 'source is the pitch gate: left at winback, this customer is never offered the save again');
+    assert.strictEqual(subscription.discount.resourceId, null, 'and the stamp goes with it');
+  });
 
-        const subscription = store.get(`users/${UID}`).subscription;
+  test('same-subscription traffic PRESERVES the discount riding it', async () => {
+    const discount = claimedDiscount(OLD_RESOURCE_ID);
+    const { store } = await runEvent({
+      resourceId: OLD_RESOURCE_ID,
+      seed: subscriberSeed(discount, OLD_RESOURCE_ID),
+    });
 
-        expect(subscription.payment.resourceId, 'the new subscription is the one on the account').toBe(NEW_RESOURCE_ID);
-        expect(subscription.discount.valid, 'the old claim is no longer a discount').toBe(false);
-        expect(subscription.discount.code, 'nothing names a coupon that ended with the old subscription').toBe(null);
-        expect(subscription.discount.percent, 'and it is worth nothing').toBe(0);
-        expect(subscription.discount.amount, 'in either shape').toBe(0);
-        expect(subscription.discount.duration).toBe(null);
-        expect(subscription.discount.source, 'source is the pitch gate: left at winback, this customer is never offered the save again').toBe(null);
-        expect(subscription.discount.resourceId, 'and the stamp goes with it').toBe(null);
-      },
-    },
+    assert.deepStrictEqual(store.get(`users/${UID}`).subscription.discount, discount, 'a renewal, a cancellation, any update to the SAME subscription leaves the saving exactly as claimed');
+  });
 
-    {
-      name: 'same-subscription traffic PRESERVES the discount riding it',
+  test('an unstamped legacy discount is kept, and adopted by the subscription it is on', async () => {
+    // An unstamped node names no subscription, and nothing proves it belongs to
+    // an older one. Keeping it is the safe read: at worst a stale claim stays,
+    // and no live discount is ever taken from someone paying a discounted price.
+    // Stamping it makes it a normal node the NEXT resubscribe clears.
+    const legacy = claimedDiscount(OLD_RESOURCE_ID);
+    delete legacy.resourceId;
 
-      async run() {
-        const discount = claimedDiscount(OLD_RESOURCE_ID);
-        const { store } = await runEvent({
-          resourceId: OLD_RESOURCE_ID,
-          seed: subscriberSeed(discount, OLD_RESOURCE_ID),
-        });
+    const { store } = await runEvent({
+      resourceId: OLD_RESOURCE_ID,
+      seed: subscriberSeed(legacy, OLD_RESOURCE_ID),
+    });
 
-        expect(store.get(`users/${UID}`).subscription.discount, 'a renewal, a cancellation, any update to the SAME subscription leaves the saving exactly as claimed').toEqual(discount);
-      },
-    },
+    const discount = store.get(`users/${UID}`).subscription.discount;
 
-    {
-      name: 'an unstamped legacy discount is kept, and adopted by the subscription it is on',
+    assert.strictEqual(discount.valid, true, 'the discount survives');
+    assert.strictEqual(discount.code, 'WINBACK50', 'unchanged');
+    assert.strictEqual(discount.source, 'winback', 'source and all');
+    assert.strictEqual(discount.resourceId, OLD_RESOURCE_ID, 'and it now names the subscription it is riding');
+  });
 
-      async run() {
-        // A node written before the stamp existed names no subscription, and
-        // nothing can prove it belongs to an older one. Keeping it is the safe
-        // read: an account that resubscribed before this shipped keeps a stale
-        // claim it already had, and no live discount is ever taken away from
-        // someone paying a discounted price. Stamping it now is what ends that:
-        // from this event on it is a normal node, and the NEXT resubscribe
-        // clears it like any other.
-        const legacy = claimedDiscount(OLD_RESOURCE_ID);
-        delete legacy.resourceId;
+  test('a subscription-category event riding an invoice resource never clears the claim', async () => {
+    // A subscription-CATEGORY event can carry a non-subscription resource (Stripe
+    // charge.refunded rides an invoice; PayPal's raw-payload fallback a sale). Its
+    // id never matches the stamp, so without the resourceType gate a partial refund
+    // would silently clear a saving the customer still gets.
+    const discount = claimedDiscount(OLD_RESOURCE_ID);
+    const { store } = await runTrigger({
+      uid: UID,
+      orderId: ORDER_ID,
+      resourceId: '_test-discount-invoice-id',
+      resourceType: 'invoice',
+      eventId: EVENT_ID,
+      seed: subscriberSeed(discount, OLD_RESOURCE_ID),
+    });
 
-        const { store } = await runEvent({
-          resourceId: OLD_RESOURCE_ID,
-          seed: subscriberSeed(legacy, OLD_RESOURCE_ID),
-        });
+    assert.deepStrictEqual(store.get(`users/${UID}`).subscription.discount, discount, 'only a real subscription resource may judge the stamp');
+  });
 
-        const discount = store.get(`users/${UID}`).subscription.discount;
+  test('an account with no discount is left with none', async () => {
+    const { store } = await runEvent({
+      resourceId: NEW_RESOURCE_ID,
+      seed: subscriberSeed(null, OLD_RESOURCE_ID),
+    });
 
-        expect(discount.valid, 'the discount survives').toBe(true);
-        expect(discount.code, 'unchanged').toBe('WINBACK50');
-        expect(discount.source, 'source and all').toBe('winback');
-        expect(discount.resourceId, 'and it now names the subscription it is riding').toBe(OLD_RESOURCE_ID);
-      },
-    },
-
-    {
-      name: 'a subscription-category event riding an invoice resource never clears the claim',
-
-      async run() {
-        // A subscription-CATEGORY event can carry a non-subscription resource
-        // (Stripe charge.refunded rides an invoice; PayPal's raw-payload
-        // fallback rides a sale). Its id will never match the stamp, so without
-        // the resourceType gate a partial refund on a still-live discounted
-        // subscription would silently clear a saving the customer still gets.
-        const discount = claimedDiscount(OLD_RESOURCE_ID);
-        const { store } = await runTrigger({
-          uid: UID,
-          orderId: ORDER_ID,
-          resourceId: '_test-discount-invoice-id',
-          resourceType: 'invoice',
-          eventId: EVENT_ID,
-          seed: subscriberSeed(discount, OLD_RESOURCE_ID),
-        });
-
-        expect(store.get(`users/${UID}`).subscription.discount, 'only a real subscription resource may judge the stamp').toEqual(discount);
-      },
-    },
-
-    {
-      name: 'an account with no discount is left with none',
-
-      async run() {
-        const { store } = await runEvent({
-          resourceId: NEW_RESOURCE_ID,
-          seed: subscriberSeed(null, OLD_RESOURCE_ID),
-        });
-
-        expect(store.get(`users/${UID}`).subscription.discount, 'the pipeline never writes a discount node onto an account that has none').toBe(undefined);
-      },
-    },
-  ],
+    assert.strictEqual(store.get(`users/${UID}`).subscription.discount, undefined, 'the pipeline never writes a discount node onto an account that has none');
+  });
 });

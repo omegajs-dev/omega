@@ -5,99 +5,71 @@
  * Note: Makes external call to ITW getApp endpoint
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'User submit feedback',
-  type: 'group',
-  tests: [
-    // Test 1: Authenticated user can submit feedback
-    {
-      name: 'authenticated-user-succeeds',
-      auth: 'basic',
-      timeout: 30000, // Longer timeout due to external API call
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+describe('User submit feedback', () => {
+  // Test 1: Authenticated user can submit feedback
+  test('authenticated-user-succeeds', async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.post('omega/user/feedback', {
+      rating: 'like',
+      like: 'Great app! Works well.',
+      dislike: '',
+    });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/user/feedback', {
-          rating: 'like',
-          like: 'Great app! Works well.',
-          dislike: '',
-        });
+    assertSuccess(response, 'Submit feedback should succeed for authenticated user');
+    assert.notStrictEqual(response.data.review, undefined, 'Response should contain review decision');
+    assert.notStrictEqual(response.data.originalRequest, undefined, 'Response should contain original request');
+  });
 
-        expect(response, 'Submit feedback should succeed for authenticated user').toBeSuccess();
-        expect(response, 'Response should contain review decision').toHaveProperty('data.review');
-        expect(response, 'Response should contain original request').toHaveProperty('data.originalRequest');
-      },
-    },
+  // Test 2: Feedback with love rating
+  test('love-rating-succeeds', async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.post('omega/user/feedback', {
+      rating: 'love',
+      like: 'Absolutely love this app! Best thing ever! Highly recommend!',
+      dislike: '',
+    });
 
-    // Test 2: Feedback with love rating
-    {
-      name: 'love-rating-succeeds',
-      auth: 'basic',
-      timeout: 30000,
+    assertSuccess(response, 'Submit feedback with love rating should succeed');
+    assert.notStrictEqual(response.data.review.promptReview, undefined, 'Response should have promptReview flag');
+    assert.strictEqual(typeof response.data.review.promptReview, 'boolean', 'promptReview should be a boolean');
+  });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/user/feedback', {
-          rating: 'love',
-          like: 'Absolutely love this app! Best thing ever! Highly recommend!',
-          dislike: '',
-        });
+  // Test 3: Feedback with dislike
+  test('dislike-feedback-succeeds', async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.post('omega/user/feedback', {
+      rating: 'dislike',
+      like: '',
+      dislike: 'Could use some improvements in the UI',
+    });
 
-        expect(response, 'Submit feedback with love rating should succeed').toBeSuccess();
-        expect(response, 'Response should have promptReview flag').toHaveProperty('data.review.promptReview');
-        expect(typeof response.data.review.promptReview === 'boolean', 'promptReview should be a boolean').toBeTruthy();
-      },
-    },
+    assertSuccess(response, 'Submit negative feedback should succeed');
+    assert.notStrictEqual(response.data.review, undefined, 'Response should contain review decision');
+  });
 
-    // Test 3: Feedback with dislike
-    {
-      name: 'dislike-feedback-succeeds',
-      auth: 'basic',
-      timeout: 30000,
+  // Test 4: Premium user can submit feedback
+  test('premium-user-succeeds', async () => {
+    const http = (await emulator()).http.as('premium-active');
+    const response = await http.post('omega/user/feedback', {
+      rating: 'like',
+      like: 'Premium features are great!',
+      dislike: '',
+    });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/user/feedback', {
-          rating: 'dislike',
-          like: '',
-          dislike: 'Could use some improvements in the UI',
-        });
+    assertSuccess(response, 'Submit feedback should succeed for premium user');
+  });
 
-        expect(response, 'Submit negative feedback should succeed').toBeSuccess();
-        expect(response, 'Response should contain review decision').toHaveProperty('data.review');
-      },
-    },
+  // Test 5: Unauthenticated request fails
+  test('unauthenticated-rejected', async () => {
+    const { http } = await emulator();
+    const response = await http.post('omega/user/feedback', {
+      rating: 'like',
+      like: 'Test',
+      dislike: '',
+    });
 
-    // Test 4: Premium user can submit feedback
-    {
-      name: 'premium-user-succeeds',
-      auth: 'premium-active',
-      timeout: 30000,
-
-      async run({ http, expect }) {
-        const response = await http.post('omega/user/feedback', {
-          rating: 'like',
-          like: 'Premium features are great!',
-          dislike: '',
-        });
-
-        expect(response, 'Submit feedback should succeed for premium user').toBeSuccess();
-      },
-    },
-
-    // Test 5: Unauthenticated request fails
-    {
-      name: 'unauthenticated-rejected',
-      auth: 'none',
-      timeout: 15000,
-
-      async run({ http, expect }) {
-        const response = await http.post('omega/user/feedback', {
-          rating: 'like',
-          like: 'Test',
-          dislike: '',
-        });
-
-        expect(response, 'Submit feedback should fail without authentication').toBeError(401);
-      },
-    },
-  ],
+    assertError(response, 401, 'Submit feedback should fail without authentication');
+  });
 });

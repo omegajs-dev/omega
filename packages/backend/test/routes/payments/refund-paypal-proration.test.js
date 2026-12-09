@@ -1,25 +1,20 @@
 /**
- * Test: the PayPal refund provider derives its billing period, never guesses it
- * ([#212](https://github.com/Omega-JS-Stack/omega/issues/212)).
+ * Test: the PayPal refund provider derives its billing period, never guesses it.
  *
  * A prorated refund is `days remaining / days in period × amount`. PayPal
- * exposes no period on a transaction, and when a subscription is cancelled or
- * suspended it drops `next_billing_time` too — exactly the state a refund is
- * requested in. The old code answered that with a flat 50% of the payment, which
- * is not a computation, it is an invented number attached to somebody's money.
- * The period is now rebuilt from the payment being refunded plus the plan's own
- * REGULAR billing interval, and when even that is unavailable the refund refuses.
+ * exposes no period on a transaction, and a cancelled or suspended subscription
+ * drops `next_billing_time` too, so the period is rebuilt from the payment being
+ * refunded plus the plan's own REGULAR billing interval; with neither, the
+ * refund refuses rather than invent a number.
  *
- * PayPal's HTTP client is the one thing stood in for here: it is the external
- * boundary (a live subscription and plan), and every assertion is about the
- * arithmetic on this side of it.
- *
- * Run: npx omega test backend:routes/payments/refund-paypal-proration
+ * PayPal's HTTP client is the one stand-in: the external boundary, every
+ * assertion about the arithmetic on this side of it.
  */
 const paypalRefund = require('../../../dist/omega/routes/payments/refund/providers/paypal.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
-// A stand-in for the PayPal HTTP client — the external boundary. It answers plan
+// A stand-in for the PayPal HTTP client: the external boundary. It answers plan
 // lookups from the fixture it was built with and records what was asked for.
 function paypalClient(plan) {
   const requested = [];
@@ -56,135 +51,81 @@ function resolve({ sub, plan, periodStart, ctx }) {
   });
 }
 
-async function rejects(expect, promise, pattern, message) {
-  try {
-    await promise;
-  } catch (e) {
-    expect(e.message, `${message} — got: ${e.message}`).toMatch(pattern);
-    return;
-  }
+describe('PayPal refund proration: the billing period is derived or refused', () => {
+  test('uses-paypals-own-next-billing-time', async () => {
+    const { ctx } = await emulator();
+    const sub = { plan_id: 'P-TEST', billing_info: { next_billing_time: '2026-04-01T00:00:00.000Z' } };
 
-  expect(false, `${message} — it resolved instead of refusing`).toBeTruthy();
-}
+    const periodEnd = await resolve({ sub, plan: monthlyPlan, ctx });
 
-module.exports = defineCases({
-  description: 'PayPal refund proration: the billing period is derived or refused',
-  type: 'group',
+    assert.strictEqual(periodEnd.toISOString(), '2026-04-01T00:00:00.000Z', "PayPal's own period end wins when it is present");
+  });
 
-  tests: [
-    {
-      name: 'uses-paypals-own-next-billing-time',
-      async run({ expect, ctx }) {
-        const sub = { plan_id: 'P-TEST', billing_info: { next_billing_time: '2026-04-01T00:00:00.000Z' } };
+  test('derives-a-monthly-period-from-the-plan', async () => {
+    const { ctx } = await emulator();
+    // A cancelled subscription: no next_billing_time, which is the state a refund arrives in
+    const sub = { plan_id: 'P-TEST', status: 'CANCELLED', billing_info: {} };
 
-        const periodEnd = await resolve({ sub, plan: monthlyPlan, ctx });
+    const periodEnd = await resolve({ sub, plan: monthlyPlan, ctx });
 
-        expect(periodEnd.toISOString(), "PayPal's own period end wins when it is present").toBe('2026-04-01T00:00:00.000Z');
-      },
-    },
+    assert.strictEqual(periodEnd.toISOString(), '2026-04-01T00:00:00.000Z', 'One MONTH after the payment being refunded');
+  });
 
-    {
-      name: 'derives-a-monthly-period-from-the-plan',
-      async run({ expect, ctx }) {
-        // A cancelled subscription: no next_billing_time, which is the state a refund arrives in
-        const sub = { plan_id: 'P-TEST', status: 'CANCELLED', billing_info: {} };
+  test('derives-an-annual-period-from-the-plan', async () => {
+    const { ctx } = await emulator();
+    const sub = { plan_id: 'P-TEST', billing_info: {} };
 
-        const periodEnd = await resolve({ sub, plan: monthlyPlan, ctx });
+    const periodEnd = await resolve({ sub, plan: annualPlan, ctx });
 
-        expect(periodEnd.toISOString(), 'One MONTH after the payment being refunded').toBe('2026-04-01T00:00:00.000Z');
-      },
-    },
+    assert.strictEqual(periodEnd.toISOString(), '2027-03-01T00:00:00.000Z', 'One YEAR after the payment being refunded');
+  });
 
-    {
-      name: 'derives-an-annual-period-from-the-plan',
-      async run({ expect, ctx }) {
-        const sub = { plan_id: 'P-TEST', billing_info: {} };
+  test('honors-the-plans-interval-count', async () => {
+    const { ctx } = await emulator();
+    const sub = { plan_id: 'P-TEST', billing_info: {} };
 
-        const periodEnd = await resolve({ sub, plan: annualPlan, ctx });
+    const periodEnd = await resolve({ sub, plan: weeklyPlan, ctx });
 
-        expect(periodEnd.toISOString(), 'One YEAR after the payment being refunded').toBe('2027-03-01T00:00:00.000Z');
-      },
-    },
+    assert.strictEqual(periodEnd.toISOString(), '2026-03-15T00:00:00.000Z', 'Two WEEKs after the payment being refunded');
+  });
 
-    {
-      name: 'honors-the-plans-interval-count',
-      async run({ expect, ctx }) {
-        const sub = { plan_id: 'P-TEST', billing_info: {} };
+  test('ignores-the-trial-cycle', async () => {
+    const { ctx } = await emulator();
+    // monthlyPlan leads with a 7-day TRIAL cycle: the REGULAR one is the billing period
+    const sub = { plan_id: 'P-TEST', billing_info: {} };
 
-        const periodEnd = await resolve({ sub, plan: weeklyPlan, ctx });
+    const periodEnd = await resolve({ sub, plan: monthlyPlan, ctx });
 
-        expect(periodEnd.toISOString(), 'Two WEEKs after the payment being refunded').toBe('2026-03-15T00:00:00.000Z');
-      },
-    },
+    assert.strictEqual(periodEnd.toISOString(), '2026-04-01T00:00:00.000Z', 'The REGULAR cycle is the billing interval, not the trial');
+  });
 
-    {
-      name: 'ignores-the-trial-cycle',
-      async run({ expect, ctx }) {
-        // monthlyPlan leads with a 7-day TRIAL cycle: the REGULAR one is the billing period
-        const sub = { plan_id: 'P-TEST', billing_info: {} };
+  test('refuses-when-the-subscription-has-no-plan', async () => {
+    const { ctx } = await emulator();
+    const sub = { billing_info: {} };
 
-        const periodEnd = await resolve({ sub, plan: monthlyPlan, ctx });
+    await assert.rejects(resolve({ sub, plan: monthlyPlan, ctx }), { message: /billing period cannot be derived/i }, 'No next_billing_time and no plan_id must refuse');
+  });
 
-        expect(periodEnd.toISOString(), 'The REGULAR cycle is the billing interval, not the trial').toBe('2026-04-01T00:00:00.000Z');
-      },
-    },
+  test('refuses-when-the-plan-has-no-regular-cycle', async () => {
+    const { ctx } = await emulator();
+    const sub = { plan_id: 'P-TEST', billing_info: {} };
+    const trialOnlyPlan = { billing_cycles: [{ tenure_type: 'TRIAL', frequency: { interval_unit: 'DAY', interval_count: 7 } }] };
 
-    {
-      name: 'refuses-when-the-subscription-has-no-plan',
-      async run({ expect, ctx }) {
-        const sub = { billing_info: {} };
+    await assert.rejects(resolve({ sub, plan: trialOnlyPlan, ctx }), { message: /billing period cannot be derived/i }, 'A plan with no REGULAR cycle must refuse');
+  });
 
-        await rejects(
-          expect,
-          resolve({ sub, plan: monthlyPlan, ctx }),
-          /billing period cannot be derived/i,
-          'No next_billing_time and no plan_id must refuse',
-        );
-      },
-    },
+  test('refuses-when-the-plan-lookup-fails', async () => {
+    const { ctx } = await emulator();
+    const sub = { plan_id: 'P-GONE', billing_info: {} };
 
-    {
-      name: 'refuses-when-the-plan-has-no-regular-cycle',
-      async run({ expect, ctx }) {
-        const sub = { plan_id: 'P-TEST', billing_info: {} };
-        const trialOnlyPlan = { billing_cycles: [{ tenure_type: 'TRIAL', frequency: { interval_unit: 'DAY', interval_count: 7 } }] };
+    await assert.rejects(resolve({ sub, plan: null, ctx }), { message: /PayPal API 404/ }, 'A failed plan lookup must surface, not fall back to a guess');
+  });
 
-        await rejects(
-          expect,
-          resolve({ sub, plan: trialOnlyPlan, ctx }),
-          /billing period cannot be derived/i,
-          'A plan with no REGULAR cycle must refuse',
-        );
-      },
-    },
+  test('refuses-an-unknown-interval-unit', async () => {
+    const { ctx } = await emulator();
+    const sub = { plan_id: 'P-TEST', billing_info: {} };
+    const oddPlan = { billing_cycles: [{ tenure_type: 'REGULAR', frequency: { interval_unit: 'FORTNIGHT', interval_count: 1 } }] };
 
-    {
-      name: 'refuses-when-the-plan-lookup-fails',
-      async run({ expect, ctx }) {
-        const sub = { plan_id: 'P-GONE', billing_info: {} };
-
-        await rejects(
-          expect,
-          resolve({ sub, plan: null, ctx }),
-          /PayPal API 404/,
-          'A failed plan lookup must surface, not fall back to a guess',
-        );
-      },
-    },
-
-    {
-      name: 'refuses-an-unknown-interval-unit',
-      async run({ expect, ctx }) {
-        const sub = { plan_id: 'P-TEST', billing_info: {} };
-        const oddPlan = { billing_cycles: [{ tenure_type: 'REGULAR', frequency: { interval_unit: 'FORTNIGHT', interval_count: 1 } }] };
-
-        await rejects(
-          expect,
-          resolve({ sub, plan: oddPlan, ctx }),
-          /billing period cannot be derived/i,
-          'An interval unit we cannot convert must refuse',
-        );
-      },
-    },
-  ],
+    await assert.rejects(resolve({ sub, plan: oddPlan, ctx }), { message: /billing period cannot be derived/i }, 'An interval unit we cannot convert must refuse');
+  });
 });

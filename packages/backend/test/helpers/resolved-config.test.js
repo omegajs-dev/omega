@@ -13,89 +13,57 @@
  * @omega.js/config's own derivation rather than a second implementation living
  * here. The booted Omega instance carries the group, which is the surface consumer
  * code actually reads.
- *
- * Run: npx omega test backend:helpers/resolved-config
  */
-const path = require('path');
-const jetpack = require('fs-jetpack');
-
 const { resolvedConfigValues } = require('../../dist/omega/helpers/resolved-config.js');
 const { loadConfig, sourceRepo } = require('./_shared-config.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, writeTree } = require('@omega.js/backend/test');
 
 // A real brand config on disk, composed through the real backend loader — the
 // target overlay is the half of the rule no hand-built object proves.
 function composeBrandConfig(targetsBackend, repo) {
-  const root = jetpack.tmpDir({ prefix: 'resolved-config-' }).path();
-
-  jetpack.write(path.join(root, 'config', 'omega.json5'), `{
+  const root = writeTree({
+    'config/omega.json5': `{
     brand: { id: 'acme' },
     ${repo === null ? '' : `repo: ${JSON.stringify(repo || { provider: 'github', owner: 'Acme-Org' })},`}
     targets: { backend: ${JSON.stringify({ type: 'backend', ...targetsBackend })} },
-  }`);
+  }`,
+  }, 'resolved-config-');
 
-  try {
-    return loadConfig(root, 'backend', { record: false }).config;
-  } finally {
-    jetpack.remove(root);
-  }
+  return loadConfig(root, 'backend', { record: false }).config;
 }
 
-module.exports = defineCases({
-  description: 'config.resolved — derived values the framework hands consumer code',
-  type: 'group',
+describe('config.resolved — derived values the framework hands consumer code', () => {
+  test('the-source-repo-derives-from-the-one-repo-block', async () => {
+    const config = composeBrandConfig({});
 
-  tests: [
-    {
-      name: 'the-source-repo-derives-from-the-one-repo-block',
-      auth: 'none',
+    assert.deepStrictEqual(resolvedConfigValues(config).github, {
+      owner: 'Acme-Org',
+      name: 'acme-omega',
+      slug: 'Acme-Org/acme-omega',
+    });
+  });
 
-      async run({ expect }) {
-        const config = composeBrandConfig({});
+  test('no-repo-block-is-null-never-half-an-address', async () => {
+    // A brand that declares no owner has no content repo, and the CMS
+    // routes answer "GitHub repo not configured" off exactly this value.
+    assert.strictEqual(resolvedConfigValues(composeBrandConfig({}, null)).github, null);
+  });
 
-        expect(resolvedConfigValues(config).github).toEqual({
-          owner: 'Acme-Org',
-          name: 'acme-omega',
-          slug: 'Acme-Org/acme-omega',
-        });
-      },
-    },
+  test('the-exposed-value-is-config-packages-own-derivation', async () => {
+    // The rule has ONE implementation, in @omega.js/config. If
+    // this ever diverges, a second copy of the rule has grown here.
+    for (const repo of [undefined, { provider: 'github', owner: 'Other-Org' }]) {
+      const config = composeBrandConfig({}, repo);
 
-    {
-      name: 'no-repo-block-is-null-never-half-an-address',
-      auth: 'none',
+      assert.deepStrictEqual(resolvedConfigValues(config).github, sourceRepo(config), `resolved.github must equal @omega.js/config's sourceRepo() (repo: ${JSON.stringify(repo)})`);
+    }
+  });
 
-      async run({ expect }) {
-        // #883: a brand that declares no owner has no content repo, and the CMS
-        // routes answer "GitHub repo not configured" off exactly this value.
-        expect(resolvedConfigValues(composeBrandConfig({}, null)).github).toBe(null);
-      },
-    },
-
-    {
-      name: 'the-exposed-value-is-config-packages-own-derivation',
-      auth: 'none',
-
-      async run({ expect }) {
-        // The whole point of #290: ONE implementation, in @omega.js/config. If
-        // this ever diverges, a second copy of the rule has grown here.
-        for (const repo of [undefined, { provider: 'github', owner: 'Other-Org' }]) {
-          const config = composeBrandConfig({}, repo);
-
-          expect(resolvedConfigValues(config).github, `resolved.github must equal @omega.js/config's sourceRepo() (repo: ${JSON.stringify(repo)})`).toEqual(sourceRepo(config));
-        }
-      },
-    },
-
-    {
-      name: 'booted-manager-publishes-the-group',
-      auth: 'none',
-
-      async run({ expect, omega }) {
-        // The surface consumer code reads: `omega.config.resolved.github.slug`
-        // on the config object every route/hook/cron already receives.
-        expect(omega.config.resolved.github, 'the booted value must be the config package derivation').toEqual(sourceRepo(omega.config));
-      },
-    },
-  ],
+  test('booted-manager-publishes-the-group', async () => {
+    const { omega } = await emulator();
+    // The surface consumer code reads: `omega.config.resolved.github.slug`
+    // on the config object every route/hook/cron already receives.
+    assert.deepStrictEqual(omega.config.resolved.github, sourceRepo(omega.config), 'the booted value must be the config package derivation');
+  });
 });

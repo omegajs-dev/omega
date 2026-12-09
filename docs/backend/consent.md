@@ -215,7 +215,7 @@ The parent @omega.js/backend has its own brand (e.g. `itw-creative-works`) with 
 
 The signup route ADDITIONALLY gates at its call site (`userRecord.consent.marketing.status === 'granted'` before calling `mailer.sync(uid)`) — that check runs before the route's paid NeverBounce/ZeroBounce mailbox validation, so declined users never trigger a paid check. The library gate is the safety net for everyone else.
 
-The gate logic is unit-tested without Firestore in [test/email/marketing/consent-gate.test.js](../../packages/backend/test/email/marketing/consent-gate.test.js) — run with `npx omega test framework:email/marketing/consent-gate` (the test needs no emulator, but the runner boots its standard harness around it).
+The gate logic is unit-tested without Firestore in [test/email/marketing/consent-gate.test.js](../../packages/backend/test/email/marketing/consent-gate.test.js) — run with `npm test -- test/email/marketing/consent-gate.test.js` in `packages/backend` (the test needs no emulator, but the verb boots or adopts one before the runner starts).
 
 ## Configuration
 
@@ -336,7 +336,7 @@ After the migration: optionally run a re-opt-in drip campaign to legally recover
 
 **Total: 75+ tests across the consent system.**
 
-Run with `npx omega test` (full suite) or `npx omega test routes/marketing/webhook` (just the webhook tests).
+Run with `npm test` in `packages/backend` (full suite) or `npm test -- test/routes/marketing/webhook.test.js` (just the webhook tests).
 
 ### Live-provider tests (extended mode only)
 

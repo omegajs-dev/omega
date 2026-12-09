@@ -6,9 +6,11 @@
 // takes the next token as its value, so an undeclared `--extended some/target`
 // would become extended='some/target' with NO target. @omega.js/backend's CLI
 // declares the same.
+const { GONE_SWITCHES } = require('@omega.js/devkit/test/gone-flags');
+
 const BOOLEAN_FLAGS = [
   'extended', 'dry-run', 'local', 'direct', 'secrets', 'list', 'a',
-  'major', 'force-fresh', 'https', 'cached-only',
+  'major', 'force-fresh', 'https', 'cached-only', ...GONE_SWITCHES,
 ];
 
 async function run() {

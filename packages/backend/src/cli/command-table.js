@@ -91,7 +91,7 @@ const COMMANDS = [
     name: 'indexes',
     aliases: ['indexes:get', 'firestore:indexes', 'firestore:indexes:get'],
     description: 'sync deployed Firestore indexes into firestore.indexes.json',
-    run: (self) => new IndexesCommand(self).get(undefined, true),
+    run: (self) => new IndexesCommand(self).get(),
   },
   {
     name: 'deploy',

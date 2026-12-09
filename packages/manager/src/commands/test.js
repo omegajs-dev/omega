@@ -5,9 +5,9 @@
  * scopes and paths reach every target, a framework id only its owner; unknown
  * prefixes warn and drop. `--target=` narrows the targets and refuses an id whose
  * owner it excludes; `--lane` reaches only the targets declaring it. A web target
- * takes only a path and `--filter`, refusing every scope word (a miss under this
- * fan-out) and `--layer`, `--reporter`, `--isolation`, `--root` and `--log` by name.
- * Any failing target, or a forwarded path no target ran, exits 1.
+ * takes only a path and `--filter`, refusing every scope word (a miss here) and
+ * `--layer`, `--reporter`, `--isolation`, `--root`, `--log`; the root itself refuses the
+ * gone `--offline` and `--seed-campaigns`. Any failing target, or a path no target ran, exits 1.
  * Contract: docs/shared/testing.md § Brand root.
  */
 const fs = require('node:fs');
@@ -18,6 +18,7 @@ const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const Logger = require('@omega.js/devkit/logger');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { createRunner } = require('@omega.js/devkit/test/runner');
+const { GONE_SWITCHES } = require('@omega.js/devkit/test/gone-flags');
 const { TARGET_TYPE_ROWS } = require('@omega.js/config');
 const { UNIVERSAL_FRAMEWORK_ALIASES, PROJECT_ALIASES, FULL_ALIASES, FANOUT_ENV, NO_MATCH_EXIT_CODE, noMatchMessage, parseTestScope, isPathTargeted, UNMATCHED_ENV, unmatchedIn } = require('@omega.js/devkit/test/scope');
 const { resolveBrandRoot, discoverTargets } = require('../lib/brand.js');
@@ -197,8 +198,24 @@ function printSummary(summary, skipped) {
   }
 }
 
+/**
+ * Refuse a gone value-less flag by name, before any target hears it.
+ *
+ * @param {object} options - The verb's parsed argv
+ * @throws {Error} a refusal naming the flag
+ */
+function assertNoGoneSwitch(options) {
+  const gone = GONE_SWITCHES.find((name) => options[name] !== undefined);
+  if (gone === undefined) return;
+
+  const error = new Error(`omega test refuses --${gone}: the flag is gone. Nothing ran.`);
+  error.refusal = true;
+  throw error;
+}
+
 module.exports = async (options) => {
   assertPickerFlags(options);
+  assertNoGoneSwitch(options);
 
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {

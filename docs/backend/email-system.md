@@ -159,7 +159,7 @@ All marketing contact operations (`add`, `sync`) pass through `validate()` befor
 - The `dns` check blocks only on an answer (`ENOTFOUND`, `ENODATA`, null or loopback MX): a DNS server failure (`ESERVFAIL`) or a network error skips it and never blocks
 - The `typo` check uses prefix matching (`"gamil."` catches `gamil.com`, `gamil.con`, `gamil.co`) — see `data/typo-domains.js`
 - Custom disposable domains go in `data/custom-disposable-domains.json` (not the vendor list)
-- Run `npx omega test framework:email/validation-cases` to verify all checks against the address corpus
+- Run `npm test -- test/email/validation-cases.test.js` in `packages/backend` to verify all checks against the address corpus
 
 ### The disposable-domain dataset: seed + refresh cache
 
@@ -440,7 +440,7 @@ All email tests live under `test/email/`, mirroring the source at `src/omega/lib
 
 Extended tests (`TEST_EXTENDED_MODE`) send real emails to `_test-*@{domain}` addresses. See [test-framework.md](test-framework.md) for the full test framework reference.
 
-The last six are pure plain-node units — no emulator, no providers, no network — but they run in the discovered suite like everything else (`npx omega test framework:email`).
+The last six are pure plain-node units — no emulator, no providers, no network — but they run in the package's suite like everything else (`npm test -- test/email` in `packages/backend`).
 
 ### Test recipient convention
 
@@ -474,5 +474,4 @@ All extended email tests send to `_test-<purpose>@{domain}` addresses (e.g. `_te
 | Validation tests | `test/email/validation.test.js`, `test/email/validation-cases.test.js` |
 | Content-trust test (render lanes + escaping) | `test/email/render-content.test.js` |
 | Identity test (config-driven + loud failures) | `test/email/identity.test.js` |
-| Seed campaigns | `src/cli/commands/setup-tests/helpers/seed-campaigns.js` |
 | Transition email dispatcher | `src/omega/events/firestore/payments-webhooks/transitions/send-email.js` |

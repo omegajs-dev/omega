@@ -2,146 +2,119 @@
  * Test: GET /omega/verts/redirect — fail-closed click redirect
  *
  * Uses native fetch with redirect: 'manual' to assert the 302 Location.
- *
- * Run: npx omega test backend:routes/verts/redirect
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Verts redirect route (fail-closed)',
-  type: 'suite',
-  tests: [
-    {
-      name: 'redirects-to-stored-link-with-utm',
-      timeout: 30000,
-      async run({ expect, firestore, config }) {
-        await firestore.set('verts/redirect-a', {
-          id: 'redirect-a',
-          enabled: true,
-          title: 'Redirect Vert',
-          link: 'https://shop.example/product?ref=house',
-          weight: 1,
-        });
+const assert = require('node:assert/strict');
+const { describe, test, emulator, steps } = require('@omega.js/backend/test');
+describe('Verts redirect route (fail-closed)', () => {
+  const step = steps();
 
-        const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-a&parent=site.example&brand=site-brand`, { redirect: 'manual' });
+  test('redirects-to-stored-link-with-utm', step(async () => {
+    const { firestore, config } = await emulator();
+    await firestore.set('verts/redirect-a', {
+      id: 'redirect-a',
+      enabled: true,
+      title: 'Redirect Vert',
+      link: 'https://shop.example/product?ref=house',
+      weight: 1,
+    });
 
-        expect(response.status, 'Redirect should 302').toBe(302);
+    const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-a&parent=site.example&brand=site-brand`, { redirect: 'manual' });
 
-        const location = new URL(response.headers.get('location'));
+    assert.strictEqual(response.status, 302, 'Redirect should 302');
 
-        expect(location.origin + location.pathname, 'Location should be the STORED link').toBe('https://shop.example/product');
-        expect(location.searchParams.get('ref'), 'Existing query params should survive').toBe('house');
-        expect(location.searchParams.get('utm_source'), 'utm_source should be the host brand id').toBe('site-brand');
-        expect(location.searchParams.get('utm_medium'), 'utm_medium should be omega-vert').toBe('omega-vert');
-        expect(location.searchParams.get('utm_campaign'), 'utm_campaign should be the vert id').toBe('redirect-a');
-      },
-    },
+    const location = new URL(response.headers.get('location'));
 
-    {
-      name: 'no-brand-falls-back-to-the-parent-host',
-      timeout: 30000,
-      async run({ expect, config }) {
-        const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-a&parent=site.example`, { redirect: 'manual' });
+    assert.strictEqual(location.origin + location.pathname, 'https://shop.example/product', 'Location should be the STORED link');
+    assert.strictEqual(location.searchParams.get('ref'), 'house', 'Existing query params should survive');
+    assert.strictEqual(location.searchParams.get('utm_source'), 'site-brand', 'utm_source should be the host brand id');
+    assert.strictEqual(location.searchParams.get('utm_medium'), 'omega-vert', 'utm_medium should be omega-vert');
+    assert.strictEqual(location.searchParams.get('utm_campaign'), 'redirect-a', 'utm_campaign should be the vert id');
+  }));
 
-        expect(response.status, 'Redirect should 302').toBe(302);
+  test('no-brand-falls-back-to-the-parent-host', step(async () => {
+    const { config } = await emulator();
+    const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-a&parent=site.example`, { redirect: 'manual' });
 
-        const location = new URL(response.headers.get('location'));
+    assert.strictEqual(response.status, 302, 'Redirect should 302');
 
-        expect(location.searchParams.get('utm_source'), 'utm_source should fall back to the parent host').toBe('site.example');
-      },
-    },
+    const location = new URL(response.headers.get('location'));
 
-    {
-      name: 'no-brand-and-no-parent-omits-utm-source',
-      timeout: 30000,
-      async run({ expect, config }) {
-        const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-a`, { redirect: 'manual' });
+    assert.strictEqual(location.searchParams.get('utm_source'), 'site.example', 'utm_source should fall back to the parent host');
+  }));
 
-        expect(response.status, 'Redirect should 302').toBe(302);
+  test('no-brand-and-no-parent-omits-utm-source', step(async () => {
+    const { config } = await emulator();
+    const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-a`, { redirect: 'manual' });
 
-        const location = new URL(response.headers.get('location'));
+    assert.strictEqual(response.status, 302, 'Redirect should 302');
 
-        expect(location.searchParams.get('utm_source'), 'utm_source should be absent without a brand id or a parent').toBe(null);
-        expect(location.searchParams.get('utm_medium'), 'utm_medium should still be omega-vert').toBe('omega-vert');
-      },
-    },
+    const location = new URL(response.headers.get('location'));
 
-    {
-      name: 'unknown-id-returns-404',
-      timeout: 30000,
-      async run({ expect, config }) {
-        const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=does-not-exist`, { redirect: 'manual' });
+    assert.strictEqual(location.searchParams.get('utm_source'), null, 'utm_source should be absent without a brand id or a parent');
+    assert.strictEqual(location.searchParams.get('utm_medium'), 'omega-vert', 'utm_medium should still be omega-vert');
+  }));
 
-        expect(response.status, 'Unknown vert id should 404').toBe(404);
-      },
-    },
+  test('unknown-id-returns-404', step(async () => {
+    const { config } = await emulator();
+    const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=does-not-exist`, { redirect: 'manual' });
 
-    {
-      name: 'missing-id-returns-400',
-      timeout: 30000,
-      async run({ expect, config }) {
-        const response = await fetch(`${config.apiUrl}/omega/verts/redirect`, { redirect: 'manual' });
+    assert.strictEqual(response.status, 404, 'Unknown vert id should 404');
+  }));
 
-        expect(response.status, 'Missing id should fail schema validation with 400').toBe(400);
-      },
-    },
+  test('missing-id-returns-400', step(async () => {
+    const { config } = await emulator();
+    const response = await fetch(`${config.apiUrl}/omega/verts/redirect`, { redirect: 'manual' });
 
-    {
-      name: 'caller-supplied-url-is-ignored',
-      timeout: 30000,
-      async run({ expect, config }) {
-        // A url param must NEVER influence the destination — fail closed
-        const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-a&url=${encodeURIComponent('https://evil.example/phish')}`, { redirect: 'manual' });
+    assert.strictEqual(response.status, 400, 'Missing id should fail schema validation with 400');
+  }));
 
-        expect(response.status, 'Redirect should 302').toBe(302);
+  test('caller-supplied-url-is-ignored', step(async () => {
+    const { config } = await emulator();
+    // A url param must NEVER influence the destination: fail closed
+    const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-a&url=${encodeURIComponent('https://evil.example/phish')}`, { redirect: 'manual' });
 
-        const location = new URL(response.headers.get('location'));
+    assert.strictEqual(response.status, 302, 'Redirect should 302');
 
-        expect(location.hostname, 'Location must be the stored link host, never the caller URL').toBe('shop.example');
-        expect(!response.headers.get('location').includes('evil.example'), 'Caller-supplied URL must be ignored').toBeTruthy();
-      },
-    },
+    const location = new URL(response.headers.get('location'));
 
-    {
-      name: 'vert-with-invalid-link-fails-closed',
-      timeout: 30000,
-      async run({ expect, firestore, config }) {
-        await firestore.set('verts/redirect-bad-link', {
-          id: 'redirect-bad-link',
-          enabled: true,
-          title: 'Bad Link',
-          link: 'javascript:alert(1)',
-          weight: 1,
-        });
+    assert.strictEqual(location.hostname, 'shop.example', 'Location must be the stored link host, never the caller URL');
+    assert.ok(!response.headers.get('location').includes('evil.example'), 'Caller-supplied URL must be ignored');
+  }));
 
-        const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-bad-link`, { redirect: 'manual' });
+  test('vert-with-invalid-link-fails-closed', step(async () => {
+    const { firestore, config } = await emulator();
+    await firestore.set('verts/redirect-bad-link', {
+      id: 'redirect-bad-link',
+      enabled: true,
+      title: 'Bad Link',
+      link: 'javascript:alert(1)',
+      weight: 1,
+    });
 
-        expect(response.status, 'A non-http(s) stored link should fail closed with 404').toBe(404);
-      },
-    },
+    const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-bad-link`, { redirect: 'manual' });
 
-    {
-      name: 'disabled-vert-still-redirects-to-its-own-link',
-      timeout: 30000,
-      async run({ expect, firestore, config }) {
-        // Clicks on a just-disabled vert must still resolve — it is still only
-        // ITS stored link
-        await firestore.set('verts/redirect-disabled', {
-          id: 'redirect-disabled',
-          enabled: false,
-          title: 'Disabled Vert',
-          link: 'https://disabled-shop.example/item',
-          weight: 1,
-        });
+    assert.strictEqual(response.status, 404, 'A non-http(s) stored link should fail closed with 404');
+  }));
 
-        const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-disabled`, { redirect: 'manual' });
+  test('disabled-vert-still-redirects-to-its-own-link', step(async () => {
+    const { firestore, config } = await emulator();
+    // Clicks on a just-disabled vert must still resolve, and to only
+    // ITS stored link
+    await firestore.set('verts/redirect-disabled', {
+      id: 'redirect-disabled',
+      enabled: false,
+      title: 'Disabled Vert',
+      link: 'https://disabled-shop.example/item',
+      weight: 1,
+    });
 
-        expect(response.status, 'Disabled vert should still redirect (stored link only)').toBe(302);
+    const response = await fetch(`${config.apiUrl}/omega/verts/redirect?id=redirect-disabled`, { redirect: 'manual' });
 
-        const location = new URL(response.headers.get('location'));
+    assert.strictEqual(response.status, 302, 'Disabled vert should still redirect (stored link only)');
 
-        expect(location.hostname, 'Location should be the disabled vert\'s stored link').toBe('disabled-shop.example');
-      },
-    },
-  ],
+    const location = new URL(response.headers.get('location'));
+
+    assert.strictEqual(location.hostname, 'disabled-shop.example', 'Location should be the disabled vert\'s stored link');
+  }));
 });

@@ -16,13 +16,11 @@
  * Plain-node control-flow test (no emulator, no network): the real trigger module
  * runs against the shared in-memory Firestore stand-in (_webhook-harness.js), with
  * Chargebee's credentials + HTTP call — the transport boundary — stubbed.
- *
- * Run: npx omega test backend:events/payments/webhook-refund-transaction-fallback
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { runTrigger } = require('./_webhook-harness.js');
 const Chargebee = require('../../../dist/omega/libraries/payment/providers/chargebee.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-cb-transaction-uid';
 const ORDER_ID = '5340-5340-5340';
@@ -131,54 +129,36 @@ function runRefundWithoutCreditNote({ transaction = null, calls = [] } = {}) {
   }));
 }
 
-module.exports = defineCases({
-  description: 'A Chargebee refund with no credit note records the transaction\'s amount, never null',
-  type: 'group',
-  timeout: 30000,
+describe('A Chargebee refund with no credit note records the transaction\'s amount, never null', () => {
+  test('the refund is recorded with the amount Chargebee\'s transaction carries', async () => {
+    const calls = [];
+    const { store } = await runRefundWithoutCreditNote({ calls });
+    const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
 
-  tests: [
-    {
-      name: 'the refund is recorded with the amount Chargebee\'s transaction carries',
+    assert.ok(calls.includes(`/transactions/${TRANSACTION_ID}`), 'the transaction is read back by the id the payload names: an identifier, nothing more');
+    assert.strictEqual(refund.amount, '9.99', 'the amount is Chargebee\'s record of the transaction');
+    assert.notStrictEqual(refund.amount, '999.99', 'and never the number the envelope carried');
+    assert.strictEqual(refund.currency, 'USD', 'the currency comes off the same record');
+  });
 
-      async run() {
-        const calls = [];
-        const { store } = await runRefundWithoutCreditNote({ calls });
-        const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
+  test('the purchase still reads as refunded', async () => {
+    const { store } = await runRefundWithoutCreditNote();
+    const order = store.get(`payments-orders/${ORDER_ID}`);
 
-        expect(calls.includes(`/transactions/${TRANSACTION_ID}`), 'the transaction is read back by the id the payload names — an identifier, nothing more').toBeTruthy();
-        expect(refund.amount, 'the amount is Chargebee\'s record of the transaction').toBe('9.99');
-        expect(refund.amount, 'and never the number the envelope carried').not.toBe('999.99');
-        expect(refund.currency, 'the currency comes off the same record').toBe('USD');
-      },
-    },
+    assert.strictEqual(order.unified.status, 'refunded', 'the refund lands on the purchase it reversed');
+    assert.strictEqual(order.unified.product.id, 'premium', 'which keeps its product');
+    assert.strictEqual(store.get(`payments-webhooks/${EVENT_ID}`)?.status, 'completed', 'and the event completes');
+  });
 
-    {
-      name: 'the purchase still reads as refunded',
+  test('an event naming neither a credit note nor a transaction still records no amount', async () => {
+    // Nothing to ask Chargebee about: the refund is recorded with no amount
+    // rather than with the payload's, and the gap is said out loud.
+    const calls = [];
+    const { store, logs } = await runRefundWithoutCreditNote({ transaction: false, calls });
+    const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
 
-      async run() {
-        const { store } = await runRefundWithoutCreditNote();
-        const order = store.get(`payments-orders/${ORDER_ID}`);
-
-        expect(order.unified.status, 'the refund lands on the purchase it reversed').toBe('refunded');
-        expect(order.unified.product.id, 'which keeps its product').toBe('premium');
-        expect(store.get(`payments-webhooks/${EVENT_ID}`)?.status, 'and the event completes').toBe('completed');
-      },
-    },
-
-    {
-      name: 'an event naming neither a credit note nor a transaction still records no amount',
-
-      async run() {
-        // Nothing to ask Chargebee about — the refund is recorded with no amount
-        // rather than with the payload's, and the gap is said out loud.
-        const calls = [];
-        const { store, logs } = await runRefundWithoutCreditNote({ transaction: false, calls });
-        const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
-
-        expect(!calls.some((call) => call.startsWith('/transactions/')), 'there is no id to ask about').toBeTruthy();
-        expect(refund.amount, 'an unverifiable amount is not invented').toBe(null);
-        expect(logs.join('\n'), 'and the gap is named').toMatch(/no credit note/i);
-      },
-    },
-  ],
+    assert.ok(!calls.some((call) => call.startsWith('/transactions/')), 'there is no id to ask about');
+    assert.strictEqual(refund.amount, null, 'an unverifiable amount is not invented');
+    assert.match(logs.join('\n'), /no credit note/i, 'and the gap is named');
+  });
 });

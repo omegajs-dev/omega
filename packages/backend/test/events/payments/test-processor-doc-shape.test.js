@@ -20,17 +20,15 @@
  * assertion. The route's own doc is built beside them from the SAME source the
  * route uses, so this compares two real shapes rather than one shape and a copy of
  * itself in a fixture.
- *
- * Run: npx omega test backend:events/payments/test-processor-doc-shape
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { buildAdmin, CONFIG } = require('./_webhook-harness.js');
 
 const cancelProcessor = require('../../../dist/omega/routes/payments/cancel/providers/test.js');
 const refundProcessor = require('../../../dist/omega/routes/payments/refund/providers/test.js');
 const planProcessor = require('../../../dist/omega/routes/payments/plan/providers/test.js');
 const uncancelProcessor = require('../../../dist/omega/routes/payments/uncancel/providers/test.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-doc-shape-uid';
 const RESOURCE_ID = '_test-doc-shape-sub';
@@ -108,51 +106,37 @@ const PROCESSORS = [
   ['refund (one-time)', (ctx) => refundProcessor.processOneTimeRefund({ resourceId: RESOURCE_ID, uid: UID, order: { ...order(), type: 'one-time' }, ctx })],
 ];
 
-module.exports = defineCases({
-  description: 'Test processors write the same pipeline-doc shape the webhook route does',
-  type: 'group',
-  timeout: 30000,
+describe('Test processors write the same pipeline-doc shape the webhook route does', () => {
+  test('every-processor-stamps-the-staleness-clock-the-pipeline-reads', async () => {
+    for (const [name, act] of PROCESSORS) {
+      const docs = await synthesize(act);
 
-  tests: [
-    {
-      name: 'every-processor-stamps-the-staleness-clock-the-pipeline-reads',
+      assert.strictEqual(docs.length, 1, `the ${name} processor should write exactly one pipeline doc, got ${docs.length}`);
 
-      async run() {
-        for (const [name, act] of PROCESSORS) {
-          const docs = await synthesize(act);
+      const [doc] = docs;
 
-          expect(docs.length, `the ${name} processor should write exactly one pipeline doc, got ${docs.length}`).toBe(1);
+      assert.strictEqual(typeof doc.metadata?.created?.timestampUNIX, 'number', `the ${name} processor must stamp metadata.created.timestampUNIX: it is the number the pipeline's staleness guard compares against the order`);
+      assert.strictEqual(typeof doc.metadata?.created?.timestamp, 'string', `the ${name} processor must stamp metadata.created.timestamp beside it`);
+      assert.ok('completed' in (doc.metadata || {}), `the ${name} processor must open metadata.completed, the slot the pipeline closes out`);
+      assert.strictEqual(doc.metadata.completed.timestampUNIX, null, `the ${name} processor must leave metadata.completed empty: nothing has processed yet`);
 
-          const [doc] = docs;
+      assert.strictEqual(doc.metadata.received, undefined, `the ${name} processor must not spell the arrival stamp 'received': the route calls it 'created' and the pipeline only reads that one`);
+      assert.strictEqual(doc.metadata.processed, undefined, `the ${name} processor must not spell the completion stamp 'processed': the route calls it 'completed'`);
+    }
+  });
 
-          expect(typeof doc.metadata?.created?.timestampUNIX, `the ${name} processor must stamp metadata.created.timestampUNIX — it is the number the pipeline's staleness guard compares against the order`).toBe('number');
-          expect(typeof doc.metadata?.created?.timestamp, `the ${name} processor must stamp metadata.created.timestamp beside it`).toBe('string');
-          expect('completed' in (doc.metadata || {}), `the ${name} processor must open metadata.completed, the slot the pipeline closes out`).toBeTruthy();
-          expect(doc.metadata.completed.timestampUNIX, `the ${name} processor must leave metadata.completed empty — nothing has processed yet`).toBe(null);
+  test('every-processor-writes-the-rest-of-the-envelope-the-pipeline-needs', async () => {
+    for (const [name, act] of PROCESSORS) {
+      const [doc] = await synthesize(act);
 
-          expect(doc.metadata.received, `the ${name} processor must not spell the arrival stamp 'received' — the route calls it 'created' and the pipeline only reads that one`).toBe(undefined);
-          expect(doc.metadata.processed, `the ${name} processor must not spell the completion stamp 'processed' — the route calls it 'completed'`).toBe(undefined);
-        }
-      },
-    },
-
-    {
-      name: 'every-processor-writes-the-rest-of-the-envelope-the-pipeline-needs',
-
-      async run() {
-        for (const [name, act] of PROCESSORS) {
-          const [doc] = await synthesize(act);
-
-          expect(doc.provider, `the ${name} processor's doc names the provider whose library the pipeline loads`).toBe('test');
-          expect(doc.status, `the ${name} processor's doc must be pending — the trigger short-circuits on anything else`).toBe('pending');
-          expect(doc.owner, `the ${name} processor's doc carries the owner the event is about`).toBe(UID);
-          expect(doc.error, `the ${name} processor's doc opens with no error`).toBe(null);
-          expect(doc.event?.type, `the ${name} processor's doc names an event type`).toBeTruthy();
-          expect(doc.event?.category, `the ${name} processor's doc names a category — the pipeline throws without one`).toBeTruthy();
-          expect(doc.event?.resourceId, `the ${name} processor's doc names the resource the event is about`).toBeTruthy();
-          expect(doc.raw?.type, `the ${name} processor's envelope and its parsed event must name the same event`).toBe(doc.event.type);
-        }
-      },
-    },
-  ],
+      assert.strictEqual(doc.provider, 'test', `the ${name} processor's doc names the provider whose library the pipeline loads`);
+      assert.strictEqual(doc.status, 'pending', `the ${name} processor's doc must be pending: the trigger short-circuits on anything else`);
+      assert.strictEqual(doc.owner, UID, `the ${name} processor's doc carries the owner the event is about`);
+      assert.strictEqual(doc.error, null, `the ${name} processor's doc opens with no error`);
+      assert.ok(doc.event?.type, `the ${name} processor's doc names an event type`);
+      assert.ok(doc.event?.category, `the ${name} processor's doc names a category: the pipeline throws without one`);
+      assert.ok(doc.event?.resourceId, `the ${name} processor's doc names the resource the event is about`);
+      assert.strictEqual(doc.raw?.type, doc.event.type, `the ${name} processor's envelope and its parsed event must name the same event`);
+    }
+  });
 });

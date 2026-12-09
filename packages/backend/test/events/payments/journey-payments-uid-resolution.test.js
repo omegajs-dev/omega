@@ -14,121 +14,111 @@
  * Product-agnostic: resolves the first paid product from config.payment.products
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Payment journey: webhook without uid → UID resolved from fetched resource',
-  type: 'suite',
-  timeout: 30000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+describe('Payment journey: webhook without uid → UID resolved from fetched resource', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      name: 'setup-paid-subscription',
-      async run({ accounts, firestore, expect, state, config, http, waitFor, skip, payments }) {
-        const uid = accounts['journey-payments-uid-resolution'].uid;
+  test('setup-paid-subscription', step(async (t) => {
+    const { http, accounts, firestore, config, payments } = await emulator();
+    const uid = accounts['journey-payments-uid-resolution'].uid;
 
-        // Resolve a paid product with a monthly price. If the brand has none configured,
-        // skip the entire journey — this is a config-gap, not a code failure.
-        const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices?.monthly);
-        if (!paidProduct) {
-          skip('No paid product with monthly price configured in this brand');
-        }
+    // Resolve a paid product with a monthly price. If the brand has none configured,
+    // skip the entire journey: this is a config-gap, not a code failure.
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices?.monthly);
+    if (!paidProduct) {
+      return t.skip('No paid product with monthly price configured in this brand');
+    }
 
-        state.uid = uid;
-        state.paidProductId = paidProduct.id;
-        state.product = payments.products[paidProduct.id];
-        // Create subscription via test intent
-        const response = await http.as('journey-payments-uid-resolution').post('omega/payments/intent', {
-          provider: 'test',
-          productId: paidProduct.id,
-          frequency: state.product.frequency,
-        });
-        expect(response, 'Intent should succeed').toBeSuccess();
-        state.orderId = response.data.orderId;
+    state.uid = uid;
+    state.paidProductId = paidProduct.id;
+    state.product = payments.products[paidProduct.id];
+    // Create subscription via test intent
+    const response = await http.as('journey-payments-uid-resolution').post('omega/payments/intent', {
+      provider: 'test',
+      productId: paidProduct.id,
+      frequency: state.product.frequency,
+    });
+    assertSuccess(response, 'Intent should succeed');
+    state.orderId = response.data.orderId;
 
-        // Wait for subscription to activate
-        await waitFor(async () => {
-          const userDoc = await firestore.get(`users/${uid}`);
-          return userDoc?.subscription?.product?.id === paidProduct.id
-            && userDoc?.subscription?.status === 'active';
-        }, 15000, 500);
+    // Wait for subscription to activate
+    await t.waitFor(async () => {
+      const userDoc = await firestore.get(`users/${uid}`);
+      assert.ok(userDoc?.subscription?.product?.id === paidProduct.id
+        && userDoc?.subscription?.status === 'active');
+    }, { timeout: 15000, interval: 500 });
 
-        const userDoc = await firestore.get(`users/${uid}`);
-        state.subscriptionId = userDoc.subscription.payment.resourceId;
+    const userDoc = await firestore.get(`users/${uid}`);
+    state.subscriptionId = userDoc.subscription.payment.resourceId;
 
-        expect(state.subscriptionId, 'Subscription resource ID should exist').toBeTruthy();
+    assert.ok(state.subscriptionId, 'Subscription resource ID should exist');
+  }));
+
+  test('send-webhook-without-uid', step(async () => {
+    const { http, config, payments } = await emulator();
+    // Send a subscription update webhook WITHOUT uid in metadata
+    // The test provider's fetchResource() will look up payments-orders by resourceId
+    // and reconstruct a Stripe-shaped subscription that includes metadata.uid
+    // Then library.getUid() extracts uid from the fetched resource
+    const futureDate = new Date();
+    futureDate.setMonth(futureDate.getMonth() + 1);
+
+    state.noUidEventId = `_test-evt-journey-uid-resolve-${Date.now()}`;
+
+    const response = await http.as('none').post(`omega/payments/webhook?provider=test&key=${config.webhookKey}`, {
+      id: state.noUidEventId,
+      type: 'customer.subscription.updated',
+      data: {
+        object: {
+          id: state.subscriptionId,
+          object: 'subscription',
+          status: 'active',
+          // NO metadata.uid: this is the key part of the test
+          metadata: {},
+          cancel_at_period_end: true,
+          cancel_at: Math.floor(futureDate.getTime() / 1000),
+          canceled_at: null,
+          current_period_end: Math.floor(futureDate.getTime() / 1000),
+          current_period_start: Math.floor(Date.now() / 1000),
+          start_date: Math.floor(Date.now() / 1000) - 86400 * 30,
+          trial_start: null,
+          trial_end: null,
+          plan: { product: payments.stripeProductIds[state.paidProductId], interval: state.product.interval },
+        },
       },
-    },
+    });
 
-    {
-      name: 'send-webhook-without-uid',
-      async run({ http, expect, state, config, payments }) {
-        // Send a subscription update webhook WITHOUT uid in metadata
-        // The test provider's fetchResource() will look up payments-orders by resourceId
-        // and reconstruct a Stripe-shaped subscription that includes metadata.uid
-        // Then library.getUid() extracts uid from the fetched resource
-        const futureDate = new Date();
-        futureDate.setMonth(futureDate.getMonth() + 1);
+    assertSuccess(response, 'Webhook should be accepted (even without uid)');
+  }));
 
-        state.noUidEventId = `_test-evt-journey-uid-resolve-${Date.now()}`;
+  test('uid-resolved-and-webhook-completed', step(async (t) => {
+    const { firestore } = await emulator();
+    // Wait for the webhook to be processed
+    await t.waitFor(async () => {
+      const doc = await firestore.get(`payments-webhooks/${state.noUidEventId}`);
+      assert.ok(doc?.status === 'completed' || doc?.status === 'failed');
+    }, { timeout: 15000, interval: 500 });
 
-        const response = await http.as('none').post(`omega/payments/webhook?provider=test&key=${config.webhookKey}`, {
-          id: state.noUidEventId,
-          type: 'customer.subscription.updated',
-          data: {
-            object: {
-              id: state.subscriptionId,
-              object: 'subscription',
-              status: 'active',
-              // NO metadata.uid — this is the key part of the test
-              metadata: {},
-              cancel_at_period_end: true,
-              cancel_at: Math.floor(futureDate.getTime() / 1000),
-              canceled_at: null,
-              current_period_end: Math.floor(futureDate.getTime() / 1000),
-              current_period_start: Math.floor(Date.now() / 1000),
-              start_date: Math.floor(Date.now() / 1000) - 86400 * 30,
-              trial_start: null,
-              trial_end: null,
-              plan: { product: payments.stripeProductIds[state.paidProductId], interval: state.product.interval },
-            },
-          },
-        });
+    const webhookDoc = await firestore.get(`payments-webhooks/${state.noUidEventId}`);
 
-        expect(response, 'Webhook should be accepted (even without uid)').toBeSuccess();
-      },
-    },
+    // Core assertions: UID was resolved from the fetched resource
+    assert.strictEqual(webhookDoc.status, 'completed', 'Webhook should complete (not fail due to missing UID)');
+    assert.strictEqual(webhookDoc.owner, state.uid, 'Owner should be resolved to the correct UID');
+    assert.strictEqual(webhookDoc.orderId, state.orderId, 'Order ID should match');
 
-    {
-      name: 'uid-resolved-and-webhook-completed',
-      async run({ firestore, expect, state, waitFor }) {
-        // Wait for the webhook to be processed
-        await waitFor(async () => {
-          const doc = await firestore.get(`payments-webhooks/${state.noUidEventId}`);
-          return doc?.status === 'completed' || doc?.status === 'failed';
-        }, 15000, 500);
+    // Transition should be cancellation-requested (we sent cancel_at_period_end: true)
+    assert.strictEqual(webhookDoc.transition, 'cancellation-requested', 'Transition should be cancellation-requested');
+  }));
 
-        const webhookDoc = await firestore.get(`payments-webhooks/${state.noUidEventId}`);
+  test('subscription-updated-correctly', step(async () => {
+    const { firestore } = await emulator();
+    const userDoc = await firestore.get(`users/${state.uid}`);
 
-        // Core assertions: UID was resolved from the fetched resource
-        expect(webhookDoc.status, 'Webhook should complete (not fail due to missing UID)').toBe('completed');
-        expect(webhookDoc.owner, 'Owner should be resolved to the correct UID').toBe(state.uid);
-        expect(webhookDoc.orderId, 'Order ID should match').toBe(state.orderId);
-
-        // Transition should be cancellation-requested (we sent cancel_at_period_end: true)
-        expect(webhookDoc.transition, 'Transition should be cancellation-requested').toBe('cancellation-requested');
-      },
-    },
-
-    {
-      name: 'subscription-updated-correctly',
-      async run({ firestore, expect, state }) {
-        const userDoc = await firestore.get(`users/${state.uid}`);
-
-        // The webhook should have updated the user doc even though uid wasn't in the webhook metadata
-        expect(userDoc.subscription.status, 'Status should still be active').toBe('active');
-        expect(userDoc.subscription.cancellation.pending, 'Cancellation should be pending').toBe(true);
-        expect(userDoc.subscription.product.id, `Product should be ${state.paidProductId}`).toBe(state.paidProductId);
-      },
-    },
-  ],
+    // The webhook should have updated the user doc even though uid wasn't in the webhook metadata
+    assert.strictEqual(userDoc.subscription.status, 'active', 'Status should still be active');
+    assert.strictEqual(userDoc.subscription.cancellation.pending, true, 'Cancellation should be pending');
+    assert.strictEqual(userDoc.subscription.product.id, state.paidProductId, `Product should be ${state.paidProductId}`);
+  }));
 });

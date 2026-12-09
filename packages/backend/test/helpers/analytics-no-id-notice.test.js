@@ -9,53 +9,18 @@
  *
  * The only stand-in here is `console` (the sink the logger writes to); the Omega instance
  * and ctx are the real booted ones, and the module under test is the real one.
- *
- * Run: npx omega test framework:helpers/analytics-no-id-notice
  */
 
 const Analytics = require('../../dist/omega/services/analytics.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, withEnv, captureConsole } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
 
-// Record every console call the thunk makes, restoring console afterward.
-function withConsoleRecorder(fn) {
-  const calls = { log: [], debug: [], error: [] };
-  const original = { log: console.log, debug: console.debug, error: console.error };
-
-  console.log = (...args) => calls.log.push(args);
-  console.debug = (...args) => calls.debug.push(args);
-  console.error = (...args) => calls.error.push(args);
-
-  try {
-    fn();
-    return calls;
-  } finally {
-    console.log = original.log;
-    console.debug = original.debug;
-    console.error = original.error;
-  }
-}
+// The console methods a case records, by their raw arguments.
+const RECORDED = ['log', 'debug', 'error'];
 
 // Run the thunk with the debug switch in a known state — the logger reads it live.
-function withDebug(value, fn) {
-  const saved = process.env.OMEGA_DEBUG;
-
-  if (value === undefined) {
-    delete process.env.OMEGA_DEBUG;
-  } else {
-    process.env.OMEGA_DEBUG = value;
-  }
-
-  try {
-    return fn();
-  } finally {
-    if (saved === undefined) {
-      delete process.env.OMEGA_DEBUG;
-    } else {
-      process.env.OMEGA_DEBUG = saved;
-    }
-  }
-}
+const withDebug = (value, fn) => withEnv({ OMEGA_DEBUG: value }, fn);
 
 // Run the thunk with the brand's GA4 id off — the real config object, restored
 // after, the same way the logging suite swaps the real environment.
@@ -78,70 +43,56 @@ function withoutAnalyticsId(omega, fn) {
 
 const NOTICE = 'analytics(): Not initializing because missing analyticsId';
 
-module.exports = defineCases({
-  description: 'analytics(): the missing-analyticsId notice is debug-level',
-  type: 'group',
+describe('analytics(): the missing-analyticsId notice is debug-level', () => {
+  test('the-notice-is-silent-on-a-normal-run', async (t) => {
+    const { omega } = await emulator();
+    const ctx = new Context(omega, {}, { functionName: 'analytics-gate' });
 
-  tests: [
-    {
-      name: 'the-notice-is-silent-on-a-normal-run',
-      run: async ({ expect, omega }) => {
-        const ctx = new Context(omega, {}, { functionName: 'analytics-gate' });
+    const calls = captureConsole(t, RECORDED, { raw: true });
+    withDebug(undefined, () => {
+      withoutAnalyticsId(omega, () => {
+        new Analytics(ctx);
+        new Analytics(ctx);
+      });
+    });
 
-        const calls = withConsoleRecorder(() => {
-          withDebug(undefined, () => {
-            withoutAnalyticsId(omega, () => {
-              new Analytics(ctx);
-              new Analytics(ctx);
-            });
-          });
-        });
+    const notices = [...calls.log, ...calls.debug].filter((args) => args[1] === NOTICE);
 
-        const notices = [...calls.log, ...calls.debug].filter((args) => args[1] === NOTICE);
+    assert.strictEqual(notices.length, 0, `the notice should be quiet by default, got ${notices.length}`);
+  });
 
-        expect(notices.length, `the notice should be quiet by default, got ${notices.length}`).toBe(0);
-      },
-    },
+  test('the-notice-is-there-with-omega-debug', async (t) => {
+    const { omega } = await emulator();
+    const ctx = new Context(omega, {}, { functionName: 'analytics-gate' });
 
-    {
-      name: 'the-notice-is-there-with-omega-debug',
-      run: async ({ expect, omega }) => {
-        const ctx = new Context(omega, {}, { functionName: 'analytics-gate' });
+    const calls = captureConsole(t, RECORDED, { raw: true });
+    withDebug('1', () => {
+      withoutAnalyticsId(omega, () => {
+        new Analytics(ctx);
+        new Analytics(ctx);
+      });
+    });
 
-        const calls = withConsoleRecorder(() => {
-          withDebug('1', () => {
-            withoutAnalyticsId(omega, () => {
-              new Analytics(ctx);
-              new Analytics(ctx);
-            });
-          });
-        });
+    // No latch: with the gate open you asked for every occurrence.
+    const notices = calls.debug.filter((args) => args[1] === NOTICE);
 
-        // No latch: with the gate open you asked for every occurrence.
-        const notices = calls.debug.filter((args) => args[1] === NOTICE);
+    assert.strictEqual(notices.length, 2, `each construction should report under OMEGA_DEBUG, got ${notices.length}`);
+    assert.strictEqual(calls.log.filter((args) => args[1] === NOTICE).length, 0, 'the notice must not ride the log level');
+  });
 
-        expect(notices.length, `each construction should report under OMEGA_DEBUG, got ${notices.length}`).toBe(2);
-        expect(calls.log.filter((args) => args[1] === NOTICE).length, 'the notice must not ride the log level').toBe(0);
-      },
-    },
+  test('the-quiet-construction-still-skips-analytics', async (t) => {
+    const { omega } = await emulator();
+    const ctx = new Context(omega, {}, { functionName: 'analytics-gate' });
 
-    {
-      name: 'the-quiet-construction-still-skips-analytics',
-      run: async ({ expect, omega }) => {
-        const ctx = new Context(omega, {}, { functionName: 'analytics-gate' });
+    let analytics;
 
-        let analytics;
+    captureConsole(t, RECORDED, { raw: true });
+    withDebug(undefined, () => {
+      withoutAnalyticsId(omega, () => {
+        analytics = new Analytics(ctx);
+      });
+    });
 
-        withConsoleRecorder(() => {
-          withDebug(undefined, () => {
-            withoutAnalyticsId(omega, () => {
-              analytics = new Analytics(ctx);
-            });
-          });
-        });
-
-        expect(analytics.initialized, 'a missing analyticsId must still skip initialization').toBe(false);
-      },
-    },
-  ],
+    assert.strictEqual(analytics.initialized, false, 'a missing analyticsId must still skip initialization');
+  });
 });

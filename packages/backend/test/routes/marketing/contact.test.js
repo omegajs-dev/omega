@@ -5,406 +5,326 @@
  * Set TEST_EXTENDED_MODE=true to run tests against real SendGrid/Beehiiv APIs
  * (requires SENDGRID_API_KEY and BEEHIIV_API_KEY env vars)
  */
-
-// Test email patterns - look like real emails but +bem suffix identifies them for cleanup.
-// Names should be inferred by AI from the email local part.
-//
-// Fixed test domain (`itwcreativeworks.com`) — deterministic across brands (using the
-// running brand's domain caused cross-brand state divergence in SendGrid/Beehiiv and
-// non-deterministic company inference), and we control it: mailbox verdicts are stable
-// and any double-opt-in email lands on our own domain. Was `acme.com`, but the AI now
-// treats that domain as a placeholder (empty names, confidence 0), breaking inference.
-//
-// `valid`: use a name that won't be flagged as fictional/placeholder by the AI prompt.
-// (The infer-contact prompt rejects fictional names — e.g. "rachel.greene" sometimes
-// matches the Friends character and returns empty. Use a more anonymous name.)
-//
-// `invalid`: must reach the mailbox verification check (so previous checks all pass — must
-// NOT start with "test"/"example" which are in BLOCKED_LOCAL_PATTERNS, NOT be on
-// a corporate/disposable domain). Real-looking name on a real domain with no actual
-// mailbox there is the safest pick.
-
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 const { MARKETING_RATE_LIMIT } = require('../../../dist/omega/libraries/rate-limits.js');
+
+// Test email patterns: real-looking addresses whose +bem suffix marks them for
+// cleanup, on one fixed domain we control, so the AI's name inference and the
+// mailbox verdicts are the same in every brand. `valid` uses a name the AI does
+// not read as fictional; `invalid` passes every earlier check to reach mailbox verification.
 const TEST_DOMAIN = 'itwcreativeworks.com';
 const TEST_EMAILS = {
   valid: () => `sarah.martinez+bem@${TEST_DOMAIN}`,         // Should infer: Sarah Martinez
-  invalid: () => `nonexistent.user+bem@${TEST_DOMAIN}`,     // No such mailbox — mailbox verification should flag as invalid
+  invalid: () => `nonexistent.user+bem@${TEST_DOMAIN}`,     // No such mailbox: mailbox verification should flag as invalid
 };
 
-module.exports = defineCases({
-  description: 'Marketing contact (POST add + DELETE remove)',
-  type: 'group',
-  tests: [
-    // --- POST /marketing/contact tests ---
+describe('Marketing contact (POST add + DELETE remove)', () => {
+  const state = {};
 
-    // Test 1: Admin can add valid email (with real provider calls if TEST_EXTENDED_MODE is set)
-    {
-      name: 'add-admin-valid-email-succeeds',
-      auth: 'admin',
-      timeout: 30000,
+  // --- POST /marketing/contact tests ---
+  // Test 1: Admin can add valid email (with real provider calls if TEST_EXTENDED_MODE is set)
+  test('add-admin-valid-email-succeeds', async (t) => {
+    const { config } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    t.after(async () => {
+      // Only cleanup if TEST_EXTENDED_MODE is set and contacts were added
+      if (!process.env.TEST_EXTENDED_MODE || !state.testEmail) {
+        return;
+      }
 
-      async run({ http, expect, state, config }) {
-        const testEmail = TEST_EMAILS.valid();
-        state.testEmail = testEmail;
+      console.log(`Cleaning up test contact: ${state.testEmail}`);
 
-        const response = await http.post('omega/marketing/contact', {
-          email: testEmail,
-          source: 'backend-test',
-          // skipValidation bypasses the mailbox verification check — the test email
-          // doesn't have a real mailbox so the provider (correctly) marks it as not
-          // deliverable. We're testing the route flow, not the deliverability check itself.
-          skipValidation: true,
-          // No firstName/lastName - should be inferred as "Rachel Greene"
-        });
+      const result = await http.delete('omega/marketing/contact', {
+        email: state.testEmail,
+      });
+      console.log('Cleanup result:', result.data);
+    });
 
-        expect(response, 'Add marketing contact should succeed for admin').toBeSuccess();
-        expect(response, 'Response should contain success').toHaveProperty('data.success');
-        expect(response, 'success should be true').toHaveProperty('data.success', true);
+    const testEmail = TEST_EMAILS.valid();
+    state.testEmail = testEmail;
 
-        // Admin gets detailed response
-        expect(response, 'Admin response should contain providers').toHaveProperty('data.providers');
+    const response = await http.post('omega/marketing/contact', {
+      email: testEmail,
+      source: 'backend-test',
+      // skipValidation bypasses the mailbox verification check: the test email
+      // doesn't have a real mailbox so the provider (correctly) marks it as not
+      // deliverable. We're testing the route flow, not the deliverability check itself.
+      skipValidation: true,
+      // No firstName/lastName - should be inferred as "Rachel Greene"
+    });
 
-        // If TEST_EXTENDED_MODE is set, verify provider results
-        if (process.env.TEST_EXTENDED_MODE) {
-          const providers = response.data.providers || {};
+    assertSuccess(response, 'Add marketing contact should succeed for admin');
+    assert.notStrictEqual(response.data.success, undefined, 'Response should contain success');
+    assert.strictEqual(response.data.success, true, 'success should be true');
 
-          if (process.env.SENDGRID_API_KEY) {
-            expect(response, 'Should have SendGrid result').toHaveProperty('data.providers.campaigns');
-            if (providers.campaigns?.success) {
-              state.sendgridAdded = true;
-            } else {
-              // Log error for debugging but don't fail - could be list matching issue
-              console.log('SendGrid result:', providers.campaigns);
-            }
-          }
+    // Admin gets detailed response
+    assert.notStrictEqual(response.data.providers, undefined, 'Admin response should contain providers');
 
-          if (process.env.BEEHIIV_API_KEY && config.marketing?.newsletter?.providers?.beehiiv?.publicationId) {
-            expect(response, 'Should have Beehiiv result').toHaveProperty('data.providers.newsletter');
-            if (providers.newsletter?.success) {
-              state.beehiivAdded = true;
-            } else {
-              console.log('Beehiiv result:', providers.newsletter);
-            }
-          }
+    // If TEST_EXTENDED_MODE is set, verify provider results
+    if (process.env.TEST_EXTENDED_MODE) {
+      const providers = response.data.providers || {};
+
+      if (process.env.SENDGRID_API_KEY) {
+        assert.notStrictEqual(response.data.providers.campaigns, undefined, 'Should have SendGrid result');
+        if (providers.campaigns?.success) {
+          state.sendgridAdded = true;
+        } else {
+          // Log error for debugging but don't fail - could be list matching issue
+          console.log('SendGrid result:', providers.campaigns);
         }
-      },
+      }
 
-      async cleanup({ state, http }) {
-        // Only cleanup if TEST_EXTENDED_MODE is set and contacts were added
-        if (!process.env.TEST_EXTENDED_MODE || !state.testEmail) {
-          return;
+      if (process.env.BEEHIIV_API_KEY && config.marketing?.newsletter?.providers?.beehiiv?.publicationId) {
+        assert.notStrictEqual(response.data.providers.newsletter, undefined, 'Should have Beehiiv result');
+        if (providers.newsletter?.success) {
+          state.beehiivAdded = true;
+        } else {
+          console.log('Beehiiv result:', providers.newsletter);
         }
+      }
+    }
+  });
 
-        console.log(`Cleaning up test contact: ${state.testEmail}`);
+  // Test 2: Invalid email format rejected
+  test('add-invalid-email-format-rejected', async () => {
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/marketing/contact', {
+      email: 'not-a-valid-email',
+      source: 'backend-test',
+    });
 
-        const result = await http.delete('omega/marketing/contact', {
-          email: state.testEmail,
-        });
-        console.log('Cleanup result:', result.data);
-      },
-    },
+    assertError(response, 400, 'Invalid email format should return 400');
+  });
 
-    // Test 2: Invalid email format rejected
-    {
-      name: 'add-invalid-email-format-rejected',
-      auth: 'admin',
-      timeout: 15000,
+  // Test 3: Missing email rejected
+  test('add-missing-email-rejected', async () => {
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/marketing/contact', {
+      firstName: 'Test',
+      source: 'backend-test',
+    });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/marketing/contact', {
-          email: 'not-a-valid-email',
-          source: 'backend-test',
-        });
+    assertError(response, 400, 'Missing email should return 400');
+  });
 
-        expect(response, 'Invalid email format should return 400').toBeError(400);
-      },
-    },
+  // Test 4: Disposable email rejected
+  test('add-disposable-email-rejected', async () => {
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/marketing/contact', {
+      email: 'test@mailinator.com',
+      source: 'backend-test',
+    });
 
-    // Test 3: Missing email rejected
-    {
-      name: 'add-missing-email-rejected',
-      auth: 'admin',
-      timeout: 15000,
+    assertError(response, 400, 'Disposable email should return 400');
+  });
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/marketing/contact', {
-          firstName: 'Test',
-          source: 'backend-test',
-        });
+  // Test 5: Name inferred from email (AI only: requires extended mode)
+  test('add-name-inferred-from-email', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE not set (AI inference requires OPENAI_API_KEY)' : false }, async (t) => {
+    const http = (await emulator()).http.as('admin');
+    t.after(async () => {
+      if (!process.env.TEST_EXTENDED_MODE || !state.testEmail) {
+        return;
+      }
 
-        expect(response, 'Missing email should return 400').toBeError(400);
-      },
-    },
+      await http.delete('omega/marketing/contact', { email: state.testEmail });
+    });
 
-    // Test 4: Disposable email rejected
-    {
-      name: 'add-disposable-email-rejected',
-      auth: 'admin',
-      timeout: 15000,
+    // Use valid email without providing name - should infer "Rachel Greene"
+    const testEmail = TEST_EMAILS.valid();
+    state.testEmail = testEmail;
 
-      async run({ http, expect }) {
-        const response = await http.post('omega/marketing/contact', {
-          email: 'test@mailinator.com',
-          source: 'backend-test',
-        });
+    const response = await http.post('omega/marketing/contact', {
+      email: testEmail,
+      source: 'backend-test',
+      // No firstName/lastName - should be inferred
+      // skipValidation bypasses the mailbox verification check: this test's concern
+      // is AI name inference (which runs after validation); without it the mailbox
+      // check 400s the fabricated address before the inference asserts run.
+      skipValidation: true,
+    });
 
-        expect(response, 'Disposable email should return 400').toBeError(400);
-      },
-    },
+    assertSuccess(response, 'Add marketing contact should succeed');
 
-    // Test 5: Name inferred from email (AI only — requires extended mode)
-    {
-      name: 'add-name-inferred-from-email',
-      skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE not set (AI inference requires OPENAI_API_KEY)' : false,
-      auth: 'admin',
-      timeout: 30000,
+    // Check name was inferred
+    assert.notStrictEqual(response.data.nameInferred, undefined, 'Should have nameInferred');
+    assert.ok(response.data.nameInferred.firstName || response.data.nameInferred.lastName, 'Name should be inferred from email');
+    assert.ok('method' in response.data.nameInferred, 'Should include inference method');
 
-      async run({ http, expect, state }) {
-        // Use valid email without providing name - should infer "Rachel Greene"
-        const testEmail = TEST_EMAILS.valid();
-        state.testEmail = testEmail;
+    // Track if providers were called
+    if (process.env.TEST_EXTENDED_MODE) {
+      state.sendgridAdded = response.data?.providers?.campaigns?.success;
+      state.beehiivAdded = response.data?.providers?.newsletter?.success;
+    }
+  });
 
-        const response = await http.post('omega/marketing/contact', {
-          email: testEmail,
-          source: 'backend-test',
-          // No firstName/lastName - should be inferred
-          // skipValidation bypasses the mailbox verification check — this test's concern
-          // is AI name inference (which runs after validation); without it the mailbox
-          // check 400s the fabricated address before the inference asserts run.
-          skipValidation: true,
-        });
+  // Test 6: Admin can skip validation (use disposable domain but skip check)
+  test('add-admin-skip-validation', async (t) => {
+    const http = (await emulator()).http.as('admin');
+    t.after(async () => {
+      if (!process.env.TEST_EXTENDED_MODE || !state.testEmail) {
+        return;
+      }
 
-        expect(response, 'Add marketing contact should succeed').toBeSuccess();
+      await http.delete('omega/marketing/contact', { email: state.testEmail });
+    });
 
-        // Check name was inferred
-        expect(response, 'Should have nameInferred').toHaveProperty('data.nameInferred');
-        expect(response.data.nameInferred.firstName || response.data.nameInferred.lastName, 'Name should be inferred from email').toBeTruthy();
-        expect(response.data.nameInferred, 'Should include inference method').toHaveProperty('method');
+    // Use disposable domain - normally blocked, but skipValidation bypasses
+    const testEmail = 'rachel.greene+bem@mailinator.com';
+    state.testEmail = testEmail;
 
-        // Track if providers were called
-        if (process.env.TEST_EXTENDED_MODE) {
-          state.sendgridAdded = response.data?.providers?.campaigns?.success;
-          state.beehiivAdded = response.data?.providers?.newsletter?.success;
-        }
-      },
+    const response = await http.post('omega/marketing/contact', {
+      email: testEmail,
+      source: 'backend-test',
+      skipValidation: true,
+    });
 
-      async cleanup({ state, http }) {
-        if (!process.env.TEST_EXTENDED_MODE || !state.testEmail) {
-          return;
-        }
+    // Should succeed because validation was skipped
+    assertSuccess(response, 'Add marketing contact with skipValidation should succeed');
 
-        await http.delete('omega/marketing/contact', { email: state.testEmail });
-      },
-    },
+    if (process.env.TEST_EXTENDED_MODE) {
+      state.sendgridAdded = response.data?.providers?.campaigns?.success;
+      state.beehiivAdded = response.data?.providers?.newsletter?.success;
+    }
+  });
 
-    // Test 6: Admin can skip validation (use disposable domain but skip check)
-    {
-      name: 'add-admin-skip-validation',
-      auth: 'admin',
-      timeout: 30000,
+  // Test 7: Mailbox verification (only runs if TEST_EXTENDED_MODE and a mailbox API key are set)
+  test('add-mailbox-validation', { skip: !process.env.TEST_EXTENDED_MODE || !(process.env.NEVERBOUNCE_API_KEY || process.env.ZEROBOUNCE_API_KEY)
+    ? 'TEST_EXTENDED_MODE or mailbox API key not set'
+    : false }, async (t) => {
+    const http = (await emulator()).http.as('admin');
+    t.after(async () => {
+      if (!state.testEmail) {
+        return;
+      }
 
-      async run({ http, expect, state }) {
-        // Use disposable domain - normally blocked, but skipValidation bypasses
-        const testEmail = 'rachel.greene+bem@mailinator.com';
-        state.testEmail = testEmail;
+      await http.delete('omega/marketing/contact', { email: state.testEmail });
+    });
 
-        const response = await http.post('omega/marketing/contact', {
-          email: testEmail,
-          source: 'backend-test',
-          skipValidation: true,
-        });
+    const testEmail = TEST_EMAILS.valid();
+    state.testEmail = testEmail;
 
-        // Should succeed because validation was skipped
-        expect(response, 'Add marketing contact with skipValidation should succeed').toBeSuccess();
+    const response = await http.post('omega/marketing/contact', {
+      email: testEmail,
+      source: 'backend-test',
+    });
 
-        if (process.env.TEST_EXTENDED_MODE) {
-          state.sendgridAdded = response.data?.providers?.campaigns?.success;
-          state.beehiivAdded = response.data?.providers?.newsletter?.success;
-        }
-      },
+    // Outcome A: the provider rejected the fabricated mailbox → admin 400. Every
+    // earlier check passes for this address, so the generic validation-failed 400
+    // proves the paid mailbox pipeline ran and rejected; nothing was added.
+    if (response.status === 400) {
+      assert.ok(response.error?.includes('Email validation failed'), `400 should be the validation-failed branch, got: ${response.error}`);
 
-      async cleanup({ state, http }) {
-        if (!process.env.TEST_EXTENDED_MODE || !state.testEmail) {
-          return;
-        }
+      if (response.error.includes('(dns)')) {
+        return t.skip('Transient DNS failure: mailbox check never ran');
+      }
 
-        await http.delete('omega/marketing/contact', { email: state.testEmail });
-      },
-    },
+      assert.ok(response.error.includes('(mailbox)'), `Failed check should be mailbox, got: ${response.error}`);
+      return;
+    }
 
-    // Test 7: Mailbox verification (only runs if TEST_EXTENDED_MODE and a mailbox API key are set)
-    {
-      name: 'add-mailbox-validation',
-      auth: 'admin',
-      timeout: 30000,
-      skip: !process.env.TEST_EXTENDED_MODE || !(process.env.NEVERBOUNCE_API_KEY || process.env.ZEROBOUNCE_API_KEY)
-        ? 'TEST_EXTENDED_MODE or mailbox API key not set'
-        : false,
+    // Outcome B: provider accepted (valid/catch-all/unknown) or failed open.
+    assertSuccess(response, 'Add marketing contact should succeed');
 
-      async run({ http, expect, state, skip }) {
-        const testEmail = TEST_EMAILS.valid();
-        state.testEmail = testEmail;
+    // Check that validation info is included
+    assert.notStrictEqual(response.data.validation, undefined, 'Response should contain validation');
+    assert.notStrictEqual(response.data.validation.checks, undefined, 'Validation should contain checks');
 
-        const response = await http.post('omega/marketing/contact', {
-          email: testEmail,
-          source: 'backend-test',
-        });
+    // Mailbox check should be in checks when key is set
+    assert.notStrictEqual(response.data.validation.checks.mailbox, undefined, 'Should have mailbox check');
 
-        // Outcome A: the provider rejected the fabricated mailbox → admin 400. Every
-        // earlier check passes deterministically for this address (format/localPart/
-        // disposable/corporate return their own dedicated messages, typo can't match,
-        // and the domain has real MX), so reaching the generic validation-failed 400
-        // proves the paid mailbox pipeline ran and rejected. Nothing was added, so
-        // cleanup is a no-op.
-        if (response.status === 400) {
-          expect(response.error?.includes('Email validation failed'), `400 should be the validation-failed branch, got: ${response.error}`).toBeTruthy();
+    const mbResult = response.data.validation.checks.mailbox;
 
-          if (response.error.includes('(dns)')) {
-            skip('Transient DNS failure — mailbox check never ran');
-          }
+    // Provider errors fail open as { valid: true, error, provider } with NO status
+    // field: out of credits, bad key, timeouts. Nothing assertable; skip.
+    if (mbResult.error) {
+      return t.skip(`Mailbox verification unavailable: ${mbResult.error}`);
+    }
 
-          expect(response.error.includes('(mailbox)'), `Failed check should be mailbox, got: ${response.error}`).toBeTruthy();
-          return;
-        }
+    assert.ok('status' in mbResult, 'Mailbox check should return status');
 
-        // Outcome B: provider accepted (valid/catch-all/unknown) or failed open.
-        expect(response, 'Add marketing contact should succeed').toBeSuccess();
+    state.sendgridAdded = response.data?.providers?.campaigns?.success;
+    state.beehiivAdded = response.data?.providers?.newsletter?.success;
+  });
 
-        // Check that validation info is included
-        expect(response, 'Response should contain validation').toHaveProperty('data.validation');
-        expect(response, 'Validation should contain checks').toHaveProperty('data.validation.checks');
+  // Test 9: Mailbox verification rejects invalid email (only runs if TEST_EXTENDED_MODE and a mailbox API key are set)
+  test('add-mailbox-rejects-invalid', { skip: !process.env.TEST_EXTENDED_MODE || !(process.env.NEVERBOUNCE_API_KEY || process.env.ZEROBOUNCE_API_KEY)
+    ? 'TEST_EXTENDED_MODE or mailbox API key not set'
+    : false }, async (t) => {
+    const http = (await emulator()).http.as('admin');
+    // Email that should reach the mailbox provider and be flagged as undeliverable.
+    // Must NOT trip earlier checks (localPart blocklist, disposable, corporate).
+    const testEmail = TEST_EMAILS.invalid();
 
-        // Mailbox check should be in checks when key is set
-        expect(response, 'Should have mailbox check').toHaveProperty('data.validation.checks.mailbox');
+    const response = await http.post('omega/marketing/contact', {
+      email: testEmail,
+      source: 'backend-test',
+    });
 
-        const mbResult = response.data.validation.checks.mailbox;
+    // With no ZeroBounce credits the route fails-open and returns 200; with credits
+    // the route should EITHER succeed (200) and report invalid in checks, OR error
+    // (400) with "Email validation failed". Either is correct behavior: what we
+    // verify here is that mailbox check ran and didn't mark the email as `valid`.
+    const mbResult = response.data?.validation?.checks?.mailbox;
 
-        // Provider errors fail open as { valid: true, error, provider } with NO status
-        // field — out of credits, bad key, timeouts. Nothing assertable; skip.
-        if (mbResult.error) {
-          skip(`Mailbox verification unavailable: ${mbResult.error}`);
-        }
+    // Provider errors fail open with no status: the test can't exercise rejection; skip.
+    if (mbResult?.error) {
+      return t.skip(`Mailbox verification unavailable: ${mbResult.error}`);
+    }
 
-        expect(mbResult, 'Mailbox check should return status').toHaveProperty('status');
+    // If the response was a 400, that's the legitimate rejection path: done.
+    if (response.status === 400) {
+      if (response.error?.includes('(dns)')) {
+        return t.skip('Transient DNS failure: mailbox check never ran');
+      }
 
-        state.sendgridAdded = response.data?.providers?.campaigns?.success;
-        state.beehiivAdded = response.data?.providers?.newsletter?.success;
-      },
+      assert.ok(response.error?.includes('(mailbox)'), `Failed check should be mailbox, got: ${response.error}`);
+      return;
+    }
 
-      async cleanup({ state, http }) {
-        if (!state.testEmail) {
-          return;
-        }
+    // Otherwise expect a 200 with a non-"valid" mailbox status.
+    assertSuccess(response, 'Request should succeed (fail-open) or error 400');
+    if (mbResult) {
+      assert.ok('status' in mbResult, 'Should have status');
+      assert.notStrictEqual(mbResult.status, 'valid', 'Fake email should not be marked valid');
+    }
+  });
 
-        await http.delete('omega/marketing/contact', { email: state.testEmail });
-      },
-    },
+  // --- Anonymous anti-abuse gate ---
+  test('add-unauthenticated-rate-limited-after-the-gate', async () => {
+    const { http } = await emulator();
+    // The public lane's gate is an explicit per-IP counter, not a plan feature:
+    // `MARKETING_RATE_LIMIT` subscribes from one caller go through, the next is
+    // a 429. In production reCAPTCHA answers first (a 403); the emulator skips
+    // it (OMEGA_ENVIRONMENT=testing), leaving the rate limit visible here.
+    const send = () => http.post('omega/marketing/contact', {
+      email: TEST_EMAILS.valid(),
+      source: 'backend-test',
+    });
 
-    // Test 9: Mailbox verification rejects invalid email (only runs if TEST_EXTENDED_MODE and a mailbox API key are set)
-    {
-      name: 'add-mailbox-rejects-invalid',
-      auth: 'admin',
-      timeout: 30000,
-      skip: !process.env.TEST_EXTENDED_MODE || !(process.env.NEVERBOUNCE_API_KEY || process.env.ZEROBOUNCE_API_KEY)
-        ? 'TEST_EXTENDED_MODE or mailbox API key not set'
-        : false,
+    for (let i = 1; i <= MARKETING_RATE_LIMIT; i++) {
+      const response = await send();
 
-      async run({ http, expect, skip }) {
-        // Email that should reach the mailbox provider and be flagged as undeliverable.
-        // Must NOT trip earlier checks (localPart blocklist, disposable, corporate).
-        const testEmail = TEST_EMAILS.invalid();
+      assertSuccess(response, `Anonymous subscribe ${i} of ${MARKETING_RATE_LIMIT} should be inside the gate`);
+    }
 
-        const response = await http.post('omega/marketing/contact', {
-          email: testEmail,
-          source: 'backend-test',
-        });
+    const refused = await send();
 
-        // With no ZeroBounce credits the route fails-open and returns 200; with credits
-        // the route should EITHER succeed (200) and report invalid in checks, OR error
-        // (400) with "Email validation failed". Either is correct behavior — what we
-        // verify here is that mailbox check ran and didn't mark the email as `valid`.
-        const mbResult = response.data?.validation?.checks?.mailbox;
+    assert.ok(!refused.success, `Anonymous subscribe ${MARKETING_RATE_LIMIT + 1} should be refused`);
+    assert.strictEqual(refused.status, 429, `Expected 429 past the gate but got ${refused.status}`);
+  });
 
-        // Provider errors fail open with no status — the test can't exercise rejection; skip.
-        if (mbResult?.error) {
-          skip(`Mailbox verification unavailable: ${mbResult.error}`);
-        }
+  // --- DELETE /marketing/contact tests ---
+  // Test: Final cleanup (runs last to clean up test contacts from providers)
+  test('delete-cleanup-test-contacts', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE not set' : false }, async () => {
+    const http = (await emulator()).http.as('admin');
+    // Clean up the rachel.greene+bem test contact from marketing providers
+    const testEmail = TEST_EMAILS.valid();
 
-        // If the response was a 400, that's the legitimate rejection path — done.
-        if (response.status === 400) {
-          if (response.error?.includes('(dns)')) {
-            skip('Transient DNS failure — mailbox check never ran');
-          }
+    const response = await http.delete('omega/marketing/contact', {
+      email: testEmail,
+    });
 
-          expect(response.error?.includes('(mailbox)'), `Failed check should be mailbox, got: ${response.error}`).toBeTruthy();
-          return;
-        }
-
-        // Otherwise expect a 200 with a non-"valid" mailbox status.
-        expect(response, 'Request should succeed (fail-open) or error 400').toBeSuccess();
-        if (mbResult) {
-          expect(mbResult, 'Should have status').toHaveProperty('status');
-          expect(mbResult.status, 'Fake email should not be marked valid').not.toBe('valid');
-        }
-      },
-    },
-
-    // --- Anonymous anti-abuse gate ---
-    {
-      name: 'add-unauthenticated-rate-limited-after-the-gate',
-      auth: 'none',
-      timeout: 30000,
-
-      async run({ http, expect }) {
-        // The public lane's gate is an EXPLICIT per-IP counter, not a plan
-        // feature ([#647](https://github.com/Omega-JS-Stack/omega/issues/647)):
-        // `MARKETING_RATE_LIMIT` subscribes from one caller go through, the
-        // next one is refused with a 429. The counter is keyed by the caller's
-        // IP and the run starts from a flushed store, so this whole case is one
-        // caller spending its own quota.
-        //
-        // In PRODUCTION the same request meets reCAPTCHA first — a missing or
-        // bad token is a 403 before the gate is ever reached. The emulator
-        // bypasses reCAPTCHA (OMEGA_ENVIRONMENT=testing), which is what leaves
-        // the rate limit as the visible protection here.
-        const send = () => http.post('omega/marketing/contact', {
-          email: TEST_EMAILS.valid(),
-          source: 'backend-test',
-        });
-
-        for (let i = 1; i <= MARKETING_RATE_LIMIT; i++) {
-          const response = await send();
-
-          expect(response, `Anonymous subscribe ${i} of ${MARKETING_RATE_LIMIT} should be inside the gate`).toBeSuccess();
-        }
-
-        const refused = await send();
-
-        expect(!refused.success, `Anonymous subscribe ${MARKETING_RATE_LIMIT + 1} should be refused`).toBeTruthy();
-        expect(refused.status, `Expected 429 past the gate but got ${refused.status}`).toBe(429);
-      },
-    },
-
-    // --- DELETE /marketing/contact tests ---
-
-    // Test: Final cleanup (runs last to clean up test contacts from providers)
-    {
-      name: 'delete-cleanup-test-contacts',
-      auth: 'admin',
-      timeout: 30000,
-      skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE not set' : false,
-
-      async run({ http, expect }) {
-        // Clean up the rachel.greene+bem test contact from marketing providers
-        const testEmail = TEST_EMAILS.valid();
-
-        const response = await http.delete('omega/marketing/contact', {
-          email: testEmail,
-        });
-
-        expect(response, 'Remove marketing contact should succeed').toBeSuccess();
-      },
-    },
-  ],
+    assertSuccess(response, 'Remove marketing contact should succeed');
+  });
 });

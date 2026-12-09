@@ -22,16 +22,18 @@
  * boundary is WIRED live in test/routes/admin/email-content-html.test.js and
  * test/routes/marketing/campaign.test.js.
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
 const prepare = require('../../dist/omega/libraries/email/prepare.js');
 const { buildCampaignDoc } = require('../../dist/omega/routes/marketing/campaign/utils.js');
 const { validate } = require('../../dist/omega/helpers/schema.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+
+// A transactional build signs its unsubscribe link, so the file needs a key.
+applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
 
 // The internal lane's build runs for real so the passthrough is proven all the way to
 // the SendGrid payload, not just at renderContent().
 function transactionalBuild(settings) {
-  process.env.UNSUBSCRIBE_HMAC_KEY = process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key';
 
   const Transactional = require('../../dist/omega/libraries/email/transactional/index.js');
   const omega = {
@@ -52,220 +54,161 @@ function transactionalBuild(settings) {
   }).then((email) => email.content[0].value);
 }
 
-module.exports = defineCases({
-  description: 'Email internal-only send fields (content.html, html, contentHtml, trustedContent)',
-  type: 'group',
-  tests: [
-    // ---------- The external lanes reject it ----------
+describe('Email internal-only send fields (content.html, html, contentHtml, trustedContent)', () => {
+  // ---------- The external lanes reject it ----------
+  test('external lane rejects data.content.html with a coded 400', () => {
+    const fault = prepare.internalOnlyFieldFault({
+      to: 'user@test.dev',
+      subject: 'Probe',
+      data: { content: { html: '<img src=x onerror="alert(1)">' } },
+    });
 
-    {
-      name: 'external lane rejects data.content.html with a coded 400',
+    assert.ok(fault instanceof Error, 'no fault returned for data.content.html');
+    assert.strictEqual(fault.code, 400, `fault must be a permanent 400, got ${fault.code}`);
+    assert.ok(fault.message.includes('data.content.html'), `message must name the field: ${fault.message}`);
+    assert.ok(/internal-caller only/.test(fault.message), `message must state the rule: ${fault.message}`);
+  });
 
-      run() {
-        const fault = prepare.internalOnlyFieldFault({
-          to: 'user@test.dev',
-          subject: 'Probe',
-          data: { content: { html: '<img src=x onerror="alert(1)">' } },
-        });
+  test('external lane rejects the field even when it is empty', () => {
+    // An external caller has no legitimate reason to send the key at all: the
+    // presence of it is the fault, not its contents.
+    assert.ok(prepare.internalOnlyFieldFault({ data: { content: { html: '' } } }) instanceof Error, 'empty html passed');
+    assert.ok(prepare.internalOnlyFieldFault({ data: { content: { html: null } } }) instanceof Error, 'null html passed');
+  });
 
-        expect(fault instanceof Error, 'no fault returned for data.content.html').toBeTruthy();
-        expect(fault.code, `fault must be a permanent 400, got ${fault.code}`).toBe(400);
-        expect(fault.message.includes('data.content.html'), `message must name the field: ${fault.message}`).toBeTruthy();
-        expect(/internal-caller only/.test(fault.message), `message must state the rule: ${fault.message}`).toBeTruthy();
-      },
-    },
+  test('external lane passes ordinary markdown settings through clean', () => {
+    assert.strictEqual(prepare.internalOnlyFieldFault({ data: { content: { message: '**hi**' } } }), null);
+    assert.strictEqual(prepare.internalOnlyFieldFault({ data: {} }), null);
+    assert.strictEqual(prepare.internalOnlyFieldFault({}), null);
+    assert.strictEqual(prepare.internalOnlyFieldFault(undefined), null);
+  });
 
-    {
-      name: 'external lane rejects the field even when it is empty',
+  test('external lane rejects the top-level html override with a coded 400', () => {
+    // `settings.html` replaces the rendered MJML body outright (transactional
+    // build()), the same bypass as data.content.html one level up. It is on the
+    // internal-only list: the admin/MCP lane matches the API lane exactly, and the
+    // MCP send_email tool does not advertise it.
+    const fault = prepare.internalOnlyFieldFault({
+      to: 'user@test.dev',
+      subject: 'Probe',
+      html: '<img src=x onerror="alert(1)">',
+    });
 
-      run() {
-        // An external caller has no legitimate reason to send the key at all — the
-        // presence of it is the fault, not its contents.
-        expect(prepare.internalOnlyFieldFault({ data: { content: { html: '' } } }) instanceof Error, 'empty html passed').toBeTruthy();
-        expect(prepare.internalOnlyFieldFault({ data: { content: { html: null } } }) instanceof Error, 'null html passed').toBeTruthy();
-      },
-    },
+    assert.ok(fault instanceof Error, 'no fault returned for top-level html');
+    assert.strictEqual(fault.code, 400, `fault must be a permanent 400, got ${fault.code}`);
+    assert.ok(fault.message.includes('html'), `message must name the field: ${fault.message}`);
+    assert.ok(/internal-caller only/.test(fault.message), `message must state the rule: ${fault.message}`);
 
-    {
-      name: 'external lane passes ordinary markdown settings through clean',
+    // Presence is the fault, same as every other field on the list.
+    assert.ok(prepare.internalOnlyFieldFault({ html: '' }) instanceof Error, 'empty html passed');
+  });
 
-      run() {
-        expect(prepare.internalOnlyFieldFault({ data: { content: { message: '**hi**' } } })).toBe(null);
-        expect(prepare.internalOnlyFieldFault({ data: {} })).toBe(null);
-        expect(prepare.internalOnlyFieldFault({})).toBe(null);
-        expect(prepare.internalOnlyFieldFault(undefined)).toBe(null);
-      },
-    },
+  test('the MCP send_email tool no longer advertises an html parameter', () => {
+    // The tool schema is what an admin-authenticated AI reads. A 'Raw HTML body
+    // (alternative to template)' parameter there would advertise the bypass.
+    const sendEmail = require('../../dist/mcp/tools.js').find((tool) => tool.name === 'send_email');
 
-    {
-      name: 'external lane rejects the top-level html override with a coded 400',
+    assert.ok(sendEmail, 'send_email tool not found: update this test');
+    assert.strictEqual(sendEmail.inputSchema.properties.html, undefined, 'send_email re-advertises the html parameter');
+  });
 
-      run() {
-        // `settings.html` replaces the rendered MJML body outright (transactional
-        // build()) — the same bypass as data.content.html, one level up. Ian's #125
-        // ruling put it on the internal-only list: the admin/MCP lane now matches the
-        // API lane exactly, and the MCP send_email tool no longer advertises it.
-        const fault = prepare.internalOnlyFieldFault({
-          to: 'user@test.dev',
-          subject: 'Probe',
-          html: '<img src=x onerror="alert(1)">',
-        });
+  test('external lane rejects top-level contentHtml with a coded 400', () => {
+    // The campaign lane reads settings.contentHtml AHEAD of the escaped renderer
+    // (marketing/index.js), so a caller-supplied one is the same bypass.
+    const fault = prepare.internalOnlyFieldFault({
+      name: 'Probe campaign',
+      subject: 'Probe',
+      contentHtml: '<img src=x onerror="alert(1)">',
+    });
 
-        expect(fault instanceof Error, 'no fault returned for top-level html').toBeTruthy();
-        expect(fault.code, `fault must be a permanent 400, got ${fault.code}`).toBe(400);
-        expect(fault.message.includes('html'), `message must name the field: ${fault.message}`).toBeTruthy();
-        expect(/internal-caller only/.test(fault.message), `message must state the rule: ${fault.message}`).toBeTruthy();
+    assert.ok(fault instanceof Error, 'no fault returned for contentHtml');
+    assert.strictEqual(fault.code, 400, `fault must be a permanent 400, got ${fault.code}`);
+    assert.ok(fault.message.includes('contentHtml'), `message must name the field: ${fault.message}`);
+  });
 
-        // Presence is the fault, same as every other field on the list.
-        expect(prepare.internalOnlyFieldFault({ html: '' }) instanceof Error, 'empty html passed').toBeTruthy();
-      },
-    },
+  test('external lane rejects caller-supplied trustedContent with a coded 400', () => {
+    // trustedContent: true flips the body renderer to html: true, so raw markup and
+    // javascript: hrefs would both survive.
+    const fault = prepare.internalOnlyFieldFault({
+      subject: 'Probe',
+      trustedContent: true,
+      data: { content: { message: '<a href="javascript:alert(1)">x</a>' } },
+    });
 
-    {
-      name: 'the MCP send_email tool no longer advertises an html parameter',
+    assert.ok(fault instanceof Error, 'no fault returned for trustedContent');
+    assert.strictEqual(fault.code, 400, `fault must be a permanent 400, got ${fault.code}`);
+    assert.ok(fault.message.includes('trustedContent'), `message must name the field: ${fault.message}`);
+  });
 
-      run() {
-        // The tool schema is what an admin-authenticated AI reads. #125 removed the
-        // 'Raw HTML body (alternative to template)' parameter; if it ever comes back,
-        // the lane is advertising the bypass again.
-        const sendEmail = require('../../dist/mcp/tools.js').find((tool) => tool.name === 'send_email');
+  test('external lane rejects trustedContent: false too — presence is the fault', () => {
+    assert.ok(prepare.internalOnlyFieldFault({ trustedContent: false }) instanceof Error, 'trustedContent: false passed');
+  });
 
-        expect(sendEmail, 'send_email tool not found — update this test').toBeTruthy();
-        expect(sendEmail.inputSchema.properties.html, 'send_email re-advertises the html parameter').toBe(undefined);
-      },
-    },
+  // ---------- The stored campaign doc cannot carry it ----------
+  test('a rejected campaign never reaches buildCampaignDoc, so the doc cannot carry contentHtml', () => {
+    // buildCampaignDoc() blacklists doc-level fields rather than allowlisting, so
+    // anything the caller sends persists into doc.settings, which is why the route
+    // rejects BEFORE calling it. This asserts both halves: the persistence is real,
+    // and the guard fires on that exact payload.
+    const hostile = { name: 'Probe', subject: 'Probe', contentHtml: '<img src=x onerror=alert(1)>' };
 
-    {
-      name: 'external lane rejects top-level contentHtml with a coded 400',
+    const { campaignSettings } = buildCampaignDoc(hostile);
 
-      run() {
-        // The campaign lane reads settings.contentHtml AHEAD of the escaped renderer
-        // (marketing/index.js) — a caller-supplied one is the same bypass.
-        const fault = prepare.internalOnlyFieldFault({
-          name: 'Probe campaign',
-          subject: 'Probe',
-          contentHtml: '<img src=x onerror="alert(1)">',
-        });
+    assert.ok('contentHtml' in campaignSettings, 'buildCampaignDoc no longer persists contentHtml: update this test');
+    assert.ok(prepare.internalOnlyFieldFault(hostile) instanceof Error, 'the payload that persists was not rejected');
+  });
 
-        expect(fault instanceof Error, 'no fault returned for contentHtml').toBeTruthy();
-        expect(fault.code, `fault must be a permanent 400, got ${fault.code}`).toBe(400);
-        expect(fault.message.includes('contentHtml'), `message must name the field: ${fault.message}`).toBeTruthy();
-      },
-    },
+  // ---------- Belt: the route schemas do not admit the two top-level fields ----------
+  test('the admin/email + campaign schemas strip html, contentHtml and trustedContent', () => {
+    // Validation strips undeclared keys, so these three never reach the handler over
+    // HTTP: that strip is the BELT. internalOnlyFieldFault() is the BRACES, the guard
+    // once a field is declared on a schema or a consumer route forwards raw settings.
+    // If this test ever fails, the guard is live.
+    const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
+    const emailSchema = loadHandler(require.resolve('../../dist/omega/schemas/admin/email/post.js'))();
+    const { data: email } = validate(emailSchema, {
+      to: 'a@b.co',
+      subject: 's',
+      html: '<img src=x onerror=alert(1)>',
+      contentHtml: '<img src=x>',
+      trustedContent: true,
+      data: { content: { html: '<img src=x onerror=alert(1)>' } },
+    });
 
-    {
-      name: 'external lane rejects caller-supplied trustedContent with a coded 400',
+    assert.strictEqual(email.html, undefined, 'admin/email schema admitted the top-level html override');
+    assert.strictEqual(email.contentHtml, undefined, 'admin/email schema admitted contentHtml');
+    assert.strictEqual(email.trustedContent, undefined, 'admin/email schema admitted trustedContent');
 
-      run() {
-        // trustedContent: true flips the body renderer to html: true — raw markup and
-        // javascript: hrefs would both survive.
-        const fault = prepare.internalOnlyFieldFault({
-          subject: 'Probe',
-          trustedContent: true,
-          data: { content: { message: '<a href="javascript:alert(1)">x</a>' } },
-        });
+    // ...but data is a passthrough, which is exactly why data.content.html needs
+    // the handler guard rather than a schema strip.
+    assert.strictEqual(email.data.content.html, '<img src=x onerror=alert(1)>', 'data.content.html no longer passes the schema: update this test');
 
-        expect(fault instanceof Error, 'no fault returned for trustedContent').toBeTruthy();
-        expect(fault.code, `fault must be a permanent 400, got ${fault.code}`).toBe(400);
-        expect(fault.message.includes('trustedContent'), `message must name the field: ${fault.message}`).toBeTruthy();
-      },
-    },
+    const campaignSchema = loadHandler(require.resolve('../../dist/omega/schemas/marketing/campaign/post.js'))();
+    const { data: campaign } = validate(campaignSchema, { name: 'n', subject: 's', contentHtml: '<img src=x>', trustedContent: true });
 
-    {
-      name: 'external lane rejects trustedContent: false too — presence is the fault',
+    assert.strictEqual(campaign.contentHtml, undefined, 'campaign schema admitted contentHtml');
+    assert.strictEqual(campaign.trustedContent, undefined, 'campaign schema admitted trustedContent');
+  });
 
-      run() {
-        expect(prepare.internalOnlyFieldFault({ trustedContent: false }) instanceof Error, 'trustedContent: false passed').toBeTruthy();
-      },
-    },
+  // ---------- The internal lane keeps working ----------
+  test('internal caller still gets its pre-rendered html into the payload', async () => {
+    const html = await transactionalBuild({
+      subject: 'Internal',
+      data: { content: { html: '<p id="prerendered">first-party <b>html</b></p>' } },
+    });
 
-    // ---------- The stored campaign doc can no longer carry it ----------
+    assert.ok(html.includes('id="prerendered"'), `pre-rendered html did not reach the payload: ${html}`);
+    assert.ok(/<b>html<\/b>/.test(html), 'pre-rendered markup was escaped for an internal caller');
+  });
 
-    {
-      name: 'a rejected campaign never reaches buildCampaignDoc, so the doc cannot carry contentHtml',
+  test('internal caller still gets the top-level html override into the payload', async () => {
+    // The override is closed to the API lane only; build() still honors it for
+    // a first-party caller that hands over a complete document.
+    const html = await transactionalBuild({
+      subject: 'Internal',
+      html: '<html><body id="whole-document">first-party</body></html>',
+    });
 
-      run() {
-        // buildCampaignDoc() blacklists doc-level fields rather than allowlisting, so
-        // anything the caller sends persists into doc.settings — which is why the route
-        // rejects BEFORE calling it. This asserts both halves: the persistence is real,
-        // and the guard fires on that exact payload.
-        const hostile = { name: 'Probe', subject: 'Probe', contentHtml: '<img src=x onerror=alert(1)>' };
-
-        const { campaignSettings } = buildCampaignDoc(hostile);
-
-        expect('contentHtml' in campaignSettings, 'buildCampaignDoc no longer persists contentHtml — update this test').toBeTruthy();
-        expect(prepare.internalOnlyFieldFault(hostile) instanceof Error, 'the payload that persists was not rejected').toBeTruthy();
-      },
-    },
-
-    // ---------- Belt: the route schemas do not admit the two top-level fields ----------
-
-    {
-      name: 'the admin/email + campaign schemas strip html, contentHtml and trustedContent',
-
-      run() {
-        // These three never reach the handler over HTTP today, because validation
-        // strips unknown keys and none of them is declared (#125 removed the last one,
-        // `html`, from the admin/email schema). That strip is the BELT;
-        // internalOnlyFieldFault() in the handler is the BRACES — the moment either
-        // field is declared on a schema (or a consumer route forwards raw settings),
-        // the guard is what stops it. If this test ever fails, the guard is live.
-        const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
-        const emailSchema = loadHandler(require.resolve('../../dist/omega/schemas/admin/email/post.js'))();
-        const { data: email } = validate(emailSchema, {
-          to: 'a@b.co',
-          subject: 's',
-          html: '<img src=x onerror=alert(1)>',
-          contentHtml: '<img src=x>',
-          trustedContent: true,
-          data: { content: { html: '<img src=x onerror=alert(1)>' } },
-        });
-
-        expect(email.html, 'admin/email schema admitted the top-level html override').toBe(undefined);
-        expect(email.contentHtml, 'admin/email schema admitted contentHtml').toBe(undefined);
-        expect(email.trustedContent, 'admin/email schema admitted trustedContent').toBe(undefined);
-
-        // ...but data is a passthrough, which is exactly why data.content.html needs
-        // the handler guard rather than a schema strip.
-        expect(email.data.content.html, 'data.content.html no longer passes the schema — update this test').toBe('<img src=x onerror=alert(1)>');
-
-        const campaignSchema = loadHandler(require.resolve('../../dist/omega/schemas/marketing/campaign/post.js'))();
-        const { data: campaign } = validate(campaignSchema, { name: 'n', subject: 's', contentHtml: '<img src=x>', trustedContent: true });
-
-        expect(campaign.contentHtml, 'campaign schema admitted contentHtml').toBe(undefined);
-        expect(campaign.trustedContent, 'campaign schema admitted trustedContent').toBe(undefined);
-      },
-    },
-
-    // ---------- The internal lane keeps working ----------
-
-    {
-      name: 'internal caller still gets its pre-rendered html into the payload',
-
-      async run() {
-        const html = await transactionalBuild({
-          subject: 'Internal',
-          data: { content: { html: '<p id="prerendered">first-party <b>html</b></p>' } },
-        });
-
-        expect(html.includes('id="prerendered"'), `pre-rendered html did not reach the payload: ${html}`).toBeTruthy();
-        expect(/<b>html<\/b>/.test(html), 'pre-rendered markup was escaped for an internal caller').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'internal caller still gets the top-level html override into the payload',
-
-      async run() {
-        // #125 closed the override to the API lane only — build() still honors it for
-        // a first-party caller that hands over a complete document.
-        const html = await transactionalBuild({
-          subject: 'Internal',
-          html: '<html><body id="whole-document">first-party</body></html>',
-        });
-
-        expect(html, `the override did not replace the body: ${html}`).toBe('<html><body id="whole-document">first-party</body></html>');
-      },
-    },
-  ],
+    assert.strictEqual(html, '<html><body id="whole-document">first-party</body></html>', `the override did not replace the body: ${html}`);
+  });
 });

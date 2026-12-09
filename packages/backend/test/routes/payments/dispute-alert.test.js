@@ -3,318 +3,274 @@
  * Tests the dispute alert endpoint validates requests and saves to Firestore
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Dispute alert endpoint',
-  type: 'group',
-  timeout: 30000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+describe('Dispute alert endpoint', () => {
+  test('rejects-missing-key', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').post('omega/payments/dispute-alert', {});
 
-  tests: [
-    {
-      name: 'rejects-missing-key',
-      auth: 'none',
-      async run({ http, expect }) {
-        const response = await http.as('none').post('omega/payments/dispute-alert', {});
+    assertError(response, 401, 'Should reject missing key');
+  });
 
-        expect(response, 'Should reject missing key').toBeError(401);
-      },
-    },
+  test('rejects-invalid-key', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').post('omega/payments/dispute-alert?key=wrong-key', {});
 
-    {
-      name: 'rejects-invalid-key',
-      auth: 'none',
-      async run({ http, expect }) {
-        const response = await http.as('none').post('omega/payments/dispute-alert?key=wrong-key', {});
+    assertError(response, 401, 'Should reject invalid key');
+  });
 
-        expect(response, 'Should reject invalid key').toBeError(401);
-      },
-    },
+  test('rejects-unknown-provider', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').post(`omega/payments/dispute-alert?provider=unknown&key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: '_test-dispute-unknown-provider',
+      card: '4242',
+      amount: 9.99,
+      transactionDate: '2026-01-15',
+    });
 
-    {
-      name: 'rejects-unknown-provider',
-      auth: 'none',
-      async run({ http, expect }) {
-        const response = await http.as('none').post(`omega/payments/dispute-alert?provider=unknown&key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          id: '_test-dispute-unknown-provider',
-          card: '4242',
-          amount: 9.99,
-          transactionDate: '2026-01-15',
-        });
+    assertError(response, 400, 'Should reject unknown alert provider');
+  });
 
-        expect(response, 'Should reject unknown alert provider').toBeError(400);
-      },
-    },
+  test('rejects-missing-id', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      card: '4242',
+      amount: 9.99,
+      transactionDate: '2026-01-15',
+    });
 
-    {
-      name: 'rejects-missing-id',
-      auth: 'none',
-      async run({ http, expect }) {
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          card: '4242',
-          amount: 9.99,
-          transactionDate: '2026-01-15',
-        });
+    assertError(response, 400, 'Should reject missing id');
+  });
 
-        expect(response, 'Should reject missing id').toBeError(400);
-      },
-    },
+  test('rejects-missing-card', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: '_test-dispute-no-card',
+      amount: 9.99,
+      transactionDate: '2026-01-15',
+    });
 
-    {
-      name: 'rejects-missing-card',
-      auth: 'none',
-      async run({ http, expect }) {
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          id: '_test-dispute-no-card',
-          amount: 9.99,
-          transactionDate: '2026-01-15',
-        });
+    assertError(response, 400, 'Should reject missing card');
+  });
 
-        expect(response, 'Should reject missing card').toBeError(400);
-      },
-    },
+  test('rejects-missing-amount', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: '_test-dispute-no-amount',
+      card: '4242',
+      transactionDate: '2026-01-15',
+    });
 
-    {
-      name: 'rejects-missing-amount',
-      auth: 'none',
-      async run({ http, expect }) {
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          id: '_test-dispute-no-amount',
-          card: '4242',
-          transactionDate: '2026-01-15',
-        });
+    assertError(response, 400, 'Should reject missing amount');
+  });
 
-        expect(response, 'Should reject missing amount').toBeError(400);
-      },
-    },
+  test('rejects-missing-transaction-date', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: '_test-dispute-no-date',
+      card: '4242',
+      amount: 9.99,
+    });
 
-    {
-      name: 'rejects-missing-transaction-date',
-      auth: 'none',
-      async run({ http, expect }) {
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          id: '_test-dispute-no-date',
-          card: '4242',
-          amount: 9.99,
-        });
+    assertError(response, 400, 'Should reject missing transactionDate');
+  });
 
-        expect(response, 'Should reject missing transactionDate').toBeError(400);
-      },
-    },
+  test('accepts-valid-chargeblast-alert', async (t) => {
+    const { http, firestore } = await emulator();
+    const alertId = '_test-dispute-valid';
 
-    {
-      name: 'accepts-valid-chargeblast-alert',
-      auth: 'none',
-      async run({ http, expect, firestore }) {
-        const alertId = '_test-dispute-valid';
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: alertId,
+      card: '4242424242424242',
+      cardBrand: 'Visa',
+      amount: 29.99,
+      transactionDate: '2026-03-07 14:30:00',
+      // Chargeblast's own field name on the wire; the route normalizes it
+      // onto `alert.provider`
+      processor: 'stripe',
+      alertType: 'FRAUD',
+      customerEmail: 'test@example.com',
+      externalOrder: 'ch_test123',
+      metadata: 'pi_test456',
+      externalUrl: 'https://dashboard.stripe.com/charges/ch_test123',
+      reasonCode: 'WIP',
+      subprovider: 'Ethoca',
+      isRefunded: false,
+    });
 
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          id: alertId,
-          card: '4242424242424242',
-          cardBrand: 'Visa',
-          amount: 29.99,
-          transactionDate: '2026-03-07 14:30:00',
-          // Chargeblast's own field name on the wire (#428 leftover) — the
-          // route normalizes it onto `alert.provider`
-          processor: 'stripe',
-          alertType: 'FRAUD',
-          customerEmail: 'test@example.com',
-          externalOrder: 'ch_test123',
-          metadata: 'pi_test456',
-          externalUrl: 'https://dashboard.stripe.com/charges/ch_test123',
-          reasonCode: 'WIP',
-          subprovider: 'Ethoca',
-          isRefunded: false,
-        });
+    assertSuccess(response, 'Should accept valid Chargeblast alert');
+    assert.strictEqual(response.data.received, true, 'Should confirm receipt');
 
-        expect(response, 'Should accept valid Chargeblast alert').toBeSuccess();
-        expect(response.data.received, 'Should confirm receipt').toBe(true);
+    // The on-write trigger takes only a `pending` dispute and always ends it, so
+    // its end status proves the route saved the alert as pending; reading the
+    // status before it ends would race the trigger.
+    const doc = await t.waitFor(async () => {
+      const saved = await firestore.get(`payments-disputes/${alertId}`);
+      assert.ok(saved, 'Dispute doc should exist in Firestore');
+      assert.ok(['resolved', 'no-match', 'failed'].includes(saved.status), `The trigger should end the saved alert, got status ${saved.status}`);
+      return saved;
+    }, { timeout: 30000, interval: 250 });
+    assert.strictEqual(doc.provider, 'chargeblast', 'Provider should be chargeblast');
 
-        // Verify doc was saved to Firestore
-        const doc = await firestore.get(`payments-disputes/${alertId}`);
-        expect(doc, 'Dispute doc should exist in Firestore').toBeTruthy();
-        expect(doc.provider, 'Provider should be chargeblast').toBe('chargeblast');
-        expect(doc.status === 'pending' || doc.status === 'processing', 'Status should be pending or processing').toBeTruthy();
+    // Verify core normalized alert data
+    assert.strictEqual(doc.alert.card.last4, '4242', 'Should extract last4 from full card number');
+    assert.strictEqual(doc.alert.card.brand, 'visa', 'Should lowercase card brand');
+    assert.strictEqual(doc.alert.amount, 29.99, 'Amount should be preserved');
+    assert.strictEqual(doc.alert.transactionDate, '2026-03-07', 'Should extract date without time');
+    assert.strictEqual(doc.alert.provider, 'stripe', 'Provider should be stripe');
 
-        // Verify core normalized alert data
-        expect(doc.alert.card.last4, 'Should extract last4 from full card number').toBe('4242');
-        expect(doc.alert.card.brand, 'Should lowercase card brand').toBe('visa');
-        expect(doc.alert.amount, 'Amount should be preserved').toBe(29.99);
-        expect(doc.alert.transactionDate, 'Should extract date without time').toBe('2026-03-07');
-        expect(doc.alert.provider, 'Provider should be stripe').toBe('stripe');
+    // Verify new normalized fields
+    assert.strictEqual(doc.alert.alertType, 'FRAUD', 'Alert type should be preserved');
+    assert.strictEqual(doc.alert.customerEmail, 'test@example.com', 'Customer email should be preserved');
+    assert.strictEqual(doc.alert.chargeId, 'ch_test123', 'Charge ID should be extracted from externalOrder');
+    assert.strictEqual(doc.alert.paymentIntentId, 'pi_test456', 'Payment intent ID should be extracted from metadata');
+    assert.strictEqual(doc.alert.stripeUrl, 'https://dashboard.stripe.com/charges/ch_test123', 'Stripe URL should be preserved');
+    assert.strictEqual(doc.alert.reasonCode, 'WIP', 'Reason code should be preserved');
+    assert.strictEqual(doc.alert.subprovider, 'Ethoca', 'Subprovider should be preserved');
+    assert.strictEqual(doc.alert.isRefunded, false, 'isRefunded should be preserved');
 
-        // Verify new normalized fields
-        expect(doc.alert.alertType, 'Alert type should be preserved').toBe('FRAUD');
-        expect(doc.alert.customerEmail, 'Customer email should be preserved').toBe('test@example.com');
-        expect(doc.alert.chargeId, 'Charge ID should be extracted from externalOrder').toBe('ch_test123');
-        expect(doc.alert.paymentIntentId, 'Payment intent ID should be extracted from metadata').toBe('pi_test456');
-        expect(doc.alert.stripeUrl, 'Stripe URL should be preserved').toBe('https://dashboard.stripe.com/charges/ch_test123');
-        expect(doc.alert.reasonCode, 'Reason code should be preserved').toBe('WIP');
-        expect(doc.alert.subprovider, 'Subprovider should be preserved').toBe('Ethoca');
-        expect(doc.alert.isRefunded, 'isRefunded should be preserved').toBe(false);
+    // Verify raw payload is preserved
+    assert.ok(doc.raw, 'Raw payload should be preserved');
+    assert.strictEqual(doc.raw.id, alertId, 'Raw id should match');
+  });
 
-        // Verify raw payload is preserved
-        expect(doc.raw, 'Raw payload should be preserved').toBeTruthy();
-        expect(doc.raw.id, 'Raw id should match').toBe(alertId);
-      },
-    },
+  test('accepts-alert-with-alertId-field', async () => {
+    const { http, firestore } = await emulator();
+    const alertId = '_test-dispute-alertid-field';
 
-    {
-      name: 'accepts-alert-with-alertId-field',
-      auth: 'none',
-      async run({ http, expect, firestore }) {
-        const alertId = '_test-dispute-alertid-field';
+    // Chargeblast alert.created events use alertId instead of id
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      alertId: alertId,
+      card: '546616******5805',
+      cardBrand: 'Mastercard',
+      amount: 8,
+      transactionDate: '2026-03-19 00:00:00.000000Z',
+    });
 
-        // Chargeblast alert.created events use alertId instead of id
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          alertId: alertId,
-          card: '546616******5805',
-          cardBrand: 'Mastercard',
-          amount: 8,
-          transactionDate: '2026-03-19 00:00:00.000000Z',
-        });
+    assertSuccess(response, 'Should accept alert using alertId field');
 
-        expect(response, 'Should accept alert using alertId field').toBeSuccess();
+    const doc = await firestore.get(`payments-disputes/${alertId}`);
+    assert.ok(doc, 'Dispute doc should exist in Firestore');
+    assert.strictEqual(doc.id, alertId, 'Doc ID should match alertId');
+    assert.strictEqual(doc.alert.id, alertId, 'Alert id should be set from alertId');
+    assert.strictEqual(doc.alert.card.last4, '5805', 'Should extract last4 from masked card');
+  });
 
-        const doc = await firestore.get(`payments-disputes/${alertId}`);
-        expect(doc, 'Dispute doc should exist in Firestore').toBeTruthy();
-        expect(doc.id, 'Doc ID should match alertId').toBe(alertId);
-        expect(doc.alert.id, 'Alert id should be set from alertId').toBe(alertId);
-        expect(doc.alert.card.last4, 'Should extract last4 from masked card').toBe('5805');
-      },
-    },
+  test('accepts-alert-without-optional-fields', async () => {
+    const { http, firestore } = await emulator();
+    const alertId = '_test-dispute-minimal';
 
-    {
-      name: 'accepts-alert-without-optional-fields',
-      auth: 'none',
-      async run({ http, expect, firestore }) {
-        const alertId = '_test-dispute-minimal';
+    // Send minimal alert (alert.created shape: no externalOrder, metadata, etc.)
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: alertId,
+      card: '9124',
+      amount: 10,
+      transactionDate: '2026-03-21 00:01:02',
+    });
 
-        // Send minimal alert (alert.created shape — no externalOrder, metadata, etc.)
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          id: alertId,
-          card: '9124',
-          amount: 10,
-          transactionDate: '2026-03-21 00:01:02',
-        });
+    assertSuccess(response, 'Should accept minimal alert');
 
-        expect(response, 'Should accept minimal alert').toBeSuccess();
+    const doc = await firestore.get(`payments-disputes/${alertId}`);
+    assert.strictEqual(doc.alert.card.last4, '9124', 'Should use card as last4');
+    assert.strictEqual(doc.alert.provider, 'stripe', 'Provider should default to stripe');
+    assert.strictEqual(doc.alert.chargeId, null, 'Charge ID should be null when not provided');
+    assert.strictEqual(doc.alert.paymentIntentId, null, 'Payment intent should be null when not provided');
+    assert.strictEqual(doc.alert.customerEmail, null, 'Customer email should be null when not provided');
+    assert.strictEqual(doc.alert.alertType, null, 'Alert type should be null when not provided');
+    assert.strictEqual(doc.alert.stripeUrl, null, 'Stripe URL should be null when not provided');
+    assert.strictEqual(doc.alert.reasonCode, null, 'Reason code should be null when not provided');
+    assert.strictEqual(doc.alert.subprovider, null, 'Subprovider should be null when not provided');
+    assert.strictEqual(doc.alert.isRefunded, false, 'isRefunded should default to false');
+  });
 
-        const doc = await firestore.get(`payments-disputes/${alertId}`);
-        expect(doc.alert.card.last4, 'Should use card as last4').toBe('9124');
-        expect(doc.alert.provider, 'Provider should default to stripe').toBe('stripe');
-        expect(doc.alert.chargeId, 'Charge ID should be null when not provided').toBe(null);
-        expect(doc.alert.paymentIntentId, 'Payment intent should be null when not provided').toBe(null);
-        expect(doc.alert.customerEmail, 'Customer email should be null when not provided').toBe(null);
-        expect(doc.alert.alertType, 'Alert type should be null when not provided').toBe(null);
-        expect(doc.alert.stripeUrl, 'Stripe URL should be null when not provided').toBe(null);
-        expect(doc.alert.reasonCode, 'Reason code should be null when not provided').toBe(null);
-        expect(doc.alert.subprovider, 'Subprovider should be null when not provided').toBe(null);
-        expect(doc.alert.isRefunded, 'isRefunded should default to false').toBe(false);
-      },
-    },
+  test('accepts-alert-with-last4-only', async () => {
+    const { http, firestore } = await emulator();
+    const alertId = '_test-dispute-last4';
 
-    {
-      name: 'accepts-alert-with-last4-only',
-      auth: 'none',
-      async run({ http, expect, firestore }) {
-        const alertId = '_test-dispute-last4';
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: alertId,
+      card: '1234',
+      amount: 9.99,
+      transactionDate: '2026-01-15',
+    });
 
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          id: alertId,
-          card: '1234',
-          amount: 9.99,
-          transactionDate: '2026-01-15',
-        });
+    assertSuccess(response, 'Should accept alert with card last4 only');
 
-        expect(response, 'Should accept alert with card last4 only').toBeSuccess();
+    const doc = await firestore.get(`payments-disputes/${alertId}`);
+    assert.strictEqual(doc.alert.card.last4, '1234', 'Should use card value as last4 when already 4 digits');
+    assert.strictEqual(doc.alert.provider, 'stripe', 'Provider should default to stripe');
+  });
 
-        const doc = await firestore.get(`payments-disputes/${alertId}`);
-        expect(doc.alert.card.last4, 'Should use card value as last4 when already 4 digits').toBe('1234');
-        expect(doc.alert.provider, 'Provider should default to stripe').toBe('stripe');
-      },
-    },
+  test('deduplicates-dispute-alerts', async () => {
+    const { http, firestore } = await emulator();
+    const alertId = '_test-dispute-duplicate';
 
-    {
-      name: 'deduplicates-dispute-alerts',
-      auth: 'none',
-      async run({ http, expect, firestore }) {
-        const alertId = '_test-dispute-duplicate';
+    // Seed an in-flight 'processing' dispute rather than POST a first alert: the route's
+    // async on-write trigger can move a synthetic doc with no matching charge to 'failed',
+    // which the dedup contract treats as RETRYABLE, not a duplicate. Seeding is the
+    // deterministic way onto the dedup path.
+    await firestore.set(`payments-disputes/${alertId}`, {
+      id: alertId,
+      status: 'processing',
+    });
 
-        // Pre-seed an in-flight dispute directly. We seed (rather than POST a first alert)
-        // because the route fires an async on-write trigger that, for synthetic test data
-        // with no matching charge, can transition the doc to 'failed' — at which point the
-        // dedup contract intentionally treats it as RETRYABLE, not a duplicate. Racing a
-        // live POST against that trigger made this test flaky. Seeding 'processing' (a
-        // non-failed, in-flight state) deterministically exercises the dedup path.
-        await firestore.set(`payments-disputes/${alertId}`, {
-          id: alertId,
-          status: 'processing',
-        });
+    // A subsequent identical alert must be reported as a duplicate (not reprocessed).
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: alertId,
+      card: '4242',
+      amount: 29.99,
+      transactionDate: '2026-03-07',
+    });
 
-        // A subsequent identical alert must be reported as a duplicate (not reprocessed).
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          id: alertId,
-          card: '4242',
-          amount: 29.99,
-          transactionDate: '2026-03-07',
-        });
+    assertSuccess(response, 'Duplicate should still return 200');
+    assert.strictEqual(response.data.duplicate, true, 'Should indicate duplicate');
+  });
 
-        expect(response, 'Duplicate should still return 200').toBeSuccess();
-        expect(response.data.duplicate, 'Should indicate duplicate').toBe(true);
-      },
-    },
+  test('retries-failed-alerts', async () => {
+    const { http, firestore } = await emulator();
+    const alertId = '_test-dispute-retry';
 
-    {
-      name: 'retries-failed-alerts',
-      auth: 'none',
-      async run({ http, expect, firestore }) {
-        const alertId = '_test-dispute-retry';
+    // Pre-seed a failed dispute
+    await firestore.set(`payments-disputes/${alertId}`, {
+      id: alertId,
+      status: 'failed',
+      error: 'Previous error',
+    });
 
-        // Pre-seed a failed dispute
-        await firestore.set(`payments-disputes/${alertId}`, {
-          id: alertId,
-          status: 'failed',
-          error: 'Previous error',
-        });
+    // Send alert with same ID: should retry since previous status was 'failed'
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: alertId,
+      card: '4242',
+      amount: 29.99,
+      transactionDate: '2026-03-07',
+    });
 
-        // Send alert with same ID — should retry since previous status was 'failed'
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          id: alertId,
-          card: '4242',
-          amount: 29.99,
-          transactionDate: '2026-03-07',
-        });
+    assert.strictEqual(response.status, 200, 'Should accept retry of failed alert with 200');
+    assert.ok(!response.data.duplicate, 'Should not indicate duplicate for failed retry');
 
-        expect(response.status, 'Should accept retry of failed alert with 200').toBe(200);
-        expect(!response.data.duplicate, 'Should not indicate duplicate for failed retry').toBeTruthy();
+    // The on-write trigger may already have moved `status` on, so only the retry's rewrite is asserted
+    const doc = await firestore.get(`payments-disputes/${alertId}`);
+    assert.strictEqual(doc.alert.card.last4, '4242', 'The retry should save the posted card');
+    assert.strictEqual(doc.alert.amount, 29.99, 'The retry should save the posted amount');
+    assert.notStrictEqual(doc.error, 'Previous error', 'The retry should replace the seeded error');
+  });
 
-        // The on-write trigger may already have moved `status` on, so only the retry's rewrite is asserted
-        const doc = await firestore.get(`payments-disputes/${alertId}`);
-        expect(doc.alert.card.last4, 'The retry should save the posted card').toBe('4242');
-        expect(doc.alert.amount, 'The retry should save the posted amount').toBe(29.99);
-        expect(doc.error, 'The retry should replace the seeded error').not.toBe('Previous error');
-      },
-    },
+  test('defaults-provider-to-chargeblast', async () => {
+    const { http, firestore } = await emulator();
+    const alertId = '_test-dispute-default-provider';
 
-    {
-      name: 'defaults-provider-to-chargeblast',
-      auth: 'none',
-      async run({ http, expect, firestore }) {
-        const alertId = '_test-dispute-default-provider';
+    // Send without provider query param
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: alertId,
+      card: '4242',
+      amount: 9.99,
+      transactionDate: '2026-01-15',
+    });
 
-        // Send without provider query param
-        const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
-          id: alertId,
-          card: '4242',
-          amount: 9.99,
-          transactionDate: '2026-01-15',
-        });
+    assertSuccess(response, 'Should accept without explicit provider param');
 
-        expect(response, 'Should accept without explicit provider param').toBeSuccess();
-
-        const doc = await firestore.get(`payments-disputes/${alertId}`);
-        expect(doc.provider, 'Provider should default to chargeblast').toBe('chargeblast');
-      },
-    },
-  ],
+    const doc = await firestore.get(`payments-disputes/${alertId}`);
+    assert.strictEqual(doc.provider, 'chargeblast', 'Provider should default to chargeblast');
+  });
 });

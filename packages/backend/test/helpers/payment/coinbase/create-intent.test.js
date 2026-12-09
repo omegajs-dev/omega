@@ -8,12 +8,11 @@
  * are gated behind extended mode, never mocked). Everything under test runs for
  * real: the one-time guard, the price the charge is created at, and the metadata
  * the webhook pipeline later reads its identifiers back out of.
- *
- * Run: npx omega test backend:helpers/payment/coinbase/create-intent
  */
 const intentProvider = require('../../../../dist/omega/routes/payments/intent/providers/coinbase.js');
 const Coinbase = require('../../../../dist/omega/libraries/payment/providers/coinbase.js');
-const defineCases = require('../../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-coinbase-buyer';
 const ORDER_ID = '_test-order-coinbase-1';
@@ -82,166 +81,128 @@ function createIntent(options, calls, response = CHARGE_RESPONSE) {
   });
 }
 
-module.exports = defineCases({
-  description: 'Coinbase Commerce createIntent()',
-  type: 'group',
+describe('Coinbase Commerce createIntent()', () => {
+  test('creates-a-hosted-charge', async () => {
+    const calls = [];
+    const result = await createIntent({}, calls);
 
-  tests: [
-    {
-      name: 'creates-a-hosted-charge',
-      async run({ expect }) {
-        const calls = [];
-        const result = await createIntent({}, calls);
+    assert.strictEqual(calls.length, 1, 'Exactly one API call');
+    assert.strictEqual(calls[0].endpoint, '/charges', 'A charge is created at POST /charges');
+    assert.strictEqual(calls[0].options.method, 'POST');
+  });
 
-        expect(calls.length, 'Exactly one API call').toBe(1);
-        expect(calls[0].endpoint, 'A charge is created at POST /charges').toBe('/charges');
-        expect(calls[0].options.method).toBe('POST');
-      },
-    },
+  test('the-redirect-is-the-hosted-url', async () => {
+    const result = await createIntent({}, []);
 
-    {
-      name: 'the-redirect-is-the-hosted-url',
-      async run({ expect }) {
-        const result = await createIntent({}, []);
+    assert.strictEqual(result.url, 'https://commerce.coinbase.com/charges/T3STC0DE', 'The buyer is sent to the hosted charge');
+    assert.strictEqual(result.id, '00000000-0000-4000-8000-000000000001', 'The intent id is the charge id the webhook will name');
+    assert.strictEqual(result.raw.code, 'T3STC0DE', 'The raw charge rides along onto the intent doc');
+  });
 
-        expect(result.url, 'The buyer is sent to the hosted charge').toBe('https://commerce.coinbase.com/charges/T3STC0DE');
-        expect(result.id, 'The intent id is the charge id the webhook will name').toBe('00000000-0000-4000-8000-000000000001');
-        expect(result.raw.code, 'The raw charge rides along onto the intent doc').toBe('T3STC0DE');
-      },
-    },
+  test('charges-a-fixed-price-in-usd', async () => {
+    const calls = [];
+    await createIntent({}, calls);
 
-    {
-      name: 'charges-a-fixed-price-in-usd',
-      async run({ expect }) {
-        const calls = [];
-        await createIntent({}, calls);
+    const body = calls[0].options.body;
 
-        const body = calls[0].options.body;
+    assert.strictEqual(body.pricing_type, 'fixed_price', 'The buyer pays the price we set, never a donation amount');
+    assert.deepStrictEqual(body.local_price, { amount: '49.99', currency: 'USD' });
+  });
 
-        expect(body.pricing_type, 'The buyer pays the price we set, never a donation amount').toBe('fixed_price');
-        expect(body.local_price).toEqual({ amount: '49.99', currency: 'USD' });
-      },
-    },
+  test('a-validated-discount-comes-off-the-charge', async () => {
+    // The charge is a FIXED price this file computes (Coinbase has no
+    // coupon object), so a code the route validated has to be applied here
+    // or the buyer pays full price in crypto while the confirmation page
+    // reports the discounted amount
+    const calls = [];
+    await createIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, amount: 0 } }, calls);
 
-    {
-      name: 'a-validated-discount-comes-off-the-charge',
-      async run({ expect }) {
-        // The charge is a FIXED price this file computes — Coinbase has no
-        // coupon object — so a code the route validated has to be applied here
-        // or the buyer pays full price in crypto while the confirmation page
-        // reports the discounted amount
-        const calls = [];
-        await createIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, amount: 0 } }, calls);
+    assert.strictEqual(calls[0].options.body.local_price.amount, '44.99', '10% off $49.99');
+  });
 
-        expect(calls[0].options.body.local_price.amount, '10% off $49.99').toBe('44.99');
-      },
-    },
+  test('a-flat-discount-comes-off-too', async () => {
+    const calls = [];
+    await createIntent({ discount: { valid: true, code: 'TENOFF', percent: 0, amount: 10 } }, calls);
 
-    {
-      name: 'a-flat-discount-comes-off-too',
-      async run({ expect }) {
-        const calls = [];
-        await createIntent({ discount: { valid: true, code: 'TENOFF', percent: 0, amount: 10 } }, calls);
+    assert.strictEqual(calls[0].options.body.local_price.amount, '39.99', '$10 off $49.99');
+  });
 
-        expect(calls[0].options.body.local_price.amount, '$10 off $49.99').toBe('39.99');
-      },
-    },
+  test('carries-the-identifiers-the-pipeline-reads-back', async () => {
+    const calls = [];
+    await createIntent({}, calls);
 
-    {
-      name: 'carries-the-identifiers-the-pipeline-reads-back',
-      async run({ expect }) {
-        const calls = [];
-        await createIntent({}, calls);
+    const metadata = calls[0].options.body.metadata;
 
-        const metadata = calls[0].options.body.metadata;
+    assert.deepStrictEqual(metadata, { uid: UID, orderId: ORDER_ID, productId: 'launch-kit' });
+    assert.strictEqual(Coinbase.getUid({ metadata }), UID, 'And the library reads its own metadata back');
+    assert.strictEqual(Coinbase.getOrderId({ metadata }), ORDER_ID);
+  });
 
-        expect(metadata).toEqual({ uid: UID, orderId: ORDER_ID, productId: 'launch-kit' });
-        expect(Coinbase.getUid({ metadata }), 'And the library reads its own metadata back').toBe(UID);
-        expect(Coinbase.getOrderId({ metadata })).toBe(ORDER_ID);
-      },
-    },
+  test('carries-both-redirects', async () => {
+    const calls = [];
+    await createIntent({}, calls);
 
-    {
-      name: 'carries-both-redirects',
-      async run({ expect }) {
-        const calls = [];
-        await createIntent({}, calls);
+    assert.strictEqual(calls[0].options.body.redirect_url, CONFIRMATION_URL);
+    assert.strictEqual(calls[0].options.body.cancel_url, CANCEL_URL);
+  });
 
-        expect(calls[0].options.body.redirect_url).toBe(CONFIRMATION_URL);
-        expect(calls[0].options.body.cancel_url).toBe(CANCEL_URL);
-      },
-    },
+  test('refuses-a-subscription-product', async () => {
+    // Coinbase Commerce has no recurring anything. Selling one as a single
+    // charge would take the money and grant a plan nothing renews.
+    const calls = [];
+    let threw = false;
 
-    {
-      name: 'refuses-a-subscription-product',
-      async run({ expect }) {
-        // Coinbase Commerce has no recurring anything. Selling one as a single
-        // charge would take the money and grant a plan nothing renews.
-        const calls = [];
-        let threw = false;
+    try {
+      await createIntent({ product: SUBSCRIPTION_PRODUCT, productId: 'premium', frequency: 'monthly' }, calls);
+    } catch (e) {
+      threw = true;
+      assert.match(e.message, /one-time payment/i, 'The refusal says why');
+    }
 
-        try {
-          await createIntent({ product: SUBSCRIPTION_PRODUCT, productId: 'premium', frequency: 'monthly' }, calls);
-        } catch (e) {
-          threw = true;
-          expect(e.message, 'The refusal says why').toMatch(/one-time payment/i);
-        }
+    assert.ok(threw, 'A subscription must be refused');
+    assert.strictEqual(calls.length, 0, 'And refused BEFORE Coinbase is called');
+  });
 
-        expect(threw, 'A subscription must be refused').toBeTruthy();
-        expect(calls.length, 'And refused BEFORE Coinbase is called').toBe(0);
-      },
-    },
+  test('refuses-an-archived-product', async () => {
+    const calls = [];
+    let threw = false;
 
-    {
-      name: 'refuses-an-archived-product',
-      async run({ expect }) {
-        const calls = [];
-        let threw = false;
+    try {
+      await createIntent({ product: { ...ONE_TIME_PRODUCT, archived: true } }, calls);
+    } catch (e) {
+      threw = true;
+      assert.match(e.message, /archived/i);
+    }
 
-        try {
-          await createIntent({ product: { ...ONE_TIME_PRODUCT, archived: true } }, calls);
-        } catch (e) {
-          threw = true;
-          expect(e.message).toMatch(/archived/i);
-        }
+    assert.ok(threw, 'An archived product must be refused');
+    assert.strictEqual(calls.length, 0, 'And refused before Coinbase is called');
+  });
 
-        expect(threw, 'An archived product must be refused').toBeTruthy();
-        expect(calls.length, 'And refused before Coinbase is called').toBe(0);
-      },
-    },
+  test('refuses-a-product-with-no-one-time-price', async () => {
+    const calls = [];
+    let threw = false;
 
-    {
-      name: 'refuses-a-product-with-no-one-time-price',
-      async run({ expect }) {
-        const calls = [];
-        let threw = false;
+    try {
+      await createIntent({ product: { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: {} } }, calls);
+    } catch (e) {
+      threw = true;
+      assert.match(e.message, /no one-time price/i);
+    }
 
-        try {
-          await createIntent({ product: { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: {} } }, calls);
-        } catch (e) {
-          threw = true;
-          expect(e.message).toMatch(/no one-time price/i);
-        }
+    assert.ok(threw, 'A priceless product must be refused');
+    assert.strictEqual(calls.length, 0);
+  });
 
-        expect(threw, 'A priceless product must be refused').toBeTruthy();
-        expect(calls.length).toBe(0);
-      },
-    },
+  test('refuses-a-charge-that-came-back-without-a-page-to-pay-it-on', async () => {
+    let threw = false;
 
-    {
-      name: 'refuses-a-charge-that-came-back-without-a-page-to-pay-it-on',
-      async run({ expect }) {
-        let threw = false;
+    try {
+      await createIntent({}, [], { data: { id: 'ch_no_url', code: 'NOURL123' } });
+    } catch (e) {
+      threw = true;
+      assert.match(e.message, /no hosted_url/i, 'A charge with nowhere to pay it is not an intent');
+    }
 
-        try {
-          await createIntent({}, [], { data: { id: 'ch_no_url', code: 'NOURL123' } });
-        } catch (e) {
-          threw = true;
-          expect(e.message, 'A charge with nowhere to pay it is not an intent').toMatch(/no hosted_url/i);
-        }
-
-        expect(threw, 'A urlless charge must throw rather than redirect to undefined').toBeTruthy();
-      },
-    },
-  ],
+    assert.ok(threw, 'A urlless charge must throw rather than redirect to undefined');
+  });
 });

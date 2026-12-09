@@ -1,27 +1,15 @@
 /**
- * Test: routes/user/connections — the ROUTE owns identity uniqueness
- * ([#793](https://github.com/Omega-JS-Stack/omega/issues/793),
- * [#791](https://github.com/Omega-JS-Stack/omega/issues/791)).
+ * Test: routes/user/connections: the ROUTE owns identity uniqueness. The
+ * "already connected" check lives in `tokenize`, runs ONE query, and refuses
+ * only a document that is not the connecting user's own, so a reconnect passes.
  *
- * Run (from the framework repo): npm test routes/user/connections-identity
+ * Also pinned: an `identity()` with no string `id` is a PROGRAMMER error (it
+ * throws naming the file), Google matches on `sub` rather than an email, and
+ * every packaged provider satisfies the shape the lane asserts at load.
  *
- * The "this account is already connected" guard used to be copied into every
- * provider, and every copy matched the CONNECTING user's own document too: a
- * user reconnecting — to widen a scope, or after a failed refresh left the
- * record behind — was told their own account belonged to somebody else. The
- * check lives in `tokenize` now, it runs ONE query, and it refuses only a
- * document that is not the connecting user's.
- *
- * What it also pins: an `identity()` that answers no string `id` is a
- * PROGRAMMER error (it throws naming the file, never a 400 the user could act
- * on), Google matches on `sub` rather than the email an account can change,
- * and every packaged provider satisfies the shape the lane asserts at load.
- *
- * Everything is offline: the routes are called directly with a hand-rolled ctx
- * and a recording Firestore stand-in, and the fixture provider overrides every
- * step that would leave the machine.
+ * Offline: the routes are called directly with a hand-rolled ctx and a recording
+ * Firestore stand-in, and the fixture provider overrides every external step.
  */
-
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
@@ -34,7 +22,8 @@ const discord = require('../../../dist/omega/routes/user/connections/providers/d
 const spotify = require('../../../dist/omega/routes/user/connections/providers/spotify.js');
 const twitch = require('../../../dist/omega/routes/user/connections/providers/twitch.js');
 const kick = require('../../../dist/omega/routes/user/connections/providers/kick.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 const { recordingFirestore } = require('../../helpers/_recording-firestore.js');
 
 const PROVIDER_ID = 'identity-fixture-793';
@@ -57,7 +46,7 @@ function providerSource({ identity = `{ id: '${IDENTITY_ID}', name: 'Fixture Use
 
 /** The lane, wired: a brand provider dir, a recording Firestore, and a ctx. */
 function lane({ source = providerSource(), matches = [] } = {}) {
-  const cwd = jetpack.tmpDir({ prefix: 'omega-connections-793' }).path();
+  const cwd = mkTmp('omega-connections-793-');
 
   jetpack.write(path.join(cwd, 'connections', `${PROVIDER_ID}.js`), source);
 
@@ -109,126 +98,97 @@ function matchedDoc(uid) {
   return { id: uid, data: () => ({ connections: { [PROVIDER_ID]: { [IDENTITY_ID]: { identity: { id: IDENTITY_ID } } } } }) };
 }
 
-/** A JWT with the given payload — Google's id_token, as jwt-decode reads it. */
+/** A JWT with the given payload: Google's id_token, as jwt-decode reads it. */
 function idToken(payload) {
   const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
   return `${part({ alg: 'RS256' })}.${part(payload)}.signature`;
 }
 
-module.exports = defineCases({
-  description: 'Connections: the route owns identity uniqueness',
-  type: 'group',
+describe('Connections: the route owns identity uniqueness', () => {
+  // The ordinary "connect again" matches the caller's OWN document, which
+  // must never read as somebody else's
+  test('reconnecting-your-own-account-passes', async () => {
+    const run = await tokenize({ matches: [matchedDoc(OWNER_UID)] });
 
-  tests: [
-    {
-      // #791: the copies in the providers matched the caller's OWN document, so
-      // this — the ordinary "connect again" — was refused as somebody else's
-      name: 'reconnecting-your-own-account-passes',
+    assert.strictEqual(run.answer.options.code, undefined, `a user reconnecting is not a conflict: ${run.answer.message}`);
+    assert.strictEqual(run.answer.message.success, true, 'the exchange completes');
 
-      async run({ expect }) {
-        const run = await tokenize({ matches: [matchedDoc(OWNER_UID)] });
+    const stored = run.writes.find((write) => write.path === `users/${OWNER_UID}` && write.payload.connections);
 
-        expect(run.answer.options.code, `a user reconnecting is not a conflict: ${run.answer.message}`).toBe(undefined);
-        expect(run.answer.message.success, 'the exchange completes').toBe(true);
+    assert.ok(stored, 'and the record is written');
+    assert.strictEqual(stored.payload.connections[PROVIDER_ID][IDENTITY_ID].identity.id, IDENTITY_ID, 'under the identity the provider answered');
+  });
 
-        const stored = run.writes.find((write) => write.path === `users/${OWNER_UID}` && write.payload.connections);
+  test('the-query-is-one-lookup-on-the-identity-id', async () => {
+    const run = await tokenize({ matches: [] });
 
-        expect(stored, 'and the record is written').toBeTruthy();
-        expect(stored.payload.connections[PROVIDER_ID][IDENTITY_ID].identity.id, 'under the identity the provider answered').toBe(IDENTITY_ID);
-      },
-    },
+    assert.strictEqual(run.queries.length, 1, `ONE query, whatever the answer: ${JSON.stringify(run.queries)}`);
+    // The id is a map key, so the field is a FieldPath (an id may carry a `.`)
+    const { field, ...rest } = run.queries[0];
 
-    {
-      name: 'the-query-is-one-lookup-on-the-identity-id',
+    assert.deepStrictEqual(rest, { collection: 'users', operator: '==', value: IDENTITY_ID }, 'an equality on the identity id');
+    assert.deepStrictEqual(typeof field === 'string' ? field.split('.') : field.segments, ['connections', PROVIDER_ID, IDENTITY_ID, 'identity', 'id'], 'on the stored identity id, at its own record under the provider');
+  });
 
-      async run({ expect }) {
-        const run = await tokenize({ matches: [] });
+  test('another-users-account-is-refused-with-400', async () => {
+    const run = await tokenize({ matches: [matchedDoc(OTHER_UID)] });
 
-        expect(run.queries.length, `ONE query, whatever the answer: ${JSON.stringify(run.queries)}`).toBe(1);
-        // The id is a map key, so the field is a FieldPath (an id may carry a `.`)
-        const { field, ...rest } = run.queries[0];
+    assert.strictEqual(run.answer.options.code, 400, `a connection somebody else holds is refused: ${run.answer.message}`);
+    assert.match(run.answer.message, /Identity Fixture/, "naming the provider by its human name");
+    assert.match(run.answer.message, /Test Brand/, 'and the brand it is already connected to');
+    assert.strictEqual(run.writes.some((write) => write.path.startsWith('users/')), false, 'and nothing is written to any user');
+  });
 
-        expect(rest, 'an equality on the identity id').toEqual({ collection: 'users', operator: '==', value: IDENTITY_ID });
-        expect(typeof field === 'string' ? field.split('.') : field.segments, 'on the stored identity id, at its own record under the provider').toEqual(['connections', PROVIDER_ID, IDENTITY_ID, 'identity', 'id']);
-      },
-    },
+  // Not a 400: a caller cannot fix this, and a connection the lane cannot
+  // match would silently let two accounts hold one identity
+  test('an-identity-with-no-string-id-throws-naming-the-provider-file', async () => {
+    const run = await tokenize({ source: providerSource({ identity: "{ name: 'No Id' }" }) });
 
-    {
-      name: 'another-users-account-is-refused-with-400',
+    assert.ok(run.thrown instanceof Error, 'a provider that answers no id is a programmer error, not a refusal');
+    assert.match(run.thrown.message, new RegExp(`${PROVIDER_ID}\\.js`), `the message names the file: ${run.thrown.message}`);
+    assert.match(run.thrown.message, /id/, 'and the field it is missing');
+    assert.strictEqual(run.writes.some((write) => write.path.startsWith('users/')), false, 'nothing was stored');
 
-      async run({ expect }) {
-        const run = await tokenize({ matches: [matchedDoc(OTHER_UID)] });
+    const numeric = await tokenize({ source: providerSource({ identity: '{ id: 12345 }' }) });
 
-        expect(run.answer.options.code, `a connection somebody else holds is refused: ${run.answer.message}`).toBe(400);
-        expect(run.answer.message, "naming the provider by its human name").toMatch(/Identity Fixture/);
-        expect(run.answer.message, 'and the brand it is already connected to').toMatch(/Test Brand/);
-        expect(run.writes.some((write) => write.path.startsWith('users/')), 'and nothing is written to any user').toBe(false);
-      },
-    },
+    assert.ok(numeric.thrown instanceof Error, 'a number is not an id either: the query would never match one');
+  });
 
-    {
-      // Not a 400: a caller cannot fix this, and a connection the lane cannot
-      // match would silently let two accounts hold one identity
-      name: 'an-identity-with-no-string-id-throws-naming-the-provider-file',
+  // An email changes hands, a `sub` does not
+  test('google-answers-its-id-from-sub', async () => {
+    const identity = await google.identity({
+      ctx: { log() {} },
+      uid: OWNER_UID,
+      token: { access_token: 'access-793', id_token: idToken({ sub: '110000000000000000001', email: 'buyer@example.com', name: 'Ian' }) },
+    });
 
-      async run({ expect }) {
-        const run = await tokenize({ source: providerSource({ identity: "{ name: 'No Id' }" }) });
+    assert.strictEqual(identity.id, '110000000000000000001', 'the id the route matches on is the sub');
+    assert.strictEqual(identity.sub, '110000000000000000001', 'and the decoded profile is stored whole');
+    assert.strictEqual(identity.email, 'buyer@example.com', 'email included: it is just no longer the key');
+  });
 
-        expect(run.thrown instanceof Error, 'a provider that answers no id is a programmer error, not a refusal').toBeTruthy();
-        expect(run.thrown.message, `the message names the file: ${run.thrown.message}`).toMatch(new RegExp(`${PROVIDER_ID}\\.js`));
-        expect(run.thrown.message, 'and the field it is missing').toMatch(/id/);
-        expect(run.writes.some((write) => write.path.startsWith('users/')), 'nothing was stored').toBe(false);
+  test('every-packaged-provider-satisfies-the-shape', async () => {
+    for (const provider of [google, discord, spotify, twitch, kick]) {
+      const file = `${provider.provider}.js`;
 
-        const numeric = await tokenize({ source: providerSource({ identity: '{ id: 12345 }' }) });
+      assert.strictEqual(assertProviderShape(provider, file), provider, `${file} loads`);
+      assert.strictEqual(typeof provider.identity, 'function', `${file} declares identity()`);
+      assert.ok(provider.urls.authorize, `${file} says where the user is sent`);
+      assert.ok(provider.urls.token, `${file} says how the code becomes a token`);
+      assert.strictEqual(provider.urls.status, undefined, `${file} declares no dead urls.status`);
+      assert.strictEqual(provider.urls.tokenize, undefined, `${file} has no urls.tokenize any more`);
+      assert.strictEqual(provider.urls.refresh, undefined, `${file} has no urls.refresh any more`);
+      assert.strictEqual(provider.authParams, undefined, `${file} names its extra params \`params\``);
+      assert.strictEqual(provider.verifyIdentity, undefined, `${file} carries no verifyIdentity()`);
+      assert.strictEqual(provider.revokeToken, undefined, `${file} carries no revokeToken()`);
+      assert.strictEqual(provider.verifyConnection, undefined, `${file} carries no verifyConnection()`);
+    }
 
-        expect(numeric.thrown instanceof Error, 'a number is not an id either — the query would never match one').toBeTruthy();
-      },
-    },
-
-    {
-      // #793: an email changes hands, a `sub` does not
-      name: 'google-answers-its-id-from-sub',
-
-      async run({ expect }) {
-        const identity = await google.identity({
-          ctx: { log() {} },
-          uid: OWNER_UID,
-          token: { access_token: 'access-793', id_token: idToken({ sub: '110000000000000000001', email: 'buyer@example.com', name: 'Ian' }) },
-        });
-
-        expect(identity.id, 'the id the route matches on is the sub').toBe('110000000000000000001');
-        expect(identity.sub, 'and the decoded profile is stored whole').toBe('110000000000000000001');
-        expect(identity.email, 'email included — it is just no longer the key').toBe('buyer@example.com');
-      },
-    },
-
-    {
-      name: 'every-packaged-provider-satisfies-the-shape',
-
-      async run({ expect }) {
-        for (const provider of [google, discord, spotify, twitch, kick]) {
-          const file = `${provider.provider}.js`;
-
-          expect(assertProviderShape(provider, file), `${file} loads`).toBe(provider);
-          expect(typeof provider.identity, `${file} declares identity()`).toBe('function');
-          expect(provider.urls.authorize, `${file} says where the user is sent`).toBeTruthy();
-          expect(provider.urls.token, `${file} says how the code becomes a token`).toBeTruthy();
-          expect(provider.urls.status, `${file} declares no dead urls.status`).toBe(undefined);
-          expect(provider.urls.tokenize, `${file} has no urls.tokenize any more`).toBe(undefined);
-          expect(provider.urls.refresh, `${file} has no urls.refresh any more`).toBe(undefined);
-          expect(provider.authParams, `${file} names its extra params \`params\``).toBe(undefined);
-          expect(provider.verifyIdentity, `${file} carries no verifyIdentity()`).toBe(undefined);
-          expect(provider.revokeToken, `${file} carries no revokeToken()`).toBe(undefined);
-          expect(provider.verifyConnection, `${file} carries no verifyConnection()`).toBe(undefined);
-        }
-
-        expect(typeof google.revoke, 'Google keeps its own revoke (the endpoint takes the token alone)').toBe('function');
-        expect(typeof kick.revoke, 'and Kick (it wants a token hint)').toBe('function');
-        expect(discord.revoke, 'Discord uses the RFC 7009 default').toBe(undefined);
-        expect(twitch.revoke, 'and Twitch').toBe(undefined);
-        expect(spotify.urls.revoke, 'Spotify declares no revoke url at all').toBe(undefined);
-      },
-    },
-  ],
+    assert.strictEqual(typeof google.revoke, 'function', 'Google keeps its own revoke (the endpoint takes the token alone)');
+    assert.strictEqual(typeof kick.revoke, 'function', 'and Kick (it wants a token hint)');
+    assert.strictEqual(discord.revoke, undefined, 'Discord uses the RFC 7009 default');
+    assert.strictEqual(twitch.revoke, undefined, 'and Twitch');
+    assert.strictEqual(spotify.urls.revoke, undefined, 'Spotify declares no revoke url at all');
+  });
 });

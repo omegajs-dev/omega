@@ -5,13 +5,10 @@
  * codes inside double quotes that dotenv leaves alone, so the stage refuses a
  * value holding one before it writes, naming the key and never the value.
  * Offline by construction: only the check runs.
- *
- * Run: npx omega test backend:cli/stage-env-firebase
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
-
+const assert = require('node:assert/strict');
 const { assertFirebaseEnvSafe } = require('../../dist/cli/utils/stage-functions.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { describe, test } = require('@omega.js/backend/test');
 
 const REFUSED = {
   WINDOWS_PATH: 'C:\\temp',
@@ -27,25 +24,16 @@ const ACCEPTED = {
   FORWARD_PATH: 'C:/temp',
 };
 
-module.exports = defineCases({
-  description: 'the staged dist/.env Firebase read-back check',
-  type: 'group',
+describe('the staged dist/.env Firebase read-back check', () => {
+  for (const [key, value] of Object.entries(REFUSED)) {
+    test(`refuses-${key.toLowerCase().replace(/_/g, '-')}-naming-the-key-only`, () => {
+      assert.throws(() => assertFirebaseEnvSafe({ SAFE: 'plain', [key]: value }), (error) => error.message.includes(key)
+          && !error.message.includes(value)
+          && !error.message.includes('SAFE'));
+    });
+  }
 
-  tests: [
-    ...Object.entries(REFUSED).map(([key, value]) => ({
-      name: `refuses-${key.toLowerCase().replace(/_/g, '-')}-naming-the-key-only`,
-      run() {
-        expect(() => assertFirebaseEnvSafe({ SAFE: 'plain', [key]: value })).toThrow((error) => error.message.includes(key)
-            && !error.message.includes(value)
-            && !error.message.includes('SAFE'));
-      },
-    })),
-
-    {
-      name: 'accepts-values-firebase-reads-back-unchanged',
-      run() {
-        expect(() => assertFirebaseEnvSafe(ACCEPTED)).not.toThrow();
-      },
-    },
-  ],
+  test('accepts-values-firebase-reads-back-unchanged', () => {
+    assert.doesNotThrow(() => assertFirebaseEnvSafe(ACCEPTED));
+  });
 });

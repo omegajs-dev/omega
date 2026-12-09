@@ -1,164 +1,140 @@
 /**
- * Blog article generation test.
- *
- * Two modes:
- *
- * 1. DEFAULT MODE (no env required)
- *    Verifies the blog auto-publisher config is readable and source resolution
- *    works correctly. No AI calls, no publishing. Fast, free, deterministic.
- *
- * 2. AI PIPELINE MODE (set TEST_EXTENDED_MODE=1)
- *    Runs the full blog auto-publisher pipeline: resolves a source, calls
- *    Ghostii to write an article, and publishes it to the website repo via
- *    admin/post. Same code path the daily cron uses. Costs money (AI tokens).
- *
- * Run from any consumer project's functions/ directory:
- *   npx omega test mgr:content/blog-generate                   # config check (fast, free)
- *   TEST_EXTENDED_MODE=1  npx omega test mgr:content/blog-generate  # full AI pipeline
- *
- * --- Env vars (AI mode only, require TEST_EXTENDED_MODE=1) ---
- *   BLOG_SOURCE=<type>        Override the source type for this run.
- *                              Values: '$brand', '$parent', '$feed:<url>', a URL, or text.
- *                              Default: picks randomly from the first content entry's sources[].
- *   BLOG_NO_PUBLISH=1         Generate the article but do NOT publish to the website repo.
- *                              Useful for iterating on prompt quality without committing posts.
- *   BLOG_OPEN=1               Auto-open the generated article in the default browser (macOS only).
- *
- * AI mode requires:
- *   OMEGA_ADMIN_KEY   — authenticates with Ghostii + parent server
- *   OPENAI_API_KEY        — Ghostii uses OpenAI internally
- *   PARENT_API_URL        — or set `parent` in config/omega.json5 (for $parent sources)
- *
- * Default mode requires: nothing.
+ * Blog article generation. By default it checks the blog auto-publisher config
+ * reads and a source resolves (no AI, no publishing). With `--extended`
+ * (`npm test -- --extended test/content/blog-generate.test.js` in packages/backend)
+ * it runs the daily cron's pipeline: resolve a source, have Ghostii write the
+ * article, publish it through admin/post. That costs AI tokens and needs
+ * OMEGA_ADMIN_KEY, OPENAI_API_KEY and, for a $parent source, PARENT_API_URL
+ * (or `parent` in config/omega.json5). Extended-only knobs: BLOG_SOURCE=<type>
+ * ('$brand', '$parent', '$feed:<url>', a URL or text; default a random source of
+ * the first content entry), BLOG_NO_PUBLISH=1 (write, never commit) and
+ * BLOG_OPEN=1 (open the article, macOS).
  */
 const path = require('path');
 const { execSync } = require('child_process');
 const jetpack = require('fs-jetpack');
 const powertools = require('node-powertools');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { test, emulator, SUITE_DEADLINE } = require('@omega.js/backend/test');
 
-module.exports = defineCases({
-  description: 'Generate a blog article (config check by default, full AI pipeline with TEST_EXTENDED_MODE)',
-  auth: 'none',
-  timeout: 300000,
-  async run({ expect, config, omega, ctx, skip }) {
-    const env = process.env;
-    const blogConfig = omega.config.blog;
-    // Same tri-state read the auto-publisher uses: the enabled key under
-    // blog.providers names the article provider
-    const providerName = Object.keys(blogConfig?.providers || {}).find((key) => blogConfig.providers[key]) || 'ghostii';
+test('Generate a blog article (config check by default, full AI pipeline with TEST_EXTENDED_MODE)', { timeout: SUITE_DEADLINE }, async (t) => {
+  const { omega, ctx, config } = await emulator();
+  const env = process.env;
+  const blogConfig = omega.config.blog;
+  // Same tri-state read the auto-publisher uses: the enabled key under
+  // blog.providers names the article provider
+  const providerName = Object.keys(blogConfig?.providers || {}).find((key) => blogConfig.providers[key]) || 'ghostii';
 
-    // --- Default mode: config validation ---
-    if (!env.TEST_EXTENDED_MODE) {
-      expect(blogConfig, 'blog config exists').toBeTruthy();
-      expect(blogConfig.providers?.ghostii, 'blog.providers.ghostii is set').toBeTruthy();
-      expect(typeof blogConfig.enabled, 'blog.enabled is a boolean').toBe('boolean');
+  // --- Default mode: config validation ---
+  if (!env.TEST_EXTENDED_MODE) {
+    assert.ok(blogConfig, 'blog config exists');
+    assert.ok(blogConfig.providers?.ghostii, 'blog.providers.ghostii is set');
+    assert.strictEqual(typeof blogConfig.enabled, 'boolean', 'blog.enabled is a boolean');
 
-      const contentArray = powertools.arrayify(blogConfig.content);
-      expect(contentArray.length > 0, 'blog.content has at least one entry').toBeTruthy();
-
-      const entry = contentArray[0];
-      expect(Array.isArray(entry.sources), 'first entry has sources array').toBeTruthy();
-      expect(entry.sources.length > 0, 'first entry has at least one source').toBeTruthy();
-
-      // Verify source types are valid
-      for (const source of entry.sources) {
-        const validTypes = source === '$brand'
-          || source === '$parent'
-          || source.startsWith('$feed:')
-          || source.startsWith('http')
-          || typeof source === 'string';
-        expect(validTypes, `source "${source}" is a valid type`).toBeTruthy();
-      }
-
-      // Verify provider exists
-      const providerPath = path.join(__dirname, '..', '..', 'dist', 'omega', 'libraries', 'content', `${providerName}.js`);
-      expect(jetpack.exists(providerPath), `provider "${providerName}" exists at ${providerPath}`).toBeTruthy();
-
-      console.log(`\n[blog-generate] Config OK:`);
-      console.log(`  provider: ${providerName}`);
-      console.log(`  enabled: ${blogConfig.enabled}`);
-      console.log(`  entries: ${contentArray.length}`);
-      console.log(`  sources: ${entry.sources.join(', ')}`);
-      console.log(`  categories: ${(entry.categories || []).join(', ') || '(none)'}`);
-      console.log(`  tone: ${entry.tone || '(default)'}`);
-      console.log(`  (Set TEST_EXTENDED_MODE=1 to run the full AI pipeline.)`);
-      return;
-    }
-
-    // --- Extended mode: full AI pipeline ---
-    if (!blogConfig?.enabled) {
-      return skip('blog.enabled is false in config');
-    }
-
-    const publisherPath = path.join(__dirname, '..', '..', 'dist', 'omega', 'events', 'cron', 'daily', 'blog-auto-publisher.js');
-    const publisher = loadHandler(publisherPath);
-
-    // Get content entries
     const contentArray = powertools.arrayify(blogConfig.content);
-    expect(contentArray.length > 0, 'blog.content has at least one entry').toBeTruthy();
+    assert.ok(contentArray.length > 0, 'blog.content has at least one entry');
 
-    // Clone and override for test
-    const content = JSON.parse(JSON.stringify(contentArray));
-    content[0].chance = 1.0;
-    content[0].quantity = 1;
+    const entry = contentArray[0];
+    assert.ok(Array.isArray(entry.sources), 'first entry has sources array');
+    assert.ok(entry.sources.length > 0, 'first entry has at least one source');
 
-    // Override source if env specified
-    if (env.BLOG_SOURCE) {
-      content[0].sources = [env.BLOG_SOURCE];
+    // Verify source types are valid
+    for (const source of entry.sources) {
+      const validTypes = source === '$brand'
+        || source === '$parent'
+        || source.startsWith('$feed:')
+        || source.startsWith('http')
+        || typeof source === 'string';
+      assert.ok(validTypes, `source "${source}" is a valid type`);
     }
 
-    omega.config.blog.content = content;
+    // Verify provider exists
+    const providerPath = path.join(__dirname, '..', '..', 'dist', 'omega', 'libraries', 'content', `${providerName}.js`);
+    assert.ok(jetpack.exists(providerPath), `provider "${providerName}" exists at ${providerPath}`);
 
-    // Output dir
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace(/-(\d{3})Z$/, '');
-    const outDir = path.join(process.cwd(), '..', '.temp', 'blog', `run-${stamp}`);
-    jetpack.dir(outDir);
-
-    console.log(`\n[blog-generate] Extended mode — full AI pipeline`);
+    console.log(`\n[blog-generate] Config OK:`);
     console.log(`  provider: ${providerName}`);
-    console.log(`  sources: ${content[0].sources.join(', ')}`);
-    console.log(`  publish: ${env.BLOG_NO_PUBLISH ? 'NO (BLOG_NO_PUBLISH=1)' : 'YES'}`);
-    console.log(`  output: ${outDir}`);
+    console.log(`  enabled: ${blogConfig.enabled}`);
+    console.log(`  entries: ${contentArray.length}`);
+    console.log(`  sources: ${entry.sources.join(', ')}`);
+    console.log(`  categories: ${(entry.categories || []).join(', ') || '(none)'}`);
+    console.log(`  tone: ${entry.tone || '(default)'}`);
+    console.log(`  (Set TEST_EXTENDED_MODE=1 to run the full AI pipeline.)`);
+    return;
+  }
 
-    // Intercept publishArticle if BLOG_NO_PUBLISH is set
-    if (env.BLOG_NO_PUBLISH) {
-      const provider = require(path.join(__dirname, '..', '..', 'dist', 'omega', 'libraries', 'content', `${providerName}.js`));
-      const originalPublish = provider.publishArticle;
-      provider.publishArticle = async (ast, args) => {
-        console.log(`[blog-generate] SKIPPED publishArticle (BLOG_NO_PUBLISH=1)`);
-        console.log(`  title: ${args.article?.title || '(unknown)'}`);
-        return { post: null, url: null, slug: 'dry-run', path: null };
-      };
+  // --- Extended mode: full AI pipeline ---
+  if (!blogConfig?.enabled) {
+    return t.skip('blog.enabled is false in config');
+  }
 
-      // Restore after test
-      process.on('exit', () => { provider.publishArticle = originalPublish; });
-    }
+  const publisherPath = path.join(__dirname, '..', '..', 'dist', 'omega', 'events', 'cron', 'daily', 'blog-auto-publisher.js');
+  const publisher = loadHandler(publisherPath);
 
-    // Run the publisher
-    await publisher({
-      omega,
-      ctx,
-      context: {},
-    });
+  // Get content entries
+  const contentArray = powertools.arrayify(blogConfig.content);
+  assert.ok(contentArray.length > 0, 'blog.content has at least one entry');
 
-    // Write metadata
-    jetpack.write(path.join(outDir, 'metadata.json'), JSON.stringify({
-      mode: 'extended',
-      provider: providerName,
-      sources: content[0].sources,
-      published: !env.BLOG_NO_PUBLISH,
-      timestamp: new Date().toISOString(),
-    }, null, 2));
+  // Clone and override for test
+  const content = JSON.parse(JSON.stringify(contentArray));
+  content[0].chance = 1.0;
+  content[0].quantity = 1;
 
-    console.log(`\n[blog-generate] Done. Output: ${outDir}`);
+  // Override source if env specified
+  if (env.BLOG_SOURCE) {
+    content[0].sources = [env.BLOG_SOURCE];
+  }
 
-    // Auto-open (macOS)
-    if (env.BLOG_OPEN === '1' && process.platform === 'darwin') {
-      try { execSync(`open "${outDir}"`); } catch (e) { /* no-op */ }
-    }
+  omega.config.blog.content = content;
 
-    expect(true, 'Blog auto-publisher completed').toBeTruthy();
-  },
+  // Output dir
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace(/-(\d{3})Z$/, '');
+  const outDir = path.join(process.cwd(), '..', '.temp', 'blog', `run-${stamp}`);
+  jetpack.dir(outDir);
+
+  console.log(`\n[blog-generate] Extended mode: full AI pipeline`);
+  console.log(`  provider: ${providerName}`);
+  console.log(`  sources: ${content[0].sources.join(', ')}`);
+  console.log(`  publish: ${env.BLOG_NO_PUBLISH ? 'NO (BLOG_NO_PUBLISH=1)' : 'YES'}`);
+  console.log(`  output: ${outDir}`);
+
+  // Intercept publishArticle if BLOG_NO_PUBLISH is set
+  if (env.BLOG_NO_PUBLISH) {
+    const provider = require(path.join(__dirname, '..', '..', 'dist', 'omega', 'libraries', 'content', `${providerName}.js`));
+    const originalPublish = provider.publishArticle;
+    provider.publishArticle = async (ast, args) => {
+      console.log(`[blog-generate] SKIPPED publishArticle (BLOG_NO_PUBLISH=1)`);
+      console.log(`  title: ${args.article?.title || '(unknown)'}`);
+      return { post: null, url: null, slug: 'dry-run', path: null };
+    };
+
+    // Restore after test
+    process.on('exit', () => { provider.publishArticle = originalPublish; });
+  }
+
+  // Run the publisher
+  await publisher({
+    omega,
+    ctx,
+    context: {},
+  });
+
+  // Write metadata
+  jetpack.write(path.join(outDir, 'metadata.json'), JSON.stringify({
+    mode: 'extended',
+    provider: providerName,
+    sources: content[0].sources,
+    published: !env.BLOG_NO_PUBLISH,
+    timestamp: new Date().toISOString(),
+  }, null, 2));
+
+  console.log(`\n[blog-generate] Done. Output: ${outDir}`);
+
+  // Auto-open (macOS)
+  if (env.BLOG_OPEN === '1' && process.platform === 'darwin') {
+    try { execSync(`open "${outDir}"`); } catch (e) { /* no-op */ }
+  }
+
+  assert.ok(true, 'Blog auto-publisher completed');
 });

@@ -12,13 +12,12 @@
  * Called directly against the webhook suites' in-memory Firestore stand-in (no
  * emulator): the subject is which orders come back, in what order, and how
  * little of each one does.
- *
- * Run: npx omega test backend:routes/user/orders
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/user/orders/get.js'));
 const { buildAdmin } = require('../../events/payments/_webhook-harness.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const OWNER = '_test-orders-owner';
 const STRANGER = '_test-orders-stranger';
@@ -84,147 +83,120 @@ async function callRoute({ seed, user, settings }) {
   return { ...sent, logs };
 }
 
-module.exports = defineCases({
-  description: 'GET /user/orders: a caller reads their own purchase history',
-  type: 'group',
-  timeout: 15000,
-
-  tests: [
-    {
-      name: 'lists-the-callers-own-orders-newest-first',
-      async run({ expect }) {
-        const { code, body } = await callRoute({
-          seed: {
-            'payments-orders/1111-1111-1111': order('1111-1111-1111', { ago: 3 * DAY }),
-            'payments-orders/2222-2222-2222': order('2222-2222-2222', { ago: 1 * DAY }),
-            'payments-orders/3333-3333-3333': order('3333-3333-3333', { ago: 10 * DAY }),
-          },
-          user: caller(OWNER),
-          settings: { uid: OWNER, limit: 25 },
-        });
-
-        expect(code, `The caller's own history is theirs to read, got ${code}: ${body}`).toBe(200);
-        expect(body.orders.map((entry) => entry.id), 'Newest purchase first — the account page lists a history, not a set').toEqual(['2222-2222-2222', '1111-1111-1111', '3333-3333-3333']);
+describe('GET /user/orders: a caller reads their own purchase history', () => {
+  test('lists-the-callers-own-orders-newest-first', async () => {
+    const { code, body } = await callRoute({
+      seed: {
+        'payments-orders/1111-1111-1111': order('1111-1111-1111', { ago: 3 * DAY }),
+        'payments-orders/2222-2222-2222': order('2222-2222-2222', { ago: 1 * DAY }),
+        'payments-orders/3333-3333-3333': order('3333-3333-3333', { ago: 10 * DAY }),
       },
-    },
+      user: caller(OWNER),
+      settings: { uid: OWNER, limit: 25 },
+    });
 
-    {
-      name: 'never-lists-somebody-elses-purchase',
-      async run({ expect }) {
-        const { body } = await callRoute({
-          seed: {
-            'payments-orders/4444-4444-4444': order('4444-4444-4444'),
-            'payments-orders/5555-5555-5555': order('5555-5555-5555', { owner: STRANGER }),
-          },
-          user: caller(OWNER),
-          settings: { uid: OWNER, limit: 25 },
-        });
+    assert.strictEqual(code, 200, `The caller's own history is theirs to read, got ${code}: ${body}`);
+    assert.deepStrictEqual(body.orders.map((entry) => entry.id), ['2222-2222-2222', '1111-1111-1111', '3333-3333-3333'], 'Newest purchase first: the account page lists a history, not a set');
+  });
 
-        expect(body.orders.map((entry) => entry.id), 'Only the caller\'s own order comes back').toEqual(['4444-4444-4444']);
+  test('never-lists-somebody-elses-purchase', async () => {
+    const { body } = await callRoute({
+      seed: {
+        'payments-orders/4444-4444-4444': order('4444-4444-4444'),
+        'payments-orders/5555-5555-5555': order('5555-5555-5555', { owner: STRANGER }),
       },
-    },
+      user: caller(OWNER),
+      settings: { uid: OWNER, limit: 25 },
+    });
 
-    {
-      name: 'a-non-admin-cannot-ask-about-another-account',
-      async run({ expect }) {
-        const { code, body } = await callRoute({
-          seed: { 'payments-orders/6666-6666-6666': order('6666-6666-6666', { owner: STRANGER }) },
-          user: caller(OWNER),
-          settings: { uid: STRANGER, limit: 25 },
-        });
+    assert.deepStrictEqual(body.orders.map((entry) => entry.id), ['4444-4444-4444'], 'Only the caller\'s own order comes back');
+  });
 
-        expect(code, `Reading another account's purchases is an admin act, got ${code}`).toBe(403);
-        expect(`${body}`, 'And it says so').toMatch(/admin/i);
+  test('a-non-admin-cannot-ask-about-another-account', async () => {
+    const { code, body } = await callRoute({
+      seed: { 'payments-orders/6666-6666-6666': order('6666-6666-6666', { owner: STRANGER }) },
+      user: caller(OWNER),
+      settings: { uid: STRANGER, limit: 25 },
+    });
+
+    assert.strictEqual(code, 403, `Reading another account's purchases is an admin act, got ${code}`);
+    assert.match(`${body}`, /admin/i, 'And it says so');
+  });
+
+  test('an-unauthenticated-caller-is-refused', async () => {
+    const { code } = await callRoute({
+      seed: {},
+      user: caller(OWNER, { authenticated: false }),
+      settings: { uid: OWNER, limit: 25 },
+    });
+
+    assert.strictEqual(code, 401, `A purchase history is never public, got ${code}`);
+  });
+
+  test('the-summary-carries-what-the-page-shows-and-nothing-else', async () => {
+    const { body } = await callRoute({
+      seed: { 'payments-orders/7777-7777-7777': order('7777-7777-7777') },
+      user: caller(OWNER),
+      settings: { uid: OWNER, limit: 25 },
+    });
+
+    const entry = body.orders[0];
+
+    assert.strictEqual(entry.productName, '100 Credits', 'What was bought');
+    assert.strictEqual(entry.amount, 9.99, 'For how much');
+    assert.strictEqual(entry.currency, 'USD', 'In what currency');
+    assert.strictEqual(entry.status, 'completed', 'And what state it is in');
+    assert.ok(entry.date.timestampUNIX > 0, 'And when: the list is ordered by it');
+
+    // The order doc carries the provider's whole raw resource, the request's
+    // IP and user agent, and the attribution that sold it. None of it is the
+    // browser's business.
+    const serialized = JSON.stringify(entry);
+
+    assert.strictEqual(entry.raw, undefined, 'The provider payload never leaves the backend');
+    assert.strictEqual(entry.request, undefined, 'Nor the request context');
+    assert.strictEqual(entry.attribution, undefined, 'Nor the attribution');
+    assert.ok(!serialized.includes('203.0.113.7'), `No IP rides the summary: ${serialized}`);
+    assert.ok(!serialized.includes('buyer@test.dev'), `No provider-side email either: ${serialized}`);
+  });
+
+  test('refundable-answers-what-the-refund-route-would-answer', async () => {
+    const { body } = await callRoute({
+      seed: {
+        'payments-orders/8888-0001-0001': order('8888-0001-0001'),
+        'payments-orders/8888-0002-0002': order('8888-0002-0002', { status: 'refunded' }),
+        'payments-orders/8888-0003-0003': order('8888-0003-0003', { ago: 300 * DAY }),
+        'payments-orders/8888-0004-0004': order('8888-0004-0004', { type: 'subscription' }),
+        'payments-orders/8888-0005-0005': order('8888-0005-0005', { status: 'open' }),
       },
-    },
+      user: caller(OWNER),
+      settings: { uid: OWNER, limit: 25 },
+    });
 
-    {
-      name: 'an-unauthenticated-caller-is-refused',
-      async run({ expect }) {
-        const { code } = await callRoute({
-          seed: {},
-          user: caller(OWNER, { authenticated: false }),
-          settings: { uid: OWNER, limit: 25 },
-        });
+    const refundable = Object.fromEntries(body.orders.map((entry) => [entry.id, entry.refundable]));
 
-        expect(code, `A purchase history is never public, got ${code}`).toBe(401);
+    assert.strictEqual(refundable['8888-0001-0001'], true, 'A recent, unrefunded one-time purchase is refundable');
+    assert.strictEqual(refundable['8888-0002-0002'], false, 'One already refunded is not offered again');
+    assert.strictEqual(refundable['8888-0003-0003'], false, 'Nor one past the 6-month window');
+    assert.strictEqual(refundable['8888-0004-0004'], false, 'A subscription order refunds through the subscription lane, not this one');
+
+    // A checkout that was opened and never paid keeps its provider and its
+    // resourceId, so every other refusal passes it, and its button would ask
+    // the provider to reverse a charge that never happened
+    assert.strictEqual(refundable['8888-0005-0005'], false, 'A purchase that never completed has nothing to refund');
+  });
+
+  test('the-limit-cuts-the-list-at-the-newest', async () => {
+    const { body } = await callRoute({
+      seed: {
+        'payments-orders/9999-0001-0001': order('9999-0001-0001', { ago: 1 * DAY }),
+        'payments-orders/9999-0002-0002': order('9999-0002-0002', { ago: 2 * DAY }),
+        'payments-orders/9999-0003-0003': order('9999-0003-0003', { ago: 3 * DAY }),
       },
-    },
+      user: caller(OWNER),
+      settings: { uid: OWNER, limit: 2 },
+    });
 
-    {
-      name: 'the-summary-carries-what-the-page-shows-and-nothing-else',
-      async run({ expect }) {
-        const { body } = await callRoute({
-          seed: { 'payments-orders/7777-7777-7777': order('7777-7777-7777') },
-          user: caller(OWNER),
-          settings: { uid: OWNER, limit: 25 },
-        });
-
-        const entry = body.orders[0];
-
-        expect(entry.productName, 'What was bought').toBe('100 Credits');
-        expect(entry.amount, 'For how much').toBe(9.99);
-        expect(entry.currency, 'In what currency').toBe('USD');
-        expect(entry.status, 'And what state it is in').toBe('completed');
-        expect(entry.date.timestampUNIX > 0, 'And when — the list is ordered by it').toBeTruthy();
-
-        // The order doc carries the provider's whole raw resource, the request's
-        // IP and user agent, and the attribution that sold it. None of it is the
-        // browser's business.
-        const serialized = JSON.stringify(entry);
-
-        expect(entry.raw, 'The provider payload never leaves the backend').toBe(undefined);
-        expect(entry.request, 'Nor the request context').toBe(undefined);
-        expect(entry.attribution, 'Nor the attribution').toBe(undefined);
-        expect(!serialized.includes('203.0.113.7'), `No IP rides the summary: ${serialized}`).toBeTruthy();
-        expect(!serialized.includes('buyer@test.dev'), `No provider-side email either: ${serialized}`).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'refundable-answers-what-the-refund-route-would-answer',
-      async run({ expect }) {
-        const { body } = await callRoute({
-          seed: {
-            'payments-orders/8888-0001-0001': order('8888-0001-0001'),
-            'payments-orders/8888-0002-0002': order('8888-0002-0002', { status: 'refunded' }),
-            'payments-orders/8888-0003-0003': order('8888-0003-0003', { ago: 300 * DAY }),
-            'payments-orders/8888-0004-0004': order('8888-0004-0004', { type: 'subscription' }),
-            'payments-orders/8888-0005-0005': order('8888-0005-0005', { status: 'open' }),
-          },
-          user: caller(OWNER),
-          settings: { uid: OWNER, limit: 25 },
-        });
-
-        const refundable = Object.fromEntries(body.orders.map((entry) => [entry.id, entry.refundable]));
-
-        expect(refundable['8888-0001-0001'], 'A recent, unrefunded one-time purchase is refundable').toBe(true);
-        expect(refundable['8888-0002-0002'], 'One already refunded is not offered again').toBe(false);
-        expect(refundable['8888-0003-0003'], 'Nor one past the 6-month window').toBe(false);
-        expect(refundable['8888-0004-0004'], 'A subscription order refunds through the subscription lane, not this one').toBe(false);
-
-        // A checkout that was opened and never paid keeps its provider and its
-        // resourceId, so every other refusal passes it — and the button it used
-        // to earn asks the provider to reverse a charge that never happened
-        expect(refundable['8888-0005-0005'], 'A purchase that never completed has nothing to refund').toBe(false);
-      },
-    },
-
-    {
-      name: 'the-limit-cuts-the-list-at-the-newest',
-      async run({ expect }) {
-        const { body } = await callRoute({
-          seed: {
-            'payments-orders/9999-0001-0001': order('9999-0001-0001', { ago: 1 * DAY }),
-            'payments-orders/9999-0002-0002': order('9999-0002-0002', { ago: 2 * DAY }),
-            'payments-orders/9999-0003-0003': order('9999-0003-0003', { ago: 3 * DAY }),
-          },
-          user: caller(OWNER),
-          settings: { uid: OWNER, limit: 2 },
-        });
-
-        expect(body.orders.map((entry) => entry.id), 'The newest two, not an arbitrary two').toEqual(['9999-0001-0001', '9999-0002-0002']);
-      },
-    },
-  ],
+    assert.deepStrictEqual(body.orders.map((entry) => entry.id), ['9999-0001-0001', '9999-0002-0002'], 'The newest two, not an arbitrary two');
+  });
 });

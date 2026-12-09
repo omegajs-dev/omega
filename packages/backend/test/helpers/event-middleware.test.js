@@ -1,8 +1,6 @@
 /**
  * Test: events.js, event trigger handler dispatch
  *
- * Run: npx omega test backend:helpers/event-middleware
- *
  * events.run() is the door every auth/firestore/cron trigger enters: resolve a
  * handler path, build the event's Context, run pre/post hooks around it, and
  * translate failures. All of that is decidable without an emulator —
@@ -14,20 +12,16 @@
  * the events/* route suites against the real emulator).
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const events = require('../../dist/omega/events.js');
 const { bootOmega } = require('./_boot-omega.js');
 const { settle } = require('./_handler-cases.js');
-const { withScratchHome } = require('./_scratch-home.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, writeTree, withEnv } = require('@omega.js/backend/test');
 
 // Write a handler file and return its absolute path.
 function handlerFile(source) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-backend-events-'));
-  const file = path.join(dir, 'handler.js');
-  fs.writeFileSync(file, source);
-  return file;
+  return path.join(writeTree({ 'handler.js': source }, 'omega-backend-events-'), 'handler.js');
 }
 
 // A REAL Omega instance (booted fresh from the bundled fixture) aimed at this
@@ -47,21 +41,7 @@ function makeOmega({ cwd, handlers } = {}) {
 
 // Run a trigger under a Cloud Functions target name: the event's Context takes
 // its name from FUNCTION_TARGET, and the hook is keyed by that name.
-async function asFunction(name, fn) {
-  const original = process.env.FUNCTION_TARGET;
-
-  process.env.FUNCTION_TARGET = name;
-
-  try {
-    return await fn();
-  } finally {
-    if (original === undefined) {
-      delete process.env.FUNCTION_TARGET;
-    } else {
-      process.env.FUNCTION_TARGET = original;
-    }
-  }
-}
+const asFunction = (name, fn) => withEnv({ FUNCTION_TARGET: name }, fn);
 
 // Run a thunk with a recording Sentry transport injected on the REAL omega —
 // the same seam route-context.test.js uses, so a trigger's capture is proven
@@ -83,61 +63,44 @@ async function withSentryRecorder(omega, fn) {
   }
 }
 
-module.exports = defineCases(withScratchHome({
-  description: 'events.run() handler dispatch + hooks',
-  type: 'group',
+describe('events.run() handler dispatch + hooks', () => {
+  // ─── Handler resolution ───
+  test('an-absolute-handler-name-is-used-verbatim', async () => {
+    const file = handlerFile('export default async () => "ran";');
 
-  tests: [
-    // ─── Handler resolution ───
+    const outcome = await settle(events.run(makeOmega(), file, {}));
 
-    {
-      name: 'an-absolute-handler-name-is-used-verbatim',
-      async run({ expect }) {
-        const file = handlerFile('export default async () => "ran";');
+    assert.strictEqual(outcome.resolved, 'ran');
+  });
 
-        const outcome = await settle(events.run(makeOmega(), file, {}));
+  test('a-relative-handler-name-resolves-under-the-consumer-events-dir', async () => {
+    const file = handlerFile('export default async () => "from-events-dir";');
+    const cwd = path.dirname(path.dirname(file));
+    fs.mkdirSync(path.join(cwd, 'events'), { recursive: true });
+    fs.copyFileSync(file, path.join(cwd, 'events', 'users__on-create.js'));
 
-        expect(outcome.resolved).toBe('ran');
-      },
-    },
+    const outcome = await settle(
+      events.run(makeOmega({ cwd }), 'users__on-create', {}),
+    );
 
-    {
-      name: 'a-relative-handler-name-resolves-under-the-consumer-events-dir',
-      async run({ expect }) {
-        const file = handlerFile('export default async () => "from-events-dir";');
-        const cwd = path.dirname(path.dirname(file));
-        fs.mkdirSync(path.join(cwd, 'events'), { recursive: true });
-        fs.copyFileSync(file, path.join(cwd, 'events', 'users__on-create.js'));
+    assert.strictEqual(outcome.resolved, 'from-events-dir');
+  });
 
-        const outcome = await settle(
-          events.run(makeOmega({ cwd }), 'users__on-create', {}),
-        );
+  test('a-missing-handler-rejects-and-is-reported-not-swallowed', async () => {
+    const omega = makeOmega();
 
-        expect(outcome.resolved).toBe('from-events-dir');
-      },
-    },
+    const outcome = await settle(events.run(omega, 'does/not/exist', {}));
 
-    {
-      name: 'a-missing-handler-rejects-and-is-reported-not-swallowed',
-      async run({ expect }) {
-        const omega = makeOmega();
+    assert.strictEqual(outcome.rejected instanceof Error, true);
+    assert.strictEqual(outcome.rejected.message.includes('Failed to load handler'), true);
+    assert.strictEqual(outcome.rejected.cause.code, 'MODULE_NOT_FOUND', 'the require failure survives as the cause');
+    assert.strictEqual(omega.reported.length, 1, 'the load failure goes through report(): logged AND captured');
+    assert.strictEqual(omega.reported[0], outcome.rejected);
+  });
 
-        const outcome = await settle(events.run(omega, 'does/not/exist', {}));
-
-        expect(outcome.rejected instanceof Error).toBe(true);
-        expect(outcome.rejected.message.includes('Failed to load handler')).toBe(true);
-        expect(outcome.rejected.cause.code, 'the require failure survives as the cause').toBe('MODULE_NOT_FOUND');
-        expect(omega.reported.length, 'the load failure goes through report() — logged AND captured').toBe(1);
-        expect(omega.reported[0]).toBe(outcome.rejected);
-      },
-    },
-
-    // ─── The context handed to a handler ───
-
-    {
-      name: 'the-handler-receives-omega-ctx-and-the-event-payload',
-      async run({ expect }) {
-        const file = handlerFile(`export default async (context) => ({
+  // ─── The context handed to a handler ───
+  test('the-handler-receives-omega-ctx-and-the-event-payload', async () => {
+    const file = handlerFile(`export default async (context) => ({
           hasOmega: !!context.omega,
           hasCtx: typeof context.ctx.log === 'function',
           noRequest: context.ctx.request === null,
@@ -146,273 +109,223 @@ module.exports = defineCases(withScratchHome({
           change: context.change,
           snapshot: context.snapshot,
         });`);
-        const payload = {
-          user: { uid: 'uid_1' },
-          context: { eventId: 'evt_1' },
-          change: { before: 'a', after: 'b' },
-          snapshot: { id: 'doc_1' },
-        };
+    const payload = {
+      user: { uid: 'uid_1' },
+      context: { eventId: 'evt_1' },
+      change: { before: 'a', after: 'b' },
+      snapshot: { id: 'doc_1' },
+    };
 
-        const outcome = await settle(events.run(makeOmega(), file, payload));
+    const outcome = await settle(events.run(makeOmega(), file, payload));
 
-        expect(outcome.resolved).toEqual({
-          hasOmega: true,
-          hasCtx: true,
-          noRequest: true,
-          user: { uid: 'uid_1' },
-          eventId: 'evt_1',
-          change: { before: 'a', after: 'b' },
-          snapshot: { id: 'doc_1' },
-        });
+    assert.deepStrictEqual(outcome.resolved, {
+      hasOmega: true,
+      hasCtx: true,
+      noRequest: true,
+      user: { uid: 'uid_1' },
+      eventId: 'evt_1',
+      change: { before: 'a', after: 'b' },
+      snapshot: { id: 'doc_1' },
+    });
+  });
+
+  test('event-keys-absent-from-the-payload-arrive-undefined-not-missing', async () => {
+    const file = handlerFile(`export default async (context) => Object.keys(context).sort().join(',');`);
+
+    const outcome = await settle(events.run(makeOmega(), file, {}));
+
+    assert.strictEqual(outcome.resolved, 'change,context,ctx,omega,snapshot,user');
+  });
+
+  // ─── Hooks ───
+  test('the-named-hook-runs-pre-then-handler-then-post', async () => {
+    const order = [];
+    const file = handlerFile('export default async () => "handled";');
+    const omega = makeOmega({
+      handlers: { 'users/on-create': async (context, phase) => order.push(phase) },
+    });
+
+    const outcome = await asFunction('users/on-create', () => settle(events.run(omega, file, {})));
+
+    assert.deepStrictEqual(order, ['pre', 'post']);
+    assert.strictEqual(outcome.resolved, 'handled');
+  });
+
+  test('only-the-hook-registered-under-this-events-name-runs', async () => {
+    const called = [];
+    const file = handlerFile('export default async () => "handled";');
+    const omega = makeOmega({
+      handlers: {
+        'users/on-create': async () => called.push('mine'),
+        'users/on-delete': async () => called.push('theirs'),
       },
-    },
+    });
 
-    {
-      name: 'event-keys-absent-from-the-payload-arrive-undefined-not-missing',
-      async run({ expect }) {
-        const file = handlerFile(`export default async (context) => Object.keys(context).sort().join(',');`);
+    await asFunction('users/on-create', () => settle(events.run(omega, file, {})));
 
-        const outcome = await settle(events.run(makeOmega(), file, {}));
+    assert.deepStrictEqual(called, ['mine', 'mine']);
+  });
 
-        expect(outcome.resolved).toBe('change,context,ctx,omega,snapshot,user');
+  test('a-throwing-pre-hook-blocks-the-handler', async () => {
+    const file = handlerFile('export default async () => { throw new Error("handler ran"); };');
+    const omega = makeOmega({
+      handlers: {
+        'users/on-create': async (context, phase) => {
+          if (phase === 'pre') throw new Error('blocked by pre hook');
+        },
       },
-    },
+    });
 
-    // ─── Hooks ───
+    const outcome = await asFunction('users/on-create', () => settle(events.run(omega, file, {})));
 
-    {
-      name: 'the-named-hook-runs-pre-then-handler-then-post',
-      async run({ expect }) {
-        const order = [];
-        const file = handlerFile('export default async () => "handled";');
-        const omega = makeOmega({
-          handlers: { 'users/on-create': async (context, phase) => order.push(phase) },
-        });
+    assert.strictEqual(outcome.rejected.message, 'blocked by pre hook');
+  });
 
-        const outcome = await asFunction('users/on-create', () => settle(events.run(omega, file, {})));
+  // ─── Failure translation ───
+  test('a-plain-handler-error-rejects-and-is-reported', async () => {
+    const file = handlerFile('export default async () => { throw new Error("handler blew up"); };');
+    const omega = makeOmega();
 
-        expect(order).toEqual(['pre', 'post']);
-        expect(outcome.resolved).toBe('handled');
-      },
-    },
+    const outcome = await settle(events.run(omega, file, {}));
 
-    {
-      name: 'only-the-hook-registered-under-this-events-name-runs',
-      async run({ expect }) {
-        const called = [];
-        const file = handlerFile('export default async () => "handled";');
-        const omega = makeOmega({
-          handlers: {
-            'users/on-create': async () => called.push('mine'),
-            'users/on-delete': async () => called.push('theirs'),
-          },
-        });
+    assert.strictEqual(outcome.rejected.message, 'handler blew up', 'the rejection value is the handler\'s own error');
+    assert.strictEqual(omega.reported.length, 1, 'a thrown trigger error is a server fault, reported');
+    assert.strictEqual(omega.reported[0], outcome.rejected);
+  });
 
-        await asFunction('users/on-create', () => settle(events.run(omega, file, {})));
-
-        expect(called).toEqual(['mine', 'mine']);
-      },
-    },
-
-    {
-      name: 'a-throwing-pre-hook-blocks-the-handler',
-      async run({ expect }) {
-        const file = handlerFile('export default async () => { throw new Error("handler ran"); };');
-        const omega = makeOmega({
-          handlers: {
-            'users/on-create': async (context, phase) => {
-              if (phase === 'pre') throw new Error('blocked by pre hook');
-            },
-          },
-        });
-
-        const outcome = await asFunction('users/on-create', () => settle(events.run(omega, file, {})));
-
-        expect(outcome.rejected.message).toBe('blocked by pre hook');
-      },
-    },
-
-    // ─── Failure translation ───
-
-    {
-      name: 'a-plain-handler-error-rejects-and-is-reported',
-      async run({ expect }) {
-        const file = handlerFile('export default async () => { throw new Error("handler blew up"); };');
-        const omega = makeOmega();
-
-        const outcome = await settle(events.run(omega, file, {}));
-
-        expect(outcome.rejected.message, 'the rejection value is the handler\'s own error').toBe('handler blew up');
-        expect(omega.reported.length, 'a thrown trigger error is a server fault — reported').toBe(1);
-        expect(omega.reported[0]).toBe(outcome.rejected);
-      },
-    },
-
-    {
-      name: 'an-auth-style-error-rethrows-untouched-and-unreported',
-      async run({ expect }) {
-        // The HttpsError shape verbatim: its constructor sets `httpErrorCode`
-        // from the code, which is how a deliberate block is recognized here.
-        const file = handlerFile(`export default async () => {
+  test('an-auth-style-error-rethrows-untouched-and-unreported', async () => {
+    // The HttpsError shape verbatim: its constructor sets `httpErrorCode`
+    // from the code, which is how a deliberate block is recognized here.
+    const file = handlerFile(`export default async () => {
           const e = new Error('permission-denied');
           e.code = 'permission-denied';
           e.httpErrorCode = { canonicalName: 'PERMISSION_DENIED', status: 403 };
           throw e;
         };`);
-        const omega = makeOmega();
+    const omega = makeOmega();
 
-        const outcome = await settle(events.run(omega, file, {}));
+    const outcome = await settle(events.run(omega, file, {}));
 
-        expect(outcome.rejected.code).toBe('permission-denied');
-        expect(omega.reported.length, 'a blocking auth error is not a framework fault').toBe(0);
-      },
-    },
+    assert.strictEqual(outcome.rejected.code, 'permission-denied');
+    assert.strictEqual(omega.reported.length, 0, 'a blocking auth error is not a framework fault');
+  });
 
-    {
-      name: 'a-string-code-server-fault-is-reported-not-mistaken-for-a-block',
-      async run({ expect }) {
-        // ENOENT, ECONNREFUSED, messaging/invalid-token: a string `.code` is a
-        // SERVER fault. respond.js parseInts it to NaN and lands it on the 500
-        // lane, so a trigger must report it too.
-        const file = handlerFile(`export default async () => {
+  test('a-string-code-server-fault-is-reported-not-mistaken-for-a-block', async () => {
+    // ENOENT, ECONNREFUSED, messaging/invalid-token: a string `.code` is a
+    // SERVER fault. respond.js parseInts it to NaN and lands it on the 500
+    // lane, so a trigger must report it too.
+    const file = handlerFile(`export default async () => {
           const e = new Error('ENOENT: no such file or directory');
           e.code = 'ENOENT';
           throw e;
         };`);
-        const omega = makeOmega();
+    const omega = makeOmega();
 
-        const outcome = await settle(events.run(omega, file, {}));
+    const outcome = await settle(events.run(omega, file, {}));
 
-        expect(outcome.rejected.message.includes('ENOENT')).toBe(true);
-        expect(omega.reported.length, 'a string-code system error is a framework fault — reported').toBe(1);
-        expect(omega.reported[0]).toBe(outcome.rejected);
-      },
-    },
+    assert.strictEqual(outcome.rejected.message.includes('ENOENT'), true);
+    assert.strictEqual(omega.reported.length, 1, 'a string-code system error is a framework fault, reported');
+    assert.strictEqual(omega.reported[0], outcome.rejected);
+  });
 
-    {
-      name: 'a-numeric-4xx-code-error-rethrows-unreported',
-      async run({ expect }) {
-        const file = handlerFile(`export default async () => {
+  test('a-numeric-4xx-code-error-rethrows-unreported', async () => {
+    const file = handlerFile(`export default async () => {
           const e = new Error('bad request');
           e.code = 400;
           throw e;
         };`);
-        const omega = makeOmega();
+    const omega = makeOmega();
 
-        const outcome = await settle(events.run(omega, file, {}));
+    const outcome = await settle(events.run(omega, file, {}));
 
-        expect(outcome.rejected.code, 'the client-fault code survives untouched').toBe(400);
-        expect(omega.reported.length, 'an explicit 4xx is the client lane — never captured').toBe(0);
-      },
-    },
+    assert.strictEqual(outcome.rejected.code, 400, 'the client-fault code survives untouched');
+    assert.strictEqual(omega.reported.length, 0, 'an explicit 4xx is the client lane, never captured');
+  });
 
-    {
-      name: 'a-numeric-5xx-code-error-is-reported',
-      async run({ expect }) {
-        const file = handlerFile(`export default async () => {
+  test('a-numeric-5xx-code-error-is-reported', async () => {
+    const file = handlerFile(`export default async () => {
           const e = new Error('upstream exploded');
           e.code = 503;
           throw e;
         };`);
-        const omega = makeOmega();
+    const omega = makeOmega();
 
-        const outcome = await settle(events.run(omega, file, {}));
+    const outcome = await settle(events.run(omega, file, {}));
 
-        expect(omega.reported.length, 'a 5xx code is a server fault, exactly as respond.js rules it').toBe(1);
-        expect(omega.reported[0]).toBe(outcome.rejected);
-      },
-    },
+    assert.strictEqual(omega.reported.length, 1, 'a 5xx code is a server fault, exactly as respond.js rules it');
+    assert.strictEqual(omega.reported[0], outcome.rejected);
+  });
 
-    {
-      name: 'an-httpErrorCode-error-also-rethrows-unreported',
-      async run({ expect }) {
-        const file = handlerFile(`export default async () => {
+  test('an-httpErrorCode-error-also-rethrows-unreported', async () => {
+    const file = handlerFile(`export default async () => {
           const e = new Error('unauthenticated');
           e.httpErrorCode = { status: 401 };
           throw e;
         };`);
-        const omega = makeOmega();
+    const omega = makeOmega();
 
-        const outcome = await settle(events.run(omega, file, {}));
+    const outcome = await settle(events.run(omega, file, {}));
 
-        expect(outcome.rejected.message).toBe('unauthenticated');
-        expect(omega.reported.length).toBe(0);
-      },
-    },
+    assert.strictEqual(outcome.rejected.message, 'unauthenticated');
+    assert.strictEqual(omega.reported.length, 0);
+  });
 
-    // ─── The capture seam, against the real omega (#380) ───
+  // ─── The capture seam, against the real omega ───
+  test('a-thrown-trigger-error-captures-to-sentry', async () => {
+    const omega = bootOmega();
 
-    {
-      name: 'a-thrown-trigger-error-captures-to-sentry',
-      async run({ expect }) {
-        const omega = bootOmega();
+    const file = handlerFile('export default async () => { throw new Error("trigger blew up"); };');
 
-        const file = handlerFile('export default async () => { throw new Error("trigger blew up"); };');
+    const captured = await withSentryRecorder(omega, () => settle(events.run(omega, file, {})));
 
-        const captured = await withSentryRecorder(omega, () => settle(events.run(omega, file, {})));
+    assert.strictEqual(captured.length, 1, 'an event trigger that throws reaches Sentry, same as a 5xx route');
+    assert.strictEqual(captured[0].message, 'trigger blew up');
+  });
 
-        expect(captured.length, 'an event trigger that throws reaches Sentry, same as a 5xx route').toBe(1);
-        expect(captured[0].message).toBe('trigger blew up');
-      },
-    },
+  test('a-handler-that-will-not-load-captures-to-sentry', async () => {
+    const omega = bootOmega();
 
-    {
-      name: 'a-handler-that-will-not-load-captures-to-sentry',
-      async run({ expect }) {
-        const omega = bootOmega();
+    const captured = await withSentryRecorder(omega, () => settle(events.run(omega, '/nonexistent/handler/path', {})));
 
-        const captured = await withSentryRecorder(omega, () => settle(events.run(omega, '/nonexistent/handler/path', {})));
+    assert.strictEqual(captured.length, 1);
+    assert.strictEqual(captured[0].message.includes('Failed to load handler'), true);
+  });
 
-        expect(captured.length).toBe(1);
-        expect(captured[0].message.includes('Failed to load handler')).toBe(true);
-      },
-    },
+  test('a-blocking-auth-error-never-reaches-sentry', async () => {
+    const omega = bootOmega();
 
-    {
-      name: 'a-blocking-auth-error-never-reaches-sentry',
-      async run({ expect }) {
-        const omega = bootOmega();
-
-        const file = handlerFile(`export default async () => {
+    const file = handlerFile(`export default async () => {
           const e = new Error('permission-denied');
           e.code = 'permission-denied';
           e.httpErrorCode = { canonicalName: 'PERMISSION_DENIED', status: 403 };
           throw e;
         };`);
 
-        const captured = await withSentryRecorder(omega, () => settle(events.run(omega, file, {})));
+    const captured = await withSentryRecorder(omega, () => settle(events.run(omega, file, {})));
 
-        expect(captured.length, 'the trigger\'s 4xx lane never captures — the same rule respond.js runs').toBe(0);
-      },
-    },
+    assert.strictEqual(captured.length, 0, 'the trigger\'s 4xx lane never captures: the same rule respond.js runs');
+  });
 
-    {
-      name: 'a-string-code-system-error-still-reaches-sentry',
-      async run({ expect }) {
-        const omega = bootOmega();
+  test('a-string-code-system-error-still-reaches-sentry', async () => {
+    const omega = bootOmega();
 
-        const file = handlerFile(`export default async () => {
+    const file = handlerFile(`export default async () => {
           const e = new Error('connect ECONNREFUSED');
           e.code = 'ECONNREFUSED';
           throw e;
         };`);
 
-        const captured = await withSentryRecorder(omega, () => settle(events.run(omega, file, {})));
+    const captured = await withSentryRecorder(omega, () => settle(events.run(omega, file, {})));
 
-        expect(captured.length, 'a string .code is not a block — the server fault reaches Sentry').toBe(1);
-        expect(captured[0].message.includes('ECONNREFUSED')).toBe(true);
-      },
-    },
+    assert.strictEqual(captured.length, 1, 'a string .code is not a block, so the server fault reaches Sentry');
+    assert.strictEqual(captured[0].message.includes('ECONNREFUSED'), true);
+  });
 
-    {
-      name: 'a-synchronous-handler-return-value-resolves-too',
-      async run({ expect }) {
-        const file = handlerFile('export default () => ({ ok: true });');
+  test('a-synchronous-handler-return-value-resolves-too', async () => {
+    const file = handlerFile('export default () => ({ ok: true });');
 
-        const outcome = await settle(events.run(makeOmega(), file, {}));
+    const outcome = await settle(events.run(makeOmega(), file, {}));
 
-        expect(outcome.resolved).toEqual({ ok: true });
-      },
-    },
-  ],
-}));
+    assert.deepStrictEqual(outcome.resolved, { ok: true });
+  });
+});

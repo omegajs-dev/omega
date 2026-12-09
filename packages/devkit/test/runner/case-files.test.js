@@ -33,7 +33,7 @@ function kitTargets(brand) {
 // The homes already on the kit's runner: their suites register through a door and export nothing.
 const KIT_HOMES = [
   'scripts',
-  ...ON_THE_KIT.map((name) => `packages/${name}/test`),
+  ...ON_THE_KIT.flatMap((name) => [`packages/${name}/test`, `packages/${name}/src/defaults/test`]),
   ...dirsUnder('brands').flatMap(kitTargets),
 ];
 

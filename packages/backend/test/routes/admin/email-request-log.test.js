@@ -1,19 +1,17 @@
 /**
- * Test: POST /admin/email — the request log line carries metadata only
+ * Test: POST /admin/email: the request log line carries metadata only
  *
- * The handler used to log the whole settings object, so every recipient address and
- * the full body landed in Cloud Logging and outlived the send. #127 trimmed it to
- * non-content metadata (recipient count, template id, subject), matching the #90
- * rejection line beside it, which logs field names only.
+ * The line carries non-content metadata (recipient count, template id, subject),
+ * never a recipient address or the body, matching the rejection line beside it,
+ * which logs field names only.
  *
  * The handler runs for real; the only stand-ins are the ctx it is handed (a recorder)
  * and `ctx.email`, whose `send()` would hit SendGrid.
- *
- * Run: npx omega test backend:routes/admin/email-request-log
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/admin/email/post.js'));
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, withEnv } = require('@omega.js/backend/test');
 
 const ADMIN = { authenticated: true, roles: { admin: true } };
 
@@ -26,19 +24,7 @@ async function logLinesFor(settings) {
     email: { send: async () => ({ status: 'sent' }) },
   };
 
-  const previousKey = process.env.SENDGRID_API_KEY;
-
-  process.env.SENDGRID_API_KEY = 'test-key';
-
-  try {
-    await handler({ ctx, user: ADMIN, data: settings });
-  } finally {
-    if (previousKey === undefined) {
-      delete process.env.SENDGRID_API_KEY;
-    } else {
-      process.env.SENDGRID_API_KEY = previousKey;
-    }
-  }
+  await withEnv({ SENDGRID_API_KEY: 'test-key' }, () => handler({ ctx, user: ADMIN, data: settings }));
 
   return lines;
 }
@@ -51,37 +37,26 @@ const SETTINGS = {
   data: { content: { message: 'Account number 4111 1111 1111 1111 is now active.' } },
 };
 
-module.exports = defineCases({
-  description: 'Admin send email — the request log carries no addresses and no body (#127)',
-  type: 'group',
+describe('Admin send email — the request log carries no addresses and no body (#127)', () => {
+  test('request-log-omits-recipient-addresses-and-body', async () => {
+    const lines = await logLinesFor(SETTINGS);
+    const joined = lines.join('\n');
 
-  tests: [
-    {
-      name: 'request-log-omits-recipient-addresses-and-body',
-      async run({ expect }) {
-        const lines = await logLinesFor(SETTINGS);
-        const joined = lines.join('\n');
+    assert.strictEqual(joined.includes('first@private.dev'), false, `A recipient address reached the log: ${joined}`);
+    assert.strictEqual(joined.includes('second@private.dev'), false, `A recipient address reached the log: ${joined}`);
+    assert.strictEqual(joined.includes('third@private.dev'), false, `A bcc address reached the log: ${joined}`);
+    assert.strictEqual(joined.includes('4111'), false, `The body content reached the log: ${joined}`);
+  });
 
-        expect(joined.includes('first@private.dev'), `A recipient address reached the log: ${joined}`).toBe(false);
-        expect(joined.includes('second@private.dev'), `A recipient address reached the log: ${joined}`).toBe(false);
-        expect(joined.includes('third@private.dev'), `A bcc address reached the log: ${joined}`).toBe(false);
-        expect(joined.includes('4111'), `The body content reached the log: ${joined}`).toBe(false);
-      },
-    },
+  test('request-log-keeps-the-metadata', async () => {
+    const lines = await logLinesFor(SETTINGS);
+    const request = lines.find((line) => line.startsWith('Request:'));
 
-    {
-      name: 'request-log-keeps-the-metadata',
-      async run({ expect }) {
-        const lines = await logLinesFor(SETTINGS);
-        const request = lines.find((line) => line.startsWith('Request:'));
+    assert.ok(request, `No request log line was emitted: ${lines.join('\n')}`);
 
-        expect(request, `No request log line was emitted: ${lines.join('\n')}`).toBeTruthy();
-
-        // Three recipients across to (2) and bcc (1) — the count, never the addresses.
-        expect(request.includes('recipients=3'), `Recipient count missing or wrong: ${request}`).toBeTruthy();
-        expect(request.includes('template=card'), `Template id missing: ${request}`).toBeTruthy();
-        expect(request.includes('subject=Your receipt'), `Subject missing: ${request}`).toBeTruthy();
-      },
-    },
-  ],
+    // Three recipients across to (2) and bcc (1): the count, never the addresses.
+    assert.ok(request.includes('recipients=3'), `Recipient count missing or wrong: ${request}`);
+    assert.ok(request.includes('template=card'), `Template id missing: ${request}`);
+    assert.ok(request.includes('subject=Your receipt'), `Subject missing: ${request}`);
+  });
 });

@@ -6,55 +6,39 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { defineCases, expect } = require('@omega.js/backend/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const APP_DIR = path.join(__dirname, '..', '..');
 const SRC = path.join(APP_DIR, 'src');
 const { loadConsumerTools } = require(require.resolve('@omega.js/backend/lib/mcp-utils', { paths: [APP_DIR] }));
 
-module.exports = defineCases({
-  description: 'Consumer MCP tools: they load, and every route tool names a shipped route',
-  type: 'group',
+describe('Consumer MCP tools: they load, and every route tool names a shipped route', () => {
+  test('src-mcp-js-loads-through-the-framework-loader', () => {
+    const tools = loadConsumerTools(SRC);
 
-  tests: [
-    {
-      name: 'src-mcp-js-loads-through-the-framework-loader',
+    // The loader answers [] for a missing, non-array, or malformed file, so an
+    // empty answer is the failure signal
+    assert.ok(tools.length > 0, 'the loader rejected src/mcp.js (see its console.error for why)');
+    assert.deepStrictEqual(tools.map((tool) => tool.name).sort(), ['count_notes', 'create_note', 'list_notes']);
+  });
 
-      run() {
-        const tools = loadConsumerTools(SRC);
+  test('every-route-tool-points-at-a-shipped-route-and-method', () => {
+    // A tool's `path` is the HTTP path as served (`/notes`), so it maps to src/routes/<path>/
+    for (const tool of loadConsumerTools(SRC).filter((t) => t.path)) {
+      const route = tool.path.replace(/^\//, '');
+      const file = path.join(SRC, 'routes', route, `${tool.method.toLowerCase()}.js`);
 
-        // The loader answers [] for a missing, non-array, or malformed file, so an
-        // empty answer is the failure signal
-        expect(tools.length > 0, 'the loader rejected src/mcp.js (see its console.error for why)').toBeTruthy();
-        expect(tools.map((tool) => tool.name).sort()).toEqual(['count_notes', 'create_note', 'list_notes']);
-      },
-    },
+      assert.ok(fs.existsSync(file), `${tool.name} calls ${tool.method} ${tool.path}, but src/routes/${route}/${tool.method.toLowerCase()}.js does not exist`);
+      assert.strictEqual(tool.role, 'user', `${tool.name} is a signed-in user's tool`);
+    }
+  });
 
-    {
-      name: 'every-route-tool-points-at-a-shipped-route-and-method',
+  test('the-handler-tool-runs-its-own-code-and-names-no-path', () => {
+    const tool = loadConsumerTools(SRC).find((t) => t.name === 'count_notes');
 
-      run() {
-        // A tool's `path` is the HTTP path as served (`/notes`), so it maps to src/routes/<path>/
-        for (const tool of loadConsumerTools(SRC).filter((t) => t.path)) {
-          const route = tool.path.replace(/^\//, '');
-          const file = path.join(SRC, 'routes', route, `${tool.method.toLowerCase()}.js`);
-
-          expect(fs.existsSync(file), `${tool.name} calls ${tool.method} ${tool.path}, but src/routes/${route}/${tool.method.toLowerCase()}.js does not exist`).toBeTruthy();
-          expect(tool.role, `${tool.name} is a signed-in user's tool`).toBe('user');
-        }
-      },
-    },
-
-    {
-      name: 'the-handler-tool-runs-its-own-code-and-names-no-path',
-
-      run() {
-        const tool = loadConsumerTools(SRC).find((t) => t.name === 'count_notes');
-
-        expect(typeof tool.handler, 'count_notes carries a handler').toBe('function');
-        expect(tool.path, 'and no path: it never goes over HTTP').toBe(undefined);
-        expect(tool.role, 'a handler tool receives the signed-in caller, so it counts that user\'s own notes').toBe('user');
-      },
-    },
-  ],
+    assert.strictEqual(typeof tool.handler, 'function', 'count_notes carries a handler');
+    assert.strictEqual(tool.path, undefined, 'and no path: it never goes over HTTP');
+    assert.strictEqual(tool.role, 'user', 'a handler tool receives the signed-in caller, so it counts that user\'s own notes');
+  });
 });

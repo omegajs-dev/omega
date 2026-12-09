@@ -18,13 +18,11 @@
  * every write is legal — so the stand-in fails the ONE write this is about: the
  * stamp, identified by the refusal it carries, leaving the failure stamp that
  * follows it on the same doc free to land.
- *
- * Run: npx omega test backend:events/payments/webhook-refused-intent
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { runTrigger, subscriptionPayload } = require('./_webhook-harness.js');
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 // The subscriber the subscription actually belongs to, on Stripe's own record
 const OWNER_UID = '_test-refused-intent-owner';
@@ -71,72 +69,50 @@ function runRefusalWhoseStampFails() {
   }));
 }
 
-module.exports = defineCases({
-  description: 'A refused event whose refusal stamp fails to write still touches nothing else',
-  type: 'group',
-  timeout: 30000,
+describe('A refused event whose refusal stamp fails to write still touches nothing else', () => {
+  test('no intent doc is written for the order the payload named', async () => {
+    const { store } = await runRefusalWhoseStampFails();
 
-  tests: [
-    {
-      name: 'no intent doc is written for the order the payload named',
+    assert.ok(!store.get(`payments-intents/${FORGED_ORDER_ID}`), 'the refused event must not reach a doc named by the caller, not even to fail it');
+    assert.ok(!store.get(`payments-intents/${OWNER_ORDER_ID}`), 'nor the real owner\'s intent: a refusal acts on nobody');
+  });
 
-      async run() {
-        const { store } = await runRefusalWhoseStampFails();
+  test('nothing else is written either', async () => {
+    const { store } = await runRefusalWhoseStampFails();
 
-        expect(!store.get(`payments-intents/${FORGED_ORDER_ID}`), 'the refused event must not reach a doc named by the caller, not even to fail it').toBeTruthy();
-        expect(!store.get(`payments-intents/${OWNER_ORDER_ID}`), 'nor the real owner\'s intent — a refusal acts on nobody').toBeTruthy();
-      },
-    },
+    assert.ok(!store.get(`users/${FORGED_UID}`), 'no subscription for the forged uid');
+    assert.ok(!store.get(`users/${OWNER_UID}`), 'and none for the owner');
+    assert.ok(!store.get(`payments-orders/${FORGED_ORDER_ID}`), 'no order behind it');
+  });
 
-    {
-      name: 'nothing else is written either',
+  test('the event is left failed, so the sweep re-lands the stamp', async () => {
+    const { store } = await runRefusalWhoseStampFails();
+    const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-      async run() {
-        const { store } = await runRefusalWhoseStampFails();
+    assert.strictEqual(event.status, 'failed', 'the decision was made but never recorded: the retry sweep is what re-lands it');
+    assert.ok(!event.refusal, 'the stamp is exactly the write that did not land');
+    assert.strictEqual(event.retryCount, 1, 'and the attempt is counted like any other failed pass');
+  });
 
-        expect(!store.get(`users/${FORGED_UID}`), 'no subscription for the forged uid').toBeTruthy();
-        expect(!store.get(`users/${OWNER_UID}`), 'and none for the owner').toBeTruthy();
-        expect(!store.get(`payments-orders/${FORGED_ORDER_ID}`), 'no order behind it').toBeTruthy();
-      },
-    },
+  test('a refusal whose stamp DOES land is unaffected', async () => {
+    // The ordinary uid-mismatch refusal, with no write fault in the way: the skip
+    // above must not have taken the stamp with it.
+    const record = subscriptionPayload({ uid: OWNER_UID, orderId: OWNER_ORDER_ID, resourceId: RESOURCE_ID });
 
-    {
-      name: 'the event is left failed, so the sweep re-lands the stamp',
+    const { store } = await withStripeAnswering(record, () => runTrigger({
+      uid: FORGED_UID,
+      orderId: FORGED_ORDER_ID,
+      resourceId: RESOURCE_ID,
+      eventId: EVENT_ID,
+      provider: 'stripe',
+      payload: subscriptionPayload({ uid: FORGED_UID, orderId: FORGED_ORDER_ID, resourceId: RESOURCE_ID }),
+      authUids: [OWNER_UID, FORGED_UID],
+    }));
 
-      async run() {
-        const { store } = await runRefusalWhoseStampFails();
-        const event = store.get(`payments-webhooks/${EVENT_ID}`);
+    const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-        expect(event.status, 'the decision was made but never recorded — the retry sweep is what re-lands it').toBe('failed');
-        expect(!event.refusal, 'the stamp is exactly the write that did not land').toBeTruthy();
-        expect(event.retryCount, 'and the attempt is counted like any other failed pass').toBe(1);
-      },
-    },
-
-    {
-      name: 'a refusal whose stamp DOES land is unaffected',
-
-      async run() {
-        // The ordinary #509 refusal, with no write fault in the way — the skip
-        // above must not have taken the stamp with it.
-        const record = subscriptionPayload({ uid: OWNER_UID, orderId: OWNER_ORDER_ID, resourceId: RESOURCE_ID });
-
-        const { store } = await withStripeAnswering(record, () => runTrigger({
-          uid: FORGED_UID,
-          orderId: FORGED_ORDER_ID,
-          resourceId: RESOURCE_ID,
-          eventId: EVENT_ID,
-          provider: 'stripe',
-          payload: subscriptionPayload({ uid: FORGED_UID, orderId: FORGED_ORDER_ID, resourceId: RESOURCE_ID }),
-          authUids: [OWNER_UID, FORGED_UID],
-        }));
-
-        const event = store.get(`payments-webhooks/${EVENT_ID}`);
-
-        expect(event.status, 'a refusal that records itself is terminal and acknowledged').toBe('completed');
-        expect(event.refusal?.reason, 'and carries its reason').toBe('uid-mismatch');
-        expect(!store.get(`payments-intents/${FORGED_ORDER_ID}`), 'still nothing under the order the payload named').toBeTruthy();
-      },
-    },
-  ],
+    assert.strictEqual(event.status, 'completed', 'a refusal that records itself is terminal and acknowledged');
+    assert.strictEqual(event.refusal?.reason, 'uid-mismatch', 'and carries its reason');
+    assert.ok(!store.get(`payments-intents/${FORGED_ORDER_ID}`), 'still nothing under the order the payload named');
+  });
 });

@@ -10,13 +10,16 @@
  *
  * Plain-node unit test (no emulator, no network).
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
 const prepare = require('../../dist/omega/libraries/email/prepare.js');
 
 const { resolveSignoff } = prepare;
 const { footer } = require('../../dist/omega/libraries/email/generators/lib/templates/base.js');
 const feedbackTemplate = require('../../dist/omega/libraries/email/generators/lib/templates/feedback.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, applyEnv } = require('@omega.js/backend/test');
+
+// A transactional build signs its unsubscribe link, so the file needs a key.
+applyEnv({ UNSUBSCRIBE_HMAC_KEY: process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key' });
 
 // The identity the framework used to hardcode. Nothing may ever emit these again.
 const FRAMEWORK_IDENTITY = /Ian Wiedenman|ianwiedenman|ianwieds|ITW Creative Works|itwcreativeworks/i;
@@ -37,7 +40,6 @@ const COMPANY = { id: 'acme-holdings', name: 'Acme Holdings Inc', url: 'https://
 // would still pass if build() stopped reading the config. Each build runs once and is
 // shared by its assertions.
 function buildWith(brand, settings) {
-  process.env.UNSUBSCRIBE_HMAC_KEY = process.env.UNSUBSCRIBE_HMAC_KEY || 'test-key';
 
   const Transactional = require('../../dist/omega/libraries/email/transactional/index.js');
   const omega = {
@@ -82,172 +84,112 @@ const buildMalformed = () => (malformedBuild = malformedBuild || buildWith({
   contact: { ...BRAND.contact, carbonCopy: [{ name: 'No Address' }] },
 }).catch((error) => error));
 
-module.exports = defineCases({
-  description: 'Email identity (signoff, company, audit BCCs come from config)',
-  type: 'group',
-  tests: [
-    // ---------- Signoff: the caller's, or the team ----------
+describe('Email identity (signoff, company, audit BCCs come from config)', () => {
+  // ---------- Signoff: the caller's, or the team ----------
+  test('an explicit caller signoff passes through as given', () => {
+    const out = resolveSignoff({ type: 'personal', name: 'Sam Smith, CTO' });
 
-    {
-      name: 'an explicit caller signoff passes through as given',
+    assert.strictEqual(out.type, 'personal');
+    assert.strictEqual(out.name, 'Sam Smith, CTO');
+    // Nothing the caller left out is filled in from anywhere
+    assert.ok([out.image, out.url, out.urlText].every((value) => value == null), `filled a field the caller left out: ${JSON.stringify(out)}`);
+  });
 
-      run() {
-        const out = resolveSignoff({ type: 'personal', name: 'Sam Smith, CTO' });
+  test('no signoff is the team default', () => {
+    for (const out of [resolveSignoff(), resolveSignoff({})]) {
+      assert.strictEqual(out.type, 'team');
+      assert.strictEqual(out.name, undefined);
+    }
+  });
 
-        expect(out.type).toBe('personal');
-        expect(out.name).toBe('Sam Smith, CTO');
-        // Nothing the caller left out is filled in from anywhere
-        expect([out.image, out.url, out.urlText].every((value) => value == null), `filled a field the caller left out: ${JSON.stringify(out)}`).toBeTruthy();
-      },
-    },
+  test('the team default never carries the framework identity', () => {
+    const out = resolveSignoff();
 
-    {
-      name: 'no signoff is the team default',
+    assert.ok(!FRAMEWORK_IDENTITY.test(JSON.stringify(out)), `team signoff leaked an identity: ${JSON.stringify(out)}`);
+  });
 
-      run() {
-        for (const out of [resolveSignoff(), resolveSignoff({})]) {
-          expect(out.type).toBe('team');
-          expect(out.name).toBe(undefined);
-        }
-      },
-    },
+  test('resolvePerson is not exported: no person is resolved from config', () => {
+    assert.strictEqual('resolvePerson' in prepare, false, 'prepare.js still exports resolvePerson');
+  });
 
-    {
-      name: 'the team default never carries the framework identity',
+  // ---------- Footer: company identity ----------
+  test('footer renders the resolved company name + wordmark', () => {
+    const out = footer(BRAND, {}, COMPANY);
 
-      run() {
-        const out = resolveSignoff();
+    assert.ok(out.includes('Acme Holdings Inc'), `company name missing: ${out}`);
+    assert.ok(out.includes('https://acme.example/holdings-wordmark.png'), 'company wordmark missing');
+    assert.ok(!FRAMEWORK_IDENTITY.test(out), 'footer leaked the framework identity');
+  });
 
-        expect(!FRAMEWORK_IDENTITY.test(JSON.stringify(out)), `team signoff leaked an identity: ${JSON.stringify(out)}`).toBeTruthy();
-      },
-    },
+  test('footer falls back to brand.name when the company resolved nothing', () => {
+    const out = footer({ name: 'Acme', url: 'https://acme.example' }, {}, {});
 
-    {
-      name: 'resolvePerson is not exported: no person is resolved from config',
+    assert.ok(out.includes('&copy;') && out.includes('Acme'), `copyright name missing: ${out}`);
+    assert.ok(!FRAMEWORK_IDENTITY.test(out), 'footer leaked the framework identity');
+  });
 
-      run() {
-        expect('resolvePerson' in prepare, 'prepare.js still exports resolvePerson').toBe(false);
-      },
-    },
+  test('footer omits the wordmark entirely when unconfigured', () => {
+    const out = footer({ name: 'Acme', url: 'https://acme.example' }, {}, {});
 
-    // ---------- Footer: company identity ----------
+    assert.ok(!out.includes('<mj-image'), `rendered a wordmark with nothing configured: ${out}`);
+  });
 
-    {
-      name: 'footer renders the resolved company name + wordmark',
+  // ---------- Feedback template: no third-party asset host ----------
+  test('feedback template fetches no image from the framework CDN', () => {
+    const out = feedbackTemplate.build({
+      data: { brand: BRAND, email: { subject: 'Hi' } },
+      theme: {},
+    });
 
-      run() {
-        const out = footer(BRAND, {}, COMPANY);
+    assert.ok(!FRAMEWORK_IDENTITY.test(out), 'feedback template leaked the framework identity');
+    assert.ok(!/<img/.test(out), `feedback template still loads a hosted image: ${out}`);
+  });
 
-        expect(out.includes('Acme Holdings Inc'), `company name missing: ${out}`).toBeTruthy();
-        expect(out.includes('https://acme.example/holdings-wordmark.png'), 'company wordmark missing').toBeTruthy();
-        expect(!FRAMEWORK_IDENTITY.test(out), 'footer leaked the framework identity').toBeTruthy();
-      },
-    },
+  test('feedback template still renders all four rating faces', () => {
+    const out = feedbackTemplate.build({
+      data: { brand: BRAND, email: { subject: 'Hi' } },
+      theme: {},
+    });
 
-    {
-      name: 'footer falls back to brand.name when the company resolved nothing',
+    // The glyphs that replaced the hosted PNGs: dislike/neutral/like/love.
+    for (const face of ['&#128542;', '&#128528;', '&#128578;', '&#128525;']) {
+      assert.ok(out.includes(face), `missing rating face ${face}`);
+    }
 
-      run() {
-        const out = footer({ name: 'Acme', url: 'https://acme.example' }, {}, {});
+    for (const rating of ['dislike', 'neutral', 'like', 'love']) {
+      assert.ok(out.includes(`rating=${rating}`), `missing rating link for ${rating}`);
+    }
+  });
 
-        expect(out.includes('&copy;') && out.includes('Acme'), `copyright name missing: ${out}`).toBeTruthy();
-        expect(!FRAMEWORK_IDENTITY.test(out), 'footer leaked the framework identity').toBeTruthy();
-      },
-    },
+  // ---------- Integration: audit BCCs come from config, through the real build ----------
+  test('built email: audit BCCs come from brand.contact.carbonCopy', async () => {
+    const configured = await buildConfigured();
+    const emails = configured.bcc.map((entry) => entry.email);
 
-    {
-      name: 'footer omits the wordmark entirely when unconfigured',
+    assert.deepStrictEqual(emails, ['audit@acme.example', 'archive@acme.example']);
+    assert.strictEqual(configured.bcc[0].name, 'Acme Audit');
+    // A nameless entry falls back to the company name, not a framework one.
+    assert.strictEqual(configured.bcc[1].name, 'Acme Holdings Inc');
+  });
 
-      run() {
-        const out = footer({ name: 'Acme', url: 'https://acme.example' }, {}, {});
+  test('built email: no carbonCopy config means NO bcc — never the framework addresses', async () => {
+    const unconfigured = await buildUnconfigured();
 
-        expect(!out.includes('<mj-image'), `rendered a wordmark with nothing configured: ${out}`).toBeTruthy();
-      },
-    },
+    assert.deepStrictEqual(unconfigured.bcc, [], `unexpected bcc: ${JSON.stringify(unconfigured.bcc)}`);
+    assert.ok(!FRAMEWORK_IDENTITY.test(JSON.stringify(unconfigured)), 'built email leaked the framework identity');
+  });
 
-    // ---------- Feedback template: no third-party asset host ----------
+  test('built email: copy: true still carbon-copies the brand itself (unchanged)', async () => {
+    const unconfigured = await buildUnconfigured();
 
-    {
-      name: 'feedback template fetches no image from the framework CDN',
+    assert.strictEqual(unconfigured.cc[0].email, 'support@acme.example');
+  });
 
-      run() {
-        const out = feedbackTemplate.build({
-          data: { brand: BRAND, email: { subject: 'Hi' } },
-          theme: {},
-        });
+  test('built email: a carbonCopy entry with no email fails loudly', async () => {
+    const malformed = await buildMalformed();
 
-        expect(!FRAMEWORK_IDENTITY.test(out), 'feedback template leaked the framework identity').toBeTruthy();
-        expect(!/<img/.test(out), `feedback template still loads a hosted image: ${out}`).toBeTruthy();
-      },
-    },
-
-    {
-      name: 'feedback template still renders all four rating faces',
-
-      run() {
-        const out = feedbackTemplate.build({
-          data: { brand: BRAND, email: { subject: 'Hi' } },
-          theme: {},
-        });
-
-        // The glyphs that replaced the hosted PNGs — dislike/neutral/like/love.
-        for (const face of ['&#128542;', '&#128528;', '&#128578;', '&#128525;']) {
-          expect(out.includes(face), `missing rating face ${face}`).toBeTruthy();
-        }
-
-        for (const rating of ['dislike', 'neutral', 'like', 'love']) {
-          expect(out.includes(`rating=${rating}`), `missing rating link for ${rating}`).toBeTruthy();
-        }
-      },
-    },
-
-    // ---------- Integration: audit BCCs come from config, through the real build ----------
-
-    {
-      name: 'built email: audit BCCs come from brand.contact.carbonCopy',
-
-      async run() {
-        const configured = await buildConfigured();
-        const emails = configured.bcc.map((entry) => entry.email);
-
-        expect(emails).toEqual(['audit@acme.example', 'archive@acme.example']);
-        expect(configured.bcc[0].name).toBe('Acme Audit');
-        // A nameless entry falls back to the company name, not a framework one.
-        expect(configured.bcc[1].name).toBe('Acme Holdings Inc');
-      },
-    },
-
-    {
-      name: 'built email: no carbonCopy config means NO bcc — never the framework addresses',
-
-      async run() {
-        const unconfigured = await buildUnconfigured();
-
-        expect(unconfigured.bcc, `unexpected bcc: ${JSON.stringify(unconfigured.bcc)}`).toEqual([]);
-        expect(!FRAMEWORK_IDENTITY.test(JSON.stringify(unconfigured)), 'built email leaked the framework identity').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'built email: copy: true still carbon-copies the brand itself (unchanged)',
-
-      async run() {
-        const unconfigured = await buildUnconfigured();
-
-        expect(unconfigured.cc[0].email).toBe('support@acme.example');
-      },
-    },
-
-    {
-      name: 'built email: a carbonCopy entry with no email fails loudly',
-
-      async run() {
-        const malformed = await buildMalformed();
-
-        expect(malformed instanceof Error, 'expected a throw').toBeTruthy();
-        expect(malformed.code).toBe(400);
-        expect(/carbonCopy/.test(malformed.message), `unhelpful message: ${malformed.message}`).toBeTruthy();
-      },
-    },
-  ],
+    assert.ok(malformed instanceof Error, 'expected a throw');
+    assert.strictEqual(malformed.code, 400);
+    assert.ok(/carbonCopy/.test(malformed.message), `unhelpful message: ${malformed.message}`);
+  });
 });

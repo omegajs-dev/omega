@@ -5,7 +5,7 @@
  * checks, `assertSuccess` and `assertError`, `withEnv`, `applyEnv`,
  * `silenceConsole`, `captureConsole`, `captureWrites`,
  * `freePort`, `describeRun`, `runOk`, `withOrigin`, `trackedFiles`,
- * `writeTree`, `marked`, `totals` and `escapeRegex`. A suite takes `assert` from Node.
+ * `writeTree`, `marked`, `totals`, `escapeRegex`, `parentPid` and `VERB_DEADLINE`. A suite takes `assert` from Node.
  */
 
 const kit = require('workkit-core/test');
@@ -22,8 +22,12 @@ const { withOrigin } = require('./with-origin.js');
 const { trackedFiles } = require('./tracked-files.js');
 const { writeTree } = require('./write-tree.js');
 const { marked, totals } = require('./kit-output.js');
+const { parentPid } = require('./parent-pid.js');
 const { escapeRegex } = require('../escape-regex.js');
 
+// The cap on a verb a suite runs to its end in a child: a build, or a target's checks and stage, then a runner pass.
+const VERB_DEADLINE = kit.SPAWN_DEADLINE * 4;
+
 module.exports = {
-  ...kit, steps, assertSuccess, assertError, withEnv, applyEnv, silenceConsole, captureConsole, captureWrites, freePort, describeRun, runOk, withOrigin, trackedFiles, writeTree, marked, totals, escapeRegex,
+  ...kit, steps, assertSuccess, assertError, withEnv, applyEnv, silenceConsole, captureConsole, captureWrites, freePort, describeRun, runOk, withOrigin, trackedFiles, writeTree, marked, totals, escapeRegex, parentPid, VERB_DEADLINE,
 };

@@ -8,98 +8,63 @@
 const path = require('path');
 const safeCompare = require('../../dist/omega/helpers/safe-compare.js');
 const loadProvider = require('../../dist/omega/libraries/load-provider.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 const { loadTemplate } = loadProvider;
 
 const PROVIDERS_DIR = path.join(__dirname, '../../dist/omega/routes/payments/webhook/providers');
 const TEMPLATES_DIR = path.join(__dirname, '../../dist/omega/routes/general/email/templates');
 
-module.exports = defineCases({
-  description: 'safeCompare + loadProvider security primitives',
-  type: 'group',
-  timeout: 10000,
+describe('safeCompare + loadProvider security primitives', () => {
+  test('safe-compare-equality', async () => {
+    if (!((safeCompare('secret-key', 'secret-key')) === true)) { assert.fail('equal strings compare true'); }
+    if (!((safeCompare('secret-key', 'secret-kez')) === false)) { assert.fail('different strings compare false'); }
+    if (!((safeCompare('short', 'a-much-longer-value')) === false)) { assert.fail('length mismatch compares false'); }
+  });
 
-  tests: [
-    {
-      name: 'safe-compare-equality',
-      auth: 'none',
+  test('safe-compare-rejects-empty-and-non-strings', async () => {
+    // An unset OMEGA_ADMIN_KEY/OMEGA_WEBHOOK_KEY must never match anything
+    if (!((safeCompare('', '')) === false)) { assert.fail('empty vs empty is false'); }
+    if (!((safeCompare('x', '')) === false)) { assert.fail('value vs empty is false'); }
+    if (!((safeCompare(undefined, 'x')) === false)) { assert.fail('undefined is false'); }
+    if (!((safeCompare(null, null)) === false)) { assert.fail('null is false'); }
+  });
 
-      async run({ expect }) {
-        if (!((safeCompare('secret-key', 'secret-key')) === true)) { expect.fail('equal strings compare true'); }
-        if (!((safeCompare('secret-key', 'secret-kez')) === false)) { expect.fail('different strings compare false'); }
-        if (!((safeCompare('short', 'a-much-longer-value')) === false)) { expect.fail('length mismatch compares false'); }
-      },
-    },
+  test('load-provider-allows-valid-names', async () => {
+    const stripe = loadProvider(PROVIDERS_DIR, 'stripe');
+    if (!(typeof stripe === 'object' || typeof stripe === 'function')) { assert.fail('stripe provider loads'); }
+  });
 
-    {
-      name: 'safe-compare-rejects-empty-and-non-strings',
-      auth: 'none',
+  test('load-provider-rejects-traversal-names', async () => {
+    const invalid = ['../post', '..', 'stripe/../../post', 'Stripe', 'a.b', '', null, 'a b'];
 
-      async run({ expect }) {
-        // An unset OMEGA_ADMIN_KEY/OMEGA_WEBHOOK_KEY must never match anything
-        if (!((safeCompare('', '')) === false)) { expect.fail('empty vs empty is false'); }
-        if (!((safeCompare('x', '')) === false)) { expect.fail('value vs empty is false'); }
-        if (!((safeCompare(undefined, 'x')) === false)) { expect.fail('undefined is false'); }
-        if (!((safeCompare(null, null)) === false)) { expect.fail('null is false'); }
-      },
-    },
+    for (const name of invalid) {
+      let threw = false;
+      try {
+        loadProvider(PROVIDERS_DIR, name);
+      } catch (e) {
+        threw = true;
+      }
+      if (!threw) { assert.fail(`"${name}" must be rejected`); }
+    }
+  });
 
-    {
-      name: 'load-provider-allows-valid-names',
-      auth: 'none',
+  test('load-template-allows-valid-ids', async () => {
+    const nested = loadTemplate(TEMPLATES_DIR, 'general:download-app-link');
+    if (!(typeof nested === 'function')) { assert.fail('nested template loads by colon-joined id'); }
+  });
 
-      async run({ expect }) {
-        const stripe = loadProvider(PROVIDERS_DIR, 'stripe');
-        if (!(typeof stripe === 'object' || typeof stripe === 'function')) { expect.fail('stripe provider loads'); }
-      },
-    },
+  test('load-template-rejects-traversal-ids', async () => {
+    const invalid = ['..:..:..:etc:passwd', '../general', '..', 'general:../..', 'General:Download', 'a.b', '', null, 'a b:c'];
 
-    {
-      name: 'load-provider-rejects-traversal-names',
-      auth: 'none',
-
-      async run({ expect }) {
-        const invalid = ['../post', '..', 'stripe/../../post', 'Stripe', 'a.b', '', null, 'a b'];
-
-        for (const name of invalid) {
-          let threw = false;
-          try {
-            loadProvider(PROVIDERS_DIR, name);
-          } catch (e) {
-            threw = true;
-          }
-          if (!threw) { expect.fail(`"${name}" must be rejected`); }
-        }
-      },
-    },
-
-    {
-      name: 'load-template-allows-valid-ids',
-      auth: 'none',
-
-      async run({ expect }) {
-        const nested = loadTemplate(TEMPLATES_DIR, 'general:download-app-link');
-        if (!(typeof nested === 'function')) { expect.fail('nested template loads by colon-joined id'); }
-      },
-    },
-
-    {
-      name: 'load-template-rejects-traversal-ids',
-      auth: 'none',
-
-      async run({ expect }) {
-        const invalid = ['..:..:..:etc:passwd', '../general', '..', 'general:../..', 'General:Download', 'a.b', '', null, 'a b:c'];
-
-        for (const id of invalid) {
-          let threw = false;
-          try {
-            loadTemplate(TEMPLATES_DIR, id);
-          } catch (e) {
-            threw = true;
-          }
-          if (!threw) { expect.fail(`"${id}" must be rejected`); }
-        }
-      },
-    },
-  ],
+    for (const id of invalid) {
+      let threw = false;
+      try {
+        loadTemplate(TEMPLATES_DIR, id);
+      } catch (e) {
+        threw = true;
+      }
+      if (!threw) { assert.fail(`"${id}" must be rejected`); }
+    }
+  });
 });

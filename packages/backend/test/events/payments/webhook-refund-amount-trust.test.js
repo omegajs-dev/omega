@@ -18,13 +18,11 @@
  *
  * Plain-node control-flow test (no emulator, no network): the real trigger module
  * runs against the shared in-memory Firestore stand-in (_webhook-harness.js).
- *
- * Run: npx omega test backend:events/payments/webhook-refund-amount-trust
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { runTrigger, subscriptionPayload } = require('./_webhook-harness.js');
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-refund-amount-uid';
 const ORDER_ID = '5100-5100-5100';
@@ -151,73 +149,51 @@ function resourceMissing() {
   return error;
 }
 
-module.exports = defineCases({
-  description: 'A refund is recorded with the amount the provider says came back, never the one its payload claimed',
-  type: 'group',
-  timeout: 30000,
+describe('A refund is recorded with the amount the provider says came back, never the one its payload claimed', () => {
+  test('an inflated payload amount never reaches the order — the provider\'s does', async () => {
+    const { store } = await runOneTimeRefund({ chargeAnswer: charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' }) });
+    const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
 
-  tests: [
-    {
-      name: 'an inflated payload amount never reaches the order — the provider\'s does',
+    assert.strictEqual(refund.amount, '9.99', 'the amount is the one Stripe\'s record of the charge carries');
+    assert.notStrictEqual(refund.amount, '999.99', 'the number the caller posted is never the one booked');
+    assert.strictEqual(refund.currency, 'USD', 'the currency comes off the same record');
+    assert.strictEqual(refund.reason, 'requested_by_customer', 'and so does the reason');
+  });
 
-      async run() {
-        const { store } = await runOneTimeRefund({ chargeAnswer: charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' }) });
-        const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
+  test('the refund still marks the purchase refunded, exactly as before', async () => {
+    const { store } = await runOneTimeRefund({ chargeAnswer: charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' }) });
+    const order = store.get(`payments-orders/${ORDER_ID}`);
 
-        expect(refund.amount, 'the amount is the one Stripe\'s record of the charge carries').toBe('9.99');
-        expect(refund.amount, 'the number the caller posted is never the one booked').not.toBe('999.99');
-        expect(refund.currency, 'the currency comes off the same record').toBe('USD');
-        expect(refund.reason, 'and so does the reason').toBe('requested_by_customer');
+    assert.strictEqual(order.unified.status, 'refunded', 'the purchase reads as refunded');
+    assert.strictEqual(order.unified.product.id, 'premium', 'the purchase keeps its product');
+    assert.strictEqual(order.resourceId, CHECKOUT_ID, 'the purchase keeps the resource it was bought through');
+    assert.strictEqual(store.get(`payments-webhooks/${EVENT_ID}`)?.status, 'completed', 'the event completes');
+  });
+
+  test('a subscription refund reads the charge back from Stripe instead of the envelope', async () => {
+    // The event resolves to the SUBSCRIPTION, which carries no refund fields at
+    // all: the envelope's charge was the only thing ever read for them.
+    const calls = [];
+
+    await runSubscriptionRefund({ chargeAnswer: charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' }), calls });
+
+    assert.ok(calls.includes(`subscription:${SUBSCRIPTION_ID}`), 'the event\'s own resource is fetched as before');
+    assert.ok(calls.includes(`charge:${CHARGE_ID}`), 'and the charge the refund moved is read back by its id');
+  });
+
+  test('a refund whose charge Stripe does not have is refused, not filled in from the payload', async () => {
+    const { store } = await runSubscriptionRefund({
+      chargeAnswer: () => {
+        throw resourceMissing();
       },
-    },
+    });
 
-    {
-      name: 'the refund still marks the purchase refunded, exactly as before',
+    const event = store.get(`payments-webhooks/${EVENT_ID}`);
 
-      async run() {
-        const { store } = await runOneTimeRefund({ chargeAnswer: charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' }) });
-        const order = store.get(`payments-orders/${ORDER_ID}`);
-
-        expect(order.unified.status, 'the purchase reads as refunded').toBe('refunded');
-        expect(order.unified.product.id, 'the purchase keeps its product').toBe('premium');
-        expect(order.resourceId, 'the purchase keeps the resource it was bought through').toBe(CHECKOUT_ID);
-        expect(store.get(`payments-webhooks/${EVENT_ID}`)?.status, 'the event completes').toBe('completed');
-      },
-    },
-
-    {
-      name: 'a subscription refund reads the charge back from Stripe instead of the envelope',
-
-      async run() {
-        // The event resolves to the SUBSCRIPTION, which carries no refund fields at
-        // all — the envelope's charge was the only thing ever read for them.
-        const calls = [];
-
-        await runSubscriptionRefund({ chargeAnswer: charge({ amountCents: ACTUAL_CENTS, reason: 'requested_by_customer' }), calls });
-
-        expect(calls.includes(`subscription:${SUBSCRIPTION_ID}`), 'the event\'s own resource is fetched as before').toBeTruthy();
-        expect(calls.includes(`charge:${CHARGE_ID}`), 'and the charge the refund moved is read back by its id').toBeTruthy();
-      },
-    },
-
-    {
-      name: 'a refund whose charge Stripe does not have is refused, not filled in from the payload',
-
-      async run() {
-        const { store } = await runSubscriptionRefund({
-          chargeAnswer: () => {
-            throw resourceMissing();
-          },
-        });
-
-        const event = store.get(`payments-webhooks/${EVENT_ID}`);
-
-        expect(event.refusal?.reason, 'the #506 seam classifies the miss — the refund lookup is a lookup like any other').toBe('resource-not-found');
-        expect(event.refusal?.resourceType, 'the stamp names the lookup that actually missed').toBe('charge');
-        expect(event.refusal?.resourceId, 'and the id it missed on').toBe(CHARGE_ID);
-        expect(event.status, 'a resource the provider does not have is a decision, not a retry').toBe('completed');
-        expect(!store.get(`users/${UID}`), 'nothing is written off an event whose numbers could not be verified').toBeTruthy();
-      },
-    },
-  ],
+    assert.strictEqual(event.refusal?.reason, 'resource-not-found', 'the #506 seam classifies the miss: the refund lookup is a lookup like any other');
+    assert.strictEqual(event.refusal?.resourceType, 'charge', 'the stamp names the lookup that actually missed');
+    assert.strictEqual(event.refusal?.resourceId, CHARGE_ID, 'and the id it missed on');
+    assert.strictEqual(event.status, 'completed', 'a resource the provider does not have is a decision, not a retry');
+    assert.ok(!store.get(`users/${UID}`), 'nothing is written off an event whose numbers could not be verified');
+  });
 });

@@ -15,7 +15,8 @@
  */
 const { renderNewsletter } = require('../../dist/omega/libraries/email/generators/lib/mjml-template.js');
 const { listNewsletterTemplates: listTemplates, resolveNewsletterTemplate: resolveTemplate } = require('../../dist/omega/libraries/email/generators/lib/templates/index.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, steps } = require('@omega.js/backend/test');
 
 const TEST_BRAND = {
   id: 'testco',
@@ -158,321 +159,284 @@ async function render(templateName, structureOverrides = {}, overrides = {}) {
   });
 }
 
-module.exports = defineCases({
-  description: 'Newsletter template fixture suite',
-  type: 'suite',
-  auth: 'none',
-  timeout: 30000,
-  tests: [
-    {
-      name: 'every registered template renders without throwing',
-      async run({ expect }) {
-        for (const templateName of TEMPLATES) {
-          const t = resolveTemplate(templateName);
-          expect(t, `Template "${templateName}" should resolve`).toBeTruthy();
-          expect(typeof t.build === 'function', `Template "${templateName}" should expose build()`).toBeTruthy();
-          expect(t.meta && t.meta.name, `Template "${templateName}" should expose meta.name`).toBeTruthy();
-        }
+describe('Newsletter template fixture suite', () => {
+  const step = steps();
 
-        // Render the full fixture against every template
-        for (const templateName of TEMPLATES) {
-          const result = await render(templateName);
-          expect(result.html.includes('<html'), `${templateName}: produces HTML`).toBeTruthy();
-          expect(result.template, `${templateName}: reports correct template name`).toBe(templateName);
-          expect(result.errors.length, `${templateName}: no MJML errors`).toBe(0);
-        }
-      },
-    },
-    {
-      name: 'shell always renders the CAN-SPAM address in the footer',
-      async run({ expect }) {
-        for (const templateName of TEMPLATES) {
-          const result = await render(templateName);
-          expect(result.html.includes('123 Main St, Suite 100, Testville, TS 12345, United States'), `${templateName}: renders the structured brand.address in the footer`).toBeTruthy();
-        }
-      },
-    },
-    {
-      // Unsubscribe links are NOT rendered by @omega.js/backend — both Beehiiv and SendGrid
-      // auto-append a CAN-SPAM-compliant unsubscribe footer to every email they
-      // send (with a working URL tied to the subscriber). Rendering our own
-      // ${brandUrl}/unsubscribe would create a dead second link.
-      name: 'footer renders brand link but NOT a hand-rolled unsubscribe link',
-      async run({ expect }) {
-        for (const templateName of TEMPLATES) {
-          const result = await render(templateName);
-          expect(result.html.includes('TestCo'), `${templateName}: brand name renders`).toBeTruthy();
-          expect(result.html.includes('testco.example'), `${templateName}: brand URL renders`).toBeTruthy();
-          expect(!result.html.toLowerCase().includes('unsubscribe'), `${templateName}: should NOT include an "unsubscribe" link (sending platform appends its own)`).toBeTruthy();
-          expect(!result.html.includes('/unsubscribe'), `${templateName}: should NOT include a /unsubscribe URL`).toBeTruthy();
-        }
-      },
-    },
-    {
-      name: 'citations render when present, omit cleanly when missing',
-      async run({ expect }) {
-        for (const templateName of TEMPLATES) {
-          // With citations
-          const withCites = await render(templateName);
-          expect(withCites.html.toLowerCase().includes('sources'), `${templateName}: cites are rendered`).toBeTruthy();
-          expect(withCites.html.includes('[1]'), `${templateName}: citation marker [1] is rendered`).toBeTruthy();
-          expect(withCites.html.includes('Industry report, April 2026'), `${templateName}: citation source is rendered`).toBeTruthy();
+  test('every registered template renders without throwing', step(async () => {
+    for (const templateName of TEMPLATES) {
+      const t = resolveTemplate(templateName);
+      assert.ok(t, `Template "${templateName}" should resolve`);
+      assert.strictEqual(typeof t.build, 'function', `Template "${templateName}" should expose build()`);
+      assert.ok(t.meta && t.meta.name, `Template "${templateName}" should expose meta.name`);
+    }
 
-          // Without citations — shell must NOT render the "Sources & data" header
-          const noCites = await render(templateName, { citations: [] });
-          expect(!noCites.html.toLowerCase().includes('sources &amp; data')
-            && !noCites.html.toLowerCase().includes('sources & data'), `${templateName}: skips Sources section when citations is empty`).toBeTruthy();
-        }
-      },
-    },
-    {
-      name: 'sponsorships render when present, omit cleanly when missing',
-      async run({ expect }) {
-        for (const templateName of TEMPLATES) {
-          const withSponsors = await render(templateName, {}, { sponsorships: SPONSORSHIPS });
-          expect(withSponsors.html.includes('Try TestCo'), `${templateName}: sponsor headline renders`).toBeTruthy();
-          expect(withSponsors.html.includes('Start free'), `${templateName}: sponsor CTA renders`).toBeTruthy();
-          expect(withSponsors.html.includes('testco.example/promo'), `${templateName}: sponsor URL renders`).toBeTruthy();
+    // Render the full fixture against every template
+    for (const templateName of TEMPLATES) {
+      const result = await render(templateName);
+      assert.ok(result.html.includes('<html'), `${templateName}: produces HTML`);
+      assert.strictEqual(result.template, templateName, `${templateName}: reports correct template name`);
+      assert.strictEqual(result.errors.length, 0, `${templateName}: no MJML errors`);
+    }
+  }));
 
-          // No sponsorships — should NOT find the in-house promo content
-          const noSponsors = await render(templateName, {}, { sponsorships: [] });
-          expect(!noSponsors.html.includes('Try TestCo'), `${templateName}: omits sponsor content when none configured`).toBeTruthy();
-        }
-      },
-    },
-    {
-      name: 'signoff renders without dramatic dark-block treatment',
-      async run({ expect }) {
-        // Classic templates carry "Best,\nThe TestCo Team"; Field Report carries "— Stay sharp,\nThe TestCo Desk"
-        for (const templateName of ['clean', 'editorial']) {
-          const result = await render(templateName);
-          expect(result.html.includes('Best,'), `${templateName}: signoff first line`).toBeTruthy();
-          expect(result.html.includes('The TestCo Team'), `${templateName}: signoff second line`).toBeTruthy();
-          expect(!result.html.includes('— Signed —'), `${templateName}: no "— Signed —" eyebrow`).toBeTruthy();
-          expect(!result.html.includes('SIGNED'), `${templateName}: no SIGNED label`).toBeTruthy();
-        }
-        const fr = await render('field-report');
-        expect(fr.html.includes('Stay sharp'), `field-report: correspondent signoff first line`).toBeTruthy();
-        expect(fr.html.includes('The TestCo Desk'), `field-report: correspondent signoff second line`).toBeTruthy();
-      },
-    },
-    {
-      name: 'images render when imagePaths provided, omit cleanly when missing',
-      async run({ expect }) {
-        for (const templateName of TEMPLATES) {
-          const withImages = await render(templateName);
-          expect(withImages.html.includes('https://example.com/img1.png'), `${templateName}: img1 renders`).toBeTruthy();
-          expect(withImages.html.includes('https://example.com/img2.png'), `${templateName}: img2 renders`).toBeTruthy();
+  test('shell always renders the CAN-SPAM address in the footer', step(async () => {
+    for (const templateName of TEMPLATES) {
+      const result = await render(templateName);
+      assert.ok(result.html.includes('123 Main St, Suite 100, Testville, TS 12345, United States'), `${templateName}: renders the structured brand.address in the footer`);
+    }
+  }));
 
-          // No images — the HTML should not contain those URLs but must still render
-          const noImages = await render(templateName, {}, { imagePaths: [] });
-          expect(noImages.html.includes('<html'), `${templateName}: still renders HTML with no images`).toBeTruthy();
-          expect(!noImages.html.includes('example.com/img1.png'), `${templateName}: no image URL when imagePaths empty`).toBeTruthy();
-        }
-      },
-    },
-    {
-      name: 'mj-button containers always have padding 0 horizontal (no 25px default leak)',
-      async run({ expect }) {
-        for (const templateName of TEMPLATES) {
-          const result = await render(templateName);
-          // mj-button compiles to a nested table whose container <td> sits
-          // immediately before a `<table ... border-collapse:separate ...>` —
-          // that's the only place a horizontal padding leak would visually push
-          // the button off-axis.
-          const buttonContainerRe = /<td\s[^>]*?style="([^"]*?padding:[^";]+;[^"]*?)"[^>]*?>\s*<table[^>]*?border-collapse:separate/g;
-          let m;
-          const offenders = [];
-          while ((m = buttonContainerRe.exec(result.html)) !== null) {
-            if (m[1].includes('padding:10px 25px')) {
-              offenders.push(m[0].slice(0, 200));
-            }
-          }
-          expect(offenders.length, `${templateName}: button-container TDs must not carry MJML's default 10px/25px padding (found ${offenders.length} offenders: ${offenders.slice(0, 2).join(' ; ')})`).toBe(0);
-        }
-      },
-    },
-    {
-      name: 'long subject does not blow up the template',
-      async run({ expect }) {
-        const longSubject = 'A very long subject line that exceeds normal length expectations and should be rendered without breaking the layout, even when it spans multiple visual lines';
-        for (const templateName of TEMPLATES) {
-          const result = await render(templateName, { subject: longSubject });
-          expect(result.errors.length, `${templateName}: long subject produces no MJML errors`).toBe(0);
-          expect(result.html.includes('A very long subject'), `${templateName}: long subject is rendered`).toBeTruthy();
-        }
-      },
-    },
-    {
-      name: 'minimum-viable structure renders cleanly (classic templates)',
-      async run({ expect }) {
-        const minimal = {
-          ...CLASSIC_STRUCTURE,
-          sections: [
-            { title: 'Only section', body: 'A very short body.', cta: null, image_prompt: '' },
-          ],
-          citations: [],
-        };
+  // Unsubscribe links are NOT rendered by @omega.js/backend: both Beehiiv and SendGrid
+  // auto-append a CAN-SPAM-compliant unsubscribe footer to every email they
+  // send (with a working URL tied to the subscriber). Rendering our own
+  // ${brandUrl}/unsubscribe would create a dead second link.
+  test('footer renders brand link but NOT a hand-rolled unsubscribe link', step(async () => {
+    for (const templateName of TEMPLATES) {
+      const result = await render(templateName);
+      assert.ok(result.html.includes('TestCo'), `${templateName}: brand name renders`);
+      assert.ok(result.html.includes('testco.example'), `${templateName}: brand URL renders`);
+      assert.ok(!result.html.toLowerCase().includes('unsubscribe'), `${templateName}: should NOT include an "unsubscribe" link (sending platform appends its own)`);
+      assert.ok(!result.html.includes('/unsubscribe'), `${templateName}: should NOT include a /unsubscribe URL`);
+    }
+  }));
 
-        for (const templateName of ['clean', 'editorial']) {
-          const result = await render(templateName, minimal, { sponsorships: [], imagePaths: [] });
-          expect(result.errors.length, `${templateName}: minimal structure has no MJML errors`).toBe(0);
-          expect(result.html.includes('Only section'), `${templateName}: renders the single section title`).toBeTruthy();
-          expect(result.html.includes('A very short body'), `${templateName}: renders the single section body`).toBeTruthy();
-        }
-      },
-    },
-    {
-      name: 'minimum-viable structure renders cleanly (field-report)',
-      async run({ expect }) {
-        const minimal = {
-          ...FIELD_REPORT_STRUCTURE,
-          tldr: 'A terse one-line briefing.',
-          dispatches: [
-            {
-              kicker: 'BRIEF',
-              headline: 'Only dispatch',
-              byline: 'Filed by The TestCo desk',
-              location: 'REMOTE',
-              lede: 'One paragraph.',
-              dispatch: 'A very short dispatch body.',
-              dataPoints: [],
-              cta: null,
-              image_prompt: '',
-            },
-          ],
-          citations: [],
-        };
+  test('citations render when present, omit cleanly when missing', step(async () => {
+    for (const templateName of TEMPLATES) {
+      // With citations
+      const withCites = await render(templateName);
+      assert.ok(withCites.html.toLowerCase().includes('sources'), `${templateName}: cites are rendered`);
+      assert.ok(withCites.html.includes('[1]'), `${templateName}: citation marker [1] is rendered`);
+      assert.ok(withCites.html.includes('Industry report, April 2026'), `${templateName}: citation source is rendered`);
 
-        const result = await render('field-report', minimal, { sponsorships: [], imagePaths: [] });
-        expect(result.errors.length, `field-report: minimal structure has no MJML errors`).toBe(0);
-        expect(result.html.includes('Only dispatch'), `field-report: renders single headline`).toBeTruthy();
-        expect(result.html.includes('A very short dispatch'), `field-report: renders single dispatch body`).toBeTruthy();
-        expect(result.html.includes('A terse one-line briefing'), `field-report: renders TLDR`).toBeTruthy();
-      },
-    },
-    {
-      name: 'gracefully omits missing optional fields without breaking the template',
-      async run({ expect }) {
-        // Classic templates — missing intro, missing one section body.
-        for (const templateName of ['clean', 'editorial']) {
-          const partial = {
-            ...CLASSIC_STRUCTURE,
-            intro: '',
-            sections: [
-              { title: 'Has body', body: 'Body text here.', image_prompt: '' },
-              { title: 'No body',  body: '',                image_prompt: '' },
-              { title: 'Has third', body: 'Body.',          image_prompt: '' },
-            ],
-          };
-          const result = await render(templateName, partial);
-          expect(result.errors.length, `${templateName}: partial sections produce no MJML errors`).toBe(0);
-          expect(result.html.includes('Has body'), `${templateName}: section with body renders`).toBeTruthy();
-          expect(result.html.includes('No body'), `${templateName}: section with empty body renders title`).toBeTruthy();
-          expect(result.html.includes('Has third'), `${templateName}: third section title renders`).toBeTruthy();
-        }
+      // Without citations, the shell must NOT render the "Sources & data" header
+      const noCites = await render(templateName, { citations: [] });
+      assert.ok(!noCites.html.toLowerCase().includes('sources &amp; data')
+        && !noCites.html.toLowerCase().includes('sources & data'), `${templateName}: skips Sources section when citations is empty`);
+    }
+  }));
 
-        // Field Report — missing tldr, missing one dispatch body+lede, missing dataPoints.
-        const fr = await render('field-report', {
-          tldr: '',
-          dispatches: [
-            {
-              kicker: 'DISPATCH', headline: 'Only headline + body', byline: 'Filed by desk',
-              location: 'REMOTE', lede: '', dispatch: 'Some body text.', dataPoints: [], image_prompt: '',
-            },
-            {
-              kicker: 'WATCH', headline: 'Just data, no body', byline: 'Filed by desk',
-              location: 'REMOTE', lede: '', dispatch: '', dataPoints: [{ label: 'STAT', value: '99%' }], image_prompt: '',
-            },
-          ],
-        });
-        expect(fr.errors.length, `field-report: partial dispatches produce no MJML errors`).toBe(0);
-        expect(fr.html.includes('Only headline + body'), `field-report: dispatch with body renders headline`).toBeTruthy();
-        expect(fr.html.includes('Just data, no body'), `field-report: dispatch with only dataPoints still renders headline`).toBeTruthy();
-        expect(fr.html.includes('99%'), `field-report: dataPoints render as fallback when no body`).toBeTruthy();
-        expect(!fr.html.includes('// THIS ISSUE //'), `field-report: TLDR block hidden when tldr is empty`).toBeTruthy();
-      },
-    },
-    {
-      name: 'completely empty section/dispatch is dropped, not rendered as a hollow stub',
-      async run({ expect }) {
-        // Classic templates: empty section between two real ones should be dropped.
-        for (const templateName of ['clean', 'editorial']) {
-          const result = await render(templateName, {
-            sections: [
-              { title: 'Real one',   body: 'Real body.', cta: null, image_prompt: '' },
-              { title: '',           body: '',           cta: null, image_prompt: '' },  // empty
-              { title: 'Real two',   body: 'Real body 2.', cta: null, image_prompt: '' },
-            ],
-          });
-          expect(result.errors.length, `${templateName}: empty middle section produces no MJML errors`).toBe(0);
-          expect(result.html.includes('Real one'), `${templateName}: first section still renders`).toBeTruthy();
-          expect(result.html.includes('Real two'), `${templateName}: third section still renders`).toBeTruthy();
-        }
+  test('sponsorships render when present, omit cleanly when missing', step(async () => {
+    for (const templateName of TEMPLATES) {
+      const withSponsors = await render(templateName, {}, { sponsorships: SPONSORSHIPS });
+      assert.ok(withSponsors.html.includes('Try TestCo'), `${templateName}: sponsor headline renders`);
+      assert.ok(withSponsors.html.includes('Start free'), `${templateName}: sponsor CTA renders`);
+      assert.ok(withSponsors.html.includes('testco.example/promo'), `${templateName}: sponsor URL renders`);
 
-        // Field Report: empty dispatch dropped.
-        const fr = await render('field-report', {
-          dispatches: [
-            { kicker: 'DISPATCH', headline: 'Real dispatch', byline: 'X', location: 'REMOTE',
-              lede: 'Real lede.', dispatch: 'Real body.', dataPoints: [], cta: null, image_prompt: '' },
-            { kicker: '', headline: '', byline: '', location: '', lede: '', dispatch: '',
-              dataPoints: [], cta: null, image_prompt: '' },
-            { kicker: 'WATCH', headline: 'Other dispatch', byline: 'Y', location: 'REMOTE',
-              lede: 'Other lede.', dispatch: 'Other body.', dataPoints: [], cta: null, image_prompt: '' },
-          ],
-        });
-        expect(fr.errors.length, `field-report: empty middle dispatch produces no MJML errors`).toBe(0);
-        expect(fr.html.includes('Real dispatch'), `field-report: first dispatch renders`).toBeTruthy();
-        expect(fr.html.includes('Other dispatch'), `field-report: third dispatch renders`).toBeTruthy();
-      },
-    },
-    {
-      name: 'field-report renders its identity markers (kicker, dateline, terminal block, terminator)',
-      async run({ expect }) {
-        const result = await render('field-report');
-        expect(result.html.includes('LEAD DISPATCH'), `field-report: kicker renders`).toBeTruthy();
-        expect(result.html.includes('FIELD NOTES'), `field-report: second kicker renders`).toBeTruthy();
-        expect(result.html.includes('// THIS ISSUE //'), `field-report: TLDR terminal label renders`).toBeTruthy();
-        expect(result.html.includes('// BY THE NUMBERS //'), `field-report: dataPoint terminal label renders (full-width strip)`).toBeTruthy();
-        expect(result.html.includes('END DISPATCH'), `field-report: dispatch terminator renders`).toBeTruthy();
-        expect(result.html.includes('OAKLAND'), `field-report: dispatch location renders`).toBeTruthy();
-        expect(result.html.includes('VOL. '), `field-report: issue volume strap renders`).toBeTruthy();
-        // Body's first paragraph drop-cap rule should be present in CSS
-        expect(result.html.includes('dispatch-body'), `field-report: dispatch body class is present`).toBeTruthy();
-      },
-    },
-    {
-      name: 'template metadata is well-formed for every registered template',
-      async run({ expect }) {
-        const all = listTemplates();
-        expect(all.length >= 3, 'has at least 3 templates registered').toBeTruthy();
+      // No sponsorships: should NOT find the in-house promo content
+      const noSponsors = await render(templateName, {}, { sponsorships: [] });
+      assert.ok(!noSponsors.html.includes('Try TestCo'), `${templateName}: omits sponsor content when none configured`);
+    }
+  }));
 
-        for (const meta of all) {
-          expect(meta.name, `meta.name is set`).toBeTruthy();
-          expect(meta.description, `meta.description is set for ${meta.name}`).toBeTruthy();
-          expect(Array.isArray(meta.requires), `meta.requires is array for ${meta.name}`).toBeTruthy();
-          expect(Array.isArray(meta.optional), `meta.optional is array for ${meta.name}`).toBeTruthy();
-          expect(meta.supports, `meta.supports is set for ${meta.name}`).toBeTruthy();
-        }
-      },
-    },
-    {
-      name: 'template-owned schemas are exported and merged correctly',
-      async run({ expect }) {
-        for (const templateName of TEMPLATES) {
-          const t = resolveTemplate(templateName);
-          expect(t.schema, `${templateName}: exports a schema`).toBeTruthy();
-          expect(t.schema.required, `${templateName}: schema has required[]`).toBeTruthy();
-          expect(t.schema.properties, `${templateName}: schema has properties{}`).toBeTruthy();
-        }
+  test('signoff renders without dramatic dark-block treatment', step(async () => {
+    // Classic templates carry "Best,\nThe TestCo Team"; Field Report carries a dash-led "Stay sharp,\nThe TestCo Desk"
+    for (const templateName of ['clean', 'editorial']) {
+      const result = await render(templateName);
+      assert.ok(result.html.includes('Best,'), `${templateName}: signoff first line`);
+      assert.ok(result.html.includes('The TestCo Team'), `${templateName}: signoff second line`);
+      assert.ok(!result.html.includes('\u{2014} Signed \u{2014}'), `${templateName}: no "\u{2014} Signed \u{2014}" eyebrow`);
+      assert.ok(!result.html.includes('SIGNED'), `${templateName}: no SIGNED label`);
+    }
+    const fr = await render('field-report');
+    assert.ok(fr.html.includes('Stay sharp'), `field-report: correspondent signoff first line`);
+    assert.ok(fr.html.includes('The TestCo Desk'), `field-report: correspondent signoff second line`);
+  }));
 
-        // Field Report's schema must declare dispatches; classic templates must declare sections.
-        expect(resolveTemplate('field-report').schema.properties.dispatches, 'field-report: has dispatches in schema').toBeTruthy();
-        expect(resolveTemplate('clean').schema.properties.sections, 'clean: has sections in schema').toBeTruthy();
-        expect(resolveTemplate('editorial').schema.properties.sections, 'editorial: has sections in schema').toBeTruthy();
-      },
-    },
-  ],
+  test('images render when imagePaths provided, omit cleanly when missing', step(async () => {
+    for (const templateName of TEMPLATES) {
+      const withImages = await render(templateName);
+      assert.ok(withImages.html.includes('https://example.com/img1.png'), `${templateName}: img1 renders`);
+      assert.ok(withImages.html.includes('https://example.com/img2.png'), `${templateName}: img2 renders`);
+
+      // No images: the HTML should not contain those URLs but must still render
+      const noImages = await render(templateName, {}, { imagePaths: [] });
+      assert.ok(noImages.html.includes('<html'), `${templateName}: still renders HTML with no images`);
+      assert.ok(!noImages.html.includes('example.com/img1.png'), `${templateName}: no image URL when imagePaths empty`);
+    }
+  }));
+
+  test('mj-button containers always have padding 0 horizontal (no 25px default leak)', step(async () => {
+    for (const templateName of TEMPLATES) {
+      const result = await render(templateName);
+      // mj-button compiles to a nested table whose container <td> sits
+      // immediately before a `<table ... border-collapse:separate ...>`;
+      // that's the only place a horizontal padding leak would visually push
+      // the button off-axis.
+      const buttonContainerRe = /<td\s[^>]*?style="([^"]*?padding:[^";]+;[^"]*?)"[^>]*?>\s*<table[^>]*?border-collapse:separate/g;
+      let m;
+      const offenders = [];
+      while ((m = buttonContainerRe.exec(result.html)) !== null) {
+        if (m[1].includes('padding:10px 25px')) {
+          offenders.push(m[0].slice(0, 200));
+        }
+      }
+      assert.strictEqual(offenders.length, 0, `${templateName}: button-container TDs must not carry MJML's default 10px/25px padding (found ${offenders.length} offenders: ${offenders.slice(0, 2).join(' ; ')})`);
+    }
+  }));
+
+  test('long subject does not blow up the template', step(async () => {
+    const longSubject = 'A very long subject line that exceeds normal length expectations and should be rendered without breaking the layout, even when it spans multiple visual lines';
+    for (const templateName of TEMPLATES) {
+      const result = await render(templateName, { subject: longSubject });
+      assert.strictEqual(result.errors.length, 0, `${templateName}: long subject produces no MJML errors`);
+      assert.ok(result.html.includes('A very long subject'), `${templateName}: long subject is rendered`);
+    }
+  }));
+
+  test('minimum-viable structure renders cleanly (classic templates)', step(async () => {
+    const minimal = {
+      ...CLASSIC_STRUCTURE,
+      sections: [
+        { title: 'Only section', body: 'A very short body.', cta: null, image_prompt: '' },
+      ],
+      citations: [],
+    };
+
+    for (const templateName of ['clean', 'editorial']) {
+      const result = await render(templateName, minimal, { sponsorships: [], imagePaths: [] });
+      assert.strictEqual(result.errors.length, 0, `${templateName}: minimal structure has no MJML errors`);
+      assert.ok(result.html.includes('Only section'), `${templateName}: renders the single section title`);
+      assert.ok(result.html.includes('A very short body'), `${templateName}: renders the single section body`);
+    }
+  }));
+
+  test('minimum-viable structure renders cleanly (field-report)', step(async () => {
+    const minimal = {
+      ...FIELD_REPORT_STRUCTURE,
+      tldr: 'A terse one-line briefing.',
+      dispatches: [
+        {
+          kicker: 'BRIEF',
+          headline: 'Only dispatch',
+          byline: 'Filed by The TestCo desk',
+          location: 'REMOTE',
+          lede: 'One paragraph.',
+          dispatch: 'A very short dispatch body.',
+          dataPoints: [],
+          cta: null,
+          image_prompt: '',
+        },
+      ],
+      citations: [],
+    };
+
+    const result = await render('field-report', minimal, { sponsorships: [], imagePaths: [] });
+    assert.strictEqual(result.errors.length, 0, `field-report: minimal structure has no MJML errors`);
+    assert.ok(result.html.includes('Only dispatch'), `field-report: renders single headline`);
+    assert.ok(result.html.includes('A very short dispatch'), `field-report: renders single dispatch body`);
+    assert.ok(result.html.includes('A terse one-line briefing'), `field-report: renders TLDR`);
+  }));
+
+  test('gracefully omits missing optional fields without breaking the template', step(async () => {
+    // Classic templates: missing intro, missing one section body.
+    for (const templateName of ['clean', 'editorial']) {
+      const partial = {
+        ...CLASSIC_STRUCTURE,
+        intro: '',
+        sections: [
+          { title: 'Has body', body: 'Body text here.', image_prompt: '' },
+          { title: 'No body',  body: '',                image_prompt: '' },
+          { title: 'Has third', body: 'Body.',          image_prompt: '' },
+        ],
+      };
+      const result = await render(templateName, partial);
+      assert.strictEqual(result.errors.length, 0, `${templateName}: partial sections produce no MJML errors`);
+      assert.ok(result.html.includes('Has body'), `${templateName}: section with body renders`);
+      assert.ok(result.html.includes('No body'), `${templateName}: section with empty body renders title`);
+      assert.ok(result.html.includes('Has third'), `${templateName}: third section title renders`);
+    }
+
+    // Field Report: missing tldr, missing one dispatch body+lede, missing dataPoints.
+    const fr = await render('field-report', {
+      tldr: '',
+      dispatches: [
+        {
+          kicker: 'DISPATCH', headline: 'Only headline + body', byline: 'Filed by desk',
+          location: 'REMOTE', lede: '', dispatch: 'Some body text.', dataPoints: [], image_prompt: '',
+        },
+        {
+          kicker: 'WATCH', headline: 'Just data, no body', byline: 'Filed by desk',
+          location: 'REMOTE', lede: '', dispatch: '', dataPoints: [{ label: 'STAT', value: '99%' }], image_prompt: '',
+        },
+      ],
+    });
+    assert.strictEqual(fr.errors.length, 0, `field-report: partial dispatches produce no MJML errors`);
+    assert.ok(fr.html.includes('Only headline + body'), `field-report: dispatch with body renders headline`);
+    assert.ok(fr.html.includes('Just data, no body'), `field-report: dispatch with only dataPoints still renders headline`);
+    assert.ok(fr.html.includes('99%'), `field-report: dataPoints render as fallback when no body`);
+    assert.ok(!fr.html.includes('// THIS ISSUE //'), `field-report: TLDR block hidden when tldr is empty`);
+  }));
+
+  test('completely empty section/dispatch is dropped, not rendered as a hollow stub', step(async () => {
+    // Classic templates: empty section between two real ones should be dropped.
+    for (const templateName of ['clean', 'editorial']) {
+      const result = await render(templateName, {
+        sections: [
+          { title: 'Real one',   body: 'Real body.', cta: null, image_prompt: '' },
+          { title: '',           body: '',           cta: null, image_prompt: '' },  // empty
+          { title: 'Real two',   body: 'Real body 2.', cta: null, image_prompt: '' },
+        ],
+      });
+      assert.strictEqual(result.errors.length, 0, `${templateName}: empty middle section produces no MJML errors`);
+      assert.ok(result.html.includes('Real one'), `${templateName}: first section still renders`);
+      assert.ok(result.html.includes('Real two'), `${templateName}: third section still renders`);
+    }
+
+    // Field Report: empty dispatch dropped.
+    const fr = await render('field-report', {
+      dispatches: [
+        { kicker: 'DISPATCH', headline: 'Real dispatch', byline: 'X', location: 'REMOTE',
+          lede: 'Real lede.', dispatch: 'Real body.', dataPoints: [], cta: null, image_prompt: '' },
+        { kicker: '', headline: '', byline: '', location: '', lede: '', dispatch: '',
+          dataPoints: [], cta: null, image_prompt: '' },
+        { kicker: 'WATCH', headline: 'Other dispatch', byline: 'Y', location: 'REMOTE',
+          lede: 'Other lede.', dispatch: 'Other body.', dataPoints: [], cta: null, image_prompt: '' },
+      ],
+    });
+    assert.strictEqual(fr.errors.length, 0, `field-report: empty middle dispatch produces no MJML errors`);
+    assert.ok(fr.html.includes('Real dispatch'), `field-report: first dispatch renders`);
+    assert.ok(fr.html.includes('Other dispatch'), `field-report: third dispatch renders`);
+  }));
+
+  test('field-report renders its identity markers (kicker, dateline, terminal block, terminator)', step(async () => {
+    const result = await render('field-report');
+    assert.ok(result.html.includes('LEAD DISPATCH'), `field-report: kicker renders`);
+    assert.ok(result.html.includes('FIELD NOTES'), `field-report: second kicker renders`);
+    assert.ok(result.html.includes('// THIS ISSUE //'), `field-report: TLDR terminal label renders`);
+    assert.ok(result.html.includes('// BY THE NUMBERS //'), `field-report: dataPoint terminal label renders (full-width strip)`);
+    assert.ok(result.html.includes('END DISPATCH'), `field-report: dispatch terminator renders`);
+    assert.ok(result.html.includes('OAKLAND'), `field-report: dispatch location renders`);
+    assert.ok(result.html.includes('VOL. '), `field-report: issue volume strap renders`);
+    // Body's first paragraph drop-cap rule should be present in CSS
+    assert.ok(result.html.includes('dispatch-body'), `field-report: dispatch body class is present`);
+  }));
+
+  test('template metadata is well-formed for every registered template', step(async () => {
+    const all = listTemplates();
+    assert.ok(all.length >= 3, 'has at least 3 templates registered');
+
+    for (const meta of all) {
+      assert.ok(meta.name, `meta.name is set`);
+      assert.ok(meta.description, `meta.description is set for ${meta.name}`);
+      assert.ok(Array.isArray(meta.requires), `meta.requires is array for ${meta.name}`);
+      assert.ok(Array.isArray(meta.optional), `meta.optional is array for ${meta.name}`);
+      assert.ok(meta.supports, `meta.supports is set for ${meta.name}`);
+    }
+  }));
+
+  test('template-owned schemas are exported and merged correctly', step(async () => {
+    for (const templateName of TEMPLATES) {
+      const t = resolveTemplate(templateName);
+      assert.ok(t.schema, `${templateName}: exports a schema`);
+      assert.ok(t.schema.required, `${templateName}: schema has required[]`);
+      assert.ok(t.schema.properties, `${templateName}: schema has properties{}`);
+    }
+
+    // Field Report's schema must declare dispatches; classic templates must declare sections.
+    assert.ok(resolveTemplate('field-report').schema.properties.dispatches, 'field-report: has dispatches in schema');
+    assert.ok(resolveTemplate('clean').schema.properties.sections, 'clean: has sections in schema');
+    assert.ok(resolveTemplate('editorial').schema.properties.sections, 'editorial: has sections in schema');
+  }));
 });
 
 // Exported for adhoc inspection (not used by the runner)

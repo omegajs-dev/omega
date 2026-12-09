@@ -1,24 +1,18 @@
 /**
  * Test: the one-time purchase-failed handler tells the customer their payment
- * failed ([#673](https://github.com/Omega-JS-Stack/omega/issues/673)).
- *
- * The transition IS reachable, which is what decided this: a Stripe
- * `invoice.payment_failed` whose `billing_reason` is not a subscription one
- * parses as category `one-time` (routes/payments/webhook/providers/stripe.js),
- * and `detectOneTimeTransition()` maps that event to `purchase-failed`. The
- * population behind it is a MANUAL invoice that failed — nobody is standing at a
- * checkout watching it, which is the reason its subscription cousin
- * `checkout-declined` deliberately sends nothing — so the failure only reaches
- * the customer if this handler tells them.
+ * failed. A Stripe `invoice.payment_failed` whose `billing_reason` is not a
+ * subscription one parses as `one-time`, and `detectOneTimeTransition()` maps
+ * it to `purchase-failed`: a MANUAL invoice nobody watches at a checkout, so
+ * unlike `checkout-declined` the failure reaches the customer only through
+ * this handler.
  *
  * Called directly, and the email library is RECORDED rather than run, for the
  * same reasons its purchase-refunded twin is.
- *
- * Run: npx omega test backend:events/payments/purchase-failed-handler
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/one-time/purchase-failed.js'));
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const ORDER_ID = '5544-3322-1100';
 
@@ -40,42 +34,31 @@ function context(logs, sent) {
   };
 }
 
-module.exports = defineCases({
-  description: 'One-time purchase-failed handler',
-  type: 'group',
+describe('One-time purchase-failed handler', () => {
+  test('records-the-order-that-failed', async () => {
+    const logs = [];
 
-  tests: [
-    {
-      name: 'records-the-order-that-failed',
-      async run({ expect }) {
-        const logs = [];
+    await handler(context(logs, []));
 
-        await handler(context(logs, []));
+    const line = logs.find((entry) => entry.includes('one-time/purchase-failed'));
 
-        const line = logs.find((entry) => entry.includes('one-time/purchase-failed'));
+    assert.ok(line, `The handler should log the transition, got: ${logs.join(' | ')}`);
+    assert.match(line, new RegExp(`orderId=${ORDER_ID}`), 'The line should name the order that failed');
+  });
 
-        expect(line, `The handler should log the transition, got: ${logs.join(' | ')}`).toBeTruthy();
-        expect(line, 'The line should name the order that failed').toMatch(new RegExp(`orderId=${ORDER_ID}`));
-      },
-    },
+  test('sends-the-failed-payment-email-the-subscription-twin-sends', async () => {
+    const sent = [];
 
-    {
-      name: 'sends-the-failed-payment-email-the-subscription-twin-sends',
-      async run({ expect }) {
-        const sent = [];
+    await handler(context([], sent));
 
-        await handler(context([], sent));
+    assert.strictEqual(sent.length, 1, `A failed purchase owes the customer exactly one email, got ${sent.length}`);
 
-        expect(sent.length, `A failed purchase owes the customer exactly one email, got ${sent.length}`).toBe(1);
+    const email = sent[0];
 
-        const email = sent[0];
-
-        expect(email.template, 'It rides the one order template, like every other transition').toBe('order');
-        expect(email.categories, 'Filed under the same category the subscription failure is').toEqual(['order/payment-failed']);
-        expect(email.data.content.event, 'The order template renders the payment-failed variant off this event').toBe('payment-failed');
-        expect(email.subject, 'The subject should name the order that failed').toMatch(new RegExp(ORDER_ID));
-        expect(email.data.content.id, 'The order rides the payload, so the mail can quote what was being bought').toBe(ORDER_ID);
-      },
-    },
-  ],
+    assert.strictEqual(email.template, 'order', 'It rides the one order template, like every other transition');
+    assert.deepStrictEqual(email.categories, ['order/payment-failed'], 'Filed under the same category the subscription failure is');
+    assert.strictEqual(email.data.content.event, 'payment-failed', 'The order template renders the payment-failed variant off this event');
+    assert.match(email.subject, new RegExp(ORDER_ID), 'The subject should name the order that failed');
+    assert.strictEqual(email.data.content.id, ORDER_ID, 'The order rides the payload, so the mail can quote what was being bought');
+  });
 });

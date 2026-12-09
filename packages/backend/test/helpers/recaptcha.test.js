@@ -8,34 +8,29 @@
  *
  * Also covers the rejection trail (#557): a failed verify prints Google's
  * verdict once, so a 403 in Cloud Logging names its own reason.
- *
- * Run: npx omega test backend:helpers/recaptcha
  */
 const path = require('path');
 const { verify } = require('../../dist/omega/libraries/recaptcha.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, withEnv, applyEnv, captureConsole } = require('@omega.js/backend/test');
 
 const MODULE_PATH = require.resolve('../../dist/omega/libraries/recaptcha.js');
 
 /**
- * Run verify() against a STUBBED siteverify, with console.warn recorded.
+ * Run verify() against a STUBBED siteverify, with console.warn recorded. The
+ * library requires `wonderful-fetch` at module load, so the cache entry is
+ * swapped and the library re-required: the real verify() runs, only the wire
+ * is fake. Both are restored, so later cases keep the real transport.
  *
- * The library requires `wonderful-fetch` at module load, so the cache entry is
- * swapped and the library re-required — the real verify() runs, only the wire
- * is fake. Both the fetch entry and the module are restored, so every other
- * test in the process keeps the real transport.
- *
+ * @param {import('node:test').TestContext} t - The case, whose console.warn is recorded
  * @param {object} options
  * @param {object} options.answer - What siteverify answers.
  * @param {string} [options.token] - The token handed to verify().
  * @returns {Promise<{result: boolean, warnings: string[], calls: object[]}>}
  */
-async function verifyOnStubbedSiteverify({ answer, token }) {
+async function verifyOnStubbedSiteverify(t, { answer, token }) {
   const fetchPath = require.resolve('wonderful-fetch', { paths: [path.dirname(MODULE_PATH)] });
   const realFetch = require.cache[fetchPath];
-  const realWarn = console.warn;
-  const savedSecret = process.env.RECAPTCHA_SECRET_KEY;
-  const warnings = [];
   const calls = [];
 
   require.cache[fetchPath] = {
@@ -49,21 +44,15 @@ async function verifyOnStubbedSiteverify({ answer, token }) {
   };
   delete require.cache[MODULE_PATH];
 
-  process.env.RECAPTCHA_SECRET_KEY = 'test-secret-never-sent';
-  console.warn = (...args) => warnings.push(args.map((arg) => String(arg)).join(' '));
+  const restoreEnv = applyEnv({ RECAPTCHA_SECRET_KEY: 'test-secret-never-sent' });
+  const warnings = captureConsole(t, ['warn']);
 
   try {
     const result = await require(MODULE_PATH).verify(token || 'test-token-never-logged');
 
     return { result: result, warnings: warnings, calls: calls };
   } finally {
-    console.warn = realWarn;
-
-    if (typeof savedSecret === 'undefined') {
-      delete process.env.RECAPTCHA_SECRET_KEY;
-    } else {
-      process.env.RECAPTCHA_SECRET_KEY = savedSecret;
-    }
+    restoreEnv();
 
     if (realFetch) {
       require.cache[fetchPath] = realFetch;
@@ -75,89 +64,60 @@ async function verifyOnStubbedSiteverify({ answer, token }) {
   }
 }
 
-module.exports = defineCases({
-  description: 'recaptcha.verify() no-secret leniency + the rejection trail',
-  type: 'group',
-  tests: [
-    {
-      name: 'no-secret-configured-passes-any-token-shape',
-      run: async ({ expect }) => {
-        const original = process.env.RECAPTCHA_SECRET_KEY;
-        delete process.env.RECAPTCHA_SECRET_KEY;
+describe('recaptcha.verify() no-secret leniency + the rejection trail', () => {
+  test('no-secret-configured-passes-any-token-shape', async () => {
+    await withEnv({ RECAPTCHA_SECRET_KEY: undefined }, async () => {
+      assert.strictEqual(await verify(''), true, 'empty token passes without a secret');
+      assert.strictEqual(await verify(undefined), true, 'missing token passes without a secret');
+      assert.strictEqual(await verify('anything'), true, 'any token passes without a secret');
+    });
+  });
 
-        try {
-          expect(await verify(''), 'empty token passes without a secret').toBe(true);
-          expect(await verify(undefined), 'missing token passes without a secret').toBe(true);
-          expect(await verify('anything'), 'any token passes without a secret').toBe(true);
-        } finally {
-          if (original !== undefined) process.env.RECAPTCHA_SECRET_KEY = original;
-        }
-      },
-    },
-    {
-      name: 'secret-configured-rejects-a-missing-token-before-any-network-call',
-      run: async ({ expect }) => {
-        const original = process.env.RECAPTCHA_SECRET_KEY;
-        process.env.RECAPTCHA_SECRET_KEY = 'test-secret-never-sent';
+  test('secret-configured-rejects-a-missing-token-before-any-network-call', async () => {
+    await withEnv({ RECAPTCHA_SECRET_KEY: 'test-secret-never-sent' }, async () => {
+      assert.strictEqual(await verify(''), false, 'empty token fails closed with a secret');
+      assert.strictEqual(await verify(undefined), false, 'missing token fails closed with a secret');
+    });
+  });
 
-        try {
-          expect(await verify(''), 'empty token fails closed with a secret').toBe(false);
-          expect(await verify(undefined), 'missing token fails closed with a secret').toBe(false);
-        } finally {
-          if (original === undefined) {
-            delete process.env.RECAPTCHA_SECRET_KEY;
-          } else {
-            process.env.RECAPTCHA_SECRET_KEY = original;
-          }
-        }
-      },
-    },
-    {
-      name: 'low-score-rejection-logs-googles-verdict-once',
-      run: async ({ expect }) => {
-        // The live 403 that opened #557: a real key, a real domain, an
-        // automated browser — success: true, score: 0.2, and no reason in the
-        // logs. The score IS the diagnosis, so the line must carry it.
-        const { result, warnings } = await verifyOnStubbedSiteverify({
-          answer: { success: true, score: 0.2, action: 'contact', hostname: 'omegajs.dev' },
-          token: 'token-that-must-never-be-logged',
-        });
+  test('low-score-rejection-logs-googles-verdict-once', async (t) => {
+    // A live 403 shape: a real key, a real domain, an automated browser,
+    // and Google answers success: true, score: 0.2 with no reason. The
+    // score IS the diagnosis, so the log line must carry it.
+    const { result, warnings } = await verifyOnStubbedSiteverify(t, {
+      answer: { success: true, score: 0.2, action: 'contact', hostname: 'omegajs.dev' },
+      token: 'token-that-must-never-be-logged',
+    });
 
-        expect(result, 'a score under the minimum still fails closed').toBe(false);
-        expect(warnings.length, 'a rejection prints exactly ONE warn line').toBe(1);
+    assert.strictEqual(result, false, 'a score under the minimum still fails closed');
+    assert.strictEqual(warnings.length, 1, 'a rejection prints exactly ONE warn line');
 
-        const line = warnings[0];
+    const line = warnings[0];
 
-        expect(line.includes('[@omega.js/backend:recaptcha]'), `the line carries the identity tag: ${line}`).toBeTruthy();
-        expect(line.includes('score=0.2'), `the line carries the score: ${line}`).toBeTruthy();
-        expect(line.includes('action=contact'), `the line carries the action: ${line}`).toBeTruthy();
-        expect(line.includes('hostname=omegajs.dev'), `the line carries the hostname: ${line}`).toBeTruthy();
-        expect(!line.includes('token-that-must-never-be-logged'), `the line never carries the token: ${line}`).toBeTruthy();
-        expect(!line.includes('test-secret-never-sent'), `the line never carries the secret: ${line}`).toBeTruthy();
-      },
-    },
-    {
-      name: 'error-codes-rejection-logs-the-codes',
-      run: async ({ expect }) => {
-        const { result, warnings } = await verifyOnStubbedSiteverify({
-          answer: { success: false, 'error-codes': ['invalid-input-secret', 'timeout-or-duplicate'] },
-        });
+    assert.ok(line.includes('[@omega.js/backend:recaptcha]'), `the line carries the identity tag: ${line}`);
+    assert.ok(line.includes('score=0.2'), `the line carries the score: ${line}`);
+    assert.ok(line.includes('action=contact'), `the line carries the action: ${line}`);
+    assert.ok(line.includes('hostname=omegajs.dev'), `the line carries the hostname: ${line}`);
+    assert.ok(!line.includes('token-that-must-never-be-logged'), `the line never carries the token: ${line}`);
+    assert.ok(!line.includes('test-secret-never-sent'), `the line never carries the secret: ${line}`);
+  });
 
-        expect(result, 'success: false fails closed').toBe(false);
-        expect(warnings.length, 'a rejection prints exactly ONE warn line').toBe(1);
-        expect(warnings[0].includes('error-codes=invalid-input-secret,timeout-or-duplicate'), `the line names every code Google returned: ${warnings[0]}`).toBeTruthy();
-      },
-    },
-    {
-      name: 'a-passing-verify-stays-silent',
-      run: async ({ expect }) => {
-        const { result, warnings } = await verifyOnStubbedSiteverify({
-          answer: { success: true, score: 0.9, action: 'contact', hostname: 'omegajs.dev' },
-        });
+  test('error-codes-rejection-logs-the-codes', async (t) => {
+    const { result, warnings } = await verifyOnStubbedSiteverify(t, {
+      answer: { success: false, 'error-codes': ['invalid-input-secret', 'timeout-or-duplicate'] },
+    });
 
-        expect(result, 'a good token passes').toBe(true);
-        expect(warnings.length, 'a pass prints nothing').toBe(0);
-      },
-    },
-  ],
+    assert.strictEqual(result, false, 'success: false fails closed');
+    assert.strictEqual(warnings.length, 1, 'a rejection prints exactly ONE warn line');
+    assert.ok(warnings[0].includes('error-codes=invalid-input-secret,timeout-or-duplicate'), `the line names every code Google returned: ${warnings[0]}`);
+  });
+
+  test('a-passing-verify-stays-silent', async (t) => {
+    const { result, warnings } = await verifyOnStubbedSiteverify(t, {
+      answer: { success: true, score: 0.9, action: 'contact', hostname: 'omegajs.dev' },
+    });
+
+    assert.strictEqual(result, true, 'a good token passes');
+    assert.strictEqual(warnings.length, 0, 'a pass prints nothing');
+  });
 });

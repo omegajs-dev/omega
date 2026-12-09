@@ -18,13 +18,12 @@
  * `self.userData` IS the payload's `user_data` — `event()` passes it straight
  * into the Measurement Protocol body — so the assertions read it directly rather
  * than firing an event at Google.
- *
- * Run: npx omega test framework:helpers/analytics-user-data
  */
 
 const crypto = require('crypto');
 const Analytics = require('../../dist/omega/services/analytics.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 const { User } = require('../../dist/omega/helpers/account.js');
 const Context = require('../../dist/omega/context.js');
 
@@ -60,137 +59,100 @@ function userDataFor(omega, settings) {
   return { userData: new Analytics(ctx).userData, user: ctx.usage.user };
 }
 
-module.exports = defineCases({
-  description: 'analytics(): the GA4 user_data match block',
-  type: 'group',
+describe('analytics(): the GA4 user_data match block', () => {
+  test('an-account-with-a-phone-sends-the-hashed-number', async () => {
+    const { omega } = await emulator();
+    const { userData } = userDataFor(omega, {
+      auth: { uid: UID, email: EMAIL },
+      personal: { telephone: { countryCode: 1, national: NATIONAL } },
+    });
 
-  tests: [
-    {
-      name: 'an-account-with-a-phone-sends-the-hashed-number',
-      auth: 'none',
+    // GA4's spec hashes the E.164 form, plus included: the same digest
+    // TikTok's Events API takes.
+    assert.strictEqual(userData.sha256_phone_number, sha256(`+1${NATIONAL}`), 'the phone rides as SHA256 of the E.164 number');
+    assert.strictEqual(userData.sha256_email_address, sha256(EMAIL), 'the email key is untouched by the phone fix');
+    assert.strictEqual(JSON.stringify(userData).includes(`${NATIONAL}`), false, 'the raw number must never appear anywhere in the payload');
+  });
 
-      run: async ({ expect, omega }) => {
-        const { userData } = userDataFor(omega, {
-          auth: { uid: UID, email: EMAIL },
-          personal: { telephone: { countryCode: 1, national: NATIONAL } },
-        });
+  test('the-schema-default-sends-no-phone-hash', async () => {
+    const { omega } = await emulator();
+    const { userData, user } = userDataFor(omega, { auth: { uid: UID, email: EMAIL } });
 
-        // GA4's spec hashes the E.164 form, plus included — the same digest
-        // TikTok's Events API takes (#392).
-        expect(userData.sha256_phone_number, 'the phone rides as SHA256 of the E.164 number').toBe(sha256(`+1${NATIONAL}`));
-        expect(userData.sha256_email_address, 'the email key is untouched by the phone fix').toBe(sha256(EMAIL));
-        expect(JSON.stringify(userData).includes(`${NATIONAL}`), 'the raw number must never appear anywhere in the payload').toBe(false);
-      },
-    },
+    // The premise: an account with no phone carries 0, not an absent branch.
+    assert.strictEqual(user.personal.telephone.national, 0, 'the schema default is 0');
 
-    {
-      name: 'the-schema-default-sends-no-phone-hash',
-      auth: 'none',
+    assert.strictEqual(userData.sha256_phone_number, undefined, 'no phone on file means no match key, never a hash of 0');
+    assert.strictEqual(Object.values(userData).includes(sha256('0')), false, 'the default must not be hashed under any key');
+  });
 
-      run: async ({ expect, omega }) => {
-        const { userData, user } = userDataFor(omega, { auth: { uid: UID, email: EMAIL } });
+  test('a-messy-email-hashes-its-canonical-form', async () => {
+    const { omega } = await emulator();
+    const { userData } = userDataFor(omega, { auth: { uid: UID, email: MESSY_EMAIL } });
 
-        // The premise: an account with no phone carries 0, not an absent branch.
-        expect(user.personal.telephone.national, 'the schema default is 0').toBe(0);
+    // Casing and padding are the account doc's business, never the match
+    // key's: GA4 matches the digest of the trimmed, lowercased address, and
+    // a raw hash silently misses every user whose email was stored with a
+    // capital in it.
+    assert.strictEqual(userData.sha256_email_address, MESSY_EMAIL_DIGEST, 'the email rides as SHA256 of the normalized address');
+  });
 
-        expect(userData.sha256_phone_number, 'no phone on file means no match key, never a hash of 0').toBe(undefined);
-        expect(Object.values(userData).includes(sha256('0')), 'the default must not be hashed under any key').toBe(false);
-      },
-    },
+  test('messy-names-hash-their-canonical-form', async () => {
+    const { omega } = await emulator();
+    const { userData } = userDataFor(omega, {
+      auth: { uid: UID, email: EMAIL },
+      personal: { name: { first: MESSY_FIRST, last: MESSY_LAST } },
+    });
 
-    {
-      name: 'a-messy-email-hashes-its-canonical-form',
-      auth: 'none',
+    // GA4's user-data spec normalizes a name exactly like an email (trimmed
+    // and lowercased), so hashing what the account happened to store misses
+    // every user whose name carries a capital or a stray space.
+    assert.strictEqual(userData.address.sha256_first_name, MESSY_FIRST_DIGEST, 'the given name rides as SHA256 of its normalized form');
+    assert.strictEqual(userData.address.sha256_last_name, MESSY_LAST_DIGEST, 'the family name rides as SHA256 of its normalized form');
+  });
 
-      run: async ({ expect, omega }) => {
-        const { userData } = userDataFor(omega, { auth: { uid: UID, email: MESSY_EMAIL } });
+  test('an-account-with-no-name-sends-no-name-hash', async () => {
+    const { omega } = await emulator();
+    const { userData, user } = userDataFor(omega, { auth: { uid: UID, email: EMAIL } });
 
-        // Casing and padding are the account doc's business, never the match
-        // key's: GA4 matches the digest of the trimmed, lowercased address, and
-        // a raw hash silently misses every user whose email was stored with a
-        // capital in it (#397).
-        expect(userData.sha256_email_address, 'the email rides as SHA256 of the normalized address').toBe(MESSY_EMAIL_DIGEST);
-      },
-    },
+    // The schema's default is null, and a normalizer must never turn an
+    // absent name into the digest of '': one junk key shared by everybody.
+    assert.strictEqual(user.personal.name.first, null, 'the schema default is null');
 
-    {
-      name: 'messy-names-hash-their-canonical-form',
-      auth: 'none',
+    assert.strictEqual(userData.address.sha256_first_name, undefined, 'no name on file means no match key');
+    assert.strictEqual(userData.address.sha256_last_name, undefined, 'no name on file means no match key');
+  });
 
-      run: async ({ expect, omega }) => {
-        const { userData } = userDataFor(omega, {
-          auth: { uid: UID, email: EMAIL },
-          personal: { name: { first: MESSY_FIRST, last: MESSY_LAST } },
-        });
+  // GA4 takes a whole ADDRESS block: only the names and street are hashed,
+  // city, region, postal code and country ride in the clear, normalized.
+  // The ACCOUNT's location wins over the request's geolocation: the platform
+  // matches the person's address, not the exit node they browsed from.
+  test('the-address-block-comes-off-the-account-per-ga4-spec', async () => {
+    const { omega } = await emulator();
+    const { userData } = userDataFor(omega, {
+      auth: { uid: UID, email: EMAIL },
+      personal: { location: { country: 'us', region: 'California', city: 'San Diego' } },
+    });
 
-        // GA4's user-data spec normalizes a name exactly like an email — trimmed
-        // and lowercased — so hashing what the account happened to store missed
-        // every user whose name carried a capital or a stray space (#403).
-        expect(userData.address.sha256_first_name, 'the given name rides as SHA256 of its normalized form').toBe(MESSY_FIRST_DIGEST);
-        expect(userData.address.sha256_last_name, 'the family name rides as SHA256 of its normalized form').toBe(MESSY_LAST_DIGEST);
-      },
-    },
+    assert.strictEqual(userData.address.city, 'san diego', 'city: lowercased and trimmed, never hashed');
+    assert.strictEqual(userData.address.region, 'california', 'region: the NAME, GA4\'s own sample shape');
+    assert.strictEqual(userData.address.country, 'US', 'country: uppercase ISO 3166-1 alpha-2');
+    assert.strictEqual(userData.address.postal_code, undefined, 'nothing on file means no key at all');
+    assert.strictEqual(userData.address.sha256_street, undefined);
+  });
 
-    {
-      name: 'an-account-with-no-name-sends-no-name-hash',
-      auth: 'none',
+  // The postal code and the street are read off the schema's own fields,
+  // `personal.location.postalCode` and `personal.location.street`, which the
+  // account page fills.
+  test('the-postal-code-and-street-come-off-the-account-schema', async () => {
+    const { omega } = await emulator();
+    const { userData, user } = userDataFor(omega, {
+      auth: { uid: UID, email: EMAIL },
+      personal: { location: { postalCode: '94035-1234', street: ' 123 Main Street. ' } },
+    });
 
-      run: async ({ expect, omega }) => {
-        const { userData, user } = userDataFor(omega, { auth: { uid: UID, email: EMAIL } });
+    assert.strictEqual(user.personal.location.postalCode, '94035-1234', 'precondition: the resolver keeps the schema field');
 
-        // The schema's default is null, and a normalizer must never turn an
-        // absent name into the digest of '' — one junk key shared by everybody.
-        expect(user.personal.name.first, 'the schema default is null').toBe(null);
-
-        expect(userData.address.sha256_first_name, 'no name on file means no match key').toBe(undefined);
-        expect(userData.address.sha256_last_name, 'no name on file means no match key').toBe(undefined);
-      },
-    },
-
-    {
-      // GA4's user-data spec takes a whole ADDRESS block, and only the names and
-      // the street are hashed: city, region, postal code and country ride in the
-      // clear, normalized ([#577](https://github.com/Omega-JS-Stack/omega/issues/577)).
-      // The ACCOUNT's own location wins over the request's geolocation — the
-      // person's address is what the platform matches, not the exit node they
-      // happened to browse from.
-      name: 'the-address-block-comes-off-the-account-per-ga4-spec',
-      auth: 'none',
-
-      run: async ({ expect, omega }) => {
-        const { userData } = userDataFor(omega, {
-          auth: { uid: UID, email: EMAIL },
-          personal: { location: { country: 'us', region: 'California', city: 'San Diego' } },
-        });
-
-        expect(userData.address.city, 'city: lowercased and trimmed, never hashed').toBe('san diego');
-        expect(userData.address.region, 'region: the NAME, GA4\'s own sample shape').toBe('california');
-        expect(userData.address.country, 'country: uppercase ISO 3166-1 alpha-2').toBe('US');
-        expect(userData.address.postal_code, 'nothing on file means no key at all').toBe(undefined);
-        expect(userData.address.sha256_street).toBe(undefined);
-      },
-    },
-
-    {
-      // The postal code and the street have a home in the schema now
-      // ([#663](https://github.com/Omega-JS-Stack/omega/issues/663)):
-      // `personal.location.postalCode` and `personal.location.street`, filled by
-      // the account page. Before that they were read off field names no account
-      // carried, so GA4 got neither key from any user.
-      name: 'the-postal-code-and-street-come-off-the-account-schema',
-      auth: 'none',
-
-      run: async ({ expect, omega }) => {
-        const { userData, user } = userDataFor(omega, {
-          auth: { uid: UID, email: EMAIL },
-          personal: { location: { postalCode: '94035-1234', street: ' 123 Main Street. ' } },
-        });
-
-        expect(user.personal.location.postalCode, 'precondition: the resolver keeps the schema field').toBe('94035-1234');
-
-        expect(userData.address.postal_code, 'the postal code rides in the clear, only . and ~ removed').toBe('94035-1234');
-        expect(userData.address.sha256_street, 'the street is hashed, its digits kept').toBe(sha256('123 main street'));
-      },
-    },
-  ],
+    assert.strictEqual(userData.address.postal_code, '94035-1234', 'the postal code rides in the clear, only . and ~ removed');
+    assert.strictEqual(userData.address.sha256_street, sha256('123 main street'), 'the street is hashed, its digits kept');
+  });
 });

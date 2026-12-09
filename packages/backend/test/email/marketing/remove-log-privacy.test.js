@@ -1,39 +1,30 @@
 /**
- * Test: the `Marketing` contact methods log identifiers, not payloads
- * ([#710](https://github.com/Omega-JS-Stack/omega/issues/710)).
+ * Test: the `Marketing` contact methods log identifiers, not payloads.
  *
- * Each method's own two lines used to carry a payload into Cloud Logging for the
- * whole retention window: the opening line took `{ email }`, and the closing line
- * took the whole provider results object — which holds that same address again,
- * plus whatever else each provider answered with. Same PII class the #657 sweep
- * took off the auth trigger headlines. What survives at `log` is the verdict per
- * provider; the address and the payloads sit at `debug`.
+ * Each of remove(), add() and sync() opens and closes with a line in Cloud
+ * Logging: neither carries the address nor a provider's results object. What
+ * stays at `log` is the verdict per provider; the address and the payloads sit
+ * at `debug`. One case set per method, driven down each one's happy path.
  *
- * `remove()` was trimmed first; `add()` and `sync()` are the same two lines on the
- * same class of payload, so they are held to the same bar here — one case set per
- * method, driven down each one's happy path.
- *
- * Plain-node control-flow test (no emulator, no network): the provider modules
- * are swapped in place for the call — the same idiom prune-per-provider.test.js
- * uses — and restored after, so an ambient API key can never reach a real
- * provider.
- *
- * Run: npx omega test framework:email/marketing/remove-log-privacy
+ * Plain-node (no emulator, no network): the provider modules are swapped in
+ * place for the call and restored after, so an ambient API key can never reach
+ * a real provider.
  */
 const Marketing = require('../../../dist/omega/libraries/email/marketing/index.js');
 const sendgridProvider = require('../../../dist/omega/libraries/email/providers/sendgrid.js');
 const beehiivProvider = require('../../../dist/omega/libraries/email/providers/beehiiv.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, withEnv } = require('@omega.js/backend/test');
 
 const EMAIL = 'contact.person@omegajs-test.dev';
 
-// What each provider answers a contact call with — the payloads the closing line
+// What each provider answers a contact call with: the payloads the closing line
 // used to serialize whole.
 const SENDGRID_RESULT = { success: true, jobId: 'job-710', contact: { id: 'contact-710', email: EMAIL } };
 const BEEHIIV_RESULT = { success: true, subscriber: { id: 'sub-710', email: EMAIL } };
 
 // The user doc sync() reads: the address, plus the name its provider fields are
-// built from — more of the same PII class riding the same two lines.
+// built from: more of the same PII class riding the same two lines.
 const USER_DOC = {
   auth: { uid: 'uid-710', email: EMAIL },
   personal: { name: { first: 'Contact', last: 'Person' } },
@@ -101,18 +92,13 @@ function render(args) {
  */
 async function withProviders(stubs, fn) {
   const originals = stubs.map(([module, name]) => module[name]);
-  const keys = { SENDGRID_API_KEY: process.env.SENDGRID_API_KEY, BEEHIIV_API_KEY: process.env.BEEHIIV_API_KEY };
 
-  process.env.SENDGRID_API_KEY = 'sg-test-710';
-  process.env.BEEHIIV_API_KEY = 'bh-test-710';
   stubs.forEach(([module, name, impl]) => { module[name] = impl; });
 
   try {
-    return await fn();
+    return await withEnv({ SENDGRID_API_KEY: 'sg-test-710', BEEHIIV_API_KEY: 'bh-test-710' }, fn);
   } finally {
     stubs.forEach(([module, name], index) => { module[name] = originals[index]; });
-    restoreEnv('SENDGRID_API_KEY', keys.SENDGRID_API_KEY);
-    restoreEnv('BEEHIIV_API_KEY', keys.BEEHIIV_API_KEY);
   }
 }
 
@@ -208,114 +194,70 @@ const SKIPS = [
   },
 ];
 
-// A skip warns with no part of the address (a validation skip naming the failed
-// check and its reason), and the debug line right after the warn carries it.
-function skipCase({ name, email, check, run }) {
-  return {
-    name: `${name}-warns-with-no-address-and-debugs-it`,
-    async run({ expect }) {
-      const { calls, reached } = await run();
+describe('Marketing add()/sync()/remove() log the verdict, never the address or the payloads', () => {
+  for (const [method, drive] of [['remove', runRemove], ['add', runAdd], ['sync', runSync]]) {
+    test(`${method}-no-log-line-carries-the-address`, async () => {
+      const calls = await drive();
+
+      for (const args of [...calls.log, ...calls.warn, ...calls.error]) {
+        assert.strictEqual(render(args).includes(EMAIL), false, `address written to a log line: ${render(args)}`);
+      }
+    });
+
+    test(`${method}-no-log-line-carries-a-provider-payload`, async () => {
+      const calls = await drive();
+
+      for (const args of [...calls.log, ...calls.warn, ...calls.error]) {
+        const line = render(args);
+
+        assert.strictEqual(line.includes('job-710'), false, `the SendGrid payload rides a log line: ${line}`);
+        assert.strictEqual(line.includes('sub-710'), false, `the Beehiiv payload rides a log line: ${line}`);
+      }
+    });
+
+    test(`${method}-the-result-line-names-each-provider-and-its-verdict`, async () => {
+      const calls = await drive();
+      const line = calls.log.map(render).find((entry) => entry.includes(`Marketing.${method}() result:`));
+
+      assert.ok(line, `no result line was logged: ${calls.log.map(render).join(' | ')}`);
+      assert.match(line, /campaigns/, 'the result line should name the campaigns provider');
+      assert.match(line, /newsletter/, 'the result line should name the newsletter provider');
+      assert.match(line, /ok/, 'the result line should carry each provider\'s verdict');
+    });
+
+    test(`${method}-the-address-and-the-payloads-stay-reachable-at-debug`, async () => {
+      const calls = await drive();
+      const debugged = calls.debug.map(render).join(' | ');
+
+      assert.match(debugged, new RegExp(EMAIL), `the address should stay reachable at debug: ${debugged}`);
+      assert.match(debugged, /job-710/, `the SendGrid payload should stay reachable at debug: ${debugged}`);
+      assert.match(debugged, /sub-710/, `the Beehiiv payload should stay reachable at debug: ${debugged}`);
+    });
+  }
+
+  // A skip warns with no part of the address (a validation skip naming the failed
+  // check and its reason), and the debug line right after the warn carries it.
+  for (const { name, email, check, run: drive } of SKIPS) {
+    test(`${name}-warns-with-no-address-and-debugs-it`, async () => {
+      const { calls, reached } = await drive();
       const written = calls.order.map((entry) => `${entry.level}: ${entry.line}`).join(' | ');
       const warnAt = calls.order.findIndex((entry) => entry.level === 'warn');
       const beside = calls.order[warnAt + 1];
 
-      expect(reached, 'a skipped contact never reaches a provider').toEqual([]);
-      expect(warnAt, `the skip logs a warn line: ${written}`).not.toBe(-1);
+      assert.deepStrictEqual(reached, [], 'a skipped contact never reaches a provider');
+      assert.notStrictEqual(warnAt, -1, `the skip logs a warn line: ${written}`);
 
       for (const args of calls.warn) {
         for (const part of [email, ...email.split('@')]) {
-          expect(render(args).includes(part), `"${part}" written to a warn line: ${render(args)}`).toBe(false);
+          assert.strictEqual(render(args).includes(part), false, `"${part}" written to a warn line: ${render(args)}`);
         }
       }
 
       if (check) {
-        expect(render(calls.warn[0]), 'the warn line names the failed check and its reason').toContain(check);
+        assert.ok(render(calls.warn[0]).includes(check), 'the warn line names the failed check and its reason');
       }
 
-      expect(Boolean(beside) && beside.level === 'debug' && beside.line.includes(email), `the line after the warn is a debug line with the address: ${written}`).toBe(true);
-    },
-  };
-}
-
-function restoreEnv(name, value) {
-  if (value === undefined) {
-    delete process.env[name];
-  } else {
-    process.env[name] = value;
+      assert.strictEqual(Boolean(beside) && beside.level === 'debug' && beside.line.includes(email), true, `the line after the warn is a debug line with the address: ${written}`);
+    });
   }
-}
-
-/**
- * The four checks one contact method owes: nothing at log/warn/error carries the
- * address or a provider payload, the result line still carries the verdict per
- * provider, and both stay reachable at debug. One set per method — the bar is
- * the same for all three.
- *
- * @param {string} method - 'remove', 'add' or 'sync'.
- * @param {Function} run - The runner that drives that method's happy path.
- */
-function privacyCases(method, run) {
-  return [
-    {
-      name: `${method}-no-log-line-carries-the-address`,
-      async run({ expect }) {
-        const calls = await run();
-
-        for (const args of [...calls.log, ...calls.warn, ...calls.error]) {
-          expect(render(args).includes(EMAIL), `address written to a log line: ${render(args)}`).toBe(false);
-        }
-      },
-    },
-
-    {
-      name: `${method}-no-log-line-carries-a-provider-payload`,
-      async run({ expect }) {
-        const calls = await run();
-
-        for (const args of [...calls.log, ...calls.warn, ...calls.error]) {
-          const line = render(args);
-
-          expect(line.includes('job-710'), `the SendGrid payload rides a log line: ${line}`).toBe(false);
-          expect(line.includes('sub-710'), `the Beehiiv payload rides a log line: ${line}`).toBe(false);
-        }
-      },
-    },
-
-    {
-      name: `${method}-the-result-line-names-each-provider-and-its-verdict`,
-      async run({ expect }) {
-        const calls = await run();
-        const line = calls.log.map(render).find((entry) => entry.includes(`Marketing.${method}() result:`));
-
-        expect(line, `no result line was logged: ${calls.log.map(render).join(' | ')}`).toBeTruthy();
-        expect(line, 'the result line should name the campaigns provider').toMatch(/campaigns/);
-        expect(line, 'the result line should name the newsletter provider').toMatch(/newsletter/);
-        expect(line, 'the result line should carry each provider\'s verdict').toMatch(/ok/);
-      },
-    },
-
-    {
-      name: `${method}-the-address-and-the-payloads-stay-reachable-at-debug`,
-      async run({ expect }) {
-        const calls = await run();
-        const debugged = calls.debug.map(render).join(' | ');
-
-        expect(debugged, `the address should stay reachable at debug: ${debugged}`).toMatch(new RegExp(EMAIL));
-        expect(debugged, `the SendGrid payload should stay reachable at debug: ${debugged}`).toMatch(/job-710/);
-        expect(debugged, `the Beehiiv payload should stay reachable at debug: ${debugged}`).toMatch(/sub-710/);
-      },
-    },
-  ];
-}
-
-module.exports = defineCases({
-  description: 'Marketing add()/sync()/remove() log the verdict, never the address or the payloads',
-  type: 'group',
-
-  tests: [
-    ...privacyCases('remove', runRemove),
-    ...privacyCases('add', runAdd),
-    ...privacyCases('sync', runSync),
-    ...SKIPS.map(skipCase),
-  ],
 });

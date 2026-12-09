@@ -1,25 +1,21 @@
 /**
- * Test: POST /payments/intent refuses a purchaser this project does not have
+ * Test: POST /payments/intent refuses a purchaser this project does not have.
  *
- * A checkout begun for a uid with no auth user, or with no user doc behind it,
- * ends as a webhook with nowhere to write — the seam that minted a LIVE
- * users/{uid} holding nothing but a subscription block
- * ([#399](https://github.com/Omega-JS-Stack/omega/issues/399)). The route now
- * refuses before the provider is ever called, so there is no session, no intent
- * doc, and no half-written account.
+ * A checkout for a uid with no auth user, or no user doc behind it, would end as
+ * a webhook with nowhere to write, so the route refuses before the provider is
+ * called: no session, no intent doc, no half-written account.
  *
  * Direct handler calls against the REAL emulator (the _route-harness technique):
  * the auth store and the user doc are the actual ones, and a uid with only half
  * the pair is a state no persona can be seeded into.
- *
- * Run: npm test -- backend:routes/payments/intent-purchaser-guard
  */
 const { buildUser, callHandler } = require('./_route-harness.js');
 const { TEST_ACCOUNT_PASSWORD } = require('../../../dist/test/test-accounts.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/intent/post.js'));
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 
 const NO_AUTH_UID = '_test-intent-no-auth-user';
 const NO_DOC_UID = '_test-intent-no-user-doc';
@@ -44,97 +40,86 @@ function checkout(omega, uid, { productId }) {
   });
 }
 
-/** The brand's first paid product — the one a real checkout would name */
-function paidProductId(config, skip) {
+/** The brand's first paid product: the one a real checkout would name */
+function paidProductId(t, config) {
   const product = (config.payment?.products || []).find(p => p.id !== 'basic' && p.prices);
 
   if (!product) {
-    skip('No paid product configured in this brand');
+    t.skip('No paid product configured in this brand');
+    return null;
   }
 
   return product.id;
 }
 
-module.exports = defineCases({
-  description: 'Payment intent refuses a purchaser without both an auth user and a user doc',
-  type: 'group',
-  timeout: 45000,
+describe('Payment intent refuses a purchaser without both an auth user and a user doc', () => {
+  test('refuses a purchaser with no auth user', async (t) => {
+    const { firestore, omega, config } = await emulator();
+    const productId = paidProductId(t, config);
+    if (!productId) return;
 
-  tests: [
-    {
-      name: 'refuses a purchaser with no auth user',
-      auth: 'none',
+    const sent = await checkout(omega, NO_AUTH_UID, { productId });
 
-      async run({ expect, omega, config, firestore, skip }) {
-        const sent = await checkout(omega, NO_AUTH_UID, { productId: paidProductId(config, skip) });
+    assert.strictEqual(sent.code, 403, `A uid this project has no auth user for must be refused, got ${sent.code}: ${sent.body}`);
+    assert.strictEqual(await firestore.exists(`users/${NO_AUTH_UID}`), false, 'The refusal writes nothing: no user doc is created by a checkout');
+  });
 
-        expect(sent.code, `A uid this project has no auth user for must be refused, got ${sent.code}: ${sent.body}`).toBe(403);
-        expect(await firestore.exists(`users/${NO_AUTH_UID}`), 'The refusal writes nothing — no user doc is created by a checkout').toBe(false);
-      },
-    },
+  test('refuses an authenticated caller carrying no uid at all', async (t) => {
+    const { omega, config } = await emulator();
+    // The admin-key lane authenticates without a user token, so the uid the
+    // guard looks up is empty: a lookup that THROWS, and a 500 is not a
+    // refusal. It has to come back as the same loud 403.
+    const productId = paidProductId(t, config);
+    if (!productId) return;
 
-    {
-      name: 'refuses an authenticated caller carrying no uid at all',
-      auth: 'none',
+    const sent = await checkout(omega, null, { productId });
 
-      async run({ expect, omega, config, skip }) {
-        // The admin-key lane authenticates without a user token, so the uid the
-        // guard looks up is empty — a lookup that THROWS, and a 500 is not a
-        // refusal. It has to come back as the same loud 403.
-        const sent = await checkout(omega, null, { productId: paidProductId(config, skip) });
+    assert.strictEqual(sent.code, 403, `A caller with no uid must be refused, got ${sent.code}: ${sent.body}`);
+  });
 
-        expect(sent.code, `A caller with no uid must be refused, got ${sent.code}: ${sent.body}`).toBe(403);
-      },
-    },
+  test('refuses a purchaser whose user doc is missing', async (t) => {
+    const { firestore, omega, config } = await emulator();
+    const productId = paidProductId(t, config);
+    if (!productId) return;
+    const admin = omega.firebase.admin;
 
-    {
-      name: 'refuses a purchaser whose user doc is missing',
-      auth: 'none',
+    await admin.auth().deleteUser(NO_DOC_UID).catch(() => null);
+    // Seeding's own createUser shape, password included ON PURPOSE: a
+    // passwordless record carries no providerData, which auth:on-create reads
+    // as anonymous and skips: and the wait below would then never come back
+    await admin.auth().createUser({
+      uid: NO_DOC_UID,
+      email: `${NO_DOC_UID}@example.com`,
+      password: TEST_ACCOUNT_PASSWORD,
+      emailVerified: true,
+    });
 
-      async run({ expect, omega, config, firestore, waitFor, skip }) {
-        const productId = paidProductId(config, skip);
-        const admin = omega.firebase.admin;
+    try {
+      // auth:on-create writes the doc: wait for it, THEN remove it, so nothing
+      // lands behind the delete and the handler reads a genuinely absent doc
+      await t.waitFor(async () => {
+        const created = await firestore.exists(`users/${NO_DOC_UID}`);
+        assert.ok(created);
+      }, { timeout: 20000, interval: 250 });
+      await firestore.delete(`users/${NO_DOC_UID}`);
 
-        await admin.auth().deleteUser(NO_DOC_UID).catch(() => null);
-        // Seeding's own createUser shape, password included ON PURPOSE: a
-        // passwordless record carries no providerData, which auth:on-create reads
-        // as anonymous and skips — and the wait below would then never come back
-        await admin.auth().createUser({
-          uid: NO_DOC_UID,
-          email: `${NO_DOC_UID}@example.com`,
-          password: TEST_ACCOUNT_PASSWORD,
-          emailVerified: true,
-        });
+      const sent = await checkout(omega, NO_DOC_UID, { productId: productId });
 
-        try {
-          // auth:on-create writes the doc — wait for it, THEN remove it, so nothing
-          // lands behind the delete and the handler reads a genuinely absent doc
-          await waitFor(() => firestore.exists(`users/${NO_DOC_UID}`), 20000, 250);
-          await firestore.delete(`users/${NO_DOC_UID}`);
+      assert.strictEqual(sent.code, 403, `An auth user with no user doc must be refused, got ${sent.code}: ${sent.body}`);
+      assert.strictEqual(await firestore.exists(`users/${NO_DOC_UID}`), false, 'The refusal writes nothing: the doc a signup owns is not created here');
+    } finally {
+      await admin.auth().deleteUser(NO_DOC_UID).catch(() => null);
+      await firestore.delete(`users/${NO_DOC_UID}`).catch(() => null);
+    }
+  });
 
-          const sent = await checkout(omega, NO_DOC_UID, { productId: productId });
+  test('a real account gets past the guard', async () => {
+    const { accounts, omega } = await emulator();
+    // A product the brand does not sell: the 400 it earns proves the request
+    // reached the route's own validation, and no provider is ever called
+    const sent = await checkout(omega, accounts['basic'].uid, { productId: '_test-nonexistent-product' });
 
-          expect(sent.code, `An auth user with no user doc must be refused, got ${sent.code}: ${sent.body}`).toBe(403);
-          expect(await firestore.exists(`users/${NO_DOC_UID}`), 'The refusal writes nothing — the doc a signup owns is not created here').toBe(false);
-        } finally {
-          await admin.auth().deleteUser(NO_DOC_UID).catch(() => null);
-          await firestore.delete(`users/${NO_DOC_UID}`).catch(() => null);
-        }
-      },
-    },
-
-    {
-      name: 'a real account gets past the guard',
-      auth: 'none',
-
-      async run({ expect, omega, accounts }) {
-        // A product the brand does not sell: the 400 it earns proves the request
-        // reached the route's own validation, and no provider is ever called
-        const sent = await checkout(omega, accounts['basic'].uid, { productId: '_test-nonexistent-product' });
-
-        expect(sent.code, `A seeded persona has both halves and must get past the guard, got ${sent.code}: ${sent.body}`).toBe(400);
-        expect(`${sent.body}`, 'The rejection should be the product lookup, not the purchaser guard').toMatch(/not found/i);
-      },
-    },
-  ],
+    assert.strictEqual(sent.code, 400, `A seeded persona has both halves and must get past the guard, got ${sent.code}: ${sent.body}`);
+    assert.match(`${sent.body}`, /not found/i, 'The rejection should be the product lookup, not the purchaser guard');
+  });
 });

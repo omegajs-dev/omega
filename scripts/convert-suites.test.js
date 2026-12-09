@@ -5,13 +5,17 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { describe, test, before, mkTmp, run } = require('@omega.js/devkit/test');
+const { convertFolder } = require('./convert-suites');
 
 const CONVERTER = path.join(__dirname, 'convert-suites.js');
 const DEVKIT = path.join(__dirname, '..', 'packages', 'devkit');
 const KIT = path.join(path.dirname(require.resolve('workkit-core/test')), '..');
 const KIT_BIN = path.join(KIT, 'bin', 'workkit.js');
 const ASSERT_LINE = "const assert = require('node:assert/strict');";
+// devkit's whole-process scratch home, by package name or by a framework's vendored path.
+const TEMP_HOME = /devkit\/test\/temp-home(\.js)?$/;
 
 const HEAD = "const defineCases = require('@omega.js/devkit/test/define-cases');\n";
 
@@ -167,9 +171,11 @@ const OPTIONS = `${HEAD}
 module.exports = defineCases({
   type: 'group',
   description: 'options',
+  timeout: 100,
+  setup: async () => { await new Promise((resolve) => setTimeout(resolve, 300)); },
   tests: [
     { name: 'reads a card', skip: 'needs a card reader', run: () => {} },
-    { name: 'outlasts its limit', timeout: 100, run: async () => { await new Promise((resolve) => setTimeout(resolve, 1000)); } },
+    { name: 'outlasts the limit it stated', timeout: 100, run: async () => { await new Promise((resolve) => setTimeout(resolve, 300)); } },
     { name: 'runs after them', run: () => {} },
   ],
 });
@@ -554,11 +560,133 @@ describe('partial moved', () => {
 // One file per key whose door comes in a later stage, each holding that key alone.
 const LATER = {
   'in-app.test.js': "{ type: 'group', description: 'in app', layer: 'renderer', tests: [{ name: 'paints', run: () => {} }] }",
-  'persona.test.js': "{ type: 'group', description: 'persona', tests: [{ name: 'signs in', auth: 'admin', run: () => {} }] }",
   'window.test.js': "{ type: 'group', description: 'window', view: 'main', tests: [{ name: 'shows', run: () => {} }] }",
   'page.test.js': "{ type: 'group', description: 'page', context: 'options', tests: [{ name: 'opens', run: () => {} }] }",
   'relaunch.test.js': "{ type: 'group', description: 'relaunch', secondLaunch: { afterLine: 'ready', env: {} }, tests: [{ name: 'quits', run: () => {} }] }",
 };
+
+// A persona on a file whose door is devkit's, which has no emulator to sign it in.
+const OFF_DOOR = `${HEAD}
+module.exports = defineCases({ type: 'group', description: 'persona', tests: [{ name: 'signs in', auth: 'admin', run: () => {} }] });
+`;
+
+const BACKEND_HEAD = "const { defineCases } = require('@omega.js/backend/test');\n";
+
+// A backend target's suite reading the emulator helpers from its context, in an order no sort gives.
+const READS = `${BACKEND_HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'notes',
+  tests: [
+    { name: 'zeta reads a note', run: async ({ firestore, expect }) => { expect(await firestore.get('notes/one')).toEqual({ text: 'hi' }); } },
+    { name: 'alpha posts a note', run: async ({ http, expect }) => { expect((await http.post('notes', { text: 'hi' })).status).toBe(200); } },
+  ],
+});
+`;
+
+const PERSONAS = `${BACKEND_HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'personas',
+  tests: [
+    { name: 'reads the stats as admin', auth: 'admin', run: async ({ http }) => { await http.get('omega/admin/stats'); } },
+    { name: 'posts a webhook signed out', auth: 'none', run: async ({ http }) => { await http.post('omega/marketing/webhook', {}); } },
+  ],
+});
+`;
+
+const BASICS = `${BACKEND_HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'basics',
+  auth: 'basic',
+  tests: [{ name: 'reads the account', run: async ({ http }) => { await http.get('omega/user'); } }],
+});
+`;
+
+const DYNAMIC = `${BACKEND_HEAD}const persona = 'admin';
+
+module.exports = defineCases({
+  type: 'group',
+  description: 'dynamic',
+  tests: [{ name: 'reads as a persona named elsewhere', auth: persona, run: async ({ http }) => { await http.get('omega/user'); } }],
+});
+`;
+
+const USER = `${BACKEND_HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'users',
+  tests: [{ name: 'reads as a user', auth: 'user', run: async ({ http }) => { await http.get('omega/user'); } }],
+});
+`;
+
+// A backend framework suite on the vendored defineCases, its spec wrapped in the suite-long scratch home.
+const SCRATCH = `const { withScratchHome } = require('../helpers/_scratch-home.js');
+const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+
+module.exports = defineCases(withScratchHome({
+  type: 'group',
+  description: 'home',
+  tests: [{ name: 'reads the home', run: async ({ http }) => { await http.get('omega/home'); } }],
+}));
+`;
+
+// A backend framework suite taking defineCases and expect from the vendored relative door: one check holds, one breaks.
+const VENDORED = `const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const expect = require('../../dist/vendor/devkit/test/expect.js');
+
+module.exports = defineCases({
+  type: 'group',
+  description: 'vendored',
+  tests: [
+    { name: 'a status that holds', run: async ({ http }) => { const response = await http.get('omega/user'); expect(response.status, 'the status').toBe(200); } },
+    { name: 'a status that breaks', run: async ({ http }) => { const response = await http.get('omega/user'); expect(response.status, 'the status').toBe(404); } },
+  ],
+});
+`;
+
+// Suite hooks written as methods; note() is the line log runBackend hands the file.
+const HOOKED = `${BACKEND_HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'hooked',
+  async setup() { note('setup'); },
+  cleanup() { note('cleanup'); },
+  tests: [
+    { name: 'first case', run: () => { note('first case'); } },
+    { name: 'second case', run: () => { note('second case'); } },
+  ],
+});
+`;
+
+const SEEDED = `${BACKEND_HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'seeded',
+  auth: 'basic',
+  async setup({ http }) { await http.post('omega/seed', {}); },
+  tests: [{ name: 'reads the seed', run: async ({ http }) => { await http.get('omega/seed'); } }],
+});
+`;
+
+const PLAIN_METHOD = `${BACKEND_HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'plain method',
+  tests: [{ name: 'reads in a plain method', run({ http }) { http.get('omega/user'); } }],
+});
+`;
+
+// A desktop target's suite reading the app helper <helper> from its context.
+const desktopReading = (helper) => `const { defineCases } = require('@omega.js/desktop/test');
+
+module.exports = defineCases({
+  type: 'group',
+  description: 'reads ${helper}',
+  tests: [{ name: 'uses ${helper}', run: ({ ${helper} }) => { if (!${helper}) throw new Error('no ${helper}'); } }],
+});
+`;
 
 /**
  * A scratch folder holding <files>, keyed by their path inside it.
@@ -659,6 +787,59 @@ function failureOf(output, suite, name) {
 function doorNamesOf(text) {
   const destructure = text.match(/const \{([^}]*)\} = require\('(?:@omega\.js\/[a-z]+|workkit-core)\/test'\)/);
   return destructure ? destructure[1].split(',').map((name) => name.split(':')[0].trim()) : [];
+}
+
+/**
+ * Runs a converted backend suite in this process on a stand-in of its door, since the real one boots an emulator:
+ * its cases run in order between its before and after hooks, and the http and firestore emulator() answers, and the
+ * `note(line)` the file is handed, log each call under the case or hook (`before`, `after`) making it.
+ * @param {string} text - the converted suite
+ * @returns {Promise<{ names: string[], calls: string[] }>} the case names in run order, and each call as `<case>: <signer> <request>`
+ */
+async function runBackend(text) {
+  const cases = [];
+  const befores = [];
+  const afters = [];
+  const calls = [];
+  let current = null;
+  const client = (signer) => {
+    const send = (method) => async (route) => {
+      calls.push(`${current}: ${signer} ${method} ${route}`);
+      return { status: 200, success: true };
+    };
+    return { get: send('GET'), post: send('POST') };
+  };
+  // The real http.as('none') is unsigned too (docs/backend/test-framework.md § Auth Levels).
+  const helpers = {
+    http: { ...client('unsigned'), as: (persona) => client(persona === 'none' ? 'unsigned' : `as('${persona}')`) },
+    firestore: { get: async (doc) => { calls.push(`${current}: firestore.get ${doc}`); return { text: 'hi' }; } },
+  };
+  const last = (args) => args[args.length - 1];
+  const door = {
+    describe: (...args) => { last(args)(); },
+    test: (name, ...rest) => { cases.push({ name, fn: last(rest) }); },
+    before: (fn) => { befores.push(fn); },
+    after: (fn) => { afters.push(fn); },
+    steps: () => (fn) => fn,
+    emulator: async () => helpers,
+  };
+  const modules = { '@omega.js/backend/test': door, 'node:assert/strict': assert };
+  const load = (id) => {
+    if (TEMP_HOME.test(id)) return {};
+    if (!(id in modules)) throw new Error(`the converted suite requires ${id}, outside its door`);
+    return modules[id];
+  };
+  const note = (line) => { calls.push(`${current}: note ${line}`); };
+  vm.compileFunction(text, ['require', 'module', 'exports', 'note'])(load, { exports: {} }, {}, note);
+  current = 'before';
+  for (const fn of befores) await fn();
+  for (const { name, fn } of cases) {
+    current = name;
+    await fn({ name, skip: () => {}, after: () => {} });
+  }
+  current = 'after';
+  for (const fn of afters) await fn();
+  return { names: cases.map(({ name }) => name), calls };
 }
 
 describe('a converted folder under the kit runner', () => {
@@ -766,9 +947,10 @@ describe('a converted folder under the kit runner', () => {
     ], output);
   });
 
-  test('a case skip option skips with its reason, and a body outlasting its timeout fails', () => {
+  test('a case skip option skips with its reason, and a stated timeout is dropped for the kit\'s own case deadline', () => {
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, 'options.test.js'), 'utf8'), /timeout:/, said);
     assert.deepStrictEqual(marksOf(output, 'options.test.js'), [
-      '⊘ reads a card: needs a card reader', '✗ outlasts its limit', '✓ runs after them',
+      '⊘ reads a card: needs a card reader', '✓ outlasts the limit it stated', '✓ runs after them',
     ], output);
   });
 
@@ -846,6 +1028,7 @@ describe('what the converter leaves', () => {
     'twins.test.js': TWINS,
     'hoisted.test.js': HOISTED,
     'stray.test.js': STRAY,
+    'persona.test.js': OFF_DOOR,
     ...Object.fromEntries(Object.entries(LATER).map(([name, spec]) => [name, `${HEAD}\nmodule.exports = defineCases(${spec});\n`])),
   };
   let first;
@@ -893,11 +1076,18 @@ describe('what the converter leaves', () => {
     assert.match(linesNaming(first, 'stray.test.js').join('\n'), /^left \S*stray\.test\.js\S* .*\bcheckTotal\b/m, first);
   });
 
-  test('a file using layer, auth, view, context or secondLaunch is listed, its reason naming a later stage', () => {
+  test('a file using layer, view, context or secondLaunch is listed, its reason naming a later stage', () => {
     for (const name of Object.keys(LATER)) {
       assert.strictEqual(afterFirst[name], inputs[name], name);
       assert.match(linesNaming(first, name).join('\n'), /later stage/i, `${name} in\n${first}`);
     }
+  });
+
+  test('a file using auth off the backend door is listed, its reason naming that door, and left byte for byte', () => {
+    assert.strictEqual(afterFirst['persona.test.js'], OFF_DOOR);
+    const said = linesNaming(first, 'persona.test.js').join('\n');
+    assert.match(said, /^left \S*persona\.test\.js:\d+ .*@omega\.js\/backend\/test/m, first);
+    assert.doesNotMatch(said, /later stage/i, first);
   });
 
   test('a second run changes nothing', () => {
@@ -1177,6 +1367,129 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
 
   test('a second run over the converter output changes nothing', () => {
     assert.notStrictEqual(afterFirst['checks.test.js'], NODE_CHECKS, first);
+    assert.deepStrictEqual(afterSecond, afterFirst);
+  });
+});
+
+describe('a backend suite converted onto emulator()', () => {
+  const inputs = {
+    'package.json': JSON.stringify({ name: 'a-brand', private: true, workspaces: ['targets/*'] }),
+    'targets/api/package.json': JSON.stringify({ name: 'api', dependencies: { '@omega.js/backend': '*' } }),
+    'targets/api/test/notes.test.js': READS,
+    'targets/api/test/personas.test.js': PERSONAS,
+    'targets/api/test/basics.test.js': BASICS,
+    'targets/api/test/dynamic.test.js': DYNAMIC,
+    'targets/api/test/users.test.js': USER,
+    'targets/api/test/hooked.test.js': HOOKED,
+    'targets/api/test/seeded.test.js': SEEDED,
+    'targets/api/test/plain-method.test.js': PLAIN_METHOD,
+    'packages/backend/test/boot/home.test.js': SCRATCH,
+    'packages/backend/test/routes/vendored.test.js': VENDORED,
+    'packages/backend/test/helpers/_scratch-home.js': 'exports.withScratchHome = (suite) => suite;\n',
+    'targets/app/package.json': JSON.stringify({ name: 'app', dependencies: { '@omega.js/desktop': '*' } }),
+    'targets/app/test/page.test.js': desktopReading('page'),
+    'targets/app/test/exits.test.js': desktopReading('exits'),
+  };
+  let first;
+  let afterFirst;
+  let afterSecond;
+
+  before(() => {
+    const dir = world(inputs);
+    first = convertFolder(dir, { cwd: dir }).join('\n');
+    afterFirst = snapshot(dir);
+    convertFolder(dir, { cwd: dir });
+    afterSecond = snapshot(dir);
+  });
+
+  test('a case reading http and firestore from its context takes them from emulator() on the backend door, keeping its name and order', async () => {
+    const text = afterFirst['targets/api/test/notes.test.js'];
+    assert.notStrictEqual(text, READS, first);
+    assert.deepStrictEqual(doorsOf(text), ['@omega.js/backend/test'], text);
+    const { names, calls } = await runBackend(text);
+    assert.deepStrictEqual(names, ['zeta reads a note', 'alpha posts a note'], text);
+    assert.deepStrictEqual(calls, ['zeta reads a note: firestore.get notes/one', 'alpha posts a note: unsigned POST notes'], text);
+  });
+
+  test('a case auth persona signs its http through http.as, and auth none keeps it unsigned', async () => {
+    const text = afterFirst['targets/api/test/personas.test.js'];
+    assert.notStrictEqual(text, PERSONAS, first);
+    assert.deepStrictEqual((await runBackend(text)).calls, [
+      "reads the stats as admin: as('admin') GET omega/admin/stats",
+      'posts a webhook signed out: unsigned POST omega/marketing/webhook',
+    ], text);
+  });
+
+  test('a spec-level auth signs the http of a case naming none', async () => {
+    const text = afterFirst['targets/api/test/basics.test.js'];
+    assert.notStrictEqual(text, BASICS, first);
+    assert.deepStrictEqual((await runBackend(text)).calls, ["reads the account: as('basic') GET omega/user"], text);
+  });
+
+  test('auth user signs its http as the user persona itself', async () => {
+    const text = afterFirst['targets/api/test/users.test.js'];
+    assert.notStrictEqual(text, USER, first);
+    assert.deepStrictEqual((await runBackend(text)).calls, ["reads as a user: as('user') GET omega/user"], text);
+  });
+
+  test('a spec wrapped in withScratchHome is unwrapped onto devkit whole-process scratch home, and its cases still run', async () => {
+    const text = afterFirst['packages/backend/test/boot/home.test.js'];
+    assert.notStrictEqual(text, SCRATCH, first);
+    assert.doesNotMatch(text, /_scratch-home|withScratchHome/, text);
+    const required = [...text.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((match) => match[1]);
+    assert.ok(required.some((id) => TEMP_HOME.test(id)), text);
+    assert.deepStrictEqual((await runBackend(text)).calls, ['reads the home: unsigned GET omega/home'], text);
+  });
+
+  test('a suite on the vendored relative door converts fully: its expect calls become Node checks that hold and break', async () => {
+    const text = afterFirst['packages/backend/test/routes/vendored.test.js'];
+    assert.notStrictEqual(text, VENDORED, first);
+    assert.doesNotMatch(text, /expect\.js|define-cases/, text);
+    assert.ok(text.includes(ASSERT_LINE), text);
+    // The first case holds, so the run stops on the second, with Node's assertion on the status.
+    await assert.rejects(runBackend(text), (error) => error instanceof assert.AssertionError
+      && error.message.includes('the status') && error.actual === 200 && error.expected === 404);
+  });
+
+  test('a suite setup and cleanup written as methods run as before and after, around the cases', async () => {
+    const text = afterFirst['targets/api/test/hooked.test.js'];
+    assert.notStrictEqual(text, HOOKED, first);
+    assert.deepStrictEqual((await runBackend(text)).calls, [
+      'before: note setup', 'first case: note first case', 'second case: note second case', 'after: note cleanup',
+    ], text);
+  });
+
+  test('a suite hook reading http is signed in as the spec-level persona', async () => {
+    const text = afterFirst['targets/api/test/seeded.test.js'];
+    assert.notStrictEqual(text, SEEDED, first);
+    assert.deepStrictEqual((await runBackend(text)).calls, [
+      "before: as('basic') POST omega/seed", "reads the seed: as('basic') GET omega/seed",
+    ], text);
+  });
+
+  test('a run method that is not async and reads a helper still runs', async () => {
+    const text = afterFirst['targets/api/test/plain-method.test.js'];
+    assert.notStrictEqual(text, PLAIN_METHOD, first);
+    assert.deepStrictEqual((await runBackend(text)).calls, ['reads in a plain method: unsigned GET omega/user'], text);
+  });
+
+  test('a persona that is not a literal is listed for a hand with its own reason, never a later stage, and left byte for byte', () => {
+    assert.strictEqual(afterFirst['targets/api/test/dynamic.test.js'], DYNAMIC);
+    const said = linesNaming(first, 'dynamic.test.js').join('\n');
+    assert.match(said, /^left \S*dynamic\.test\.js:\d+ \S/m, first);
+    assert.match(said, /auth|persona/i, first);
+    assert.doesNotMatch(said, /later stage/i, first);
+  });
+
+  test('a desktop helper in a backend-less file is still listed for stage 4 and left byte for byte', () => {
+    for (const name of ['page.test.js', 'exits.test.js']) {
+      assert.strictEqual(afterFirst[`targets/app/test/${name}`], inputs[`targets/app/test/${name}`], name);
+      assert.match(linesNaming(first, name).join('\n'), /^left \S*\.test\.js:\d+ .*stage 4/m, `${name} in\n${first}`);
+    }
+  });
+
+  test('a second run over a converted backend file changes nothing', () => {
+    assert.notStrictEqual(afterFirst['targets/api/test/notes.test.js'], READS, first);
     assert.deepStrictEqual(afterSecond, afterFirst);
   });
 });

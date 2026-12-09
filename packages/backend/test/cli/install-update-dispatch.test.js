@@ -7,28 +7,19 @@
  * a sibling answers must answer here too. The dispatcher matches raw argv
  * tokens verbatim, so the alias list carries the literal dashes.
  *
- * Run: npx omega test backend:cli/install-update-dispatch
+ * Run (from packages/backend): npm test -- test/cli/install-update-dispatch.test.js
  */
 const { COMMANDS, matchCommand } = require('../../dist/cli/command-table.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const updateEntry = COMMANDS.find((command) => command.name === 'update');
 
-module.exports = defineCases({
-  description: 'The update verb answers the flag spellings the siblings accept',
-  type: 'group',
-
-  tests: [
-    {
-      name: 'update-short-and-long-flags-dispatch',
-      auth: 'none',
-
-      async run({ expect }) {
-        expect(Boolean(matchCommand(updateEntry, { '-u': true })), '`omega -u` resolves to the update command, like every sibling CLI').toBe(true);
-        expect(Boolean(matchCommand(updateEntry, { '--update': true })), '`omega --update` resolves to the update command').toBe(true);
-        expect(Boolean(matchCommand(updateEntry, { outdated: true })), '`omega outdated` is retired: a bare update installs').toBe(false);
-        expect(Boolean(matchCommand(updateEntry, { out: true })), '`omega out` is retired with it').toBe(false);
-      },
-    },
-  ],
+describe('The update verb answers the flag spellings the siblings accept', () => {
+  test('update-short-and-long-flags-dispatch', async () => {
+    assert.strictEqual(Boolean(matchCommand(updateEntry, { '-u': true })), true, '`omega -u` resolves to the update command, like every sibling CLI');
+    assert.strictEqual(Boolean(matchCommand(updateEntry, { '--update': true })), true, '`omega --update` resolves to the update command');
+    assert.strictEqual(Boolean(matchCommand(updateEntry, { outdated: true })), false, '`omega outdated` is retired: a bare update installs');
+    assert.strictEqual(Boolean(matchCommand(updateEntry, { out: true })), false, '`omega out` is retired with it');
+  });
 });

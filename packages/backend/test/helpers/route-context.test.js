@@ -20,14 +20,12 @@
  * Every case builds its Context on a REAL Omega instance booted from the
  * bundled fixture (test/helpers/_boot-omega.js), so the file runs with or
  * without an emulator.
- *
- * Run: npx omega test backend:helpers/route-context
  */
 const Context = require('../../dist/omega/context.js');
 const { User } = require('../../dist/omega/helpers/account.js');
 const { bootOmega } = require('./_boot-omega.js');
-const { withScratchHome } = require('./_scratch-home.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 let booted = null;
 const omega = () => (booted = booted || bootOmega());
@@ -48,149 +46,123 @@ function withSentryRecorder(instance, fn) {
   }
 }
 
-module.exports = defineCases(withScratchHome({
-  description: 'Context shape + report() + one-door error semantics',
-  type: 'group',
+describe('Context shape + report() + one-door error semantics', () => {
+  test('a-context-with-no-request-is-signed-out-with-no-input', async () => {
+    const ctx = new Context(omega());
 
-  tests: [
-    {
-      name: 'a-context-with-no-request-is-signed-out-with-no-input',
-      run: async ({ expect }) => {
-        const ctx = new Context(omega());
+    assert.strictEqual(ctx.request, null, 'no req means no request');
+    assert.strictEqual(ctx.user instanceof User, true, 'ctx.user is a User');
+    assert.strictEqual(ctx.user.authenticated, false, 'signed out');
+    assert.strictEqual(ctx.user.plan, 'basic');
+    assert.strictEqual(ctx.data, undefined, 'data waits for the pipeline');
 
-        expect(ctx.request, 'no req means no request').toBe(null);
-        expect(ctx.user instanceof User, 'ctx.user is a User').toBe(true);
-        expect(ctx.user.authenticated, 'signed out').toBe(false);
-        expect(ctx.user.plan).toBe('basic');
-        expect(ctx.data, 'data waits for the pipeline').toBe(undefined);
+    ctx.data = { name: 'set' };
+    assert.strictEqual(ctx.data.name, 'set');
+  });
 
-        ctx.data = { name: 'set' };
-        expect(ctx.data.name).toBe('set');
-      },
-    },
-    {
-      name: 'the-request-services-are-built-once-on-first-read',
-      run: async ({ expect }) => {
-        const ctx = new Context(omega());
+  test('the-request-services-are-built-once-on-first-read', async () => {
+    const ctx = new Context(omega());
 
-        expect(ctx.usage, 'one counter per context').toBe(ctx.usage);
-        expect(ctx.analytics, 'one analytics per context').toBe(ctx.analytics);
-        expect(ctx.email, 'one email door per context').toBe(ctx.email);
-        expect(ctx.ai, 'one AI surface per context').toBe(ctx.ai);
-        expect(ctx.usage.ctx, 'a request service is bound to its context').toBe(ctx);
-      },
-    },
-    {
-      name: 'authenticate-settles-once-per-request',
-      run: async ({ expect }) => {
-        const ctx = new Context(omega());
+    assert.strictEqual(ctx.usage, ctx.usage, 'one counter per context');
+    assert.strictEqual(ctx.analytics, ctx.analytics, 'one analytics per context');
+    assert.strictEqual(ctx.email, ctx.email, 'one email door per context');
+    assert.strictEqual(ctx.ai, ctx.ai, 'one AI surface per context');
+    assert.strictEqual(ctx.usage.ctx, ctx, 'a request service is bound to its context');
+  });
 
-        const first = ctx.authenticate();
-        const second = ctx.authenticate();
+  test('authenticate-settles-once-per-request', async () => {
+    const ctx = new Context(omega());
 
-        expect(first, 'the second call is the first answer').toBe(second);
+    const first = ctx.authenticate();
+    const second = ctx.authenticate();
 
-        const user = await first;
+    assert.strictEqual(first, second, 'the second call is the first answer');
 
-        expect(user, 'the answer is ctx.user').toBe(ctx.user);
-        expect(user.authenticated, 'no credential, no account').toBe(false);
-      },
-    },
-    {
-      name: 'report-returns-decorated-error-without-sending',
-      run: async ({ expect }) => {
-        const ctx = new Context(omega());
+    const user = await first;
 
-        const error = ctx.report('Something broke', { code: 502 });
+    assert.strictEqual(user, ctx.user, 'the answer is ctx.user');
+    assert.strictEqual(user.authenticated, false, 'no credential, no account');
+  });
 
-        if (!(error instanceof Error)) expect.fail('report() must return an Error');
-        expect(error.message).toBe('Something broke');
-        expect(error.code).toBe(502);
-        expect(typeof error.tag).toBe('string');
-        expect(typeof error.usage).toBe('object');
-      },
-    },
-    {
-      name: 'report-clamps-codes-into-error-range',
-      run: async ({ expect }) => {
-        const ctx = new Context(omega());
+  test('report-returns-decorated-error-without-sending', async () => {
+    const ctx = new Context(omega());
 
-        expect(ctx.report('x', { code: 200 }).code).toBe(500);
-        expect(ctx.report('x', { code: 999 }).code).toBe(500);
-        expect(ctx.report('x').code).toBe(500);
-        expect(ctx.report('x', { code: 429 }).code).toBe(429);
-      },
-    },
-    {
-      name: 'report-preserves-an-existing-error-code-unless-overridden',
-      run: async ({ expect }) => {
-        const ctx = new Context(omega());
+    const error = ctx.report('Something broke', { code: 502 });
 
-        const carried = Object.assign(new Error('carried'), { code: 404 });
-        expect(ctx.report(carried).code).toBe(404);
+    if (!(error instanceof Error)) assert.fail('report() must return an Error');
+    assert.strictEqual(error.message, 'Something broke');
+    assert.strictEqual(error.code, 502);
+    assert.strictEqual(typeof error.tag, 'string');
+    assert.strictEqual(typeof error.usage, 'object');
+  });
 
-        const overridden = Object.assign(new Error('overridden'), { code: 404 });
-        expect(ctx.report(overridden, { code: 410 }).code).toBe(410);
-      },
-    },
-    {
-      name: 'server-faults-capture-to-sentry-automatically',
-      run: async ({ expect }) => {
-        const ctx = new Context(omega());
+  test('report-clamps-codes-into-error-range', async () => {
+    const ctx = new Context(omega());
 
-        withSentryRecorder(omega(), (captured) => {
-          ctx.report('boom', { code: 500 });
-          expect(captured.length).toBe(1);
-          expect(captured[0].message).toBe('boom');
-        });
-      },
-    },
-    {
-      name: 'client-faults-never-capture-to-sentry',
-      run: async ({ expect }) => {
-        const ctx = new Context(omega());
+    assert.strictEqual(ctx.report('x', { code: 200 }).code, 500);
+    assert.strictEqual(ctx.report('x', { code: 999 }).code, 500);
+    assert.strictEqual(ctx.report('x').code, 500);
+    assert.strictEqual(ctx.report('x', { code: 429 }).code, 429);
+  });
 
-        withSentryRecorder(omega(), (captured) => {
-          ctx.report('bad input', { code: 400 });
-          ctx.report('limited', { code: 429 });
-          expect(captured.length).toBe(0);
-        });
-      },
-    },
-    {
-      name: 'report-survives-a-null-sentry-handle',
-      run: async ({ expect }) => {
-        const instance = omega();
-        const ctx = new Context(instance);
-        const original = instance.sentry;
+  test('report-preserves-an-existing-error-code-unless-overridden', async () => {
+    const ctx = new Context(omega());
 
-        instance.sentry = null;
-        try {
-          const error = ctx.report('no sentry wired', { code: 503 });
-          expect(error.code).toBe(503);
-        } finally {
-          instance.sentry = original;
-        }
-      },
-    },
-    {
-      name: 'retired-surface-stays-retired',
-      run: async ({ expect }) => {
-        const ctx = new Context(omega());
+    const carried = Object.assign(new Error('carried'), { code: 404 });
+    assert.strictEqual(ctx.report(carried).code, 404);
 
-        expect(ctx.errorify).toBe(undefined);
-        expect(ctx.errorManager).toBe(undefined);
-        expect(ctx.logProd).toBe(undefined);
-        expect(ctx.parseRepo).toBe(undefined);
-        expect(ctx.getHeaderIp).toBe(undefined);
-        expect(ctx.ref, 'ctx.req/res/omega replace ctx.ref').toBe(undefined);
-        expect(ctx.getUser, 'ctx.user replaces getUser()').toBe(undefined);
-        expect(ctx.Manager, 'ctx.omega replaces ctx.Manager').toBe(undefined);
-        expect(ctx.resolvedUser, 'authenticate() settles once instead').toBe(undefined);
-        expect(ctx.constant, 'the pastTime constant is gone').toBe(undefined);
-        expect(ctx.settings, 'ctx.data replaces ctx.settings').toBe(undefined);
-        expect(ctx.parseMultipartFormData, 'parseMultipart() replaces it').toBe(undefined);
-      },
-    },
-  ],
-}));
+    const overridden = Object.assign(new Error('overridden'), { code: 404 });
+    assert.strictEqual(ctx.report(overridden, { code: 410 }).code, 410);
+  });
+
+  test('server-faults-capture-to-sentry-automatically', async () => {
+    const ctx = new Context(omega());
+
+    withSentryRecorder(omega(), (captured) => {
+      ctx.report('boom', { code: 500 });
+      assert.strictEqual(captured.length, 1);
+      assert.strictEqual(captured[0].message, 'boom');
+    });
+  });
+
+  test('client-faults-never-capture-to-sentry', async () => {
+    const ctx = new Context(omega());
+
+    withSentryRecorder(omega(), (captured) => {
+      ctx.report('bad input', { code: 400 });
+      ctx.report('limited', { code: 429 });
+      assert.strictEqual(captured.length, 0);
+    });
+  });
+
+  test('report-survives-a-null-sentry-handle', async () => {
+    const instance = omega();
+    const ctx = new Context(instance);
+    const original = instance.sentry;
+
+    instance.sentry = null;
+    try {
+      const error = ctx.report('no sentry wired', { code: 503 });
+      assert.strictEqual(error.code, 503);
+    } finally {
+      instance.sentry = original;
+    }
+  });
+
+  test('retired-surface-stays-retired', async () => {
+    const ctx = new Context(omega());
+
+    assert.strictEqual(ctx.errorify, undefined);
+    assert.strictEqual(ctx.errorManager, undefined);
+    assert.strictEqual(ctx.logProd, undefined);
+    assert.strictEqual(ctx.parseRepo, undefined);
+    assert.strictEqual(ctx.getHeaderIp, undefined);
+    assert.strictEqual(ctx.ref, undefined, 'ctx.req/res/omega replace ctx.ref');
+    assert.strictEqual(ctx.getUser, undefined, 'ctx.user replaces getUser()');
+    assert.strictEqual(ctx.Manager, undefined, 'ctx.omega replaces ctx.Manager');
+    assert.strictEqual(ctx.resolvedUser, undefined, 'authenticate() settles once instead');
+    assert.strictEqual(ctx.constant, undefined, 'the pastTime constant is gone');
+    assert.strictEqual(ctx.settings, undefined, 'ctx.data replaces ctx.settings');
+    assert.strictEqual(ctx.parseMultipartFormData, undefined, 'parseMultipart() replaces it');
+  });
+});

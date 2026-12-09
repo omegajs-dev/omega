@@ -12,271 +12,215 @@
  * are skipped but user-doc mutations still happen.
  */
 const crypto = require('crypto');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 
 const TEST_EMAIL = 'rachel.greene+backend-unsub@gmail.com';
 const TEST_ASM_ID = '24077';
+
+// The seeded persona every authenticated case writes consent to: never `basic`
+const OWN = 'journey-email-preferences';
 
 function generateSig(email) {
   return crypto.createHmac('sha256', process.env.UNSUBSCRIBE_HMAC_KEY).update(email.toLowerCase()).digest('hex');
 }
 
-module.exports = defineCases({
-  description: 'Marketing email-preferences (anonymous HMAC + authenticated)',
-  type: 'group',
-  tests: [
-    // ─── Anonymous HMAC flow ───
+describe('Marketing email-preferences (anonymous HMAC + authenticated)', () => {
+  // ─── Anonymous HMAC flow ───
+  test('anon-unsubscribe-valid-sig-succeeds', async () => {
+    const { http } = await emulator();
+    const sig = generateSig(TEST_EMAIL);
+    const response = await http.post('omega/marketing/email-preferences', {
+      email: TEST_EMAIL,
+      asmId: TEST_ASM_ID,
+      action: 'unsubscribe',
+      sig,
+    });
+    assertSuccess(response, 'Unsubscribe with valid sig should succeed');
+    assert.strictEqual(response.data.success, true, 'success should be true');
+  });
 
-    {
-      name: 'anon-unsubscribe-valid-sig-succeeds',
-      auth: 'none',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const sig = generateSig(TEST_EMAIL);
-        const response = await http.post('omega/marketing/email-preferences', {
-          email: TEST_EMAIL,
-          asmId: TEST_ASM_ID,
-          action: 'unsubscribe',
-          sig,
-        });
-        expect(response, 'Unsubscribe with valid sig should succeed').toBeSuccess();
-        expect(response, 'success should be true').toHaveProperty('data.success', true);
-      },
-    },
+  test('anon-subscribe-valid-sig-succeeds', async () => {
+    const { http } = await emulator();
+    const sig = generateSig(TEST_EMAIL);
+    const response = await http.post('omega/marketing/email-preferences', {
+      email: TEST_EMAIL,
+      asmId: TEST_ASM_ID,
+      action: 'subscribe',
+      sig,
+    });
+    assertSuccess(response, 'Subscribe with valid sig should succeed');
+    assert.strictEqual(response.data.success, true, 'success should be true');
+  });
 
-    {
-      name: 'anon-subscribe-valid-sig-succeeds',
-      auth: 'none',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const sig = generateSig(TEST_EMAIL);
-        const response = await http.post('omega/marketing/email-preferences', {
-          email: TEST_EMAIL,
-          asmId: TEST_ASM_ID,
-          action: 'subscribe',
-          sig,
-        });
-        expect(response, 'Subscribe with valid sig should succeed').toBeSuccess();
-        expect(response, 'success should be true').toHaveProperty('data.success', true);
-      },
-    },
+  test('anon-resubscribe-rejected', async () => {
+    const { http } = await emulator();
+    // The 'resubscribe' action is refused: the action is 'subscribe'
+    const sig = generateSig(TEST_EMAIL);
+    const response = await http.post('omega/marketing/email-preferences', {
+      email: TEST_EMAIL,
+      asmId: TEST_ASM_ID,
+      action: 'resubscribe',
+      sig,
+    });
+    assertError(response, 400, 'Old "resubscribe" action should be rejected');
+  });
 
-    {
-      name: 'anon-resubscribe-rejected',
-      auth: 'none',
-      timeout: 15000,
-      async run({ http, expect }) {
-        // Old 'resubscribe' action is no longer accepted — must use 'subscribe'
-        const sig = generateSig(TEST_EMAIL);
-        const response = await http.post('omega/marketing/email-preferences', {
-          email: TEST_EMAIL,
-          asmId: TEST_ASM_ID,
-          action: 'resubscribe',
-          sig,
-        });
-        expect(response, 'Old "resubscribe" action should be rejected').toBeError(400);
-      },
-    },
+  test('anon-invalid-sig-rejected', async () => {
+    const { http } = await emulator();
+    const response = await http.post('omega/marketing/email-preferences', {
+      email: TEST_EMAIL,
+      asmId: TEST_ASM_ID,
+      action: 'unsubscribe',
+      sig: 'invalid-signature-value',
+    });
+    assertError(response, 403, 'Invalid sig should return 403');
+  });
 
-    {
-      name: 'anon-invalid-sig-rejected',
-      auth: 'none',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.post('omega/marketing/email-preferences', {
-          email: TEST_EMAIL,
-          asmId: TEST_ASM_ID,
-          action: 'unsubscribe',
-          sig: 'invalid-signature-value',
-        });
-        expect(response, 'Invalid sig should return 403').toBeError(403);
-      },
-    },
+  test('anon-missing-email-rejected', async () => {
+    const { http } = await emulator();
+    const response = await http.post('omega/marketing/email-preferences', {
+      asmId: TEST_ASM_ID,
+      action: 'unsubscribe',
+      sig: 'anything',
+    });
+    assertError(response, 400, 'Missing email should return 400');
+  });
 
-    {
-      name: 'anon-missing-email-rejected',
-      auth: 'none',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.post('omega/marketing/email-preferences', {
-          asmId: TEST_ASM_ID,
-          action: 'unsubscribe',
-          sig: 'anything',
-        });
-        expect(response, 'Missing email should return 400').toBeError(400);
-      },
-    },
+  test('anon-invalid-email-rejected', async () => {
+    const { http } = await emulator();
+    const sig = generateSig('not-an-email');
+    const response = await http.post('omega/marketing/email-preferences', {
+      email: 'not-an-email',
+      asmId: TEST_ASM_ID,
+      action: 'unsubscribe',
+      sig,
+    });
+    assertError(response, 400, 'Invalid email format should return 400');
+  });
 
-    {
-      name: 'anon-invalid-email-rejected',
-      auth: 'none',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const sig = generateSig('not-an-email');
-        const response = await http.post('omega/marketing/email-preferences', {
-          email: 'not-an-email',
-          asmId: TEST_ASM_ID,
-          action: 'unsubscribe',
-          sig,
-        });
-        expect(response, 'Invalid email format should return 400').toBeError(400);
-      },
-    },
+  test('anon-missing-asmid-rejected', async () => {
+    const { http } = await emulator();
+    const sig = generateSig(TEST_EMAIL);
+    const response = await http.post('omega/marketing/email-preferences', {
+      email: TEST_EMAIL,
+      action: 'unsubscribe',
+      sig,
+    });
+    assertError(response, 400, 'Missing asmId should return 400');
+  });
 
-    {
-      name: 'anon-missing-asmid-rejected',
-      auth: 'none',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const sig = generateSig(TEST_EMAIL);
-        const response = await http.post('omega/marketing/email-preferences', {
-          email: TEST_EMAIL,
-          action: 'unsubscribe',
-          sig,
-        });
-        expect(response, 'Missing asmId should return 400').toBeError(400);
-      },
-    },
+  test('anon-invalid-action-rejected', async () => {
+    const { http } = await emulator();
+    const sig = generateSig(TEST_EMAIL);
+    const response = await http.post('omega/marketing/email-preferences', {
+      email: TEST_EMAIL,
+      asmId: TEST_ASM_ID,
+      action: 'delete',
+      sig,
+    });
+    assertError(response, 400, 'Invalid action should return 400');
+  });
 
-    {
-      name: 'anon-invalid-action-rejected',
-      auth: 'none',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const sig = generateSig(TEST_EMAIL);
-        const response = await http.post('omega/marketing/email-preferences', {
-          email: TEST_EMAIL,
-          asmId: TEST_ASM_ID,
-          action: 'delete',
-          sig,
-        });
-        expect(response, 'Invalid action should return 400').toBeError(400);
-      },
-    },
+  test('anon-wrong-email-sig-rejected', async () => {
+    const { http } = await emulator();
+    // sig generated for a different email: must not validate against TEST_EMAIL
+    const sig = generateSig('someone-else@gmail.com');
+    const response = await http.post('omega/marketing/email-preferences', {
+      email: TEST_EMAIL,
+      asmId: TEST_ASM_ID,
+      action: 'unsubscribe',
+      sig,
+    });
+    assertError(response, 403, 'Sig for different email should return 403');
+  });
 
-    {
-      name: 'anon-wrong-email-sig-rejected',
-      auth: 'none',
-      timeout: 15000,
-      async run({ http, expect }) {
-        // sig generated for a different email — must not validate against TEST_EMAIL
-        const sig = generateSig('someone-else@gmail.com');
-        const response = await http.post('omega/marketing/email-preferences', {
-          email: TEST_EMAIL,
-          asmId: TEST_ASM_ID,
-          action: 'unsubscribe',
-          sig,
-        });
-        expect(response, 'Sig for different email should return 403').toBeError(403);
-      },
-    },
+  // ─── Authenticated mode ───
+  test('auth-unsubscribe-writes-consent-and-records-source-account', async () => {
+    const { accounts, firestore } = await emulator();
+    const http = (await emulator()).http.as(OWN);
+    const uid = accounts[OWN].uid;
 
-    // ─── Authenticated mode ───
+    const beforeMs = Date.now();
+    const response = await http.post('omega/marketing/email-preferences', {
+      action: 'unsubscribe',
+    });
+    const afterMs = Date.now();
 
-    {
-      name: 'auth-unsubscribe-writes-consent-and-records-source-account',
-      auth: 'basic',
-      timeout: 15000,
-      async run({ http, firestore, expect, accounts }) {
-        const uid = accounts.basic.uid;
+    assertSuccess(response, `Authenticated unsubscribe should succeed: ${JSON.stringify(response, null, 2)}`);
+    assert.strictEqual(response.data.success, true, 'success should be true');
+    assert.strictEqual(response.data.action, 'unsubscribe', 'action echoed in response');
 
-        const beforeMs = Date.now();
-        const response = await http.as('basic').post('omega/marketing/email-preferences', {
-          action: 'unsubscribe',
-        });
-        const afterMs = Date.now();
+    const userDoc = await firestore.get(`users/${uid}`);
 
-        expect(response, `Authenticated unsubscribe should succeed: ${JSON.stringify(response, null, 2)}`).toBeSuccess();
-        expect(response, 'success should be true').toHaveProperty('data.success', true);
-        expect(response, 'action echoed in response').toHaveProperty('data.action', 'unsubscribe');
+    assert.strictEqual(userDoc?.consent?.marketing?.status, 'revoked', 'consent.marketing.status should be revoked');
+    assert.strictEqual(userDoc?.consent?.marketing?.revokedAt?.source, 'account', 'revokedAt.source should be account');
+    assert.ok(userDoc?.consent?.marketing?.revokedAt?.timestamp, 'revokedAt.timestamp should be set');
+    assert.strictEqual(typeof userDoc?.consent?.marketing?.revokedAt?.timestampUNIX, 'number', 'revokedAt.timestampUNIX should be number');
 
-        const userDoc = await firestore.get(`users/${uid}`);
+    // Server time used (defense against clock manipulation).
+    // Server uses Math.round, so the stamped value can be 1 second past Math.floor(afterMs/1000)
+    // when the request takes >500ms. Use Math.round on the upper bound + a small fudge.
+    const revokedUNIX = userDoc.consent.marketing.revokedAt.timestampUNIX;
+    const beforeUNIX = Math.floor(beforeMs / 1000);
+    const afterUNIX = Math.round(afterMs / 1000) + 1;
+    assert.ok(revokedUNIX >= beforeUNIX && revokedUNIX <= afterUNIX, `revokedAt.timestampUNIX (${revokedUNIX}) should be server time, between ${beforeUNIX} and ${afterUNIX}`);
+  });
 
-        expect(userDoc?.consent?.marketing?.status, 'consent.marketing.status should be revoked').toBe('revoked');
-        expect(userDoc?.consent?.marketing?.revokedAt?.source, 'revokedAt.source should be account').toBe('account');
-        expect(userDoc?.consent?.marketing?.revokedAt?.timestamp, 'revokedAt.timestamp should be set').toBeTruthy();
-        expect(typeof userDoc?.consent?.marketing?.revokedAt?.timestampUNIX, 'revokedAt.timestampUNIX should be number').toBe('number');
+  test('auth-subscribe-after-unsubscribe-flips-status-keeps-prior-revokedAt', async () => {
+    const { accounts, firestore } = await emulator();
+    const http = (await emulator()).http.as(OWN);
+    const uid = accounts[OWN].uid;
 
-        // Server time used (defense against clock manipulation).
-        // Server uses Math.round, so the stamped value can be 1 second past Math.floor(afterMs/1000)
-        // when the request takes >500ms. Use Math.round on the upper bound + a small fudge.
-        const revokedUNIX = userDoc.consent.marketing.revokedAt.timestampUNIX;
-        const beforeUNIX = Math.floor(beforeMs / 1000);
-        const afterUNIX = Math.round(afterMs / 1000) + 1;
-        expect(revokedUNIX >= beforeUNIX && revokedUNIX <= afterUNIX, `revokedAt.timestampUNIX (${revokedUNIX}) should be server time, between ${beforeUNIX} and ${afterUNIX}`).toBeTruthy();
-      },
-    },
+    // Capture revokedAt from the previous test
+    const beforeDoc = await firestore.get(`users/${uid}`);
+    const priorRevokedAt = beforeDoc?.consent?.marketing?.revokedAt;
+    assert.ok(priorRevokedAt?.timestamp, 'Prior test should have left a revokedAt timestamp');
 
-    {
-      name: 'auth-subscribe-after-unsubscribe-flips-status-keeps-prior-revokedAt',
-      auth: 'basic',
-      timeout: 15000,
-      async run({ http, firestore, expect, accounts }) {
-        const uid = accounts.basic.uid;
+    const response = await http.post('omega/marketing/email-preferences', {
+      action: 'subscribe',
+    });
 
-        // Capture revokedAt from the previous test
-        const beforeDoc = await firestore.get(`users/${uid}`);
-        const priorRevokedAt = beforeDoc?.consent?.marketing?.revokedAt;
-        expect(priorRevokedAt?.timestamp, 'Prior test should have left a revokedAt timestamp').toBeTruthy();
+    assertSuccess(response, `Authenticated subscribe should succeed: ${JSON.stringify(response, null, 2)}`);
 
-        const response = await http.as('basic').post('omega/marketing/email-preferences', {
-          action: 'subscribe',
-        });
+    const userDoc = await firestore.get(`users/${uid}`);
 
-        expect(response, `Authenticated subscribe should succeed: ${JSON.stringify(response, null, 2)}`).toBeSuccess();
+    // status flips
+    assert.strictEqual(userDoc?.consent?.marketing?.status, 'granted', 'status should flip to granted');
 
-        const userDoc = await firestore.get(`users/${uid}`);
+    // grantedAt populated with new server time + source=account
+    assert.strictEqual(userDoc?.consent?.marketing?.grantedAt?.source, 'account', 'grantedAt.source should be account');
+    assert.ok(userDoc?.consent?.marketing?.grantedAt?.timestamp, 'grantedAt.timestamp should be set');
 
-        // status flips
-        expect(userDoc?.consent?.marketing?.status, 'status should flip to granted').toBe('granted');
+    // revokedAt UNTOUCHED: still reflects the most recent revoke
+    assert.strictEqual(userDoc?.consent?.marketing?.revokedAt?.timestamp, priorRevokedAt.timestamp, 'revokedAt.timestamp should be preserved from prior revoke');
+    assert.strictEqual(userDoc?.consent?.marketing?.revokedAt?.source, priorRevokedAt.source, 'revokedAt.source should be preserved from prior revoke');
+  });
 
-        // grantedAt populated with new server time + source=account
-        expect(userDoc?.consent?.marketing?.grantedAt?.source, 'grantedAt.source should be account').toBe('account');
-        expect(userDoc?.consent?.marketing?.grantedAt?.timestamp, 'grantedAt.timestamp should be set').toBeTruthy();
+  test('auth-invalid-action-rejected', async () => {
+    const http = (await emulator()).http.as('basic');
+    const response = await http.post('omega/marketing/email-preferences', {
+      action: 'delete',
+    });
+    assertError(response, 400, 'Invalid action should return 400');
+  });
 
-        // revokedAt UNTOUCHED — still reflects the most recent revoke
-        expect(userDoc?.consent?.marketing?.revokedAt?.timestamp, 'revokedAt.timestamp should be preserved from prior revoke').toBe(priorRevokedAt.timestamp);
-        expect(userDoc?.consent?.marketing?.revokedAt?.source, 'revokedAt.source should be preserved from prior revoke').toBe(priorRevokedAt.source);
-      },
-    },
+  test('auth-opt-in-old-name-rejected', async () => {
+    const http = (await emulator()).http.as('basic');
+    // Old proposed 'opt-in' is NOT accepted: must use 'subscribe'
+    const response = await http.post('omega/marketing/email-preferences', {
+      action: 'opt-in',
+    });
+    assertError(response, 400, 'Old "opt-in" name should be rejected (use "subscribe")');
+  });
 
-    {
-      name: 'auth-invalid-action-rejected',
-      auth: 'basic',
-      timeout: 15000,
-      async run({ http, expect }) {
-        const response = await http.as('basic').post('omega/marketing/email-preferences', {
-          action: 'delete',
-        });
-        expect(response, 'Invalid action should return 400').toBeError(400);
-      },
-    },
-
-    {
-      name: 'auth-opt-in-old-name-rejected',
-      auth: 'basic',
-      timeout: 15000,
-      async run({ http, expect }) {
-        // Old proposed 'opt-in' is NOT accepted — must use 'subscribe'
-        const response = await http.as('basic').post('omega/marketing/email-preferences', {
-          action: 'opt-in',
-        });
-        expect(response, 'Old "opt-in" name should be rejected (use "subscribe")').toBeError(400);
-      },
-    },
-
-    {
-      name: 'unauthenticated-without-sig-rejected',
-      auth: 'none',
-      timeout: 15000,
-      async run({ http, expect }) {
-        // Unauthenticated + no sig → email field is required for HMAC path → 400.
-        // (No auth means we hit the anonymous path; no email/asmId means missing-required.)
-        const response = await http.post('omega/marketing/email-preferences', {
-          action: 'unsubscribe',
-        });
-        expect(response, 'Unauthenticated request without HMAC fields should 400').toBeError(400);
-      },
-    },
-  ],
+  test('unauthenticated-without-sig-rejected', async () => {
+    const { http } = await emulator();
+    // Unauthenticated + no sig → email field is required for HMAC path → 400.
+    // (No auth means we hit the anonymous path; no email/asmId means missing-required.)
+    const response = await http.post('omega/marketing/email-preferences', {
+      action: 'unsubscribe',
+    });
+    assertError(response, 400, 'Unauthenticated request without HMAC fields should 400');
+  });
 });

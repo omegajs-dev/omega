@@ -24,12 +24,10 @@
  * Plain-node (no emulator, no network): the real trigger over the shared
  * in-memory Firestore stand-in, which is the only way to hand one run an order
  * already written into an exact prior second.
- *
- * Run: npx omega test backend:events/payments/webhook-ordering
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const { runTrigger, subscriptionPayload } = require('./_webhook-harness.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-ordering-uid';
 const ORDER_ID = '_test-ordering-order';
@@ -81,243 +79,203 @@ function existingUser(status = 'active') {
   };
 }
 
-module.exports = defineCases({
-  description: 'Webhook robustness: out-of-order delivery, unknown types, and no-op updates',
-  type: 'group',
-  timeout: 30000,
+describe('Webhook robustness: out-of-order delivery, unknown types, and no-op updates', () => {
+  test('an-event-older-than-the-order-is-skipped-whole', async () => {
+    // The redelivery case: a cancellation from ten minutes ago arrives after
+    // the order was already written by something newer.
+    const orderWrittenUNIX = nowUNIX();
 
-  tests: [
-    {
-      name: 'an-event-older-than-the-order-is-skipped-whole',
-
-      async run() {
-        // The redelivery case: a cancellation from ten minutes ago arrives after
-        // the order was already written by something newer.
-        const orderWrittenUNIX = nowUNIX();
-
-        const { store, logs } = await runTrigger({
-          uid: UID,
-          orderId: ORDER_ID,
-          resourceId: RESOURCE_ID,
-          eventId: '_test-ordering-stale',
-          eventType: 'customer.subscription.deleted',
-          receivedUNIX: orderWrittenUNIX - 600,
-          payload: { ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID }), status: 'canceled' },
-          seed: {
-            [`users/${UID}`]: existingUser(),
-            [`payments-orders/${ORDER_ID}`]: existingOrder(orderWrittenUNIX),
-          },
-        });
-
-        expect(store.get(`users/${UID}`).subscription.status, 'the newer state stands — a stale event must not cancel a live subscriber').toBe('active');
-        expect(store.get(`payments-orders/${ORDER_ID}`).metadata.updated.timestampUNIX, 'the order is untouched, down to its write stamp').toBe(orderWrittenUNIX);
-        expect(store.get(`payments-webhooks/_test-ordering-stale`).transition, 'a skipped event dispatches no transition, so no cancellation email goes out').toBe(null);
-        expect(store.get(`payments-webhooks/_test-ordering-stale`).status, 'it is still acknowledged — the provider must stop redelivering it').toBe('completed');
-        expect(logs.some((line) => line.includes('Stale webhook')), `the skip is logged by name, got: ${logs.join(' | ')}`).toBeTruthy();
+    const { store, logs } = await runTrigger({
+      uid: UID,
+      orderId: ORDER_ID,
+      resourceId: RESOURCE_ID,
+      eventId: '_test-ordering-stale',
+      eventType: 'customer.subscription.deleted',
+      receivedUNIX: orderWrittenUNIX - 600,
+      payload: { ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID }), status: 'canceled' },
+      seed: {
+        [`users/${UID}`]: existingUser(),
+        [`payments-orders/${ORDER_ID}`]: existingOrder(orderWrittenUNIX),
       },
-    },
+    });
 
-    {
-      name: 'an-event-newer-than-the-order-is-applied',
+    assert.strictEqual(store.get(`users/${UID}`).subscription.status, 'active', 'the newer state stands: a stale event must not cancel a live subscriber');
+    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`).metadata.updated.timestampUNIX, orderWrittenUNIX, 'the order is untouched, down to its write stamp');
+    assert.strictEqual(store.get(`payments-webhooks/_test-ordering-stale`).transition, null, 'a skipped event dispatches no transition, so no cancellation email goes out');
+    assert.strictEqual(store.get(`payments-webhooks/_test-ordering-stale`).status, 'completed', 'it is still acknowledged: the provider must stop redelivering it');
+    assert.ok(logs.some((line) => line.includes('Stale webhook')), `the skip is logged by name, got: ${logs.join(' | ')}`);
+  });
 
-      async run() {
-        // The control: the same event, arriving in order, must still land — the
-        // guard is a tiebreaker, never a brake.
-        const orderWrittenUNIX = nowUNIX() - 600;
+  test('an-event-newer-than-the-order-is-applied', async () => {
+    // The control: the same event, arriving in order, must still land: the
+    // guard is a tiebreaker, never a brake.
+    const orderWrittenUNIX = nowUNIX() - 600;
 
-        const { store } = await runTrigger({
-          uid: UID,
-          orderId: ORDER_ID,
-          resourceId: RESOURCE_ID,
-          eventId: '_test-ordering-fresh',
-          eventType: 'customer.subscription.deleted',
-          receivedUNIX: nowUNIX(),
-          payload: { ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID }), status: 'canceled' },
-          seed: {
-            [`users/${UID}`]: existingUser(),
-            [`payments-orders/${ORDER_ID}`]: existingOrder(orderWrittenUNIX),
-          },
-        });
-
-        expect(store.get(`users/${UID}`).subscription.status, 'the newer event is the one that decides').toBe('cancelled');
-        expect(store.get(`payments-webhooks/_test-ordering-fresh`).transition, 'and it dispatches its transition').toBe('subscription-cancelled');
+    const { store } = await runTrigger({
+      uid: UID,
+      orderId: ORDER_ID,
+      resourceId: RESOURCE_ID,
+      eventId: '_test-ordering-fresh',
+      eventType: 'customer.subscription.deleted',
+      receivedUNIX: nowUNIX(),
+      payload: { ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID }), status: 'canceled' },
+      seed: {
+        [`users/${UID}`]: existingUser(),
+        [`payments-orders/${ORDER_ID}`]: existingOrder(orderWrittenUNIX),
       },
-    },
+    });
 
-    {
-      name: 'an-event-from-the-orders-own-second-is-applied',
+    assert.strictEqual(store.get(`users/${UID}`).subscription.status, 'cancelled', 'the newer event is the one that decides');
+    assert.strictEqual(store.get(`payments-webhooks/_test-ordering-fresh`).transition, 'subscription-cancelled', 'and it dispatches its transition');
+  });
 
-      async run() {
-        // The tie. `<` is the comparison, so equal seconds are NOT stale — two
-        // events inside one second are ordered by arrival, and refusing the
-        // second would drop a legitimate follow-up (a subscription event and its
-        // invoice event routinely land together).
-        const orderWrittenUNIX = nowUNIX();
+  test('an-event-from-the-orders-own-second-is-applied', async () => {
+    // The tie. `<` is the comparison, so equal seconds are NOT stale: two
+    // events inside one second are ordered by arrival, and refusing the
+    // second would drop a legitimate follow-up (a subscription event and its
+    // invoice event routinely land together).
+    const orderWrittenUNIX = nowUNIX();
 
-        const { store } = await runTrigger({
-          uid: UID,
-          orderId: ORDER_ID,
-          resourceId: RESOURCE_ID,
-          eventId: '_test-ordering-tie',
-          eventType: 'customer.subscription.deleted',
-          receivedUNIX: orderWrittenUNIX,
-          payload: { ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID }), status: 'canceled' },
-          seed: {
-            [`users/${UID}`]: existingUser(),
-            [`payments-orders/${ORDER_ID}`]: existingOrder(orderWrittenUNIX),
-          },
-        });
-
-        expect(store.get(`users/${UID}`).subscription.status, 'a same-second event is a follow-up, not a redelivery').toBe('cancelled');
+    const { store } = await runTrigger({
+      uid: UID,
+      orderId: ORDER_ID,
+      resourceId: RESOURCE_ID,
+      eventId: '_test-ordering-tie',
+      eventType: 'customer.subscription.deleted',
+      receivedUNIX: orderWrittenUNIX,
+      payload: { ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID }), status: 'canceled' },
+      seed: {
+        [`users/${UID}`]: existingUser(),
+        [`payments-orders/${ORDER_ID}`]: existingOrder(orderWrittenUNIX),
       },
-    },
+    });
 
-    {
-      name: 'an-event-with-no-order-says-the-guard-could-not-run',
+    assert.strictEqual(store.get(`users/${UID}`).subscription.status, 'cancelled', 'a same-second event is a follow-up, not a redelivery');
+  });
 
-      async run() {
-        // The clock keys on the order. Without one there is nothing to compare
-        // against, so the event is applied unguarded — and the warning is the
-        // only thing that makes that window visible to a human.
-        const { store, logs } = await runTrigger({
-          uid: UID,
-          orderId: null,
-          resourceId: RESOURCE_ID,
-          eventId: '_test-ordering-no-order',
-          payload: { ...subscriptionPayload({ uid: UID, orderId: null, resourceId: RESOURCE_ID }), metadata: { uid: UID } },
-          seed: { [`users/${UID}`]: existingUser() },
-        });
+  test('an-event-with-no-order-says-the-guard-could-not-run', async () => {
+    // The clock keys on the order. Without one there is nothing to compare
+    // against, so the event is applied unguarded, and the warning is the
+    // only thing that makes that window visible to a human.
+    const { store, logs } = await runTrigger({
+      uid: UID,
+      orderId: null,
+      resourceId: RESOURCE_ID,
+      eventId: '_test-ordering-no-order',
+      payload: { ...subscriptionPayload({ uid: UID, orderId: null, resourceId: RESOURCE_ID }), metadata: { uid: UID } },
+      seed: { [`users/${UID}`]: existingUser() },
+    });
 
-        expect(logs.some((line) => line.includes('the staleness guard cannot run')), `an unguarded event must announce itself, got: ${logs.join(' | ')}`).toBeTruthy();
-        expect(store.get(`payments-webhooks/_test-ordering-no-order`).status, 'and it is still processed — an unguarded event is not a refused one').toBe('completed');
+    assert.ok(logs.some((line) => line.includes('the staleness guard cannot run')), `an unguarded event must announce itself, got: ${logs.join(' | ')}`);
+    assert.strictEqual(store.get(`payments-webhooks/_test-ordering-no-order`).status, 'completed', 'and it is still processed: an unguarded event is not a refused one');
+  });
+
+  test('an-unknown-event-category-fails-loudly-and-writes-nothing', async () => {
+    // Every category that reaches here came from a provider's own parser, so
+    // one the pipeline does not know is a parser fault. It must not guess a
+    // branch: the doc fails, the retry sweep gets it, and a human sees it.
+    const { store, logs } = await runTrigger({
+      uid: UID,
+      orderId: ORDER_ID,
+      resourceId: RESOURCE_ID,
+      eventId: '_test-ordering-unknown-category',
+      category: 'donation',
+      seed: { [`users/${UID}`]: existingUser() },
+    });
+
+    const webhook = store.get(`payments-webhooks/_test-ordering-unknown-category`);
+
+    assert.strictEqual(webhook.status, 'failed', 'an unknown category fails rather than picking a branch');
+    assert.ok(webhook.error.includes('Unknown event category'), `the error names what went wrong, got: ${webhook.error}`);
+    assert.strictEqual(webhook.retryCount, 1, 'and it enters the retry ladder like any other failure');
+    assert.ok(!store.get(`payments-orders/${ORDER_ID}`), 'nothing is written for an event nothing could interpret');
+    assert.ok(logs.some((line) => line.includes('Unknown event category')), 'the failure is logged');
+  });
+
+  test('an-event-with-no-category-fails-before-it-loads-a-library', async () => {
+    // The route drops a categoryless event at the door, so one arriving here
+    // means something wrote the doc directly, and the pipeline still refuses it.
+    const { store } = await runTrigger({
+      uid: UID,
+      orderId: ORDER_ID,
+      resourceId: RESOURCE_ID,
+      eventId: '_test-ordering-no-category',
+      category: null,
+      seed: { [`users/${UID}`]: existingUser() },
+    });
+
+    const webhook = store.get(`payments-webhooks/_test-ordering-no-category`);
+
+    assert.strictEqual(webhook.status, 'failed', 'a categoryless event cannot be processed');
+    assert.ok(webhook.error.includes('no category'), `the error names what is missing, got: ${webhook.error}`);
+  });
+
+  test('a-payment-method-update-refreshes-state-and-emails-nobody', async () => {
+    // The expiring-card round trip: a portal card update sends
+    // `customer.subscription.updated` with the subscription unchanged. The
+    // pipeline must re-write the state and detect NO transition: every rule in
+    // the table describes money or access moving, and neither did.
+    const orderWrittenUNIX = nowUNIX() - 600;
+
+    const { store } = await runTrigger({
+      uid: UID,
+      orderId: ORDER_ID,
+      resourceId: RESOURCE_ID,
+      eventId: '_test-ordering-payment-method',
+      eventType: 'customer.subscription.updated',
+      payload: {
+        ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID }),
+        default_payment_method: 'pm_test_new_card',
       },
-    },
-
-    {
-      name: 'an-unknown-event-category-fails-loudly-and-writes-nothing',
-
-      async run() {
-        // Every category that reaches here came from a provider's own parser, so
-        // one the pipeline does not know is a parser fault. It must not guess a
-        // branch: the doc fails, the retry sweep gets it, and a human sees it.
-        const { store, logs } = await runTrigger({
-          uid: UID,
-          orderId: ORDER_ID,
-          resourceId: RESOURCE_ID,
-          eventId: '_test-ordering-unknown-category',
-          category: 'donation',
-          seed: { [`users/${UID}`]: existingUser() },
-        });
-
-        const webhook = store.get(`payments-webhooks/_test-ordering-unknown-category`);
-
-        expect(webhook.status, 'an unknown category fails rather than picking a branch').toBe('failed');
-        expect(webhook.error.includes('Unknown event category'), `the error names what went wrong, got: ${webhook.error}`).toBeTruthy();
-        expect(webhook.retryCount, 'and it enters the retry ladder like any other failure').toBe(1);
-        expect(!store.get(`payments-orders/${ORDER_ID}`), 'nothing is written for an event nothing could interpret').toBeTruthy();
-        expect(logs.some((line) => line.includes('Unknown event category')), 'the failure is logged').toBeTruthy();
+      seed: {
+        [`users/${UID}`]: existingUser(),
+        [`payments-orders/${ORDER_ID}`]: existingOrder(orderWrittenUNIX),
       },
-    },
+    });
 
-    {
-      name: 'an-event-with-no-category-fails-before-it-loads-a-library',
+    const webhook = store.get(`payments-webhooks/_test-ordering-payment-method`);
+    const user = store.get(`users/${UID}`);
 
-      async run() {
-        // The route drops a categoryless event at the door, so one arriving here
-        // means something wrote the doc directly — the pipeline still refuses it.
-        const { store } = await runTrigger({
-          uid: UID,
-          orderId: ORDER_ID,
-          resourceId: RESOURCE_ID,
-          eventId: '_test-ordering-no-category',
-          category: null,
-          seed: { [`users/${UID}`]: existingUser() },
-        });
+    assert.strictEqual(webhook.status, 'completed', 'the event is processed, not ignored');
+    assert.strictEqual(webhook.transition, null, 'a new card is not a transition: nothing about the subscription changed');
+    assert.strictEqual(user.subscription.status, 'active', 'the subscriber stays active across a card change');
+    assert.strictEqual(user.subscription.product.id, 'premium', 'and keeps their plan');
+    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`).unified.status, 'active', 'the order mirrors the refreshed state');
+    assert.strictEqual(store.get(`payments-intents/${ORDER_ID}`).status, 'completed', 'and the intent is closed out with it');
+  });
 
-        const webhook = store.get(`payments-webhooks/_test-ordering-no-category`);
-
-        expect(webhook.status, 'a categoryless event cannot be processed').toBe('failed');
-        expect(webhook.error.includes('no category'), `the error names what is missing, got: ${webhook.error}`).toBeTruthy();
+  test('a-redelivered-completion-writes-state-again-but-emails-once', async () => {
+    // Idempotency at the pipeline, not just the door: the route reclaims a
+    // failed doc, so the trigger can legitimately see one event twice. The
+    // state write is idempotent by construction (same resource, same answer);
+    // the EMAIL is not, so the one-time side suppresses on the second pass.
+    const { store } = await runTrigger({
+      uid: UID,
+      orderId: ORDER_ID,
+      resourceId: RESOURCE_ID,
+      eventId: '_test-ordering-redelivered',
+      eventType: 'checkout.session.completed',
+      category: 'one-time',
+      resourceType: 'session',
+      previouslyCompleted: true,
+      payload: {
+        id: RESOURCE_ID,
+        object: 'checkout.session',
+        mode: 'payment',
+        status: 'complete',
+        amount_total: 499,
+        currency: 'usd',
+        metadata: { uid: UID, orderId: ORDER_ID, productId: 'premium' },
       },
-    },
-
-    {
-      name: 'a-payment-method-update-refreshes-state-and-emails-nobody',
-
-      async run() {
-        // The expiring-card round trip. A customer updates their card in the
-        // portal and the provider sends `customer.subscription.updated` — the
-        // subscription is identical on both sides of it. The pipeline must
-        // re-write the state (the card is what changed, and the portal is the
-        // only place that knows) and detect NO transition: every rule in the
-        // table describes money or access moving, and neither did.
-        const orderWrittenUNIX = nowUNIX() - 600;
-
-        const { store } = await runTrigger({
-          uid: UID,
-          orderId: ORDER_ID,
-          resourceId: RESOURCE_ID,
-          eventId: '_test-ordering-payment-method',
-          eventType: 'customer.subscription.updated',
-          payload: {
-            ...subscriptionPayload({ uid: UID, orderId: ORDER_ID, resourceId: RESOURCE_ID }),
-            default_payment_method: 'pm_test_new_card',
-          },
-          seed: {
-            [`users/${UID}`]: existingUser(),
-            [`payments-orders/${ORDER_ID}`]: existingOrder(orderWrittenUNIX),
-          },
-        });
-
-        const webhook = store.get(`payments-webhooks/_test-ordering-payment-method`);
-        const user = store.get(`users/${UID}`);
-
-        expect(webhook.status, 'the event is processed, not ignored').toBe('completed');
-        expect(webhook.transition, 'a new card is not a transition — nothing about the subscription changed').toBe(null);
-        expect(user.subscription.status, 'the subscriber stays active across a card change').toBe('active');
-        expect(user.subscription.product.id, 'and keeps their plan').toBe('premium');
-        expect(store.get(`payments-orders/${ORDER_ID}`).unified.status, 'the order mirrors the refreshed state').toBe('active');
-        expect(store.get(`payments-intents/${ORDER_ID}`).status, 'and the intent is closed out with it').toBe('completed');
+      seed: {
+        [`users/${UID}`]: existingUser(),
+        [`payments-orders/${ORDER_ID}`]: { ...existingOrder(nowUNIX() - 600), type: 'one-time' },
       },
-    },
+    });
 
-    {
-      name: 'a-redelivered-completion-writes-state-again-but-emails-once',
+    const webhook = store.get(`payments-webhooks/_test-ordering-redelivered`);
 
-      async run() {
-        // Idempotency at the pipeline, not just the door: the route reclaims a
-        // failed doc, so the trigger can legitimately see one event twice. The
-        // state write is idempotent by construction (same resource, same answer);
-        // the EMAIL is not, so the one-time side suppresses on the second pass.
-        const { store } = await runTrigger({
-          uid: UID,
-          orderId: ORDER_ID,
-          resourceId: RESOURCE_ID,
-          eventId: '_test-ordering-redelivered',
-          eventType: 'checkout.session.completed',
-          category: 'one-time',
-          resourceType: 'session',
-          previouslyCompleted: true,
-          payload: {
-            id: RESOURCE_ID,
-            object: 'checkout.session',
-            mode: 'payment',
-            status: 'complete',
-            amount_total: 499,
-            currency: 'usd',
-            metadata: { uid: UID, orderId: ORDER_ID, productId: 'premium' },
-          },
-          seed: {
-            [`users/${UID}`]: existingUser(),
-            [`payments-orders/${ORDER_ID}`]: { ...existingOrder(nowUNIX() - 600), type: 'one-time' },
-          },
-        });
-
-        const webhook = store.get(`payments-webhooks/_test-ordering-redelivered`);
-
-        expect(webhook.status, 'a redelivery is acknowledged like any other pass').toBe('completed');
-        expect(webhook.transition, 'and dispatches nothing — the confirmation email already went out on the first pass').toBe(null);
-      },
-    },
-  ],
+    assert.strictEqual(webhook.status, 'completed', 'a redelivery is acknowledged like any other pass');
+    assert.strictEqual(webhook.transition, null, 'and dispatches nothing: the confirmation email already went out on the first pass');
+  });
 });

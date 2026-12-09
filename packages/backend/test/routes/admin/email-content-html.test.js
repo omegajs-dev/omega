@@ -12,47 +12,36 @@
  * The policy itself is unit-tested in test/email/content-html-policy.test.js.
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Admin send email — data.content.html boundary (route)',
-  type: 'group',
-  tests: [
-    {
-      name: 'content-html-rejected',
-      auth: 'admin',
-      timeout: 15000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertError } = require('@omega.js/backend/test');
+describe('Admin send email — data.content.html boundary (route)', () => {
+  test('content-html-rejected', async () => {
+    const { config } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/admin/email', {
+      subject: 'Raw HTML probe',
+      to: [{ email: `_test-receiver@${config.domain}` }],
+      copy: false,
+      data: { content: { html: '<img src=x onerror="alert(1)">' } },
+    });
 
-      async run({ http, expect, config }) {
-        const response = await http.post('omega/admin/email', {
-          subject: 'Raw HTML probe',
-          to: [{ email: `_test-receiver@${config.domain}` }],
-          copy: false,
-          data: { content: { html: '<img src=x onerror="alert(1)">' } },
-        });
+    assertError(response, 400, 'data.content.html should be rejected with a 400');
+  });
 
-        expect(response, 'data.content.html should be rejected with a 400').toBeError(400);
-      },
-    },
+  test('content-html-rejection-names-the-field', async () => {
+    const { config } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/admin/email', {
+      subject: 'Raw HTML probe',
+      to: [{ email: `_test-receiver@${config.domain}` }],
+      copy: false,
+      data: { content: { html: '<p>x</p>' } },
+    });
 
-    {
-      name: 'content-html-rejection-names-the-field',
-      auth: 'admin',
-      timeout: 15000,
+    assertError(response, 400, 'data.content.html should be rejected with a 400');
 
-      async run({ http, expect, config }) {
-        const response = await http.post('omega/admin/email', {
-          subject: 'Raw HTML probe',
-          to: [{ email: `_test-receiver@${config.domain}` }],
-          copy: false,
-          data: { content: { html: '<p>x</p>' } },
-        });
+    const message = String(response.error || '');
 
-        expect(response, 'data.content.html should be rejected with a 400').toBeError(400);
-
-        const message = String(response.error || '');
-
-        expect(message.includes('data.content.html'), `Rejection should name the field, got: ${message}`).toBeTruthy();
-      },
-    },
-  ],
+    assert.ok(message.includes('data.content.html'), `Rejection should name the field, got: ${message}`);
+  });
 });

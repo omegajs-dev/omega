@@ -16,13 +16,12 @@
  * The sale fixture is PayPal's v1 `Sale` resource as GET /v1/payments/sale/{id}
  * answers it (`state`, `parent_payment`, `transaction_fee`, HATEOAS links, and
  * no custom_id — a v1 sale never carries one).
- *
- * Run: npx omega test backend:helpers/payment/paypal/fetch-sale
  */
 const PayPal = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
 
 const FIXTURE_SALE_REFUNDED = require('../../../fixtures/paypal/sale-refunded.json');
-const defineCases = require('../../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const SALE_ID = FIXTURE_SALE_REFUNDED.id;
 const PARENT_PAYMENT_ID = FIXTURE_SALE_REFUNDED.parent_payment;
@@ -72,112 +71,92 @@ function parentPayment(custom) {
   };
 }
 
-module.exports = defineCases({
-  description: 'PayPal fetchResource() sale retrieval',
-  type: 'group',
+describe('PayPal fetchResource() sale retrieval', () => {
+  test('retrieves-the-sale', async () => {
+    const calls = [];
+    const responses = {
+      [`/v1/payments/sale/${SALE_ID}`]: { ...FIXTURE_SALE_REFUNDED, custom_id: CUSTOM_ID },
+    };
 
-  tests: [
-    {
-      name: 'retrieves-the-sale',
-      async run({ expect }) {
-        const calls = [];
-        const responses = {
-          [`/v1/payments/sale/${SALE_ID}`]: { ...FIXTURE_SALE_REFUNDED, custom_id: CUSTOM_ID },
-        };
+    const resource = await withPayPalRequest(requestReturning(responses, calls), () => {
+      return PayPal.fetchResource('sale', SALE_ID, {});
+    });
 
-        const resource = await withPayPalRequest(requestReturning(responses, calls), () => {
-          return PayPal.fetchResource('sale', SALE_ID, {});
-        });
+    assert.strictEqual(resource.id, SALE_ID, 'The sale itself is the resource');
+    assert.strictEqual(resource.state, 'refunded', 'The live sale state comes through');
+    assert.strictEqual(calls.length, 1, 'The sale should be fetched once');
+    assert.strictEqual(calls[0], `/v1/payments/sale/${SALE_ID}`, 'The fetch should name the sale');
+  });
 
-        expect(resource.id, 'The sale itself is the resource').toBe(SALE_ID);
-        expect(resource.state, 'The live sale state comes through').toBe('refunded');
-        expect(calls.length, 'The sale should be fetched once').toBe(1);
-        expect(calls[0], 'The fetch should name the sale').toBe(`/v1/payments/sale/${SALE_ID}`);
-      },
-    },
+  test('folds-the-parent-payment-custom-id-onto-the-sale', async () => {
+    // The fixture is a real v1 sale: it carries no custom_id at all, so the
+    // payment behind it is the only place uid/orderId/productId live
+    const calls = [];
+    const responses = {
+      [`/v1/payments/sale/${SALE_ID}`]: FIXTURE_SALE_REFUNDED,
+      [`/v1/payments/payment/${PARENT_PAYMENT_ID}`]: parentPayment(CUSTOM_ID),
+    };
 
-    {
-      name: 'folds-the-parent-payment-custom-id-onto-the-sale',
-      async run({ expect }) {
-        // The fixture is a real v1 sale: it carries no custom_id at all, so the
-        // payment behind it is the only place uid/orderId/productId live
-        const calls = [];
-        const responses = {
-          [`/v1/payments/sale/${SALE_ID}`]: FIXTURE_SALE_REFUNDED,
-          [`/v1/payments/payment/${PARENT_PAYMENT_ID}`]: parentPayment(CUSTOM_ID),
-        };
+    const resource = await withPayPalRequest(requestReturning(responses, calls), () => {
+      return PayPal.fetchResource('sale', SALE_ID, {});
+    });
 
-        const resource = await withPayPalRequest(requestReturning(responses, calls), () => {
-          return PayPal.fetchResource('sale', SALE_ID, {});
-        });
+    assert.strictEqual(calls[1], `/v1/payments/payment/${PARENT_PAYMENT_ID}`, 'The parent payment should be fetched for the identifiers');
+    assert.strictEqual(PayPal.getUid(resource), 'test-user-123', 'The uid should resolve from the parent payment');
+    assert.strictEqual(PayPal.getOrderId(resource), 'ord-test-456', 'The orderId should resolve from the parent payment');
+    assert.strictEqual(PayPal.toUnifiedOneTime(resource, {}).product.id, 'credits-100', 'The productId should resolve from the parent payment');
+  });
 
-        expect(calls[1], 'The parent payment should be fetched for the identifiers').toBe(`/v1/payments/payment/${PARENT_PAYMENT_ID}`);
-        expect(PayPal.getUid(resource), 'The uid should resolve from the parent payment').toBe('test-user-123');
-        expect(PayPal.getOrderId(resource), 'The orderId should resolve from the parent payment').toBe('ord-test-456');
-        expect(PayPal.toUnifiedOneTime(resource, {}).product.id, 'The productId should resolve from the parent payment').toBe('credits-100');
-      },
-    },
+  test('the-sale-own-custom-id-wins', async () => {
+    const calls = [];
+    const responses = {
+      [`/v1/payments/sale/${SALE_ID}`]: { ...FIXTURE_SALE_REFUNDED, custom_id: CUSTOM_ID },
+      [`/v1/payments/payment/${PARENT_PAYMENT_ID}`]: parentPayment('uid:stale-user,orderId:ord-stale'),
+    };
 
-    {
-      name: 'the-sale-own-custom-id-wins',
-      async run({ expect }) {
-        const calls = [];
-        const responses = {
-          [`/v1/payments/sale/${SALE_ID}`]: { ...FIXTURE_SALE_REFUNDED, custom_id: CUSTOM_ID },
-          [`/v1/payments/payment/${PARENT_PAYMENT_ID}`]: parentPayment('uid:stale-user,orderId:ord-stale'),
-        };
+    const resource = await withPayPalRequest(requestReturning(responses, calls), () => {
+      return PayPal.fetchResource('sale', SALE_ID, {});
+    });
 
-        const resource = await withPayPalRequest(requestReturning(responses, calls), () => {
-          return PayPal.fetchResource('sale', SALE_ID, {});
-        });
+    assert.strictEqual(PayPal.getUid(resource), 'test-user-123', 'The sale is the newer record of the two');
+    assert.strictEqual(calls.length, 1, 'A sale that names its own custom_id needs no second call');
+  });
 
-        expect(PayPal.getUid(resource), 'The sale is the newer record of the two').toBe('test-user-123');
-        expect(calls.length, 'A sale that names its own custom_id needs no second call').toBe(1);
-      },
-    },
+  test('an-unreadable-parent-payment-still-returns-the-live-sale', async () => {
+    // The identifiers are best-effort: losing them must not throw away the
+    // fresh sale and demote the whole event to the stale payload
+    const calls = [];
+    const responses = {
+      [`/v1/payments/sale/${SALE_ID}`]: FIXTURE_SALE_REFUNDED,
+    };
 
-    {
-      name: 'an-unreadable-parent-payment-still-returns-the-live-sale',
-      async run({ expect }) {
-        // The identifiers are best-effort: losing them must not throw away the
-        // fresh sale and demote the whole event to the stale payload
-        const calls = [];
-        const responses = {
-          [`/v1/payments/sale/${SALE_ID}`]: FIXTURE_SALE_REFUNDED,
-        };
+    const resource = await withPayPalRequest(requestReturning(responses, calls), () => {
+      return PayPal.fetchResource('sale', SALE_ID, {});
+    });
 
-        const resource = await withPayPalRequest(requestReturning(responses, calls), () => {
-          return PayPal.fetchResource('sale', SALE_ID, {});
-        });
+    assert.strictEqual(resource.id, SALE_ID, 'The live sale still comes through');
+    assert.strictEqual(PayPal.getUid(resource), null, 'No identifiers were folded, so the pipeline resolves them elsewhere');
+    assert.strictEqual(calls.length, 2, 'The parent payment was attempted');
+  });
 
-        expect(resource.id, 'The live sale still comes through').toBe(SALE_ID);
-        expect(PayPal.getUid(resource), 'No identifiers were folded, so the pipeline resolves them elsewhere').toBe(null);
-        expect(calls.length, 'The parent payment was attempted').toBe(2);
-      },
-    },
+  test('a-failed-fetch-throws-rather-than-answering-with-the-payload', async () => {
+    // The sale the pipeline acts on is the one PayPal answered with. A fetch
+    // that fails has no answer to give.
+    let threw = null;
 
-    {
-      name: 'a-failed-fetch-throws-rather-than-answering-with-the-payload',
-      async run({ expect }) {
-        // The sale the pipeline acts on is the one PayPal answered with. A fetch
-        // that fails has no answer to give ([#506]).
-        let threw = null;
+    try {
+      await withPayPalRequest(
+        async () => {
+          throw new Error('PayPal API unreachable');
+        },
+        () => PayPal.fetchResource('sale', SALE_ID, {}),
+      );
+    } catch (e) {
+      threw = e;
+    }
 
-        try {
-          await withPayPalRequest(
-            async () => {
-              throw new Error('PayPal API unreachable');
-            },
-            () => PayPal.fetchResource('sale', SALE_ID, {}),
-          );
-        } catch (e) {
-          threw = e;
-        }
-
-        expect(threw, 'A failed fetch must throw').toBeTruthy();
-        expect(threw.notFound, 'An unreachable PayPal is transient, not a sale that does not exist').toBe(false);
-        expect(threw.message, 'The failure says the lookup never got an answer').toMatch(/could not be reached/);
-      },
-    },
-  ],
+    assert.ok(threw, 'A failed fetch must throw');
+    assert.strictEqual(threw.notFound, false, 'An unreachable PayPal is transient, not a sale that does not exist');
+    assert.match(threw.message, /could not be reached/, 'The failure says the lookup never got an answer');
+  });
 });

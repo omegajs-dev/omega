@@ -1,8 +1,6 @@
 /**
  * Test: helpers/safe-compare.js — constant-time secret comparison
  *
- * Run: npx omega test backend:helpers/safe-compare
- *
  * safeCompare is the ONE door every secret check goes through (admin keys,
  * webhook keys). Two contracts:
  *   - Correctness: true ONLY for two identical non-empty strings. Anything
@@ -13,102 +11,67 @@
  *     without throwing (timingSafeEqual itself rejects unequal buffers).
  */
 const safeCompare = require('../../dist/omega/helpers/safe-compare.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
-module.exports = defineCases({
-  description: 'safeCompare() constant-time secret comparison',
-  type: 'group',
+describe('safeCompare() constant-time secret comparison', () => {
+  // ─── Equality ───
+  test('identical-strings-match', async () => {
+    assert.strictEqual(safeCompare('sk_live_abc123', 'sk_live_abc123'), true);
+    assert.strictEqual(safeCompare('a', 'a'), true);
+  });
 
-  tests: [
-    // ─── Equality ───
+  test('different-strings-do-not-match', async () => {
+    assert.strictEqual(safeCompare('sk_live_abc123', 'sk_live_abc124'), false);
+    assert.strictEqual(safeCompare('a', 'b'), false);
+  });
 
-    {
-      name: 'identical-strings-match',
-      async run({ expect }) {
-        expect(safeCompare('sk_live_abc123', 'sk_live_abc123')).toBe(true);
-        expect(safeCompare('a', 'a')).toBe(true);
-      },
-    },
+  test('comparison-is-case-and-whitespace-sensitive', async () => {
+    assert.strictEqual(safeCompare('Secret', 'secret'), false);
+    assert.strictEqual(safeCompare('secret ', 'secret'), false);
+    assert.strictEqual(safeCompare('\nsecret', 'secret'), false);
+  });
 
-    {
-      name: 'different-strings-do-not-match',
-      async run({ expect }) {
-        expect(safeCompare('sk_live_abc123', 'sk_live_abc124')).toBe(false);
-        expect(safeCompare('a', 'b')).toBe(false);
-      },
-    },
+  // ─── The length hazard: the digest is what makes this safe ───
+  test('different-lengths-return-false-without-throwing', async () => {
+    // A raw timingSafeEqual on these buffers would throw.
+    assert.strictEqual(safeCompare('short', 'a-much-longer-secret-value'), false);
+    assert.strictEqual(safeCompare('a-much-longer-secret-value', 'short'), false);
+    assert.strictEqual(safeCompare('prefix', 'prefix-and-more'), false);
+  });
 
-    {
-      name: 'comparison-is-case-and-whitespace-sensitive',
-      async run({ expect }) {
-        expect(safeCompare('Secret', 'secret')).toBe(false);
-        expect(safeCompare('secret ', 'secret')).toBe(false);
-        expect(safeCompare('\nsecret', 'secret')).toBe(false);
-      },
-    },
+  test('a-matching-prefix-is-still-false', async () => {
+    assert.strictEqual(safeCompare('sk_live_', 'sk_live_abc123'), false);
+    assert.strictEqual(safeCompare('sk_live_abc123', 'sk_live_'), false);
+  });
 
-    // ─── The length hazard: the digest is what makes this safe ───
+  // ─── Absent / empty / wrong-type: the missing-env-var hazard ───
+  test('empty-strings-never-match-even-each-other', async () => {
+    assert.strictEqual(safeCompare('', ''), false);
+    assert.strictEqual(safeCompare('', 'secret'), false);
+    assert.strictEqual(safeCompare('secret', ''), false);
+  });
 
-    {
-      name: 'different-lengths-return-false-without-throwing',
-      async run({ expect }) {
-        // A raw timingSafeEqual on these buffers would throw.
-        expect(safeCompare('short', 'a-much-longer-secret-value')).toBe(false);
-        expect(safeCompare('a-much-longer-secret-value', 'short')).toBe(false);
-        expect(safeCompare('prefix', 'prefix-and-more')).toBe(false);
-      },
-    },
+  test('undefined-and-null-never-match', async () => {
+    assert.strictEqual(safeCompare(undefined, undefined), false);
+    assert.strictEqual(safeCompare(null, null), false);
+    assert.strictEqual(safeCompare(undefined, 'secret'), false);
+    assert.strictEqual(safeCompare('secret', undefined), false);
+    assert.strictEqual(safeCompare(null, 'secret'), false);
+  });
 
-    {
-      name: 'a-matching-prefix-is-still-false',
-      async run({ expect }) {
-        expect(safeCompare('sk_live_', 'sk_live_abc123')).toBe(false);
-        expect(safeCompare('sk_live_abc123', 'sk_live_')).toBe(false);
-      },
-    },
+  test('non-string-inputs-never-match', async () => {
+    assert.strictEqual(safeCompare(123, 123), false);
+    assert.strictEqual(safeCompare('123', 123), false);
+    assert.strictEqual(safeCompare(true, true), false);
+    assert.strictEqual(safeCompare({}, {}), false);
+    assert.strictEqual(safeCompare(['a'], ['a']), false);
+    assert.strictEqual(safeCompare(Buffer.from('secret'), 'secret'), false);
+  });
 
-    // ─── Absent / empty / wrong-type: the missing-env-var hazard ───
-
-    {
-      name: 'empty-strings-never-match-even-each-other',
-      async run({ expect }) {
-        expect(safeCompare('', '')).toBe(false);
-        expect(safeCompare('', 'secret')).toBe(false);
-        expect(safeCompare('secret', '')).toBe(false);
-      },
-    },
-
-    {
-      name: 'undefined-and-null-never-match',
-      async run({ expect }) {
-        expect(safeCompare(undefined, undefined)).toBe(false);
-        expect(safeCompare(null, null)).toBe(false);
-        expect(safeCompare(undefined, 'secret')).toBe(false);
-        expect(safeCompare('secret', undefined)).toBe(false);
-        expect(safeCompare(null, 'secret')).toBe(false);
-      },
-    },
-
-    {
-      name: 'non-string-inputs-never-match',
-      async run({ expect }) {
-        expect(safeCompare(123, 123)).toBe(false);
-        expect(safeCompare('123', 123)).toBe(false);
-        expect(safeCompare(true, true)).toBe(false);
-        expect(safeCompare({}, {})).toBe(false);
-        expect(safeCompare(['a'], ['a'])).toBe(false);
-        expect(safeCompare(Buffer.from('secret'), 'secret')).toBe(false);
-      },
-    },
-
-    // ─── Unicode: the digest works on bytes, not code units ───
-
-    {
-      name: 'unicode-secrets-compare-correctly',
-      async run({ expect }) {
-        expect(safeCompare('sécret-🔑', 'sécret-🔑')).toBe(true);
-        expect(safeCompare('sécret-🔑', 'secret-🔑')).toBe(false);
-      },
-    },
-  ],
+  // ─── Unicode: the digest works on bytes, not code units ───
+  test('unicode-secrets-compare-correctly', async () => {
+    assert.strictEqual(safeCompare('sécret-🔑', 'sécret-🔑'), true);
+    assert.strictEqual(safeCompare('sécret-🔑', 'secret-🔑'), false);
+  });
 });

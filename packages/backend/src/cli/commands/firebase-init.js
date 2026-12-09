@@ -1,6 +1,7 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
+const { pointAtEmulator } = require('../../test/emulator-admin.js');
 
 /**
  * Initialize firebase-admin for CLI commands.
@@ -8,13 +9,24 @@ const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
  * @param {object} options
  * @param {string} options.firebaseProjectPath - Project root (from main.firebaseProjectPath)
  * @param {boolean} options.emulator - Whether to target the local emulator
- * @returns {{ admin: object, projectId: string }}
+ * @returns {Promise<{ admin: object, projectId: string }>}
  */
-function initFirebase({ firebaseProjectPath, emulator }) {
+async function initFirebase({ firebaseProjectPath, emulator }) {
   // Load the .env cascade so env vars like GCLOUD_PROJECT are available
   require('@omega.js/config').loadEnv(firebaseProjectPath);
 
-  // Resolve firebase-admin the way Node does from the target root — deps live
+  if (emulator) {
+    // N7: a running emulator's published map wins (it may have bumped);
+    // otherwise firebase.json/classic values.
+    const { readPortsFile } = require('@omega.js/config');
+    const emulatorPorts = { ...loadEmulatorPorts(firebaseProjectPath), ...(readPortsFile(firebaseProjectPath) || {}) };
+    const projectId = resolveProjectId(firebaseProjectPath);
+
+    // An app of emulatorAdmin's own: one already open in this process may be bound to the live project
+    return { admin: await pointAtEmulator(projectId, emulatorPorts), projectId };
+  }
+
+  // Resolve firebase-admin the way Node does from the target root: deps live
   // on the ONE target manifest (src/dist pillar) and hoist to the target/brand/
   // monorepo node_modules; a legacy dist/node_modules still resolves too.
   const { createRequire } = require('node:module');
@@ -24,25 +36,6 @@ function initFirebase({ firebaseProjectPath, emulator }) {
   // Already initialized
   if (admin.apps.length > 0) {
     const projectId = admin.apps[0].options.projectId || 'unknown';
-    return { admin, projectId };
-  }
-
-  if (emulator) {
-    // N7: a running emulator's published map wins (it may have bumped);
-    // otherwise firebase.json/classic values.
-    const { readPortsFile } = require('@omega.js/config');
-    const emulatorPorts = { ...loadEmulatorPorts(firebaseProjectPath), ...(readPortsFile(firebaseProjectPath) || {}) };
-
-    // Set emulator env vars so firebase-admin connects to emulator
-    process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST
-      || `127.0.0.1:${emulatorPorts.firestore}`;
-    process.env.FIREBASE_AUTH_EMULATOR_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST
-      || `127.0.0.1:${emulatorPorts.auth}`;
-
-    const projectId = resolveProjectId(firebaseProjectPath);
-
-    admin.initializeApp({ projectId });
-
     return { admin, projectId };
   }
 

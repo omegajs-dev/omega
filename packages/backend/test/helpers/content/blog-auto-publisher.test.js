@@ -4,480 +4,398 @@
  * source type detection, Firestore tracking, hash determinism, and the
  * unified pick/fallback resolution.
  *
- * Run: npx omega test helpers/content/blog-auto-publisher
- *
  * Pure-function tests for exported utilities (contentSourceHash, isURL). Feed
  * processing and Firestore tracking tests run against the real emulator.
  */
 const path = require('path');
 const resolverPath = path.resolve(__dirname, '../../../dist/omega/libraries/content/source-resolver.js');
 const { contentSourceHash, isURL } = require(resolverPath);
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator } = require('@omega.js/backend/test');
 const Context = require('../../../dist/omega/context.js');
 
-module.exports = defineCases({
-  description: 'content/blog-auto-publisher',
-  type: 'group',
+describe('content/blog-auto-publisher', () => {
+  // ============================
+  // SOURCE TYPE DETECTION (isURL)
+  // ============================
+  test('isURL-detects-http-url', async () => {
+    assert.strictEqual(isURL('https://example.com/page'), true);
+    assert.strictEqual(isURL('http://example.com'), true);
+  });
 
-  tests: [
-    // ============================
-    // SOURCE TYPE DETECTION (isURL)
-    // ============================
-    {
-      name: 'isURL-detects-http-url',
-      async run({ expect }) {
-        expect(isURL('https://example.com/page')).toBe(true);
-        expect(isURL('http://example.com')).toBe(true);
-      },
-    },
+  test('isURL-rejects-non-urls', async () => {
+    assert.strictEqual(isURL('$brand'), false);
+    assert.strictEqual(isURL('Write about AI'), false);
+    assert.strictEqual(isURL('$feed:https://example.com/feed'), false);
+  });
 
-    {
-      name: 'isURL-rejects-non-urls',
-      async run({ expect }) {
-        expect(isURL('$brand')).toBe(false);
-        expect(isURL('Write about AI')).toBe(false);
-        expect(isURL('$feed:https://example.com/feed')).toBe(false);
-      },
-    },
+  test('isURL-rejects-colon-prefixed-text-and-non-http-schemes', async () => {
+    // "AI:" parses as a URL scheme via new URL(), but these are text seeds,
+    // not URLs, and must NOT be fetched (the fetch fails and the seed is
+    // silently lost)
+    assert.strictEqual(isURL('AI: the future of work'), false);
+    assert.strictEqual(isURL('Growth: 10 tactics for creators'), false);
+    assert.strictEqual(isURL('mailto:someone@example.com'), false);
+    assert.strictEqual(isURL('ftp://example.com/file'), false);
+  });
 
-    {
-      name: 'isURL-rejects-colon-prefixed-text-and-non-http-schemes',
-      async run({ expect }) {
-        // "AI:" parses as a URL scheme via new URL() — these are text seeds,
-        // not URLs, and must NOT be fetched (the fetch fails and the seed is
-        // silently lost)
-        expect(isURL('AI: the future of work')).toBe(false);
-        expect(isURL('Growth: 10 tactics for creators')).toBe(false);
-        expect(isURL('mailto:someone@example.com')).toBe(false);
-        expect(isURL('ftp://example.com/file')).toBe(false);
-      },
-    },
+  test('isURL-rejects-empty-and-null', async () => {
+    assert.strictEqual(isURL(''), false);
+    assert.strictEqual(isURL(null), false);
+    assert.strictEqual(isURL(undefined), false);
+  });
 
-    {
-      name: 'isURL-rejects-empty-and-null',
-      async run({ expect }) {
-        expect(isURL('')).toBe(false);
-        expect(isURL(null)).toBe(false);
-        expect(isURL(undefined)).toBe(false);
-      },
-    },
+  // ============================
+  // $feed: PREFIX DETECTION
+  // ============================
+  test('feed-prefix-detected-correctly', async () => {
+    const source = '$feed:https://techcrunch.com/feed/';
+    assert.strictEqual(source.startsWith('$feed:'), true, '$feed: prefix detected');
 
-    // ============================
-    // $feed: PREFIX DETECTION
-    // ============================
-    {
-      name: 'feed-prefix-detected-correctly',
-      async run({ expect }) {
-        const source = '$feed:https://techcrunch.com/feed/';
-        expect(source.startsWith('$feed:'), '$feed: prefix detected').toBe(true);
+    const feedUrl = source.slice('$feed:'.length);
+    assert.strictEqual(feedUrl, 'https://techcrunch.com/feed/', 'URL extracted after prefix');
+  });
 
-        const feedUrl = source.slice('$feed:'.length);
-        expect(feedUrl, 'URL extracted after prefix').toBe('https://techcrunch.com/feed/');
-      },
-    },
+  test('feed-prefix-not-confused-with-brand', async () => {
+    assert.strictEqual('$brand'.startsWith('$feed:'), false);
+  });
 
-    {
-      name: 'feed-prefix-not-confused-with-brand',
-      async run({ expect }) {
-        expect('$brand'.startsWith('$feed:')).toBe(false);
-      },
-    },
+  test('feed-prefix-not-confused-with-parent', async () => {
+    assert.strictEqual('$parent'.startsWith('$feed:'), false);
+  });
 
-    {
-      name: 'feed-prefix-not-confused-with-parent',
-      async run({ expect }) {
-        expect('$parent'.startsWith('$feed:')).toBe(false);
-      },
-    },
+  test('feed-prefix-not-confused-with-plain-url', async () => {
+    assert.strictEqual('https://example.com'.startsWith('$feed:'), false);
+  });
 
-    {
-      name: 'feed-prefix-not-confused-with-plain-url',
-      async run({ expect }) {
-        expect('https://example.com'.startsWith('$feed:')).toBe(false);
-      },
-    },
+  test('feed-prefix-not-confused-with-text', async () => {
+    assert.strictEqual('Write about technology'.startsWith('$feed:'), false);
+  });
 
-    {
-      name: 'feed-prefix-not-confused-with-text',
-      async run({ expect }) {
-        expect('Write about technology'.startsWith('$feed:')).toBe(false);
-      },
-    },
+  // ============================
+  // CONTENT SOURCE HASH
+  // ============================
+  test('contentSourceHash-is-deterministic', async () => {
+    const hash1 = contentSourceHash('$feed:https://example.com/feed', 'item-123');
+    const hash2 = contentSourceHash('$feed:https://example.com/feed', 'item-123');
+    assert.strictEqual(hash1, hash2, 'same input produces same hash');
+  });
 
-    // ============================
-    // CONTENT SOURCE HASH
-    // ============================
-    {
-      name: 'contentSourceHash-is-deterministic',
-      async run({ expect }) {
-        const hash1 = contentSourceHash('$feed:https://example.com/feed', 'item-123');
-        const hash2 = contentSourceHash('$feed:https://example.com/feed', 'item-123');
-        expect(hash1, 'same input produces same hash').toBe(hash2);
-      },
-    },
+  test('contentSourceHash-different-for-different-items', async () => {
+    const hash1 = contentSourceHash('$feed:https://example.com/feed', 'item-1');
+    const hash2 = contentSourceHash('$feed:https://example.com/feed', 'item-2');
+    assert.notStrictEqual(hash1, hash2, 'different items produce different hashes');
+  });
 
-    {
-      name: 'contentSourceHash-different-for-different-items',
-      async run({ expect }) {
-        const hash1 = contentSourceHash('$feed:https://example.com/feed', 'item-1');
-        const hash2 = contentSourceHash('$feed:https://example.com/feed', 'item-2');
-        expect(hash1, 'different items produce different hashes').not.toBe(hash2);
-      },
-    },
+  test('contentSourceHash-different-for-different-origins', async () => {
+    const hash1 = contentSourceHash('$feed:https://example.com/feed-a', 'item-1');
+    const hash2 = contentSourceHash('$feed:https://example.com/feed-b', 'item-1');
+    assert.notStrictEqual(hash1, hash2, 'same item ID with different origins produces different hash');
+  });
 
-    {
-      name: 'contentSourceHash-different-for-different-origins',
-      async run({ expect }) {
-        const hash1 = contentSourceHash('$feed:https://example.com/feed-a', 'item-1');
-        const hash2 = contentSourceHash('$feed:https://example.com/feed-b', 'item-1');
-        expect(hash1, 'same item ID with different origins produces different hash').not.toBe(hash2);
-      },
-    },
+  test('contentSourceHash-different-for-different-source-types', async () => {
+    const hash1 = contentSourceHash('$parent', 'source-1');
+    const hash2 = contentSourceHash('$feed:https://example.com/feed', 'source-1');
+    assert.notStrictEqual(hash1, hash2, '$parent and $feed with same URL produce different hash');
+  });
 
-    {
-      name: 'contentSourceHash-different-for-different-source-types',
-      async run({ expect }) {
-        const hash1 = contentSourceHash('$parent', 'source-1');
-        const hash2 = contentSourceHash('$feed:https://example.com/feed', 'source-1');
-        expect(hash1, '$parent and $feed with same URL produce different hash').not.toBe(hash2);
-      },
-    },
+  test('contentSourceHash-is-20-chars', async () => {
+    const hash = contentSourceHash('$feed:https://example.com/feed', 'item-123');
+    assert.strictEqual(hash.length, 20, 'hash is 20 hex chars');
+  });
 
-    {
-      name: 'contentSourceHash-is-20-chars',
-      async run({ expect }) {
-        const hash = contentSourceHash('$feed:https://example.com/feed', 'item-123');
-        expect(hash.length, 'hash is 20 hex chars').toBe(20);
-      },
-    },
+  test('contentSourceHash-is-hex-only', async () => {
+    const hash = contentSourceHash('$feed:https://example.com/feed', 'item-123');
+    assert.ok(/^[0-9a-f]+$/.test(hash), 'hash contains only hex characters');
+  });
 
-    {
-      name: 'contentSourceHash-is-hex-only',
-      async run({ expect }) {
-        const hash = contentSourceHash('$feed:https://example.com/feed', 'item-123');
-        expect(/^[0-9a-f]+$/.test(hash), 'hash contains only hex characters').toBeTruthy();
-      },
-    },
+  // ============================
+  // FIRESTORE TRACKING (emulator)
+  // ============================
+  test('trackContentSource-writes-correct-schema', async () => {
+    const { admin } = await emulator();
+    if (!admin) {
+      return assert.ok(true, 'skipped: no emulator');
+    }
 
-    // ============================
-    // FIRESTORE TRACKING (emulator)
-    // ============================
-    {
-      name: 'trackContentSource-writes-correct-schema',
-      async run({ expect, admin }) {
-        if (!admin) {
-          return expect(true, 'skipped: no emulator').toBeTruthy();
-        }
+    const { trackContentSource } = require(resolverPath);
+    const origin = '$feed:https://test-feed.com/rss';
+    const url = 'https://test-feed.com/article-1';
+    const docId = contentSourceHash(origin, url);
 
-        const { trackContentSource } = require(resolverPath);
-        const origin = '$feed:https://test-feed.com/rss';
-        const url = 'https://test-feed.com/article-1';
-        const docId = contentSourceHash(origin, url);
+    await trackContentSource(admin, {
+      url,
+      origin,
+      feedUrl: 'https://test-feed.com/rss',
+      itemId: 'test-item-1',
+      itemTitle: 'Test Article',
+      usedBy: 'blog',
+      brandId: 'test-brand',
+      postUrl: 'https://test-brand.com/blog/test-article',
+      postSlug: 'test-article',
+    });
 
-        await trackContentSource(admin, {
-          url,
-          origin,
-          feedUrl: 'https://test-feed.com/rss',
-          itemId: 'test-item-1',
-          itemTitle: 'Test Article',
-          usedBy: 'blog',
-          brandId: 'test-brand',
-          postUrl: 'https://test-brand.com/blog/test-article',
-          postSlug: 'test-article',
-        });
+    const doc = await admin.firestore().doc(`content-sources/${docId}`).get();
+    assert.ok(doc.exists, 'tracking doc created');
 
-        const doc = await admin.firestore().doc(`content-sources/${docId}`).get();
-        expect(doc.exists, 'tracking doc created').toBeTruthy();
+    const data = doc.data();
+    assert.strictEqual(data.url, url);
+    assert.strictEqual(data.origin, origin);
+    assert.strictEqual(data.feedUrl, 'https://test-feed.com/rss');
+    assert.strictEqual(data.itemId, 'test-item-1');
+    assert.strictEqual(data.itemTitle, 'Test Article');
+    assert.strictEqual(data.usedBy, 'blog');
+    assert.strictEqual(data.brandId, 'test-brand');
+    assert.strictEqual(data.postUrl, 'https://test-brand.com/blog/test-article');
+    assert.strictEqual(data.postSlug, 'test-article');
+    assert.ok(data.metadata, 'has metadata object');
+    assert.ok(data.metadata.created, 'has metadata.created');
+    assert.ok(data.metadata.updated, 'has metadata.updated');
+    assert.strictEqual(typeof data.metadata.created.timestamp, 'string', 'created.timestamp is ISO string');
+    assert.strictEqual(typeof data.metadata.created.timestampUNIX, 'number', 'created.timestampUNIX is number');
+    assert.strictEqual(typeof data.metadata.updated.timestamp, 'string', 'updated.timestamp is ISO string');
+    assert.strictEqual(typeof data.metadata.updated.timestampUNIX, 'number', 'updated.timestampUNIX is number');
+  });
 
-        const data = doc.data();
-        expect(data.url).toBe(url);
-        expect(data.origin).toBe(origin);
-        expect(data.feedUrl).toBe('https://test-feed.com/rss');
-        expect(data.itemId).toBe('test-item-1');
-        expect(data.itemTitle).toBe('Test Article');
-        expect(data.usedBy).toBe('blog');
-        expect(data.brandId).toBe('test-brand');
-        expect(data.postUrl).toBe('https://test-brand.com/blog/test-article');
-        expect(data.postSlug).toBe('test-article');
-        expect(data.metadata, 'has metadata object').toBeTruthy();
-        expect(data.metadata.created, 'has metadata.created').toBeTruthy();
-        expect(data.metadata.updated, 'has metadata.updated').toBeTruthy();
-        expect(typeof data.metadata.created.timestamp, 'created.timestamp is ISO string').toBe('string');
-        expect(typeof data.metadata.created.timestampUNIX, 'created.timestampUNIX is number').toBe('number');
-        expect(typeof data.metadata.updated.timestamp, 'updated.timestamp is ISO string').toBe('string');
-        expect(typeof data.metadata.updated.timestampUNIX, 'updated.timestampUNIX is number').toBe('number');
-      },
-    },
+  test('trackContentSource-tracks-newsletter-usage', async () => {
+    const { admin } = await emulator();
+    if (!admin) {
+      return assert.ok(true, 'skipped: no emulator');
+    }
 
-    {
-      name: 'trackContentSource-tracks-newsletter-usage',
-      async run({ expect, admin }) {
-        if (!admin) {
-          return expect(true, 'skipped: no emulator').toBeTruthy();
-        }
+    const { trackContentSource } = require(resolverPath);
+    const origin = '$parent';
+    const url = 'https://parent-server.com/source-42';
+    const docId = contentSourceHash(origin, url);
 
-        const { trackContentSource } = require(resolverPath);
-        const origin = '$parent';
-        const url = 'https://parent-server.com/source-42';
-        const docId = contentSourceHash(origin, url);
+    await trackContentSource(admin, {
+      url,
+      origin,
+      itemId: 'source-42',
+      itemTitle: 'Newsletter Source',
+      usedBy: 'newsletter',
+      brandId: 'test-brand',
+    });
 
-        await trackContentSource(admin, {
-          url,
-          origin,
-          itemId: 'source-42',
-          itemTitle: 'Newsletter Source',
-          usedBy: 'newsletter',
-          brandId: 'test-brand',
-        });
+    const doc = await admin.firestore().doc(`content-sources/${docId}`).get();
+    assert.ok(doc.exists, 'tracking doc created for newsletter');
 
-        const doc = await admin.firestore().doc(`content-sources/${docId}`).get();
-        expect(doc.exists, 'tracking doc created for newsletter').toBeTruthy();
+    const data = doc.data();
+    assert.strictEqual(data.usedBy, 'newsletter', 'usedBy is newsletter');
+    assert.strictEqual(data.origin, '$parent', 'origin is $parent');
+  });
 
-        const data = doc.data();
-        expect(data.usedBy, 'usedBy is newsletter').toBe('newsletter');
-        expect(data.origin, 'origin is $parent').toBe('$parent');
-      },
-    },
+  test('getProcessedItemIds-returns-tracked-ids', async () => {
+    const { admin } = await emulator();
+    if (!admin) {
+      return assert.ok(true, 'skipped: no emulator');
+    }
 
-    {
-      name: 'getProcessedItemIds-returns-tracked-ids',
-      async run({ expect, admin }) {
-        if (!admin) {
-          return expect(true, 'skipped: no emulator').toBeTruthy();
-        }
+    const { getProcessedItemIds, trackContentSource } = require(resolverPath);
+    const feedUrl = 'https://processed-test.com/rss';
+    const origin = `$feed:${feedUrl}`;
 
-        const { getProcessedItemIds, trackContentSource } = require(resolverPath);
-        const feedUrl = 'https://processed-test.com/rss';
-        const origin = `$feed:${feedUrl}`;
+    // Track two items
+    await trackContentSource(admin, {
+      url: 'https://processed-test.com/a1',
+      origin,
+      feedUrl,
+      itemId: 'proc-1',
+      itemTitle: 'Article 1',
+      usedBy: 'blog',
+      brandId: 'test-brand',
+    });
+    await trackContentSource(admin, {
+      url: 'https://processed-test.com/a2',
+      origin,
+      feedUrl,
+      itemId: 'proc-2',
+      itemTitle: 'Article 2',
+      usedBy: 'blog',
+      brandId: 'test-brand',
+    });
 
-        // Track two items
-        await trackContentSource(admin, {
-          url: 'https://processed-test.com/a1',
-          origin,
-          feedUrl,
-          itemId: 'proc-1',
-          itemTitle: 'Article 1',
-          usedBy: 'blog',
-          brandId: 'test-brand',
-        });
-        await trackContentSource(admin, {
-          url: 'https://processed-test.com/a2',
-          origin,
-          feedUrl,
-          itemId: 'proc-2',
-          itemTitle: 'Article 2',
-          usedBy: 'blog',
-          brandId: 'test-brand',
-        });
+    const ids = await getProcessedItemIds(admin, feedUrl);
+    assert.ok(ids.has('proc-1'), 'first item tracked');
+    assert.ok(ids.has('proc-2'), 'second item tracked');
+    assert.ok(!ids.has('proc-3'), 'untracked item not present');
+  });
 
-        const ids = await getProcessedItemIds(admin, feedUrl);
-        expect(ids.has('proc-1'), 'first item tracked').toBeTruthy();
-        expect(ids.has('proc-2'), 'second item tracked').toBeTruthy();
-        expect(!ids.has('proc-3'), 'untracked item not present').toBeTruthy();
-      },
-    },
+  test('getProcessedItemIds-scoped-to-feed-url', async () => {
+    const { admin } = await emulator();
+    if (!admin) {
+      return assert.ok(true, 'skipped: no emulator');
+    }
 
-    {
-      name: 'getProcessedItemIds-scoped-to-feed-url',
-      async run({ expect, admin }) {
-        if (!admin) {
-          return expect(true, 'skipped: no emulator').toBeTruthy();
-        }
+    const { getProcessedItemIds, trackContentSource } = require(resolverPath);
 
-        const { getProcessedItemIds, trackContentSource } = require(resolverPath);
+    // Track item in feed A
+    await trackContentSource(admin, {
+      url: 'https://feed-a.com/article',
+      origin: '$feed:https://feed-a.com/rss',
+      feedUrl: 'https://feed-a.com/rss',
+      itemId: 'scoped-1',
+      itemTitle: 'Feed A Article',
+      usedBy: 'blog',
+      brandId: 'test-brand',
+    });
 
-        // Track item in feed A
-        await trackContentSource(admin, {
-          url: 'https://feed-a.com/article',
-          origin: '$feed:https://feed-a.com/rss',
-          feedUrl: 'https://feed-a.com/rss',
-          itemId: 'scoped-1',
-          itemTitle: 'Feed A Article',
-          usedBy: 'blog',
-          brandId: 'test-brand',
-        });
+    // Query feed B: it should NOT see feed A's items
+    const ids = await getProcessedItemIds(admin, 'https://feed-b.com/rss');
+    assert.ok(!ids.has('scoped-1'), 'feed A item not visible in feed B query');
+  });
 
-        // Query feed B — should NOT see feed A's items
-        const ids = await getProcessedItemIds(admin, 'https://feed-b.com/rss');
-        expect(!ids.has('scoped-1'), 'feed A item not visible in feed B query').toBeTruthy();
-      },
-    },
+  test('getProcessedItemIds-returns-empty-set-without-admin', async () => {
+    const { getProcessedItemIds } = require(resolverPath);
+    const ids = await getProcessedItemIds(null, 'https://example.com/feed');
+    assert.strictEqual(ids.size, 0, 'returns empty Set when admin is null');
+  });
 
-    {
-      name: 'getProcessedItemIds-returns-empty-set-without-admin',
-      async run({ expect }) {
-        const { getProcessedItemIds } = require(resolverPath);
-        const ids = await getProcessedItemIds(null, 'https://example.com/feed');
-        expect(ids.size, 'returns empty Set when admin is null').toBe(0);
-      },
-    },
+  // ============================
+  // UNIFIED SOURCE RESOLUTION (resolveSources / resolvePick)
+  // ============================
+  test('resolveSources-brand-pick-resolves-seed', async () => {
+    const { omega } = await emulator();
+    const { resolveSources } = require(resolverPath);
+    const ctx = new Context(omega);
 
-    // ============================
-    // UNIFIED SOURCE RESOLUTION (resolveSources / resolvePick)
-    // ============================
-    {
-      name: 'resolveSources-brand-pick-resolves-seed',
-      async run({ expect, omega }) {
-        const { resolveSources } = require(resolverPath);
-        const ctx = new Context(omega);
+    const resolved = await resolveSources({
+      sources: ['$brand'],
+      count: 1,
+      ctx,
+    });
 
-        const resolved = await resolveSources({
-          sources: ['$brand'],
-          count: 1,
-          ctx,
-        });
+    assert.strictEqual(resolved.length, 1, 'one source resolved');
+    assert.strictEqual(resolved[0].type, 'brand', 'type is brand');
+    assert.strictEqual(resolved[0].trackingData, null, 'no trackingData for $brand');
+  });
 
-        expect(resolved.length, 'one source resolved').toBe(1);
-        expect(resolved[0].type, 'type is brand').toBe('brand');
-        expect(resolved[0].trackingData, 'no trackingData for $brand').toBe(null);
-      },
-    },
+  test('resolveSources-text-pick-resolves-content', async () => {
+    const { omega } = await emulator();
+    const { resolveSources } = require(resolverPath);
+    const ctx = new Context(omega);
 
-    {
-      name: 'resolveSources-text-pick-resolves-content',
-      async run({ expect, omega }) {
-        const { resolveSources } = require(resolverPath);
-        const ctx = new Context(omega);
+    const resolved = await resolveSources({
+      sources: ['Write about blockchain technology'],
+      count: 1,
+      ctx,
+    });
 
-        const resolved = await resolveSources({
-          sources: ['Write about blockchain technology'],
-          count: 1,
-          ctx,
-        });
+    assert.strictEqual(resolved.length, 1, 'one source resolved');
+    assert.strictEqual(resolved[0].type, 'text', 'type is text');
+    assert.strictEqual(resolved[0].content, 'Write about blockchain technology', 'content is the text seed');
+    assert.strictEqual(resolved[0].trackingData, null, 'no trackingData for text');
+  });
 
-        expect(resolved.length, 'one source resolved').toBe(1);
-        expect(resolved[0].type, 'type is text').toBe('text');
-        expect(resolved[0].content, 'content is the text seed').toBe('Write about blockchain technology');
-        expect(resolved[0].trackingData, 'no trackingData for text').toBe(null);
-      },
-    },
+  test('resolvePick-feed-failure-never-falls-back-to-brand', async () => {
+    const { omega } = await emulator();
+    const { createResolverState, resolvePick } = require(resolverPath);
+    const ctx = new Context(omega);
 
-    {
-      name: 'resolvePick-feed-failure-never-falls-back-to-brand',
-      timeout: 30000,
-      async run({ expect, omega }) {
-        const { createResolverState, resolvePick } = require(resolverPath);
-        const ctx = new Context(omega);
+    // $brand IS listed in the pool, yet the fallback chain must STILL never
+    // land on it. Feed fails (nonexistent domain), no $parent listed → null.
+    const state = createResolverState({
+      sources: ['$feed:https://nonexistent-feed.invalid/feed.xml', '$brand'],
+      ctx,
+    });
 
-        // $brand IS listed in the pool — the fallback chain must STILL never
-        // land on it. Feed fails (nonexistent domain), no $parent listed → null.
-        const state = createResolverState({
-          sources: ['$feed:https://nonexistent-feed.invalid/feed.xml', '$brand'],
-          ctx,
-        });
+    const result = await resolvePick(state, '$feed:https://nonexistent-feed.invalid/feed.xml');
+    assert.strictEqual(result, null, 'feed failure returns null, never falls back to $brand');
+  });
 
-        const result = await resolvePick(state, '$feed:https://nonexistent-feed.invalid/feed.xml');
-        expect(result, 'feed failure returns null — never falls back to $brand').toBe(null);
-      },
-    },
+  test('resolvePick-feed-falls-back-to-other-feeds-then-parent', async () => {
+    const { omega } = await emulator();
+    const { createResolverState, resolvePick } = require(resolverPath);
+    const ctx = new Context(omega);
 
-    {
-      name: 'resolvePick-feed-falls-back-to-other-feeds-then-parent',
-      timeout: 30000,
-      async run({ expect, omega }) {
-        const { createResolverState, resolvePick } = require(resolverPath);
-        const ctx = new Context(omega);
+    // Both feeds dead, $parent listed but no omega → parent unreachable → null.
+    // Exercises the full chain (same feed → other feeds → parent) without throwing.
+    const state = createResolverState({
+      sources: [
+        '$feed:https://nonexistent-a.invalid/feed.xml',
+        '$feed:https://nonexistent-b.invalid/feed.xml',
+        '$parent',
+      ],
+      ctx,
+    });
 
-        // Both feeds dead, $parent listed but no omega → parent unreachable → null.
-        // Exercises the full chain (same feed → other feeds → parent) without throwing.
-        const state = createResolverState({
-          sources: [
-            '$feed:https://nonexistent-a.invalid/feed.xml',
-            '$feed:https://nonexistent-b.invalid/feed.xml',
-            '$parent',
-          ],
-          ctx,
-        });
+    const result = await resolvePick(state, '$feed:https://nonexistent-a.invalid/feed.xml');
+    assert.strictEqual(result, null, 'chain exhausts feeds then parent, returns null');
+    assert.ok(state.feedCache.has('https://nonexistent-a.invalid/feed.xml'), 'first feed was tried');
+    assert.ok(state.feedCache.has('https://nonexistent-b.invalid/feed.xml'), 'second feed was tried as fallback');
+    assert.ok(Array.isArray(state.parentPool), 'parent pool was attempted after feeds');
+  });
 
-        const result = await resolvePick(state, '$feed:https://nonexistent-a.invalid/feed.xml');
-        expect(result, 'chain exhausts feeds then parent, returns null').toBe(null);
-        expect(state.feedCache.has('https://nonexistent-a.invalid/feed.xml'), 'first feed was tried').toBeTruthy();
-        expect(state.feedCache.has('https://nonexistent-b.invalid/feed.xml'), 'second feed was tried as fallback').toBeTruthy();
-        expect(Array.isArray(state.parentPool), 'parent pool was attempted after feeds').toBeTruthy();
-      },
-    },
+  test('resolvePick-parent-only-falls-back-to-parent', async () => {
+    const { omega } = await emulator();
+    const { createResolverState, resolvePick } = require(resolverPath);
+    const ctx = new Context(omega);
 
-    {
-      name: 'resolvePick-parent-only-falls-back-to-parent',
-      async run({ expect, omega }) {
-        const { createResolverState, resolvePick } = require(resolverPath);
-        const ctx = new Context(omega);
+    // Parent unreachable (no omega). Feeds ARE listed, but $parent must
+    // NOT fall back to them.
+    const state = createResolverState({
+      sources: ['$parent', '$feed:https://nonexistent.invalid/feed.xml', '$brand'],
+      ctx,
+    });
 
-        // Parent unreachable (no omega). Feeds ARE listed — but $parent must
-        // NOT fall back to them.
-        const state = createResolverState({
-          sources: ['$parent', '$feed:https://nonexistent.invalid/feed.xml', '$brand'],
-          ctx,
-        });
+    const result = await resolvePick(state, '$parent');
+    assert.strictEqual(result, null, 'parent failure returns null, never falls to feeds or $brand');
+    assert.strictEqual(state.feedCache.size, 0, 'no feed was touched by the parent chain');
+  });
 
-        const result = await resolvePick(state, '$parent');
-        expect(result, 'parent failure returns null — never falls to feeds or $brand').toBe(null);
-        expect(state.feedCache.size, 'no feed was touched by the parent chain').toBe(0);
-      },
-    },
+  test('resolveSources-empty-pool-returns-empty', async () => {
+    const { omega } = await emulator();
+    const { resolveSources } = require(resolverPath);
+    const ctx = new Context(omega);
 
-    {
-      name: 'resolveSources-empty-pool-returns-empty',
-      async run({ expect, omega }) {
-        const { resolveSources } = require(resolverPath);
-        const ctx = new Context(omega);
+    const resolved = await resolveSources({ sources: [], count: 3, ctx });
+    assert.strictEqual(resolved.length, 0, 'empty pool resolves nothing');
+  });
 
-        const resolved = await resolveSources({ sources: [], count: 3, ctx });
-        expect(resolved.length, 'empty pool resolves nothing').toBe(0);
-      },
-    },
+  test('resolveSources-dead-feed-only-pool-returns-empty', async () => {
+    const { omega } = await emulator();
+    const { resolveSources } = require(resolverPath);
+    const ctx = new Context(omega);
 
-    {
-      name: 'resolveSources-dead-feed-only-pool-returns-empty',
-      timeout: 30000,
-      async run({ expect, omega }) {
-        const { resolveSources } = require(resolverPath);
-        const ctx = new Context(omega);
+    const resolved = await resolveSources({
+      sources: ['$feed:https://nonexistent.invalid/feed.xml'],
+      count: 2,
+      ctx,
+    });
 
-        const resolved = await resolveSources({
-          sources: ['$feed:https://nonexistent.invalid/feed.xml'],
-          count: 2,
-          ctx,
-        });
+    assert.strictEqual(resolved.length, 0, 'dead-feed-only pool resolves nothing (no $brand invented)');
+  });
 
-        expect(resolved.length, 'dead-feed-only pool resolves nothing (no $brand invented)').toBe(0);
-      },
-    },
+  // ============================
+  // MIXED SOURCE DETECTION
+  // ============================
+  test('source-type-detection-covers-all-types', async () => {
+    const sources = [
+      '$brand',
+      '$parent',
+      '$feed:https://example.com/feed',
+      'https://example.com/page',
+      'Write about technology trends',
+    ];
 
-    // ============================
-    // MIXED SOURCE DETECTION
-    // ============================
-    {
-      name: 'source-type-detection-covers-all-types',
-      async run({ expect }) {
-        const sources = [
-          '$brand',
-          '$parent',
-          '$feed:https://example.com/feed',
-          'https://example.com/page',
-          'Write about technology trends',
-        ];
+    // $brand
+    assert.strictEqual(sources[0], '$brand');
+    assert.strictEqual(sources[0].startsWith('$feed:'), false);
 
-        // $brand
-        expect(sources[0]).toBe('$brand');
-        expect(sources[0].startsWith('$feed:')).toBe(false);
+    // $parent
+    assert.strictEqual(sources[1], '$parent');
+    assert.strictEqual(sources[1].startsWith('$feed:'), false);
 
-        // $parent
-        expect(sources[1]).toBe('$parent');
-        expect(sources[1].startsWith('$feed:')).toBe(false);
+    // $feed:
+    assert.strictEqual(sources[2].startsWith('$feed:'), true);
 
-        // $feed:
-        expect(sources[2].startsWith('$feed:')).toBe(true);
+    // URL
+    try { new URL(sources[3]); assert.ok(true, 'URL is valid'); } catch (e) { assert.fail('URL should be valid'); }
 
-        // URL
-        try { new URL(sources[3]); expect(true, 'URL is valid').toBeTruthy(); } catch (e) { expect.fail('URL should be valid'); }
-
-        // text (not $brand, not $parent, not $feed:, not URL)
-        expect(!sources[4].startsWith('$feed:'), 'text is not feed').toBeTruthy();
-        expect(sources[4] !== '$brand', 'text is not $brand').toBeTruthy();
-        expect(sources[4] !== '$parent', 'text is not $parent').toBeTruthy();
-        try { new URL(sources[4]); expect.fail('text should not be URL'); } catch (e) { expect(true, 'text is not URL').toBeTruthy(); }
-      },
-    },
-  ],
+    // text (not $brand, not $parent, not $feed:, not URL)
+    assert.ok(!sources[4].startsWith('$feed:'), 'text is not feed');
+    assert.notStrictEqual(sources[4], '$brand', 'text is not $brand');
+    assert.notStrictEqual(sources[4], '$parent', 'text is not $parent');
+    try { new URL(sources[4]); assert.fail('text should not be URL'); } catch (e) { assert.ok(true, 'text is not URL'); }
+  });
 });

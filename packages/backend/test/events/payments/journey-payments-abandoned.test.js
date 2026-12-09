@@ -17,106 +17,95 @@
  * `simulate: 'abandon'` is the test provider's shape for it — the session comes
  * back and no webhook is fired. Real providers drop `simulate` at their
  * destructuring boundary, the same way they drop `'decline'`.
- *
- * Run: npx omega test backend:events/payments/journey-payments-abandoned
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps, waitTimedOut } = require('@omega.js/backend/test');
 const PERSONA = 'journey-payments-abandoned';
 
-module.exports = defineCases({
-  description: 'Payment journey: an abandoned checkout leaves a pending intent and nothing else',
-  type: 'suite',
-  timeout: 30000,
+describe('Payment journey: an abandoned checkout leaves a pending intent and nothing else', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      name: 'the-checkout-opens',
-      async run({ accounts, firestore, expect, state, config, http, skip, payments }) {
-        const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+  test('the-checkout-opens', step(async (t) => {
+    const { http, accounts, firestore, config, payments } = await emulator();
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
 
-        if (!paidProduct) {
-          skip('No paid product configured in this brand');
-        }
+    if (!paidProduct) {
+      return t.skip('No paid product configured in this brand');
+    }
 
-        state.uid = accounts[PERSONA].uid;
-        state.paidProductId = paidProduct.id;
-        state.product = payments.products[paidProduct.id];
+    state.uid = accounts[PERSONA].uid;
+    state.paidProductId = paidProduct.id;
+    state.product = payments.products[paidProduct.id];
 
-        // What the account looked like before anyone opened a checkout
-        state.before = await firestore.get(`users/${state.uid}`);
+    // What the account looked like before anyone opened a checkout
+    state.before = await firestore.get(`users/${state.uid}`);
 
-        expect(state.before.subscription.product.id, 'The persona starts on basic').toBe('basic');
+    assert.strictEqual(state.before.subscription.product.id, 'basic', 'The persona starts on basic');
 
-        const response = await http.as(PERSONA).post('omega/payments/intent', {
-          provider: 'test',
-          productId: paidProduct.id,
-          frequency: state.product.frequency,
-          simulate: 'abandon',
-        });
+    const response = await http.as(PERSONA).post('omega/payments/intent', {
+      provider: 'test',
+      productId: paidProduct.id,
+      frequency: state.product.frequency,
+      simulate: 'abandon',
+    });
 
-        expect(response, 'An abandoned checkout still opens — the session is created either way').toBeSuccess();
-        expect(response.data.orderId, 'And it is issued an order id to be reconciled by').toBeTruthy();
+    assertSuccess(response, 'An abandoned checkout still opens: the session is created either way');
+    assert.ok(response.data.orderId, 'And it is issued an order id to be reconciled by');
 
-        state.orderId = response.data.orderId;
-      },
-    },
+    state.orderId = response.data.orderId;
+  }));
 
-    {
-      name: 'the-intent-is-the-only-thing-left-behind',
-      async run({ firestore, expect, state }) {
-        // Long enough that a webhook fired by mistake would have landed: the whole
-        // point is that the pipeline never ran, and an immediate read could not
-        // tell that apart from a slow one.
-        await new Promise((resolve) => setTimeout(resolve, 3000));
+  test('the-intent-is-the-only-thing-left-behind', step(async () => {
+    const { firestore } = await emulator();
+    // The route writes the intent before it calls the provider, so it is there once
+    // the checkout answers; any webhook a provider fired would land later, which
+    // the two steps below watch for.
+    const intent = await firestore.get(`payments-intents/${state.orderId}`);
 
-        const intent = await firestore.get(`payments-intents/${state.orderId}`);
+    assert.ok(intent, 'The intent doc is written: it is what the abandoned-cart lane reconciles from');
+    assert.strictEqual(intent.status, 'pending', 'And it stays pending: nothing completed it');
+    assert.strictEqual(intent.metadata?.completed, undefined, 'Nothing stamped it completed either: that slot is opened by the pipeline, which never ran');
+    assert.strictEqual(intent.owner, state.uid, 'It knows whose checkout it was');
+    assert.strictEqual(intent.simulate, undefined, 'The simulation flag is request-only and never persisted');
+  }));
 
-        expect(intent, 'The intent doc is written — it is what the abandoned-cart lane reconciles from').toBeTruthy();
-        expect(intent.status, 'And it stays pending: nothing completed it').toBe('pending');
-        expect(intent.metadata?.completed, 'Nothing stamped it completed either — that slot is opened by the pipeline, which never ran').toBe(undefined);
-        expect(intent.owner, 'It knows whose checkout it was').toBe(state.uid);
-        expect(intent.simulate, 'The simulation flag is request-only and never persisted').toBe(undefined);
-      },
-    },
+  test('no-order-was-minted', step(async (t) => {
+    const { firestore } = await emulator();
 
-    {
-      name: 'no-order-was-minted',
-      async run({ firestore, expect, state }) {
-        const order = await firestore.get(`payments-orders/${state.orderId}`);
+    // A fired webhook's pipeline writes its order seconds after the checkout, so the window outlasts that
+    await assert.rejects(
+      t.waitFor(async () => assert.ok(await firestore.exists(`payments-orders/${state.orderId}`), 'an order was minted'), { timeout: 10000, interval: 200 }),
+      waitTimedOut,
+      'An order is a record of a purchase, and an abandoned checkout made none',
+    );
+  }));
 
-        expect(order, 'An order is a record of a purchase — an abandoned checkout made none').toBe(null);
-      },
-    },
+  test('the-account-is-exactly-as-it-was', step(async () => {
+    const { firestore } = await emulator();
+    const after = await firestore.get(`users/${state.uid}`);
 
-    {
-      name: 'the-account-is-exactly-as-it-was',
-      async run({ firestore, expect, state }) {
-        const after = await firestore.get(`users/${state.uid}`);
+    assert.strictEqual(after.subscription.product.id, 'basic', 'The customer is still on basic');
+    assert.strictEqual(after.subscription.status, state.before.subscription.status, 'Their status is untouched');
+    assert.strictEqual(after.subscription.payment?.resourceId, state.before.subscription.payment?.resourceId, 'No subscription resource was attached to them');
+    assert.ok(!after.subscription.trial?.claimed, 'And no trial was claimed by opening a checkout');
 
-        expect(after.subscription.product.id, 'The customer is still on basic').toBe('basic');
-        expect(after.subscription.status, 'Their status is untouched').toBe(state.before.subscription.status);
-        expect(after.subscription.payment?.resourceId, 'No subscription resource was attached to them').toBe(state.before.subscription.payment?.resourceId);
-        expect(!after.subscription.trial?.claimed, 'And no trial was claimed by opening a checkout').toBeTruthy();
+    assert.deepStrictEqual(after.roles, state.before.roles, 'No role changed');
+    assert.strictEqual(after.personal?.name?.first, state.before.personal?.name?.first, 'No name was auto-filled: that happens off a payment resource, and there was no payment');
+  }));
 
-        expect(after.roles, 'No role changed').toEqual(state.before.roles);
-        expect(after.personal?.name?.first, 'No name was auto-filled — that happens off a payment resource, and there was no payment').toBe(state.before.personal?.name?.first);
-      },
-    },
+  test('no-webhook-was-ever-recorded-for-this-order', step(async (t) => {
+    const { firestore } = await emulator();
+    // By owner alone: the route saves a webhook pending with its owner, and only
+    // the trigger stamps its orderId later, so an orderId narrow misses one in flight.
+    // The persona is this suite's own, so any webhook it owns came from this checkout.
+    const owned = async () => (await firestore.collection('payments-webhooks').where('owner', '==', state.uid).get()).docs.map(d => d.id);
 
-    {
-      name: 'no-webhook-was-ever-recorded-for-this-order',
-      async run({ firestore, expect, state }) {
-        // One equality filter and a JS narrow, deliberately: a second `where` would
-        // need a composite index this query has no business asking a brand to deploy.
-        const snapshot = await firestore.collection('payments-webhooks')
-          .where('owner', '==', state.uid)
-          .get();
-
-        const forThisOrder = snapshot.docs.map(d => d.data()).filter(d => d.orderId === state.orderId);
-
-        expect(forThisOrder.length, `An abandoned checkout produces no provider event at all, found ${forThisOrder.length}`).toBe(0);
-      },
-    },
-  ],
+    await assert.rejects(
+      t.waitFor(async () => assert.notDeepStrictEqual(await owned(), [], 'a webhook was recorded'), { timeout: 3000, interval: 200 }),
+      waitTimedOut,
+      'An abandoned checkout produces no provider event at all',
+    );
+  }));
 });

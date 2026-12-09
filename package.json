@@ -15,7 +15,7 @@
     "start": "node scripts/watch-all.js",
     "test": "node scripts/root-lanes.js",
     "test:packages": "node scripts/lane.js test:packages \"workkit test scripts\" \"node scripts/test-workspaces.js\"",
-    "test:corpus": "node scripts/lane.js test:corpus \"node scripts/corpus-shapes.js\" \"npm run test:backend -w sandbox-brand\"",
+    "test:corpus": "node scripts/lane.js test:corpus \"node scripts/corpus-shapes.js\" \"npm test -w sandbox-brand\"",
     "test:e2e": "node packages/devkit/src/test/cli.js --root=brands/sandbox-brand/test/e2e --log=.temp/logs/test-e2e.log",
     "test:e2e-extension": "node packages/devkit/src/test/cli.js --root=test/e2e --log=.temp/logs/test-e2e-extension.log extension-auth",
     "test:e2e-desktop": "node packages/devkit/src/test/cli.js --root=test/e2e --log=.temp/logs/test-e2e-desktop.log desktop-auth",

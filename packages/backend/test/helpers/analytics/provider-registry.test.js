@@ -13,7 +13,8 @@ const conversions = require('../../../dist/omega/libraries/analytics/conversions
 const matchData = require('../../../dist/omega/libraries/analytics/match-data.js');
 const signup = require('../../../dist/omega/libraries/analytics/signup.js');
 const { ANALYTICS_PROVIDERS, analyticsProvider } = require('../../../dist/vendor/config/index.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, withEnv } = require('@omega.js/backend/test');
 
 const UID = '_test-provider-registry-uid';
 const EVENT_ID = 'purchase._test-provider-registry';
@@ -63,110 +64,71 @@ function ids(predicate) {
  * `lines` collects `{ method, text }` per logged line; `production` picks the environment.
  */
 function deliverFull(providers, { lines = [], production = false } = {}) {
-  const saved = { META_ACCESS_TOKEN: process.env.META_ACCESS_TOKEN, TIKTOK_ACCESS_TOKEN: process.env.TIKTOK_ACCESS_TOKEN };
   const recorder = (method) => (...args) => lines.push({ method: method, text: args.map((arg) => String(arg)).join(' ') });
 
   // A configured brand: without a token a sender answers before the walk reaches its body
-  process.env.META_ACCESS_TOKEN = '_test-meta-token';
-  process.env.TIKTOK_ACCESS_TOKEN = '_test-tiktok-token';
-
-  try {
-    return conversions.deliverConversion({
-      event: 'purchase',
-      params: { transaction_id: '_test-registry-order', value: 9.99, currency: 'USD', items: [{ item_id: 'premium', price: 9.99, quantity: 1 }] },
-      providers: providers,
-      attribution: matchData.buildAttributionContext(FULL_ATTRIBUTION),
-      identity: IDENTITY,
-      eventId: EVENT_ID,
-      ctx: { log: recorder('log'), error: recorder('error'), warn: recorder('warn'), isProduction: () => production, isDevelopment: () => !production },
-      omega: { config: { analytics: { providers: { meta: { id: '_TEST_META_PIXEL' }, tiktok: { id: '_TEST_TIKTOK_PIXEL' } } } } },
-    });
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (typeof value === 'undefined') {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-  }
+  return withEnv({ META_ACCESS_TOKEN: '_test-meta-token', TIKTOK_ACCESS_TOKEN: '_test-tiktok-token' }, () => conversions.deliverConversion({
+    event: 'purchase',
+    params: { transaction_id: '_test-registry-order', value: 9.99, currency: 'USD', items: [{ item_id: 'premium', price: 9.99, quantity: 1 }] },
+    providers: providers,
+    attribution: matchData.buildAttributionContext(FULL_ATTRIBUTION),
+    identity: IDENTITY,
+    eventId: EVENT_ID,
+    ctx: { log: recorder('log'), error: recorder('error'), warn: recorder('warn'), isProduction: () => production, isDevelopment: () => !production },
+    omega: { config: { analytics: { providers: { meta: { id: '_TEST_META_PIXEL' }, tiktok: { id: '_TEST_TIKTOK_PIXEL' } } } } },
+  }));
 }
 
-module.exports = defineCases({
-  description: 'Analytics provider rows: the server senders, the match blocks and the signup fire',
-  type: 'group',
+describe('Analytics provider rows: the server senders, the match blocks and the signup fire', () => {
+  test('the-server-senders-are-exactly-the-rows-that-say-serverSender', async () => {
+    assert.deepStrictEqual(Object.keys(conversions.SENDERS).sort(), ids((row) => row.serverSender), 'a sender for every row that says it has one, and none for a row that does not');
+    assert.deepStrictEqual(ids((row) => row.serverSender), ['google', 'meta', 'tiktok'], 'every provider takes a server conversion');
+  });
 
-  tests: [
-    {
-      name: 'the-server-senders-are-exactly-the-rows-that-say-serverSender',
-      auth: 'none',
+  test('each-match-block-is-exactly-its-rows-match-keys-and-google-has-none', async () => {
+    const withKeys = ids((row) => row.matchKeys.length > 0);
 
-      async run({ expect }) {
-        expect(Object.keys(conversions.SENDERS).sort(), 'a sender for every row that says it has one, and none for a row that does not').toEqual(ids((row) => row.serverSender));
-        expect(ids((row) => row.serverSender), 'every provider takes a server conversion').toEqual(['google', 'meta', 'tiktok']);
-      },
-    },
+    assert.deepStrictEqual(analyticsProvider('google').matchKeys, [], 'GA4 takes its campaign fields as event params, never a match block');
+    assert.deepStrictEqual(Object.keys(conversions.MATCH_BLOCKS).sort(), withKeys, 'a match block for every row with match keys, and none for a row without');
 
-    {
-      name: 'each-match-block-is-exactly-its-rows-match-keys-and-google-has-none',
-      auth: 'none',
+    const results = deliverFull(withKeys);
 
-      async run({ expect }) {
-        const withKeys = ids((row) => row.matchKeys.length > 0);
+    for (const id of withKeys) {
+      const descriptor = results.find((result) => result.provider === id)?.descriptor;
 
-        expect(analyticsProvider('google').matchKeys, 'GA4 takes its campaign fields as event params, never a match block').toEqual([]);
-        expect(Object.keys(conversions.MATCH_BLOCKS).sort(), 'a match block for every row with match keys, and none for a row without').toEqual(withKeys);
+      assert.strictEqual(Boolean(USER_BLOCK[id]), true, `${id} has match keys, so its body carries a match block`);
+      assert.deepStrictEqual(Object.keys(USER_BLOCK[id](descriptor)).sort(), [...analyticsProvider(id).matchKeys].sort(), `${id}'s body carries exactly its row's match keys`);
+    }
+  });
 
-        const results = deliverFull(withKeys);
+  test('the-signup-fire-goes-to-the-rows-that-dedupe-on-event-id', async () => {
+    const fire = signup.buildSignupFire({ authUser: { uid: UID }, userRecord: {}, request: {} });
 
-        for (const id of withKeys) {
-          const descriptor = results.find((result) => result.provider === id)?.descriptor;
+    assert.deepStrictEqual([...fire.providers].sort(), ids((row) => row.dedupesOnEventId), 'the server half reaches exactly the providers that collapse it with the browser half');
+    assert.deepStrictEqual(ids((row) => row.dedupesOnEventId), ['meta', 'tiktok'], 'GA4 has no event-id slot, so the browser half owns its registration count');
+  });
 
-          expect(Boolean(USER_BLOCK[id]), `${id} has match keys, so its body carries a match block`).toBe(true);
-          expect(Object.keys(USER_BLOCK[id](descriptor)).sort(), `${id}'s body carries exactly its row's match keys`).toEqual([...analyticsProvider(id).matchKeys].sort());
-        }
-      },
-    },
+  // A webhook's conversion is revenue already earned: a stale id in its list
+  // must cost a warning, never the conversion the known providers still owe.
+  test('an-unknown-provider-id-warns-and-the-known-ones-still-deliver', async () => {
+    const unknownWarnings = (lines) => lines.filter((line) => line.text.includes('ga4'));
 
-    {
-      name: 'the-signup-fire-goes-to-the-rows-that-dedupe-on-event-id',
-      auth: 'none',
+    // Production too: the list names the unknown id alone, so nothing reaches a platform
+    const live = [];
+    deliverFull(['ga4'], { lines: live, production: true });
+    assert.deepStrictEqual(unknownWarnings(live).map((line) => line.method), ['warn'], `production warns once: ${JSON.stringify(live)}`);
+    assert.strictEqual(unknownWarnings(live)[0].text.includes('purchase'), true, 'and the warning names the event');
 
-      async run({ expect }) {
-        const fire = signup.buildSignupFire({ authUser: { uid: UID }, userRecord: {}, request: {} });
+    const lines = [];
+    const results = deliverFull(['ga4', 'meta', 'tiktok'], { lines: lines });
+    assert.deepStrictEqual(unknownWarnings(lines).map((line) => line.method), ['warn'], `development warns once: ${JSON.stringify(lines)}`);
+    assert.strictEqual(unknownWarnings(lines)[0].text.includes('purchase'), true, 'and the warning names the event');
 
-        expect([...fire.providers].sort(), 'the server half reaches exactly the providers that collapse it with the browser half').toEqual(ids((row) => row.dedupesOnEventId));
-        expect(ids((row) => row.dedupesOnEventId), 'GA4 has no event-id slot, so the browser half owns its registration count').toEqual(['meta', 'tiktok']);
-      },
-    },
+    for (const id of ['meta', 'tiktok']) {
+      const result = results.find((entry) => entry.provider === id);
 
-    {
-      // A webhook's conversion is revenue already earned: a stale id in its list
-      // must cost a warning, never the conversion the known providers still owe.
-      name: 'an-unknown-provider-id-warns-and-the-known-ones-still-deliver',
-      auth: 'none',
-
-      async run({ expect }) {
-        const unknownWarnings = (lines) => lines.filter((line) => line.text.includes('ga4'));
-
-        // Production too: the list names the unknown id alone, so nothing reaches a platform
-        const live = [];
-        deliverFull(['ga4'], { lines: live, production: true });
-        expect(unknownWarnings(live).map((line) => line.method), `production warns once: ${JSON.stringify(live)}`).toEqual(['warn']);
-        expect(unknownWarnings(live)[0].text.includes('purchase'), 'and the warning names the event').toBe(true);
-
-        const lines = [];
-        const results = deliverFull(['ga4', 'meta', 'tiktok'], { lines: lines });
-        expect(unknownWarnings(lines).map((line) => line.method), `development warns once: ${JSON.stringify(lines)}`).toEqual(['warn']);
-        expect(unknownWarnings(lines)[0].text.includes('purchase'), 'and the warning names the event').toBe(true);
-
-        for (const id of ['meta', 'tiktok']) {
-          const result = results.find((entry) => entry.provider === id);
-
-          expect(Boolean(result && result.descriptor), `${id} still resolves its conversion`).toBe(true);
-          expect(result.outcome.startsWith('skipped'), `${id} is walked to its sender, got "${result.outcome}"`).toBe(false);
-        }
-      },
-    },
-  ],
+      assert.strictEqual(Boolean(result && result.descriptor), true, `${id} still resolves its conversion`);
+      assert.strictEqual(result.outcome.startsWith('skipped'), false, `${id} is walked to its sender, got "${result.outcome}"`);
+    }
+  });
 });

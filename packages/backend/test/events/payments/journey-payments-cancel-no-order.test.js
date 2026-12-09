@@ -12,65 +12,57 @@
  * seed time, and the assertions compare against whatever the user doc starts with.
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Payment journey: cancel with no order doc → cancellation pending, product intact',
-  type: 'suite',
-  timeout: 30000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+describe('Payment journey: cancel with no order doc → cancellation pending, product intact', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      name: 'starts-paid-with-no-order',
-      async run({ accounts, firestore, expect, state }) {
-        const uid = accounts['cancel-no-order'].uid;
-        state.uid = uid;
+  test('starts-paid-with-no-order', step(async () => {
+    const { accounts, firestore } = await emulator();
+    const uid = accounts['cancel-no-order'].uid;
+    state.uid = uid;
 
-        const userDoc = await firestore.get(`users/${uid}`);
+    const userDoc = await firestore.get(`users/${uid}`);
 
-        expect(userDoc, 'User doc should exist').toBeTruthy();
-        expect(userDoc.subscription?.product?.id, 'Persona should start on a paid product').not.toBe('basic');
-        expect(userDoc.subscription?.status, 'Should be active').toBe('active');
-        expect(userDoc.subscription?.cancellation?.pending, 'Should not be pending cancellation').toBe(false);
-        expect(userDoc.subscription?.payment?.provider, 'Should be on the test provider').toBe('test');
-        expect(userDoc.subscription?.payment?.orderId, 'The bug scenario needs no order doc').toBe(null);
+    assert.ok(userDoc, 'User doc should exist');
+    assert.notStrictEqual(userDoc.subscription?.product?.id, 'basic', 'Persona should start on a paid product');
+    assert.strictEqual(userDoc.subscription?.status, 'active', 'Should be active');
+    assert.strictEqual(userDoc.subscription?.cancellation?.pending, false, 'Should not be pending cancellation');
+    assert.strictEqual(userDoc.subscription?.payment?.provider, 'test', 'Should be on the test provider');
+    assert.strictEqual(userDoc.subscription?.payment?.orderId, null, 'The bug scenario needs no order doc');
 
-        state.paidProductId = userDoc.subscription.product.id;
-      },
-    },
+    state.paidProductId = userDoc.subscription.product.id;
+  }));
 
-    {
-      name: 'call-cancel-endpoint',
-      async run({ http, expect }) {
-        // The test provider writes a payments-webhooks doc directly, triggering the
-        // on-write pipeline automatically — no manual webhook needed.
-        const response = await http.as('cancel-no-order').post('omega/payments/cancel', {
-          confirmed: true,
-          reason: 'No longer needed',
-        });
+  test('call-cancel-endpoint', step(async () => {
+    const { http } = await emulator();
+    // The test provider writes a payments-webhooks doc directly, triggering the
+    // on-write pipeline automatically: no manual webhook needed.
+    const response = await http.as('cancel-no-order').post('omega/payments/cancel', {
+      confirmed: true,
+      reason: 'No longer needed',
+    });
 
-        expect(response, 'Cancel endpoint should succeed').toBeSuccess();
-        expect(response.data.success, 'Should return { success: true }').toBe(true);
-      },
-    },
+    assertSuccess(response, 'Cancel endpoint should succeed');
+    assert.strictEqual(response.data.success, true, 'Should return { success: true }');
+  }));
 
-    {
-      name: 'verify-cancellation-pending-and-product-intact',
-      async run({ firestore, expect, state, waitFor }) {
-        // Wait for the pipeline to land either outcome: the cancellation (correct) or the
-        // downgrade to Basic (the bug) — so the regression fails on its assertion, not a timeout.
-        await waitFor(async () => {
-          const userDoc = await firestore.get(`users/${state.uid}`);
-          return userDoc?.subscription?.cancellation?.pending === true
-            || userDoc?.subscription?.product?.id === 'basic';
-        }, 15000, 500);
+  test('verify-cancellation-pending-and-product-intact', step(async (t) => {
+    const { firestore } = await emulator();
+    // Wait for the pipeline to land either outcome: the cancellation (correct) or the
+    // downgrade to Basic (the bug), so the regression fails on its assertion, not a timeout.
+    await t.waitFor(async () => {
+      const userDoc = await firestore.get(`users/${state.uid}`);
+      assert.ok(userDoc?.subscription?.cancellation?.pending === true
+        || userDoc?.subscription?.product?.id === 'basic');
+    }, { timeout: 15000, interval: 500 });
 
-        const userDoc = await firestore.get(`users/${state.uid}`);
+    const userDoc = await firestore.get(`users/${state.uid}`);
 
-        expect(userDoc.subscription.product.id, `Product should stay ${state.paidProductId}, not fall back to Basic`).toBe(state.paidProductId);
-        expect(userDoc.subscription.status, 'Status should still be active').toBe('active');
-        expect(userDoc.subscription.cancellation.pending, 'Cancellation should be pending').toBe(true);
-        expect(userDoc.subscription.cancellation.date.timestampUNIX > 0, 'Cancellation date should be set').toBeTruthy();
-      },
-    },
-  ],
+    assert.strictEqual(userDoc.subscription.product.id, state.paidProductId, `Product should stay ${state.paidProductId}, not fall back to Basic`);
+    assert.strictEqual(userDoc.subscription.status, 'active', 'Status should still be active');
+    assert.strictEqual(userDoc.subscription.cancellation.pending, true, 'Cancellation should be pending');
+    assert.ok(userDoc.subscription.cancellation.date.timestampUNIX > 0, 'Cancellation date should be set');
+  }));
 });

@@ -6,12 +6,12 @@
  * would erase what it added.
  */
 const path = require('path');
-const os = require('os');
 const fs = require('fs');
 
 const BaseTest = require('../../dist/cli/commands/setup-tests/base-test.js');
 const NpmProjectScriptsTest = require('../../dist/cli/commands/setup-tests/npm-project-scripts.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
 
 // A minimal instance around a temp target dir: `stale` is the boot-time
 // in-memory manifest; the DISK manifest then diverges (npm added a dep)
@@ -21,70 +21,50 @@ function makeInstance(TestClass, dir, stale) {
   return instance;
 }
 
-module.exports = defineCases({
-  description: 'Setup manifest sync (fresh-read writes)',
-  type: 'group',
+describe('Setup manifest sync (fresh-read writes)', () => {
+  test('project-scripts-fix-preserves-npm-added-deps', async () => {
+    const dir = mkTmp('manifest-sync-');
+    const stale = { name: 'sync-app', dependencies: { '@omega.js/backend': '*' } };
+    // Disk moved on: an npm fix added firebase-admin after boot
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+      ...stale,
+      dependencies: { ...stale.dependencies, 'firebase-admin': '^13.0.0' },
+    }, null, 2));
 
-  tests: [
-    {
-      name: 'project-scripts-fix-preserves-npm-added-deps',
-      async run({ expect }) {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'manifest-sync-'));
-        const stale = { name: 'sync-app', dependencies: { '@omega.js/backend': '*' } };
-        // Disk moved on: an npm fix added firebase-admin after boot
-        fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
-          ...stale,
-          dependencies: { ...stale.dependencies, 'firebase-admin': '^13.0.0' },
-        }, null, 2));
+    const instance = makeInstance(NpmProjectScriptsTest, dir, stale);
+    await instance.fix();
 
-        const instance = makeInstance(NpmProjectScriptsTest, dir, stale);
-        await instance.fix();
+    const written = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    assert.strictEqual(written.dependencies['firebase-admin'], '^13.0.0', 'the npm-added dep must survive a manifest-writing fix');
+    assert.strictEqual(written.scripts.deploy, 'omega deploy', 'the fix still lands every framework-owned script');
+    assert.strictEqual(instance.self.package.dependencies['firebase-admin'], '^13.0.0', 'the shared in-memory manifest resyncs to disk truth');
+  });
 
-        const written = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-        expect(written.dependencies['firebase-admin'], 'the npm-added dep must survive a manifest-writing fix').toBe('^13.0.0');
-        expect(written.scripts.deploy, 'the fix still lands every framework-owned script').toBe('omega deploy');
-        expect(instance.self.package.dependencies['firebase-admin'], 'the shared in-memory manifest resyncs to disk truth').toBe('^13.0.0');
+  test('manifest-writing-fix-keeps-the-trailing-newline', async () => {
+    const dir = mkTmp('manifest-sync-');
+    const manifest = { name: 'newline-app', scripts: {} };
+    // ensure-target's byte contract: npm's shape, trailing newline included
+    fs.writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
-        fs.rmSync(dir, { recursive: true, force: true });
-      },
-    },
+    const instance = makeInstance(NpmProjectScriptsTest, dir, manifest);
+    await instance.fix();
 
-    {
-      name: 'manifest-writing-fix-keeps-the-trailing-newline',
-      async run({ expect }) {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'manifest-sync-'));
-        const manifest = { name: 'newline-app', scripts: {} };
-        // ensure-target's byte contract: npm's shape, trailing newline included
-        fs.writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    const bytes = fs.readFileSync(path.join(dir, 'package.json'), 'utf8');
+    assert.strictEqual(bytes.endsWith('\n'), true, 'a setup-test fix keeps the trailing newline every sibling writer writes');
+    assert.strictEqual(bytes.endsWith('\n\n'), false, 'exactly one, never a growing tail');
+  });
 
-        const instance = makeInstance(NpmProjectScriptsTest, dir, manifest);
-        await instance.fix();
+  test('readTargetManifest-refreshes-in-place-keeping-object-identity', async () => {
+    const dir = mkTmp('manifest-sync-');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'fresh', dependencies: { x: '1' } }));
 
-        const bytes = fs.readFileSync(path.join(dir, 'package.json'), 'utf8');
-        expect(bytes.endsWith('\n'), 'a setup-test fix keeps the trailing newline every sibling writer writes').toBe(true);
-        expect(bytes.endsWith('\n\n'), 'exactly one, never a growing tail').toBe(false);
+    const stale = { name: 'stale', scripts: { gone: 'yes' } };
+    const instance = makeInstance(BaseTest, dir, stale);
+    const returned = instance.readTargetManifest();
 
-        fs.rmSync(dir, { recursive: true, force: true });
-      },
-    },
-
-    {
-      name: 'readTargetManifest-refreshes-in-place-keeping-object-identity',
-      async run({ expect }) {
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'manifest-sync-'));
-        fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'fresh', dependencies: { x: '1' } }));
-
-        const stale = { name: 'stale', scripts: { gone: 'yes' } };
-        const instance = makeInstance(BaseTest, dir, stale);
-        const returned = instance.readTargetManifest();
-
-        expect(returned === stale, 'same object identity — every context view stays live').toBe(true);
-        expect(stale.name, 'contents come from disk').toBe('fresh');
-        expect(stale.scripts, 'stale keys are gone').toBe(undefined);
-        expect(stale.dependencies.x, 'disk keys are present').toBe('1');
-
-        fs.rmSync(dir, { recursive: true, force: true });
-      },
-    },
-  ],
+    assert.strictEqual(returned === stale, true, 'same object identity: every context view stays live');
+    assert.strictEqual(stale.name, 'fresh', 'contents come from disk');
+    assert.strictEqual(stale.scripts, undefined, 'stale keys are gone');
+    assert.strictEqual(stale.dependencies.x, '1', 'disk keys are present');
+  });
 });

@@ -13,111 +13,98 @@
  * subscription state, so the one-time journeys share it).
  */
 const { User } = require('../../../dist/omega/helpers/account.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
 
-module.exports = defineCases({
-  description: 'Payment journey: declined one-time checkout → purchase-failed, user untouched',
-  type: 'suite',
-  timeout: 60000,
+describe('Payment journey: declined one-time checkout → purchase-failed, user untouched', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      name: 'declined-checkout-accepted',
-      async run({ accounts, firestore, expect, state, config, http, skip }) {
-        const uid = accounts['journey-payments-one-time'].uid;
+  test('declined-checkout-accepted', step(async (t) => {
+    const { http, accounts, firestore, config } = await emulator();
+    const uid = accounts['journey-payments-one-time'].uid;
 
-        // Resolve first one-time product from config. If none configured, skip the
-        // entire journey — this is a config-gap, not a code failure.
-        const oneTimeProduct = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
-        if (!oneTimeProduct) {
-          skip('No one-time product configured in this brand');
-        }
+    // Resolve first one-time product from config. If none configured, skip the
+    // entire journey: this is a config-gap, not a code failure.
+    const oneTimeProduct = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
+    if (!oneTimeProduct) {
+      return t.skip('No one-time product configured in this brand');
+    }
 
-        state.uid = uid;
-        state.productId = oneTimeProduct.id;
+    state.uid = uid;
+    state.productId = oneTimeProduct.id;
 
-        // Snapshot the subscription so the "untouched" assertion compares against
-        // whatever this shared account looked like going in
-        const before = await firestore.get(`users/${uid}`);
-        state.subscriptionBefore = before?.subscription || null;
+    // Snapshot the subscription so the "untouched" assertion compares against
+    // whatever this shared account looked like going in
+    const before = await firestore.get(`users/${uid}`);
+    state.subscriptionBefore = before?.subscription || null;
 
-        const response = await http.as('journey-payments-one-time').post('omega/payments/intent', {
-          provider: 'test',
-          productId: oneTimeProduct.id,
-          simulate: 'decline',
-        });
+    const response = await http.as('journey-payments-one-time').post('omega/payments/intent', {
+      provider: 'test',
+      productId: oneTimeProduct.id,
+      simulate: 'decline',
+    });
 
-        expect(response, 'Intent should succeed — the checkout starts, the payment is what fails').toBeSuccess();
-        state.orderId = response.data.orderId;
-      },
-    },
+    assertSuccess(response, 'Intent should succeed: the checkout starts, the payment is what fails');
+    state.orderId = response.data.orderId;
+  }));
 
-    {
-      name: 'purchase-failed-transition-detected',
-      async run({ firestore, expect, state, waitFor }) {
-        const snapshot = await waitFor(async () => {
-          const query = await firestore.collection('payments-webhooks')
-            .where('orderId', '==', state.orderId)
-            .limit(1)
-            .get();
+  test('purchase-failed-transition-detected', step(async (t) => {
+    const { firestore } = await emulator();
+    const snapshot = await t.waitFor(async () => {
+      const query = await firestore.collection('payments-webhooks')
+        .where('orderId', '==', state.orderId)
+        .limit(1)
+        .get();
 
-          if (query.empty) {
-            return null;
-          }
+      assert.ok(!query.empty, 'the webhook doc is written');
 
-          const status = query.docs[0].data().status;
-          return (status === 'completed' || status === 'failed') ? query : null;
-        }, 20000, 500);
+      const status = query.docs[0].data().status;
+      assert.ok(status === 'completed' || status === 'failed', `the webhook settles, got ${status}`);
+      return query;
+    }, { timeout: 20000, interval: 500 });
 
-        const webhookDoc = snapshot.docs[0].data();
+    const webhookDoc = snapshot.docs[0].data();
 
-        expect(webhookDoc.status, 'Failed-invoice webhook should process cleanly').toBe('completed');
-        expect(webhookDoc.event.type, 'A declined one-time checkout fires the failed invoice').toBe('invoice.payment_failed');
-        expect(webhookDoc.event.category, 'Category should be one-time').toBe('one-time');
-        expect(webhookDoc.event.resourceType, 'Resource type should be invoice').toBe('invoice');
-        expect(webhookDoc.transition, 'Transition should be purchase-failed').toBe('purchase-failed');
-      },
-    },
+    assert.strictEqual(webhookDoc.status, 'completed', 'Failed-invoice webhook should process cleanly');
+    assert.strictEqual(webhookDoc.event.type, 'invoice.payment_failed', 'A declined one-time checkout fires the failed invoice');
+    assert.strictEqual(webhookDoc.event.category, 'one-time', 'Category should be one-time');
+    assert.strictEqual(webhookDoc.event.resourceType, 'invoice', 'Resource type should be invoice');
+    assert.strictEqual(webhookDoc.transition, 'purchase-failed', 'Transition should be purchase-failed');
+  }));
 
-    {
-      name: 'order-doc-records-the-failed-purchase',
-      async run({ firestore, expect, state }) {
-        const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
+  test('order-doc-records-the-failed-purchase', step(async () => {
+    const { firestore } = await emulator();
+    const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
 
-        expect(orderDoc, 'Order doc should exist').toBeTruthy();
-        expect(orderDoc.type, 'Type should be one-time').toBe('one-time');
-        expect(orderDoc.owner, 'Owner should match').toBe(state.uid);
-        expect(orderDoc.provider, 'Provider should be test').toBe('test');
-        expect(orderDoc.productId, 'Order should name the attempted product').toBe(state.productId);
-        expect(orderDoc.unified.status, 'The purchase must not read as completed').not.toBe('completed');
-      },
-    },
+    assert.ok(orderDoc, 'Order doc should exist');
+    assert.strictEqual(orderDoc.type, 'one-time', 'Type should be one-time');
+    assert.strictEqual(orderDoc.owner, state.uid, 'Owner should match');
+    assert.strictEqual(orderDoc.provider, 'test', 'Provider should be test');
+    assert.strictEqual(orderDoc.productId, state.productId, 'Order should name the attempted product');
+    assert.notStrictEqual(orderDoc.unified.status, 'completed', 'The purchase must not read as completed');
+  }));
 
-    {
-      name: 'intent-doc-reflects-webhook-outcome',
-      async run({ firestore, expect, state }) {
-        const intentDoc = await firestore.get(`payments-intents/${state.orderId}`);
+  test('intent-doc-reflects-webhook-outcome', step(async () => {
+    const { firestore } = await emulator();
+    const intentDoc = await firestore.get(`payments-intents/${state.orderId}`);
 
-        expect(intentDoc, 'Intent doc should exist').toBeTruthy();
-        expect(intentDoc.type, 'Type should be one-time').toBe('one-time');
+    assert.ok(intentDoc, 'Intent doc should exist');
+    assert.strictEqual(intentDoc.type, 'one-time', 'Type should be one-time');
 
-        // 'completed' means the PIPELINE completed, not that the payment succeeded —
-        // the intent sync is outcome-blind today ([#212]).
-        expect(intentDoc.status, 'Intent status tracks webhook processing, not payment outcome').toBe('completed');
-        expect(intentDoc.simulate, 'simulate is request-only — never persisted').toBe(undefined);
-      },
-    },
+    // 'completed' means the PIPELINE completed, not that the payment succeeded:
+    // the intent sync is outcome-blind.
+    assert.strictEqual(intentDoc.status, 'completed', 'Intent status tracks webhook processing, not payment outcome');
+    assert.strictEqual(intentDoc.simulate, undefined, 'simulate is request-only: never persisted');
+  }));
 
-    {
-      name: 'user-untouched',
-      async run({ firestore, expect, state }) {
-        const userDoc = await firestore.get(`users/${state.uid}`);
+  test('user-untouched', step(async () => {
+    const { firestore } = await emulator();
+    const userDoc = await firestore.get(`users/${state.uid}`);
 
-        expect(userDoc.subscription, 'A one-time decline must leave subscription state exactly as it was').toEqual(state.subscriptionBefore);
+    assert.deepStrictEqual(userDoc.subscription, state.subscriptionBefore, 'A one-time decline must leave subscription state exactly as it was');
 
-        const resolved = new User(userDoc);
-        expect(resolved.active, 'The account keeps its (free) access level').toBe(false);
-      },
-    },
-  ],
+    const resolved = new User(userDoc);
+    assert.strictEqual(resolved.active, false, 'The account keeps its (free) access level');
+  }));
 });

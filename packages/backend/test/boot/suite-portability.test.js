@@ -1,33 +1,21 @@
 /**
- * Test: the framework suite that ships is the framework suite that RUNS
- * ([#720](https://github.com/Omega-JS-Stack/omega/issues/720))
+ * Test: the framework suite that ships is the framework suite that RUNS.
+ * @omega.js/backend ships `test/` as raw source beside `dist/`, so an installed
+ * copy breaks on a require of a path the tarball lacks (`../../src/...`: only
+ * `dist/` ships) or a bare require of a devDependency (`@omega.js/devkit`,
+ * `@omega.js/config` never publish; they ride vendored under `dist/vendor/`).
+ * Both are invisible in the monorepo, so the suite audits ITSELF: every require
+ * and package-relative path literal in test/ must land on something the package
+ * carries, read from its own `files` list (a pack run would rebuild dist/).
  *
- * @omega.js/backend ships its corpus as raw source (`files` lists `test/` beside
- * `dist/`), so a consumer's `npx omega test mgr:` loads these very files out of
- * node_modules. Two things break there and nowhere else:
- *
- *   - a require of a path the tarball does not carry (`../../src/...` — only
- *     `dist/` ships, and it mirrors src 1:1)
- *   - a bare require of a devDependency (`@omega.js/devkit`, `@omega.js/config`
- *     and friends NEVER publish — their modules ride along vendored under
- *     `dist/vendor/`)
- *
- * Both are invisible in the monorepo, where src/ is on disk and the workspace
- * resolves every @omega.js package. So the suite audits ITSELF here: every
- * require and every package-relative path literal in test/ must land on
- * something the published package actually carries.
- *
- * The shipped set comes from the package's own `files` list, not from a pack
- * run — `npm pack` runs `prepare`, which purges and rebuilds dist/ underneath
- * the suite that is reading it.
- *
- * Run: npx omega test backend:boot/suite-portability
+ * Run (from packages/backend): npm test -- test/boot/suite-portability.test.js
  */
 const path = require('path');
 const { isBuiltin } = require('node:module');
 const jetpack = require('fs-jetpack');
 const { packageName } = require('../../dist/vendor/devkit/load-forms.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const PACKAGE_DIR = path.join(__dirname, '..', '..');
 const TEST_DIR = path.join(PACKAGE_DIR, 'test');
@@ -69,8 +57,11 @@ const LITERAL = /^(['"])(.*)\1$/;
 // npm packs these whatever `files` says, so a test may read them freely.
 const ALWAYS_SHIPPED = /^(package\.json|README(\..*)?|LICEN[CS]E(\..*)?)$/i;
 
+// test/runner/ builds scratch targets from the monorepo by design, so it runs only there.
+const MONOREPO_ONLY = path.join(TEST_DIR, 'runner') + path.sep;
+
 function testFiles() {
-  return jetpack.find(TEST_DIR, { matching: '**/*.js' }).map((file) => path.resolve(file));
+  return jetpack.find(TEST_DIR, { matching: '**/*.js' }).map((file) => path.resolve(file)).filter((file) => !file.startsWith(MONOREPO_ONLY));
 }
 
 // Source lines that carry code. A require or a path.join inside JSDoc prose is
@@ -143,137 +134,118 @@ function staticDirectory(fromDir, specifier) {
   return path.dirname(path.resolve(fromDir, `${staticPrefix(specifier)}#`));
 }
 
-module.exports = defineCases({
-  description: 'The shipped test suite resolves inside the published package',
-  type: 'group',
+describe('The shipped test suite resolves inside the published package', () => {
+  test('the-suite-and-its-targets-are-listed-in-files', async () => {
+    // Everything below reads `files` as the shipped set; these two entries
+    // are what make the suite runnable from an install at all.
+    for (const entry of ['test/', 'dist/']) {
+      assert.strictEqual((MANIFEST.files || []).includes(entry), true, `package.json files must list ${entry}`);
+    }
+  });
 
-  tests: [
-    {
-      name: 'the-suite-and-its-targets-are-listed-in-files',
-      async run({ expect }) {
-        // Everything below reads `files` as the shipped set; these two entries
-        // are what make the suite runnable from an install at all.
-        for (const entry of ['test/', 'dist/']) {
-          expect((MANIFEST.files || []).includes(entry), `package.json files must list ${entry}`).toBe(true);
-        }
-      },
-    },
+  test('relative-requires-resolve-inside-the-published-package', async () => {
+    const failures = [];
 
-    {
-      name: 'relative-requires-resolve-inside-the-published-package',
-      async run({ expect }) {
-        const failures = [];
+    for (const file of testFiles()) {
+      for (const { line, number } of codeLines(file)) {
+        for (const match of line.matchAll(REQUIRE_CALL)) {
+          const specifier = match[2];
+          if (!specifier.startsWith('.')) continue;
 
-        for (const file of testFiles()) {
-          for (const { line, number } of codeLines(file)) {
-            for (const match of line.matchAll(REQUIRE_CALL)) {
-              const specifier = match[2];
-              if (!specifier.startsWith('.')) continue;
-
-              const resolved = resolveRequire(path.dirname(file), specifier);
-              if (!resolved) {
-                failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} requires '${specifier}', which does not resolve`);
-              } else if (!ships(resolved)) {
-                failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} requires '${specifier}' → ${path.relative(PACKAGE_DIR, resolved)}, which the package does not ship`);
-              }
-            }
-
-            for (const match of line.matchAll(TEMPLATE_REQUIRE)) {
-              const specifier = match[1];
-              if (!specifier.startsWith('.')) continue;
-
-              const directory = staticDirectory(path.dirname(file), specifier);
-              if (!ships(directory)) {
-                failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} requires \`${specifier}\` out of ${path.relative(PACKAGE_DIR, directory)}, which the package does not ship`);
-              }
-            }
+          const resolved = resolveRequire(path.dirname(file), specifier);
+          if (!resolved) {
+            failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} requires '${specifier}', which does not resolve`);
+          } else if (!ships(resolved)) {
+            failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} requires '${specifier}' → ${path.relative(PACKAGE_DIR, resolved)}, which the package does not ship`);
           }
         }
 
-        expect(failures.length, `Requires that break in a consumer install:\n  ${failures.join('\n  ')}`).toBe(0);
-      },
-    },
+        for (const match of line.matchAll(TEMPLATE_REQUIRE)) {
+          const specifier = match[1];
+          if (!specifier.startsWith('.')) continue;
 
-    {
-      name: 'bare-requires-are-builtins-or-runtime-dependencies',
-      async run({ expect }) {
-        const failures = [];
-
-        for (const file of testFiles()) {
-          for (const { line, number } of codeLines(file)) {
-            for (const match of line.matchAll(REQUIRE_CALL)) {
-              const specifier = match[2];
-              if (specifier.startsWith('.') || specifier.startsWith('/')) continue;
-
-              const name = packageName(specifier);
-              if (isBuiltin(name) || RUNTIME_DEPENDENCIES[name]) continue;
-
-              failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} requires '${specifier}', which is not a builtin or a runtime dependency`);
-            }
+          const directory = staticDirectory(path.dirname(file), specifier);
+          if (!ships(directory)) {
+            failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} requires \`${specifier}\` out of ${path.relative(PACKAGE_DIR, directory)}, which the package does not ship`);
           }
         }
+      }
+    }
 
-        expect(failures.length, `Requires that break in a consumer install:\n  ${failures.join('\n  ')}`).toBe(0);
-      },
-    },
+    assert.strictEqual(failures.length, 0, `Requires that break in a consumer install:\n  ${failures.join('\n  ')}`);
+  });
 
-    {
-      name: 'package-relative-path-literals-point-at-shipped-files',
-      async run({ expect }) {
-        const failures = [];
+  test('bare-requires-are-builtins-or-runtime-dependencies', async () => {
+    const failures = [];
 
-        for (const file of testFiles()) {
-          const roots = rootsFor(file);
+    for (const file of testFiles()) {
+      for (const { line, number } of codeLines(file)) {
+        for (const match of line.matchAll(REQUIRE_CALL)) {
+          const specifier = match[2];
+          if (specifier.startsWith('.') || specifier.startsWith('/')) continue;
 
-          for (const { line, number } of codeLines(file)) {
-            for (const match of line.matchAll(PATH_CALL)) {
-              const root = roots.get(match[1]);
-              if (!root) continue;
+          // The package's own name resolves through its exports map in an install too: the test door.
+          const name = packageName(specifier);
+          if (isBuiltin(name) || RUNTIME_DEPENDENCIES[name] || name === MANIFEST.name) continue;
 
-              const parts = literalParts(match[2]);
-              if (!parts) continue;
+          failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} requires '${specifier}', which is not a builtin or a runtime dependency`);
+        }
+      }
+    }
 
-              // Paths that stay inside test/ are fixtures and temp trees, which
-              // the suite creates for itself — only what it reaches OUT to must ship.
-              const resolved = path.resolve(root, ...parts);
-              if (resolved.startsWith(`${TEST_DIR}${path.sep}`)) continue;
+    assert.strictEqual(failures.length, 0, `Requires that break in a consumer install:\n  ${failures.join('\n  ')}`);
+  });
 
-              if (!ships(resolved)) {
-                failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} reads ${path.relative(PACKAGE_DIR, resolved)}, which the package does not ship`);
-              }
-            }
+  test('package-relative-path-literals-point-at-shipped-files', async () => {
+    const failures = [];
+
+    for (const file of testFiles()) {
+      const roots = rootsFor(file);
+
+      for (const { line, number } of codeLines(file)) {
+        for (const match of line.matchAll(PATH_CALL)) {
+          const root = roots.get(match[1]);
+          if (!root) continue;
+
+          const parts = literalParts(match[2]);
+          if (!parts) continue;
+
+          // Paths that stay inside test/ are fixtures and temp trees, which
+          // the suite creates for itself; only what it reaches OUT to must ship.
+          const resolved = path.resolve(root, ...parts);
+          if (resolved.startsWith(`${TEST_DIR}${path.sep}`)) continue;
+
+          if (!ships(resolved)) {
+            failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} reads ${path.relative(PACKAGE_DIR, resolved)}, which the package does not ship`);
           }
         }
+      }
+    }
 
-        expect(failures.length, `Paths that break in a consumer install:\n  ${failures.join('\n  ')}`).toBe(0);
-      },
-    },
+    assert.strictEqual(failures.length, 0, `Paths that break in a consumer install:\n  ${failures.join('\n  ')}`);
+  });
 
-    {
-      name: 'no-string-literal-names-the-source-tree',
-      async run({ expect }) {
-        const failures = [];
+  test('no-string-literal-names-the-source-tree', async () => {
+    const failures = [];
 
-        for (const file of testFiles()) {
-          for (const { line, number } of codeLines(file)) {
-            for (const match of line.matchAll(STRING_LITERAL)) {
-              const literal = match[2];
-              if (!SRC_LITERAL.test(literal)) continue;
+    for (const file of testFiles()) {
+      for (const { line, number } of codeLines(file)) {
+        for (const match of line.matchAll(STRING_LITERAL)) {
+          const literal = match[2];
+          if (!SRC_LITERAL.test(literal)) continue;
 
-              // Resolve it the way its file would: a `../` literal is relative
-              // to the file, a bare `src/` one is package-rooted. One that names
-              // nothing on disk here is not a path into this package at all —
-              // it is prose, or a path in the CONSUMER's repo (`src/_posts/…`).
-              const from = literal.startsWith('..') ? path.dirname(file) : PACKAGE_DIR;
-              if (!jetpack.exists(path.resolve(from, staticPrefix(literal)))) continue;
+          // Resolve it the way its file would: a `../` literal is relative
+          // to the file, a bare `src/` one is package-rooted. One that names
+          // nothing on disk here is not a path into this package at all:
+          // it is prose, or a path in the CONSUMER's repo (`src/_posts/…`).
+          const from = literal.startsWith('..') ? path.dirname(file) : PACKAGE_DIR;
+          if (!jetpack.exists(path.resolve(from, staticPrefix(literal)))) continue;
 
-              failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} names '${literal}', and only dist/ ships`);
-            }
-          }
+          failures.push(`${path.relative(PACKAGE_DIR, file)}:${number} names '${literal}', and only dist/ ships`);
         }
+      }
+    }
 
-        expect(failures.length, `Paths that break in a consumer install:\n  ${failures.join('\n  ')}`).toBe(0);
-      },
-    },
-  ],
+    assert.strictEqual(failures.length, 0, `Paths that break in a consumer install:\n  ${failures.join('\n  ')}`);
+  });
 });

@@ -37,4 +37,6 @@
 | PayPal library | `src/omega/libraries/payment/providers/paypal.js` |
 | Order ID generator | `src/omega/libraries/payment/order-id.js` |
 | Required Firestore indexes (SSOT) | `src/cli/commands/setup-tests/helpers/required-indexes.js` |
-| Test accounts | `src/test/test-accounts.js` |
+| Test accounts (the door) | `src/test/test-accounts.js` |
+| Seed table (persona groups joined) | `src/test/account-table.js` |
+| Pre-test wipe | `src/test/account-wipe.js` |

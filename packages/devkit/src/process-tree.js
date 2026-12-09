@@ -175,5 +175,6 @@ module.exports = {
   parseProcessTable,
   descendantsOf,
   endProcesses,
+  isAlive,
   STOP_GRACE_MS,
 };

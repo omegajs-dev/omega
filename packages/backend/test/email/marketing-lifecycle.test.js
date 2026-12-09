@@ -6,134 +6,116 @@
  * These tests hit real external APIs.
  */
 
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Marketing lifecycle (add → sync → remove)',
-  type: 'suite',
-  timeout: 60000,
-  skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE not set' : false,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+describe('Marketing lifecycle (add → sync → remove)', { skip: !process.env.TEST_EXTENDED_MODE ? 'TEST_EXTENDED_MODE not set' : false }, () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    // Step 0: Pre-clean test contacts from providers (in case a previous run left them)
-    {
-      name: 'pre-clean-test-contacts',
-      auth: 'admin',
+  // Step 0: Pre-clean test contacts from providers (in case a previous run left them)
+  test('pre-clean-test-contacts', step(async () => {
+    const { config } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    const testEmail = `lifecycle.test+bem@${config.domain}`;
+    state.testEmail = testEmail;
 
-      async run({ http, config, state }) {
-        const testEmail = `lifecycle.test+bem@${config.domain}`;
-        state.testEmail = testEmail;
+    // Delete from all providers: handles "not found" gracefully
+    await http.delete('omega/marketing/contact', { email: testEmail }).catch(() => {});
+  }));
 
-        // Delete from all providers — handles "not found" gracefully
-        await http.delete('omega/marketing/contact', { email: testEmail }).catch(() => {});
-      },
-    },
+  // Step 1: Add a contact via POST /marketing/contact
+  test('add-contact', step(async () => {
+    const { config } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    const response = await http.post('omega/marketing/contact', {
+      email: state.testEmail,
+      firstName: 'Lifecycle',
+      lastName: 'Test',
+      source: 'backend-test-lifecycle',
+      // skipValidation bypasses the mailbox verification check: the lifecycle
+      // address has no real mailbox so the provider (correctly) marks it
+      // undeliverable. This suite tests add → sync → remove against the real
+      // providers, not deliverability (covered by email/validation + contact tests).
+      skipValidation: true,
+    });
 
-    // Step 1: Add a contact via POST /marketing/contact
-    {
-      name: 'add-contact',
-      auth: 'admin',
+    assertSuccess(response, 'Add contact should succeed');
+    assert.strictEqual(response.data.success, true, 'success should be true');
 
-      async run({ http, expect, state, config }) {
-        const response = await http.post('omega/marketing/contact', {
-          email: state.testEmail,
-          firstName: 'Lifecycle',
-          lastName: 'Test',
-          source: 'backend-test-lifecycle',
-          // skipValidation bypasses the mailbox verification check — the lifecycle
-          // address has no real mailbox so the provider (correctly) marks it
-          // undeliverable. This suite tests add → sync → remove against the real
-          // providers, not deliverability (covered by email/validation + contact tests).
-          skipValidation: true,
-        });
+    if (process.env.SENDGRID_API_KEY) {
+      assert.notStrictEqual(response.data.providers.campaigns, undefined, 'Should have SendGrid result');
+      assert.strictEqual(response.data.providers.campaigns.success, true, 'SendGrid add should succeed');
+    }
 
-        expect(response, 'Add contact should succeed').toBeSuccess();
-        expect(response, 'success should be true').toHaveProperty('data.success', true);
+    if (process.env.BEEHIIV_API_KEY && config.marketing?.newsletter?.providers?.beehiiv?.publicationId) {
+      assert.notStrictEqual(response.data.providers.newsletter, undefined, 'Should have Beehiiv result');
+      assert.strictEqual(response.data.providers.newsletter.success, true, 'Beehiiv add should succeed');
+    }
+  }));
 
-        if (process.env.SENDGRID_API_KEY) {
-          expect(response, 'Should have SendGrid result').toHaveProperty('data.providers.campaigns');
-          expect(response, 'SendGrid add should succeed').toHaveProperty('data.providers.campaigns.success', true);
-        }
+  // Step 2: Sync by UID via PUT /marketing/contact
+  // Tests the full sync pipeline: UID resolution → buildFields → upsert with custom fields
+  test('sync-contact-by-uid', step(async () => {
+    const { accounts, omega, config } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    // Dedicated journey account: its _test.allow_* prefix bypasses validation, and the
+    // cleanup step's DELETE revokes its doc consent, so it must not be a shared sentinel
+    // (consent-granted is used by the signup + consent-lifecycle suites).
+    const grantedUid = accounts['journey-marketing-sync'].uid;
+    const admin = omega.firebase.admin;
+    await admin.firestore().doc(`users/${grantedUid}`).set({
+      consent: { marketing: { status: 'granted' } },
+    }, { merge: true });
 
-        if (process.env.BEEHIIV_API_KEY && config.marketing?.newsletter?.providers?.beehiiv?.publicationId) {
-          expect(response, 'Should have Beehiiv result').toHaveProperty('data.providers.newsletter');
-          expect(response, 'Beehiiv add should succeed').toHaveProperty('data.providers.newsletter.success', true);
-        }
-      },
-    },
+    const response = await http.put('omega/marketing/contact', {
+      uid: grantedUid,
+    });
 
-    // Step 2: Sync by UID via PUT /marketing/contact
-    // Tests the full sync pipeline: UID resolution → buildFields → upsert with custom fields
-    {
-      name: 'sync-contact-by-uid',
-      auth: 'admin',
+    assertSuccess(response, 'Sync contact should succeed');
+    assert.strictEqual(response.data.success, true, 'success should be true');
 
-      async run({ http, expect, accounts, config, omega }) {
-        // Dedicated journey account — its _test.allow_* prefix bypasses validation, and the
-        // cleanup step's DELETE revokes its doc consent, so it must not be a shared sentinel
-        // (consent-granted is used by the signup + consent-lifecycle suites).
-        const grantedUid = accounts['journey-marketing-sync'].uid;
-        const admin = omega.firebase.admin;
-        await admin.firestore().doc(`users/${grantedUid}`).set({
-          consent: { marketing: { status: 'granted' } },
-        }, { merge: true });
+    if (process.env.SENDGRID_API_KEY) {
+      assert.notStrictEqual(response.data.providers.campaigns, undefined, 'Should have SendGrid result');
+      assert.strictEqual(response.data.providers.campaigns.success, true, 'SendGrid sync should succeed');
+    }
 
-        const response = await http.put('omega/marketing/contact', {
-          uid: grantedUid,
-        });
+    if (process.env.BEEHIIV_API_KEY && config.marketing?.newsletter?.providers?.beehiiv?.publicationId) {
+      assert.notStrictEqual(response.data.providers.newsletter, undefined, 'Should have Beehiiv result');
+      assert.strictEqual(response.data.providers.newsletter.success, true, 'Beehiiv sync should succeed');
+    }
+  }));
 
-        expect(response, 'Sync contact should succeed').toBeSuccess();
-        expect(response, 'success should be true').toHaveProperty('data.success', true);
+  // Step 3: Remove the contact via DELETE /marketing/contact
+  test('remove-contact', step(async () => {
+    const { config } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    const response = await http.delete('omega/marketing/contact', {
+      email: state.testEmail,
+    });
 
-        if (process.env.SENDGRID_API_KEY) {
-          expect(response, 'Should have SendGrid result').toHaveProperty('data.providers.campaigns');
-          expect(response, 'SendGrid sync should succeed').toHaveProperty('data.providers.campaigns.success', true);
-        }
+    assertSuccess(response, 'Remove contact should succeed');
+    assert.strictEqual(response.data.success, true, 'success should be true');
 
-        if (process.env.BEEHIIV_API_KEY && config.marketing?.newsletter?.providers?.beehiiv?.publicationId) {
-          expect(response, 'Should have Beehiiv result').toHaveProperty('data.providers.newsletter');
-          expect(response, 'Beehiiv sync should succeed').toHaveProperty('data.providers.newsletter.success', true);
-        }
-      },
-    },
+    if (process.env.SENDGRID_API_KEY) {
+      assert.notStrictEqual(response.data.providers.campaigns, undefined, 'Should have SendGrid result');
+      assert.strictEqual(response.data.providers.campaigns.success, true, 'SendGrid remove should succeed');
+    }
 
-    // Step 3: Remove the contact via DELETE /marketing/contact
-    {
-      name: 'remove-contact',
-      auth: 'admin',
+    if (process.env.BEEHIIV_API_KEY && config.marketing?.newsletter?.providers?.beehiiv?.publicationId) {
+      assert.notStrictEqual(response.data.providers.newsletter, undefined, 'Should have Beehiiv result');
+      assert.strictEqual(response.data.providers.newsletter.success, true, 'Beehiiv remove should succeed');
+    }
+  }));
 
-      async run({ http, expect, state, config }) {
-        const response = await http.delete('omega/marketing/contact', {
-          email: state.testEmail,
-        });
-
-        expect(response, 'Remove contact should succeed').toBeSuccess();
-        expect(response, 'success should be true').toHaveProperty('data.success', true);
-
-        if (process.env.SENDGRID_API_KEY) {
-          expect(response, 'Should have SendGrid result').toHaveProperty('data.providers.campaigns');
-          expect(response, 'SendGrid remove should succeed').toHaveProperty('data.providers.campaigns.success', true);
-        }
-
-        if (process.env.BEEHIIV_API_KEY && config.marketing?.newsletter?.providers?.beehiiv?.publicationId) {
-          expect(response, 'Should have Beehiiv result').toHaveProperty('data.providers.newsletter');
-          expect(response, 'Beehiiv remove should succeed').toHaveProperty('data.providers.newsletter.success', true);
-        }
-      },
-    },
-
-    // Step 4: Clean up the contact the sync step added to the live providers.
-    // DELETE also mirrors revoked consent to the matching user doc — which is why this
-    // targets the dedicated journey account (step 2 re-seeds granted before syncing, so
-    // the suite is self-healing across runs).
-    {
-      name: 'cleanup-synced-contact',
-      auth: 'admin',
-
-      async run({ http, accounts }) {
-        await http.delete('omega/marketing/contact', {
-          email: accounts['journey-marketing-sync'].email,
-        }).catch(() => {});
-      },
-    },
-  ],
+  // Step 4: Clean up the contact the sync step added to the live providers.
+  // DELETE also mirrors revoked consent to the matching user doc: which is why this
+  // targets the dedicated journey account (step 2 re-seeds granted before syncing, so
+  // the suite is self-healing across runs).
+  test('cleanup-synced-contact', step(async () => {
+    const { accounts } = await emulator();
+    const http = (await emulator()).http.as('admin');
+    await http.delete('omega/marketing/contact', {
+      email: accounts['journey-marketing-sync'].email,
+    }).catch(() => {});
+  }));
 });

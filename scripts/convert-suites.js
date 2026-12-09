@@ -15,55 +15,23 @@ const {
   Left, requires, walk, finds, parentMap, isFunction, patternNames, topBindings, topFunction, rebinds, refsOf, liftedNames, shadowAt,
 } = require('./convert-suites-ast.js');
 const {
-  doorFor, stageFor, LATER_KEYS, HELPERS, FRAMEWORK_DOORS,
+  doorFor, stageFor, backendOnly, LATER_KEYS, HELPERS, FRAMEWORK_DOORS, BACKEND_DOOR, EMULATOR, DEFINE_CASES,
 } = require('./convert-suites-doors.js');
 const {
-  mapChecks, convertDoorChecks, strictAssert, expectRequires, moduleRefs, par, GONE,
+  mapChecks, convertDoorChecks, strictAssert, expectRequires, strayExpectRequire, moduleRefs, par, GONE,
 } = require('./convert-suites-checks.js');
+const {
+  personaOf, checkHttp, emulatorLines, openOnEmulator, unwrapScratchHome,
+} = require('./convert-suites-emulator.js');
+const { editor } = require('./convert-suites-editor.js');
 
-const DEFINE_CASES = /(^|\/)define-cases(\.js)?$/;
 const isDefineCases = (spec) => DEFINE_CASES.test(spec);
 // The old shape's require: devkit's define-cases module, or a framework door.
 const isOldImport = (spec) => isDefineCases(spec) || FRAMEWORK_DOORS.includes(spec);
-const IMPORT_ORDER = ['describe', 'test', 'before', 'after', 'assertSuccess', 'assertError', 'SPAWN_DEADLINE', 'steps'];
-const SPEC_KEYS = ['type', 'description', 'tests', 'setup', 'cleanup', 'timeout', 'skip', 'stopOnFailure', 'run'];
-const CASE_KEYS = ['name', 'run', 'skip', 'timeout'];
-
-/** The edits a conversion writes and their rendering: a range's text with the edits inside it, each line start shifted by `shift` spaces. */
-function editor(text, ast) {
-  const edits = [];
-  const quasis = [];
-  walk(ast, (node) => {
-    if (node.type === 'TemplateElement') quasis.push(node);
-  });
-  const indentAt = (pos) => text.slice(text.lastIndexOf('\n', pos - 1) + 1).match(/^ */)[0].length;
-  const shiftText = (from, to, shift) => {
-    let out = '';
-    for (let i = from; i < to; i++) {
-      out += text[i];
-      if (text[i] !== '\n' || i + 1 >= to || shift === 0 || quasis.some((q) => q.start <= i && i < q.end)) continue;
-      if (shift > 0 && text[i + 1] !== '\n') out += ' '.repeat(shift);
-      for (let n = 0; shift < 0 && n < -shift && i + 1 < to && text[i + 1] === ' '; n++) i++;
-    }
-    return out;
-  };
-  const render = (from, to, shift) => {
-    const inside = edits.filter((e) => e.start >= from && e.end <= to).sort((a, b) => a.start - b.start || b.end - a.end);
-    let out = '';
-    let pos = from;
-    for (const edit of inside) {
-      if (edit.start < pos) continue;
-      out += shiftText(pos, edit.start, shift) + edit.text(shift);
-      pos = edit.end;
-    }
-    return out + shiftText(pos, to, shift);
-  };
-  // `fn` builds the text from `s(node)`, a node's own text rendered at the same shift.
-  const edit = (node, fn) => edits.push({ start: node.start, end: node.end, text: (shift) => fn((n) => render(n.start, n.end, shift)) });
-  // A statement and its line end replaced by `words`.
-  const drop = (s, words) => edits.push({ start: s.start, end: text[s.end] === '\n' ? s.end + 1 : s.end, text: () => words });
-  return { edits, indentAt, shiftText, render, edit, drop };
-}
+const IMPORT_ORDER = ['describe', 'test', 'before', 'after', 'emulator', 'assertSuccess', 'assertError', 'SPAWN_DEADLINE', 'steps'];
+// A `timeout` key is read and dropped: a converted case or hook takes the kit's own case deadline.
+const SPEC_KEYS = ['type', 'description', 'tests', 'setup', 'cleanup', 'timeout', 'skip', 'stopOnFailure', 'run', 'auth'];
+const CASE_KEYS = ['name', 'run', 'skip', 'timeout', 'auth'];
 
 /** One file's text in the new shape and its case count; null when it is neither a `defineCases` suite nor takes `expect` from a door. */
 function convertText(text, file) {
@@ -110,7 +78,13 @@ function convertText(text, file) {
       throw new Left('names defineCases outside its export', node);
     }
   });
-  const spec = exportCall.arguments[0];
+  const scratch = exportCall.arguments.length === 1
+    && unwrapScratchHome({ ast, call: exportCall.arguments[0], defineCasesFrom: String(importDecl.declarations[0].init.arguments[0].value) });
+  if (scratch) {
+    removed.add(scratch.id);
+    replace(scratch.decl, scratch.line);
+  }
+  const spec = scratch ? scratch.spec : exportCall.arguments[0];
   if (exportCall.arguments.length !== 1 || !/^(Object|Array)Expression$/.test(spec.type)) throw new Left('a spec that is not written in place', exportStmt);
 
   // ---- a case or hook function: its context turned into imports, `t` and the file's own `state` ----
@@ -126,7 +100,10 @@ function convertText(text, file) {
   // `after` functions a converted function or helper registers, a repeat (a loop, a callback) counting two.
   const afterCounts = new Map();
   const inLoop = (parents) => parents.some((p) => /^(For|ForIn|ForOf|While|DoWhile)Statement$/.test(p.type));
-  function convertFunction(fn, kind) {
+  // A method that now awaits emulator(): fnText writes its async word.
+  const madeAsync = new Set();
+  // `persona` signs in the `http` it reads; `method` is whether it is written as a method.
+  function convertFunction(fn, kind, { persona, method }) {
     if (!isFunction(fn) || fn.generator || fn.params.length > 1) throw new Left(`a ${kind} that is not a plain function of its context`, fn);
     const param = fn.params[0];
     converted.push(fn);
@@ -134,6 +111,7 @@ function convertText(text, file) {
     removed.add(param);
     patternNames(param).forEach((id) => removed.add(id));
     const tSites = [];
+    const helperReads = [];
     let afters = 0;
     // The context's own `expect` as a callee: `ctx.expect`, or a destructured `expect`.
     const isExpect = (n) => (param.type === 'Identifier'
@@ -167,9 +145,13 @@ function convertText(text, file) {
         if (kind !== 'case') throw new Left(`waits in a suite ${kind}, where Node's before and after have no t.waitFor`, target);
         tSites.push(target);
         mapWaitFor(target, parents, isExpect);
+      } else if (EMULATOR.includes(name) && door === BACKEND_DOOR) {
+        helperReads.push({ name, target, parents });
       } else if (name in HELPERS) {
         throw new Left(`reads ${name}, whose door comes in ${stageFor(name, door, HELPERS)}`, target);
-      } else if (name in LATER_KEYS) {
+      } else if (EMULATOR.includes(name)) {
+        throw new Left(backendOnly(`reads ${name}`), target);
+      } else if (name in LATER_KEYS && stageFor(name, door, LATER_KEYS)) {
         throw new Left(`reads ${name}, whose door comes in ${stageFor(name, door, LATER_KEYS)}`, target);
       } else {
         throw new Left(`reads ${name} from its context, which has no mapped form`, target);
@@ -202,6 +184,7 @@ function convertText(text, file) {
     } else {
       throw new Left('a context parameter this converter cannot read', param);
     }
+    if (helperReads.length > 0) emulatorReads(fn, param, helperReads, { persona, method });
 
     // `t` must reach each place it is written: no free `t` in the body, and no nested scope of its own around one.
     const shadows = [];
@@ -215,6 +198,29 @@ function convertText(text, file) {
     const parens = text.slice(fn.start, param.start).includes('(');
     const words = tSites.length > 0 ? 't' : '';
     edits.push({ start: param.start, end: param.end, text: () => (parens ? words : `(${words})`) });
+  }
+
+  // A function's reads of the emulator's helpers, each now a name its body binds first from emulator():
+  // that name must reach each read, and no read outside the context may already mean another.
+  function emulatorReads(fn, param, reads, { persona, method }) {
+    const names = [...new Set(reads.map((r) => r.name))];
+    const member = param.type === 'Identifier';
+    for (const name of names) {
+      wrote(name, fn.body);
+      if (member && name !== param.name && refsOf(fn, name).length > 0) throw new Left(`reads ${name} from its context and from outside it, which emulator()'s ${name} would hide`, fn);
+    }
+    const around = ({ node, target, parents }) => ({ node: node || target, parent: parents[parents.length - 1], grand: parents[parents.length - 2] });
+    if (names.includes('http')) checkHttp((member ? reads.filter((r) => r.name === 'http') : refsOf(fn, 'http')).map(around), persona);
+    for (const { name, target } of member ? reads : []) {
+      wrote(name, target);
+      replace(target, name);
+    }
+    if (method) madeAsync.add(fn);
+    uses.add('emulator');
+    wrote('emulator', fn.body);
+    openOnEmulator({
+      fn, method, lines: emulatorLines(names, persona), text, edits, indentAt,
+    });
   }
 
   // A case's context handed to a module-scope helper, which now gets the case's `t`: its own
@@ -314,7 +320,7 @@ function convertText(text, file) {
   const fnText = (prop, shift) => {
     const fn = prop.value;
     if (!prop.method) return render(fn.start, fn.end, shift);
-    const async = fn.async ? 'async ' : '';
+    const async = fn.async || madeAsync.has(fn) ? 'async ' : '';
     if (finds(fn.body, (n) => n.type === 'ThisExpression' || (n.type === 'Identifier' && n.name === 'arguments'))) return `${async}function ${render(fn.start, fn.end, shift)}`;
     return `${async}${render(fn.start, fn.body.start, shift)}=> ${render(fn.body.start, fn.body.end, shift)}`;
   };
@@ -336,7 +342,9 @@ function convertText(text, file) {
       if (p.type !== 'Property' || p.computed) throw new Left(`a ${what} key this converter cannot read`, p);
       const key = p.key.name || p.key.value;
       if (what === 'case' && key === 'cleanup') throw new Left('a case-level cleanup, which ran only after a pass: no mapped form', p);
-      if (key in LATER_KEYS) throw new Left(`uses ${key}, whose door comes in ${stageFor(key, door, LATER_KEYS)}`, p);
+      if (key === 'auth' && door !== BACKEND_DOOR) throw new Left(backendOnly('uses auth'), p);
+      const later = key in LATER_KEYS && stageFor(key, door, LATER_KEYS);
+      if (later) throw new Left(`uses ${key}, whose door comes in ${later}`, p);
       if (!allowed.includes(key)) throw new Left(`a ${what} key ${key} with no mapped form`, p);
       out[key] = p;
     }
@@ -359,7 +367,7 @@ function convertText(text, file) {
   let caseCount = 0;
   function caseCall(obj, indent, own = keysOf(obj, CASE_KEYS, 'case'), nameNode = null) {
     if (!own.run) throw new Left('a case with no run', obj);
-    convertFunction(own.run.value, 'case');
+    convertFunction(own.run.value, 'case', { persona: personaOf(own.auth, props.auth), method: own.run.method });
     uses.add('test');
     caseCount += 1;
     const fallbackName = `'step-${caseCount}'`;
@@ -369,8 +377,6 @@ function convertText(text, file) {
         : own.name ? render(own.name.value.start, own.name.value.end, shiftOf(own.name)) : fallbackName;
       const opts = [];
       if (own.skip) opts.push(`skip: ${skipText(own.skip.value, shiftOf(own.skip))}`);
-      const timeout = own.timeout || props.timeout;
-      if (timeout) opts.push(`timeout: ${render(timeout.value.start, timeout.value.end, shiftOf(timeout))}`);
       const body = fnText(own.run, shiftOf(own.run));
       const lead = commentsIn(obj.start, obj.end, Object.values(own).map((p) => p.value), indent);
       const call = `test(${name}, ${opts.length > 0 ? `{ ${opts.join(', ')} }, ` : ''}${flags.step ? `step(${body})` : body});`;
@@ -418,11 +424,9 @@ function convertText(text, file) {
   for (const [key, word] of [['setup', 'before'], ['cleanup', 'after']]) {
     const p = props[key];
     if (!p) continue;
-    if (p.method) throw new Left(`a suite ${key} written as a method`, p);
-    convertFunction(p.value, key);
+    convertFunction(p.value, key, { persona: personaOf(props.auth), method: p.method });
     uses.add(word);
-    const timeout = props.timeout ? `, { timeout: ${render(props.timeout.value.start, props.timeout.value.end, 0)} }` : '';
-    hooks.push(() => `${pad}${word}(${render(p.value.start, p.value.end, indent - indentAt(p.start))}${timeout});`);
+    hooks.push(() => `${pad}${word}(${fnText(p, indent - indentAt(p.start))});`);
   }
   const pieces = [];
   if (standalone) {
@@ -445,6 +449,8 @@ function convertText(text, file) {
   // ---- the checks: each `expect` call its `node:assert/strict` call, a door's or devkit's `expect` the module reads among them ----
   const parentOf = parentMap(ast);
   if (kept.includes('expect')) doorExpects.push(...moduleRefs(ast, 'expect', importDecl));
+  const strayExpect = strayExpectRequire(ast);
+  if (strayExpect) throw new Left('requires devkit expect in a form whose checks this converter cannot follow', strayExpect);
   for (const s of expectRequires(ast)) {
     doorExpects.push(...moduleRefs(ast, s.declarations[0].id.name, s));
     removed.add(s.declarations[0].id);

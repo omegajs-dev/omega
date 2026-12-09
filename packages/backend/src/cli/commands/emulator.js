@@ -13,6 +13,7 @@ const { writeTestMode, captureSyncedEnv } = require('../../test/utils/test-mode-
 const { seedProject } = require('../../test/seed.js');
 const { createChildLog } = require('../utils/attach-log-file');
 const { refuseWhenCustom, refuseWhenToolsMissing } = require('../utils/project-type');
+const { pointAtEmulator } = require('../../test/emulator-admin.js');
 const emulatorOrphans = require('./emulator-orphans');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { STOP_SIGNALS } = require('@omega.js/devkit/stop-signals');
@@ -714,17 +715,8 @@ class EmulatorCommand extends BaseCommand {
 
       // Point firebase-admin at the emulators. Set AFTER the firebase child was
       // spawned, so only THIS process (and the seed module's emulator-only
-      // guards) see them — the emulator child's env is unaffected.
-      process.env.FIRESTORE_EMULATOR_HOST = `127.0.0.1:${emulatorPorts.firestore}`;
-      process.env.FIREBASE_AUTH_EMULATOR_HOST = `127.0.0.1:${emulatorPorts.auth}`;
-      process.env.GCLOUD_PROJECT = config.cloud?.config?.projectId || 'demo-test';
-
-      const firebaseAdmin = require('firebase-admin');
-      if (firebaseAdmin.apps.length === 0) {
-        firebaseAdmin.initializeApp({
-          projectId: process.env.GCLOUD_PROJECT,
-        });
-      }
+      // guards) see them: the emulator child's env is unaffected.
+      const firebaseAdmin = await pointAtEmulator(config.cloud?.config?.projectId || 'demo-test', emulatorPorts);
 
       const { TEST_ACCOUNT_PASSWORD } = require('../../test/test-accounts.js');
       const result = await seedProject({
@@ -917,14 +909,13 @@ class EmulatorCommand extends BaseCommand {
       throw error;
     }
 
-    // Bumped ports can't ride the committed firebase.json — materialize a
-    // patched copy NEXT TO it (same dir, so relative paths keep resolving)
-    // and boot with --config. The https flip ALWAYS materializes (hosting
-    // moved to the internal port). Defaults-free runs spawn exactly as always.
+    // A resolved port firebase.json does not carry (a bump or a config pin) needs a
+    // patched copy NEXT TO it (same dir, so relative paths keep resolving), booted
+    // with --config; so does the https flip (hosting moves to the internal port).
     let configFlag = '';
-    if (bumped.length > 0 || httpsCerts) {
+    const firebaseConfig = JSON5.parse(jetpack.read(path.join(projectDir, 'firebase.json')));
+    if (httpsCerts || Object.entries(emulatorPorts).some(([name, port]) => firebaseConfig.emulators?.[name] && firebaseConfig.emulators[name].port !== port)) {
       const resolvedName = 'firebase.resolved.json';
-      const firebaseConfig = JSON5.parse(jetpack.read(path.join(projectDir, 'firebase.json')));
       for (const [name, port] of Object.entries(emulatorPorts)) {
         if (firebaseConfig.emulators?.[name]) {
           firebaseConfig.emulators[name].port = port;

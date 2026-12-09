@@ -7,34 +7,19 @@
  * provider library refuses to initialize on `keyless`, and NOTHING else
  * changes: an absent status (every local lane, the emulator, every test) and a
  * `licensed` one both leave each init exactly as it was, and the `test`
- * provider is never gated — "payments gated" means test mode still works.
- *
- * Run: npx omega test backend:helpers/payment/license-gate
+ * provider is never gated: "payments gated" means test mode still works.
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
 const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
 const Chargebee = require('../../../dist/omega/libraries/payment/providers/chargebee.js');
 const Coinbase = require('../../../dist/omega/libraries/payment/providers/coinbase.js');
 const Test = require('../../../dist/omega/libraries/payment/providers/test.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, withEnv } = require('@omega.js/backend/test');
 
 const REAL_PROVIDERS = [['stripe', Stripe], ['paypal', PayPal], ['chargebee', Chargebee], ['coinbase', Coinbase]];
-
-/** Run fn with OMEGA_LICENSE_STATUS set to `status` (undefined = unset), restored afterwards */
-async function withStatus(status, fn) {
-  const previous = process.env.OMEGA_LICENSE_STATUS;
-
-  if (status === undefined) delete process.env.OMEGA_LICENSE_STATUS;
-  else process.env.OMEGA_LICENSE_STATUS = status;
-
-  try {
-    return await fn();
-  } finally {
-    if (previous === undefined) delete process.env.OMEGA_LICENSE_STATUS;
-    else process.env.OMEGA_LICENSE_STATUS = previous;
-  }
-}
+// Each real provider's credential in the env: a case meaning "no key" clears them, whatever the brand holds.
+const PROVIDER_KEYS = ['STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'CHARGEBEE_API_KEY', 'COINBASE_COMMERCE_API_KEY'];
 
 /** The error a call throws, or a failure saying it did not throw */
 async function throwsFrom(fn, why) {
@@ -44,67 +29,46 @@ async function throwsFrom(fn, why) {
     return e;
   }
 
-  expect.fail(why);
+  assert.fail(why);
 }
 
-module.exports = defineCases({
-  description: 'The deployed license verdict gates live payment processing (#320)',
-  type: 'group',
+describe('The deployed license verdict gates live payment processing (#320)', () => {
+  test('a-keyless-deploy-refuses-every-real-provider', async () => {
+    await withEnv({ OMEGA_LICENSE_STATUS: 'keyless' }, async () => {
+      for (const [name, library] of REAL_PROVIDERS) {
+        const error = await throwsFrom(() => library.init(), `${name} must refuse to initialize on a keyless deploy`);
 
-  tests: [
-    {
-      name: 'a-keyless-deploy-refuses-every-real-provider',
-      auth: 'none',
+        assert.strictEqual(error.name, 'UnlicensedPaymentsError', `${name} refuses for the license, not for credentials`);
+        assert.strictEqual(error.code, 500, 'a misconfigured server, never the caller\'s input');
+        assert.match(error.message, /OMEGA_LICENSE_KEY/, 'the refusal names the key that fixes it');
+        assert.match(error.message, /omegajs\.dev/, 'and where the license comes from');
+      }
+    });
+  });
 
-      async run() {
-        await withStatus('keyless', async () => {
-          for (const [name, library] of REAL_PROVIDERS) {
-            const error = await throwsFrom(() => library.init(), `${name} must refuse to initialize on a keyless deploy`);
+  // "Payments gated" MEANS test mode keeps working: the test provider is the
+  // whole of test mode, so the gate must not touch it.
+  test('the-test-provider-is-never-gated', async () => {
+    await withEnv({ OMEGA_LICENSE_STATUS: 'keyless' }, async () => {
+      assert.strictEqual(Test.init(), null, 'the test provider initializes on a keyless deploy like always');
+    });
+  });
 
-            expect(error.name, `${name} refuses for the license, not for credentials`).toBe('UnlicensedPaymentsError');
-            expect(error.code, 'a misconfigured server, never the caller\'s input').toBe(500);
-            expect(error.message, 'the refusal names the key that fixes it').toMatch(/OMEGA_LICENSE_KEY/);
-            expect(error.message, 'and where the license comes from').toMatch(/omegajs\.dev/);
-          }
-        });
-      },
-    },
+  // Absent is the local shape: only a deploy writes the status. Each init is
+  // then blocked by its OWN missing input: a credential in the env, or a key
+  // in config/omega.json5 the offline fixture leaves null.
+  test('licensed-and-absent-both-leave-init-exactly-as-it-was', async () => {
+    for (const status of ['licensed', undefined]) {
+      const noKeys = Object.fromEntries(PROVIDER_KEYS.map((key) => [key, undefined]));
 
-    {
-      name: 'the-test-provider-is-never-gated',
-      auth: 'none',
+      await withEnv({ ...noKeys, OMEGA_LICENSE_STATUS: status }, async () => {
+        for (const [name, library] of REAL_PROVIDERS) {
+          const error = await throwsFrom(() => library.init(), `${name} still needs its credentials`);
 
-      // "Payments gated" MEANS test mode keeps working (spec call 5) — the test
-      // provider is the whole of test mode, so the gate must not touch it.
-      async run() {
-        await withStatus('keyless', async () => {
-          expect(Test.init(), 'the test provider initializes on a keyless deploy like always').toBe(null);
-        });
-      },
-    },
-
-    {
-      name: 'licensed-and-absent-both-leave-init-exactly-as-it-was',
-      auth: 'none',
-
-      // Absent is the local shape: only a deploy writes the key, so an emulator
-      // run, a test lane and a demo-* project must behave as they did before
-      // the gate existed. Each init is then blocked by its OWN missing input,
-      // which is today's behavior: a credential in the env, or, since #893
-      // moved the public ids out of the env, a key in config/omega.json5 the
-      // offline fixture leaves null.
-      async run() {
-        for (const status of ['licensed', undefined]) {
-          await withStatus(status, async () => {
-            for (const [name, library] of REAL_PROVIDERS) {
-              const error = await throwsFrom(() => library.init(), `${name} still needs its credentials`);
-
-              expect(error.name, `${name} must not be license-gated when status is ${status}`).not.toBe('UnlicensedPaymentsError');
-              expect(error.message, `${name} fails for its own missing input, got: ${error.message}`).toMatch(/environment variables? (is|are) required|is required in config\/omega\.json5/);
-            }
-          });
+          assert.notStrictEqual(error.name, 'UnlicensedPaymentsError', `${name} must not be license-gated when status is ${status}`);
+          assert.match(error.message, /environment variables? (is|are) required|is required in config\/omega\.json5/, `${name} fails for its own missing input, got: ${error.message}`);
         }
-      },
-    },
-  ],
+      });
+    }
+  });
 });

@@ -11,32 +11,15 @@
  *
  * Plain-node unit test (no emulator, no network).
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
 const crypto = require('crypto');
 
 const { buildUnsubscribeUrl } = require('../../dist/omega/libraries/email/prepare.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, withEnv } = require('@omega.js/backend/test');
 
-// The runner sets a key for the whole run, so every case here forces its own
-// and puts the run's value back — a leaked delete would break every later
-// email test in the process.
+// Each case forces its own key, or none, for its one body.
 function withKey(value, fn) {
-  const saved = process.env.UNSUBSCRIBE_HMAC_KEY;
-  if (value === undefined) {
-    delete process.env.UNSUBSCRIBE_HMAC_KEY;
-  } else {
-    process.env.UNSUBSCRIBE_HMAC_KEY = value;
-  }
-
-  try {
-    return fn();
-  } finally {
-    if (saved === undefined) {
-      delete process.env.UNSUBSCRIBE_HMAC_KEY;
-    } else {
-      process.env.UNSUBSCRIBE_HMAC_KEY = saved;
-    }
-  }
+  return withEnv({ UNSUBSCRIBE_HMAC_KEY: value }, fn);
 }
 
 const LINK = {
@@ -46,46 +29,30 @@ const LINK = {
   websiteUrl: 'https://brand.dev',
 };
 
-module.exports = defineCases({
-  description: 'Email unsubscribe signing key guard (UNSUBSCRIBE_HMAC_KEY)',
-  type: 'group',
-  tests: [
-    {
-      name: 'an unset UNSUBSCRIBE_HMAC_KEY throws a named error that says the key',
+describe('Email unsubscribe signing key guard (UNSUBSCRIBE_HMAC_KEY)', () => {
+  test('an unset UNSUBSCRIBE_HMAC_KEY throws a named error that says the key', () => {
+    withKey(undefined, () => {
+      assert.throws(() => buildUnsubscribeUrl(LINK), (error) => {
+        assert.strictEqual(error.name, 'MissingEnvKeyError');
+        assert.match(error.message, /UNSUBSCRIBE_HMAC_KEY/);
+        // Not node's crypto TypeError: the point of the guard
+        assert.strictEqual(error instanceof TypeError, false);
+        return true;
+      });
+    });
+  });
 
-      run() {
-        withKey(undefined, () => {
-          expect(() => buildUnsubscribeUrl(LINK)).toThrow((error) => {
-            expect(error.name).toBe('MissingEnvKeyError');
-            expect(error.message).toMatch(/UNSUBSCRIBE_HMAC_KEY/);
-            // Not node's crypto TypeError — the point of the guard
-            expect(error instanceof TypeError).toBe(false);
-            return true;
-          });
-        });
-      },
-    },
+  test('an empty UNSUBSCRIBE_HMAC_KEY is just as missing', () => {
+    withKey('', () => {
+      assert.throws(() => buildUnsubscribeUrl(LINK), { message: /UNSUBSCRIBE_HMAC_KEY/ });
+    });
+  });
 
-    {
-      name: 'an empty UNSUBSCRIBE_HMAC_KEY is just as missing',
+  test('with the key set, the link carries a lowercase-email signature', () => {
+    const url = withKey('unit-test-key', () => buildUnsubscribeUrl(LINK));
 
-      run() {
-        withKey('', () => {
-          expect(() => buildUnsubscribeUrl(LINK)).toThrow(/UNSUBSCRIBE_HMAC_KEY/);
-        });
-      },
-    },
-
-    {
-      name: 'with the key set, the link carries a lowercase-email signature',
-
-      run() {
-        const url = withKey('unit-test-key', () => buildUnsubscribeUrl(LINK));
-
-        const expected = crypto.createHmac('sha256', 'unit-test-key').update('customer@example.com').digest('hex');
-        expect(url.startsWith('https://brand.dev/portal/email-preferences?')).toBeTruthy();
-        expect(url.endsWith(`&sig=${expected}`)).toBeTruthy();
-      },
-    },
-  ],
+    const expected = crypto.createHmac('sha256', 'unit-test-key').update('customer@example.com').digest('hex');
+    assert.ok(url.startsWith('https://brand.dev/portal/email-preferences?'));
+    assert.ok(url.endsWith(`&sig=${expected}`));
+  });
 });

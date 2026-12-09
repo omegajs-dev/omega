@@ -1,14 +1,14 @@
 /**
- * Email validation case corpus — verifies all free checks (format, disposable,
+ * Email validation case corpus: verifies all free checks (format, disposable,
  * corporate, localPart, typo, dns) plus NeverBounce result parsing (no API calls).
  *
  * The behavior-by-behavior suite lives next door in validation.test.js; this file is
- * the broad address corpus — one test per address, one per parse code.
+ * the broad address corpus: one test per address, one per parse code.
  */
 const { validate } = require('../../dist/omega/libraries/email/validation.js');
 const { parseResult } = require('../../dist/omega/libraries/email/validation-provider-neverbounce.js');
-const expect = require('../../dist/vendor/devkit/test/expect.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const FREE_CHECKS = ['format', 'disposable', 'corporate', 'localPart', 'typo', 'dns'];
 
@@ -90,7 +90,7 @@ const CASES = [
   { email: 'someone@example.com', expect: 'fail', check: 'dns' },
 ];
 
-// NeverBounce single-check `result` parsing — the API returns STRING textcodes.
+// NeverBounce single-check `result` parsing: the API returns STRING textcodes.
 // Regression: @omega.js/backend 5.5.1–5.6.1 compared against numbers, failing every mailbox
 // check and silently skipping marketing sync for all signups.
 const NB_PARSE_CASES = [
@@ -107,42 +107,32 @@ const NB_PARSE_CASES = [
   { result: 4, expectValid: true, expectStatus: 'unknown' },
 ];
 
-module.exports = defineCases({
-  description: 'Email validation case corpus (free checks + NeverBounce parsing)',
-  type: 'group',
-  tests: [
-    ...NB_PARSE_CASES.map(({ result, expectValid, expectStatus }) => ({
-      name: `parseResult(${JSON.stringify(result)})`,
+describe('Email validation case corpus (free checks + NeverBounce parsing)', () => {
+  for (const { result, expectValid, expectStatus } of NB_PARSE_CASES) {
+    test(`parseResult(${JSON.stringify(result)})`, () => {
+      const parsed = parseResult(result);
 
-      run() {
-        const parsed = parseResult(result);
+      assert.strictEqual(parsed.valid, expectValid, `Expected valid=${expectValid}, got ${parsed.valid}`);
+      assert.strictEqual(parsed.status, expectStatus, `Expected status=${expectStatus}, got ${parsed.status}`);
+    });
+  }
 
-        expect(parsed.valid, `Expected valid=${expectValid}, got ${parsed.valid}`).toBe(expectValid);
-        expect(parsed.status, `Expected status=${expectStatus}, got ${parsed.status}`).toBe(expectStatus);
-      },
-    })),
+  for (const { email, expect: expected, check: expectedCheck } of CASES) {
+    // Negative DNS cases need a live NXDOMAIN answer: extended-only, matching
+    // validation.test.js. Pass cases keep the dns check: it is offline-safe
+    // (network errors skip; only definitive no-MX/NXDOMAIN answers block).
+    test(`${expected}: ${email || '(empty)'}`, { skip: expectedCheck === 'dns' && !process.env.TEST_EXTENDED_MODE
+      ? 'TEST_EXTENDED_MODE not set (requires live DNS resolution)'
+      : false }, async () => {
+      const result = await validate(email, { checks: FREE_CHECKS });
+      const failedCheck = Object.entries(result.checks).find(([, v]) => v && !v.valid);
 
-    ...CASES.map(({ email, expect: expected, check: expectedCheck }) => ({
-      name: `${expected}: ${email || '(empty)'}`,
-      timeout: 10000,
-      // Negative DNS cases need a live NXDOMAIN answer — extended-only, matching
-      // validation.test.js. Pass cases keep the dns check: it is offline-safe
-      // (network errors skip; only definitive no-MX/NXDOMAIN answers block).
-      skip: expectedCheck === 'dns' && !process.env.TEST_EXTENDED_MODE
-        ? 'TEST_EXTENDED_MODE not set (requires live DNS resolution)'
-        : false,
+      assert.strictEqual(result.valid, expected === 'pass', `Expected: ${expected}, Got: ${result.valid ? 'pass' : 'fail'}${failedCheck ? ` (${[failedCheck[0], failedCheck[1].reason].filter(Boolean).join(': ')})` : ''}`);
 
-      async run() {
-        const result = await validate(email, { checks: FREE_CHECKS });
-        const failedCheck = Object.entries(result.checks).find(([, v]) => v && !v.valid);
-
-        expect(result.valid, `Expected: ${expected}, Got: ${result.valid ? 'pass' : 'fail'}${failedCheck ? ` (${[failedCheck[0], failedCheck[1].reason].filter(Boolean).join(': ')})` : ''}`).toBe(expected === 'pass');
-
-        // A failing case must fail on the check it was written for.
-        if (expectedCheck && !result.valid && failedCheck) {
-          expect(failedCheck[0], `Expected to fail on: ${expectedCheck}, actually failed on: ${failedCheck[0]}`).toBe(expectedCheck);
-        }
-      },
-    })),
-  ],
+      // A failing case must fail on the check it was written for.
+      if (expectedCheck && !result.valid && failedCheck) {
+        assert.strictEqual(failedCheck[0], expectedCheck, `Expected to fail on: ${expectedCheck}, actually failed on: ${failedCheck[0]}`);
+      }
+    });
+  }
 });

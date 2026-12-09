@@ -1,29 +1,23 @@
 /**
- * Test: the deploy lane LOADS the .env cascade before it resolves the license
- * ([#320](https://github.com/Omega-JS-Stack/omega/issues/320)).
+ * Test: the deploy lane LOADS the .env cascade before it resolves the license.
  *
  * A backend deploy runs straight from the CLI, so the key never rides the
- * artifact — it comes out of this process's environment. But nothing else in
- * the CLI boot loads a .env: without the lane's own load, a brand whose
- * OMEGA_LICENSE_KEY sits in the brand-root .env resolved `keyless`, baked
- * OMEGA_LICENSE_STATUS=keyless into dist/.env, and gated every payment
- * provider in production behind one gray log line.
+ * artifact: it comes out of this process's environment. Without the lane's
+ * own load, a brand whose OMEGA_LICENSE_KEY sits in the brand-root .env
+ * resolved `keyless` and gated every payment provider in production.
  *
  * The lane is driven for real up to the license call and stopped there by a
  * sentinel: nothing here stages, spawns firebase, or reaches the network.
- *
- * Run: npx omega test backend:cli/deploy-license-env
  */
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const expect = require('../../dist/vendor/devkit/test/expect.js');
 
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp, withEnv } = require('@omega.js/backend/test');
 const frameworkPackage = require('../../package.json');
 const { withoutCI } = require('../../dist/vendor/devkit/test/without-ci.js');
-const { withScratchHome } = require('../helpers/_scratch-home.js');
+require('../../dist/vendor/devkit/test/temp-home.js');
 
 // Thrown from the license seam: the deploy stops there, so nothing is staged
 // and firebase is never spawned.
@@ -31,7 +25,7 @@ class ResolvedHere extends Error {}
 
 /** A brand root holding the key, with a backend target under targets/. */
 function makeBrand() {
-  const brandRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-deploy-license-')));
+  const brandRoot = fs.realpathSync(mkTmp('omega-deploy-license-'));
   const projectDir = path.join(brandRoot, 'targets', 'backend');
 
   jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify({
@@ -43,126 +37,96 @@ function makeBrand() {
   }, null, 2));
   jetpack.write(path.join(brandRoot, '.env'), 'OMEGA_LICENSE_KEY="brand-root-key"\n');
 
-  // The brand's ONE version (#869): the deploy reads it before either lane and
+  // The brand's ONE version: the deploy reads it before either lane and
   // refuses a target that drifted, so the fixture carries the number at both
   // levels the way a real brand does.
   jetpack.write(path.join(brandRoot, 'package.json'), JSON.stringify({ name: 'lane-brand', version: '0.0.0', private: true }, null, 2));
   // The peers declared, so the verb's alignment step installs nothing here
   jetpack.write(path.join(projectDir, 'package.json'), JSON.stringify({ name: 'lane-backend', version: '0.0.0', private: true, dependencies: frameworkPackage.peerDependencies }, null, 2));
 
-  return { projectDir, cleanup: () => jetpack.remove(brandRoot) };
+  return { projectDir };
 }
 
-module.exports = defineCases(withScratchHome({
-  description: 'The deploy lane loads the .env cascade before the license check (#320)',
-  type: 'group',
-  timeout: 30000,
+/**
+ * The deploy command, loaded fresh with the license seam mocked for the case:
+ * deploy.js destructures the function at load, so the mock goes on first.
+ * @param {object} t - The case's context.
+ * @param {Function} resolveLicenseStamp - The seam's stand-in.
+ * @returns {Function} DeployCommand.
+ */
+function deployWithSeam(t, resolveLicenseStamp) {
+  const license = require('../../dist/vendor/devkit/license.js');
+  const deployPath = require.resolve('../../dist/cli/commands/deploy.js');
+  t.mock.method(license, 'resolveLicenseStamp', resolveLicenseStamp);
+  delete require.cache[deployPath];
+  t.after(() => { delete require.cache[deployPath]; });
+  return require(deployPath);
+}
 
-  tests: [
-    {
-      name: 'the-deploy-lane-resolves-the-license-with-the-brand-root-key',
-      auth: 'none',
+describe('The deploy lane loads the .env cascade before the license check (#320)', () => {
+  test('the-deploy-lane-resolves-the-license-with-the-brand-root-key', async (t) => {
+    const { projectDir } = makeBrand();
+    const attachLogFile = require('../../dist/cli/utils/attach-log-file');
+    const seen = [];
+    t.after(attachLogFile.mark());
 
-      async run({ expect }) {
-        const { projectDir, cleanup } = makeBrand();
-        const license = require('../../dist/vendor/devkit/license.js');
-        const attachLogFile = require('../../dist/cli/utils/attach-log-file');
-        const deployPath = require.resolve('../../dist/cli/commands/deploy.js');
-        const realResolve = license.resolveLicenseStamp;
-        const savedKey = process.env.OMEGA_LICENSE_KEY;
-        const seen = [];
-        const restoreTee = attachLogFile.mark();
+    // The stamp reads its key from process.env, so what the environment
+    // carries AT THE CALL is the whole question.
+    const DeployCommand = deployWithSeam(t, () => {
+      seen.push(process.env.OMEGA_LICENSE_KEY);
+      throw new ResolvedHere();
+    });
 
-        try {
-          delete process.env.OMEGA_LICENSE_KEY;
+    // The direct lane is the one that resolves the license: the bare verb
+    // dispatches a runner, which runs `--direct` itself.
+    const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {} });
+    command.log = () => {};
 
-          // The stamp reads its key from process.env — so what the environment
-          // carries AT THE CALL is the whole question. Patched before the
-          // command is required: deploy.js destructures the function at load.
-          license.resolveLicenseStamp = () => {
-            seen.push(process.env.OMEGA_LICENSE_KEY);
-            throw new ResolvedHere();
-          };
-          delete require.cache[deployPath];
-          const DeployCommand = require(deployPath);
+    await withEnv(['OMEGA_LICENSE_KEY'], () => assert.rejects(command.execute(), ResolvedHere));
 
-          // The direct lane is the one that resolves the license (#872): the bare
-          // verb dispatches a runner, which runs `--direct` itself.
-          const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {} });
-          command.log = () => {};
+    assert.deepStrictEqual(seen, ['brand-root-key'], 'the cascade is loaded first, so the brand root\'s key is the one the verdict answers for');
+  });
 
-          try {
-            await command.execute();
-          } catch (error) {
-            if (!(error instanceof ResolvedHere)) throw error;
-          }
+  // A refusal thrown before the stage (here the license seam) still takes the
+  // direct lane's own dist/deploy.log layer off, so the tee the run started
+  // under keeps receiving and the firebase transcript stops at the refusal.
+  test('a-refusal-before-the-stage-leaves-the-outer-tee-receiving', async (t) => {
+    const { projectDir } = makeBrand();
+    const attachLogFile = require('../../dist/cli/utils/attach-log-file');
+    const outerPath = path.join(path.dirname(path.dirname(projectDir)), 'outer.log');
+    const laneLog = path.join(projectDir, 'dist', 'deploy.log');
+    const verbLog = path.join(projectDir, 'logs', 'deploy.log');
+    const DeployCommand = deployWithSeam(t, () => { throw new ResolvedHere(); });
 
-          expect(seen, 'the cascade is loaded first, so the brand root\'s key is the one the verdict answers for').toEqual(['brand-root-key']);
-        } finally {
-          restoreTee();
-          license.resolveLicenseStamp = realResolve;
-          delete require.cache[deployPath];
-          if (savedKey === undefined) delete process.env.OMEGA_LICENSE_KEY;
-          else process.env.OMEGA_LICENSE_KEY = savedKey;
-          cleanup();
-        }
-      },
-    },
+    // The tee declines under a runner by design; this asserts what it does
+    // when it does not decline.
+    await withoutCI(async () => {
+      const restoreOuter = attachLogFile.mark();
+      attachLogFile(outerPath);
+      const restoreTee = attachLogFile.mark();
 
-    {
-      // A refusal thrown before the stage (here the license seam) still takes the
-      // direct lane's own dist/deploy.log layer off, so the tee the run started
-      // under keeps receiving and the firebase transcript stops at the refusal.
-      name: 'a-refusal-before-the-stage-leaves-the-outer-tee-receiving',
-      auth: 'none',
+      try {
+        const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {} });
+        command.log = () => {};
 
-      async run() {
-        const { projectDir, cleanup } = makeBrand();
-        const license = require('../../dist/vendor/devkit/license.js');
-        const attachLogFile = require('../../dist/cli/utils/attach-log-file');
-        const deployPath = require.resolve('../../dist/cli/commands/deploy.js');
-        const realResolve = license.resolveLicenseStamp;
-        const outerPath = path.join(path.dirname(path.dirname(projectDir)), 'outer.log');
-        const laneLog = path.join(projectDir, 'dist', 'deploy.log');
-        const verbLog = path.join(projectDir, 'logs', 'deploy.log');
+        await assert.rejects(command.execute(), ResolvedHere);
+        process.stdout.write('after the refusal\n');
+        restoreTee();
+        process.stdout.write('after the restore\n');
+      } finally {
+        restoreTee();
+        restoreOuter();
+      }
+    });
 
-        // The tee declines under a runner by design; this asserts what it does
-        // when it does not decline.
-        await withoutCI(async () => {
-          const restoreOuter = attachLogFile.mark();
-          attachLogFile(outerPath);
-          const restoreTee = attachLogFile.mark();
+    const outer = fs.readFileSync(outerPath, 'utf8');
+    const lane = fs.readFileSync(laneLog, 'utf8');
+    const verb = fs.readFileSync(verbLog, 'utf8');
 
-          try {
-            license.resolveLicenseStamp = () => { throw new ResolvedHere(); };
-            delete require.cache[deployPath];
-            const DeployCommand = require(deployPath);
-            const command = new DeployCommand({ firebaseProjectPath: projectDir, argv: { direct: true }, options: {} });
-            command.log = () => {};
-
-            await expect((() => command.execute())()).rejects.toThrow(ResolvedHere);
-            process.stdout.write('after the refusal\n');
-            restoreTee();
-            process.stdout.write('after the restore\n');
-          } finally {
-            restoreTee();
-            restoreOuter();
-            license.resolveLicenseStamp = realResolve;
-            delete require.cache[deployPath];
-          }
-        });
-
-        const outer = fs.readFileSync(outerPath, 'utf8');
-        const lane = fs.readFileSync(laneLog, 'utf8');
-        const verb = fs.readFileSync(verbLog, 'utf8');
-        cleanup();
-
-        expect(outer, 'the outer tee receives through the run').toMatch(/^after the refusal$/m);
-        expect(outer, 'and after the harness restores to its mark').toMatch(/^after the restore$/m);
-        expect(!lane.includes('after the refusal'), 'the direct lane took its own layer off at the refusal').toBeTruthy();
-        expect(verb, 'the verb log stays on for the rest of the process').toMatch(/^after the refusal$/m);
-        expect(!verb.includes('after the restore'), 'until the harness restores to its mark').toBeTruthy();
-      },
-    },
-  ],
-}));
+    assert.match(outer, /^after the refusal$/m, 'the outer tee receives through the run');
+    assert.match(outer, /^after the restore$/m, 'and after the harness restores to its mark');
+    assert.ok(!lane.includes('after the refusal'), 'the direct lane took its own layer off at the refusal');
+    assert.match(verb, /^after the refusal$/m, 'the verb log stays on for the rest of the process');
+    assert.ok(!verb.includes('after the restore'), 'until the harness restores to its mark');
+  });
+});

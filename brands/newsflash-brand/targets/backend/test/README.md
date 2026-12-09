@@ -1,7 +1,7 @@
 <!-- ========== Default Values ========== -->
 # Project tests
 
-`npm test` (= `npx omega test`) runs every suite under `test/` against a **real Firebase emulator**: yours, and the framework's when you ask for them. A custom-server backend boots no emulator and runs the suites directly. While the suites run, a plain run is **socket-free past this machine**: the runner arms a connect trap after the emulator health check and account setup, and a TCP connect or DNS lookup to any host but loopback throws. The emulator on loopback stays reachable; `--extended` and `--lane=` runs stand the trap down, since they exist to reach real services.
+`npm test` (= `npx omega test`) boots or adopts a **real Firebase emulator**, seeds it once, then runs every suite under `test/`, each file in its own process. `npx omega test test/routes` runs one folder or file, `--filter=<text>` the cases whose name holds the text. A custom-server backend boots no emulator and runs the suites directly. A plain run is **socket-free past this machine**: a suite's `emulator()` arms a connect trap in its process, and a TCP connect or DNS lookup to any host but loopback throws. The emulator on loopback stays reachable; `--extended` and `--lane=` runs stand the trap down, since they exist to reach real services.
 
 ## The unit suites (`test/unit/`)
 
@@ -28,7 +28,7 @@ Name every test file `<concern>.test.js`: the suffix is how the runner finds it,
 | `test/fixtures/` | Static test data (JSON, sample docs) |
 | `test/_init/` | Per-suite setup (Firestore seed data, user accounts) |
 
-Tests run inside the Firebase emulator. Use what every test's `run()` receives (the real `omega` instance, a real `ctx`, `firestore`, `http`, `accounts`, and `expect` to assert with) instead of mocking: `npx omega emulator` boots the same environment the tests run against.
+Tests run against the Firebase emulator. Use what `await emulator()` answers (the real `omega` instance, a real `ctx`, `firestore`, `http`, `accounts`, `admin`, `rules`, `pubsub`, `config`, `payments`) instead of mocking, and check with Node's `node:assert/strict`: `npx omega emulator` boots the same environment the tests run against.
 
 ## Extended mode (real external APIs)
 
@@ -47,29 +47,24 @@ Every feature ships with tests at every surface it exposes: logic (handler suite
 
 ## Quick example
 
-A case file exports its spec through `defineCases`, from the framework's public test API (`@omega.js/backend/test`, one of the package's `exports`; a deep `dist/` path is refused):
+A suite file registers its cases with `describe` and `test` from the framework's public test door (`@omega.js/backend/test`, one of the package's `exports`; a deep `dist/` path is refused), and checks with Node's `node:assert/strict`:
 
 ```js
 // test/routes/hello.test.js
-const { defineCases } = require('@omega.js/backend/test');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess } = require('@omega.js/backend/test');
 
-module.exports = defineCases({
-  description: 'GET /hello',
-  type: 'group',
-  tests: [
-    {
-      name: 'answers-ok',
-      auth: 'none',
-      async run({ http, expect }) {
-        const response = await http.get('omega/hello');
-        expect(response).toBeSuccess();
-      },
-    },
-  ],
+describe('GET /hello', () => {
+  test('answers-ok', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').get('omega/hello');
+    assertSuccess(response);
+    assert.strictEqual(response.status, 200);
+  });
 });
 ```
 
-Every check is an `expect(...)` matcher: `toBe`, `toEqual`, `toBeTruthy`, `toBeSuccess()`, `toBeError(status)`, `toHaveProperty(path, value?)`, `toContain`, `toBeTypeOf`, `expect.fail(message)` and the rest of devkit's set. A helper outside a case body takes the same `expect` from `@omega.js/backend/test`.
+`http.as('<persona>')` signs a request in as `admin`, `user` (the basic account), any seeded account id, or `none`. The door also gives `assertSuccess(response)` and `assertError(response, status?)` for a response, `steps()` for cases that are steps of one flow, and the kit's helpers (`mkTmp`, `withEnv`, ...); a wait is the case's own `t.waitFor`, a skip `t.skip(reason)`.
 
 `test/_init.js` (shipped beside this file) is an ES module whose default export is a factory, `export default ({ projectRoot, config, omega, ctx }) => ({ accounts, setup })`: it declares extra test accounts and seeds fixtures after the pre-run flush. If it fails to load, is a `module.exports` file or throws, the run stops before any case and names the file.
 

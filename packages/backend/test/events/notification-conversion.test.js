@@ -17,12 +17,11 @@
  * Real handler, real omega, real ctx, real Firestore counter write. The
  * `change` pair is built by hand — the trigger's own shape — so no notification
  * doc has to exist for the branch under test.
- *
- * Run: npx omega test framework:events/notification-conversion
  */
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const onWrite = loadHandler(require.resolve('../../dist/omega/events/firestore/notifications/on-write.js'));
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, captureConsole } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
 
 const TOKEN = '_test-notification-conversion-token';
@@ -51,37 +50,17 @@ function change({ before, after }) {
   };
 }
 
-// Record every console call the handler makes, restoring console afterward.
-async function withConsoleRecorder(fn) {
-  const calls = { log: [], debug: [], error: [] };
-  const original = { log: console.log, debug: console.debug, error: console.error };
-
-  console.log = (...args) => calls.log.push(args);
-  console.debug = (...args) => calls.debug.push(args);
-  console.error = (...args) => calls.error.push(args);
-
-  try {
-    await fn();
-    return calls;
-  } finally {
-    console.log = original.log;
-    console.debug = original.debug;
-    console.error = original.error;
-  }
-}
-
-/** Run the real handler for one change pair; hand back its delivery lines. */
-async function runHandler({ omega, before, after }) {
+/** Run the real handler for one change pair in case `t`; hand back its delivery lines. */
+async function runHandler(t, { omega, before, after }) {
   const ctx = new Context(omega, {}, { functionName: 'omega_notificationsOnWrite' });
   const admin = omega.firebase.admin;
 
-  const calls = await withConsoleRecorder(async () => {
-    await onWrite({
-      omega: omega,
-      ctx: ctx,
-      change: change({ before: before, after: after }),
-      context: EVENT_CONTEXT,
-    });
+  const calls = captureConsole(t, ['log', 'debug', 'error'], { raw: true });
+  await onWrite({
+    omega: omega,
+    ctx: ctx,
+    change: change({ before: before, after: after }),
+    context: EVENT_CONTEXT,
   });
 
   const delivery = calls.log
@@ -91,93 +70,77 @@ async function runHandler({ omega, before, after }) {
   return { calls: calls, delivery: delivery };
 }
 
-module.exports = defineCases({
-  description: 'notifications:on-write fires canonical notification conversions',
-  type: 'group',
-  timeout: 30000,
+describe('notifications:on-write fires canonical notification conversions', () => {
+  test('a-new-subscription-fires-the-canonical-notification-subscribe', async (t) => {
+    const { omega } = await emulator();
+    const { delivery } = await runHandler(t, {
+      omega: omega,
+      before: undefined,
+      after: subscriptionDoc({ owner: '_test-notification-owner' }),
+    });
 
-  tests: [
-    {
-      name: 'a-new-subscription-fires-the-canonical-notification-subscribe',
-      async run({ expect, omega }) {
-        const { delivery } = await runHandler({
-          omega: omega,
-          before: undefined,
-          after: subscriptionDoc({ owner: '_test-notification-owner' }),
-        });
+    assert.strictEqual(delivery.length, 1, `expected one conversion delivery, got ${delivery.length}: ${delivery.join(' | ')}`);
+    assert.strictEqual(delivery[0].startsWith('deliverConversion: notification_subscribe →'), true, `the canonical catalog name, not the hyphenated invention: ${delivery[0]}`);
+    assert.strictEqual(delivery[0].includes(`(event_id=notification_subscribe.${TOKEN})`), true, `the token is the stable per-doc key: ${delivery[0]}`);
 
-        expect(delivery.length, `expected one conversion delivery, got ${delivery.length}: ${delivery.join(' | ')}`).toBe(1);
-        expect(delivery[0].startsWith('deliverConversion: notification_subscribe →'), `the canonical catalog name, not the hyphenated invention: ${delivery[0]}`).toBe(true);
-        expect(delivery[0].includes(`(event_id=notification_subscribe.${TOKEN})`), `the token is the stable per-doc key: ${delivery[0]}`).toBe(true);
+    // GA4 only: no ad platform maps a push subscription, and an unmapped
+    // provider is a decision the catalog makes, not an event to invent.
+    for (const provider of ['meta', 'tiktok']) {
+      assert.strictEqual(delivery[0].includes(`${provider} skipped (no mapping)`), true, `${provider} has no mapping for this event: ${delivery[0]}`);
+    }
+  });
 
-        // GA4 only — no ad platform maps a push subscription, and an unmapped
-        // provider is a decision the catalog makes, not an event to invent.
-        for (const provider of ['meta', 'tiktok']) {
-          expect(delivery[0].includes(`${provider} skipped (no mapping)`), `${provider} has no mapping for this event: ${delivery[0]}`).toBe(true);
-        }
-      },
-    },
+  test('a-deleted-subscription-fires-the-canonical-notification-unsubscribe', async (t) => {
+    const { omega } = await emulator();
+    const { delivery } = await runHandler(t, {
+      omega: omega,
+      before: subscriptionDoc({ owner: '_test-notification-owner' }),
+      after: undefined,
+    });
 
-    {
-      name: 'a-deleted-subscription-fires-the-canonical-notification-unsubscribe',
-      async run({ expect, omega }) {
-        const { delivery } = await runHandler({
-          omega: omega,
-          before: subscriptionDoc({ owner: '_test-notification-owner' }),
-          after: undefined,
-        });
+    assert.strictEqual(delivery.length, 1, `expected one conversion delivery, got ${delivery.length}: ${delivery.join(' | ')}`);
+    assert.strictEqual(delivery[0].startsWith('deliverConversion: notification_unsubscribe →'), true, `the canonical catalog name: ${delivery[0]}`);
+    assert.strictEqual(delivery[0].includes(`(event_id=notification_unsubscribe.${TOKEN})`), true, `the token keys the unsubscribe too: ${delivery[0]}`);
+  });
 
-        expect(delivery.length, `expected one conversion delivery, got ${delivery.length}: ${delivery.join(' | ')}`).toBe(1);
-        expect(delivery[0].startsWith('deliverConversion: notification_unsubscribe →'), `the canonical catalog name: ${delivery[0]}`).toBe(true);
-        expect(delivery[0].includes(`(event_id=notification_unsubscribe.${TOKEN})`), `the token keys the unsubscribe too: ${delivery[0]}`).toBe(true);
-      },
-    },
+  test('an-update-fires-nothing', async (t) => {
+    const { omega } = await emulator();
+    // Re-tagging a device is not a subscription event. The handler returns
+    // at its update branch, before any tracking.
+    const { delivery } = await runHandler(t, {
+      omega: omega,
+      before: subscriptionDoc(),
+      after: subscriptionDoc({ owner: '_test-notification-owner' }),
+    });
 
-    {
-      name: 'an-update-fires-nothing',
-      async run({ expect, omega }) {
-        // Re-tagging a device is not a subscription event. The handler returns
-        // at its update branch, before any tracking.
-        const { delivery } = await runHandler({
-          omega: omega,
-          before: subscriptionDoc(),
-          after: subscriptionDoc({ owner: '_test-notification-owner' }),
-        });
+    assert.strictEqual(delivery.length, 0, `an update must fire no conversion: ${delivery.join(' | ')}`);
+  });
 
-        expect(delivery.length, `an update must fire no conversion: ${delivery.join(' | ')}`).toBe(0);
-      },
-    },
+  test('an-anonymous-subscribe-still-fires-and-still-keys-on-the-token', async (t) => {
+    const { omega } = await emulator();
+    // `owner: null` is the anonymous-subscribe shape the rules explicitly
+    // allow. There is no uid to key on and no identity to match, which is
+    // exactly why the doc id is the id.
+    const { delivery } = await runHandler(t, {
+      omega: omega,
+      before: undefined,
+      after: subscriptionDoc({ owner: null }),
+    });
 
-    {
-      name: 'an-anonymous-subscribe-still-fires-and-still-keys-on-the-token',
-      async run({ expect, omega }) {
-        // `owner: null` is the anonymous-subscribe shape the rules explicitly
-        // allow. There is no uid to key on and no identity to match — which is
-        // exactly why the doc id is the id.
-        const { delivery } = await runHandler({
-          omega: omega,
-          before: undefined,
-          after: subscriptionDoc({ owner: null }),
-        });
+    assert.strictEqual(delivery.length, 1, `an anonymous device is still a subscription: ${delivery.join(' | ')}`);
+    assert.strictEqual(delivery[0].includes(`(event_id=notification_subscribe.${TOKEN})`), true, delivery[0]);
+  });
 
-        expect(delivery.length, `an anonymous device is still a subscription: ${delivery.join(' | ')}`).toBe(1);
-        expect(delivery[0].includes(`(event_id=notification_subscribe.${TOKEN})`), delivery[0]).toBe(true);
-      },
-    },
+  test('a-declined-analytics-snapshot-blocks-the-fire', async (t) => {
+    const { omega } = await emulator();
+    // The gate is the whole point of routing through deliverConversion: a
+    // raw analytics call asked nobody anything.
+    const doc = subscriptionDoc({ owner: '_test-notification-owner' });
+    doc.trackingConsent = { analytics: false, marketing: false, region: 'opt-in', version: 1 };
 
-    {
-      name: 'a-declined-analytics-snapshot-blocks-the-fire',
-      async run({ expect, omega }) {
-        // The gate is the whole point of routing through deliverConversion: a
-        // raw analytics call asked nobody anything.
-        const doc = subscriptionDoc({ owner: '_test-notification-owner' });
-        doc.trackingConsent = { analytics: false, marketing: false, region: 'opt-in', version: 1 };
+    const { delivery } = await runHandler(t, { omega: omega, before: undefined, after: doc });
 
-        const { delivery } = await runHandler({ omega: omega, before: undefined, after: doc });
-
-        expect(delivery.length, delivery.join(' | ')).toBe(1);
-        expect(delivery[0].includes('google skipped (consent: analytics)'), `an opted-out device reaches no platform: ${delivery[0]}`).toBe(true);
-      },
-    },
-  ],
+    assert.strictEqual(delivery.length, 1, delivery.join(' | '));
+    assert.strictEqual(delivery[0].includes('google skipped (consent: analytics)'), true, `an opted-out device reaches no platform: ${delivery[0]}`);
+  });
 });

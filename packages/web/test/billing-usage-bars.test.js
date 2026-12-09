@@ -1,27 +1,14 @@
 /**
- * The account page's USAGE CARDS (`core/js/pages/dashboard/account/sections/
- * billing.js`): what a customer is told about what they have left
- * ([#647](https://github.com/Omega-JS-Stack/omega/issues/647),
- * [#833](https://github.com/Omega-JS-Stack/omega/issues/833)).
- *
- * The promises, all of them things a customer can be misled by:
- *  - one `.omega-usage-card` per COUNTED feature the catalog defines and the
- *    plan prices; a perk is not a meter and never draws one;
- *  - the month figure is the headline (`used of limit`), with a fill sized to
- *    the share used, warned at half and in danger past 80%;
- *  - a paced feature adds a day row, because a paced feature refuses on the
- *    day's share long before the month runs out; `pace: false` shows none;
- *  - each counter says WHEN it resets: the cron's UTC boundary, in local time;
- *  - override credits an admin granted are IN the headline's limit and named
- *    in a chip; a silent difference from /pricing reads as a bug;
- *  - unlimited says "Unlimited" instead of drawing a percentage of nothing;
- *  - theme tokens only: no Bootstrap progress, no color class, no inline color.
- *
- * Same harness as billing-plan-switcher.test.js: the REAL module through
- * esbuild behind its bundler aliases, over a document that answers only the
- * ids the usage section writes, and the assertion is the HTML it wrote. The
- * accounts are the usage persona's five states (`USAGE_SPREAD_STATES` in
- * @omega.js/backend's test-accounts.js), on a 3,100-a-month feature.
+ * The account page's usage cards (`core/js/pages/dashboard/account/sections/billing.js`):
+ * what a customer is told about what they have left.
+ *  - one card per counted feature the plan prices; a perk draws none;
+ *  - the month figure is the headline, warned at half and in danger past 80%;
+ *  - a paced feature adds a day row; `pace: false` shows none;
+ *  - each counter says when it resets, in local time;
+ *  - override credits are in the limit and named in a chip;
+ *  - unlimited says "Unlimited"; theme tokens only.
+ * The real module through esbuild, over a document with only the usage ids. The accounts
+ * are the usage persona's five states (`USAGE_SPREAD_STATES`, backend `persona-usage.js`).
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');

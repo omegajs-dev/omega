@@ -912,10 +912,10 @@ describe('omega-bin', () => {
 
   test('run(): no --target at the monorepo root refuses and prints the picker', () => {
     const { root } = stageMonorepo();
-    const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test', 'framework:'] });
+    const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test', 'test/rules'] });
 
     assert.strictEqual(out.status, 1);
-    assert.match(out.stderr, /npx omega test --target=backend framework:/);
+    assert.match(out.stderr, /npx omega test --target=backend test\/rules/);
     assert.match(out.stderr, /The packages are backend, extension; the whole battery is npm test/);
   });
 

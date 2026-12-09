@@ -5,14 +5,13 @@
  * `connections.<provider>.<id>.token` (access and refresh) plus `api.privateKey`,
  * and the logged line carries neither.
  *
- * Run: npx omega test backend:helpers/response-log-redaction
- *
  * The redaction is pure, so it runs here directly; the wiring half is proven by
  * every emulator route suite round-tripping through this same line.
  */
 const redaction = require('../../dist/omega/helpers/log-redaction.js');
 const { methods } = require('../../dist/omega/context/respond.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const { redactResponseForLog } = redaction;
 
@@ -100,163 +99,131 @@ function responseLine(logs) {
   return logs.find((line) => line.includes('Sending response')) || '(no Sending response line)';
 }
 
-module.exports = defineCases({
-  description: 'Response log redaction: no credential reaches the Sending response line',
-  type: 'group',
+describe('Response log redaction: no credential reaches the Sending response line', () => {
+  test('no-connection-token-or-private-key-reaches-the-response-line', async () => {
+    const logged = serialize(redactResponseForLog(userRecord()));
 
-  tests: [
-    {
-      name: 'no-connection-token-or-private-key-reaches-the-response-line',
-      async run({ expect }) {
-        const logged = serialize(redactResponseForLog(userRecord()));
+    for (const secret of [TWITCH_ACCESS, TWITCH_REFRESH, YOUTUBE_ACCESS, KICK_TOKEN, PRIVATE_KEY]) {
+      assert.strictEqual(logged.includes(secret), false, `a credential leaked into the response line: ${logged}`);
+    }
 
-        for (const secret of [TWITCH_ACCESS, TWITCH_REFRESH, YOUTUBE_ACCESS, KICK_TOKEN, PRIVATE_KEY]) {
-          expect(logged.includes(secret), `a credential leaked into the response line: ${logged}`).toBe(false);
-        }
+    assert.strictEqual(logged.includes(DISPLAY_NAME), true, `the connection profile was dropped: ${logged}`);
+    assert.strictEqual(logged.includes(EMAIL), true, `the caller identity was dropped: ${logged}`);
+    assert.strictEqual(logged.includes('***'), true, `nothing was rendered as redacted: ${logged}`);
+  });
 
-        expect(logged.includes(DISPLAY_NAME), `the connection profile was dropped: ${logged}`).toBe(true);
-        expect(logged.includes(EMAIL), `the caller identity was dropped: ${logged}`).toBe(true);
-        expect(logged.includes('***'), `nothing was rendered as redacted: ${logged}`).toBe(true);
-      },
-    },
+  test('redaction-never-mutates-the-response', async () => {
+    // The response object is what res.json sends next, so a redaction that
+    // wrote through would ship redacted tokens to the caller.
+    const response = userRecord();
+    const before = JSON.parse(serialize(response));
 
-    {
-      name: 'redaction-never-mutates-the-response',
-      async run({ expect }) {
-        // The response object is what res.json sends next, so a redaction that
-        // wrote through would ship redacted tokens to the caller.
-        const response = userRecord();
-        const before = JSON.parse(serialize(response));
+    redactResponseForLog(response);
 
-        redactResponseForLog(response);
+    assert.deepStrictEqual(response, before, 'the response object was mutated');
+    assert.strictEqual(response.connections.twitch['796796'].token.access_token, TWITCH_ACCESS, 'a connection token was rewritten');
+    assert.strictEqual(response.connections.kick['kick-796'].token, KICK_TOKEN, 'a string connection token was rewritten');
+    assert.strictEqual(response.api.privateKey, PRIVATE_KEY, 'the private key was rewritten');
+  });
 
-        expect(response, 'the response object was mutated').toEqual(before);
-        expect(response.connections.twitch['796796'].token.access_token, 'a connection token was rewritten').toBe(TWITCH_ACCESS);
-        expect(response.connections.kick['kick-796'].token, 'a string connection token was rewritten').toBe(KICK_TOKEN);
-        expect(response.api.privateKey, 'the private key was rewritten').toBe(PRIVATE_KEY);
-      },
-    },
+  test('a-non-object-response-passes-through', async () => {
+    // The error path stringifies a message string, and a route may answer
+    // nothing at all. One line shape means both route through here.
+    assert.strictEqual(redactResponseForLog('Not found (omega/404)'), 'Not found (omega/404)');
+    assert.strictEqual(redactResponseForLog(null), null);
+    assert.strictEqual(redactResponseForLog(undefined), undefined);
+    assert.strictEqual(redactResponseForLog(204), 204);
+  });
 
-    {
-      name: 'a-non-object-response-passes-through',
-      async run({ expect }) {
-        // The error path stringifies a message string, and a route may answer
-        // nothing at all. One line shape means both route through here.
-        expect(redactResponseForLog('Not found (omega/404)')).toBe('Not found (omega/404)');
-        expect(redactResponseForLog(null)).toBe(null);
-        expect(redactResponseForLog(undefined)).toBe(undefined);
-        expect(redactResponseForLog(204)).toBe(204);
-      },
-    },
+  test('an-array-response-is-walked', async () => {
+    // A list route answers records, so the walk cannot stop at the root.
+    const logged = serialize(redactResponseForLog([
+      userRecord({ id: 'uid-796-a' }),
+      { id: 'uid-796-b', api: { privateKey: PRIVATE_KEY } },
+    ]));
 
-    {
-      name: 'an-array-response-is-walked',
-      async run({ expect }) {
-        // A list route answers records, so the walk cannot stop at the root.
-        const logged = serialize(redactResponseForLog([
-          userRecord({ id: 'uid-796-a' }),
-          { id: 'uid-796-b', api: { privateKey: PRIVATE_KEY } },
-        ]));
+    assert.strictEqual(logged.includes(TWITCH_ACCESS), false, `a credential leaked from an array item: ${logged}`);
+    assert.strictEqual(logged.includes(PRIVATE_KEY), false, `a credential leaked from an array item: ${logged}`);
+    assert.strictEqual(logged.includes('uid-796-b'), true, `an array item was dropped: ${logged}`);
+  });
 
-        expect(logged.includes(TWITCH_ACCESS), `a credential leaked from an array item: ${logged}`).toBe(false);
-        expect(logged.includes(PRIVATE_KEY), `a credential leaked from an array item: ${logged}`).toBe(false);
-        expect(logged.includes('uid-796-b'), `an array item was dropped: ${logged}`).toBe(true);
-      },
-    },
+  test('a-credential-key-matches-whatever-its-case-or-separators', async () => {
+    // A key is matched lower-cased with `-` and `_` stripped, so the camel
+    // and snake spellings of one field are one key. `signInToken` is the
+    // admin custom token `POST /special/electron-client` answers with.
+    const secrets = {
+      webhook_secret: 'whsec_796_signing_value',
+      ClientSecret: 'cs_796_client_secret_value',
+      Access_Token: 'at_796_snake_token_value',
+      accessToken: 'at_796_camel_token_value',
+      private_key: 'pk_796_snake_private_key_value',
+      sessionCookie: 'sc_796_session_cookie_value',
+      signInToken: 'st_796_sign_in_token_value',
+      password: 'pw_796_password_value',
+    };
+    const redacted = redactResponseForLog(Object.assign({ message: 'ok' }, secrets));
+    const logged = serialize(redacted);
 
-    {
-      name: 'a-credential-key-matches-whatever-its-case-or-separators',
-      async run({ expect }) {
-        // A key is matched lower-cased with `-` and `_` stripped, so the camel
-        // and snake spellings of one field are one key. `signInToken` is the
-        // admin custom token `POST /special/electron-client` answers with.
-        const secrets = {
-          webhook_secret: 'whsec_796_signing_value',
-          ClientSecret: 'cs_796_client_secret_value',
-          Access_Token: 'at_796_snake_token_value',
-          accessToken: 'at_796_camel_token_value',
-          private_key: 'pk_796_snake_private_key_value',
-          sessionCookie: 'sc_796_session_cookie_value',
-          signInToken: 'st_796_sign_in_token_value',
-          password: 'pw_796_password_value',
-        };
-        const redacted = redactResponseForLog(Object.assign({ message: 'ok' }, secrets));
-        const logged = serialize(redacted);
+    for (const [key, value] of Object.entries(secrets)) {
+      assert.strictEqual(logged.includes(value), false, `${key} leaked: ${logged}`);
+    }
 
-        for (const [key, value] of Object.entries(secrets)) {
-          expect(logged.includes(value), `${key} leaked: ${logged}`).toBe(false);
-        }
+    assert.strictEqual(redacted.message, 'ok', `a non-credential field was dropped: ${logged}`);
+    assert.strictEqual(redacted.webhook_secret, '***alue (23 chars)', logged);
+  });
 
-        expect(redacted.message, `a non-credential field was dropped: ${logged}`).toBe('ok');
-        expect(redacted.webhook_secret, logged).toBe('***alue (23 chars)');
-      },
-    },
+  test('an-empty-credential-still-reads-as-empty', async () => {
+    // "No token stored" is the diagnostic the line exists for, so a null or
+    // a missing credential says so instead of claiming a redacted object.
+    const redacted = redactResponseForLog({ token: null, refreshToken: undefined, hasPassword: true, tokenCount: 3 });
 
-    {
-      name: 'an-empty-credential-still-reads-as-empty',
-      async run({ expect }) {
-        // "No token stored" is the diagnostic the line exists for, so a null or
-        // a missing credential says so instead of claiming a redacted object.
-        const redacted = redactResponseForLog({ token: null, refreshToken: undefined, hasPassword: true, tokenCount: 3 });
+    assert.strictEqual(redacted.token, null, serialize(redacted));
+    assert.strictEqual(redacted.refreshToken, undefined, serialize(redacted));
+    // A flag or a count under a credential-shaped name is not a secret.
+    assert.strictEqual(serialize(redacted), '{"token":null,"hasPassword":true,"tokenCount":3}', serialize(redacted));
+  });
 
-        expect(redacted.token, serialize(redacted)).toBe(null);
-        expect(redacted.refreshToken, serialize(redacted)).toBe(undefined);
-        // A flag or a count under a credential-shaped name is not a secret.
-        expect(serialize(redacted), serialize(redacted)).toBe('{"token":null,"hasPassword":true,"tokenCount":3}');
-      },
-    },
+  test('a-value-that-serializes-itself-keeps-its-json-shape', async () => {
+    // The copy walks own properties, and a Date has none, so a walked Date
+    // logged as `{}`. Anything carrying `toJSON` is walked through it, which
+    // is what JSON.stringify would have shown anyway.
+    const created = new Date('2026-09-04T12:00:00.000Z');
+    const redacted = redactResponseForLog({ metadata: { created }, buffer: Buffer.from('796') });
 
-    {
-      name: 'a-value-that-serializes-itself-keeps-its-json-shape',
-      async run({ expect }) {
-        // The copy walks own properties, and a Date has none, so a walked Date
-        // logged as `{}`. Anything carrying `toJSON` is walked through it, which
-        // is what JSON.stringify would have shown anyway.
-        const created = new Date('2026-09-04T12:00:00.000Z');
-        const redacted = redactResponseForLog({ metadata: { created }, buffer: Buffer.from('796') });
+    assert.strictEqual(redacted.metadata.created, '2026-09-04T12:00:00.000Z', serialize(redacted));
+    assert.strictEqual(redacted.buffer.type, 'Buffer', serialize(redacted));
+  });
 
-        expect(redacted.metadata.created, serialize(redacted)).toBe('2026-09-04T12:00:00.000Z');
-        expect(redacted.buffer.type, serialize(redacted)).toBe('Buffer');
-      },
-    },
+  test('the-real-respond-logs-a-redacted-line-and-sends-the-original', async () => {
+    // The wiring: the REAL respond() with a recording res. The line is
+    // redacted and the body on the wire is untouched, which is the whole
+    // point of copying rather than rewriting.
+    const { ctx, logs, sent } = mockContext();
+    const response = userRecord();
 
-    {
-      name: 'the-real-respond-logs-a-redacted-line-and-sends-the-original',
-      async run({ expect }) {
-        // The wiring: the REAL respond() with a recording res. The line is
-        // redacted and the body on the wire is untouched, which is the whole
-        // point of copying rather than rewriting.
-        const { ctx, logs, sent } = mockContext();
-        const response = userRecord();
+    ctx.respond(response);
 
-        ctx.respond(response);
+    const line = responseLine(logs);
 
-        const line = responseLine(logs);
+    for (const secret of [TWITCH_ACCESS, TWITCH_REFRESH, YOUTUBE_ACCESS, KICK_TOKEN, PRIVATE_KEY]) {
+      assert.strictEqual(line.includes(secret), false, `a credential leaked into the response line: ${line}`);
+    }
 
-        for (const secret of [TWITCH_ACCESS, TWITCH_REFRESH, YOUTUBE_ACCESS, KICK_TOKEN, PRIVATE_KEY]) {
-          expect(line.includes(secret), `a credential leaked into the response line: ${line}`).toBe(false);
-        }
+    assert.strictEqual(line.includes(EMAIL), true, `the line lost its trace value: ${line}`);
+    assert.deepStrictEqual(sent.json[0], userRecord(), 'res.json received a rewritten body');
+    assert.strictEqual(sent.json[0].connections.twitch['796796'].token.access_token, TWITCH_ACCESS, 'the token on the wire was redacted');
+  });
 
-        expect(line.includes(EMAIL), `the line lost its trace value: ${line}`).toBe(true);
-        expect(sent.json[0], 'res.json received a rewritten body').toEqual(userRecord());
-        expect(sent.json[0].connections.twitch['796796'].token.access_token, 'the token on the wire was redacted').toBe(TWITCH_ACCESS);
-      },
-    },
+  test('the-real-respond-error-path-logs-and-sends-the-same-string', async () => {
+    // The error path stringifies a message, so the same call runs a string
+    // through the same function: string in, string out, one line shape.
+    const { ctx, logs, sent } = mockContext();
 
-    {
-      name: 'the-real-respond-error-path-logs-and-sends-the-same-string',
-      async run({ expect }) {
-        // The error path stringifies a message, so the same call runs a string
-        // through the same function: string in, string out, one line shape.
-        const { ctx, logs, sent } = mockContext();
+    ctx.respond('Connection refresh failed', { code: 400 });
 
-        ctx.respond('Connection refresh failed', { code: 400 });
+    const line = responseLine(logs);
 
-        const line = responseLine(logs);
-
-        expect(line.includes('Connection refresh failed'), `the error line lost its message: ${line}`).toBe(true);
-        expect(sent.send[0], `res.send received a rewritten body: ${sent.send[0]}`).toBe('Connection refresh failed');
-      },
-    },
-  ],
+    assert.strictEqual(line.includes('Connection refresh failed'), true, `the error line lost its message: ${line}`);
+    assert.strictEqual(sent.send[0], 'Connection refresh failed', `res.send received a rewritten body: ${sent.send[0]}`);
+  });
 });

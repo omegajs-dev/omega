@@ -1,0 +1,241 @@
+/**
+ * `omega test` on a backend target, against a REAL emulator: the one suite here
+ * that boots one, through the verb, for a scratch target of its own whose config
+ * pins free ports under the ephemeral range, never the classic ones. Two target
+ * suites record what each saw into the target, a third runs a second `omega test`
+ * that adopts the running emulator, the run happens once, and each case reads it.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { describe, test, before, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { backendTarget, freePins, runVerb } = require('./_backend-target.js');
+
+// An emulator boot, the seed, two suites and a second verb adopting the boot: several spawn deadlines.
+const EMULATOR_DEADLINE = SPAWN_DEADLINE * 9;
+
+// The persona the target's hook adds to the seed.
+const HOOK_PERSONA = { id: 'runner-probe', uid: '_test-runner-probe' };
+
+// The target's hook, as a brand writes one: one extra persona, and a setup that
+// leaves a line per run beside the target, the pid of the verb it ran in, and a
+// document in the emulator.
+const INIT_HOOK = `import fs from 'node:fs';
+import path from 'node:path';
+
+export default () => ({
+  accounts: [
+    { id: '${HOOK_PERSONA.id}', uid: '${HOOK_PERSONA.uid}', email: '_test.${HOOK_PERSONA.id}@{domain}', properties: {} },
+  ],
+  async setup({ admin }) {
+    fs.appendFileSync(path.join(import.meta.dirname, '..', 'setup-runs.txt'), \`\${process.pid}\\n\`);
+    await admin.firestore().doc('runner/setup').set({ ran: true });
+  },
+});
+`;
+
+// The pinned emulators a target suite probes for a listener.
+const PROBED = ['hosting', 'functions', 'firestore', 'auth'];
+
+/**
+ * A target suite that records, beside the target, what its file saw: first, at
+ * `listening-<name>.json`, which pinned ports a listener answers on; then, at
+ * `facts-<name>.json`, its pid, the setup runs before it, who `http.as` signed
+ * in as, the setup's document, and whether a connect off the machine threw.
+ * @param {string} name - The file's name in the record
+ * @param {object} pins - The target's emulator port pins
+ * @returns {string}
+ */
+const FACTS_SUITE = (name, pins) => `const fs = require('node:fs');
+const net = require('node:net');
+const path = require('node:path');
+const { test, emulator } = require('@omega.js/backend/test');
+
+const ROOT = path.join(__dirname, '..', '..');
+const PINS = ${JSON.stringify(Object.fromEntries(PROBED.map((emulatorName) => [emulatorName, pins[emulatorName]])))};
+const setupFile = path.join(ROOT, 'setup-runs.txt');
+const setupRuns = fs.existsSync(setupFile) ? fs.readFileSync(setupFile, 'utf8').split('\\n').filter(Boolean).length : 0;
+
+const answers = (port) => new Promise((resolve) => {
+  const socket = net.connect(port, '127.0.0.1', () => { socket.destroy(); resolve(true); });
+  socket.on('error', () => resolve(false));
+});
+
+test('${name} records what its file saw', async () => {
+  const listening = {};
+  for (const [emulatorName, port] of Object.entries(PINS)) listening[emulatorName] = await answers(port);
+  fs.writeFileSync(path.join(ROOT, 'listening-${name}.json'), JSON.stringify(listening));
+
+  const { http, accounts, firestore, admin } = await emulator();
+  const signedIn = async (persona) => (await http.as(persona).get('omega/test/authenticate')).data.user.auth.uid;
+
+  let socket = null;
+  let offMachineThrew = false;
+  try {
+    socket = new net.Socket();
+    socket.on('error', () => {});
+    socket.connect(443, 'example.com');
+  } catch {
+    offMachineThrew = true;
+  } finally {
+    socket.destroy();
+  }
+
+  fs.writeFileSync(path.join(ROOT, 'facts-${name}.json'), JSON.stringify({
+    pid: process.pid,
+    setupRuns,
+    basic: { seeded: accounts.basic.uid, signedIn: await signedIn('basic'), asUser: await signedIn('user') },
+    hookPersona: { seeded: accounts['${HOOK_PERSONA.id}'].uid, signedIn: await signedIn('${HOOK_PERSONA.id}') },
+    setupDoc: await firestore.exists('runner/setup'),
+    offMachineThrew,
+  }));
+
+  // Last, as its own record: a database the run never pointed at the emulator may never answer, so the read is bounded.
+  const database = { host: process.env.FIREBASE_DATABASE_EMULATOR_HOST ?? null, readBack: null, error: null };
+  let bound;
+  try {
+    const ref = admin.database().ref('_test/runner-${name}');
+    const roundTrip = ref.set({ by: '${name}' }).then(() => ref.once('value'));
+    const unanswered = new Promise((resolve, reject) => { bound = setTimeout(() => reject(new Error('the database never answered')), 20000); });
+    database.readBack = (await Promise.race([roundTrip, unanswered])).val();
+  } catch (error) {
+    database.error = error.message;
+  } finally {
+    clearTimeout(bound);
+  }
+  fs.writeFileSync(path.join(ROOT, 'database-${name}.json'), JSON.stringify(database));
+});
+`;
+
+const FILES = ['a', 'b'];
+
+// The one suite the adopting run carries: it records its pid, the setup pids
+// it found before it ran, and who `http.as('basic')` signed in as on that run's keys.
+const PROBE_SUITE = `const fs = require('node:fs');
+const path = require('node:path');
+const { test, emulator } = require('@omega.js/backend/test');
+
+const ROOT = path.join(__dirname, '..', '..');
+const setupPids = fs.readFileSync(path.join(ROOT, 'setup-runs.txt'), 'utf8').split('\\n').filter(Boolean);
+
+test('the adopting run records what its file saw', async () => {
+  const { http, accounts } = await emulator();
+  const signedIn = (await http.as('basic').get('omega/test/authenticate')).data.user.auth.uid;
+  fs.writeFileSync(path.join(ROOT, 'adopt-facts.json'), JSON.stringify({ pid: process.pid, setupPids, basic: { seeded: accounts.basic.uid, signedIn } }));
+});
+`;
+
+// Last in the outer run, so no outer file meets the second seed: a second
+// `omega test` in the same target while the first one's emulator is up.
+const ADOPT_SUITE = `const fs = require('node:fs');
+const path = require('node:path');
+const { test, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { runVerb } = require(${JSON.stringify(path.join(__dirname, '_backend-target.js'))});
+
+const ROOT = path.join(__dirname, '..', '..');
+
+test('a second omega test runs in the target', { timeout: SPAWN_DEADLINE * 3 }, async () => {
+  const result = await runVerb(ROOT, ['test/adopt-probe'], { deadline: SPAWN_DEADLINE * 2 });
+  fs.writeFileSync(path.join(ROOT, 'adopt.json'), JSON.stringify(result));
+});
+`;
+
+describe('omega test on a backend target, against a real emulator', () => {
+  let run;
+
+  // One target with the hook, two recording suites and the adopting one, run once; its cases read the one run.
+  before(async () => {
+    const pins = await freePins();
+    const dir = backendTarget({
+      'test/_init.js': INIT_HOOK,
+      ...Object.fromEntries(FILES.map((name) => [`test/runner-facts/${name}.test.js`, FACTS_SUITE(name, pins)])),
+      'test/runner-facts/z-adopt.test.js': ADOPT_SUITE,
+      'test/adopt-probe/probe.test.js': PROBE_SUITE,
+    }, { ports: pins });
+    const result = await runVerb(dir, ['test/runner-facts'], { deadline: EMULATOR_DEADLINE });
+    // A record a suite never wrote reads null, and the case naming it fails with the run's output.
+    const record = (file) => (fs.existsSync(path.join(dir, file)) ? JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')) : null);
+    const setupFile = path.join(dir, 'setup-runs.txt');
+    run = {
+      dir,
+      pins,
+      result,
+      database: Object.fromEntries(FILES.map((name) => [name, record(`database-${name}.json`)])),
+      facts: Object.fromEntries(FILES.map((name) => [name, record(`facts-${name}.json`)])),
+      listening: Object.fromEntries(FILES.map((name) => [name, record(`listening-${name}.json`)])),
+      adopt: record('adopt.json'),
+      adoptFacts: record('adopt-facts.json'),
+      setupPids: fs.existsSync(setupFile) ? fs.readFileSync(setupFile, 'utf8').split('\n').filter(Boolean) : [],
+    };
+  }, { timeout: EMULATOR_DEADLINE });
+
+  test('the emulator boots and is seeded once, each file runs in its own process, http.as signs in a persona, and a connect off the machine throws', () => {
+    const { result, facts } = run;
+    assert.strictEqual(result.status, 0, result.output);
+    // The emulator the test verb starts writes its traffic to dist/emulator.log (docs/backend/logging.md).
+    assert.ok(fs.existsSync(path.join(run.dir, 'dist', 'emulator.log')), `the verb booted the target's emulator\n${result.output}`);
+
+    for (const name of FILES) {
+      const seen = facts[name];
+      assert.notStrictEqual(seen, null, `${name}.test.js ran\n${result.output}`);
+      assert.ok(seen.basic.seeded, `${name}.test.js sees the seeded basic persona`);
+      assert.strictEqual(seen.basic.signedIn, seen.basic.seeded, `${name}.test.js signs in as basic through http.as`);
+      assert.strictEqual(seen.basic.asUser, seen.basic.seeded, `${name}.test.js signs in as basic through http.as('user')`);
+      // The setup's document is written once, after the seed: a file that seeded again would have wiped it.
+      assert.strictEqual(seen.setupDoc, true, `${name}.test.js still sees the setup's document`);
+      assert.strictEqual(seen.offMachineThrew, true, `${name}.test.js cannot connect off the machine`);
+      assert.notStrictEqual(seen.pid, result.pid, `${name}.test.js runs outside the verb's process`);
+    }
+    assert.notStrictEqual(facts.a.pid, facts.b.pid, 'each file runs in its own process');
+  });
+
+  test('a target whose config pins its emulator ports boots the emulator on those ports', () => {
+    const { result, listening } = run;
+    for (const name of FILES) {
+      assert.notStrictEqual(listening[name], null, `${name}.test.js ran to probe the pinned ports\n${result.output}`);
+      for (const emulatorName of PROBED) {
+        assert.strictEqual(listening[name][emulatorName], true, `${name}.test.js finds the ${emulatorName} emulator on its pinned port`);
+      }
+    }
+  });
+
+  test('a suite\'s admin.database() reaches the emulator\'s Realtime Database on its pinned port', () => {
+    const { result, database, pins } = run;
+    for (const name of FILES) {
+      const seen = database[name];
+      assert.notStrictEqual(seen, null, `${name}.test.js ran to reach the database\n${result.output}`);
+      assert.strictEqual(seen.host, `127.0.0.1:${pins.database}`, `${name}.test.js names the pinned database port as its emulator host`);
+      assert.deepStrictEqual(seen.readBack, { by: name }, `${name}.test.js reads back what it wrote${seen.error ? `: ${seen.error}` : ''}`);
+    }
+  });
+
+  test('a hook\'s accounts are seeded, and its setup runs once, before the first file', () => {
+    const { result, facts } = run;
+    const ranIn = run.setupPids.filter((pid) => pid === String(result.pid));
+    assert.strictEqual(ranIn.length, 1, `the setup ran once in the verb\n${result.output}`);
+
+    for (const name of FILES) {
+      const seen = facts[name];
+      assert.notStrictEqual(seen, null, `${name}.test.js ran\n${result.output}`);
+      assert.strictEqual(seen.setupRuns, 1, `the setup had run when ${name}.test.js started`);
+      assert.strictEqual(seen.hookPersona.seeded, HOOK_PERSONA.uid, `${name}.test.js sees the hook's persona seeded`);
+      assert.strictEqual(seen.hookPersona.signedIn, HOOK_PERSONA.uid, `${name}.test.js signs in as the hook's persona`);
+    }
+  });
+
+  test('a second omega test adopts the running emulator through the ports file, seeds it once and runs its suite through the kit', () => {
+    const { result, adopt, adoptFacts, setupPids } = run;
+    assert.notStrictEqual(adopt, null, `the adopting suite ran\n${result.output}`);
+    assert.strictEqual(adopt.status, 0, adopt.output);
+    assert.ok(adopt.output.includes('Running tests against EXISTING emulator'), `the second run adopted the first one's emulator\n${adopt.output}`);
+    assert.strictEqual(adopt.output.includes('Starting emulator and running tests'), false, `and booted none of its own\n${adopt.output}`);
+    assert.match(adopt.output, /^1 passed, 0 failed/m, 'the kit ran its one suite');
+
+    assert.notStrictEqual(adoptFacts, null, `the adopting run's suite ran\n${adopt.output}`);
+    assert.notStrictEqual(adoptFacts.pid, adopt.pid, 'its suite runs outside the verb\'s process');
+    const seededBefore = adoptFacts.setupPids.filter((pid) => pid === String(adopt.pid));
+    assert.strictEqual(seededBefore.length, 1, `it seeded and ran the setup once before its suite\n${adopt.output}`);
+    assert.strictEqual(setupPids.filter((pid) => pid === String(adopt.pid)).length, 1, 'and never again');
+    assert.strictEqual(adoptFacts.basic.signedIn, adoptFacts.basic.seeded, 'its suite signs in as basic on the keys its own seed wrote');
+  });
+});

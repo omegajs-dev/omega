@@ -3,7 +3,7 @@
 // keys are the harness's own (cli/commands/test.js), never config.
 {
   brand: {
-    id: '@omega.js/backend',
+    id: 'omega-backend-fixture',
     name: '@omega.js/backend Fixture',
     url: 'https://example.com',
     contact: {

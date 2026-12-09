@@ -13,29 +13,14 @@
  *
  * The only stand-in here is `console` itself (the external sink the logger
  * writes to); the ctx is a real one, a real Context.
- *
- * Run: npx omega test backend:helpers/route-context-logging
  */
 
-// Record every console call the thunk makes, restoring console afterward.
-
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
-const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, withEnv, applyEnv, captureConsole } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
-function withConsoleRecorder(fn) {
-  const calls = { log: [], error: [] };
-  const original = { log: console.log, error: console.error };
 
-  console.log = (...args) => calls.log.push(args);
-  console.error = (...args) => calls.error.push(args);
-
-  try {
-    return fn(calls);
-  } finally {
-    console.log = original.log;
-    console.error = original.error;
-  }
-}
+// The console methods a case records, by their raw arguments.
+const RECORDED = ['log', 'error'];
 
 // The environment resolving to production, a deployed run named outright:
 // getEnvironment() reads these live, so the test lane's testing is overwritten
@@ -50,148 +35,96 @@ const PRODUCTION = {
 // [HH:MM:SS] followed by the identity tag.
 const LOCAL_LINE = /^\[\d{2}:\d{2}:\d{2}\] \[@omega\.js\/backend:/;
 
-module.exports = defineCases({
-  description: 'ctx.log carries the [@omega.js/backend:<module>] identity tag',
-  type: 'group',
+describe('ctx.log carries the [@omega.js/backend:<module>] identity tag', () => {
+  test('ctx-log-opens-with-the-identity-tag', async (t) => {
+    const { omega } = await emulator();
+    const ctx = new Context(omega, {}, { functionName: 'user-signup' });
 
-  tests: [
-    {
-      name: 'ctx-log-opens-with-the-identity-tag',
-      run: async ({ expect, omega }) => {
-        const ctx = new Context(omega, {}, { functionName: 'user-signup' });
+    const calls = captureConsole(t, RECORDED, { raw: true });
+    ctx.log('Created user');
 
-        const calls = withConsoleRecorder((recorded) => {
-          ctx.log('Created user');
-          return recorded;
-        });
+    assert.strictEqual(calls.log[0][0].endsWith(`[@omega.js/backend:user-signup] ${ctx.id}:`), true, calls.log[0][0]);
+    assert.strictEqual(calls.log[0][1], 'Created user');
+  });
 
-        expect(calls.log[0][0].endsWith(`[@omega.js/backend:user-signup] ${ctx.id}:`), calls.log[0][0]).toBe(true);
-        expect(calls.log[0][1]).toBe('Created user');
-      },
-    },
+  test('outside-production-the-line-opens-with-a-local-timestamp', async (t) => {
+    const { omega } = await emulator();
+    const ctx = new Context(omega, {}, { functionName: 'user-signup' });
 
-    {
-      name: 'outside-production-the-line-opens-with-a-local-timestamp',
-      run: async ({ expect, omega }) => {
-        const ctx = new Context(omega, {}, { functionName: 'user-signup' });
+    // The suite's own environment is non-production: that IS the local branch.
+    assert.strictEqual(ctx.isProduction(), false, 'the suite must run outside production for this test');
 
-        // The suite's own environment is non-production — that IS the local branch.
-        expect(ctx.isProduction(), 'the suite must run outside production for this test').toBe(false);
+    const calls = captureConsole(t, RECORDED, { raw: true });
+    ctx.log('Created user');
 
-        const calls = withConsoleRecorder((recorded) => {
-          ctx.log('Created user');
-          return recorded;
-        });
+    const prefix = calls.log[0][0];
 
-        const prefix = calls.log[0][0];
+    // Nothing stamps a plain local run, so the logger does it.
+    assert.strictEqual(LOCAL_LINE.test(prefix), true, `local line should open with [HH:MM:SS] then the tag, got: ${prefix}`);
+    assert.strictEqual(prefix.endsWith(`[@omega.js/backend:user-signup] ${ctx.id}:`), true, prefix);
+  });
 
-        // Nothing stamps a plain local run, so the logger does it.
-        expect(LOCAL_LINE.test(prefix), `local line should open with [HH:MM:SS] then the tag, got: ${prefix}`).toBe(true);
-        expect(prefix.endsWith(`[@omega.js/backend:user-signup] ${ctx.id}:`), prefix).toBe(true);
-      },
-    },
+  test('in-production-the-tag-stands-alone-no-timestamp-bracket', async (t) => {
+    const { omega } = await emulator();
+    const line = withEnv(PRODUCTION, () => {
+      const ctx = new Context(omega, {}, { functionName: 'user-signup' });
 
-    {
-      name: 'in-production-the-tag-stands-alone-no-timestamp-bracket',
-      run: async ({ expect, omega }) => {
-        const line = withEnv(PRODUCTION, () => {
-          const ctx = new Context(omega, {}, { functionName: 'user-signup' });
+      assert.strictEqual(ctx.isProduction(), true, 'the production branch was not reached');
 
-          expect(ctx.isProduction(), 'the production branch was not reached').toBe(true);
+      const calls = captureConsole(t, RECORDED, { raw: true });
+      ctx.log('Created user');
 
-          const calls = withConsoleRecorder((recorded) => {
-            ctx.log('Created user');
-            return recorded;
-          });
+      return { prefix: calls.log[0][0], id: ctx.id };
+    });
 
-          return { prefix: calls.log[0][0], id: ctx.id };
-        });
+    // Cloud Logging stamps the entry; a hand-written time would be a second one.
+    assert.strictEqual(line.prefix, `[@omega.js/backend:user-signup] ${line.id}:`, line.prefix);
+    assert.strictEqual(/^\[\d{2}:\d{2}:\d{2}\]/.test(line.prefix), false, `production line carries a timestamp: ${line.prefix}`);
+    assert.strictEqual(/^\[\d{4}-\d{2}-\d{2}T/.test(line.prefix), false, `production line carries a timestamp: ${line.prefix}`);
+  });
 
-        // Cloud Logging stamps the entry; a hand-written time would be a second one.
-        expect(line.prefix, line.prefix).toBe(`[@omega.js/backend:user-signup] ${line.id}:`);
-        expect(/^\[\d{2}:\d{2}:\d{2}\]/.test(line.prefix), `production line carries a timestamp: ${line.prefix}`).toBe(false);
-        expect(/^\[\d{4}-\d{2}-\d{2}T/.test(line.prefix), `production line carries a timestamp: ${line.prefix}`).toBe(false);
-      },
-    },
+  test('under-the-emulator-the-line-is-stamped-like-any-local-run', async (t) => {
+    const { omega } = await emulator();
+    // An emulator run is a DEVELOPMENT lane, and the boot names the input
+    // from exactly that ambient answer. Naming it here is what a real emulator
+    // boot leaves in the process, over the lane's own `testing`, so this does
+    // not duplicate the local-run case.
+    t.after(applyEnv({ FUNCTIONS_EMULATOR: 'true', ENVIRONMENT: undefined, OMEGA_ENVIRONMENT: 'development' }));
+    const ctx = new Context(omega, {}, { functionName: 'user-signup' });
 
-    {
-      name: 'under-the-emulator-the-line-is-stamped-like-any-local-run',
-      run: async ({ expect, omega }) => {
-        const saved = process.env.FUNCTIONS_EMULATOR;
-        const savedEnvironment = process.env.ENVIRONMENT;
-        const savedInput = process.env.OMEGA_ENVIRONMENT;
-        process.env.FUNCTIONS_EMULATOR = 'true';
-        // An emulator run is a DEVELOPMENT lane, and the boot names the input
-        // from exactly that ambient answer (#817). Naming it here is what a real
-        // emulator boot leaves in the process, over the lane's own `testing`, so
-        // this does not duplicate the local-run case.
-        delete process.env.ENVIRONMENT;
-        process.env.OMEGA_ENVIRONMENT = 'development';
-        try {
-          const ctx = new Context(omega, {}, { functionName: 'user-signup' });
+    // The emulator's `>` functions prefix carries no time, so emulator lines
+    // are stamped exactly like any other non-production run.
+    assert.strictEqual(omega.getEnvironment(), 'development', 'the emulator branch must resolve as development');
 
-          // The emulator's `>` functions prefix carries no time, so emulator lines
-          // are stamped exactly like any other non-production run.
-          expect(omega.getEnvironment(), 'the emulator branch must resolve as development').toBe('development');
+    const calls = captureConsole(t, RECORDED, { raw: true });
+    ctx.log('Created user');
 
-          const calls = withConsoleRecorder((recorded) => {
-            ctx.log('Created user');
-            return recorded;
-          });
+    const prefix = calls.log[0][0];
+    assert.strictEqual(LOCAL_LINE.test(prefix), true, `emulator line should open with [HH:MM:SS], got: ${prefix}`);
+    assert.strictEqual(prefix.endsWith(`[@omega.js/backend:user-signup] ${ctx.id}:`), true, prefix);
+  });
 
-          const prefix = calls.log[0][0];
-          expect(LOCAL_LINE.test(prefix), `emulator line should open with [HH:MM:SS], got: ${prefix}`).toBe(true);
-          expect(prefix.endsWith(`[@omega.js/backend:user-signup] ${ctx.id}:`), prefix).toBe(true);
-        } finally {
-          if (saved === undefined) {
-            delete process.env.FUNCTIONS_EMULATOR;
-          } else {
-            process.env.FUNCTIONS_EMULATOR = saved;
-          }
-          if (savedEnvironment === undefined) {
-            delete process.env.ENVIRONMENT;
-          } else {
-            process.env.ENVIRONMENT = savedEnvironment;
-          }
-          if (savedInput === undefined) {
-            delete process.env.OMEGA_ENVIRONMENT;
-          } else {
-            process.env.OMEGA_ENVIRONMENT = savedInput;
-          }
-        }
-      },
-    },
+  test('a-log-prefix-follows-the-tag', async (t) => {
+    const { omega } = await emulator();
+    const ctx = new Context(omega, {}, { functionName: 'cron' });
 
-    {
-      name: 'a-log-prefix-follows-the-tag',
-      run: async ({ expect, omega }) => {
-        const ctx = new Context(omega, {}, { functionName: 'cron' });
+    ctx.setLogPrefix('cron/daily()');
 
-        ctx.setLogPrefix('cron/daily()');
+    const calls = captureConsole(t, RECORDED, { raw: true });
+    ctx.log('Starting...');
 
-        const calls = withConsoleRecorder((recorded) => {
-          ctx.log('Starting...');
-          return recorded;
-        });
+    assert.strictEqual(calls.log[0][0].endsWith(`[@omega.js/backend:cron] ${ctx.id} cron/daily():`), true, calls.log[0][0]);
+  });
 
-        expect(calls.log[0][0].endsWith(`[@omega.js/backend:cron] ${ctx.id} cron/daily():`), calls.log[0][0]).toBe(true);
-      },
-    },
+  test('every-level-carries-the-same-tag', async (t) => {
+    const { omega } = await emulator();
+    const ctx = new Context(omega, {}, { functionName: 'user-signup' });
 
-    {
-      name: 'every-level-carries-the-same-tag',
-      run: async ({ expect, omega }) => {
-        const ctx = new Context(omega, {}, { functionName: 'user-signup' });
+    const calls = captureConsole(t, RECORDED, { raw: true });
+    ctx.error('Something broke');
 
-        const calls = withConsoleRecorder((recorded) => {
-          ctx.error('Something broke');
-          return recorded;
-        });
-
-        expect(calls.error[0][0].endsWith(`[@omega.js/backend:user-signup] ${ctx.id}:`), calls.error[0][0]).toBe(true);
-        expect(LOCAL_LINE.test(calls.error[0][0]), `every level gets the local stamp: ${calls.error[0][0]}`).toBe(true);
-        expect(calls.error[0][1]).toBe('Something broke');
-      },
-    },
-  ],
+    assert.strictEqual(calls.error[0][0].endsWith(`[@omega.js/backend:user-signup] ${ctx.id}:`), true, calls.error[0][0]);
+    assert.strictEqual(LOCAL_LINE.test(calls.error[0][0]), true, `every level gets the local stamp: ${calls.error[0][0]}`);
+    assert.strictEqual(calls.error[0][1], 'Something broke');
+  });
 });

@@ -11,8 +11,6 @@
  * (routes/payments/webhook/post.js), the one check every provider rides: nothing
  * here verifies Coinbase's X-CC-Webhook-Signature, and the body is read for
  * IDENTIFIERS only.
- *
- * Run: npx omega test backend:helpers/payment/coinbase/parse-webhook
  */
 const coinbaseProvider = require('../../../../dist/omega/routes/payments/webhook/providers/coinbase.js');
 const Coinbase = require('../../../../dist/omega/libraries/payment/providers/coinbase.js');
@@ -20,173 +18,125 @@ const Coinbase = require('../../../../dist/omega/libraries/payment/providers/coi
 const FIXTURE_CONFIRMED = require('../../../fixtures/coinbase/charge-confirmed.json');
 const FIXTURE_PENDING = require('../../../fixtures/coinbase/charge-pending.json');
 const FIXTURE_FAILED = require('../../../fixtures/coinbase/charge-failed.json');
-const defineCases = require('../../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 function parseWebhook(body) {
   return coinbaseProvider.parseWebhook({ body: body });
 }
 
-module.exports = defineCases({
-  description: 'Coinbase Commerce parseWebhook() event categorization',
-  type: 'group',
+describe('Coinbase Commerce parseWebhook() event categorization', () => {
+  // ─── isSupported() ───
+  test('supports-charge-confirmed', async () => {
+    assert.ok(coinbaseProvider.isSupported('charge:confirmed'), 'Should support charge:confirmed');
+  });
 
-  tests: [
-    // ─── isSupported() ───
+  test('supports-charge-pending', async () => {
+    assert.ok(coinbaseProvider.isSupported('charge:pending'), 'Should support charge:pending');
+  });
 
-    {
-      name: 'supports-charge-confirmed',
-      async run({ expect }) {
-        expect(coinbaseProvider.isSupported('charge:confirmed'), 'Should support charge:confirmed').toBeTruthy();
-      },
-    },
+  test('supports-charge-failed', async () => {
+    assert.ok(coinbaseProvider.isSupported('charge:failed'), 'Should support charge:failed');
+  });
 
-    {
-      name: 'supports-charge-pending',
-      async run({ expect }) {
-        expect(coinbaseProvider.isSupported('charge:pending'), 'Should support charge:pending').toBeTruthy();
-      },
-    },
+  test('ignores-charge-created', async () => {
+    // charge:created is our OWN intent call answering, not a payment:
+    // processing it would write an order for a checkout nobody has paid for
+    assert.ok(!coinbaseProvider.isSupported('charge:created'), 'charge:created is not a payment');
+  });
 
-    {
-      name: 'supports-charge-failed',
-      async run({ expect }) {
-        expect(coinbaseProvider.isSupported('charge:failed'), 'Should support charge:failed').toBeTruthy();
-      },
-    },
+  test('ignores-the-unresolved-lane', async () => {
+    // Underpaid/overpaid charges wait on a MERCHANT decision, which nothing
+    // here specifies yet: the same rule that keeps PayPal's
+    // CAPTURE.REVERSED out of its list
+    assert.ok(!coinbaseProvider.isSupported('charge:delayed'), 'charge:delayed needs its decision specified first');
+    assert.ok(!coinbaseProvider.isSupported('charge:resolved'), 'charge:resolved needs its decision specified first');
+  });
 
-    {
-      name: 'ignores-charge-created',
-      async run({ expect }) {
-        // charge:created is our OWN intent call answering, not a payment —
-        // processing it would write an order for a checkout nobody has paid for
-        expect(!coinbaseProvider.isSupported('charge:created'), 'charge:created is not a payment').toBeTruthy();
-      },
-    },
+  test('ignores-an-unknown-event', async () => {
+    assert.ok(!coinbaseProvider.isSupported('invoice:paid'), 'An event this provider does not know is not supported');
+  });
 
-    {
-      name: 'ignores-the-unresolved-lane',
-      async run({ expect }) {
-        // Underpaid/overpaid charges wait on a MERCHANT decision, which nothing
-        // here specifies yet — the same rule that keeps PayPal's
-        // CAPTURE.REVERSED out of its list
-        expect(!coinbaseProvider.isSupported('charge:delayed'), 'charge:delayed needs its decision specified first').toBeTruthy();
-        expect(!coinbaseProvider.isSupported('charge:resolved'), 'charge:resolved needs its decision specified first').toBeTruthy();
-      },
-    },
+  // ─── parseWebhook() ───
+  test('confirmed-charge-is-a-one-time-purchase', async () => {
+    const parsed = parseWebhook(FIXTURE_CONFIRMED);
 
-    {
-      name: 'ignores-an-unknown-event',
-      async run({ expect }) {
-        expect(!coinbaseProvider.isSupported('invoice:paid'), 'An event this provider does not know is not supported').toBeTruthy();
-      },
-    },
+    assert.strictEqual(parsed.eventId, '_test-evt-charge-confirmed', 'The event id is the ENVELOPE event\'s, not the delivery attempt\'s');
+    assert.strictEqual(parsed.eventType, 'charge:confirmed');
+    assert.strictEqual(parsed.category, 'one-time', 'A crypto charge is always a one-time purchase');
+    assert.strictEqual(parsed.resourceType, 'charge');
+    assert.strictEqual(parsed.resourceId, '00000000-0000-4000-8000-000000000001', 'The charge id is what the lookup keys on');
+    assert.strictEqual(parsed.uid, '_test-coinbase-buyer', 'The uid rides in the charge metadata we set at creation');
+  });
 
-    // ─── parseWebhook() ───
+  test('the-charge-is-its-own-charge-id', async () => {
+    // A one-time purchase has exactly one charge, so the money event's
+    // dedupe id is the charge itself
+    const parsed = parseWebhook(FIXTURE_CONFIRMED);
 
-    {
-      name: 'confirmed-charge-is-a-one-time-purchase',
-      async run({ expect }) {
-        const parsed = parseWebhook(FIXTURE_CONFIRMED);
+    assert.strictEqual(parsed.chargeId, parsed.resourceId, 'One purchase, one charge, one id');
+  });
 
-        expect(parsed.eventId, 'The event id is the ENVELOPE event\'s, not the delivery attempt\'s').toBe('_test-evt-charge-confirmed');
-        expect(parsed.eventType).toBe('charge:confirmed');
-        expect(parsed.category, 'A crypto charge is always a one-time purchase').toBe('one-time');
-        expect(parsed.resourceType).toBe('charge');
-        expect(parsed.resourceId, 'The charge id is what the lookup keys on').toBe('00000000-0000-4000-8000-000000000001');
-        expect(parsed.uid, 'The uid rides in the charge metadata we set at creation').toBe('_test-coinbase-buyer');
-      },
-    },
+  test('no-coinbase-event-is-ever-a-refund', async () => {
+    // Coinbase Commerce has no refund API and publishes no refund event:
+    // returning crypto is a manual transfer that touches no record here
+    for (const fixture of [FIXTURE_CONFIRMED, FIXTURE_PENDING, FIXTURE_FAILED]) {
+      assert.strictEqual(parseWebhook(fixture).refundId, null, 'No delivery names a refund');
+    }
+  });
 
-    {
-      name: 'the-charge-is-its-own-charge-id',
-      async run({ expect }) {
-        // A one-time purchase has exactly one charge, so the money event's
-        // dedupe id is the charge itself (#656)
-        const parsed = parseWebhook(FIXTURE_CONFIRMED);
+  test('pending-charge-enters-the-pipeline', async () => {
+    // A detected-but-unconfirmed payment still writes its order (status
+    // pending); it just detects no transition, so nothing is mailed for
+    // money that has not settled
+    const parsed = parseWebhook(FIXTURE_PENDING);
 
-        expect(parsed.chargeId, 'One purchase, one charge, one id').toBe(parsed.resourceId);
-      },
-    },
+    assert.strictEqual(parsed.eventType, 'charge:pending');
+    assert.strictEqual(parsed.category, 'one-time');
+    assert.strictEqual(parsed.resourceId, '00000000-0000-4000-8000-000000000001');
+    assert.strictEqual(parsed.uid, '_test-coinbase-buyer');
+  });
 
-    {
-      name: 'no-coinbase-event-is-ever-a-refund',
-      async run({ expect }) {
-        // Coinbase Commerce has no refund API and publishes no refund event —
-        // returning crypto is a manual transfer that touches no record here
-        for (const fixture of [FIXTURE_CONFIRMED, FIXTURE_PENDING, FIXTURE_FAILED]) {
-          expect(parseWebhook(fixture).refundId, 'No delivery names a refund').toBe(null);
-        }
-      },
-    },
+  test('failed-charge-enters-the-pipeline', async () => {
+    const parsed = parseWebhook(FIXTURE_FAILED);
 
-    {
-      name: 'pending-charge-enters-the-pipeline',
-      async run({ expect }) {
-        // A detected-but-unconfirmed payment still writes its order (status
-        // pending) — it just detects no transition, so nothing is mailed for
-        // money that has not settled
-        const parsed = parseWebhook(FIXTURE_PENDING);
+    assert.strictEqual(parsed.eventType, 'charge:failed');
+    assert.strictEqual(parsed.category, 'one-time');
+    assert.strictEqual(parsed.resourceId, 'c1d2e3f4-aaaa-4bbb-8ccc-ddddeeeeffff');
+    assert.strictEqual(parsed.uid, '_test-coinbase-buyer');
+  });
 
-        expect(parsed.eventType).toBe('charge:pending');
-        expect(parsed.category).toBe('one-time');
-        expect(parsed.resourceId).toBe('00000000-0000-4000-8000-000000000001');
-        expect(parsed.uid).toBe('_test-coinbase-buyer');
-      },
-    },
+  test('an-unsupported-event-carries-no-category', async () => {
+    const parsed = parseWebhook({
+      id: '_test-delivery-created',
+      event: { id: '_test-evt-created', type: 'charge:created', data: { id: 'ch_x', metadata: { uid: 'u1' } } },
+    });
 
-    {
-      name: 'failed-charge-enters-the-pipeline',
-      async run({ expect }) {
-        const parsed = parseWebhook(FIXTURE_FAILED);
+    assert.strictEqual(parsed.category, null, 'No category means the route ignores it');
+    assert.strictEqual(parsed.resourceId, null, 'And nothing is looked up for it');
+  });
 
-        expect(parsed.eventType).toBe('charge:failed');
-        expect(parsed.category).toBe('one-time');
-        expect(parsed.resourceId).toBe('c1d2e3f4-aaaa-4bbb-8ccc-ddddeeeeffff');
-        expect(parsed.uid).toBe('_test-coinbase-buyer');
-      },
-    },
+  test('rejects-a-payload-that-is-not-an-event', async () => {
+    for (const body of [null, {}, { event: {} }, { event: { id: 'e1' } }, { event: { type: 'charge:confirmed' } }]) {
+      let threw = false;
 
-    {
-      name: 'an-unsupported-event-carries-no-category',
-      async run({ expect }) {
-        const parsed = parseWebhook({
-          id: '_test-delivery-created',
-          event: { id: '_test-evt-created', type: 'charge:created', data: { id: 'ch_x', metadata: { uid: 'u1' } } },
-        });
+      try {
+        parseWebhook(body);
+      } catch (e) {
+        threw = true;
+        assert.match(e.message, /Invalid Coinbase Commerce webhook payload/, 'The refusal names the provider');
+      }
 
-        expect(parsed.category, 'No category means the route ignores it').toBe(null);
-        expect(parsed.resourceId, 'And nothing is looked up for it').toBe(null);
-      },
-    },
+      assert.ok(threw, `Should refuse: ${JSON.stringify(body)}`);
+    }
+  });
 
-    {
-      name: 'rejects-a-payload-that-is-not-an-event',
-      async run({ expect }) {
-        for (const body of [null, {}, { event: {} }, { event: { id: 'e1' } }, { event: { type: 'charge:confirmed' } }]) {
-          let threw = false;
+  test('the-raw-body-is-what-is-stored', async () => {
+    // The webhook doc keeps the delivery as it arrived, and the library's
+    // extractResource() has to find the charge inside THAT shape
+    const parsed = parseWebhook(FIXTURE_CONFIRMED);
 
-          try {
-            parseWebhook(body);
-          } catch (e) {
-            threw = true;
-            expect(e.message, 'The refusal names the provider').toMatch(/Invalid Coinbase Commerce webhook payload/);
-          }
-
-          expect(threw, `Should refuse: ${JSON.stringify(body)}`).toBeTruthy();
-        }
-      },
-    },
-
-    {
-      name: 'the-raw-body-is-what-is-stored',
-      async run({ expect }) {
-        // The webhook doc keeps the delivery as it arrived, and the library's
-        // extractResource() has to find the charge inside THAT shape
-        const parsed = parseWebhook(FIXTURE_CONFIRMED);
-
-        expect(parsed.raw, 'The envelope is stored whole').toBe(FIXTURE_CONFIRMED);
-        expect(Coinbase.extractResource(parsed.raw).id, 'And the library reads its own envelope back out of it').toBe('00000000-0000-4000-8000-000000000001');
-      },
-    },
-  ],
+    assert.strictEqual(parsed.raw, FIXTURE_CONFIRMED, 'The envelope is stored whole');
+    assert.strictEqual(Coinbase.extractResource(parsed.raw).id, '00000000-0000-4000-8000-000000000001', 'And the library reads its own envelope back out of it');
+  });
 });

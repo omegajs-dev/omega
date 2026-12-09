@@ -1,28 +1,18 @@
 /**
- * Test: the TEST-environment boot lines under the emulator vs deployed
- * ([#230](https://github.com/Omega-JS-Stack/omega/issues/230)).
+ * Test: the TEST-environment boot lines under the emulator vs deployed.
  *
  * Under the emulator the banner and the resolved-test-mode line are SUPPRESSED:
- * a fresh functions worker boots per invocation (measured: 53 workers for 92
- * invocations on one seed), so a per-process line still prints ~53 times to say
- * what the emulator itself already says.
- *
- * A DEPLOYED process that resolves test mode is the opposite case — that is a
- * genuine alarm, so it stays loud there, once: `omega.initialize()` can run more than
- * once inside a single process (the test runner, a custom server, a re-entrant
- * boot), and the banner is boot information, not per-init information.
- *
- * Real everything: the real omega module and the test-mode watcher module,
- * required fresh so their process-level latches start unset (this process
- * already spent the booted omega's one line),
- * booted against the same project dir the suite's omega booted from. The only
- * stand-in is `console`, the sink the logger writes to.
- *
- * Run: npx omega test framework:helpers/test-banner-latch
+ * a fresh functions worker boots per invocation, so a per-process line would
+ * print once per worker to say what the emulator itself already says. A
+ * DEPLOYED process that resolves test mode is a genuine alarm, so it stays
+ * loud there, once: `omega.initialize()` can run more than once inside a single
+ * process, and the banner is boot information, not per-init information.
+ * The omega and test-mode modules are required fresh so their latches start
+ * unset; the only stand-in is `console`, the logger's sink.
  */
 
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
-const { withEnv } = require('../../dist/vendor/devkit/test/with-env.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, withEnv, captureConsole } = require('@omega.js/backend/test');
 
 const OMEGA_PATH = require.resolve('../../dist/omega/index.js');
 const TEST_MODE_PATH = require.resolve('../../dist/test/utils/test-mode-file.js');
@@ -36,81 +26,53 @@ function freshOmegaModule() {
   return require(OMEGA_PATH);
 }
 
-// Record every console call the thunk makes, restoring console afterward.
-function withConsoleRecorder(fn) {
-  const calls = { log: [], error: [] };
-  const original = { log: console.log, error: console.error };
-
-  console.log = (...args) => calls.log.push(args);
-  console.error = (...args) => calls.error.push(args);
-
-  try {
-    fn();
-    return calls;
-  } finally {
-    console.log = original.log;
-    console.error = original.error;
-  }
-}
-
 const BANNER = 'Running in TEST environment';
 const RESOLVED = 'test-mode resolved TEST_EXTENDED_MODE=';
 
-// Two boots of a freshly-required omega module, with the console recorded.
-function initTwice({ omega, expect, emulator }) {
+// Two boots of a freshly-required omega module, answering the console.log lines of the case `t`.
+async function initTwice(t, { emulator: underEmulator }) {
+  const { omega } = await emulator();
   const { Omega } = freshOmegaModule();
+  const logs = captureConsole(t, ['log']);
+  captureConsole(t, ['error']);
 
-  return withConsoleRecorder(() => {
-    // The environment resolving to testing (the branch that carries the banner),
-    // with the emulator signal in a known state: both are read live on every call.
-    withEnv({ OMEGA_ENVIRONMENT: 'testing', FUNCTIONS_EMULATOR: emulator ? 'true' : undefined }, () => {
-      const first = new Omega();
-      first.initialize({ cwd: omega.cwd, runnerHost: true });
+  // The environment resolving to testing (the branch that carries the banner),
+  // with the emulator signal in a known state: both are read live on every call.
+  withEnv({ OMEGA_ENVIRONMENT: 'testing', FUNCTIONS_EMULATOR: underEmulator ? 'true' : undefined }, () => {
+    const first = new Omega();
+    first.initialize({ cwd: omega.cwd, runnerHost: true });
 
-      expect(first.isTesting(), 'the test-environment branch was not reached').toBe(true);
+    assert.strictEqual(first.isTesting(), true, 'the test-environment branch was not reached');
 
-      new Omega().initialize({ cwd: omega.cwd, runnerHost: true });
-    });
+    new Omega().initialize({ cwd: omega.cwd, runnerHost: true });
   });
+
+  return logs;
 }
 
-module.exports = defineCases({
-  description: 'the TEST-environment boot lines: quiet under the emulator, once when deployed',
-  type: 'group',
+describe('the TEST-environment boot lines: quiet under the emulator, once when deployed', () => {
+  test('deployed-two-inits-log-the-banner-once', async (t) => {
+    const logs = await initTwice(t, { emulator: false });
+    const banners = logs.filter((line) => line.includes(BANNER));
 
-  tests: [
-    {
-      name: 'deployed-two-inits-log-the-banner-once',
-      run: async ({ expect, omega }) => {
-        const calls = initTwice({ omega: omega, expect: expect, emulator: false });
-        const banners = calls.log.filter((args) => String(args[1]).includes(BANNER));
+    assert.strictEqual(banners.length, 1, `the banner should log once per process, got ${banners.length}`);
+  });
 
-        expect(banners.length, `the banner should log once per process, got ${banners.length}`).toBe(1);
-      },
-    },
+  test('deployed-two-inits-log-the-resolved-test-mode-once', async (t) => {
+    // The resolved-mode line rides the test-mode watcher, which installs
+    // exactly once per process: this pins that it stays that way.
+    const logs = await initTwice(t, { emulator: false });
+    const resolved = logs.filter((line) => line.includes(RESOLVED));
 
-    {
-      name: 'deployed-two-inits-log-the-resolved-test-mode-once',
-      run: async ({ expect, omega }) => {
-        // The resolved-mode line rides the test-mode watcher, which installs
-        // exactly once per process — this pins that it stays that way.
-        const calls = initTwice({ omega: omega, expect: expect, emulator: false });
-        const resolved = calls.log.filter((args) => String(args[1]).includes(RESOLVED));
+    assert.strictEqual(resolved.length, 1, `the resolved test-mode line should log once per process, got ${resolved.length}`);
+  });
 
-        expect(resolved.length, `the resolved test-mode line should log once per process, got ${resolved.length}`).toBe(1);
-      },
-    },
+  test('under-the-emulator-neither-line-prints', async (t) => {
+    const logs = await initTwice(t, { emulator: true });
+    const banners = logs.filter((line) => line.includes(BANNER));
+    const resolved = logs.filter((line) => line.includes(RESOLVED));
 
-    {
-      name: 'under-the-emulator-neither-line-prints',
-      run: async ({ expect, omega }) => {
-        const calls = initTwice({ omega: omega, expect: expect, emulator: true });
-        const banners = calls.log.filter((args) => String(args[1]).includes(BANNER));
-        const resolved = calls.log.filter((args) => String(args[1]).includes(RESOLVED));
-
-        expect(banners.length, `the emulator says it already — got ${banners.length} banner(s)`).toBe(0);
-        expect(resolved.length, `the resolved test-mode line should be quiet under the emulator, got ${resolved.length}`).toBe(0);
-      },
-    },
-  ],
+    assert.strictEqual(banners.length, 0, `the emulator says it already, got ${banners.length} banner(s)`);
+    assert.strictEqual(resolved.length, 0, `the resolved test-mode line should be quiet under the emulator, got ${resolved.length}`);
+  });
 });

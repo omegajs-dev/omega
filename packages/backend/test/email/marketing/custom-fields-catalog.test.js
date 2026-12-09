@@ -9,7 +9,6 @@
  * SendGrid's field_definitions call stubbed in the require cache (the idiom of
  * helpers/webhook-forward.test.js).
  */
-const expect = require('../../../dist/vendor/devkit/test/expect.js');
 const {
   FIELDS,
   fieldsForProvider,
@@ -17,7 +16,8 @@ const {
 } = require('../../../dist/omega/libraries/email/constants.js');
 const omega = require('../../../dist/omega/index.js');
 const beehiivProvider = require('../../../dist/omega/libraries/email/providers/beehiiv.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, captureConsole } = require('@omega.js/backend/test');
 
 const CONFIG = { brand: { id: 'acme' } };
 
@@ -70,23 +70,21 @@ function fieldDefinitions() {
 /**
  * Run against a FRESH sendgrid.js whose network call is stubbed in the require
  * cache (the provider captures `wonderful-fetch` at module load, so the module
- * has to be re-required behind the stub). Both cache entries and the captured
- * `console.warn` are restored afterwards — the runner shares one process, so a
- * leaked stub would poison every later file.
+ * has to be re-required behind the stub). Both cache entries are restored
+ * afterwards, so a leaked stub cannot poison a later case in this file; the
+ * case's `console.warn` lines are recorded for the rest of the case.
  */
-async function withSendgrid(run) {
+async function withSendgrid(t, run) {
   const originalFetchEntry = require.cache[FETCH_PATH];
   const originalSendgridEntry = require.cache[SENDGRID_PATH];
   const originalConfig = omega.config;
-  const originalWarn = console.warn;
-  const warns = [];
 
   require.cache[FETCH_PATH] = {
     id: FETCH_PATH,
     filename: FETCH_PATH,
     loaded: true,
     exports: async (url) => {
-      expect(url, `buildFields only reads field definitions, got ${url}`).toBe(FIELD_DEFINITIONS_URL);
+      assert.strictEqual(url, FIELD_DEFINITIONS_URL, `buildFields only reads field definitions, got ${url}`);
 
       return fieldDefinitions();
     },
@@ -94,12 +92,11 @@ async function withSendgrid(run) {
 
   delete require.cache[SENDGRID_PATH];
   omega.config = CONFIG;
-  console.warn = (...args) => warns.push(args.join(' '));
+  const warns = captureConsole(t, ['warn']);
 
   try {
     return await run(require(SENDGRID_PATH), warns);
   } finally {
-    console.warn = originalWarn;
     omega.config = originalConfig;
 
     if (originalSendgridEntry) {
@@ -129,93 +126,69 @@ function withConfig(run) {
   }
 }
 
-module.exports = defineCases({
-  description: 'Marketing custom-field catalog ↔ provider sync agreement (#695)',
-  type: 'group',
-  tests: [
-    {
-      name: 'the SendGrid catalog covers every synced field except the two SendGrid holds natively',
+describe('Marketing custom-field catalog ↔ provider sync agreement (#695)', () => {
+  test('the SendGrid catalog covers every synced field except the two SendGrid holds natively', () => {
+    const provisioned = fieldsForProvider('sendgrid');
+    const synced = Object.keys(resolveFieldValues(USER_DOC, CONFIG));
 
-      run() {
-        const provisioned = fieldsForProvider('sendgrid');
-        const synced = Object.keys(resolveFieldValues(USER_DOC, CONFIG));
+    const unprovisioned = synced.filter((name) => !provisioned.includes(name));
 
-        const unprovisioned = synced.filter((name) => !provisioned.includes(name));
+    assert.deepStrictEqual(unprovisioned, SENDGRID_RESERVED, `Only SendGrid's reserved name columns may sit outside the custom-field catalog, got ${unprovisioned.join(', ')}`);
+    assert.strictEqual(synced.length, Object.keys(FIELDS).length, `The doc populates the whole catalog, got ${synced.length} of ${Object.keys(FIELDS).length}`);
+  });
 
-        expect(unprovisioned, `Only SendGrid's reserved name columns may sit outside the custom-field catalog, got ${unprovisioned.join(', ')}`).toEqual(SENDGRID_RESERVED);
-        expect(synced.length, `The doc populates the whole catalog, got ${synced.length} of ${Object.keys(FIELDS).length}`).toBe(Object.keys(FIELDS).length);
-      },
-    },
+  test('the name fields stay out of SendGrid\'s custom-field lane and still resolve for the providers that need them', () => {
+    const provisioned = fieldsForProvider('sendgrid');
+    const values = resolveFieldValues(USER_DOC, CONFIG);
 
-    {
-      name: 'the name fields stay out of SendGrid\'s custom-field lane and still resolve for the providers that need them',
+    for (const name of SENDGRID_RESERVED) {
+      assert.ok(!provisioned.includes(name), `${name} is not provisioned as a SendGrid custom field`);
+      assert.ok(name in values, `${name} still resolves: Beehiiv provisions it, and addContact reads it`);
+    }
 
-      run() {
-        const provisioned = fieldsForProvider('sendgrid');
-        const values = resolveFieldValues(USER_DOC, CONFIG);
+    assert.strictEqual(values.user_personal_name_first, 'Ada');
+    assert.strictEqual(values.user_personal_name_last, 'Lovelace');
+  });
 
-        for (const name of SENDGRID_RESERVED) {
-          expect(!provisioned.includes(name), `${name} is not provisioned as a SendGrid custom field`).toBeTruthy();
-          expect(name in values, `${name} still resolves — Beehiiv provisions it, and addContact reads it`).toBeTruthy();
-        }
+  test('Beehiiv keeps its own view of the same catalog, less the fields it tracks natively', () => {
+    const beehiiv = fieldsForProvider('beehiiv');
 
-        expect(values.user_personal_name_first).toBe('Ada');
-        expect(values.user_personal_name_last).toBe('Lovelace');
-      },
-    },
+    assert.ok(!beehiiv.includes('user_personal_country'), 'Beehiiv tracks country natively');
+    assert.ok(!beehiiv.includes('user_attribution_utm_source'), 'Beehiiv tracks utm_source natively');
+    assert.ok(beehiiv.includes('user_personal_name_first'), 'Beehiiv still needs the name fields');
+  });
 
-    {
-      name: 'Beehiiv keeps its own view of the same catalog, less the fields it tracks natively',
+  test('SendGrid buildFields writes only the catalog\'s SendGrid view: a native field is never written and never warns', async (t) => {
+    await withSendgrid(t, async (sendgrid, warns) => {
+      const definitions = fieldDefinitions().custom_fields;
+      const idByName = Object.fromEntries(definitions.map((field) => [field.name, field.id]));
+      const fields = await sendgrid.buildFields(USER_DOC);
 
-      run() {
-        const beehiiv = fieldsForProvider('beehiiv');
+      for (const name of SENDGRID_RESERVED) {
+        assert.ok(!(name in idByName), `${name} has no SendGrid custom field to write to`);
+      }
 
-        expect(!beehiiv.includes('user_personal_country'), 'Beehiiv tracks country natively').toBeTruthy();
-        expect(!beehiiv.includes('user_attribution_utm_source'), 'Beehiiv tracks utm_source natively').toBeTruthy();
-        expect(beehiiv.includes('user_personal_name_first'), 'Beehiiv still needs the name fields').toBeTruthy();
-      },
-    },
+      const writtenNames = Object.keys(fields).map((id) => definitions.find((field) => field.id === id).name);
 
-    {
-      name: 'SendGrid buildFields writes only the catalog\'s SendGrid view: a native field is never written and never warns',
+      assert.deepStrictEqual(writtenNames.filter((name) => SENDGRID_RESERVED.includes(name)), [], `A native field must never be written, got ${writtenNames.join(', ')}`);
+      assert.deepStrictEqual(writtenNames.sort(), Object.keys(resolveFieldValues(USER_DOC, CONFIG)).filter((name) => name in idByName).sort(), 'Every field the catalog provisions for SendGrid is written');
+      assert.deepStrictEqual(warns, [], `No unmapped-field warn may fire, got: ${warns.join(' | ')}`);
+    });
+  });
 
-      async run() {
-        await withSendgrid(async (sendgrid, warns) => {
-          const definitions = fieldDefinitions().custom_fields;
-          const idByName = Object.fromEntries(definitions.map((field) => [field.name, field.id]));
-          const fields = await sendgrid.buildFields(USER_DOC);
+  test('Beehiiv buildFields writes only the catalog\'s Beehiiv view — country and utm_source are never sent', () => {
+    withConfig(() => {
+      const fields = beehiivProvider.buildFields(USER_DOC);
+      const displays = fields.map((field) => field.name);
 
-          for (const name of SENDGRID_RESERVED) {
-            expect(!(name in idByName), `${name} has no SendGrid custom field to write to`).toBeTruthy();
-          }
+      for (const name of ['user_personal_country', 'user_attribution_utm_source']) {
+        assert.ok(!displays.includes(FIELDS[name].display), `${name} is native to Beehiiv and must never be written, got ${displays.join(', ')}`);
+      }
 
-          const writtenNames = Object.keys(fields).map((id) => definitions.find((field) => field.id === id).name);
-
-          expect(writtenNames.filter((name) => SENDGRID_RESERVED.includes(name)), `A native field must never be written, got ${writtenNames.join(', ')}`).toEqual([]);
-          expect(writtenNames.sort(), 'Every field the catalog provisions for SendGrid is written').toEqual(Object.keys(resolveFieldValues(USER_DOC, CONFIG)).filter((name) => name in idByName).sort());
-          expect(warns, `No unmapped-field warn may fire, got: ${warns.join(' | ')}`).toEqual([]);
-        });
-      },
-    },
-
-    {
-      name: 'Beehiiv buildFields writes only the catalog\'s Beehiiv view — country and utm_source are never sent',
-
-      run() {
-        withConfig(() => {
-          const fields = beehiivProvider.buildFields(USER_DOC);
-          const displays = fields.map((field) => field.name);
-
-          for (const name of ['user_personal_country', 'user_attribution_utm_source']) {
-            expect(!displays.includes(FIELDS[name].display), `${name} is native to Beehiiv and must never be written, got ${displays.join(', ')}`).toBeTruthy();
-          }
-
-          expect(displays.sort(), 'Every field the catalog provisions for Beehiiv is written').toEqual(fieldsForProvider('beehiiv')
-              .filter((name) => name in resolveFieldValues(USER_DOC, CONFIG))
-              .map((name) => FIELDS[name].display)
-              .sort());
-        });
-      },
-    },
-  ],
+      assert.deepStrictEqual(displays.sort(), fieldsForProvider('beehiiv')
+          .filter((name) => name in resolveFieldValues(USER_DOC, CONFIG))
+          .map((name) => FIELDS[name].display)
+          .sort(), 'Every field the catalog provisions for Beehiiv is written');
+    });
+  });
 });

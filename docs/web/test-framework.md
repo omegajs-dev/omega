@@ -34,7 +34,7 @@ npx omega test test/build                    # build, then every suite under tha
 npx omega test --filter=sitemap              # build, then only the cases whose name holds the text
 ```
 
-- A path is a suite file or a folder, read from the target root as the kit reads it. A path naming no suite stops the run after the build with the kit's `No suite matches <path>`, exit 1, and a `--filter` that matches no case with its `No case matches <text>`, exit 1.
+- A path is a suite file or a folder, read from the target root as the kit reads it. A path naming no suite stops the run before the build: `No test file matches "<path>".`, exit 1, so a typo costs a second rather than a whole build. A `--filter` that matches no case fails after it with the kit's `No case matches <text>`, exit 1.
 - A scope word (`framework:`, `project:`, `brand:`, `full:`, `mgr:`, `omega:`, a framework id such as `web:`) is refused by name, and nothing runs; so is a `--filter` with no text.
 - `--extended` sets `TEST_EXTENDED_MODE=true` for the build, the hook and every suite, and prints the shared warning first.
 - Under a brand-root run (`OMEGA_TEST_FANOUT=1`), the three misses answer the no-match code 3 instead, so the brand counts a miss, not a failure ([testing.md § Brand root](../shared/testing.md#brand-root-cp94b)): a scope word at once, forwarded paths none of which this target carries before the build (it runs only those it carries), and a filter matching no case after it. Each forwarded path the target does not carry is also named in the file the brand root hands it (`OMEGA_TEST_UNMATCHED`), so the brand run names a path no target ran, even beside one that did.
@@ -44,9 +44,10 @@ npx omega test --filter=sitemap              # build, then only the cases whose 
 1. **It names `testing`** for the whole run: `OMEGA_ENVIRONMENT=testing`, so every suite, the project `_init.js` and every child process read `isTesting()` as true ([docs/shared/config.md](../shared/config.md)).
 2. **It tees the run to `logs/test.log`** at the target root, truncated per run and ANSI-stripped: the build's lines and the runner's whole output, its totals line included. Grep it rather than re-running ([docs/shared/logging.md](../shared/logging.md)).
 3. **`ensureTarget`** heals the target's framework-owned files, as every verb does, `test/smoke.test.js` among them when it is missing.
-4. **The production build**, always, a path run too: the same code path as `npx omega build` (assets, Eleventy, PurgeCSS, `dist/`, plus translation when configured). The build names production for itself and puts back the environment it found when it ends, success or throw, so the suites still read `testing`.
-5. **`test/_init.js`'s `setup()`**, awaited once (below).
-6. **The kit's runner** in the target root, `workkit test [paths] [--filter=<text>]`: every suite file it picks, then one totals line. Its output passes through the verb, so `logs/test.log` holds it.
+4. **The paths are checked before the build**, by the kit's own suite walk (`carriedPaths`, the check backend's verb makes too): a path naming no suite prints `No test file matches "<path>".` and the run exits 1.
+5. **The production build**, always, a path run too: the same code path as `npx omega build` (assets, Eleventy, PurgeCSS, `dist/`, plus translation when configured). The build names production for itself and puts back the environment it found when it ends, success or throw, so the suites still read `testing`.
+6. **`test/_init.js`'s `setup()`**, awaited once (below).
+7. **The kit's runner** in the target root, `workkit test [paths] [--filter=<text>]`: every suite file it picks, then one totals line. Its output passes through the verb, so `logs/test.log` holds it.
 
 The verb exits with the runner's code: 0 on a green run, non-zero on a failed case or a run error. A build or `_init.js` failure exits 1 before any suite runs.
 
@@ -153,7 +154,7 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 - `--filter=<text>` runs only the cases whose name holds the text; the build still runs.
 - `--extended` sets `TEST_EXTENDED_MODE` for the run and prints the warning lines first.
 - `--lane=<name>` opens an opt-in lane. Web declares none, so any name fails naming that, before the build.
-- `--layer`, `--reporter`, `--isolation`, `--root` and `--log` are refused by name, and nothing runs.
+- `--layer`, `--reporter`, `--isolation`, `--root`, `--log`, `--offline` and `--seed-campaigns` are refused by name, and nothing runs.
 - Every other flag is forwarded to the build step, so `--cached-only` (skip cold-cache translation pages instead of translating them live) changes a test run too.
 - At a **brand root** `omega` hands over to `@omega.js/manager`, which runs this target's `npm test`; `npx omega test --target=web` picks it ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
 

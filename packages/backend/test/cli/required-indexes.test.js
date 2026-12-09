@@ -7,10 +7,11 @@
  * only in brands where someone hand-created the index — the PayPal expiry cron
  * shipped that way and failed on any fresh brand.
  *
- * Run: npx omega test backend:cli/required-indexes
+ * Run (from packages/backend): npm test -- test/cli/required-indexes.test.js
  */
 const requiredIndexes = require('../../dist/cli/commands/setup-tests/helpers/required-indexes.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 /** The entry serving a composite query, matched on collection + field paths in order */
 function findIndex(collectionGroup, fieldPaths) {
@@ -25,40 +26,29 @@ function findIndex(collectionGroup, fieldPaths) {
   });
 }
 
-module.exports = defineCases({
-  description: 'Required Firestore indexes SSOT',
-  type: 'group',
+describe('Required Firestore indexes SSOT', () => {
+  test('covers-the-paypal-expiry-cron-query', async () => {
+    // events/cron/daily/expire-paypal-cancellations.js queries users on two
+    // equalities: subscription.payment.provider + subscription.cancellation.pending
+    const index = findIndex('users', ['subscription.payment.provider', 'subscription.cancellation.pending']);
 
-  tests: [
-    {
-      name: 'covers-the-paypal-expiry-cron-query',
-      async run({ expect }) {
-        // events/cron/daily/expire-paypal-cancellations.js queries users on two
-        // equalities: subscription.payment.provider + subscription.cancellation.pending
-        const index = findIndex('users', ['subscription.payment.provider', 'subscription.cancellation.pending']);
+    assert.ok(index, 'The PayPal expiry cron query needs a composite index entry');
+    assert.strictEqual(index.queryScope, 'COLLECTION', 'The cron queries one collection, not a group');
+    assert.strictEqual(index.fields[0].order, 'ASCENDING', 'An equality filter indexes ascending');
+    assert.strictEqual(index.fields[1].order, 'ASCENDING', 'An equality filter indexes ascending');
+  });
 
-        expect(index, 'The PayPal expiry cron query needs a composite index entry').toBeTruthy();
-        expect(index.queryScope, 'The cron queries one collection, not a group').toBe('COLLECTION');
-        expect(index.fields[0].order, 'An equality filter indexes ascending').toBe('ASCENDING');
-        expect(index.fields[1].order, 'An equality filter indexes ascending').toBe('ASCENDING');
-      },
-    },
+  test('every-entry-is-unique', async () => {
+    // The setup fix rewrites the required entries to the top of each brand
+    // file and dedupes against them: two identical SSOT entries would make
+    // its own no-duplicates check unsatisfiable
+    const seen = new Set();
 
-    {
-      name: 'every-entry-is-unique',
-      async run({ expect }) {
-        // The setup fix rewrites the required entries to the top of each brand
-        // file and dedupes against them — two identical SSOT entries would make
-        // its own no-duplicates check unsatisfiable
-        const seen = new Set();
+    for (const index of requiredIndexes) {
+      const key = `${index.collectionGroup}:${index.fields.map((f) => `${f.fieldPath}/${f.order || f.arrayConfig}`).join(',')}`;
 
-        for (const index of requiredIndexes) {
-          const key = `${index.collectionGroup}:${index.fields.map((f) => `${f.fieldPath}/${f.order || f.arrayConfig}`).join(',')}`;
-
-          expect(seen.has(key), `Duplicate required index: ${key}`).toBe(false);
-          seen.add(key);
-        }
-      },
-    },
-  ],
+      assert.strictEqual(seen.has(key), false, `Duplicate required index: ${key}`);
+      seen.add(key);
+    }
+  });
 });

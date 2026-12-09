@@ -7,10 +7,12 @@
  *
  * The suite writes notes, so it runs as the two personas test/_init.js declares
  * for the notes suites (`notes-owner`, `notes-other`) and never as a shared one.
- *
- * Run (from this target): npx omega test mcp/count-notes
  */
-const { defineCases } = require('@omega.js/backend/test');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+
+// How long the notesOnCreate trigger gets to count a note.
+const TRIGGER_MS = 20000;
 
 // The streamable HTTP transport answers as SSE: the last `data:` line is the reply
 function parseSSE(text) {
@@ -48,67 +50,52 @@ async function countNotes(config, account) {
 
 // The auth hook seeds each persona's welcome note on its own schedule; waiting
 // for it to be counted keeps a later trigger from moving a value a case set
-function welcomeCounted(firestore, waitFor, account) {
-  return waitFor(async () => {
+function welcomeCounted(t, firestore, account) {
+  return t.waitFor(async () => {
     const user = await firestore.get(`users/${account.uid}`);
-    return user?.notes?.created >= 1 ? user : null;
-  }, 20000, 500);
+    assert.ok(user?.notes?.created >= 1, `${account.uid}'s welcome note is counted`);
+  }, { timeout: TRIGGER_MS, interval: 500 });
 }
 
-module.exports = defineCases({
-  description: 'MCP: count_notes answers the calling user\'s own note count',
-  type: 'suite',
-  timeout: 60000,
+describe('MCP: count_notes answers the calling user\'s own note count', () => {
+  const step = steps();
 
-  tests: [
-    {
-      name: 'answers-the-callers-own-counter',
+  test('answers-the-callers-own-counter', step(async (t) => {
+    const { accounts, config, firestore } = await emulator();
+    const owner = accounts['notes-owner'];
 
-      async run({ expect, accounts, config, firestore, waitFor }) {
-        const owner = accounts['notes-owner'];
+    assert.ok(owner.privateKey, 'the persona carries an API key');
 
-        expect(owner.privateKey, 'the persona carries an API key').toBeTruthy();
+    await welcomeCounted(t, firestore, owner);
+    await firestore.set(`users/${owner.uid}`, { notes: { created: 7 } }, { merge: true });
 
-        await welcomeCounted(firestore, waitFor, owner);
-        await firestore.set(`users/${owner.uid}`, { notes: { created: 7 } }, { merge: true });
+    assert.strictEqual(await countNotes(config, owner), 7, 'the count is the caller\'s notes.created');
+  }));
 
-        expect(await countNotes(config, owner), 'the count is the caller\'s notes.created').toBe(7);
-      },
-    },
+  test('answers-zero-for-a-user-with-none', step(async (t) => {
+    const { accounts, config, firestore, admin } = await emulator();
+    const other = accounts['notes-other'];
 
-    {
-      name: 'answers-zero-for-a-user-with-none',
+    assert.ok(other.privateKey, 'the persona carries an API key');
 
-      async run({ expect, accounts, config, firestore, waitFor, admin }) {
-        const other = accounts['notes-other'];
+    await welcomeCounted(t, firestore, other);
+    await firestore.set(`users/${other.uid}`, { notes: admin.firestore.FieldValue.delete() }, { merge: true });
 
-        expect(other.privateKey, 'the persona carries an API key').toBeTruthy();
+    assert.strictEqual(await countNotes(config, other), 0, 'no notes counter reads as zero');
+  }));
 
-        await welcomeCounted(firestore, waitFor, other);
-        await firestore.set(`users/${other.uid}`, { notes: admin.firestore.FieldValue.delete() }, { merge: true });
+  test('a-new-note-counts-for-its-owner-only', step(async (t) => {
+    const { http, accounts, config } = await emulator();
+    const owner = accounts['notes-owner'];
+    const other = accounts['notes-other'];
 
-        expect(await countNotes(config, other), 'no notes counter reads as zero').toBe(0);
-      },
-    },
+    assertSuccess(await http.as('notes-owner').post('notes', { text: 'Counted over MCP' }), 'the owner creates a note');
 
-    {
-      name: 'a-new-note-counts-for-its-owner-only',
+    // The counter is bumped by the notesOnCreate trigger, after the write
+    await t.waitFor(async () => {
+      assert.strictEqual(await countNotes(config, owner), 8, 'the owner counts the new note on top of the 7');
+    }, { timeout: TRIGGER_MS, interval: 500 });
 
-      async run({ http, expect, accounts, config, waitFor }) {
-        const owner = accounts['notes-owner'];
-        const other = accounts['notes-other'];
-
-        expect(await http.as('notes-owner').post('notes', { text: 'Counted over MCP' }), 'the owner creates a note').toBeSuccess();
-
-        // The counter is bumped by the notesOnCreate trigger, after the write
-        const ownerAfter = await waitFor(async () => {
-          const count = await countNotes(config, owner);
-          return count >= 8 ? count : null;
-        }, 20000, 500);
-
-        expect(ownerAfter, 'the owner counts the new note on top of the 7').toBe(8);
-        expect(await countNotes(config, other), 'the other persona\'s count is unchanged').toBe(0);
-      },
-    },
-  ],
+    assert.strictEqual(await countNotes(config, other), 0, 'the other persona\'s count is unchanged');
+  }));
 });

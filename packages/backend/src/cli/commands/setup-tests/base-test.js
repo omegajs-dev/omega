@@ -12,44 +12,12 @@ class BaseTest {
   }
 
   /**
-   * demo-* project ids are EMULATOR-ONLY by convention — checks that touch
-   * live Firebase gate on this (there is no live project to reach).
+   * demo-* project ids are EMULATOR-ONLY by convention: no live project, and a
+   * generated service account that authenticates nowhere.
    * @returns {boolean}
    */
   get isDemoProject() {
     return isDemoProject(this.self.projectId);
-  }
-
-  /**
-   * `cloud.shared: true` — one Firebase project carrying every tenant brand's
-   * state. Checks that PULL live state down into this brand's repo gate on this
-   * for the same reason the demo one above exists: what is up there is not one
-   * brand's to track, and merging it in ships another tenant's definitions
-   * ([#716](https://github.com/Omega-JS-Stack/omega/issues/716)).
-   * @returns {boolean}
-   */
-  get isSharedProject() {
-    const { loadConfig } = require('@omega.js/config');
-
-    try {
-      return loadConfig(this.self.firebaseProjectPath, 'backend').config.cloud?.shared === true;
-    } catch (e) {
-      // No config, or an unloadable one — the omega-config check reports that.
-      // An unreadable config is not a shared project.
-      return false;
-    }
-  }
-
-  /**
-   * `--offline` mode: the run may still READ live cloud state, but nothing may
-   * MUTATE it. A check whose fix (or whose check itself) deploys/writes to the
-   * brand's live project downgrades to a reported 'warn' instead of spawning
-   * `firebase`/`gsutil` — scaffolding a fresh app must never rewrite production
-   * infrastructure as a side effect ([#284](https://github.com/Omega-JS-Stack/omega/issues/284)).
-   * @returns {boolean}
-   */
-  get isOffline() {
-    return !!(this.self.argv || {}).offline;
   }
 
   /**

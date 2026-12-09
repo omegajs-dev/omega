@@ -18,12 +18,11 @@
  * Real handler, real omega, real ctx, real Firestore delete. The doc is
  * seeded directly and the UserRecord is a plain object, so no Auth user exists
  * and the emulator's own trigger never races this one.
- *
- * Run: npx omega test framework:events/auth-delete-conversion
  */
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const onDelete = loadHandler(require.resolve('../../dist/omega/events/auth/on-delete.js'));
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, captureConsole } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
 
 const EVENT_CONTEXT = {
@@ -35,39 +34,19 @@ function testUid() {
   return `_test-delete-conversion-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 }
 
-// Record every console call the handler makes, restoring console afterward.
-async function withConsoleRecorder(fn) {
-  const calls = { log: [], debug: [], error: [] };
-  const original = { log: console.log, debug: console.debug, error: console.error };
-
-  console.log = (...args) => calls.log.push(args);
-  console.debug = (...args) => calls.debug.push(args);
-  console.error = (...args) => calls.error.push(args);
-
-  try {
-    await fn();
-    return calls;
-  } finally {
-    console.log = original.log;
-    console.debug = original.debug;
-    console.error = original.error;
-  }
-}
-
-/** Seed a user doc, run the real handler against it, hand back the delivery lines. */
-async function runHandler({ omega, uid, doc }) {
+/** Seed a user doc, run the real handler against it in case `t`, hand back the delivery lines. */
+async function runHandler(t, { omega, uid, doc }) {
   const ctx = new Context(omega, {}, { functionName: 'omega_authOnDelete' });
   const admin = omega.firebase.admin;
 
   await admin.firestore().doc(`users/${uid}`).set(doc);
 
-  const calls = await withConsoleRecorder(async () => {
-    await onDelete({
-      omega: omega,
-      ctx: ctx,
-      user: { uid: uid, email: `${uid}@test.invalid` },
-      context: EVENT_CONTEXT,
-    });
+  const calls = captureConsole(t, ['log', 'debug', 'error'], { raw: true });
+  await onDelete({
+    omega: omega,
+    ctx: ctx,
+    user: { uid: uid, email: `${uid}@test.invalid` },
+    context: EVENT_CONTEXT,
   });
 
   const delivery = calls.log
@@ -77,63 +56,53 @@ async function runHandler({ omega, uid, doc }) {
   return { calls: calls, delivery: delivery };
 }
 
-module.exports = defineCases({
-  description: 'auth:on-delete fires the canonical user_delete conversion',
-  type: 'group',
-  timeout: 30000,
+describe('auth:on-delete fires the canonical user_delete conversion', () => {
+  test('a-deleted-account-fires-user-delete-with-the-uid-derived-dedupe-id', async (t) => {
+    const { firestore, omega } = await emulator();
+    const uid = testUid();
 
-  tests: [
-    {
-      name: 'a-deleted-account-fires-user-delete-with-the-uid-derived-dedupe-id',
-      async run({ expect, omega, firestore }) {
-        const uid = testUid();
+    try {
+      const { delivery } = await runHandler(t, {
+        omega: omega,
+        uid: uid,
+        doc: { auth: { uid: uid, email: `${uid}@test.invalid` } },
+      });
 
-        try {
-          const { delivery } = await runHandler({
-            omega: omega,
-            uid: uid,
-            doc: { auth: { uid: uid, email: `${uid}@test.invalid` } },
-          });
+      assert.strictEqual(delivery.length, 1, `expected one conversion delivery, got ${delivery.length}: ${delivery.join(' | ')}`);
+      assert.strictEqual(delivery[0].startsWith('deliverConversion: user_delete →'), true, delivery[0]);
+      assert.strictEqual(delivery[0].includes(`(event_id=user_delete.${uid})`), true, `the uid is what the deletion is about: ${delivery[0]}`);
 
-          expect(delivery.length, `expected one conversion delivery, got ${delivery.length}: ${delivery.join(' | ')}`).toBe(1);
-          expect(delivery[0].startsWith('deliverConversion: user_delete →'), delivery[0]).toBe(true);
-          expect(delivery[0].includes(`(event_id=user_delete.${uid})`), `the uid is what the deletion is about: ${delivery[0]}`).toBe(true);
+      // GA4 only: an account ending is nothing an ad platform maps.
+      for (const provider of ['meta', 'tiktok']) {
+        assert.strictEqual(delivery[0].includes(`${provider} skipped (no mapping)`), true, `${provider} has no mapping: ${delivery[0]}`);
+      }
 
-          // GA4 only — an account ending is nothing an ad platform maps.
-          for (const provider of ['meta', 'tiktok']) {
-            expect(delivery[0].includes(`${provider} skipped (no mapping)`), `${provider} has no mapping: ${delivery[0]}`).toBe(true);
-          }
+      // An account with no snapshot at all is still counted.
+      assert.strictEqual(delivery[0].includes('google skipped (consent'), false, `an absent snapshot grants: ${delivery[0]}`);
+      assert.strictEqual(await firestore.exists(`users/${uid}`), false, 'the handler still deletes the doc');
+    } finally {
+      await firestore.delete(`users/${uid}`);
+    }
+  });
 
-          // An account with no snapshot at all is still counted.
-          expect(delivery[0].includes('google skipped (consent'), `an absent snapshot grants: ${delivery[0]}`).toBe(false);
-          expect(await firestore.exists(`users/${uid}`), 'the handler still deletes the doc').toBe(false);
-        } finally {
-          await firestore.delete(`users/${uid}`);
-        }
-      },
-    },
+  test('a-declined-snapshot-read-before-the-delete-blocks-the-fire', async (t) => {
+    const { firestore, omega } = await emulator();
+    const uid = testUid();
 
-    {
-      name: 'a-declined-snapshot-read-before-the-delete-blocks-the-fire',
-      async run({ expect, omega, firestore }) {
-        const uid = testUid();
+    try {
+      const { delivery } = await runHandler(t, {
+        omega: omega,
+        uid: uid,
+        doc: {
+          auth: { uid: uid, email: `${uid}@test.invalid` },
+          trackingConsent: { analytics: false, marketing: false, region: 'opt-in', version: 1 },
+        },
+      });
 
-        try {
-          const { delivery } = await runHandler({
-            omega: omega,
-            uid: uid,
-            doc: {
-              auth: { uid: uid, email: `${uid}@test.invalid` },
-              trackingConsent: { analytics: false, marketing: false, region: 'opt-in', version: 1 },
-            },
-          });
-
-          expect(delivery.length, delivery.join(' | ')).toBe(1);
-          expect(delivery[0].includes('google skipped (consent: analytics)'), `the snapshot the doc carried still gates the fire after the doc is gone: ${delivery[0]}`).toBe(true);
-        } finally {
-          await firestore.delete(`users/${uid}`);
-        }
-      },
-    },
-  ],
+      assert.strictEqual(delivery.length, 1, delivery.join(' | '));
+      assert.strictEqual(delivery[0].includes('google skipped (consent: analytics)'), true, `the snapshot the doc carried still gates the fire after the doc is gone: ${delivery[0]}`);
+    } finally {
+      await firestore.delete(`users/${uid}`);
+    }
+  });
 });

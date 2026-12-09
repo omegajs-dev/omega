@@ -17,7 +17,8 @@
  */
 const { resolveTrialOutcomeConversion } = require('../../../dist/omega/events/cron/helpers/trial-lapse-sweep.js');
 const analytics = require('../../../dist/omega/events/firestore/payments-webhooks/analytics.js');
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, steps, CASE_DEADLINE, SPAWN_DEADLINE } = require('@omega.js/backend/test');
 
 const DAY = 24 * 60 * 60;
 
@@ -30,284 +31,251 @@ const AGED_UID = '_test-trial-lapse-aged';
 const CANCELLED_ORDER = '_test-order-trial-lapse-cancelled';
 const CONVERTED_ORDER = '_test-order-trial-lapse-converted';
 
-module.exports = defineCases({
-  description: 'Trial-lapse sweep: confirms with the provider, then corrects state',
-  type: 'suite',
-  timeout: 180000,
+describe('Trial-lapse sweep: confirms with the provider, then corrects state', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      // The sweep is the ONLY path that ever sees a PayPal trial's outcome: PayPal
-      // fires no trial-end event, so nothing else in the pipeline is told. Before
-      // [#407](https://github.com/Omega-JS-Stack/omega/issues/407) the state was
-      // corrected here and the analytics signal was never sent at all.
-      name: 'the-sweep-reports-a-lapse-no-webhook-will-ever-announce',
-      async run({ expect }) {
-        const nowUNIX = Math.floor(Date.now() / 1000);
-        const trialEndUNIX = nowUNIX - 5 * DAY;
+  // The sweep is the ONLY path that ever sees a PayPal trial's outcome: PayPal
+  // fires no trial-end event, so nothing else in the pipeline is told. The
+  // sweep corrects the state AND sends the analytics signal.
+  test('the-sweep-reports-a-lapse-no-webhook-will-ever-announce', step(async () => {
+    const nowUNIX = Math.floor(Date.now() / 1000);
+    const trialEndUNIX = nowUNIX - 5 * DAY;
 
-        // PayPal's in-trial shape: `expires` is next_billing_time, which during a
-        // trial IS the trial's end.
-        const paypalTrial = {
-          product: { id: 'premium', name: 'Premium' },
+    // PayPal's in-trial shape: `expires` is next_billing_time, which during a
+    // trial IS the trial's end.
+    const paypalTrial = {
+      product: { id: 'premium', name: 'Premium' },
+      status: 'active',
+      expires: stamp(trialEndUNIX),
+      trial: { claimed: true, expires: stamp(trialEndUNIX) },
+      payment: { provider: 'paypal', resourceId: 'I-PAYPAL-TRIAL', frequency: 'monthly', price: 9.99 },
+    };
+
+    const conversion = resolveTrialOutcomeConversion(paypalTrial, 'lapsed', 'USD');
+
+    assert.ok(conversion, 'a lapse the sweep decided should be reported');
+    assert.strictEqual(conversion.event, 'trial_lapse');
+    assert.strictEqual(conversion.params.value, 9.99, 'the value is the subscription that never started paying');
+    assert.strictEqual(conversion.params.is_trial, true);
+    assert.strictEqual(conversion.params.is_recurring, false, 'nothing was ever charged');
+    assert.strictEqual(conversion.eventId, 'trial_lapse.I-PAYPAL-TRIAL', 'the dedupe id is keyed to the SUBSCRIPTION, which is the one thing this sweep and the payment webhook both know');
+
+    const converted = resolveTrialOutcomeConversion({ ...paypalTrial }, 'converted', 'USD');
+
+    assert.strictEqual(converted.event, 'trial_convert');
+    assert.strictEqual(converted.eventId, 'trial_convert.I-PAYPAL-TRIAL');
+  }));
+
+  // A trial a payment webhook already resolved was reported when it happened.
+  // The sweep still stamps the outcome (state correction), but reporting again
+  // would be a second conversion: GA4 dedupes `purchase` on `transaction_id`,
+  // and with no invoice to name the two reports would carry two ids.
+  test('the-sweep-never-reports-an-outcome-a-webhook-already-resolved', step(async () => {
+    const nowUNIX = Math.floor(Date.now() / 1000);
+    const trialEndUNIX = nowUNIX - 5 * DAY;
+
+    // The conversion charge moved `expires` out to the end of the first paid
+    // period: the webhook saw it, and fired trial_convert then.
+    const alreadyReported = {
+      product: { id: 'premium', name: 'Premium' },
+      status: 'active',
+      expires: stamp(nowUNIX + 25 * DAY),
+      trial: { claimed: true, expires: stamp(trialEndUNIX) },
+      payment: { provider: 'stripe', resourceId: 'sub_stripe_converted', frequency: 'monthly', price: 9.99 },
+    };
+
+    assert.strictEqual(resolveTrialOutcomeConversion(alreadyReported, 'converted', 'USD'), null, 'the term has already moved past the trial, so a payment webhook reported this conversion');
+  }));
+
+  // The two paths that can report a trial outcome derive their dedupe id in
+  // two different files, and the whole no-double-count guarantee rests on the
+  // two strings being IDENTICAL. Nothing else would notice them drifting, so
+  // this compares the real output of both derivations for one subscription.
+  test('the-sweep-and-the-webhook-derive-the-same-trial-dedupe-id', step(async () => {
+    const nowUNIX = Math.floor(Date.now() / 1000);
+    const trialEndUNIX = nowUNIX - 5 * DAY;
+    const RESOURCE_ID = 'sub_shared_trial';
+
+    const inTrial = {
+      product: { id: 'premium', name: 'Premium' },
+      status: 'active',
+      expires: stamp(trialEndUNIX),
+      trial: { claimed: true, expires: stamp(trialEndUNIX) },
+      payment: { provider: 'stripe', resourceId: RESOURCE_ID, frequency: 'monthly', price: 9.99 },
+    };
+
+    // The same subscription, one charge later: what the webhook resolves.
+    const converted = { ...inTrial, expires: stamp(nowUNIX + 25 * DAY) };
+
+    for (const [outcome, transition, eventType, after] of [
+      ['converted', null, 'invoice.payment_succeeded', converted],
+      ['lapsed', 'payment-failed', 'invoice.payment_failed', { ...inTrial, status: 'suspended' }],
+    ]) {
+      const resolved = analytics.resolvePaymentEvent('subscription', transition, eventType, after, {}, null, inTrial);
+      const webhookId = analytics.resolveEventId(resolved, { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_whatever' } } } });
+      const sweepId = resolveTrialOutcomeConversion(inTrial, outcome, 'USD').eventId;
+
+      assert.strictEqual(webhookId, sweepId, `both paths must call a ${outcome} trial the same conversion`);
+      assert.strictEqual(webhookId.endsWith(`.${RESOURCE_ID}`), true, 'and both must key it on the subscription');
+    }
+  }));
+
+  test('seed-expired-trials', step(async (t) => {
+    const { firestore, config } = await emulator();
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+
+    if (!paidProduct) {
+      return t.skip('No paid subscription product configured in this brand');
+    }
+
+    state.paidProductId = paidProduct.id;
+
+    // Five candidates, one per branch the sweep has to get right
+    state.seeds = {
+      // Trial ended 5 days ago; NO order doc → the provider has no such subscription
+      [GONE_UID]: { expiredAgo: 5 * DAY, resourceId: 'sub_test_trial_gone', orderId: null },
+      // Trial ended 5 days ago; the order says the provider cancelled it
+      [CANCELLED_UID]: { expiredAgo: 5 * DAY, resourceId: 'sub_test_trial_cancelled', orderId: CANCELLED_ORDER },
+      // Trial ended 5 days ago; the order says the subscription is live: it converted
+      [CONVERTED_UID]: { expiredAgo: 5 * DAY, resourceId: 'sub_test_trial_converted', orderId: CONVERTED_ORDER },
+      // Trial ended 2 hours ago: inside the grace window that absorbs webhook lag
+      [GRACE_UID]: { expiredAgo: 2 * 60 * 60, resourceId: 'sub_test_trial_grace', orderId: null },
+      // Trial ended 40 days ago: aged out below the sweep's floor
+      [AGED_UID]: { expiredAgo: 40 * DAY, resourceId: 'sub_test_trial_aged', orderId: null },
+    };
+
+    const nowUNIX = Math.floor(Date.now() / 1000);
+
+    for (const [uid, seed] of Object.entries(state.seeds)) {
+      const expiredUNIX = nowUNIX - seed.expiredAgo;
+
+      await firestore.delete(`users/${uid}`);
+      await firestore.set(`users/${uid}`, {
+        subscription: {
+          product: { id: paidProduct.id, name: paidProduct.name || paidProduct.id },
           status: 'active',
-          expires: stamp(trialEndUNIX),
-          trial: { claimed: true, expires: stamp(trialEndUNIX) },
-          payment: { provider: 'paypal', resourceId: 'I-PAYPAL-TRIAL', frequency: 'monthly', price: 9.99 },
-        };
+          expires: stamp(expiredUNIX),
+          trial: { claimed: true, expires: stamp(expiredUNIX) },
+          cancellation: { pending: false, date: stamp(0) },
+          payment: { provider: 'test', orderId: seed.orderId, resourceId: seed.resourceId, frequency: 'monthly' },
+        },
+      });
+    }
 
-        const conversion = resolveTrialOutcomeConversion(paypalTrial, 'lapsed', 'USD');
+    // The provider's answers for the two candidates that have a subscription:
+    // an order whose `unified` the test library reconstructs a resource from
+    await firestore.delete(`payments-orders/${CANCELLED_ORDER}`);
+    await firestore.set(`payments-orders/${CANCELLED_ORDER}`, order({
+      id: CANCELLED_ORDER,
+      owner: CANCELLED_UID,
+      productId: paidProduct.id,
+      resourceId: 'sub_test_trial_cancelled',
+      status: 'cancelled',
+    }));
 
-        expect(conversion, 'a lapse the sweep decided should be reported').toBeTruthy();
-        expect(conversion.event).toBe('trial_lapse');
-        expect(conversion.params.value, 'the value is the subscription that never started paying').toBe(9.99);
-        expect(conversion.params.is_trial).toBe(true);
-        expect(conversion.params.is_recurring, 'nothing was ever charged').toBe(false);
-        expect(conversion.eventId, 'the dedupe id is keyed to the SUBSCRIPTION, which is the one thing this sweep and the payment webhook both know').toBe('trial_lapse.I-PAYPAL-TRIAL');
+    await firestore.delete(`payments-orders/${CONVERTED_ORDER}`);
+    await firestore.set(`payments-orders/${CONVERTED_ORDER}`, order({
+      id: CONVERTED_ORDER,
+      owner: CONVERTED_UID,
+      productId: paidProduct.id,
+      resourceId: 'sub_test_trial_converted',
+      status: 'active',
+    }));
 
-        const converted = resolveTrialOutcomeConversion({ ...paypalTrial }, 'converted', 'USD');
+    const seeded = await firestore.get(`users/${GONE_UID}`);
+    assert.strictEqual(seeded.subscription.status, 'active', 'Every candidate starts active on a paid product');
+  }));
 
-        expect(converted.event).toBe('trial_convert');
-        expect(converted.eventId).toBe('trial_convert.I-PAYPAL-TRIAL');
-      },
-    },
+  test('the-sweep-lapses-what-the-provider-no-longer-has', { timeout: CASE_DEADLINE + SPAWN_DEADLINE }, step(async (t) => {
+    const { firestore, pubsub } = await emulator();
+    await pubsub.trigger('omega_cronDaily');
 
-    {
-      // A trial whose outcome a payment webhook already resolved was already
-      // reported at the moment it happened. The sweep still stamps the outcome —
-      // that is state correction — but reporting it again would be a second
-      // conversion: GA4 deduplicates a `purchase` on `transaction_id`, and this
-      // path has no invoice to name, so the two reports would arrive under two
-      // different ids ([#656]).
-      name: 'the-sweep-never-reports-an-outcome-a-webhook-already-resolved',
-      async run({ expect }) {
-        const nowUNIX = Math.floor(Date.now() / 1000);
-        const trialEndUNIX = nowUNIX - 5 * DAY;
+    await t.waitFor(async () => {
+      const doc = await firestore.get(`users/${GONE_UID}`);
+      assert.ok(!!doc?.subscription?.trial?.outcome);
+    }, { timeout: CASE_DEADLINE, interval: 1000 });
 
-        // The conversion charge moved `expires` out to the end of the first paid
-        // period — the webhook saw it, and fired trial_convert then.
-        const alreadyReported = {
-          product: { id: 'premium', name: 'Premium' },
-          status: 'active',
-          expires: stamp(nowUNIX + 25 * DAY),
-          trial: { claimed: true, expires: stamp(trialEndUNIX) },
-          payment: { provider: 'stripe', resourceId: 'sub_stripe_converted', frequency: 'monthly', price: 9.99 },
-        };
+    const gone = await firestore.get(`users/${GONE_UID}`);
 
-        expect(resolveTrialOutcomeConversion(alreadyReported, 'converted', 'USD'), 'the term has already moved past the trial, so a payment webhook reported this conversion').toBe(null);
-      },
-    },
+    assert.strictEqual(gone.subscription.trial.outcome, 'lapsed', 'The provider has no such subscription: the trial lapsed');
+    assert.strictEqual(gone.subscription.status, 'cancelled', 'A lapsed trial ends cancelled');
+    assert.strictEqual(gone.subscription.product.id, 'basic', 'A lapsed trial ends on basic');
+    assert.strictEqual(gone.subscription.cancellation.pending, false, 'Nothing is left pending');
+    assert.strictEqual(gone.subscription.trial.claimed, true, 'claimed still means "a trial happened": the sweep never repurposes it');
 
-    {
-      // The two paths that can report a trial outcome derive their dedupe id in
-      // two different files, and the whole no-double-count guarantee rests on the
-      // two strings being IDENTICAL. Nothing else would notice them drifting, so
-      // this compares the real output of both derivations for one subscription
-      // ([#407](https://github.com/Omega-JS-Stack/omega/issues/407)).
-      name: 'the-sweep-and-the-webhook-derive-the-same-trial-dedupe-id',
-      async run({ expect }) {
-        const nowUNIX = Math.floor(Date.now() / 1000);
-        const trialEndUNIX = nowUNIX - 5 * DAY;
-        const RESOURCE_ID = 'sub_shared_trial';
+    state.lapsedCancelledAtUNIX = gone.subscription.cancellation.date.timestampUNIX;
+  }));
 
-        const inTrial = {
-          product: { id: 'premium', name: 'Premium' },
-          status: 'active',
-          expires: stamp(trialEndUNIX),
-          trial: { claimed: true, expires: stamp(trialEndUNIX) },
-          payment: { provider: 'stripe', resourceId: RESOURCE_ID, frequency: 'monthly', price: 9.99 },
-        };
+  test('a-cancelled-subscription-lapses-the-same-way', step(async (t) => {
+    const { firestore } = await emulator();
+    await t.waitFor(async () => {
+      const doc = await firestore.get(`users/${CANCELLED_UID}`);
+      assert.ok(!!doc?.subscription?.trial?.outcome);
+    }, { timeout: 30000, interval: 500 });
 
-        // The same subscription, one charge later — what the webhook resolves.
-        const converted = { ...inTrial, expires: stamp(nowUNIX + 25 * DAY) };
+    const cancelled = await firestore.get(`users/${CANCELLED_UID}`);
 
-        for (const [outcome, transition, eventType, after] of [
-          ['converted', null, 'invoice.payment_succeeded', converted],
-          ['lapsed', 'payment-failed', 'invoice.payment_failed', { ...inTrial, status: 'suspended' }],
-        ]) {
-          const resolved = analytics.resolvePaymentEvent('subscription', transition, eventType, after, {}, null, inTrial);
-          const webhookId = analytics.resolveEventId(resolved, { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_whatever' } } } });
-          const sweepId = resolveTrialOutcomeConversion(inTrial, outcome, 'USD').eventId;
+    assert.strictEqual(cancelled.subscription.trial.outcome, 'lapsed', 'The provider says cancelled: the trial lapsed');
+    assert.strictEqual(cancelled.subscription.status, 'cancelled', 'A lapsed trial ends cancelled');
+    assert.strictEqual(cancelled.subscription.product.id, 'basic', 'A lapsed trial ends on basic');
+  }));
 
-          expect(webhookId, `both paths must call a ${outcome} trial the same conversion`).toBe(sweepId);
-          expect(webhookId.endsWith(`.${RESOURCE_ID}`), 'and both must key it on the subscription').toBe(true);
-        }
-      },
-    },
+  test('a-converted-trial-is-stamped-and-otherwise-untouched', step(async (t) => {
+    const { firestore } = await emulator();
+    await t.waitFor(async () => {
+      const doc = await firestore.get(`users/${CONVERTED_UID}`);
+      assert.ok(!!doc?.subscription?.trial?.outcome);
+    }, { timeout: 30000, interval: 500 });
 
-    {
-      name: 'seed-expired-trials',
-      async run({ firestore, expect, state, config, skip }) {
-        const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    const converted = await firestore.get(`users/${CONVERTED_UID}`);
 
-        if (!paidProduct) {
-          skip('No paid subscription product configured in this brand');
-        }
+    assert.strictEqual(converted.subscription.trial.outcome, 'converted', 'The provider says active: the trial converted');
+    assert.strictEqual(converted.subscription.status, 'active', 'A converted trial keeps its active subscription');
+    assert.strictEqual(converted.subscription.product.id, state.paidProductId, 'A converted trial keeps its paid product');
+    assert.strictEqual(converted.subscription.cancellation.pending, false, 'Nothing was cancelled');
+  }));
 
-        state.paidProductId = paidProduct.id;
+  test('the-window-edges-are-left-alone', step(async () => {
+    const { firestore } = await emulator();
+    const grace = await firestore.get(`users/${GRACE_UID}`);
+    const aged = await firestore.get(`users/${AGED_UID}`);
 
-        // Five candidates, one per branch the sweep has to get right
-        state.seeds = {
-          // Trial ended 5 days ago; NO order doc → the provider has no such subscription
-          [GONE_UID]: { expiredAgo: 5 * DAY, resourceId: 'sub_test_trial_gone', orderId: null },
-          // Trial ended 5 days ago; the order says the provider cancelled it
-          [CANCELLED_UID]: { expiredAgo: 5 * DAY, resourceId: 'sub_test_trial_cancelled', orderId: CANCELLED_ORDER },
-          // Trial ended 5 days ago; the order says the subscription is live — it converted
-          [CONVERTED_UID]: { expiredAgo: 5 * DAY, resourceId: 'sub_test_trial_converted', orderId: CONVERTED_ORDER },
-          // Trial ended 2 hours ago — inside the grace window that absorbs webhook lag
-          [GRACE_UID]: { expiredAgo: 2 * 60 * 60, resourceId: 'sub_test_trial_grace', orderId: null },
-          // Trial ended 40 days ago — aged out below the sweep's floor
-          [AGED_UID]: { expiredAgo: 40 * DAY, resourceId: 'sub_test_trial_aged', orderId: null },
-        };
+    assert.strictEqual(grace.subscription.trial.outcome, undefined, 'A trial that ended 2h ago is inside the grace window: webhook lag gets its chance first');
+    assert.strictEqual(grace.subscription.status, 'active', 'The grace candidate is untouched');
+    assert.strictEqual(grace.subscription.product.id, state.paidProductId, 'The grace candidate keeps its product');
 
-        const nowUNIX = Math.floor(Date.now() / 1000);
+    assert.strictEqual(aged.subscription.trial.outcome, undefined, 'A trial that ended 40 days ago is below the floor: history is not the sweep\'s job');
+    assert.strictEqual(aged.subscription.status, 'active', 'The aged candidate is untouched');
+  }));
 
-        for (const [uid, seed] of Object.entries(state.seeds)) {
-          const expiredUNIX = nowUNIX - seed.expiredAgo;
+  test('a-second-run-changes-nothing', { timeout: CASE_DEADLINE + SPAWN_DEADLINE }, step(async (t) => {
+    const { firestore, pubsub } = await emulator();
+    // A run that skips every stamped candidate produces no signal of its own, so
+    // the grace candidate becomes the marker: aged past the grace window, the
+    // SECOND run must lapse it, and its stamp is proof the sweep ran to the end.
+    const expiredUNIX = Math.floor(Date.now() / 1000) - 5 * DAY;
+    await firestore.set(`users/${GRACE_UID}`, {
+      subscription: { trial: { expires: stamp(expiredUNIX) } },
+    }, { merge: true });
 
-          await firestore.delete(`users/${uid}`);
-          await firestore.set(`users/${uid}`, {
-            subscription: {
-              product: { id: paidProduct.id, name: paidProduct.name || paidProduct.id },
-              status: 'active',
-              expires: stamp(expiredUNIX),
-              trial: { claimed: true, expires: stamp(expiredUNIX) },
-              cancellation: { pending: false, date: stamp(0) },
-              payment: { provider: 'test', orderId: seed.orderId, resourceId: seed.resourceId, frequency: 'monthly' },
-            },
-          });
-        }
+    await pubsub.trigger('omega_cronDaily');
 
-        // The provider's answers for the two candidates that have a subscription:
-        // an order whose `unified` the test library reconstructs a resource from
-        await firestore.delete(`payments-orders/${CANCELLED_ORDER}`);
-        await firestore.set(`payments-orders/${CANCELLED_ORDER}`, order({
-          id: CANCELLED_ORDER,
-          owner: CANCELLED_UID,
-          productId: paidProduct.id,
-          resourceId: 'sub_test_trial_cancelled',
-          status: 'cancelled',
-        }));
+    await t.waitFor(async () => {
+      const doc = await firestore.get(`users/${GRACE_UID}`);
+      assert.ok(!!doc?.subscription?.trial?.outcome);
+    }, { timeout: CASE_DEADLINE, interval: 1000 });
 
-        await firestore.delete(`payments-orders/${CONVERTED_ORDER}`);
-        await firestore.set(`payments-orders/${CONVERTED_ORDER}`, order({
-          id: CONVERTED_ORDER,
-          owner: CONVERTED_UID,
-          productId: paidProduct.id,
-          resourceId: 'sub_test_trial_converted',
-          status: 'active',
-        }));
+    const grace = await firestore.get(`users/${GRACE_UID}`);
+    const gone = await firestore.get(`users/${GONE_UID}`);
+    const converted = await firestore.get(`users/${CONVERTED_UID}`);
 
-        const seeded = await firestore.get(`users/${GONE_UID}`);
-        expect(seeded.subscription.status, 'Every candidate starts active on a paid product').toBe('active');
-      },
-    },
-
-    {
-      name: 'the-sweep-lapses-what-the-provider-no-longer-has',
-      timeout: 150000,
-      async run({ firestore, expect, waitFor, pubsub, state }) {
-        await pubsub.trigger('omega_cronDaily');
-
-        await waitFor(async () => {
-          const doc = await firestore.get(`users/${GONE_UID}`);
-          return !!doc?.subscription?.trial?.outcome;
-        }, 120000, 1000);
-
-        const gone = await firestore.get(`users/${GONE_UID}`);
-
-        expect(gone.subscription.trial.outcome, 'The provider has no such subscription — the trial lapsed').toBe('lapsed');
-        expect(gone.subscription.status, 'A lapsed trial ends cancelled').toBe('cancelled');
-        expect(gone.subscription.product.id, 'A lapsed trial ends on basic').toBe('basic');
-        expect(gone.subscription.cancellation.pending, 'Nothing is left pending').toBe(false);
-        expect(gone.subscription.trial.claimed, 'claimed still means "a trial happened" — the sweep never repurposes it').toBe(true);
-
-        state.lapsedCancelledAtUNIX = gone.subscription.cancellation.date.timestampUNIX;
-      },
-    },
-
-    {
-      name: 'a-cancelled-subscription-lapses-the-same-way',
-      timeout: 60000,
-      async run({ firestore, expect, waitFor }) {
-        await waitFor(async () => {
-          const doc = await firestore.get(`users/${CANCELLED_UID}`);
-          return !!doc?.subscription?.trial?.outcome;
-        }, 30000, 500);
-
-        const cancelled = await firestore.get(`users/${CANCELLED_UID}`);
-
-        expect(cancelled.subscription.trial.outcome, 'The provider says cancelled — the trial lapsed').toBe('lapsed');
-        expect(cancelled.subscription.status, 'A lapsed trial ends cancelled').toBe('cancelled');
-        expect(cancelled.subscription.product.id, 'A lapsed trial ends on basic').toBe('basic');
-      },
-    },
-
-    {
-      name: 'a-converted-trial-is-stamped-and-otherwise-untouched',
-      timeout: 60000,
-      async run({ firestore, expect, waitFor, state }) {
-        await waitFor(async () => {
-          const doc = await firestore.get(`users/${CONVERTED_UID}`);
-          return !!doc?.subscription?.trial?.outcome;
-        }, 30000, 500);
-
-        const converted = await firestore.get(`users/${CONVERTED_UID}`);
-
-        expect(converted.subscription.trial.outcome, 'The provider says active — the trial converted').toBe('converted');
-        expect(converted.subscription.status, 'A converted trial keeps its active subscription').toBe('active');
-        expect(converted.subscription.product.id, 'A converted trial keeps its paid product').toBe(state.paidProductId);
-        expect(converted.subscription.cancellation.pending, 'Nothing was cancelled').toBe(false);
-      },
-    },
-
-    {
-      name: 'the-window-edges-are-left-alone',
-      async run({ firestore, expect, state }) {
-        const grace = await firestore.get(`users/${GRACE_UID}`);
-        const aged = await firestore.get(`users/${AGED_UID}`);
-
-        expect(grace.subscription.trial.outcome, 'A trial that ended 2h ago is inside the grace window — webhook lag gets its chance first').toBe(undefined);
-        expect(grace.subscription.status, 'The grace candidate is untouched').toBe('active');
-        expect(grace.subscription.product.id, 'The grace candidate keeps its product').toBe(state.paidProductId);
-
-        expect(aged.subscription.trial.outcome, 'A trial that ended 40 days ago is below the floor — history is not the sweep\'s job').toBe(undefined);
-        expect(aged.subscription.status, 'The aged candidate is untouched').toBe('active');
-      },
-    },
-
-    {
-      name: 'a-second-run-changes-nothing',
-      timeout: 150000,
-      async run({ firestore, expect, waitFor, pubsub, state }) {
-        // A run that skips every stamped candidate produces no signal of its own, so
-        // the grace candidate becomes the marker: aged past the grace window, the
-        // SECOND run must lapse it — and its stamp is proof the sweep ran to the end.
-        const expiredUNIX = Math.floor(Date.now() / 1000) - 5 * DAY;
-        await firestore.set(`users/${GRACE_UID}`, {
-          subscription: { trial: { expires: stamp(expiredUNIX) } },
-        }, { merge: true });
-
-        await pubsub.trigger('omega_cronDaily');
-
-        await waitFor(async () => {
-          const doc = await firestore.get(`users/${GRACE_UID}`);
-          return !!doc?.subscription?.trial?.outcome;
-        }, 120000, 1000);
-
-        const grace = await firestore.get(`users/${GRACE_UID}`);
-        const gone = await firestore.get(`users/${GONE_UID}`);
-        const converted = await firestore.get(`users/${CONVERTED_UID}`);
-
-        expect(grace.subscription.trial.outcome, 'The second run reached the sweep and lapsed the newly-eligible candidate').toBe('lapsed');
-        expect(gone.subscription.trial.outcome, 'The already-lapsed candidate is still lapsed').toBe('lapsed');
-        expect(gone.subscription.cancellation.date.timestampUNIX, 'The cancellation date is the FIRST run\'s — the second run skipped it instead of writing again').toBe(state.lapsedCancelledAtUNIX);
-        expect(converted.subscription.trial.outcome, 'The converted candidate is still converted').toBe('converted');
-        expect(converted.subscription.status, 'The converted candidate is still active').toBe('active');
-      },
-    },
-
-  ],
+    assert.strictEqual(grace.subscription.trial.outcome, 'lapsed', 'The second run reached the sweep and lapsed the newly-eligible candidate');
+    assert.strictEqual(gone.subscription.trial.outcome, 'lapsed', 'The already-lapsed candidate is still lapsed');
+    assert.strictEqual(gone.subscription.cancellation.date.timestampUNIX, state.lapsedCancelledAtUNIX, 'The cancellation date is the FIRST run\'s: the second run skipped it instead of writing again');
+    assert.strictEqual(converted.subscription.trial.outcome, 'converted', 'The converted candidate is still converted');
+    assert.strictEqual(converted.subscription.status, 'active', 'The converted candidate is still active');
+  }));
 });
 
 /**

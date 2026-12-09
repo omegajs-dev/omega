@@ -356,18 +356,6 @@ Requires `GH_TOKEN` env var (org-scoped, write access to `newsletter-assets`). W
 | `newsletter.js` | Orchestrator — resolves sources via the unified source-resolver, calls lib modules, tracks usage locally |
 | `test/email/fixtures/{name}.json` | Hand-crafted structure per template (loaded by iteration test in fixture mode) |
 
-## Seed Campaigns
-
-Checked by `npx omega test` every run (missing or drifted seeds are reported as a warning, never written). Creating them and enforcing their fields is opt-in: `npx omega test --seed-campaigns` (idempotent). Emulator runs seed on boot, so demo-* projects need neither.
-
-| ID | Type | Description |
-|----|------|-------------|
-| `_recurring-sale-free` | email (campaigns) | Sale targeting free users — 2nd Wednesday of month, 10:30 AM PT (17:30 UTC) |
-| `_recurring-sale-churned-trial` | email (campaigns) | Sale targeting churned trial users — 2nd Wednesday, 10:30 AM PT |
-| `_recurring-sale-churned-paid` | email (campaigns) | Sale targeting churned paid users — 2nd Wednesday, 10:30 AM PT |
-| `_recurring-sale-cancelled` | email (campaigns) | Sale targeting cancelled users — 2nd Wednesday, 10:30 AM PT |
-| `_recurring-newsletter` | email (newsletter) | AI-generated newsletter — every Wednesday, 10:30 AM PT (17:30 UTC) |
-
 ## Marketing Config
 
 ```javascript
@@ -418,4 +406,3 @@ marketing: {
 | Campaign routes | `src/omega/routes/marketing/campaign/{get,post,put,delete}.js` |
 | Campaign + newsletter cron | `src/omega/events/cron/frequent/marketing-campaigns.js` |
 | Pruning cron | `src/omega/events/cron/daily/marketing-prune.js` |
-| Seed campaigns | `src/cli/commands/setup-tests/helpers/seed-campaigns.js` |

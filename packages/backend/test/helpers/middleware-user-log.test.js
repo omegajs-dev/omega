@@ -8,8 +8,6 @@
  * retention keeps it there long after the request is gone. The line now carries
  * a projection built by allow-list: id, plan id/status, roles.
  *
- * Run: npx omega test backend:helpers/middleware-user-log
- *
  * The projection is pure (a doc in, a small object out), so it runs here
  * directly against the REAL account schema's shape — nothing is hand-rolled
  * beyond the document itself. The wiring half is proven by the emulator: every
@@ -17,7 +15,8 @@
  */
 const redaction = require('../../dist/omega/helpers/log-redaction.js');
 const { USER_SCHEMA } = require('../../dist/vendor/account/index.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 const { projectUserForLog } = redaction;
 
@@ -49,76 +48,56 @@ function serialize(value) {
   return JSON.stringify(value);
 }
 
-module.exports = defineCases({
-  description: 'Pipeline user log projection — no credential reaches a log line',
-  type: 'group',
+describe('Pipeline user log projection — no credential reaches a log line', () => {
+  test('the-private-key-never-reaches-the-projection', async () => {
+    const projected = serialize(projectUserForLog(userDoc()));
 
-  tests: [
-    {
-      name: 'the-private-key-never-reaches-the-projection',
-      async run({ expect }) {
-        const projected = serialize(projectUserForLog(userDoc()));
+    assert.strictEqual(projected.includes(PRIVATE_KEY), false, `api.privateKey leaked into the log line: ${projected}`);
+    assert.strictEqual(projected.includes(CLIENT_ID), false, `api.clientId leaked into the log line: ${projected}`);
+    assert.strictEqual(projected.includes('privateKey'), false, `the api key field survived: ${projected}`);
+  });
 
-        expect(projected.includes(PRIVATE_KEY), `api.privateKey leaked into the log line: ${projected}`).toBe(false);
-        expect(projected.includes(CLIENT_ID), `api.clientId leaked into the log line: ${projected}`).toBe(false);
-        expect(projected.includes('privateKey'), `the api key field survived: ${projected}`).toBe(false);
-      },
-    },
+  test('the-projection-is-id-plan-and-roles', async () => {
+    const projection = projectUserForLog(userDoc());
 
-    {
-      name: 'the-projection-is-id-plan-and-roles',
-      async run({ expect }) {
-        const projection = projectUserForLog(userDoc());
+    assert.deepStrictEqual(Object.keys(projection).sort(), ['id', 'plan', 'roles'], serialize(projection));
+    assert.strictEqual(projection.id, 'uid-275');
+    assert.deepStrictEqual(projection.plan, { id: 'premium', status: 'active' });
+    assert.deepStrictEqual(projection.roles, ['betaTester']);
+  });
 
-        expect(Object.keys(projection).sort(), serialize(projection)).toEqual(['id', 'plan', 'roles']);
-        expect(projection.id).toBe('uid-275');
-        expect(projection.plan).toEqual({ id: 'premium', status: 'active' });
-        expect(projection.roles).toEqual(['betaTester']);
-      },
-    },
+  test('roles-carry-names-only-never-values', async () => {
+    // `roles` is a $passthrough group, so a consumer can hang anything off
+    // it, including something secret-shaped. Only the names of enabled
+    // roles are emitted, so a value can never ride along.
+    const projection = projectUserForLog(userDoc({
+      roles: { admin: true, betaTester: false, internalToken: 'tok_275_secret' },
+    }));
 
-    {
-      name: 'roles-carry-names-only-never-values',
-      async run({ expect }) {
-        // `roles` is a $passthrough group, so a consumer can hang anything off
-        // it — including something secret-shaped. Only the names of enabled
-        // roles are emitted, so a value can never ride along.
-        const projection = projectUserForLog(userDoc({
-          roles: { admin: true, betaTester: false, internalToken: 'tok_275_secret' },
-        }));
+    assert.deepStrictEqual(projection.roles, ['admin'], serialize(projection.roles));
+    assert.strictEqual(serialize(projection).includes('tok_275_secret'), false, serialize(projection));
+  });
 
-        expect(projection.roles, serialize(projection.roles)).toEqual(['admin']);
-        expect(serialize(projection).includes('tok_275_secret'), serialize(projection)).toBe(false);
-      },
-    },
+  test('a-new-secret-shaped-schema-field-cannot-opt-itself-in', async () => {
+    // The allow-list is the guarantee: a field added to the account schema
+    // tomorrow is absent from the log line until somebody adds it here on
+    // purpose. Proven against the REAL schema's top-level groups.
+    const doc = userDoc({ secrets: { webhookSigningKey: 'whsec_275_future_field' } });
+    const projected = serialize(projectUserForLog(doc));
 
-    {
-      name: 'a-new-secret-shaped-schema-field-cannot-opt-itself-in',
-      async run({ expect }) {
-        // The allow-list is the guarantee: a field added to the account schema
-        // tomorrow is absent from the log line until somebody adds it here on
-        // purpose. Proven against the REAL schema's top-level groups.
-        const doc = userDoc({ secrets: { webhookSigningKey: 'whsec_275_future_field' } });
-        const projected = serialize(projectUserForLog(doc));
+    assert.strictEqual(projected.includes('whsec_275_future_field'), false, projected);
 
-        expect(projected.includes('whsec_275_future_field'), projected).toBe(false);
+    for (const group of Object.keys(USER_SCHEMA)) {
+      if (group === 'auth' || group === 'subscription' || group === 'roles') continue;
 
-        for (const group of Object.keys(USER_SCHEMA)) {
-          if (group === 'auth' || group === 'subscription' || group === 'roles') continue;
+      assert.strictEqual(projected.includes(`"${group}"`), false, `schema group "${group}" reached the log line: ${projected}`);
+    }
+  });
 
-          expect(projected.includes(`"${group}"`), `schema group "${group}" reached the log line: ${projected}`).toBe(false);
-        }
-      },
-    },
-
-    {
-      name: 'an-incomplete-doc-projects-without-throwing',
-      async run({ expect }) {
-        // The line logs before any route runs, so it must survive a user the
-        // resolver never filled in (an unauthenticated or partial doc).
-        expect(projectUserForLog({})).toEqual({ id: null, plan: { id: null, status: null }, roles: [] });
-        expect(projectUserForLog(undefined)).toEqual({ id: null, plan: { id: null, status: null }, roles: [] });
-      },
-    },
-  ],
+  test('an-incomplete-doc-projects-without-throwing', async () => {
+    // The line logs before any route runs, so it must survive a user the
+    // resolver never filled in (an unauthenticated or partial doc).
+    assert.deepStrictEqual(projectUserForLog({}), { id: null, plan: { id: null, status: null }, roles: [] });
+    assert.deepStrictEqual(projectUserForLog(undefined), { id: null, plan: { id: null, status: null }, roles: [] });
+  });
 });

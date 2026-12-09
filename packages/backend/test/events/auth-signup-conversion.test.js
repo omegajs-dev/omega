@@ -19,12 +19,11 @@
  * in is a UserRecord shape for a uid that has no doc yet — the branch a genuine
  * new account takes. No Auth user is created, so the emulator's own trigger
  * never races this one; the doc it writes is deleted afterwards.
- *
- * Run: npx omega test framework:events/auth-signup-conversion
  */
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const onCreate = loadHandler(require.resolve('../../dist/omega/events/auth/on-create.js'));
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, captureConsole } = require('@omega.js/backend/test');
 const Context = require('../../dist/omega/context.js');
 
 const EVENT_CONTEXT = {
@@ -45,37 +44,17 @@ function newUserRecord(providerId) {
   };
 }
 
-// Record every console call the handler makes, restoring console afterward.
-async function withConsoleRecorder(fn) {
-  const calls = { log: [], debug: [], error: [] };
-  const original = { log: console.log, debug: console.debug, error: console.error };
-
-  console.log = (...args) => calls.log.push(args);
-  console.debug = (...args) => calls.debug.push(args);
-  console.error = (...args) => calls.error.push(args);
-
-  try {
-    await fn();
-    return calls;
-  } finally {
-    console.log = original.log;
-    console.debug = original.debug;
-    console.error = original.error;
-  }
-}
-
-/** Run the real handler for a brand-new user; hand back any delivery lines. */
-async function runHandler({ omega, user }) {
+/** Run the real handler for a brand-new user in case `t`; hand back any delivery lines. */
+async function runHandler(t, { omega, user }) {
   const ctx = new Context(omega, {}, { functionName: 'omega_authOnCreate' });
   const admin = omega.firebase.admin;
 
-  const calls = await withConsoleRecorder(async () => {
-    await onCreate({
-      omega: omega,
-      ctx: ctx,
-      user: user,
-      context: EVENT_CONTEXT,
-    });
+  const calls = captureConsole(t, ['log', 'debug', 'error'], { raw: true });
+  await onCreate({
+    omega: omega,
+    ctx: ctx,
+    user: user,
+    context: EVENT_CONTEXT,
   });
 
   const delivery = calls.log
@@ -85,58 +64,46 @@ async function runHandler({ omega, user }) {
   return { calls: calls, delivery: delivery };
 }
 
-module.exports = defineCases({
-  description: 'auth:on-create writes the doc and fires no conversion (the post-auth request owns sign_up)',
-  type: 'group',
-  timeout: 30000,
+describe('auth:on-create writes the doc and fires no conversion (the post-auth request owns sign_up)', () => {
+  test('a-new-account-writes-its-doc-and-delivers-nothing', async (t) => {
+    const { firestore, omega } = await emulator();
+    const user = newUserRecord('password');
 
-  tests: [
-    {
-      name: 'a-new-account-writes-its-doc-and-delivers-nothing',
-      async run({ expect, omega, firestore }) {
-        const user = newUserRecord('password');
+    try {
+      const { delivery } = await runHandler(t, { omega: omega, user: user });
 
-        try {
-          const { delivery } = await runHandler({ omega: omega, user: user });
+      assert.deepStrictEqual(delivery, [], `the trigger must fire no conversion, the post-auth request owns it: ${delivery.join(' | ')}`);
 
-          expect(delivery, `the trigger must fire no conversion — the post-auth request owns it: ${delivery.join(' | ')}`).toEqual([]);
+      // And the account it is about actually landed.
+      assert.strictEqual(await firestore.exists(`users/${user.uid}`), true, 'the handler still writes the user doc');
+    } finally {
+      await firestore.delete(`users/${user.uid}`);
+    }
+  });
 
-          // And the account it is about actually landed.
-          expect(await firestore.exists(`users/${user.uid}`), 'the handler still writes the user doc').toBe(true);
-        } finally {
-          await firestore.delete(`users/${user.uid}`);
-        }
-      },
-    },
+  test('a-provider-signup-delivers-nothing-either', async (t) => {
+    const { firestore, omega } = await emulator();
+    const user = newUserRecord('google.com');
 
-    {
-      name: 'a-provider-signup-delivers-nothing-either',
-      async run({ expect, omega, firestore }) {
-        const user = newUserRecord('google.com');
+    try {
+      const { delivery } = await runHandler(t, { omega: omega, user: user });
 
-        try {
-          const { delivery } = await runHandler({ omega: omega, user: user });
+      assert.deepStrictEqual(delivery, [], `no signup path fires from the trigger: ${delivery.join(' | ')}`);
+    } finally {
+      await firestore.delete(`users/${user.uid}`);
+    }
+  });
 
-          expect(delivery, `no signup path fires from the trigger: ${delivery.join(' | ')}`).toEqual([]);
-        } finally {
-          await firestore.delete(`users/${user.uid}`);
-        }
-      },
-    },
+  test('an-existing-account-fires-nothing', async (t) => {
+    const { accounts, firestore, omega } = await emulator();
+    // A provider link or a re-fired trigger is not a registration. The
+    // handler returns at its "already exists" branch, before any work.
+    const existing = await omega.firebase.admin.auth().getUser(accounts.basic.uid);
 
-    {
-      name: 'an-existing-account-fires-nothing',
-      async run({ expect, omega, accounts, firestore }) {
-        // A provider link or a re-fired trigger is not a registration. The
-        // handler returns at its "already exists" branch, before any work.
-        const existing = await omega.firebase.admin.auth().getUser(accounts.basic.uid);
+    assert.strictEqual(await firestore.exists(`users/${existing.uid}`), true, 'precondition: the persona already has a doc');
 
-        expect(await firestore.exists(`users/${existing.uid}`), 'precondition: the persona already has a doc').toBe(true);
+    const { delivery } = await runHandler(t, { omega: omega, user: existing });
 
-        const { delivery } = await runHandler({ omega: omega, user: existing });
-
-        expect(delivery, `an existing account must fire no conversion: ${delivery.join(' | ')}`).toEqual([]);
-      },
-    },
-  ],
+    assert.deepStrictEqual(delivery, [], `an existing account must fire no conversion: ${delivery.join(' | ')}`);
+  });
 });

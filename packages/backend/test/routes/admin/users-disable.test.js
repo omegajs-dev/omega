@@ -4,60 +4,48 @@
  * revocation on disable. Read back through GET /admin/users/list (the auth
  * join carries the disabled flag). The round-trip re-enables the persona so
  * the fixture is left exactly how it was found.
- *
- * Run: npx omega test routes/admin/users-disable
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'routes/admin/users/disable',
-  type: 'group',
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+describe('routes/admin/users/disable', () => {
+  test('disable-round-trip-via-auth-join', async () => {
+    const { http, accounts } = await emulator();
+    const uid = accounts.refunded.uid;
 
-  tests: [
-    {
-      name: 'disable-round-trip-via-auth-join',
-      async run({ http, expect, accounts }) {
-        const uid = accounts.refunded.uid;
+    // Disable
+    const disable = await http.as('admin').post('omega/admin/users/disable', { uid });
+    assertSuccess(disable, 'disable responds');
+    assert.strictEqual(disable.data.disabled, true, 'response reflects disabled');
 
-        // Disable
-        const disable = await http.as('admin').post('omega/admin/users/disable', { uid });
-        expect(disable, 'disable responds').toBeSuccess();
-        expect(disable.data.disabled === true, 'response reflects disabled').toBeTruthy();
+    // Read back through the list route's auth join
+    const listDisabled = await http.as('admin').get('omega/admin/users/list', { search: uid });
+    assertSuccess(listDisabled, 'list responds');
+    assert.strictEqual(listDisabled.data.users.length, 1, 'uid search finds the user');
+    assert.strictEqual(listDisabled.data.users[0].auth.disabled, true, 'auth join shows disabled');
 
-        // Read back through the list route's auth join
-        const listDisabled = await http.as('admin').get('omega/admin/users/list', { search: uid });
-        expect(listDisabled, 'list responds').toBeSuccess();
-        expect(listDisabled.data.users.length === 1, 'uid search finds the user').toBeTruthy();
-        expect(listDisabled.data.users[0].auth.disabled === true, 'auth join shows disabled').toBeTruthy();
+    // Re-enable (leave the persona how we found it)
+    const enable = await http.as('admin').post('omega/admin/users/disable', { uid, disabled: false });
+    assertSuccess(enable, 'enable responds');
+    assert.strictEqual(enable.data.disabled, false, 'response reflects enabled');
 
-        // Re-enable (leave the persona how we found it)
-        const enable = await http.as('admin').post('omega/admin/users/disable', { uid, disabled: false });
-        expect(enable, 'enable responds').toBeSuccess();
-        expect(enable.data.disabled === false, 'response reflects enabled').toBeTruthy();
+    const listEnabled = await http.as('admin').get('omega/admin/users/list', { search: uid });
+    assert.strictEqual(listEnabled.data.users[0].auth.disabled, false, 'auth join shows enabled again');
+  });
 
-        const listEnabled = await http.as('admin').get('omega/admin/users/list', { search: uid });
-        expect(listEnabled.data.users[0].auth.disabled === false, 'auth join shows enabled again').toBeTruthy();
-      },
-    },
+  test('self-disable-blocked', async () => {
+    const { http, accounts } = await emulator();
+    // Authenticate AS the admin user (private key): .as('admin') is the
+    // admin KEY, which carries no uid for the self-guard to match
+    const response = await http.withPrivateKey(accounts.admin.privateKey).post('omega/admin/users/disable', { uid: accounts.admin.uid });
 
-    {
-      name: 'self-disable-blocked',
-      async run({ http, expect, accounts }) {
-        // Authenticate AS the admin user (private key) — .as('admin') is the
-        // admin KEY, which carries no uid for the self-guard to match
-        const response = await http.withPrivateKey(accounts.admin.privateKey).post('omega/admin/users/disable', { uid: accounts.admin.uid });
+    assertError(response, 400, 'self-disable is refused');
+  });
 
-        expect(response, 'self-disable is refused').toBeError(400);
-      },
-    },
+  test('unknown-uid-404s', async () => {
+    const { http } = await emulator();
+    const response = await http.as('admin').post('omega/admin/users/disable', { uid: 'no-such-user-omega-test' });
 
-    {
-      name: 'unknown-uid-404s',
-      async run({ http, expect }) {
-        const response = await http.as('admin').post('omega/admin/users/disable', { uid: 'no-such-user-omega-test' });
-
-        expect(response, 'unknown uid 404s').toBeError(404);
-      },
-    },
-  ],
+    assertError(response, 404, 'unknown uid 404s');
+  });
 });

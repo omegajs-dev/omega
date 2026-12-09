@@ -9,7 +9,8 @@ const Stripe = require('../../../../dist/omega/libraries/payment/providers/strip
 // Real Stripe CLI fixtures (generated via `stripe trigger`)
 const FIXTURE_SESSION = require('../../../fixtures/stripe/checkout-session-completed.json');
 const FIXTURE_INVOICE_FAILED = require('../../../fixtures/stripe/invoice-payment-failed.json');
-const defineCases = require('../../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 
 // Mock config matching the @omega.js/backend template (new flat price structure)
 const MOCK_CONFIG = {
@@ -34,274 +35,189 @@ function toUnifiedOneTime(rawResource, options) {
   return Stripe.toUnifiedOneTime(rawResource, { config: MOCK_CONFIG, ...options });
 }
 
-module.exports = defineCases({
-  description: 'Stripe toUnifiedOneTime() transformation',
-  type: 'group',
+describe('Stripe toUnifiedOneTime() transformation', () => {
+  // ─── Status passthrough ───
+  test('status-complete', async () => {
+    const result = toUnifiedOneTime({ status: 'complete' });
+    assert.strictEqual(result.status, 'completed', 'Stripe complete → unified completed');
+  });
 
-  tests: [
-    // ─── Status passthrough ───
+  test('status-open', async () => {
+    const result = toUnifiedOneTime({ status: 'open' });
+    assert.strictEqual(result.status, 'open', 'Status passes through as-is');
+  });
 
-    {
-      name: 'status-complete',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ status: 'complete' });
-        expect(result.status, 'Stripe complete → unified completed').toBe('completed');
-      },
-    },
+  test('status-unknown-when-missing', async () => {
+    const result = toUnifiedOneTime({});
+    assert.strictEqual(result.status, 'unknown', 'Missing status → unknown');
+  });
 
-    {
-      name: 'status-open',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ status: 'open' });
-        expect(result.status, 'Status passes through as-is').toBe('open');
-      },
-    },
+  // ─── Product resolution ───
+  test('product-resolves-from-metadata-product-id', async () => {
+    const result = toUnifiedOneTime({ metadata: { productId: 'credits-100' } });
+    assert.strictEqual(result.product.id, 'credits-100', 'Should resolve from metadata.productId');
+    assert.strictEqual(result.product.name, '100 Credits', 'Should have correct name');
+  });
 
-    {
-      name: 'status-unknown-when-missing',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({});
-        expect(result.status, 'Missing status → unknown').toBe('unknown');
-      },
-    },
+  test('product-resolves-second-product', async () => {
+    const result = toUnifiedOneTime({ metadata: { productId: 'credits-500' } });
+    assert.strictEqual(result.product.id, 'credits-500', 'Should resolve credits-500');
+    assert.strictEqual(result.product.name, '500 Credits', 'Should have correct name');
+  });
 
-    // ─── Product resolution ───
+  test('product-falls-back-to-unknown-on-missing-metadata', async () => {
+    const result = toUnifiedOneTime({});
+    assert.strictEqual(result.product.id, 'unknown', 'No metadata → unknown');
+    assert.strictEqual(result.product.name, 'Unknown', 'No metadata → Unknown name');
+  });
 
-    {
-      name: 'product-resolves-from-metadata-product-id',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ metadata: { productId: 'credits-100' } });
-        expect(result.product.id, 'Should resolve from metadata.productId').toBe('credits-100');
-        expect(result.product.name, 'Should have correct name').toBe('100 Credits');
-      },
-    },
+  test('product-falls-back-to-product-id-on-unknown-product', async () => {
+    const result = toUnifiedOneTime({ metadata: { productId: 'nonexistent-product' } });
+    assert.strictEqual(result.product.id, 'nonexistent-product', 'Unknown product → uses ID as-is');
+  });
 
-    {
-      name: 'product-resolves-second-product',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ metadata: { productId: 'credits-500' } });
-        expect(result.product.id, 'Should resolve credits-500').toBe('credits-500');
-        expect(result.product.name, 'Should have correct name').toBe('500 Credits');
-      },
-    },
+  test('product-without-config', async () => {
+    const result = Stripe.toUnifiedOneTime({ metadata: { productId: 'credits-100' } }, {});
+    assert.strictEqual(result.product.id, 'credits-100', 'Without config → uses metadata ID');
+    // resolveProductOneTime returns { name: 'Unknown' } when config has no products array
+    assert.strictEqual(result.product.name, 'Unknown', 'Without config → Unknown name');
+  });
 
-    {
-      name: 'product-falls-back-to-unknown-on-missing-metadata',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({});
-        expect(result.product.id, 'No metadata → unknown').toBe('unknown');
-        expect(result.product.name, 'No metadata → Unknown name').toBe('Unknown');
-      },
-    },
+  // ─── Payment metadata ───
+  test('payment-provider-always-stripe', async () => {
+    const result = toUnifiedOneTime({});
+    assert.strictEqual(result.payment.provider, 'stripe', 'Provider should always be stripe');
+  });
 
-    {
-      name: 'product-falls-back-to-product-id-on-unknown-product',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ metadata: { productId: 'nonexistent-product' } });
-        expect(result.product.id, 'Unknown product → uses ID as-is').toBe('nonexistent-product');
-      },
-    },
+  test('payment-resource-id-from-session-id', async () => {
+    const result = toUnifiedOneTime({ id: 'cs_test_abc123' });
+    assert.strictEqual(result.payment.resourceId, 'cs_test_abc123', 'resourceId should be session/invoice ID');
+  });
 
-    {
-      name: 'product-without-config',
-      async run({ expect }) {
-        const result = Stripe.toUnifiedOneTime({ metadata: { productId: 'credits-100' } }, {});
-        expect(result.product.id, 'Without config → uses metadata ID').toBe('credits-100');
-        // resolveProductOneTime returns { name: 'Unknown' } when config has no products array
-        expect(result.product.name, 'Without config → Unknown name').toBe('Unknown');
-      },
-    },
+  test('payment-resource-id-null-when-missing', async () => {
+    const result = toUnifiedOneTime({});
+    assert.strictEqual(result.payment.resourceId, null, 'Missing ID → null resourceId');
+  });
 
-    // ─── Payment metadata ───
+  test('payment-order-id-from-metadata', async () => {
+    const result = toUnifiedOneTime({ metadata: { orderId: '1234-5678-9012' } });
+    assert.strictEqual(result.payment.orderId, '1234-5678-9012', 'orderId should come from metadata');
+  });
 
-    {
-      name: 'payment-provider-always-stripe',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({});
-        expect(result.payment.provider, 'Provider should always be stripe').toBe('stripe');
-      },
-    },
+  test('payment-order-id-null-when-missing', async () => {
+    const result = toUnifiedOneTime({});
+    assert.strictEqual(result.payment.orderId, null, 'Missing metadata → null orderId');
+  });
 
-    {
-      name: 'payment-resource-id-from-session-id',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ id: 'cs_test_abc123' });
-        expect(result.payment.resourceId, 'resourceId should be session/invoice ID').toBe('cs_test_abc123');
-      },
-    },
+  test('payment-price-resolves-from-config', async () => {
+    const result = toUnifiedOneTime({ metadata: { productId: 'credits-100' } });
+    assert.strictEqual(result.payment.price, 9.99, 'Should resolve price from config');
+  });
 
-    {
-      name: 'payment-resource-id-null-when-missing',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({});
-        expect(result.payment.resourceId, 'Missing ID → null resourceId').toBe(null);
-      },
-    },
+  test('payment-price-zero-on-unknown-product', async () => {
+    const result = toUnifiedOneTime({ metadata: { productId: 'nonexistent' } });
+    assert.strictEqual(result.payment.price, 0, 'Unknown product → price 0');
+  });
 
-    {
-      name: 'payment-order-id-from-metadata',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ metadata: { orderId: '1234-5678-9012' } });
-        expect(result.payment.orderId, 'orderId should come from metadata').toBe('1234-5678-9012');
-      },
-    },
+  test('payment-price-zero-when-no-metadata', async () => {
+    const result = toUnifiedOneTime({});
+    assert.strictEqual(result.payment.price, 0, 'No metadata → price 0');
+  });
 
-    {
-      name: 'payment-order-id-null-when-missing',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({});
-        expect(result.payment.orderId, 'Missing metadata → null orderId').toBe(null);
-      },
-    },
+  test('payment-event-metadata-passed-through', async () => {
+    const result = toUnifiedOneTime({}, { eventName: 'checkout.session.completed', eventId: 'evt_123' });
+    assert.strictEqual(result.payment.updatedBy.event.name, 'checkout.session.completed', 'Event name passed through');
+    assert.strictEqual(result.payment.updatedBy.event.id, 'evt_123', 'Event ID passed through');
+  });
 
-    {
-      name: 'payment-price-resolves-from-config',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ metadata: { productId: 'credits-100' } });
-        expect(result.payment.price, 'Should resolve price from config').toBe(9.99);
-      },
-    },
+  test('payment-event-metadata-null-when-missing', async () => {
+    const result = toUnifiedOneTime({});
+    assert.strictEqual(result.payment.updatedBy.event.name, null, 'Missing event name → null');
+    assert.strictEqual(result.payment.updatedBy.event.id, null, 'Missing event ID → null');
+  });
 
-    {
-      name: 'payment-price-zero-on-unknown-product',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ metadata: { productId: 'nonexistent' } });
-        expect(result.payment.price, 'Unknown product → price 0').toBe(0);
-      },
-    },
+  // ─── Full unified shape ───
+  test('full-session-shape', async () => {
+    const result = toUnifiedOneTime({
+      id: 'cs_test_full',
+      status: 'complete',
+      metadata: { orderId: '1234-5678-9012', productId: 'credits-100' },
+    }, { eventName: 'checkout.session.completed', eventId: 'evt_full' });
 
-    {
-      name: 'payment-price-zero-when-no-metadata',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({});
-        expect(result.payment.price, 'No metadata → price 0').toBe(0);
-      },
-    },
+    assert.ok(result.product, 'Should have product');
+    assert.ok(result.status, 'Should have status');
+    assert.ok(result.payment, 'Should have payment');
 
-    {
-      name: 'payment-event-metadata-passed-through',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({}, { eventName: 'checkout.session.completed', eventId: 'evt_123' });
-        expect(result.payment.updatedBy.event.name, 'Event name passed through').toBe('checkout.session.completed');
-        expect(result.payment.updatedBy.event.id, 'Event ID passed through').toBe('evt_123');
-      },
-    },
+    assert.strictEqual(result.product.id, 'credits-100', 'Product should be credits-100');
+    assert.strictEqual(result.status, 'completed', 'Status should be completed');
+    assert.strictEqual(result.payment.provider, 'stripe', 'Provider should be stripe');
+    assert.strictEqual(result.payment.resourceId, 'cs_test_full', 'Resource ID should match');
+    assert.strictEqual(result.payment.orderId, '1234-5678-9012', 'orderId should match');
+    assert.strictEqual(result.payment.price, 9.99, 'Price should be resolved');
+    assert.strictEqual(result.payment.updatedBy.event.name, 'checkout.session.completed', 'Event name should match');
+  });
 
-    {
-      name: 'payment-event-metadata-null-when-missing',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({});
-        expect(result.payment.updatedBy.event.name, 'Missing event name → null').toBe(null);
-        expect(result.payment.updatedBy.event.id, 'Missing event ID → null').toBe(null);
-      },
-    },
+  test('empty-input-gets-safe-defaults', async () => {
+    const result = toUnifiedOneTime({});
 
-    // ─── Full unified shape ───
+    assert.strictEqual(result.product.id, 'unknown', 'Empty → unknown product');
+    assert.strictEqual(result.status, 'unknown', 'Empty → unknown status');
+    assert.strictEqual(result.payment.provider, 'stripe', 'Empty → still stripe');
+    assert.strictEqual(result.payment.orderId, null, 'Empty → null orderId');
+    assert.strictEqual(result.payment.resourceId, null, 'Empty → null resourceId');
+    assert.strictEqual(result.payment.price, 0, 'Empty → price 0');
+  });
 
-    {
-      name: 'full-session-shape',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({
-          id: 'cs_test_full',
-          status: 'complete',
-          metadata: { orderId: '1234-5678-9012', productId: 'credits-100' },
-        }, { eventName: 'checkout.session.completed', eventId: 'evt_full' });
+  test('no-expires-or-trial-on-one-time', async () => {
+    const result = toUnifiedOneTime({ id: 'cs_test_shape' });
+    // One-time payments do not have subscription-specific fields
+    assert.strictEqual(result.expires, undefined, 'No expires on one-time');
+    assert.strictEqual(result.trial, undefined, 'No trial on one-time');
+    assert.strictEqual(result.cancellation, undefined, 'No cancellation on one-time');
+  });
 
-        expect(result.product, 'Should have product').toBeTruthy();
-        expect(result.status, 'Should have status').toBeTruthy();
-        expect(result.payment, 'Should have payment').toBeTruthy();
+  // ─── Real Stripe fixtures ───
+  test('fixture-session-completed-shape', async () => {
+    const result = toUnifiedOneTime(FIXTURE_SESSION);
 
-        expect(result.product.id, 'Product should be credits-100').toBe('credits-100');
-        expect(result.status, 'Status should be completed').toBe('completed');
-        expect(result.payment.provider, 'Provider should be stripe').toBe('stripe');
-        expect(result.payment.resourceId, 'Resource ID should match').toBe('cs_test_full');
-        expect(result.payment.orderId, 'orderId should match').toBe('1234-5678-9012');
-        expect(result.payment.price, 'Price should be resolved').toBe(9.99);
-        expect(result.payment.updatedBy.event.name, 'Event name should match').toBe('checkout.session.completed');
-      },
-    },
+    assert.ok(result.product, 'Should have product');
+    assert.strictEqual(result.status, 'completed', 'Real session fixture → completed');
+    assert.strictEqual(result.payment.provider, 'stripe', 'Provider is stripe');
+    assert.strictEqual(result.payment.resourceId, FIXTURE_SESSION.id, 'resourceId matches fixture ID');
+  });
 
-    {
-      name: 'empty-input-gets-safe-defaults',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({});
+  test('fixture-session-completed-no-subscription-fields', async () => {
+    const result = toUnifiedOneTime(FIXTURE_SESSION);
+    assert.strictEqual(result.expires, undefined, 'Session fixture has no expires');
+    assert.strictEqual(result.trial, undefined, 'Session fixture has no trial');
+    assert.strictEqual(result.cancellation, undefined, 'Session fixture has no cancellation');
+  });
 
-        expect(result.product.id, 'Empty → unknown product').toBe('unknown');
-        expect(result.status, 'Empty → unknown status').toBe('unknown');
-        expect(result.payment.provider, 'Empty → still stripe').toBe('stripe');
-        expect(result.payment.orderId, 'Empty → null orderId').toBe(null);
-        expect(result.payment.resourceId, 'Empty → null resourceId').toBe(null);
-        expect(result.payment.price, 'Empty → price 0').toBe(0);
-      },
-    },
+  test('fixture-invoice-failed-shape', async () => {
+    const result = toUnifiedOneTime(FIXTURE_INVOICE_FAILED);
 
-    {
-      name: 'no-expires-or-trial-on-one-time',
-      async run({ expect }) {
-        const result = toUnifiedOneTime({ id: 'cs_test_shape' });
-        // One-time payments do not have subscription-specific fields
-        expect(result.expires, 'No expires on one-time').toBe(undefined);
-        expect(result.trial, 'No trial on one-time').toBe(undefined);
-        expect(result.cancellation, 'No cancellation on one-time').toBe(undefined);
-      },
-    },
+    assert.ok(result.product, 'Should have product');
+    assert.strictEqual(result.status, 'open', 'Failed invoice fixture → open');
+    assert.strictEqual(result.payment.provider, 'stripe', 'Provider is stripe');
+    assert.strictEqual(result.payment.resourceId, FIXTURE_INVOICE_FAILED.id, 'resourceId matches fixture ID');
+  });
 
-    // ─── Real Stripe fixtures ───
+  test('fixture-all-have-unified-shape', async () => {
+    const fixtures = [FIXTURE_SESSION, FIXTURE_INVOICE_FAILED];
+    const names = ['session-completed', 'invoice-failed'];
 
-    {
-      name: 'fixture-session-completed-shape',
-      async run({ expect }) {
-        const result = toUnifiedOneTime(FIXTURE_SESSION);
+    for (let i = 0; i < fixtures.length; i++) {
+      const result = toUnifiedOneTime(fixtures[i]);
+      const label = names[i];
 
-        expect(result.product, 'Should have product').toBeTruthy();
-        expect(result.status, 'Real session fixture → completed').toBe('completed');
-        expect(result.payment.provider, 'Provider is stripe').toBe('stripe');
-        expect(result.payment.resourceId, 'resourceId matches fixture ID').toBe(FIXTURE_SESSION.id);
-      },
-    },
-
-    {
-      name: 'fixture-session-completed-no-subscription-fields',
-      async run({ expect }) {
-        const result = toUnifiedOneTime(FIXTURE_SESSION);
-        expect(result.expires, 'Session fixture has no expires').toBe(undefined);
-        expect(result.trial, 'Session fixture has no trial').toBe(undefined);
-        expect(result.cancellation, 'Session fixture has no cancellation').toBe(undefined);
-      },
-    },
-
-    {
-      name: 'fixture-invoice-failed-shape',
-      async run({ expect }) {
-        const result = toUnifiedOneTime(FIXTURE_INVOICE_FAILED);
-
-        expect(result.product, 'Should have product').toBeTruthy();
-        expect(result.status, 'Failed invoice fixture → open').toBe('open');
-        expect(result.payment.provider, 'Provider is stripe').toBe('stripe');
-        expect(result.payment.resourceId, 'resourceId matches fixture ID').toBe(FIXTURE_INVOICE_FAILED.id);
-      },
-    },
-
-    {
-      name: 'fixture-all-have-unified-shape',
-      async run({ expect }) {
-        const fixtures = [FIXTURE_SESSION, FIXTURE_INVOICE_FAILED];
-        const names = ['session-completed', 'invoice-failed'];
-
-        for (let i = 0; i < fixtures.length; i++) {
-          const result = toUnifiedOneTime(fixtures[i]);
-          const label = names[i];
-
-          expect(result.product, `${label}: should have product`).toBeTruthy();
-          expect(result.product.id, `${label}: should have product.id`).toBeTruthy();
-          expect(result.product.name, `${label}: should have product.name`).toBeTruthy();
-          expect(result.status, `${label}: status should be string`).toBeTypeOf('string');
-          expect(result.payment, `${label}: should have payment`).toBeTruthy();
-          expect(result.payment.provider, `${label}: provider should be stripe`).toBe('stripe');
-          expect(result.payment.updatedBy, `${label}: should have updatedBy`).toBeTruthy();
-          expect(result.payment.updatedBy.date, `${label}: should have updatedBy.date`).toBeTruthy();
-        }
-      },
-    },
-  ],
+      assert.ok(result.product, `${label}: should have product`);
+      assert.ok(result.product.id, `${label}: should have product.id`);
+      assert.ok(result.product.name, `${label}: should have product.name`);
+      assert.strictEqual(typeof result.status, 'string', `${label}: status should be string`);
+      assert.ok(result.payment, `${label}: should have payment`);
+      assert.strictEqual(result.payment.provider, 'stripe', `${label}: provider should be stripe`);
+      assert.ok(result.payment.updatedBy, `${label}: should have updatedBy`);
+      assert.ok(result.payment.updatedBy.date, `${label}: should have updatedBy.date`);
+    }
+  });
 });

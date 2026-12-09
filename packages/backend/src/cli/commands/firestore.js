@@ -18,7 +18,7 @@ class FirestoreCommand extends BaseCommand {
     let firebase;
 
     try {
-      firebase = initFirebase({
+      firebase = await initFirebase({
         firebaseProjectPath: this.firebaseProjectPath,
         emulator: isEmulator,
       });

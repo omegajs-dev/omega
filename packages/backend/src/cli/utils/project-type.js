@@ -79,7 +79,6 @@ const FIREBASE_ONLY_SETUP_CHECKS = [
   'firestore-rules-file',
   'firestore-indexes-file',
   'firestore-indexes-required',
-  'firestore-indexes-synced',
   'realtime-rules-file',
   'storage-rules-file',
   'java-installed',

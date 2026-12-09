@@ -8,8 +8,8 @@
  *
  * Plain-node: the real constants and prepare modules, no emulator.
  */
-const expect = require('../../dist/vendor/devkit/test/expect.js');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
 const { SENDERS, senderFrom } = require('../../dist/omega/libraries/email/constants.js');
 const { resolveSender } = require('../../dist/omega/libraries/email/prepare.js');
 
@@ -30,27 +30,14 @@ const ROWS = {
 
 const omega = { config: { marketing: { campaigns: { providers: { sendgrid: { groups: GROUPS } } } } } };
 
-module.exports = defineCases({
-  description: 'senderFrom answers every SENDERS row, and resolveSender sends as it',
-  type: 'group',
+describe('senderFrom answers every SENDERS row, and resolveSender sends as it', () => {
+  test('every row answers its address and name, and resolveSender answers what it did before', () => {
+    const keys = Object.keys(SENDERS);
+    const fromRow = Object.fromEntries(keys.map((key) => [key, senderFrom(key, { brandName: BRAND.name, domain: DOMAIN })]));
+    const resolved = Object.fromEntries(keys.map((key) => [key, resolveSender({ sender: key }, BRAND, DOMAIN, omega)]));
 
-  tests: [
-    {
-      name: 'every row answers its address and name, and resolveSender answers what it did before',
-
-      run() {
-        const keys = Object.keys(SENDERS);
-        const fromRow = Object.fromEntries(keys.map((key) => [key, senderFrom(key, { brandName: BRAND.name, domain: DOMAIN })]));
-        const resolved = Object.fromEntries(keys.map((key) => [key, resolveSender({ sender: key }, BRAND, DOMAIN, omega)]));
-
-        expect(fromRow, 'senderFrom answers each row its address and name').toEqual(
-          Object.fromEntries(Object.entries(ROWS).map(([key, { email, name }]) => [key, { email, name }])),
-        );
-        expect(resolved, 'resolveSender answers each row the from and group it answered before').toEqual(
-          Object.fromEntries(Object.entries(ROWS).map(([key, { email, name, groupId }]) => [key, { from: { email, name }, groupId }])),
-        );
-        expect(senderFrom('nobody', { brandName: BRAND.name, domain: DOMAIN }), 'a key that is no row answers null').toBe(null);
-      },
-    },
-  ],
+    assert.deepStrictEqual(fromRow, Object.fromEntries(Object.entries(ROWS).map(([key, { email, name }]) => [key, { email, name }])), 'senderFrom answers each row its address and name');
+    assert.deepStrictEqual(resolved, Object.fromEntries(Object.entries(ROWS).map(([key, { email, name, groupId }]) => [key, { from: { email, name }, groupId }])), 'resolveSender answers each row the from and group it answered before');
+    assert.strictEqual(senderFrom('nobody', { brandName: BRAND.name, domain: DOMAIN }), null, 'a key that is no row answers null');
+  });
 });

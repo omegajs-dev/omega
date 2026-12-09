@@ -1,38 +1,22 @@
 /**
- * Test: POST /payments/winback — the cancel-flow save offer's apply path
- * ([#268](https://github.com/Omega-JS-Stack/omega/issues/268)).
+ * Test: POST /payments/winback: the cancel-flow save offer's apply path.
+ * Accepting discounts the next cycle instead of ending the subscription; the
+ * offer is the brand's (`payment.winback`), so the suite reads its resolution.
  *
- * The offer is pitched before the cancellation questionnaire and accepting it
- * discounts the next cycle instead of ending the subscription. What that offer
- * IS belongs to the brand (`payment.winback`, resolved by @omega.js/config with a
- * 50%-off default), so this suite reads the brand's own resolution rather than
- * asserting a number.
- *
- * Two layers, the same split cancel.test.js and plan.test.js use:
- *  - the wire guards and the happy path over `http.as(...)`, which is what
- *    proves the route is registered, auth-gated and schema-validated at all;
- *  - the per-subscription guards and the provider capability gate through
- *    DIRECT handler calls (the _route-harness technique), so one test can choose
- *    a provider and a subscription shape without minting a persona each.
- *
- * The offer is claimed ONCE: the claim lives on
- * payments-orders/{orderId}.requests.winback, so the second call is refused
- * against the same document the first one wrote.
- *
- * EVERY refusal carries a branchable code on `omega-properties`
- * ([#311](https://github.com/Omega-JS-Stack/omega/issues/311)): the client
- * pitches the offer off the account alone, so any refusal it cannot name leaves
- * the customer in a dialog arming a retry that can never succeed. Each guard
- * below asserts its own code for that reason.
- *
- * Run: npx omega test framework:routes/payments/winback
+ * Two layers: the wire guards and the happy path over `http.as(...)`, and the
+ * per-subscription guards and the capability gate through DIRECT handler calls
+ * (the _route-harness technique). The offer is claimed ONCE, on
+ * payments-orders/{orderId}.requests.winback. EVERY refusal carries a branchable
+ * code on `omega-properties`: the client pitches off the account alone, so a
+ * refusal it cannot name leaves a dialog armed for a retry that never succeeds.
  */
 const { buildUser, recordingResponse } = require('./_route-harness.js');
 const winback = require('../../../dist/omega/libraries/payment/winback.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/winback/post.js'));
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 const { User } = require('../../../dist/omega/helpers/account.js');
 const Context = require('../../../dist/omega/context.js');
 
@@ -77,7 +61,7 @@ function subscriber(omega, { uid, product, provider, resourceId, orderId, pendin
 }
 
 /**
- * A direct call with the `omega-properties` header captured — the
+ * A direct call with the `omega-properties` header captured: the
  * branchable half of a 4xx rides that header, so a test asserting a CODE reads
  * it (plan.test.js's technique, for the same gate).
  *
@@ -121,425 +105,377 @@ async function withOffer(omega, winbackConfig, fn) {
 }
 
 // The paid subscription product the offer is made against.
-function paidProduct(config, skip) {
+function paidProduct(t, config) {
   const paid = (config.payment?.products || []).find((p) => p.id !== 'basic' && p.type === 'subscription' && p.prices?.monthly);
 
   if (!paid) {
-    skip('No paid subscription product with a monthly price configured in this brand');
+    t.skip('No paid subscription product with a monthly price configured in this brand');
+    return null;
   }
 
   return paid;
 }
 
-module.exports = defineCases({
-  description: 'Payment winback endpoint: the save offer apply path',
-  type: 'group',
-  timeout: 30000,
+describe('Payment winback endpoint: the save offer apply path', () => {
+  // ─── the wire guards ───
+  test('rejects-unauthenticated', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').post('omega/payments/winback', {
+      confirmed: true,
+    });
 
-  tests: [
-    // ─── the wire guards ───
+    assertError(response, 401, 'Should reject unauthenticated request');
+  });
 
-    {
-      name: 'rejects-unauthenticated',
-      async run({ http, expect }) {
-        const response = await http.as('none').post('omega/payments/winback', {
-          confirmed: true,
-        });
+  test('rejects-missing-confirmed', async () => {
+    const { http } = await emulator();
+    const response = await http.as('basic').post('omega/payments/winback', {});
 
-        expect(response, 'Should reject unauthenticated request').toBeError(401);
+    assertError(response, 400, 'Should reject a request that confirms nothing');
+  });
+
+  test('rejects-basic-user', async () => {
+    const { http } = await emulator();
+    const response = await http.as('basic').post('omega/payments/winback', {
+      confirmed: true,
+    });
+
+    assertError(response, 400, 'Should reject a user with no paid subscription to keep');
+  });
+
+  // ─── the offer itself ───
+  test('resolves-the-brand-offer-with-the-framework-default', async () => {
+    const { omega } = await emulator();
+    // The 50% default has ONE home (@omega.js/config). A brand that
+    // configures nothing still has an offer, and it is that one.
+    await withOffer(omega, null, async () => {
+      const offer = winback.resolveOffer(omega.config);
+
+      assert.strictEqual(offer.enabled, true, 'the offer is on by default');
+      assert.strictEqual(offer.percent, 50, 'and it is 50% off');
+      assert.strictEqual(offer.duration, 'once', 'for one cycle');
+
+      const discount = winback.toDiscount(offer);
+
+      assert.strictEqual(discount.valid, true, 'it hands downstream a validate()-shaped discount');
+      assert.strictEqual(discount.code, 'WINBACK50', 'named for what it is');
+      assert.strictEqual(discount.amount, undefined, 'a percent offer declares no amount at all');
+    });
+  });
+
+  test('refuses-when-the-brand-disabled-the-offer', async (t) => {
+    const { omega, config } = await emulator();
+    const product = paidProduct(t, config);
+    if (!product) return;
+
+    await withOffer(omega, { enabled: false }, async () => {
+      const user = subscriber(omega, { uid: '_test-winback-disabled', product });
+      const { sent, properties } = await acceptOfferReadingProperties(omega, user);
+
+      assert.strictEqual(sent.code, 400, 'Should refuse an offer the brand turned off');
+      assert.strictEqual(properties?.additional?.code, 'offer-disabled', 'the refusal carries a code the billing card can branch on');
+    });
+  });
+
+  test('refuses-an-unconfirmed-request', async (t) => {
+    const { omega, config } = await emulator();
+    const product = paidProduct(t, config);
+    if (!product) return;
+    const user = subscriber(omega, { uid: '_test-winback-unconfirmed', product });
+    const { sent, properties } = await acceptOfferReadingProperties(omega, user, { confirmed: false });
+
+    assert.strictEqual(sent.code, 400, 'Should refuse a request that confirms nothing');
+    assert.strictEqual(properties?.additional?.code, 'confirmation-required', 'and says which refusal it was: the ONE code a retry can actually fix');
+  });
+
+  // ─── the per-subscription guards ───
+  test('refuses-a-trial', async (t) => {
+    const { omega, config } = await emulator();
+    // A trial cancel ends access immediately and nothing has been
+    // paid, so there is no next cycle to discount. The billing card gates
+    // the same way, off the same rule.
+    const product = paidProduct(t, config);
+    if (!product) return;
+    const user = subscriber(omega, { uid: '_test-winback-trial', product, trial: true });
+
+    const { sent, properties } = await acceptOfferReadingProperties(omega, user);
+
+    assert.strictEqual(sent.code, 400, 'Should refuse a subscription still inside its free trial');
+    assert.strictEqual(properties?.additional?.code, 'trial-not-eligible', 'the refusal carries a code the billing card can branch on');
+  });
+
+  test('refuses-a-scheduled-cancellation', async (t) => {
+    const { omega, config } = await emulator();
+    const product = paidProduct(t, config);
+    if (!product) return;
+    const user = subscriber(omega, { uid: '_test-winback-pending', product, pending: true });
+
+    const { sent, properties } = await acceptOfferReadingProperties(omega, user);
+
+    assert.strictEqual(sent.code, 400, 'Should refuse when the cancellation is already scheduled');
+    assert.strictEqual(properties?.additional?.code, 'cancellation-pending', 'the refusal carries the same code the plan switch refuses that state with');
+  });
+
+  test('refuses-a-suspended-subscription', async (t) => {
+    const { omega, config } = await emulator();
+    const product = paidProduct(t, config);
+    if (!product) return;
+    const user = subscriber(omega, { uid: '_test-winback-suspended', product, status: 'suspended' });
+
+    const { sent, properties } = await acceptOfferReadingProperties(omega, user);
+
+    assert.strictEqual(sent.code, 400, 'Should refuse a subscription that is not active');
+    assert.strictEqual(properties?.additional?.code, 'no-active-subscription', 'the refusal carries a code the billing card can branch on');
+  });
+
+  test('refuses-missing-payment-details', async (t) => {
+    const { omega, config } = await emulator();
+    // An ADMIN-GRANTED or imported subscription is paid and active with no
+    // provider details at all, and the client still pitches it: this refusal
+    // needs a code as much as the capability gate does. HALF the details is
+    // the same dead end, so each half is proven on its own.
+    const product = paidProduct(t, config);
+    if (!product) return;
+    const halves = [
+      { what: 'provider', provider: null, resourceId: 'sub_test_winback_guard' },
+      { what: 'resourceId', provider: 'test', resourceId: null },
+      { what: 'both', provider: null, resourceId: null },
+    ];
+
+    for (const { what, provider, resourceId } of halves) {
+      const user = subscriber(omega, { uid: `_test-winback-no-${what}`, product, provider, resourceId });
+      const { sent, properties } = await acceptOfferReadingProperties(omega, user);
+
+      assert.strictEqual(sent.code, 400, `missing ${what}: Should refuse a subscription the route cannot reach a provider with`);
+      assert.strictEqual(properties?.additional?.code, 'missing-payment-details', `missing ${what}: the refusal carries a code the billing card can branch on`);
+    }
+  });
+
+  test('refuses-an-unknown-provider', async (t) => {
+    const { omega, config } = await emulator();
+    const product = paidProduct(t, config);
+    if (!product) return;
+    const user = subscriber(omega, { uid: '_test-winback-unknown', product, provider: 'not-a-provider' });
+
+    const { sent, properties } = await acceptOfferReadingProperties(omega, user);
+
+    assert.strictEqual(sent.code, 400, 'Should refuse a provider that does not exist');
+    assert.strictEqual(properties?.additional?.code, 'unknown-provider', 'the refusal carries a code the billing card can branch on');
+  });
+
+  test('refuses-when-the-claim-has-nowhere-to-be-recorded', async (t) => {
+    const { omega, config } = await emulator();
+    // "Claimed once" needs a document to record the claim on. A subscription
+    // with no orderId (dashboard-created, imported) has none, so the offer is
+    // refused BEFORE dispatch rather than re-couponing on every cancel dialog.
+    const product = paidProduct(t, config);
+    if (!product) return;
+    const user = subscriber(omega, { uid: '_test-winback-no-order', product });
+    const provider = providerModule('test');
+    const applied = [];
+    const realApplyOffer = provider.applyOffer;
+
+    provider.applyOffer = async (options) => applied.push(options);
+
+    try {
+      const { sent, properties } = await acceptOfferReadingProperties(omega, user);
+
+      assert.strictEqual(sent.code, 400, 'Should refuse an offer whose claim cannot be recorded');
+      assert.strictEqual(properties?.additional?.code, 'offer-not-claimable', 'the refusal carries a code the billing card can branch on');
+      assert.strictEqual(applied.length, 0, 'and nothing reached the provider');
+    } finally {
+      provider.applyOffer = realApplyOffer;
+    }
+  });
+
+  test('refuses-a-second-claim-with-a-branchable-code', async (t) => {
+    const { firestore, omega, config } = await emulator();
+    // The offer is claimed ONCE, and a past claimant who opens the cancel
+    // dialog again is pitched it anyway (the client reads the account, not
+    // the order doc), so the refusal carries a code the billing card branches on.
+    const product = paidProduct(t, config);
+    if (!product) return;
+    const orderId = '_test-winback-claimed-order';
+    const user = subscriber(omega, { uid: '_test-winback-claimed', product, orderId });
+    const provider = providerModule('test');
+    const applied = [];
+    const realApplyOffer = provider.applyOffer;
+
+    // The first claim, written where the route records it
+    await firestore.set(`payments-orders/${orderId}`, {
+      requests: {
+        winback: {
+          discount: winback.toDiscount(winback.resolveOffer(omega.config)),
+          date: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
+        },
       },
-    },
-
-    {
-      name: 'rejects-missing-confirmed',
-      async run({ http, expect }) {
-        const response = await http.as('basic').post('omega/payments/winback', {});
-
-        expect(response, 'Should reject a request that confirms nothing').toBeError(400);
-      },
-    },
-
-    {
-      name: 'rejects-basic-user',
-      async run({ http, expect }) {
-        const response = await http.as('basic').post('omega/payments/winback', {
-          confirmed: true,
-        });
-
-        expect(response, 'Should reject a user with no paid subscription to keep').toBeError(400);
-      },
-    },
-
-    // ─── the offer itself ───
-
-    {
-      name: 'resolves-the-brand-offer-with-the-framework-default',
-      async run({ omega, expect }) {
-        // The 50% default has ONE home (@omega.js/config). A brand that
-        // configures nothing still has an offer, and it is that one.
-        await withOffer(omega, null, async () => {
-          const offer = winback.resolveOffer(omega.config);
-
-          expect(offer.enabled, 'the offer is on by default').toBe(true);
-          expect(offer.percent, 'and it is 50% off').toBe(50);
-          expect(offer.duration, 'for one cycle').toBe('once');
-
-          const discount = winback.toDiscount(offer);
-
-          expect(discount.valid, 'it hands downstream a validate()-shaped discount').toBe(true);
-          expect(discount.code, 'named for what it is').toBe('WINBACK50');
-          expect(discount.amount, 'a percent offer declares no amount at all').toBe(undefined);
-        });
-      },
-    },
-
-    {
-      name: 'refuses-when-the-brand-disabled-the-offer',
-      async run({ omega, expect, config, skip }) {
-        const product = paidProduct(config, skip);
-
-        await withOffer(omega, { enabled: false }, async () => {
-          const user = subscriber(omega, { uid: '_test-winback-disabled', product });
-          const { sent, properties } = await acceptOfferReadingProperties(omega, user);
-
-          expect(sent.code, 'Should refuse an offer the brand turned off').toBe(400);
-          expect(properties?.additional?.code, 'the refusal carries a code the billing card can branch on').toBe('offer-disabled');
-        });
-      },
-    },
-
-    {
-      name: 'refuses-an-unconfirmed-request',
-      async run({ omega, expect, config, skip }) {
-        const product = paidProduct(config, skip);
-        const user = subscriber(omega, { uid: '_test-winback-unconfirmed', product });
-        const { sent, properties } = await acceptOfferReadingProperties(omega, user, { confirmed: false });
-
-        expect(sent.code, 'Should refuse a request that confirms nothing').toBe(400);
-        expect(properties?.additional?.code, 'and says which refusal it was — the ONE code a retry can actually fix').toBe('confirmation-required');
-      },
-    },
-
-    // ─── the per-subscription guards ───
-
-    {
-      name: 'refuses-a-trial',
-      async run({ omega, expect, config, skip }) {
-        // A trial cancel ends access immediately (#267) and nothing has been
-        // paid, so there is no next cycle to discount. The billing card gates
-        // the same way, off the same rule.
-        const product = paidProduct(config, skip);
-        const user = subscriber(omega, { uid: '_test-winback-trial', product, trial: true });
-
-        const { sent, properties } = await acceptOfferReadingProperties(omega, user);
-
-        expect(sent.code, 'Should refuse a subscription still inside its free trial').toBe(400);
-        expect(properties?.additional?.code, 'the refusal carries a code the billing card can branch on').toBe('trial-not-eligible');
-      },
-    },
-
-    {
-      name: 'refuses-a-scheduled-cancellation',
-      async run({ omega, expect, config, skip }) {
-        const product = paidProduct(config, skip);
-        const user = subscriber(omega, { uid: '_test-winback-pending', product, pending: true });
-
-        const { sent, properties } = await acceptOfferReadingProperties(omega, user);
-
-        expect(sent.code, 'Should refuse when the cancellation is already scheduled').toBe(400);
-        expect(properties?.additional?.code, 'the refusal carries the same code the plan switch refuses that state with').toBe('cancellation-pending');
-      },
-    },
-
-    {
-      name: 'refuses-a-suspended-subscription',
-      async run({ omega, expect, config, skip }) {
-        const product = paidProduct(config, skip);
-        const user = subscriber(omega, { uid: '_test-winback-suspended', product, status: 'suspended' });
-
-        const { sent, properties } = await acceptOfferReadingProperties(omega, user);
-
-        expect(sent.code, 'Should refuse a subscription that is not active').toBe(400);
-        expect(properties?.additional?.code, 'the refusal carries a code the billing card can branch on').toBe('no-active-subscription');
-      },
-    },
-
-    {
-      name: 'refuses-missing-payment-details',
-      async run({ omega, expect, config, skip }) {
-        // An ADMIN-GRANTED or imported subscription is paid and active with no
-        // provider details on it at all, and the client pitches what it can
-        // read — so this refusal needs a code as much as the capability gate
-        // does ([#311]): without one, accepting shows an error toast and leaves
-        // the dialog armed for a retry that can never succeed. HALF the details
-        // is the same dead end, so each half is proven on its own.
-        const product = paidProduct(config, skip);
-        const halves = [
-          { what: 'provider', provider: null, resourceId: 'sub_test_winback_guard' },
-          { what: 'resourceId', provider: 'test', resourceId: null },
-          { what: 'both', provider: null, resourceId: null },
-        ];
-
-        for (const { what, provider, resourceId } of halves) {
-          const user = subscriber(omega, { uid: `_test-winback-no-${what}`, product, provider, resourceId });
-          const { sent, properties } = await acceptOfferReadingProperties(omega, user);
-
-          expect(sent.code, `missing ${what}: Should refuse a subscription the route cannot reach a provider with`).toBe(400);
-          expect(properties?.additional?.code, `missing ${what}: the refusal carries a code the billing card can branch on`).toBe('missing-payment-details');
-        }
-      },
-    },
-
-    {
-      name: 'refuses-an-unknown-provider',
-      async run({ omega, expect, config, skip }) {
-        const product = paidProduct(config, skip);
-        const user = subscriber(omega, { uid: '_test-winback-unknown', product, provider: 'not-a-provider' });
-
-        const { sent, properties } = await acceptOfferReadingProperties(omega, user);
-
-        expect(sent.code, 'Should refuse a provider that does not exist').toBe(400);
-        expect(properties?.additional?.code, 'the refusal carries a code the billing card can branch on').toBe('unknown-provider');
-      },
-    },
-
-    {
-      name: 'refuses-when-the-claim-has-nowhere-to-be-recorded',
-      async run({ omega, expect, config, skip }) {
-        // "Claimed once" is only true while there is a document to record the
-        // claim on. A subscription carrying no orderId (dashboard-created,
-        // imported, a metadata backfill that never landed) has none, so the
-        // offer is refused BEFORE dispatch rather than becoming takeable on
-        // every cancel dialog — each accept re-couponing the subscription.
-        const product = paidProduct(config, skip);
-        const user = subscriber(omega, { uid: '_test-winback-no-order', product });
-        const provider = providerModule('test');
-        const applied = [];
-        const realApplyOffer = provider.applyOffer;
-
-        provider.applyOffer = async (options) => applied.push(options);
-
-        try {
-          const { sent, properties } = await acceptOfferReadingProperties(omega, user);
-
-          expect(sent.code, 'Should refuse an offer whose claim cannot be recorded').toBe(400);
-          expect(properties?.additional?.code, 'the refusal carries a code the billing card can branch on').toBe('offer-not-claimable');
-          expect(applied.length, 'and nothing reached the provider').toBe(0);
-        } finally {
-          provider.applyOffer = realApplyOffer;
-        }
-      },
-    },
-
-    {
-      name: 'refuses-a-second-claim-with-a-branchable-code',
-      async run({ omega, expect, config, firestore, skip }) {
-        // The offer is claimed ONCE, and a past claimant who opens the cancel
-        // dialog again is pitched it anyway — the client reads the account, not
-        // the order doc. So the refusal carries a code the billing card can
-        // branch on ([#310]): without one, accepting shows an error toast and
-        // leaves the dialog armed for a retry that can never succeed.
-        const product = paidProduct(config, skip);
-        const orderId = '_test-winback-claimed-order';
-        const user = subscriber(omega, { uid: '_test-winback-claimed', product, orderId });
-        const provider = providerModule('test');
-        const applied = [];
-        const realApplyOffer = provider.applyOffer;
-
-        // The first claim, written where the route records it
-        await firestore.set(`payments-orders/${orderId}`, {
-          requests: {
-            winback: {
-              discount: winback.toDiscount(winback.resolveOffer(omega.config)),
-              date: { timestamp: new Date().toISOString(), timestampUNIX: Math.floor(Date.now() / 1000) },
-            },
-          },
-        }, { merge: true });
-
-        provider.applyOffer = async (options) => applied.push(options);
-
-        try {
-          const { sent, properties } = await acceptOfferReadingProperties(omega, user);
-
-          expect(sent.code, 'Should refuse an offer this subscription already took').toBe(400);
-          expect(properties?.additional?.code, 'the refusal carries a code the billing card can branch on').toBe('offer-already-claimed');
-          expect(applied.length, 'and the provider is never asked to discount twice').toBe(0);
-        } finally {
-          provider.applyOffer = realApplyOffer;
-          await firestore.delete(`payments-orders/${orderId}`);
-        }
-      },
-    },
-
-    // ─── the claim on the account ───
-
-    {
-      name: 'records-the-applied-discount-on-the-account',
-      async run({ omega, expect, config, firestore, skip }) {
-        // The order doc is the offer's MEMORY — what a second claim is refused
-        // against — but the billing card reads the ACCOUNT, and a saving that
-        // vanishes on reload was never announced at all ([#325]). So the claim
-        // lands on both, and the account's copy has to survive the SAME resolver
-        // the client reads it through (which strips every key the schema does
-        // not name).
-        const product = paidProduct(config, skip);
-        const uid = '_test-winback-account';
-        const orderId = '_test-winback-account-order';
-        const user = subscriber(omega, { uid, product, orderId });
-        const provider = providerModule('test');
-        const realApplyOffer = provider.applyOffer;
-        const applied = [];
-
-        provider.applyOffer = async (options) => applied.push(options);
-
-        try {
-          const { sent } = await acceptOfferReadingProperties(omega, user);
-
-          expect(sent.code, 'Should apply the save offer').toBe(200);
-          expect(applied.length, 'and the provider discounted the live subscription once').toBe(1);
-
-          const userDoc = await firestore.get(`users/${uid}`);
-          const discount = userDoc?.subscription?.discount;
-
-          expect(discount?.valid, 'The account carries the discount that was applied').toBe(true);
-          expect(discount.code, 'the same one the route answered with').toBe(sent.body.discount.code);
-          expect(discount.duration, 'for the same duration').toBe(sent.body.discount.duration);
-          expect(discount.percent > 0 || discount.amount > 0, 'and it is worth something — both shapes are written, so a merge can never leave half of an older discount behind').toBe(true);
-
-          // The source is the whole reason this is safe to read as a CLAIM: a
-          // checkout code sets the same node, and a winback pitch suppressed by
-          // someone else's promo is an offer silently withheld.
-          expect(discount.source, 'and it says which system applied it').toBe('winback');
-
-          // And WHICH subscription it was applied to ([#333]). Nothing cleared
-          // this node, so a customer who churned and resubscribed carried the
-          // old claim into the new subscription and was never pitched the save
-          // again. The stamp is what the webhook pipeline compares the incoming
-          // subscription against, so the claim can end with the subscription it
-          // was made on.
-          expect(discount.resourceId, 'stamped with the subscription it discounted').toBe(user.subscription.payment.resourceId);
-
-          // Through the resolver, exactly as the client reads it
-          const resolved = new User(userDoc).toJSON().subscription.discount;
-
-          expect(resolved.valid, 'The discount survives account resolution').toBe(true);
-          expect(resolved.source, 'source and all').toBe('winback');
-          expect(resolved.resourceId, 'stamp and all').toBe(user.subscription.payment.resourceId);
-
-          // The claim is still recorded where the refusal reads it
-          const orderDoc = await firestore.get(`payments-orders/${orderId}`);
-          expect(orderDoc.requests.winback.discount.code, 'The order doc keeps the offer memory').toBe(discount.code);
-
-          // A second accept changes NOTHING: it is refused before dispatch, and
-          // the account's discount is not doubled, re-stamped or cleared.
-          const { sent: second, properties } = await acceptOfferReadingProperties(omega, user);
-
-          expect(second.code, 'Should refuse a second claim').toBe(400);
-          expect(properties?.additional?.code, 'with the branchable code').toBe('offer-already-claimed');
-          expect(applied.length, 'the provider is never asked twice').toBe(1);
-
-          const after = (await firestore.get(`users/${uid}`))?.subscription?.discount;
-
-          expect(after, 'and the account carries exactly the one discount it already had').toEqual(discount);
-        } finally {
-          provider.applyOffer = realApplyOffer;
-          await firestore.delete(`payments-orders/${orderId}`);
-          await firestore.delete(`users/${uid}`);
-        }
-      },
-    },
-
-    // ─── the provider capability gate ───
-
-    {
-      name: 'declares-which-providers-can-apply-the-offer',
-      async run({ expect }) {
-        // The export IS the declaration. Stripe rides the coupon plumbing the
-        // checkout already uses; the test provider mirrors it. PayPal has no
-        // discount object at all, and Chargebee has coupons but no way to reach
-        // a LIVE subscription with one through plumbing that exists here — both
-        // say so by exporting nothing.
-        expect(typeof providerModule('stripe').applyOffer, 'Stripe applies the offer').toBe('function');
-        expect(typeof providerModule('test').applyOffer, 'the test provider applies the offer').toBe('function');
-        expect(typeof providerModule('paypal').applyOffer, 'PayPal declares it cannot').toBe('undefined');
-        expect(typeof providerModule('chargebee').applyOffer, 'Chargebee declares it cannot').toBe('undefined');
-      },
-    },
-
-    {
-      name: 'refuses-a-provider-that-cannot-discount-with-a-branchable-code',
-      async run({ omega, expect, config, skip }) {
-        const product = paidProduct(config, skip);
-
-        for (const provider of ['paypal', 'chargebee']) {
-          const user = subscriber(omega, { uid: `_test-winback-${provider}`, product, provider, resourceId: `sub_${provider}_winback` });
-          const { sent, properties } = await acceptOfferReadingProperties(omega, user);
-
-          expect(sent.code, `${provider}: Should refuse before dispatch`).toBe(400);
-          expect(properties?.additional?.code, `${provider}: the refusal carries the code the billing card branches on`).toBe('not-supported-by-provider');
-        }
-      },
-    },
-
-    // ─── the happy path, over the wire ───
-
-    {
-      name: 'applies-the-offer-and-claims-it-once',
-      async run({ http, expect, config, accounts, firestore, waitFor, skip }) {
-        const uid = accounts['route-winback-success'].uid;
-        const product = paidProduct(config, skip);
-
-        // Step 1: a real paid subscription on the test provider
-        const intentResponse = await http.as('route-winback-success').post('omega/payments/intent', {
-          provider: 'test',
-          productId: product.id,
-          frequency: 'monthly',
-        });
-
-        expect(intentResponse, 'Intent should succeed').toBeSuccess();
-
-        // Step 2: the auto-webhook activates it
-        await waitFor(async () => {
-          const userDoc = await firestore.get(`users/${uid}`);
-          return userDoc?.subscription?.payment?.provider === 'test'
-            && userDoc?.subscription?.payment?.resourceId
-            && userDoc?.subscription?.status === 'active';
-        }, 15000, 500);
-
-        // Step 3: the customer starts cancelling and takes the offer instead
-        const response = await http.as('route-winback-success').post('omega/payments/winback', {
-          confirmed: true,
-        });
-
-        expect(response, 'Should apply the save offer').toBeSuccess();
-        expect(response.data.success, 'Should return success: true').toBe(true);
-        expect(response.data.discount.valid, 'Should answer with the discount it applied').toBe(true);
-
-        // Step 4: the subscription is UNCHANGED — the cancel never happened and
-        // a coupon does not move the plan, the cadence or the renewal
-        const userDoc = await firestore.get(`users/${uid}`);
-        expect(userDoc.subscription.status, 'The subscription is still active').toBe('active');
-        expect(userDoc.subscription.cancellation?.pending, 'and nothing is scheduled to cancel').toBe(false);
-
-        // Step 5: the claim is on the order doc — the offer's whole memory
-        const orderId = userDoc.subscription.payment.orderId;
-        const orderDoc = await firestore.get(`payments-orders/${orderId}`);
-
-        expect(orderDoc.requests.winback.discount.code, 'The claim records the discount applied').toBe(response.data.discount.code);
-        expect(orderDoc.requests.winback.date.timestampUNIX > 0, 'and when it was claimed').toBeTruthy();
-
-        // …and on the ACCOUNT, which is what the billing card reads ([#325])
-        expect(userDoc.subscription.discount.code, 'The account carries the applied discount').toBe(response.data.discount.code);
-        expect(userDoc.subscription.discount.source, 'stamped with the system that applied it').toBe('winback');
-
-        // Step 6: it is claimed ONCE — an offer takeable on every cancel dialog
-        // is a permanent discount nobody agreed to
-        const second = await http.as('route-winback-success').post('omega/payments/winback', {
-          confirmed: true,
-        });
-
-        expect(second, 'Should refuse a second claim on the same subscription').toBeError(400);
-      },
-    },
-  ],
+    }, { merge: true });
+
+    provider.applyOffer = async (options) => applied.push(options);
+
+    try {
+      const { sent, properties } = await acceptOfferReadingProperties(omega, user);
+
+      assert.strictEqual(sent.code, 400, 'Should refuse an offer this subscription already took');
+      assert.strictEqual(properties?.additional?.code, 'offer-already-claimed', 'the refusal carries a code the billing card can branch on');
+      assert.strictEqual(applied.length, 0, 'and the provider is never asked to discount twice');
+    } finally {
+      provider.applyOffer = realApplyOffer;
+      await firestore.delete(`payments-orders/${orderId}`);
+    }
+  });
+
+  // ─── the claim on the account ───
+  test('records-the-applied-discount-on-the-account', async (t) => {
+    const { firestore, omega, config } = await emulator();
+    // The order doc is the offer's MEMORY, but the billing card reads the
+    // ACCOUNT: the claim lands on both, and the account's copy survives the
+    // SAME resolver the client reads it through (which strips unnamed keys).
+    const product = paidProduct(t, config);
+    if (!product) return;
+    const uid = '_test-winback-account';
+    const orderId = '_test-winback-account-order';
+    const user = subscriber(omega, { uid, product, orderId });
+    const provider = providerModule('test');
+    const realApplyOffer = provider.applyOffer;
+    const applied = [];
+
+    provider.applyOffer = async (options) => applied.push(options);
+
+    try {
+      const { sent } = await acceptOfferReadingProperties(omega, user);
+
+      assert.strictEqual(sent.code, 200, 'Should apply the save offer');
+      assert.strictEqual(applied.length, 1, 'and the provider discounted the live subscription once');
+
+      const userDoc = await firestore.get(`users/${uid}`);
+      const discount = userDoc?.subscription?.discount;
+
+      assert.strictEqual(discount?.valid, true, 'The account carries the discount that was applied');
+      assert.strictEqual(discount.code, sent.body.discount.code, 'the same one the route answered with');
+      assert.strictEqual(discount.duration, sent.body.discount.duration, 'for the same duration');
+      assert.strictEqual(discount.percent > 0 || discount.amount > 0, true, 'and it is worth something: both shapes are written, so a merge can never leave half of an older discount behind');
+
+      // The source is the whole reason this is safe to read as a CLAIM: a
+      // checkout code sets the same node, and a winback pitch suppressed by
+      // someone else's promo is an offer silently withheld.
+      assert.strictEqual(discount.source, 'winback', 'and it says which system applied it');
+
+      // And WHICH subscription it was applied to: the webhook pipeline compares
+      // the incoming subscription against this stamp, so the claim ends with
+      // the subscription it was made on and a resubscriber is pitched again.
+      assert.strictEqual(discount.resourceId, user.subscription.payment.resourceId, 'stamped with the subscription it discounted');
+
+      // Through the resolver, exactly as the client reads it
+      const resolved = new User(userDoc).toJSON().subscription.discount;
+
+      assert.strictEqual(resolved.valid, true, 'The discount survives account resolution');
+      assert.strictEqual(resolved.source, 'winback', 'source and all');
+      assert.strictEqual(resolved.resourceId, user.subscription.payment.resourceId, 'stamp and all');
+
+      // The claim is still recorded where the refusal reads it
+      const orderDoc = await firestore.get(`payments-orders/${orderId}`);
+      assert.strictEqual(orderDoc.requests.winback.discount.code, discount.code, 'The order doc keeps the offer memory');
+
+      // A second accept changes NOTHING: it is refused before dispatch, and
+      // the account's discount is not doubled, re-stamped or cleared.
+      const { sent: second, properties } = await acceptOfferReadingProperties(omega, user);
+
+      assert.strictEqual(second.code, 400, 'Should refuse a second claim');
+      assert.strictEqual(properties?.additional?.code, 'offer-already-claimed', 'with the branchable code');
+      assert.strictEqual(applied.length, 1, 'the provider is never asked twice');
+
+      const after = (await firestore.get(`users/${uid}`))?.subscription?.discount;
+
+      assert.deepStrictEqual(after, discount, 'and the account carries exactly the one discount it already had');
+    } finally {
+      provider.applyOffer = realApplyOffer;
+      await firestore.delete(`payments-orders/${orderId}`);
+      await firestore.delete(`users/${uid}`);
+    }
+  });
+
+  // ─── the provider capability gate ───
+  test('declares-which-providers-can-apply-the-offer', async () => {
+    // The export IS the declaration. Stripe rides the checkout's coupon
+    // plumbing and the test provider mirrors it; PayPal has no discount object
+    // and Chargebee no path to a LIVE subscription here, so both export nothing.
+    assert.strictEqual(typeof providerModule('stripe').applyOffer, 'function', 'Stripe applies the offer');
+    assert.strictEqual(typeof providerModule('test').applyOffer, 'function', 'the test provider applies the offer');
+    assert.strictEqual(typeof providerModule('paypal').applyOffer, 'undefined', 'PayPal declares it cannot');
+    assert.strictEqual(typeof providerModule('chargebee').applyOffer, 'undefined', 'Chargebee declares it cannot');
+  });
+
+  test('refuses-a-provider-that-cannot-discount-with-a-branchable-code', async (t) => {
+    const { omega, config } = await emulator();
+    const product = paidProduct(t, config);
+    if (!product) return;
+
+    for (const provider of ['paypal', 'chargebee']) {
+      const user = subscriber(omega, { uid: `_test-winback-${provider}`, product, provider, resourceId: `sub_${provider}_winback` });
+      const { sent, properties } = await acceptOfferReadingProperties(omega, user);
+
+      assert.strictEqual(sent.code, 400, `${provider}: Should refuse before dispatch`);
+      assert.strictEqual(properties?.additional?.code, 'not-supported-by-provider', `${provider}: the refusal carries the code the billing card branches on`);
+    }
+  });
+
+  // ─── the happy path, over the wire ───
+  test('applies-the-offer-and-claims-it-once', async (t) => {
+    const { http, accounts, firestore, config } = await emulator();
+    const uid = accounts['route-winback-success'].uid;
+    const product = paidProduct(t, config);
+    if (!product) return;
+
+    // Step 1: a real paid subscription on the test provider
+    const intentResponse = await http.as('route-winback-success').post('omega/payments/intent', {
+      provider: 'test',
+      productId: product.id,
+      frequency: 'monthly',
+    });
+
+    assertSuccess(intentResponse, 'Intent should succeed');
+
+    // Step 2: the auto-webhook activates it
+    await t.waitFor(async () => {
+      const userDoc = await firestore.get(`users/${uid}`);
+      assert.ok(userDoc?.subscription?.payment?.provider === 'test'
+        && userDoc?.subscription?.payment?.resourceId
+        && userDoc?.subscription?.status === 'active');
+    }, { timeout: 15000, interval: 500 });
+
+    // Step 3: the customer starts cancelling and takes the offer instead
+    const response = await http.as('route-winback-success').post('omega/payments/winback', {
+      confirmed: true,
+    });
+
+    assertSuccess(response, 'Should apply the save offer');
+    assert.strictEqual(response.data.success, true, 'Should return success: true');
+    assert.strictEqual(response.data.discount.valid, true, 'Should answer with the discount it applied');
+
+    // Step 4: the subscription is UNCHANGED: the cancel never happened and
+    // a coupon does not move the plan, the cadence or the renewal
+    const userDoc = await firestore.get(`users/${uid}`);
+    assert.strictEqual(userDoc.subscription.status, 'active', 'The subscription is still active');
+    assert.strictEqual(userDoc.subscription.cancellation?.pending, false, 'and nothing is scheduled to cancel');
+
+    // Step 5: the claim is on the order doc: the offer's whole memory
+    const orderId = userDoc.subscription.payment.orderId;
+    const orderDoc = await firestore.get(`payments-orders/${orderId}`);
+
+    assert.strictEqual(orderDoc.requests.winback.discount.code, response.data.discount.code, 'The claim records the discount applied');
+    assert.ok(orderDoc.requests.winback.date.timestampUNIX > 0, 'and when it was claimed');
+
+    // …and on the ACCOUNT, which is what the billing card reads
+    assert.strictEqual(userDoc.subscription.discount.code, response.data.discount.code, 'The account carries the applied discount');
+    assert.strictEqual(userDoc.subscription.discount.source, 'winback', 'stamped with the system that applied it');
+
+    // Step 6: it is claimed ONCE: an offer takeable on every cancel dialog
+    // is a permanent discount nobody agreed to
+    const second = await http.as('route-winback-success').post('omega/payments/winback', {
+      confirmed: true,
+    });
+
+    assertError(second, 400, 'Should refuse a second claim on the same subscription');
+  });
 });

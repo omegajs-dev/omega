@@ -9,124 +9,110 @@
  * Product-agnostic: resolves the first paid product from config.payment.products
  */
 
-const defineCases = require('../../../dist/vendor/devkit/test/define-cases.js');
-module.exports = defineCases({
-  description: 'Payment journey: trial → cancel during trial → immediate cancellation',
-  type: 'suite',
-  timeout: 30000,
+const assert = require('node:assert/strict');
+const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+describe('Payment journey: trial → cancel during trial → immediate cancellation', () => {
+  const state = {};
+  const step = steps();
 
-  tests: [
-    {
-      name: 'verify-starts-as-basic',
-      async run({ accounts, firestore, expect, state, config, skip, payments }) {
-        const uid = accounts['journey-payments-trial-cancel'].uid;
-        const userDoc = await firestore.get(`users/${uid}`);
+  test('verify-starts-as-basic', step(async (t) => {
+    const { accounts, firestore, config, payments } = await emulator();
+    const uid = accounts['journey-payments-trial-cancel'].uid;
+    const userDoc = await firestore.get(`users/${uid}`);
 
-        expect(userDoc, 'User doc should exist').toBeTruthy();
-        expect(userDoc.subscription?.product?.id, 'Should start as basic').toBe('basic');
-        expect(userDoc.subscription?.trial?.claimed, 'Trial should not be claimed').toBe(false);
+    assert.ok(userDoc, 'User doc should exist');
+    assert.strictEqual(userDoc.subscription?.product?.id, 'basic', 'Should start as basic');
+    assert.strictEqual(userDoc.subscription?.trial?.claimed, false, 'Trial should not be claimed');
 
-        // Resolve first paid product with trial from config. If the brand has none
-        // configured, skip the entire journey — this is a config-gap, not a code failure.
-        const trialProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices && p.trial?.days);
-        if (!trialProduct) {
-          skip('No paid product with trial configured in this brand');
-        }
+    // Resolve first paid product with trial from config. If the brand has none
+    // configured, skip the entire journey: this is a config-gap, not a code failure.
+    const trialProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices && p.trial?.days);
+    if (!trialProduct) {
+      return t.skip('No paid product with trial configured in this brand');
+    }
 
-        state.uid = uid;
-        state.paidProductId = trialProduct.id;
-        state.paidProductName = trialProduct.name;
-        state.product = payments.products[trialProduct.id];
-      },
-    },
+    state.uid = uid;
+    state.paidProductId = trialProduct.id;
+    state.paidProductName = trialProduct.name;
+    state.product = payments.products[trialProduct.id];
+  }));
 
-    {
-      name: 'create-trial-intent',
-      async run({ http, expect, state }) {
-        const response = await http.as('journey-payments-trial-cancel').post('omega/payments/intent', {
-          provider: 'test',
-          productId: state.paidProductId,
-          frequency: state.product.frequency,
-          trial: true,
-        });
+  test('create-trial-intent', step(async () => {
+    const { http } = await emulator();
+    const response = await http.as('journey-payments-trial-cancel').post('omega/payments/intent', {
+      provider: 'test',
+      productId: state.paidProductId,
+      frequency: state.product.frequency,
+      trial: true,
+    });
 
-        expect(response, 'Intent should succeed').toBeSuccess();
-        expect(response.data.id, 'Should return intent ID').toBeTruthy();
-        expect(response.data.orderId, 'Should return orderId').toBeTruthy();
+    assertSuccess(response, 'Intent should succeed');
+    assert.ok(response.data.id, 'Should return intent ID');
+    assert.ok(response.data.orderId, 'Should return orderId');
 
-        state.intentId = response.data.id;
-        state.orderId = response.data.orderId;
-        state.eventId = response.data.id.replace('_test-cs-', '_test-evt-');
-      },
-    },
+    state.intentId = response.data.id;
+    state.orderId = response.data.orderId;
+    state.eventId = response.data.id.replace('_test-cs-', '_test-evt-');
+  }));
 
-    {
-      name: 'trial-activated',
-      async run({ firestore, expect, state, waitFor }) {
-        await waitFor(async () => {
-          const userDoc = await firestore.get(`users/${state.uid}`);
-          return userDoc?.subscription?.trial?.claimed === true;
-        }, 15000, 500);
+  test('trial-activated', step(async (t) => {
+    const { firestore } = await emulator();
+    await t.waitFor(async () => {
+      const userDoc = await firestore.get(`users/${state.uid}`);
+      assert.ok(userDoc?.subscription?.trial?.claimed === true);
+    }, { timeout: 15000, interval: 500 });
 
-        const userDoc = await firestore.get(`users/${state.uid}`);
+    const userDoc = await firestore.get(`users/${state.uid}`);
 
-        expect(userDoc.subscription.product.id, `Product should be ${state.paidProductId}`).toBe(state.paidProductId);
-        expect(userDoc.subscription.status, 'Status should be active').toBe('active');
-        expect(userDoc.subscription.trial.claimed, 'Trial should be claimed').toBe(true);
-        expect(userDoc.subscription.trial.expires.timestampUNIX, 'Trial expires should match subscription expires (still in trial period)').toBe(userDoc.subscription.expires.timestampUNIX);
+    assert.strictEqual(userDoc.subscription.product.id, state.paidProductId, `Product should be ${state.paidProductId}`);
+    assert.strictEqual(userDoc.subscription.status, 'active', 'Status should be active');
+    assert.strictEqual(userDoc.subscription.trial.claimed, true, 'Trial should be claimed');
+    assert.strictEqual(userDoc.subscription.trial.expires.timestampUNIX, userDoc.subscription.expires.timestampUNIX, 'Trial expires should match subscription expires (still in trial period)');
 
-        state.subscriptionId = userDoc.subscription.payment.resourceId;
-      },
-    },
+    state.subscriptionId = userDoc.subscription.payment.resourceId;
+  }));
 
-    {
-      name: 'cancel-during-trial',
-      async run({ http, expect }) {
-        // Cancel via endpoint — test provider should detect trial and simulate immediate cancel.
-        // skipGuards bypasses the 24-hour subscription-age guard.
-        const response = await http.as('journey-payments-trial-cancel').post('omega/payments/cancel', {
-          confirmed: true,
-          reason: 'Changed my mind during trial',
-          feedback: 'Testing trial cancellation',
-          skipGuards: true,
-        });
+  test('cancel-during-trial', step(async () => {
+    const { http } = await emulator();
+    // Cancel via endpoint: the test provider should detect trial and simulate immediate cancel.
+    // skipGuards bypasses the 24-hour subscription-age guard.
+    const response = await http.as('journey-payments-trial-cancel').post('omega/payments/cancel', {
+      confirmed: true,
+      reason: 'Changed my mind during trial',
+      feedback: 'Testing trial cancellation',
+      skipGuards: true,
+    });
 
-        expect(response, 'Cancel endpoint should succeed').toBeSuccess();
-        expect(response.data.success, 'Should return { success: true }').toBe(true);
-      },
-    },
+    assertSuccess(response, 'Cancel endpoint should succeed');
+    assert.strictEqual(response.data.success, true, 'Should return { success: true }');
+  }));
 
-    {
-      name: 'verify-immediate-cancellation',
-      async run({ firestore, expect, state, waitFor }) {
-        // Poll until subscription is cancelled (NOT just pending)
-        await waitFor(async () => {
-          const userDoc = await firestore.get(`users/${state.uid}`);
-          return userDoc?.subscription?.status === 'cancelled';
-        }, 15000, 500);
+  test('verify-immediate-cancellation', step(async (t) => {
+    const { firestore } = await emulator();
+    // Poll until subscription is cancelled (NOT just pending)
+    await t.waitFor(async () => {
+      const userDoc = await firestore.get(`users/${state.uid}`);
+      assert.ok(userDoc?.subscription?.status === 'cancelled');
+    }, { timeout: 15000, interval: 500 });
 
-        const userDoc = await firestore.get(`users/${state.uid}`);
+    const userDoc = await firestore.get(`users/${state.uid}`);
 
-        // During trial cancel: subscription should be immediately cancelled, not pending
-        expect(userDoc.subscription.status, 'Status should be cancelled (not active with pending)').toBe('cancelled');
-        expect(userDoc.subscription.cancellation.pending, 'Should NOT be pending — should be fully cancelled').toBe(false);
-        expect(userDoc.subscription.product.id, `Product should still be ${state.paidProductId}`).toBe(state.paidProductId);
-      },
-    },
+    // During trial cancel: subscription should be immediately cancelled, not pending
+    assert.strictEqual(userDoc.subscription.status, 'cancelled', 'Status should be cancelled (not active with pending)');
+    assert.strictEqual(userDoc.subscription.cancellation.pending, false, 'Should NOT be pending, should be fully cancelled');
+    assert.strictEqual(userDoc.subscription.product.id, state.paidProductId, `Product should still be ${state.paidProductId}`);
+  }));
 
-    {
-      name: 'cancellation-request-stored',
-      async run({ firestore, expect, state }) {
-        const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
+  test('cancellation-request-stored', step(async () => {
+    const { firestore } = await emulator();
+    const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
 
-        expect(orderDoc, 'Order doc should exist').toBeTruthy();
-        expect(orderDoc.requests, 'requests field should exist').toBeTruthy();
-        expect(orderDoc.requests.cancellation, 'requests.cancellation should be populated').toBeTruthy();
-        expect(orderDoc.requests.cancellation.reason, 'Cancellation reason should match').toBe('Changed my mind during trial');
-        expect(orderDoc.requests.cancellation.feedback, 'Cancellation feedback should match').toBe('Testing trial cancellation');
-        expect(orderDoc.requests.cancellation.date.timestampUNIX > 0, 'Cancellation date should be set').toBeTruthy();
-        expect(orderDoc.requests.refund, 'requests.refund should still be null').toBe(null);
-      },
-    },
-  ],
+    assert.ok(orderDoc, 'Order doc should exist');
+    assert.ok(orderDoc.requests, 'requests field should exist');
+    assert.ok(orderDoc.requests.cancellation, 'requests.cancellation should be populated');
+    assert.strictEqual(orderDoc.requests.cancellation.reason, 'Changed my mind during trial', 'Cancellation reason should match');
+    assert.strictEqual(orderDoc.requests.cancellation.feedback, 'Testing trial cancellation', 'Cancellation feedback should match');
+    assert.ok(orderDoc.requests.cancellation.date.timestampUNIX > 0, 'Cancellation date should be set');
+    assert.strictEqual(orderDoc.requests.refund, null, 'requests.refund should still be null');
+  }));
 });

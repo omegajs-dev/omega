@@ -1,9 +1,10 @@
-// Public test API: what consumers see. A case file exports its spec through
-// defineCases; a helper outside a case body asserts with the same expect every
-// run(ctx) receives: const { defineCases, expect } = require('@omega.js/backend/test');
-// The forms and the whole ctx: docs/backend/test-framework.md.
+// Public test API: what a brand's backend suites require. It passes on everything
+// devkit's door exports (describe, test and the helpers) and adds `emulator()`,
+// the run's emulator helpers; a suite checks with node:assert/strict:
+// const { describe, test, emulator } = require('@omega.js/backend/test');
+// Require it at the top of the file: emulator() ends its helpers with the file from there.
 
 module.exports = {
-  defineCases: require('@omega.js/devkit/test/define-cases'),
-  expect: require('@omega.js/devkit/test/expect'),
+  ...require('@omega.js/devkit/test'),
+  emulator: require('./emulator.js').emulator,
 };

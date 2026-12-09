@@ -3,12 +3,12 @@
  * resolves BY PACKAGE NAME to the file the map names, the door set is the one
  * the sibling frameworks spell, and a path the map does not name is refused.
  * Doors resolve only; the root door would boot the framework runtime.
- *
- * Run: npx omega test backend:boot/exports
  */
 const fs = require('fs');
 const path = require('path');
-const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const assert = require('node:assert/strict');
+const kit = require('workkit-core/test');
+const { describe, test } = require('@omega.js/backend/test');
 
 const PACKAGE_ROOT = fs.realpathSync(path.join(__dirname, '..', '..'));
 const pkg = require(path.join(PACKAGE_ROOT, 'package.json'));
@@ -30,50 +30,30 @@ function specifier(door) {
   return door === '.' ? pkg.name : `${pkg.name}${door.slice(1)}`;
 }
 
-module.exports = defineCases({
-  description: 'package.json#exports: every door resolves by package name',
-  type: 'group',
+describe('package.json#exports: every door resolves by package name', () => {
+  test('the-map-opens-exactly-the-doors-the-siblings-spell', () => {
+    assert.deepStrictEqual(Object.keys(pkg.exports || {}).sort(), DOORS);
+  });
 
-  tests: [
-    {
-      name: 'the-map-opens-exactly-the-doors-the-siblings-spell',
-      async run({ expect }) {
-        expect(Object.keys(pkg.exports || {}).sort()).toEqual(DOORS);
-      },
-    },
-    ...Object.entries(pkg.exports || {}).map(([door, target]) => ({
-      name: `${door} resolves to ${target}`,
-      async run({ expect }) {
-        expect(require.resolve(specifier(door))).toBe(path.join(PACKAGE_ROOT, target));
-      },
-    })),
-    {
-      name: 'a-path-the-map-does-not-name-is-refused',
-      async run({ expect }) {
-        let code = null;
-        try {
-          require.resolve(`${pkg.name}/dist/vendor/config/env.js`);
-        } catch (e) {
-          code = e.code;
-        }
-        expect(code).toBe('ERR_PACKAGE_PATH_NOT_EXPORTED');
-      },
-    },
-    {
-      name: 'the-test-door-hands-consumers-defineCases-and-expect',
-      async run({ expect }) {
-        const door = require(`${pkg.name}/test`);
+  for (const [door, target] of Object.entries(pkg.exports || {})) {
+    test(`${door} resolves to ${target}`, () => {
+      assert.strictEqual(require.resolve(specifier(door)), path.join(PACKAGE_ROOT, target));
+    });
+  }
 
-        expect(door.defineCases).toBe(defineCases);
-        expect(typeof door.expect).toBe('function');
-        expect(door.expect).toBe(require('../../dist/vendor/devkit/test/expect.js'));
-      },
-    },
-    {
-      name: 'the-config-door-carries-the-deploy-workflows-serializeEnv',
-      async run({ expect }) {
-        expect(typeof require(`${pkg.name}/config`).serializeEnv).toBe('function');
-      },
-    },
-  ],
+  test('a-path-the-map-does-not-name-is-refused', () => {
+    assert.throws(() => require.resolve(`${pkg.name}/dist/vendor/config/env.js`), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
+  });
+
+  test('the-test-door-hands-consumers-the-kit-and-emulator', () => {
+    const door = require(`${pkg.name}/test`);
+
+    assert.strictEqual(door.describe, kit.describe, 'the case words are the kit\'s own');
+    assert.strictEqual(door.test, kit.test);
+    assert.strictEqual(typeof door.emulator, 'function', 'and the run\'s emulator helpers');
+  });
+
+  test('the-config-door-carries-the-deploy-workflows-serializeEnv', () => {
+    assert.strictEqual(typeof require(`${pkg.name}/config`).serializeEnv, 'function');
+  });
 });
