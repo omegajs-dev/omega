@@ -33,6 +33,7 @@ const {
 } = require('../../dist/cli/utils/compile-rules.js');
 const { stageFunctions } = require('../../dist/cli/utils/stage-functions.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
+const { escapeRegex } = require('../../dist/vendor/devkit/escape-regex.js');
 
 const PACKAGE_DIR = path.join(__dirname, '..', '..');
 const TEMPLATES_DIR = path.join(PACKAGE_DIR, 'templates');
@@ -159,7 +160,7 @@ module.exports = defineCases({
         expect(header, 'the header must name the BRAND source').toMatch(/\.\/firestore\.rules/);
         expect(header, 'the header must say which file to edit instead').toMatch(/EDIT THAT FILE/);
         expect(header, 'the header must name the framework half by its install path').toMatch(/node_modules\/@omega\.js\/backend\/templates\/firestore\.framework\.rules/);
-        expect(header, 'the header must stamp the rules schema version').toMatch(new RegExp(`rules schema v${RULES_VERSION.replace(/\./g, '\\.')}`));
+        expect(header, 'the header must stamp the rules schema version').toMatch(new RegExp(`rules schema v${escapeRegex(RULES_VERSION)}`));
         expect(header, 'the header must say that a matching block of yours merges in').toMatch(/MERGED/);
       },
     },

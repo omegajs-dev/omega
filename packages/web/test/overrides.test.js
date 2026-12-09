@@ -10,24 +10,22 @@
  * verbs read process.cwd() through consumerPaths.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const {
+  describe, test, mkTmp, writeTree, captureWrites, escapeRegex,
+} = require('@omega.js/web/test');
 
 const customize = require('../src/commands/customize.js');
 const { buildAssets } = require('../src/assets.js');
 const { buildOverrideMap, materializeOverride } = require('../src/overrides.js');
 
 const BASE_FOOTER = '_includes/frontend/sections/footer.html';
-const PKG = path.resolve(__dirname, '..');
-const REPO = path.resolve(PKG, '..', '..');
+const { CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 
 /** A consumer tree with a valid config; `extra` seeds files under the root. */
-function consumer(t, { theme = 'classy', extra = {} } = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-web-overrides-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-  const files = {
+function consumer({ theme = 'classy', extra = {} } = {}) {
+  return writeTree({
     'config/omega.json5': JSON.stringify({
       brand: { id: 'fixture', name: 'Fixture' },
       url: 'https://fixture.example.com',
@@ -37,13 +35,7 @@ function consumer(t, { theme = 'classy', extra = {} } = {}) {
     'package.json': '{}',
     'src/pages/.keep': '',
     ...extra,
-  };
-  for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  return root;
+  }, 'omega-web-overrides-');
 }
 
 /** The map for a consumer tree. */
@@ -54,19 +46,15 @@ function mapFor(root, theme = 'classy') {
 /** Run the real command with cwd on the consumer, capturing its lines. */
 async function runIn(t, root, options = {}) {
   const previous = process.cwd();
-  const lines = [];
-  const written = process.stdout.write.bind(process.stdout);
+  const captured = captureWrites(t);
   process.chdir(root);
-  process.stdout.write = (chunk, ...rest) => { lines.push(String(chunk)); return written(chunk, ...rest); };
-  t.after(() => { process.chdir(previous); process.stdout.write = written; });
-
   try {
     await customize({ _: ['customize'], ...options });
   } finally {
-    process.stdout.write = written;
+    captured.stop();
     process.chdir(previous);
   }
-  return lines.join('');
+  return captured.stdout.join('');
 }
 
 // ─── The map builder ─────────────────────────────────────────────────────────
@@ -75,20 +63,19 @@ async function runIn(t, root, options = {}) {
  * Compile a consumer's css the way the build does (assets.js layer roots),
  * returning every emitted stylesheet's text. `only: 'css'` skips esbuild.
  */
-async function compileCss(t, root) {
-  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-web-overrides-css-'));
-  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+async function compileCss(root) {
+  const out = mkTmp('omega-web-overrides-css-');
 
-  const classy = path.join(PKG, 'themes', 'classy');
-  const base = path.join(PKG, 'themes', 'base');
+  const classy = path.join(THEMES_DIR, 'classy');
+  const base = BASE_THEME;
   await buildAssets({
-    layers: [path.join(root, 'src', 'assets'), classy, base, path.join(PKG, 'core')],
+    layers: [path.join(root, 'src', 'assets'), classy, base, CORE_DIR],
     themeRoots: [classy, base],
     sectionRoots: [path.join(root, 'src'), classy, base],
-    themesDir: path.join(PKG, 'themes'),
-    coreDir: path.join(PKG, 'core'),
+    themesDir: THEMES_DIR,
+    coreDir: CORE_DIR,
     outDir: out,
-    clientEntry: path.join(REPO, 'packages', 'client', 'src', 'index.js'),
+    clientEntry: CLIENT_ENTRY,
     only: 'css',
   });
 
@@ -99,241 +86,192 @@ async function compileCss(t, root) {
     .join('\n');
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'overrides',
-  tests: [
-    {
-      name: 'the map covers every shadowable lane — sections, includes, css, pages',
-      run: (ctx) => {
-        const entries = mapFor(consumer(ctx));
-        const kinds = new Set(entries.map((entry) => entry.kind));
+describe('overrides', () => {
+  test('the map covers every shadowable lane: sections, includes, css, pages', () => {
+    const entries = mapFor(consumer());
+    const kinds = new Set(entries.map((entry) => entry.kind));
 
-        ctx.expect([...kinds].sort(), 'all four lanes are listed').toEqual(['css', 'include', 'page', 'section']);
-        ctx.expect(entries.some((entry) => entry.path === BASE_FOOTER), 'the theme footer include is shadowable').toBeTruthy();
-        ctx.expect(entries.some((entry) => entry.kind === 'section' && /^_sections\/.*\/section\.html$/.test(entry.path)), 'section markup is listed by its entry path').toBeTruthy();
-        ctx.expect(entries.every((entry) => entry.kind !== 'css' || entry.path.startsWith('assets/css/')), 'css paths carry the consumer asset-layer prefix').toBeTruthy();
-      },
-    },
+    assert.deepStrictEqual([...kinds].sort(), ['css', 'include', 'page', 'section'], 'all four lanes are listed');
+    assert.ok(entries.some((entry) => entry.path === BASE_FOOTER), 'the theme footer include is shadowable');
+    assert.ok(entries.some((entry) => entry.kind === 'section' && /^_sections\/.*\/section\.html$/.test(entry.path)), 'section markup is listed by its entry path');
+    assert.ok(entries.every((entry) => entry.kind !== 'css' || entry.path.startsWith('assets/css/')), 'css paths carry the consumer asset-layer prefix');
+  });
 
-    {
-      name: 'every non-page path is the path that shadows it — relative to the consumer src',
-      run: (ctx) => {
-        const root = consumer(ctx);
-        const entries = mapFor(root).filter((entry) => entry.kind !== 'page');
+  test('every non-page path is the path that shadows it, relative to the consumer src', () => {
+    const root = consumer();
+    const entries = mapFor(root).filter((entry) => entry.kind !== 'page');
 
-        for (const entry of entries) {
-          ctx.expect(entry.target, `${entry.path} lands where the map says`).toBe(path.join(root, 'src', entry.path));
-          ctx.expect(fs.existsSync(entry.source), `${entry.path} names a real source file`).toBeTruthy();
-        }
-      },
-    },
+    for (const entry of entries) {
+      assert.strictEqual(entry.target, path.join(root, 'src', entry.path), `${entry.path} lands where the map says`);
+      assert.ok(fs.existsSync(entry.source), `${entry.path} names a real source file`);
+    }
+  });
 
-    {
-      name: 'owning layers are the build\'s own chain: framework core, theme layers, consumer',
-      run: (ctx) => {
-        const entries = mapFor(consumer(ctx));
-        const footer = entries.find((entry) => entry.path === BASE_FOOTER);
-        const layers = new Set(entries.map((entry) => entry.layer));
+  test('owning layers are the build\'s own chain: framework core, theme layers, consumer', () => {
+    const entries = mapFor(consumer());
+    const footer = entries.find((entry) => entry.path === BASE_FOOTER);
+    const layers = new Set(entries.map((entry) => entry.layer));
 
-        ctx.expect(footer.layer, 'the footer comes from the base layer').toBe('theme:base');
-        ctx.expect(footer.shadowed, 'a bare consumer shadows nothing').toBe(false);
-        ctx.expect(layers.has('framework'), 'the core layer owns files too').toBeTruthy();
-        ctx.expect([...layers].every((layer) => layer === 'framework' || layer === 'consumer' || layer.startsWith('theme:')), 'no other layer label exists').toBeTruthy();
-      },
-    },
+    assert.strictEqual(footer.layer, 'theme:base', 'the footer comes from the base layer');
+    assert.strictEqual(footer.shadowed, false, 'a bare consumer shadows nothing');
+    assert.ok(layers.has('framework'), 'the core layer owns files too');
+    assert.ok([...layers].every((layer) => layer === 'framework' || layer === 'consumer' || layer.startsWith('theme:')), 'no other layer label exists');
+  });
 
-    {
-      name: 'the active theme decides the winner — newsflash beats classy where it owns the file',
-      run: (ctx) => {
-        const root = consumer(ctx, { theme: 'newsflash' });
-        const entries = mapFor(root, 'newsflash');
-        const winners = new Map(entries.map((entry) => [entry.path, entry]));
+  test('the active theme decides the winner: newsflash beats classy where it owns the file', () => {
+    const root = consumer({ theme: 'newsflash' });
+    const entries = mapFor(root, 'newsflash');
+    const winners = new Map(entries.map((entry) => [entry.path, entry]));
 
-        const themed = entries.filter((entry) => entry.layer === 'theme:newsflash');
-        ctx.expect(themed.length, 'the active theme owns files in the map').toBeTruthy();
-        for (const entry of themed) {
-          ctx.expect(entry.source.includes(path.join('themes', 'newsflash')), `${entry.path} resolves to the active theme's copy`).toBeTruthy();
-        }
-        ctx.expect(winners.get(BASE_FOOTER).layer, 'what newsflash does not own still flows from the base layer').toBe('theme:base');
-      },
-    },
+    const themed = entries.filter((entry) => entry.layer === 'theme:newsflash');
+    assert.ok(themed.length, 'the active theme owns files in the map');
+    for (const entry of themed) {
+      assert.ok(entry.source.includes(path.join('themes', 'newsflash')), `${entry.path} resolves to the active theme's copy`);
+    }
+    assert.strictEqual(winners.get(BASE_FOOTER).layer, 'theme:base', 'what newsflash does not own still flows from the base layer');
+  });
 
-    {
-      name: 'a consumer file shadows its layer — the map says so and points at the file it hides',
-      run: (ctx) => {
-        const root = consumer(ctx, { extra: { [`src/${BASE_FOOTER}`]: '<footer>mine</footer>' } });
-        const footer = mapFor(root).find((entry) => entry.path === BASE_FOOTER);
+  test('a consumer file shadows its layer: the map says so and points at the file it hides', () => {
+    const root = consumer({ extra: { [`src/${BASE_FOOTER}`]: '<footer>mine</footer>' } });
+    const footer = mapFor(root).find((entry) => entry.path === BASE_FOOTER);
 
-        ctx.expect(footer.layer, 'the consumer copy wins').toBe('consumer');
-        ctx.expect(footer.shadowed, 'and is reported as a shadow').toBe(true);
-        ctx.expect(footer.shadows, 'naming the layer underneath it').toEqual(['theme:base']);
-        ctx.expect(footer.source.includes(path.join('themes', 'base')), 'source stays the framework file — what a materialize would copy').toBeTruthy();
-      },
-    },
+    assert.strictEqual(footer.layer, 'consumer', 'the consumer copy wins');
+    assert.strictEqual(footer.shadowed, true, 'and is reported as a shadow');
+    assert.deepStrictEqual(footer.shadows, ['theme:base'], 'naming the layer underneath it');
+    assert.ok(footer.source.includes(path.join('themes', 'base')), 'source stays the framework file, what a materialize would copy');
+  });
 
-    // ─── omega customize --list ──────────────────────────────────────────────────
+  // ─── omega customize --list ──────────────────────────────────────────────────
 
-    {
-      name: '--list prints every lane with its owning layer and the consumer\'s shadows',
-      run: async (ctx) => {
-        const root = consumer(ctx, { extra: { [`src/${BASE_FOOTER}`]: '<footer>mine</footer>' } });
+  test('--list prints every lane with its owning layer and the consumer\'s shadows', async (t) => {
+    const root = consumer({ extra: { [`src/${BASE_FOOTER}`]: '<footer>mine</footer>' } });
 
-        const output = await runIn(ctx, root, { list: true });
+    const output = await runIn(t, root, { list: true });
 
-        ctx.expect(output, 'the section lane is printed').toMatch(/Sections & components/);
-        ctx.expect(output, 'the include lane is printed').toMatch(/Includes/);
-        ctx.expect(output, 'the css lane is printed').toMatch(/Stylesheets/);
-        ctx.expect(output, 'the page lane is printed').toMatch(/Pages \(omega customize <url>\)/);
-        ctx.expect(output, 'an owned path reads as shadowed, with its file').toMatch(new RegExp(`${BASE_FOOTER}\\s+shadowed by you`));
-        ctx.expect(output, 'an un-owned path names the layer it comes from').toMatch(/assets\/css\/main\.scss\s+from (framework|theme:classy)/);
-      },
-    },
+    assert.match(output, /Sections & components/, 'the section lane is printed');
+    assert.match(output, /Includes/, 'the include lane is printed');
+    assert.match(output, /Stylesheets/, 'the css lane is printed');
+    assert.match(output, /Pages \(omega customize <url>\)/, 'the page lane is printed');
+    assert.match(output, new RegExp(`${escapeRegex(BASE_FOOTER)}\\s+shadowed by you`), 'an owned path reads as shadowed, with its file');
+    assert.match(output, /assets\/css\/main\.scss\s+from (framework|theme:classy)/, 'an un-owned path names the layer it comes from');
+  });
 
-    // ─── omega customize <path> ──────────────────────────────────────────────────
+  // ─── omega customize <path> ──────────────────────────────────────────────────
 
-    {
-      name: 'a single include materializes at its shadow path, with a provenance header',
-      run: async (ctx) => {
-        const root = consumer(ctx);
+  test('a single include materializes at its shadow path, with a provenance header', async (t) => {
+    const root = consumer();
 
-        const output = await runIn(ctx, root, { _: ['customize', BASE_FOOTER] });
-        const written = fs.readFileSync(path.join(root, 'src', BASE_FOOTER), 'utf8');
-        const source = fs.readFileSync(mapFor(root).find((entry) => entry.path === BASE_FOOTER).source, 'utf8');
+    const output = await runIn(t, root, { _: ['customize', BASE_FOOTER] });
+    const written = fs.readFileSync(path.join(root, 'src', BASE_FOOTER), 'utf8');
+    const source = fs.readFileSync(mapFor(root).find((entry) => entry.path === BASE_FOOTER).source, 'utf8');
 
-        ctx.expect(output).toMatch(/Materialized src\/_includes\/frontend\/sections\/footer\.html — a copy of the theme:base layer's file/);
-        ctx.expect(written, 'the header names the source layer in Liquid comment form (never rendered)').toMatch(/^\{% comment %\}\n {2}omega:consumer-override: materialized by omega customize _includes\/frontend\/sections\/footer\.html — a copy of the theme:base layer's file\./);
-        ctx.expect(written.endsWith(source), 'the file itself is a verbatim copy').toBeTruthy();
-      },
-    },
+    assert.match(output, /Materialized src\/_includes\/frontend\/sections\/footer\.html \u2014 a copy of the theme:base layer's file/);
+    assert.match(written, /^\{% comment %\}\n {2}omega:consumer-override: materialized by omega customize _includes\/frontend\/sections\/footer\.html \u2014 a copy of the theme:base layer's file\./, 'the header names the source layer in Liquid comment form (never rendered)');
+    assert.ok(written.endsWith(source), 'the file itself is a verbatim copy');
+  });
 
-    {
-      name: 'a stylesheet materializes into the consumer asset layer with a scss comment header',
-      run: async (ctx) => {
-        const root = consumer(ctx);
-        const entry = mapFor(root).find((e) => e.kind === 'css' && e.path === 'assets/css/main.scss');
+  test('a stylesheet materializes into the consumer asset layer with a scss comment header', async (t) => {
+    const root = consumer();
+    const entry = mapFor(root).find((e) => e.kind === 'css' && e.path === 'assets/css/main.scss');
 
-        await runIn(ctx, root, { _: ['customize', entry.path] });
-        const written = fs.readFileSync(path.join(root, 'src', 'assets', 'css', 'main.scss'), 'utf8');
+    await runIn(t, root, { _: ['customize', entry.path] });
+    const written = fs.readFileSync(path.join(root, 'src', 'assets', 'css', 'main.scss'), 'utf8');
 
-        ctx.expect(written, 'scss carries // comments, not liquid').toMatch(/^\/\/ omega:consumer-override: materialized by omega customize assets\/css\/main\.scss/);
-        ctx.expect(written.endsWith(fs.readFileSync(entry.source, 'utf8')), 'verbatim below the header').toBeTruthy();
-      },
-    },
+    assert.match(written, /^\/\/ omega:consumer-override: materialized by omega customize assets\/css\/main\.scss/, 'scss carries // comments, not liquid');
+    assert.ok(written.endsWith(fs.readFileSync(entry.source, 'utf8')), 'verbatim below the header');
+  });
 
-    {
-      name: 'the provenance header carries the consumer-override marker in the first five lines',
-      run: async (ctx) => {
-        const root = consumer(ctx);
+  test('the provenance header carries the consumer-override marker in the first five lines', async (t) => {
+    const root = consumer();
 
-        // A materialize IS the deliberate consumer copy, so the file has to pass the
-        // omega:guard shadow check (#452) without anybody hand-editing a marker in.
-        // That hook reads the first FIVE lines only, in any comment syntax.
-        await runIn(ctx, root, { _: ['customize', BASE_FOOTER] });
-        await runIn(ctx, root, { _: ['customize', 'assets/css/main.scss'] });
+    // A materialize IS the deliberate consumer copy, so the file has to pass the
+    // omega:guard shadow check without anybody hand-editing a marker in.
+    // That hook reads the first FIVE lines only, in any comment syntax.
+    await runIn(t, root, { _: ['customize', BASE_FOOTER] });
+    await runIn(t, root, { _: ['customize', 'assets/css/main.scss'] });
 
-        for (const rel of [path.join('_includes', 'frontend', 'sections', 'footer.html'), path.join('assets', 'css', 'main.scss')]) {
-          const head = fs.readFileSync(path.join(root, 'src', rel), 'utf8').split('\n').slice(0, 5).join('\n');
-          ctx.expect(head, `${rel} lost the marker the guard hook reads`).toMatch(/omega:consumer-override: materialized by omega customize /);
-        }
-      },
-    },
+    for (const rel of [path.join('_includes', 'frontend', 'sections', 'footer.html'), path.join('assets', 'css', 'main.scss')]) {
+      const head = fs.readFileSync(path.join(root, 'src', rel), 'utf8').split('\n').slice(0, 5).join('\n');
+      assert.match(head, /omega:consumer-override: materialized by omega customize /, `${rel} lost the marker the guard hook reads`);
+    }
+  });
 
-    // ─── The css contract: a listed sheet is one the compile chain HONORS ────────
+  // ─── The css contract: a listed sheet is one the compile chain HONORS ────────
 
-    {
-      name: 'every css entry the map offers actually wins when materialized — proved by a real compile',
-      run: async (ctx) => {
-        const root = consumer(ctx);
-        const entries = mapFor(root).filter((entry) => entry.kind === 'css');
+  test('every css entry the map offers actually wins when materialized, proved by a real compile', async (t) => {
+    const root = consumer();
+    const entries = mapFor(root).filter((entry) => entry.kind === 'css');
 
-        ctx.expect(entries.length, 'the lane is not empty').toBeTruthy();
+    assert.ok(entries.length, 'the lane is not empty');
 
-        for (const entry of entries) {
-          await runIn(ctx, root, { _: ['customize', entry.path] });
-          fs.appendFileSync(path.join(root, 'src', entry.path), `\n.shadow-proof-${entry.path.replace(/\W/g, '-')} { color: red; }\n`);
-        }
+    for (const entry of entries) {
+      await runIn(t, root, { _: ['customize', entry.path] });
+      fs.appendFileSync(path.join(root, 'src', entry.path), `\n.shadow-proof-${entry.path.replace(/\W/g, '-')} { color: red; }\n`);
+    }
 
-        const css = await compileCss(ctx, root);
-        for (const entry of entries) {
-          ctx.expect(css.includes(`.shadow-proof-${entry.path.replace(/\W/g, '-')}`), `${entry.path}: the consumer's copy reached the compiled output`).toBeTruthy();
-        }
-      },
-    },
+    const css = await compileCss(root);
+    for (const entry of entries) {
+      assert.ok(css.includes(`.shadow-proof-${entry.path.replace(/\W/g, '-')}`), `${entry.path}: the consumer's copy reached the compiled output`);
+    }
+  });
 
-    {
-      name: 'unreachable partials are NOT listed — a consumer copy of one never loads',
-      run: async (ctx) => {
-        const root = consumer(ctx);
-        const entries = mapFor(root).filter((entry) => entry.kind === 'css');
+  test('unreachable partials are NOT listed: a consumer copy of one never loads', async () => {
+    const root = consumer();
+    const entries = mapFor(root).filter((entry) => entry.kind === 'css');
 
-        // The reason the lane is narrow: bare relative @use/@import inside a theme
-        // sheet resolves against the IMPORTING file before any loadPath, so a
-        // consumer copy of a partial is dead weight. Offering it would be a lie.
-        ctx.expect(entries.every((entry) => !entry.path.split('/').some((segment) => segment.startsWith('_'))), 'no partials in the map').toBeTruthy();
-        // …and #624 narrows it to ONE: a page or layout sheet is never shadowed —
-        // every layer's loads — so materializing one would DUPLICATE its rules, not
-        // replace them. The map offers only what a consumer copy takes over.
-        ctx.expect(entries.every((entry) => entry.path === 'assets/css/main.scss'), 'main.scss is the only sheet sass resolves by layer').toBeTruthy();
-        ctx.expect(materializeOverride({ path: 'assets/css/base/_utilities.scss', consumerDir: path.join(root, 'src') }).status, 'and the verb refuses to write one').toBe('unknown');
+    // The reason the lane is narrow: bare relative @use/@import inside a theme
+    // sheet resolves against the IMPORTING file before any loadPath, so a
+    // consumer copy of a partial is dead weight. Offering it would be a lie.
+    assert.ok(entries.every((entry) => !entry.path.split('/').some((segment) => segment.startsWith('_'))), 'no partials in the map');
+    // And only ONE sheet: a page or layout sheet is never shadowed (every layer's
+    // loads), so materializing one would DUPLICATE its rules, not replace them.
+    // The map offers only what a consumer copy takes over.
+    assert.ok(entries.every((entry) => entry.path === 'assets/css/main.scss'), 'main.scss is the only sheet sass resolves by layer');
+    assert.strictEqual(materializeOverride({ path: 'assets/css/base/_utilities.scss', consumerDir: path.join(root, 'src') }).status, 'unknown', 'and the verb refuses to write one');
 
-        const utilities = path.join(root, 'src', 'assets', 'css', 'base', '_utilities.scss');
-        fs.mkdirSync(path.dirname(utilities), { recursive: true });
-        fs.writeFileSync(utilities, '.hand-rolled-partial-shadow { color: red; }\n');
+    const utilities = path.join(root, 'src', 'assets', 'css', 'base', '_utilities.scss');
+    fs.mkdirSync(path.dirname(utilities), { recursive: true });
+    fs.writeFileSync(utilities, '.hand-rolled-partial-shadow { color: red; }\n');
 
-        ctx.expect(!(await compileCss(ctx, root)).includes('.hand-rolled-partial-shadow'), 'a hand-placed partial shadow is dead — exactly what the map refuses to promise').toBeTruthy();
-      },
-    },
+    assert.ok(!(await compileCss(root)).includes('.hand-rolled-partial-shadow'), 'a hand-placed partial shadow is dead: exactly what the map refuses to promise');
+  });
 
-    {
-      name: 'a section asset file says what section resolution actually does',
-      run: async (ctx) => {
-        const root = consumer(ctx);
-        const scss = mapFor(root).find((entry) => entry.kind === 'section' && entry.path.endsWith('section.scss'));
+  test('a section asset file says what section resolution actually does', async (t) => {
+    const root = consumer();
+    const scss = mapFor(root).find((entry) => entry.kind === 'section' && entry.path.endsWith('section.scss'));
 
-        const output = await runIn(ctx, root, { _: ['customize', scss.path] });
-        const written = fs.readFileSync(path.join(root, 'src', scss.path), 'utf8');
+    const output = await runIn(t, root, { _: ['customize', scss.path] });
+    const written = fs.readFileSync(path.join(root, 'src', scss.path), 'utf8');
 
-        ctx.expect(written, 'the header warns that markup and assets travel together').toMatch(/Sections resolve per ENTRY/);
-        ctx.expect(output, 'and so does the command').toMatch(/shadow the entry's section\.html too, or declare `inherit`/i);
-      },
-    },
+    assert.match(written, /Sections resolve per ENTRY/, 'the header warns that markup and assets travel together');
+    assert.match(output, /shadow the entry's section\.html too, or declare `inherit`/i, 'and so does the command');
+  });
 
-    {
-      name: 'materializing twice never overwrites — the second run says it exists and stops',
-      run: async (ctx) => {
-        const root = consumer(ctx);
-        const target = path.join(root, 'src', BASE_FOOTER);
+  test('materializing twice never overwrites: the second run says it exists and stops', async (t) => {
+    const root = consumer();
+    const target = path.join(root, 'src', BASE_FOOTER);
 
-        await runIn(ctx, root, { _: ['customize', BASE_FOOTER] });
-        fs.writeFileSync(target, '<footer>my edits</footer>');
-        const output = await runIn(ctx, root, { _: ['customize', BASE_FOOTER] });
+    await runIn(t, root, { _: ['customize', BASE_FOOTER] });
+    fs.writeFileSync(target, '<footer>my edits</footer>');
+    const output = await runIn(t, root, { _: ['customize', BASE_FOOTER] });
 
-        ctx.expect(fs.readFileSync(target, 'utf8'), 'the consumer\'s work survives').toBe('<footer>my edits</footer>');
-        ctx.expect(output).toMatch(/Nothing to do — you already shadow _includes\/frontend\/sections\/footer\.html/);
-      },
-    },
+    assert.strictEqual(fs.readFileSync(target, 'utf8'), '<footer>my edits</footer>', 'the consumer\'s work survives');
+    assert.match(output, /Nothing to do \u2014 you already shadow _includes\/frontend\/sections\/footer\.html/);
+  });
 
-    {
-      name: 'materializeOverride reports an unknown path instead of writing one',
-      run: (ctx) => {
-        const root = consumer(ctx);
-        const result = materializeOverride({ path: '_includes/nope/not-a-file.html', consumerDir: path.join(root, 'src') });
+  test('materializeOverride reports an unknown path instead of writing one', () => {
+    const root = consumer();
+    const result = materializeOverride({ path: '_includes/nope/not-a-file.html', consumerDir: path.join(root, 'src') });
 
-        ctx.expect(result.status).toBe('unknown');
-        ctx.expect(fs.existsSync(path.join(root, 'src', '_includes', 'nope')), 'nothing is created for a miss').toBe(false);
-      },
-    },
+    assert.strictEqual(result.status, 'unknown');
+    assert.strictEqual(fs.existsSync(path.join(root, 'src', '_includes', 'nope')), false, 'nothing is created for a miss');
+  });
 
-    {
-      name: 'a page URL still routes to the page lane — the file lane never swallows it',
-      run: async (ctx) => {
-        const root = consumer(ctx);
+  test('a page URL still routes to the page lane: the file lane never swallows it', async (t) => {
+    const root = consumer();
 
-        const output = await runIn(ctx, root, { _: ['customize', '/pricing'] });
+    const output = await runIn(t, root, { _: ['customize', '/pricing'] });
 
-        ctx.expect(output, 'the URL materialized a page, not a shadow file').toMatch(/(Materialized|Copied) src\/pages\//);
-      },
-    },
-  ],
+    assert.match(output, /(Materialized|Copied) src\/pages\//, 'the URL materialized a page, not a shadow file');
+  });
 });

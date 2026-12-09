@@ -18,23 +18,23 @@
  * `&lt;200ms` keeps rendering `<200ms`, and the filter stays idempotent.
  */
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 const { registerLiquid } = require('@omega.js/template-kit');
 const { resolveFontAwesomeRoots } = require('@omega.js/devkit/icons');
 
 const { registerSectionTags } = require('../src/sections.js');
 
-const PKG = path.resolve(__dirname, '..');
-const BASE = path.join(PKG, 'themes', 'base');
-const CORE_ICONS = path.join(PKG, 'core', 'icons');
+const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
+const CORE_ICONS = path.join(CORE_DIR, 'icons');
 
 /** Fresh engine over the real base layer, wired like src/engine.js does. */
 function makeEngine() {
   const warnings = [];
   const engine = new Liquid();
   const fa = resolveFontAwesomeRoots();
-  registerSectionTags(engine, { baseDirs: [BASE], warn: (message) => warnings.push(message) });
+  registerSectionTags(engine, { baseDirs: [BASE_THEME], warn: (message) => warnings.push(message) });
   registerLiquid(engine, {
     icons: {
       fontAwesomeDirs: [CORE_ICONS, ...fa.svgsDirs],
@@ -69,68 +69,48 @@ const VALUE_SLOTS = [
   ],
 ];
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'sections-value-escaping',
-  tests: [
-    ...(() => {
-      const cases = [];
-      for (const [name, slot, body] of VALUE_SLOTS) {
-        cases.push({
-          name: `#580: ${name} escapes its ${slot} — a literal < never opens a tag`,
-          run: async (ctx) => {
-            const { engine, warnings } = makeEngine();
-            const html = await engine.parseAndRender(`{% section "${name}" %}\n${body}{% endsection %}`, {});
+describe('sections-value-escaping', () => {
+  for (const [name, slot, body] of VALUE_SLOTS) {
+    test(`#580: ${name} escapes its ${slot}: a literal < never opens a tag`, async () => {
+      const { engine, warnings } = makeEngine();
+      const html = await engine.parseAndRender(`{% section "${name}" %}\n${body}{% endsection %}`, {});
 
-            ctx.expect(html.includes('&lt;'), 'the authored < ships as an entity').toBeTruthy();
-            ctx.expect(!/<(?:200ms|5 |1s|target>|2017|38s|accent>|inc>|trimmed>)/.test(html), 'and never as an open tag the minifier can eat').toBeTruthy();
-            ctx.expect(warnings, 'the audited args are all declared').toEqual([]);
-          },
-        });
-      }
-      return cases;
-    })(),
+      assert.ok(html.includes('&lt;'), 'the authored < ships as an entity');
+      assert.ok(!/<(?:200ms|5 |1s|target>|2017|38s|accent>|inc>|trimmed>)/.test(html), 'and never as an open tag the minifier can eat');
+      assert.deepStrictEqual(warnings, [], 'the audited args are all declared');
+    });
+  }
 
-    {
-      name: '#580: the price card feature list escapes its catalog value too',
-      run: async (ctx) => {
-        const { engine } = makeEngine();
-        const html = await engine.parseAndRender(
-          '{% component "pricing/features" %}\nfeatures:\n  - name: "Latency"\n    value: "<200ms"\n{% endcomponent %}',
-          {},
-        );
+  test('#580: the price card feature list escapes its catalog value too', async () => {
+    const { engine } = makeEngine();
+    const html = await engine.parseAndRender(
+      '{% component "pricing/features" %}\nfeatures:\n  - name: "Latency"\n    value: "<200ms"\n{% endcomponent %}',
+      {},
+    );
 
-        ctx.expect(html.includes('&lt;200ms'), 'the catalog value ships as an entity').toBeTruthy();
-        ctx.expect(!html.includes('<200ms'), 'and never opens a tag').toBeTruthy();
-      },
-    },
+    assert.ok(html.includes('&lt;200ms'), 'the catalog value ships as an entity');
+    assert.ok(!html.includes('<200ms'), 'and never opens a tag');
+  });
 
-    {
-      name: '#580: an already-escaped value is not double-escaped — the brand workaround keeps rendering',
-      run: async (ctx) => {
-        const { engine } = makeEngine();
-        const html = await engine.parseAndRender(
-          '{% section "marketing/stats" %}\nitems:\n  - number: "&lt;200ms"\n    label: "Median response"\n{% endsection %}',
-          {},
-        );
+  test('#580: an already-escaped value is not double-escaped: the brand workaround keeps rendering', async () => {
+    const { engine } = makeEngine();
+    const html = await engine.parseAndRender(
+      '{% section "marketing/stats" %}\nitems:\n  - number: "&lt;200ms"\n    label: "Median response"\n{% endsection %}',
+      {},
+    );
 
-        ctx.expect(html.includes('>&lt;200ms<'), 'escape_once leaves the entity alone').toBeTruthy();
-        ctx.expect(!html.includes('&amp;lt;'), 'no second pass over the ampersand').toBeTruthy();
-      },
-    },
+    assert.ok(html.includes('>&lt;200ms<'), 'escape_once leaves the entity alone');
+    assert.ok(!html.includes('&amp;lt;'), 'no second pass over the ampersand');
+  });
 
-    {
-      name: '#580: prose args keep their authored markup — the <em> lane is untouched',
-      run: async (ctx) => {
-        const { engine } = makeEngine();
-        const html = await engine.parseAndRender(
-          '{% section "marketing/stats" %}\nitems:\n  - number: "99.98%"\n    label: "Uptime <em>always</em>"\n{% endsection %}',
-          {},
-        );
+  test('#580: prose args keep their authored markup: the <em> lane is untouched', async () => {
+    const { engine } = makeEngine();
+    const html = await engine.parseAndRender(
+      '{% section "marketing/stats" %}\nitems:\n  - number: "99.98%"\n    label: "Uptime <em>always</em>"\n{% endsection %}',
+      {},
+    );
 
-        ctx.expect(html.includes('Uptime <em>always</em>'), 'a prose label still renders its markup').toBeTruthy();
-        ctx.expect(html.includes('>99.98%<'), 'while a value with nothing to escape is byte-identical').toBeTruthy();
-      },
-    },
-  ],
+    assert.ok(html.includes('Uptime <em>always</em>'), 'a prose label still renders its markup');
+    assert.ok(html.includes('>99.98%<'), 'while a value with nothing to escape is byte-identical');
+  });
 });

@@ -10,16 +10,11 @@
  * real registry.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, withEnv, writeTree } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv, applyEnv, writeTree } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
 const { loadEnv, reloadEnv, resolveEnvChain, loadEnvChain, loadEnvRoots, composeTargetEnv, artifactEnvValues, ENV_ENVIRONMENTS, envEnvironment } = require('../src/index.js');
 const { inHome } = require('./_machine-home.js');
-
-// The env keys the case's load set go when the case ends.
-function clearKeysAfter(t, envKeys) {
-  t.after(() => envKeys.forEach((key) => delete process.env[key]));
-}
 
 // A fixture whose company is on this machine: the tree, a machine home of its
 // own, and the registry line the parent brand's own run would have written,
@@ -39,10 +34,6 @@ function companyFixture(name, files) {
 
 const GA_KEYS = ['GOOGLE_ANALYTICS_SECRET', 'GOOGLE_ANALYTICS_SECRET_EXTENSION', 'GOOGLE_ANALYTICS_SECRET_BACKEND'];
 
-function clearGaKeys() {
-  GA_KEYS.forEach((key) => delete process.env[key]);
-}
-
 // ─── reloadEnv: a delivered name inherits its SOURCE key's ownership (#724) ───
 
 // A rename CONSUMES its source key, so after the boot load nothing can see that
@@ -55,11 +46,9 @@ function clearGaKeys() {
 // real `export GOOGLE_ANALYTICS_SECRET_WEB=…` would be. Each case re-sets it
 // because delivery consumed it, the way the shell still holds it.
 const WEB_SOURCE_KEY = 'GOOGLE_ANALYTICS_SECRET_WEB';
-process.env[WEB_SOURCE_KEY] = 'shell-web-stream';
+after(applyEnv({ [WEB_SOURCE_KEY]: 'shell-web-stream' }));
 
 describe('env', () => {
-  after(() => { delete process.env[WEB_SOURCE_KEY]; });
-
   // ─── Full cascade ───
   test('local in a brand with a company: shell > local .env > brand .env > company .env', (t) => inHome(companyFixture('env-full', {
     'parent/config/omega.json5': `{ brand: { id: 'acme-co', name: 'Acme Co' }, company: { id: 'self' } }`,
@@ -68,12 +57,10 @@ describe('env', () => {
     'brand/.env': 'ENVT1_A=brand\nENVT1_B=brand\nENVT1_S=brand\n',
     'brand/targets/site/.env': 'ENVT1_A=local\nENVT1_S=local\n',
   }), ({ root }) => {
-    clearKeysAfter(t, ['ENVT1_A', 'ENVT1_B', 'ENVT1_C', 'ENVT1_S']);
+    t.after(applyEnv({ ENVT1_A: undefined, ENVT1_B: undefined, ENVT1_C: undefined, ENVT1_S: 'shell' }));
 
     const brandRoot = path.join(root, 'brand');
     const companyRoot = path.join(root, 'parent', 'company');
-
-    process.env.ENVT1_S = 'shell';
 
     const { chain, loaded } = loadEnv(path.join(brandRoot, 'targets', 'site'));
 
@@ -96,7 +83,7 @@ describe('env', () => {
       'brand/.env': 'ENVT2_X=brand\nENVT2_Y=brand\n',
       'brand/targets/backend/functions/.env': 'ENVT2_X=functions\n',
     }, 'omega-config-env-functions-');
-    clearKeysAfter(t, ['ENVT2_X', 'ENVT2_Y']);
+    t.after(applyEnv(['ENVT2_X', 'ENVT2_Y']));
 
     const functionsDir = path.join(root, 'brand', 'targets', 'backend', 'functions');
     const { chain, loaded } = loadEnv(functionsDir);
@@ -122,7 +109,7 @@ describe('env', () => {
       'brand/.env': 'ENVT2D_X=brand\nENVT2D_Y=brand\n',
       'brand/targets/backend/dist/.env': 'ENVT2D_X=dist\n',
     }, 'omega-config-env-dist-');
-    clearKeysAfter(t, ['ENVT2D_X', 'ENVT2D_Y']);
+    t.after(applyEnv(['ENVT2D_X', 'ENVT2D_Y']));
 
     const distDir = path.join(root, 'brand', 'targets', 'backend', 'dist');
     const { chain, loaded } = loadEnv(distDir);
@@ -142,7 +129,7 @@ describe('env', () => {
       'proj/.env': 'ENVT3_X=local\n',
       'bare/README.md': 'no env here',
     }, 'omega-config-env-standalone-');
-    clearKeysAfter(t, ['ENVT3_X']);
+    t.after(applyEnv(['ENVT3_X']));
 
     const withEnv = loadEnv(path.join(root, 'proj'));
     assert.strictEqual(withEnv.chain.brand, null);
@@ -160,7 +147,7 @@ describe('env', () => {
     'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
     'brand/.env': 'ENVT4_B=brand\n',
   }), ({ root }) => {
-    clearKeysAfter(t, ['ENVT4_B', 'ENVT4_C']);
+    t.after(applyEnv(['ENVT4_B', 'ENVT4_C']));
 
     const brandRoot = path.join(root, 'brand');
     const companyRoot = path.join(root, 'parent', 'company');
@@ -181,7 +168,7 @@ describe('env', () => {
       'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'ghost-env-co' } }`,
       'brand/targets/site/.env': 'ENVT5_X=local\n',
     }, 'omega-config-env-company-missing-');
-    clearKeysAfter(t, ['ENVT5_X']);
+    t.after(applyEnv(['ENVT5_X']));
 
     const { chain, loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'));
 
@@ -195,7 +182,7 @@ describe('env', () => {
     'brand/config/omega.json5': `{ brand: { id: 'acme' }, company: { id: 'acme-co' } }`,
     'brand/targets/site/.env': 'ENVT5B_X=local\n',
   }), ({ root }) => {
-    clearKeysAfter(t, ['ENVT5B_X']);
+    t.after(applyEnv(['ENVT5B_X']));
 
     const { chain, loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'));
 
@@ -210,9 +197,7 @@ describe('env', () => {
       'one/.env': 'ENVT6_X=one\nENVT6_S=one\n',
       'two/.env': 'ENVT6_X=two\nENVT6_Y=two\n',
     }, 'omega-config-env-chain-');
-    clearKeysAfter(t, ['ENVT6_X', 'ENVT6_Y', 'ENVT6_S']);
-
-    process.env.ENVT6_S = 'shell';
+    t.after(applyEnv({ ENVT6_X: undefined, ENVT6_Y: undefined, ENVT6_S: 'shell' }));
 
     const loaded = loadEnvChain([
       path.join(root, 'one', '.env'),
@@ -236,7 +221,7 @@ describe('env', () => {
       'company/.env': 'ENVT16_X=company\nENVT16_Y=company\nENVT16_Z=company\n',
       'company/.env.production': 'ENVT16_Z=company-production\n',
     }, 'omega-config-env-roots-');
-    clearKeysAfter(t, ['ENVT16_X', 'ENVT16_Y', 'ENVT16_Z']);
+    t.after(applyEnv(['ENVT16_X', 'ENVT16_Y', 'ENVT16_Z']));
 
     const loaded = loadEnvRoots(
       [path.join(root, 'brand'), null, path.join(root, 'company')],
@@ -261,7 +246,7 @@ describe('env', () => {
       'brand/.env': 'ENVT7_X=brand\n',
       'brand/targets/site/.env': 'ENVT7_X=local\n',
     }, 'omega-config-env-resolve-only-');
-    clearKeysAfter(t, ['ENVT7_X']);
+    t.after(applyEnv(['ENVT7_X']));
 
     const chain = resolveEnvChain(path.join(root, 'brand', 'targets', 'site'));
 
@@ -276,9 +261,7 @@ describe('env', () => {
       'brand/.env': 'ENVT9_A=brand-real\nENVT9_B=brand-real\nENVT9_S=brand-real\n',
       'brand/targets/site/.env': 'ENVT9_A=\nENVT9_B=""\nENVT9_S=""\nENVT9_ONLY=""\n',
     }, 'omega-config-env-empty-');
-    clearKeysAfter(t, ['ENVT9_A', 'ENVT9_B', 'ENVT9_S', 'ENVT9_ONLY']);
-
-    process.env.ENVT9_S = '';
+    t.after(applyEnv({ ENVT9_A: undefined, ENVT9_B: undefined, ENVT9_S: '', ENVT9_ONLY: undefined }));
 
     loadEnv(path.join(root, 'brand', 'targets', 'site'));
 
@@ -465,8 +448,7 @@ describe('env', () => {
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'GOOGLE_ANALYTICS_SECRET_EXTENSION=ext-stream\n',
     }, 'omega-config-env-deliver-load-');
-    clearKeysAfter(t, GA_KEYS);
-    clearGaKeys();
+    t.after(applyEnv(GA_KEYS));
 
     loadEnv(path.join(root, 'brand', 'targets', 'extension'), { target: 'extension' });
 
@@ -479,10 +461,8 @@ describe('env', () => {
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'GOOGLE_ANALYTICS_SECRET_EXTENSION=ext-stream\n',
     }, 'omega-config-env-deliver-explicit-');
-    clearKeysAfter(t, GA_KEYS);
-    clearGaKeys();
-
-    process.env.GOOGLE_ANALYTICS_SECRET = 'shell-secret';
+    t.after(applyEnv(GA_KEYS));
+    t.after(applyEnv({ GOOGLE_ANALYTICS_SECRET: 'shell-secret' }));
     loadEnv(path.join(root, 'brand', 'targets', 'extension'), { target: 'extension' });
 
     assert.strictEqual(process.env.GOOGLE_ANALYTICS_SECRET, 'shell-secret', 'an explicit answer is never overridden');
@@ -493,8 +473,7 @@ describe('env', () => {
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'GOOGLE_ANALYTICS_SECRET_EXTENSION=ext-stream\n',
     }, 'omega-config-env-deliver-none-');
-    clearKeysAfter(t, GA_KEYS);
-    clearGaKeys();
+    t.after(applyEnv(GA_KEYS));
 
     loadEnv(path.join(root, 'brand', 'targets', 'extension'));
 
@@ -524,10 +503,8 @@ describe('env', () => {
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ENVT17_X=brand\n',
     }, 'omega-config-env-deliver-reload-shell-');
-    clearKeysAfter(t, [...GA_KEYS, WEB_SOURCE_KEY, 'ENVT17_X']);
-    clearGaKeys();
-
-    process.env[WEB_SOURCE_KEY] = 'shell-web-stream';
+    t.after(applyEnv([...GA_KEYS, 'ENVT17_X']));
+    t.after(applyEnv({ [WEB_SOURCE_KEY]: 'shell-web-stream' }));
     const websiteDir = path.join(root, 'brand', 'targets', 'website');
 
     loadEnv(websiteDir, { target: 'web' });
@@ -543,10 +520,8 @@ describe('env', () => {
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': `${WEB_SOURCE_KEY}=file-web-stream\n`,
     }, 'omega-config-env-deliver-reload-shell-vs-file-');
-    clearKeysAfter(t, [...GA_KEYS, WEB_SOURCE_KEY]);
-    clearGaKeys();
-
-    process.env[WEB_SOURCE_KEY] = 'shell-web-stream';
+    t.after(applyEnv(GA_KEYS));
+    t.after(applyEnv({ [WEB_SOURCE_KEY]: 'shell-web-stream' }));
     const websiteDir = path.join(root, 'brand', 'targets', 'website');
 
     loadEnv(websiteDir, { target: 'web' });
@@ -599,7 +574,7 @@ describe('env', () => {
     'brand/targets/site/.env': 'ENVO1_L=local\n',
     'brand/targets/site/.env.development': 'ENVO1_L=local-dev\n',
   }), ({ root }) => {
-    clearKeysAfter(t, ['ENVO1_C', 'ENVO1_B', 'ENVO1_L']);
+    t.after(applyEnv(['ENVO1_C', 'ENVO1_B', 'ENVO1_L']));
 
     const brandRoot = path.join(root, 'brand');
 
@@ -625,7 +600,7 @@ describe('env', () => {
       'brand/.env.production': 'ENVO2_K=production\n',
       'brand/.env.testing': 'ENVO2_K=testing\n',
     }, 'omega-config-env-overlay-other-');
-    clearKeysAfter(t, ['ENVO2_K']);
+    t.after(applyEnv(['ENVO2_K']));
 
     const { loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'), { environment: 'development' });
 
@@ -638,7 +613,7 @@ describe('env', () => {
       'brand/config/omega.json5': `{ brand: { id: 'acme' } }`,
       'brand/.env': 'ENVO3_K=base\n',
     }, 'omega-config-env-overlay-absent-');
-    clearKeysAfter(t, ['ENVO3_K']);
+    t.after(applyEnv(['ENVO3_K']));
 
     const { chain, loaded } = loadEnv(path.join(root, 'brand', 'targets', 'site'), { environment: 'development' });
 

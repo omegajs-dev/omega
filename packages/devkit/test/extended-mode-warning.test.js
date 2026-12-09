@@ -29,6 +29,10 @@ describe('extended-mode-warning', () => {
     assert.deepStrictEqual(makeExtendedModeWarning([]), [HEADLINE]);
   });
 
+  test('with no lines passed, the one generic detail line follows the headline', () => {
+    assert.deepStrictEqual(makeExtendedModeWarning(), [HEADLINE, 'Suites call REAL external services instead of skipping them.']);
+  });
+
   test('every framework gets the SAME headline, whatever it passes', () => {
     const web = makeExtendedModeWarning(['web detail']);
     const backend = makeExtendedModeWarning(['backend detail one', 'backend detail two']);

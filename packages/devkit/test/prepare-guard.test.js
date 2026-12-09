@@ -12,8 +12,7 @@
 // `scripts.prepare` on every build.
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, runOk, describeRun, withEnv, captureConsole } = require('@omega.js/devkit/test');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
+const { describe, test, mkTmp, run, runOk, describeRun, withEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 

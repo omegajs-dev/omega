@@ -25,13 +25,14 @@
  * one arbitrary term.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 
 const { configureOmega } = require('../src/index.js');
+const { WEB } = require('./lib/web-target.js');
 
-const DEFAULTS = path.join(__dirname, '..', 'defaults');
+const DEFAULTS = path.join(WEB, 'defaults');
 const BARE = path.join(__dirname, 'fixtures', 'bare-site');
 const SITE_DATA = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
@@ -76,9 +77,8 @@ function stubConfig() {
 
 // The real packaged defaults over a consumer that claims `/` — so the index
 // default's gate is SHUT and every other default's gate is open.
-function templates(t, siteData) {
-  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-gate-'));
-  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+function templates(siteData) {
+  const out = mkTmp('omega-gate-');
 
   const config = stubConfig();
   configureOmega(config, {
@@ -91,8 +91,8 @@ function templates(t, siteData) {
   return config.templates;
 }
 
-function gates(t) {
-  return new Map(templates(t).map((entry) => [entry.virtual, entry.data]));
+function gates() {
+  return new Map(templates().map((entry) => [entry.virtual, entry.data]));
 }
 
 const excludeGate = (data) => data.eleventyComputed.eleventyExcludeFromCollections;
@@ -106,101 +106,82 @@ const EXCLUDES = /^eleventyExcludeFromCollections:\s*true\s*$/m;
 const PAGINATES = /^pagination:/m;
 const ALIAS = /^\s+alias:/m;
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'collections-gate',
-  tests: [
-    {
-      name: 'every paginated default spells eleventyExcludeFromCollections in its own frontmatter',
-      run: (ctx) => {
-        // defaults/ is the WHOLE set of templates the render gate covers (the engine
-        // registers default pages and the showcase; themes ship layouts and
-        // sections, never page templates).
-        const paginated = templateFiles(DEFAULTS)
-          .map((file) => ({ rel: path.relative(DEFAULTS, file).split(path.sep).join('/'), frontmatter: frontmatterOf(fs.readFileSync(file, 'utf8')) }))
-          .filter((entry) => entry.frontmatter && PAGINATES.test(entry.frontmatter));
+describe('collections-gate', () => {
+  test('every paginated default spells eleventyExcludeFromCollections in its own frontmatter', () => {
+    // defaults/ is the WHOLE set of templates the render gate covers (the engine
+    // registers default pages and the showcase; themes ship layouts and
+    // sections, never page templates).
+    const paginated = templateFiles(DEFAULTS)
+      .map((file) => ({ rel: path.relative(DEFAULTS, file).split(path.sep).join('/'), frontmatter: frontmatterOf(fs.readFileSync(file, 'utf8')) }))
+      .filter((entry) => entry.frontmatter && PAGINATES.test(entry.frontmatter));
 
-        const offenders = paginated.filter((entry) => !LISTING_DEFAULTS.includes(entry.rel) && !EXCLUDES.test(entry.frontmatter));
-        ctx.expect(offenders.map((entry) => entry.rel), 'Eleventy reads eleventyExcludeFromCollections off RAW frontmatter when it expands pagination, '
-          + 'so the render gate\'s computed value never reaches a paginated template — every one of them must '
-          + 'carry the literal `eleventyExcludeFromCollections: true`, or its generated pages land in the '
-          + 'collections a suppressed page must stay out of').toEqual([]);
-      },
-    },
+    const offenders = paginated.filter((entry) => !LISTING_DEFAULTS.includes(entry.rel) && !EXCLUDES.test(entry.frontmatter));
+    assert.deepStrictEqual(offenders.map((entry) => entry.rel), [], 'Eleventy reads eleventyExcludeFromCollections off RAW frontmatter when it expands pagination, '
+      + 'so the render gate\'s computed value never reaches a paginated template: every one of them must '
+      + 'carry the literal `eleventyExcludeFromCollections: true`, or its generated pages land in the '
+      + 'collections a suppressed page must stay out of');
+  });
 
-    {
-      name: '#564: the canonical listing is the ONE exemption, and it is not an alias generator',
-      run: (ctx) => {
-        const listings = LISTING_DEFAULTS.map((rel) => ({ rel, frontmatter: frontmatterOf(fs.readFileSync(path.join(DEFAULTS, rel), 'utf8')) }));
+  test('#564: the canonical listing is the ONE exemption, and it is not an alias generator', () => {
+    const listings = LISTING_DEFAULTS.map((rel) => ({ rel, frontmatter: frontmatterOf(fs.readFileSync(path.join(DEFAULTS, rel), 'utf8')) }));
 
-        for (const entry of listings) {
-          ctx.expect(PAGINATES.test(entry.frontmatter), `${entry.rel} paginates`).toBeTruthy();
-          ctx.expect(!ALIAS.test(entry.frontmatter), `${entry.rel} must paginate a LISTING, not one page per term — an alias generator's page 0 is one arbitrary term, `
-            + 'and putting that in the sitemap while its siblings stay out is exactly the disagreement #564 reports').toBeTruthy();
-          ctx.expect(!EXCLUDES.test(entry.frontmatter), `${entry.rel} must NOT exclude itself from collections: its page 1 is the canonical listing URL, and a page `
-            + 'cannot be in sitemap.xml if it is not in the walk sitemap.xml reads (#564)').toBeTruthy();
-        }
-      },
-    },
+    for (const entry of listings) {
+      assert.ok(PAGINATES.test(entry.frontmatter), `${entry.rel} paginates`);
+      assert.ok(!ALIAS.test(entry.frontmatter), `${entry.rel} must paginate a LISTING, not one page per term: an alias generator's page 0 is one arbitrary term, `
+        + 'and putting that in the sitemap while its siblings stay out is exactly the disagreement #564 reports');
+      assert.ok(!EXCLUDES.test(entry.frontmatter), `${entry.rel} must NOT exclude itself from collections: its page 1 is the canonical listing URL, and a page `
+        + 'cannot be in sitemap.xml if it is not in the walk sitemap.xml reads (#564)');
+    }
+  });
 
-    {
-      name: 'every synthesized collection page spells it too',
-      run: (ctx) => {
-        // The dynamic pages (#207) are built as source strings, so the same
-        // invariant is a property of the GENERATOR: a listing or category page that
-        // lost the key would paginate its way into the sitemap and the page index.
-        const synthesized = templates(ctx, {
-          ...SITE_DATA,
-          collections: { docs: { field: 'doc.category' }, recipes: { field: 'recipe.cuisine', size: 3 } },
-        }).filter((entry) => entry.virtual.startsWith('omega-dynamic/'));
+  test('every synthesized collection page spells it too', () => {
+    // The dynamic pages are built as source strings, so the same invariant is a
+    // property of the GENERATOR: a listing or category page that lost the key
+    // would paginate its way into the sitemap and the page index.
+    const synthesized = templates({
+      ...SITE_DATA,
+      collections: { docs: { field: 'doc.category' }, recipes: { field: 'recipe.cuisine', size: 3 } },
+    }).filter((entry) => entry.virtual.startsWith('omega-dynamic/'));
 
-        ctx.expect(synthesized.map((entry) => entry.virtual), 'every declared collection generates its listing and its category pages').toEqual([
-          'omega-dynamic/docs/index.html',
-          'omega-dynamic/docs/categories.html',
-          'omega-dynamic/recipes/index.html',
-          'omega-dynamic/recipes/categories.html',
-        ]);
+    assert.deepStrictEqual(synthesized.map((entry) => entry.virtual), [
+      'omega-dynamic/docs/index.html',
+      'omega-dynamic/docs/categories.html',
+      'omega-dynamic/recipes/index.html',
+      'omega-dynamic/recipes/categories.html',
+    ], 'every declared collection generates its listing and its category pages');
 
-        for (const entry of synthesized) {
-          const frontmatter = frontmatterOf(entry.raw);
-          ctx.expect(PAGINATES.test(frontmatter), `${entry.virtual} paginates`).toBeTruthy();
+    for (const entry of synthesized) {
+      const frontmatter = frontmatterOf(entry.raw);
+      assert.ok(PAGINATES.test(frontmatter), `${entry.virtual} paginates`);
 
-          // The listing carries the blog listing's own exemption (#564); the
-          // category generator is an alias generator and keeps the key.
-          if (entry.virtual.endsWith('/index.html')) {
-            ctx.expect(!EXCLUDES.test(frontmatter), `${entry.virtual} is the collection's canonical listing — excluding it from collections is what kept `
-              + '/blog and /docs out of sitemap.xml (#564)').toBeTruthy();
-            continue;
-          }
+      // The listing carries the blog listing's own exemption; the
+      // category generator is an alias generator and keeps the key.
+      if (entry.virtual.endsWith('/index.html')) {
+        assert.ok(!EXCLUDES.test(frontmatter), `${entry.virtual} is the collection's canonical listing: excluding it from collections is what kept `
+          + '/blog and /docs out of sitemap.xml (#564)');
+        continue;
+      }
 
-          ctx.expect(EXCLUDES.test(frontmatter), `${entry.virtual} must carry the literal \`eleventyExcludeFromCollections: true\` — Eleventy reads it off `
-            + 'RAW frontmatter when it expands pagination, so a computed value never reaches a paginated template').toBeTruthy();
-        }
-      },
-    },
+      assert.ok(EXCLUDES.test(frontmatter), `${entry.virtual} must carry the literal \`eleventyExcludeFromCollections: true\`: Eleventy reads it off `
+        + 'RAW frontmatter when it expands pagination, so a computed value never reaches a paginated template');
+    }
+  });
 
-    {
-      name: 'an open gate passes the template\'s own eleventyExcludeFromCollections through verbatim',
-      run: (ctx) => {
-        const gate = gates(ctx).get('omega-defaults/about.md');
-        ctx.expect(gate, 'the about default page is registered').toBeTruthy();
+  test('an open gate passes the template\'s own eleventyExcludeFromCollections through verbatim', () => {
+    const gate = gates().get('omega-defaults/about.md');
+    assert.ok(gate, 'the about default page is registered');
 
-        ctx.expect(excludeGate(gate)({ eleventyExcludeFromCollections: undefined }), 'a page that never sets the key must not come out of the gate holding a value').toBe(undefined);
-        ctx.expect(excludeGate(gate)({ eleventyExcludeFromCollections: ['posts'] }), 'Eleventy also takes a list of collections to skip — narrowing the answer to a boolean rewrites it').toEqual(['posts']);
-      },
-    },
+    assert.strictEqual(excludeGate(gate)({ eleventyExcludeFromCollections: undefined }), undefined, 'a page that never sets the key must not come out of the gate holding a value');
+    assert.deepStrictEqual(excludeGate(gate)({ eleventyExcludeFromCollections: ['posts'] }), ['posts'], 'Eleventy also takes a list of collections to skip: narrowing the answer to a boolean rewrites it');
+  });
 
-    {
-      name: 'a shut gate keeps the page out of every collection',
-      run: (ctx) => {
-        // The bare fixture's own pages/index.html claims `/` — the framework index
-        // default steps aside.
-        const gate = gates(ctx).get('omega-defaults/index.md');
-        ctx.expect(gate, 'a suppressed default is still REGISTERED — the gate is a render-time answer').toBeTruthy();
+  test('a shut gate keeps the page out of every collection', () => {
+    // The bare fixture's own pages/index.html claims `/`: the framework index
+    // default steps aside.
+    const gate = gates().get('omega-defaults/index.md');
+    assert.ok(gate, 'a suppressed default is still REGISTERED: the gate is a render-time answer');
 
-        ctx.expect(excludeGate(gate)({ eleventyExcludeFromCollections: ['posts'] }), 'a page that writes no file belongs in no collection, whatever its frontmatter asked for').toBe(true);
-        ctx.expect(gate.eleventyComputed.permalink({ eleventyExcludeFromCollections: undefined }), 'and it writes no file').toBe(false);
-      },
-    },
-  ],
+    assert.strictEqual(excludeGate(gate)({ eleventyExcludeFromCollections: ['posts'] }), true, 'a page that writes no file belongs in no collection, whatever its frontmatter asked for');
+    assert.strictEqual(gate.eleventyComputed.permalink({ eleventyExcludeFromCollections: undefined }), false, 'and it writes no file');
+  });
 });

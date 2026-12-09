@@ -8,6 +8,7 @@
     subheadline: 'string',
     items: 'array',
     cta_button: 'object',
+    categories: { type: 'array', description: 'category slugs that have a page; a desk linking any other category page drops, and the band with it when none remain' },
   },
 
   defaults: {},

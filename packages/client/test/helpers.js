@@ -25,9 +25,10 @@ function getOmega() {
 
 // The suite hooks every file that pulls the helpers in wires as its own:
 // `createOmega` as its setup, `clearStorage` before each case, `disposeOmega` as its cleanup.
-async function createOmega() {
+// A suite that changes the page hands in a document of its own.
+async function createOmega(doc) {
   const { Omega } = await import('../src/index.js');
-  omega = new Omega();
+  omega = new Omega(doc);
 }
 
 function clearStorage() {

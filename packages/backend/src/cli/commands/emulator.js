@@ -531,8 +531,8 @@ function collectDescendantPids(rootPid) {
 class EmulatorCommand extends BaseCommand {
   async execute() {
     // Custom-server mode exports no Cloud Functions to emulate (#584)
-    if (refuseWhenCustom(this.main.firebaseProjectPath, 'emulator')) return;
-    if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'emulator', ['java', 'firebase'])) return;
+    if (refuseWhenCustom(this.main.firebaseProjectPath, 'emulator')) return 1;
+    if (refuseWhenToolsMissing(this.main.firebaseProjectPath, 'emulator', ['java', 'firebase'])) return 1;
 
     // The emulator IS the backend's dev leg under brand-root `omega dev`, so it
     // shares the dev-log lane with `omega serve` (they never run together — same

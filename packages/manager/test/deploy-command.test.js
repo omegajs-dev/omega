@@ -5,7 +5,7 @@
  * forwarding, filtering, and the stop-on-failure bail are asserted from what
  * actually got spawned.
  */
-const { describe, test, mkTmp, withEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -53,7 +53,7 @@ const composes = [];
 // Every brand takes the ONE lane now (#915), so every case here runs a delivery
 // and the delivery resolves a token: the fixture's, never the machine's `gh`
 // session.
-process.env.GH_TOKEN = 'fixture-token';
+after(applyEnv({ GH_TOKEN: 'fixture-token' }));
 
 // Recorded in the call log too, so WHEN a delivery happened is asserted in the
 // same sequence the spawns are: every target's scaffold composes its workflow
@@ -274,7 +274,7 @@ function readSequence(brand) {
   return readCalls(brand, { all: true }).map((entry) => (entry.argv.length > 0 ? `${entry.name}:${entry.argv[0]}` : entry.name));
 }
 
-/** Run the command from `cwd` with parsed options, restoring cwd + exitCode. */
+/** Run the command from `cwd` with parsed options, restoring cwd; answers the exit code the command returns. */
 async function runDeployCommand(cwd, options = {}) {
   manageCalls.length = 0;
   pushes.length = 0;
@@ -284,14 +284,12 @@ async function runDeployCommand(cwd, options = {}) {
   const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
   process.chdir(cwd);
   try {
-    await deployCommand({ _: ['deploy'], ...options });
-    return process.exitCode;
+    return await deployCommand({ _: ['deploy'], ...options });
   } finally {
     // The verb tees to <brandRoot>/logs/<verb>.log (#623) — release the writers
     // so the next case starts from an unpatched stdout.
     restoreTee();
     process.chdir(cwd0);
-    process.exitCode = undefined;
   }
 }
 

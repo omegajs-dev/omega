@@ -107,7 +107,7 @@ module.exports = async function (options) {
 
   if (!Object.keys(thresholds).length && maxLcp === null) {
     logger.log('Report only — pass --min-<category> (e.g. --min-performance=90) or --max-lcp=1300 to gate the exit code');
-    return results;
+    return;
   }
 
   const scoreFailures = evaluateScores(results, thresholds);
@@ -120,12 +120,10 @@ module.exports = async function (options) {
       logger.error(`${failure.page}: LCP ${formatMs(failure.value)} is over --max-lcp=${failure.max}`);
     }
     logger.error(`Audit FAILED — ${scoreFailures.length + lcpFailures.length} gate(s) missed`);
-    process.exitCode = 1;
-    return results;
+    return 1;
   }
 
   logger.log(`Audit passed — every armed gate is met across ${results.length} page(s)`);
-  return results;
 };
 
 /**

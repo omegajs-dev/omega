@@ -39,29 +39,21 @@ function makeContext(overrides = {}) {
   };
 }
 
-function clearToken() {
-  delete process.env.TIKTOK_ACCESS_TOKEN;
-}
-
 describe('tiktok-auth', () => {
   test('tiktok-auth: a token already in the environment is converged — nothing is asked or called', async () => {
     const context = makeContext({ tiktokExchange: () => { throw new Error('must not exchange'); } });
     assert.strictEqual(await withEnv({ TIKTOK_ACCESS_TOKEN: 'already-there' }, () => acquireTikTokToken(context, TIKTOK_PIXEL)), true);
   });
 
-  test('tiktok-auth: a headless run never prompts — it steps aside for the guidance', async () => {
-    delete process.env.TIKTOK_ACCESS_TOKEN;
+  test('tiktok-auth: a headless run never prompts — it steps aside for the guidance', async (t) => {
+    t.after(applyEnv(['TIKTOK_ACCESS_TOKEN']));
     const context = makeContext({ tiktokExchange: () => { throw new Error('must not exchange'); } });
-    try {
-      assert.strictEqual(await acquireTikTokToken(context, TIKTOK_PIXEL), false);
-      assert.strictEqual(process.env.TIKTOK_ACCESS_TOKEN, undefined);
-    } finally {
-      clearToken();
-    }
+    assert.strictEqual(await acquireTikTokToken(context, TIKTOK_PIXEL), false);
+    assert.strictEqual(process.env.TIKTOK_ACCESS_TOKEN, undefined);
   });
 
-  test('tiktok-auth: the one-pass authorization pastes the secret, walks the portal, and persists ONLY the token', async () => {
-    delete process.env.TIKTOK_ACCESS_TOKEN;
+  test('tiktok-auth: the one-pass authorization pastes the secret, walks the portal, and persists ONLY the token', async (t) => {
+    t.after(applyEnv(['TIKTOK_ACCESS_TOKEN']));
     const opened = [];
     const exchanged = [];
     const context = makeContext({
@@ -96,12 +88,11 @@ describe('tiktok-auth', () => {
       assert.strictEqual(process.env.TIKTOK_ACCESS_TOKEN, 'long-lived-token');
     } finally {
       tty.close();
-      clearToken();
     }
   });
 
-  test('tiktok-auth: an empty secret or auth code ends the pass with nothing written', async () => {
-    delete process.env.TIKTOK_ACCESS_TOKEN;
+  test('tiktok-auth: an empty secret or auth code ends the pass with nothing written', async (t) => {
+    t.after(applyEnv(['TIKTOK_ACCESS_TOKEN']));
     const context = makeContext({ tiktokExchange: () => { throw new Error('must not exchange'); } });
 
     const tty = openTtyPrompt();
@@ -118,12 +109,11 @@ describe('tiktok-auth', () => {
       assert.strictEqual(fs.existsSync(path.join(context.brandRoot, '.env')), false);
     } finally {
       tty.close();
-      clearToken();
     }
   });
 
   test('tiktok-auth: a failed exchange warns and writes nothing: the walk continues', async (t) => {
-    delete process.env.TIKTOK_ACCESS_TOKEN;
+    t.after(applyEnv(['TIKTOK_ACCESS_TOKEN']));
     const context = makeContext({
       tiktokExchange: async () => { throw new Error('TikTok API error (40002): invalid auth_code'); },
     });
@@ -146,12 +136,11 @@ describe('tiktok-auth', () => {
       assert.match(lines.join('\n'), /invalid auth_code/);
     } finally {
       tty.close();
-      clearToken();
     }
   });
 
-  test('tiktok-auth: no app id + headless → the pass ends, nothing asked and nothing landed', async () => {
-    delete process.env.TIKTOK_ACCESS_TOKEN;
+  test('tiktok-auth: no app id + headless → the pass ends, nothing asked and nothing landed', async (t) => {
+    t.after(applyEnv(['TIKTOK_ACCESS_TOKEN']));
     const context = makeContext({
       brandRoot: makeBrandRoot('{\n  brand: { id: "b" },\n  analytics: { providers: { tiktok: {} } },\n}\n'),
       tiktokExchange: () => { throw new Error('must not exchange'); },
@@ -167,11 +156,10 @@ describe('tiktok-auth', () => {
     assert.strictEqual(ok, false);
     // Nothing landed in config either — a headless run never prompts
     assert.doesNotMatch(readConfigSource(context.brandRoot), /appId/);
-    clearToken();
   });
 
-  test('tiktok-auth: a missing app id is ASKED for, lands in omega.json5, and the SAME pass mints the token', async () => {
-    delete process.env.TIKTOK_ACCESS_TOKEN;
+  test('tiktok-auth: a missing app id is ASKED for, lands in omega.json5, and the SAME pass mints the token', async (t) => {
+    t.after(applyEnv(['TIKTOK_ACCESS_TOKEN']));
     const opened = [];
     const exchanged = [];
     const context = makeContext({
@@ -206,7 +194,6 @@ describe('tiktok-auth', () => {
     } finally {
       setBrowserOpener(null);
       tty.close();
-      clearToken();
     }
   });
 

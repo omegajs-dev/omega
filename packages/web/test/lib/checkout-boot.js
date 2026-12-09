@@ -13,17 +13,17 @@
  * which is what makes the paint ORDER observable at all (#637).
  */
 const assert = require('node:assert');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
 const esbuild = require('esbuild');
+const { mkTmp } = require('@omega.js/web/test');
 const { User } = require('@omega.js/account');
 const { clientConfig } = require('@omega.js/config');
+const { CORE_DIR } = require('./web-target.js');
 
-const CORE_DIR = path.join(__dirname, '..', '..', 'core');
 const PAGE_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'index.js');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-checkout-boot-'));
+const BUNDLE_DIR = mkTmp('omega-checkout-boot-');
 const BUNDLE = path.join(BUNDLE_DIR, 'checkout.cjs');
 
 let building = null;
@@ -207,7 +207,7 @@ async function bootCheckout({ search = '?product=premium', product = SUBSCRIPTIO
 
   // One turn for the request, one for the paint that follows it. A caller
   // waiting out the page's own eligibility deadline passes its own ms.
-  const settle = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+  const settle = (ms = 5) => delay(ms);
 
   return {
     updates,

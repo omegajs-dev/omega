@@ -80,13 +80,11 @@ function machine(t, seed = PUBLISHED_INSTALLED) {
 async function omega(t, cwd, args) {
   calls.length = 0;
   const cwd0 = process.cwd();
-  const exitCode0 = process.exitCode;
-  t.after(() => { process.exitCode = exitCode0; });
   const lines = captureConsole(t, ['log', 'error']);
   process.chdir(cwd);
   try {
-    await new Main().process(parseArgv(args, { booleans: BOOLEAN_FLAGS }));
-    return { lines: lines.join('\n'), exitCode: process.exitCode };
+    const exitCode = await new Main().process(parseArgv(args, { booleans: BOOLEAN_FLAGS }));
+    return { lines: lines.join('\n'), exitCode };
   } finally {
     process.chdir(cwd0);
   }

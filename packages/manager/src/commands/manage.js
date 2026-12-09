@@ -2,8 +2,8 @@
  * `omega-manager manage`: run every service (or --service=<name>) against
  * the brand the cwd resolves into.
  *
- * Sets process.exitCode = 1 when any service errored so CI and scripts can
- * gate on it.
+ * Returns exit code 1 when any service errored so CI and scripts can gate on
+ * it.
  */
 const path = require('node:path');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
@@ -31,6 +31,6 @@ module.exports = async (options) => {
   });
 
   if (report.hasErrors) {
-    process.exitCode = 1;
+    return 1;
   }
 };

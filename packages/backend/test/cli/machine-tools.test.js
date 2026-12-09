@@ -49,7 +49,7 @@ async function withoutMachineTools(fn) {
   const lines = [];
   const methods = ['log', 'warn', 'error'];
   const originals = methods.map((method) => console[method]);
-  const saved = { path: process.env.PATH, exit: process.exit, exitCode: process.exitCode };
+  const saved = { path: process.env.PATH, exit: process.exit };
   const exits = [];
   let thrown = null;
   let exitCode;
@@ -62,15 +62,13 @@ async function withoutMachineTools(fn) {
     throw Object.assign(new Error('process.exit'), { exited: true });
   };
   try {
-    await fn();
+    exitCode = await fn();
   } catch (error) {
     if (!error.exited) thrown = error;
   } finally {
     methods.forEach((method, i) => { console[method] = originals[i]; });
-    exitCode = process.exitCode;
     process.env.PATH = saved.path;
     process.exit = saved.exit;
-    process.exitCode = saved.exitCode;
   }
   // A thrown error is exit 1 through the CLI router; an explicit exit wins
   const code = exits.length ? exits[exits.length - 1] : (thrown ? 1 : exitCode);

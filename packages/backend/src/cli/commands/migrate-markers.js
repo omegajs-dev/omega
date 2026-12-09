@@ -57,8 +57,7 @@ class MigrateMarkersCommand extends BaseCommand {
 
     if (!firebaseJSON) {
       this.ui.status('fail', chalk.red(`No firebase.json at ${projectDir} — run this from the target root.`));
-      process.exitCode = 1;
-      return;
+      return 1;
     }
 
     const converted = [

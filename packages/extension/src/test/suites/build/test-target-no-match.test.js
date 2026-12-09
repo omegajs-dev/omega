@@ -42,7 +42,7 @@ module.exports = defineCases({
           // Every spelling of a path target: bare, framework-scoped, project-scoped.
           for (const target of ['view/does-not-exist', 'extension:build/does-not-exist', 'project:does-not-exist']) {
             const result = selectFrom(dir, [target]);
-            ctx.expect(result.noMatch).toBe(target);
+            ctx.expect(result.unmatched).toEqual([target]);
             ctx.expect(result.files).toEqual([]);
           }
         } finally {
@@ -60,7 +60,7 @@ module.exports = defineCases({
           // a file: an empty project is still an exit-0 run.
           for (const targets of [[], ['project:']]) {
             const result = selectFrom(dir, targets);
-            ctx.expect(result.noMatch).toBe(null);
+            ctx.expect(result.unmatched).toEqual([]);
             ctx.expect(result.files).toEqual([]);
           }
         } finally {
@@ -75,7 +75,7 @@ module.exports = defineCases({
 
         try {
           const result = selectFrom(dir, ['extension:build/test-discovery']);
-          ctx.expect(result.noMatch).toBe(null);
+          ctx.expect(result.unmatched).toEqual([]);
           ctx.expect(result.files.map((file) => path.basename(file.file))).toEqual(['test-discovery.test.js']);
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });

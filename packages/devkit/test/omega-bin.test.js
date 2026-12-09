@@ -91,7 +91,7 @@ function stageTargetless() {
   fs.writeFileSync(
     runner,
     `require(${JSON.stringify(path.join(__dirname, '..', 'src', 'omega-bin.js'))})`
-      + `.run({ hostName: '@omega.js/desktop', hostRun: () => console.log('HOST-RAN') });`
+      + `.main({ hostName: '@omega.js/desktop', hostRun: () => console.log('HOST-RAN') });`
   );
 
   return {
@@ -110,7 +110,7 @@ const BIN = path.join(__dirname, '..', 'src', 'omega-bin.js');
  */
 function invokeBin({ scratch, hostName, cwd, args }) {
   const runner = path.join(scratch, 'runner.js');
-  fs.writeFileSync(runner, `require(${JSON.stringify(BIN)}).run({ hostName: ${JSON.stringify(hostName)}, hostRun: () => console.log('HOST-RAN') });`);
+  fs.writeFileSync(runner, `require(${JSON.stringify(BIN)}).main({ hostName: ${JSON.stringify(hostName)}, hostRun: () => console.log('HOST-RAN') });`);
   return runChild(process.execPath, [runner, ...args], { cwd });
 }
 
@@ -134,9 +134,10 @@ function stageBrandTarget() {
 
 /**
  * A monorepo checkout as the dispatcher sees it: a root named "omega" with a
- * packages/devkit workspace, two framework packages that ship the `omega` bin and
- * a `./cli` (extension devDepends on web, the shape that misread as a target),
- * the manager, and a package with neither.
+ * packages/devkit workspace, three framework packages that ship the `omega` bin and
+ * a `./cli` (extension devDepends on web, the shape that misread as a target), two
+ * of them testing through that `./cli` and web on the kit's runner, the manager,
+ * and a package with neither.
  * @returns {{ root: string, marker: string }}
  */
 function stageMonorepo() {
@@ -155,10 +156,11 @@ function stageMonorepo() {
         + 'if (require.main === module) module.exports.run();\n'
     );
   };
-  const framework = (name, deps = {}) => ({ name, bin: { omega: 'bin/omega' }, exports: { './cli': './dist/cli-run.js' }, devDependencies: deps });
+  const framework = (name, deps = {}, test = 'node dist/cli-run.js test') => ({ name, bin: { omega: 'bin/omega' }, exports: { './cli': './dist/cli-run.js' }, scripts: { test }, devDependencies: deps });
   write('devkit', { name: '@omega.js/devkit' });
+  write('backend', framework('@omega.js/backend'));
   write('extension', framework('@omega.js/extension', { '@omega.js/web': '*' }));
-  write('web', framework('@omega.js/web'));
+  write('web', framework('@omega.js/web', {}, 'workkit test test'));
   write('config', { name: '@omega.js/config' });
   // Ships the bin, but its CLI's `test` is the brand fan-out: never a monorepo pick
   write('manager', framework('@omega.js/manager'));
@@ -184,7 +186,7 @@ function stageBox({ hostName, installDesktop }) {
   fs.writeFileSync(
     runner,
     `require(${JSON.stringify(path.join(__dirname, '..', 'src', 'omega-bin.js'))})`
-      + `.run({ hostName: ${JSON.stringify(hostName)}, hostRun: () => console.log('HOST-RAN') });`
+      + `.main({ hostName: ${JSON.stringify(hostName)}, hostRun: () => console.log('HOST-RAN') });`
   );
   return {
     workDir,
@@ -402,7 +404,7 @@ describe('omega-bin', () => {
     fs.writeFileSync(
       runner,
       `require(${JSON.stringify(path.join(__dirname, '..', 'src', 'omega-bin.js'))})`
-        + `.run({ hostName: '@omega.js/backend', hostRun: () => console.log('HOST-RAN') });`
+        + `.main({ hostName: '@omega.js/backend', hostRun: () => console.log('HOST-RAN') });`
     );
 
     const out = runChild(process.execPath, [runner, 'deploy', '--yes'], { cwd: workDir });
@@ -423,6 +425,18 @@ describe('omega-bin', () => {
       process.chdir(cwd0);
     }
     assert.strictEqual(ran, 1);
+  });
+
+  test('main(): the bin entry sets the exit code run() answers, and that answer is the whole verdict', () => {
+    const scratch = mkTmp('omega-bin-main-');
+    const exitOf = (hostRun) => {
+      const runner = path.join(scratch, 'runner.js');
+      fs.writeFileSync(runner, `require(${JSON.stringify(BIN)}).main({ hostName: '@omega.js/web', hostRun: ${hostRun} });`);
+      return runChild(process.execPath, [runner], { cwd: scratch }).status;
+    };
+    assert.strictEqual(exitOf('async () => 5'), 5);
+    assert.strictEqual(exitOf('async () => 0'), 0);
+    assert.strictEqual(exitOf('async () => { process.exitCode = 4; return 0; }'), 0, 'a code set on the side never outlives the answer');
   });
 
   test('run(): cross-framework dispatch resolves the target\'s ./cli and calls run()', async () => {
@@ -537,7 +551,7 @@ describe('omega-bin', () => {
     fs.writeFileSync(
       runner,
       `require(${JSON.stringify(path.join(__dirname, '..', 'src', 'omega-bin.js'))})`
-        + `.run({ hostName: '@omega.js/desktop', hostRun: () => console.log('HOST-RAN') });`
+        + `.main({ hostName: '@omega.js/desktop', hostRun: () => console.log('HOST-RAN') });`
     );
 
     const out = runChild(process.execPath, [runner], { cwd: targetDir });
@@ -809,7 +823,7 @@ describe('omega-bin', () => {
       await run({
         hostName: '@omega.js/web',
         hostRun: () => { throw new Error('the host never runs at the monorepo root'); },
-        argv: ['test', '--target=extension,web', 'framework:'],
+        argv: ['test', '--target=extension,backend', 'framework:'],
         spawn: (command, args, options) => { calls.push({ command, args, options }); return { status: 0 }; },
       });
     } finally {
@@ -817,11 +831,11 @@ describe('omega-bin', () => {
     }
 
     assert.deepStrictEqual(calls.map((call) => call.args), [
-      [path.join(root, 'packages', 'web', 'dist', 'cli-run.js'), 'test', 'framework:'],
+      [path.join(root, 'packages', 'backend', 'dist', 'cli-run.js'), 'test', 'framework:'],
       [path.join(root, 'packages', 'extension', 'dist', 'cli-run.js'), 'test', 'framework:'],
-    ], 'web before extension (the registry order), each through its own CLI file, never the dispatcher');
+    ], 'backend before extension (the registry order), each through its own CLI file, never the dispatcher');
     assert.strictEqual(calls[0].command, process.execPath);
-    assert.strictEqual(calls[0].options.cwd, path.join(root, 'packages', 'web'));
+    assert.strictEqual(calls[0].options.cwd, path.join(root, 'packages', 'backend'));
     assert.strictEqual(calls[0].options.env, undefined, 'the child inherits this process env');
     assert.strictEqual(process.env.OMEGA_ROOT_DISPATCH, undefined, 'no env marker rides into the children');
   });
@@ -840,20 +854,21 @@ describe('omega-bin', () => {
     const calls = [];
     const cwd0 = process.cwd();
     captureConsole(t, ['error']);
+    const before = process.exitCode;
     process.chdir(root);
     try {
-      await run({
+      const code = await run({
         hostName: '@omega.js/web',
         hostRun: () => {},
-        argv: ['test', '--target', '@omega.js/web,extension'],
+        argv: ['test', '--target', '@omega.js/backend,extension'],
         spawn: (command, args) => { calls.push(args); return { status: 7 }; },
       });
-      assert.strictEqual(process.exitCode, 7);
+      assert.strictEqual(code, 7);
+      assert.strictEqual(process.exitCode, before, 'run() answers the code; only the bin entry sets it');
     } finally {
-      process.exitCode = undefined;
       process.chdir(cwd0);
     }
-    assert.strictEqual(calls.length, 1, 'extension never ran after web failed');
+    assert.strictEqual(calls.length, 1, 'extension never ran after backend failed');
   });
 
   test('run(): an unknown --target at the monorepo root refuses naming the known packages', () => {
@@ -861,7 +876,38 @@ describe('omega-bin', () => {
     const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test', '--target=wbe'] });
 
     assert.strictEqual(out.status, 1);
-    assert.match(out.stderr, /unknown --target "wbe": the monorepo's packages are web, extension\. Nothing ran\./);
+    assert.match(out.stderr, /unknown --target "wbe": the monorepo's packages are backend, extension\. Nothing ran\./);
+  });
+
+  test('run(): a monorepo-root refusal answers exit code 1 in process and leaves the exit to the bin', async (t) => {
+    const { root } = stageMonorepo();
+    const cwd0 = process.cwd();
+    const errors = captureConsole(t, ['error']);
+    const before = process.exitCode;
+    process.chdir(root);
+    t.after(() => process.chdir(cwd0));
+
+    const code = await run({ hostName: '@omega.js/web', hostRun: () => {}, argv: ['test', '--target=wbe'], spawn: () => { throw new Error('nothing spawns on a refusal'); } });
+
+    assert.strictEqual(code, 1);
+    assert.strictEqual(process.exitCode, before, 'run() answers the code; only the bin entry sets it');
+    assert.match(errors.join('\n'), /unknown --target "wbe"/);
+  });
+
+  test('run(): a framework on the kit\'s runner is no pick: --target=web at the monorepo root refuses naming its npm test, and so does a verb inside it', () => {
+    const { root, marker } = stageMonorepo();
+    const form = 'npm test --workspace packages/web';
+
+    for (const target of ['web', '@omega.js/web', 'backend,web']) {
+      const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test', `--target=${target}`] });
+      assert.strictEqual(out.status, 1, describeRun(out));
+      assert.ok(out.stderr.includes(`@omega.js/web's suite is ${form}, never --target=. Nothing ran.`), out.stderr);
+      assert.strictEqual(fs.existsSync(marker), false, `${target}: no package CLI started`);
+    }
+
+    const inside = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: path.join(root, 'packages', 'web'), args: ['test'] });
+    assert.strictEqual(inside.status, 1);
+    assert.ok(inside.stderr.includes(`Run: cd ${root} && ${form}`), inside.stderr);
   });
 
   test('run(): no --target at the monorepo root refuses and prints the picker', () => {
@@ -869,8 +915,8 @@ describe('omega-bin', () => {
     const out = invokeBin({ scratch: root, hostName: '@omega.js/web', cwd: root, args: ['test', 'framework:'] });
 
     assert.strictEqual(out.status, 1);
-    assert.match(out.stderr, /npx omega test --target=web framework:/);
-    assert.match(out.stderr, /The packages are web, extension; the whole battery is npm test/);
+    assert.match(out.stderr, /npx omega test --target=backend framework:/);
+    assert.match(out.stderr, /The packages are backend, extension; the whole battery is npm test/);
   });
 
   test('run(): any verb but test at the monorepo root refuses naming the root npm script', () => {

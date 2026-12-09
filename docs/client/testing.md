@@ -18,14 +18,14 @@ node test/storage.test.js             # one file, run on its own
 | File | What it is |
 |---|---|
 | `test/*.test.js` | The suites: each registers its cases in one `describe` block, asserting through `node:assert/strict` |
-| `test/setup.js` | The browser globals, set on load: every suite that touches them requires it right after the door (`require('./setup.js')`), and `test/helpers.js` requires it too. They are plain objects (`window` with `location`, `screen`, `matchMedia` and in-memory `localStorage`/`sessionStorage`; a minimal `document`; `navigator` with `clipboard` and an inert `serviceWorker`; `URL`, `URLSearchParams`, `self`). Every `addEventListener` call is recorded in `global.__omegaListeners` |
+| `test/setup.js` | The browser globals, set on load: every suite that touches them requires it right after the door (`require('./setup.js')`), and `test/helpers.js` requires it too. They are plain objects (`window` with `location`, `screen`, `matchMedia` and in-memory `localStorage`/`sessionStorage`; a minimal `document`; `navigator` with `clipboard` and an inert `serviceWorker`; `URL`, `URLSearchParams`, `self`). A window `addEventListener` call is recorded in `global.__omegaListeners.window`. It exports `makeDocument()`, a fresh document keeping its own `listeners`: a case that changes the page builds one and hands it in (`new Omega(doc)`, `createFeedPoller({ doc })`) |
 | `test/helpers.js` | The shared harness (below). It requires `setup.js` itself, so a suite that loads it has the globals |
 
 ## The shared Omega instance
 
 `test/helpers.js` exports `TEST_CONFIG` (a config with `environment: 'testing'`, Firebase and Sentry off), `setPathPrefix(prefix)` (stamps the base path on `<html>` and returns the undo), and the four functions behind the one instance a suite shares:
 
-- `createOmega()`: imports `src/index.js` and builds a fresh `Omega`.
+- `createOmega(doc?)`: imports `src/index.js` and builds a fresh `Omega` on `doc` (the global document when none is given; a suite that changes the page hands in its own `makeDocument()`).
 - `getOmega()`: returns that instance.
 - `clearStorage()`: empties `localStorage` and `sessionStorage`.
 - `disposeOmega()`: clears the version-check interval `initialize()` arms, which would otherwise hold the process open.

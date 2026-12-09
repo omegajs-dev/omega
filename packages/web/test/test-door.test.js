@@ -14,11 +14,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { spawnSync } = require('node:child_process');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, before, mkTmp } = require('@omega.js/web/test');
+const devkitDoor = require('@omega.js/devkit/test');
 const door = require('../src/test/index.js');
 
-const PKG = path.resolve(__dirname, '..');
-const DOOR = path.join(PKG, 'src', 'test', 'index.js');
+const { WEB } = require('./lib/web-target.js');
+const DOOR = path.join(WEB, 'src', 'test', 'index.js');
 const LOAD_PREFIX = 'omega-load-module-';
 
 // Each load exports a fresh token, and the bundle's own path (`__filename` is
@@ -48,105 +50,92 @@ function loadDirs() {
   return new Set(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith(LOAD_PREFIX)));
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'web test door: require and loadModule',
-  setup: () => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-test-door-'));
+describe('web test door: require and loadModule', () => {
+  before(() => {
+    root = mkTmp('omega-test-door-');
     const pagesDir = path.join(root, 'src', 'assets', 'js', 'pages');
     fs.mkdirSync(pagesDir, { recursive: true });
     pagePath = path.join(pagesDir, 'page.js');
     brokenPath = path.join(pagesDir, 'broken.js');
     fs.writeFileSync(pagePath, PAGE_SOURCE);
     fs.writeFileSync(brokenPath, BROKEN_SOURCE);
-  },
-  cleanup: () => {
-    fs.rmSync(root, { recursive: true, force: true });
-  },
-  tests: [
-    {
-      name: "require('esbuild') answers web's own copy, even for a brand with no esbuild",
-      run: (ctx) => {
-        const webRequire = createRequire(path.join(PKG, 'package.json'));
-        ctx.expect(door.require('esbuild')).toBe(webRequire('esbuild'));
+  });
 
-        const empty = path.join(root, 'empty');
-        fs.mkdirSync(empty);
-        const child = spawnSync(process.execPath, [
-          '-e',
-          `process.stdout.write(require(${JSON.stringify(DOOR)}).require('esbuild').version)`,
-        ], { cwd: empty, encoding: 'utf8' });
+  test("the door passes on every one of devkit's door exports as it is", () => {
+    for (const [name, value] of Object.entries(devkitDoor)) {
+      assert.strictEqual(door[name], value, `${name} reaches a brand suite through @omega.js/web/test`);
+    }
+  });
 
-        ctx.expect(child.status, child.stderr).toBe(0);
-        ctx.expect(child.stdout).toBe(webRequire('esbuild').version);
-      },
-    },
-    {
-      name: "require('no-such-package') throws MODULE_NOT_FOUND",
-      run: (ctx) => {
-        ctx.expect(() => door.require('no-such-package')).toThrow({ code: 'MODULE_NOT_FOUND' });
-      },
-    },
-    {
-      name: 'loadModule returns the exports, the runtime and the globals being the ones passed',
-      run: async (ctx) => {
-        const omega = { name: 'fake-omega' };
-        const document = { name: 'fake-document' };
-        const window = { name: 'fake-window' };
-        const loaded = await door.loadModule(pagePath, { omega, document, window });
+  test("require('esbuild') answers web's own copy, even for a brand with no esbuild", () => {
+    const webRequire = createRequire(path.join(WEB, 'package.json'));
+    assert.strictEqual(door.require('esbuild'), webRequire('esbuild'));
 
-        ctx.expect(loaded.runtime).toBe(omega);
-        ctx.expect(loaded.lib).toBeTypeOf('function');
-        ctx.expect(loaded.lib('a.png 1x, b.png 2x', (url) => `/cdn/${url}`)).toBe('/cdn/a.png 1x, /cdn/b.png 2x');
-        ctx.expect(loaded.seenDocument).toBe(document);
-        ctx.expect(loaded.seenWindow).toBe(window);
-      },
-    },
-    {
-      name: 'loadModule puts globalThis.document and window back: absent stays absent, a prior value returns',
-      run: async (ctx) => {
-        ctx.expect('document' in globalThis, 'precondition: no document global').toBe(false);
-        ctx.expect('window' in globalThis, 'precondition: no window global').toBe(false);
+    const empty = path.join(root, 'empty');
+    fs.mkdirSync(empty);
+    const child = spawnSync(process.execPath, [
+      '-e',
+      `process.stdout.write(require(${JSON.stringify(DOOR)}).require('esbuild').version)`,
+    ], { cwd: empty, encoding: 'utf8' });
 
-        await door.loadModule(pagePath, { document: {}, window: {} });
-        ctx.expect('document' in globalThis).toBe(false);
-        ctx.expect('window' in globalThis).toBe(false);
+    assert.strictEqual(child.status, 0, child.stderr);
+    assert.strictEqual(child.stdout, webRequire('esbuild').version);
+  });
 
-        const prior = { name: 'prior-window' };
-        globalThis.window = prior;
-        ctx.after(() => { delete globalThis.window; });
-        const fake = { name: 'fake-window' };
+  test("require('no-such-package') throws MODULE_NOT_FOUND", () => {
+    assert.throws(() => door.require('no-such-package'), { code: 'MODULE_NOT_FOUND' });
+  });
 
-        const loaded = await door.loadModule(pagePath, { window: fake });
-        ctx.expect(loaded.seenWindow).toBe(fake);
-        ctx.expect(globalThis.window).toBe(prior);
-        ctx.expect('document' in globalThis).toBe(false);
-      },
-    },
-    {
-      name: 'two loads of the same path answer two distinct module objects',
-      run: async (ctx) => {
-        const first = await door.loadModule(pagePath, {});
-        const second = await door.loadModule(pagePath, {});
+  test('loadModule returns the exports, the runtime and the globals being the ones passed', async () => {
+    const omega = { name: 'fake-omega' };
+    const document = { name: 'fake-document' };
+    const window = { name: 'fake-window' };
+    const loaded = await door.loadModule(pagePath, { omega, document, window });
 
-        ctx.expect(first).not.toBe(second);
-        ctx.expect(first.token).not.toBe(second.token);
-      },
-    },
-    {
-      name: 'the temp dir the bundle landed in is gone after the call, on success and on a failed build',
-      run: async (ctx) => {
-        const before = loadDirs();
+    assert.strictEqual(loaded.runtime, omega);
+    assert.strictEqual(typeof loaded.lib, 'function');
+    assert.strictEqual(loaded.lib('a.png 1x, b.png 2x', (url) => `/cdn/${url}`), '/cdn/a.png 1x, /cdn/b.png 2x');
+    assert.strictEqual(loaded.seenDocument, document);
+    assert.strictEqual(loaded.seenWindow, window);
+  });
 
-        const loaded = await door.loadModule(pagePath, {});
-        ctx.expect(loaded.bundlePath, 'the bundle was required from a file').toBeTypeOf('string');
-        ctx.expect(fs.existsSync(path.dirname(loaded.bundlePath)), `${loaded.bundlePath}'s dir remains`).toBe(false);
+  test('loadModule puts globalThis.document and window back: absent stays absent, a prior value returns', async (t) => {
+    assert.strictEqual('document' in globalThis, false, 'precondition: no document global');
+    assert.strictEqual('window' in globalThis, false, 'precondition: no window global');
 
-        await ctx.expect(() => door.loadModule(brokenPath, {})).toThrow();
+    await door.loadModule(pagePath, { document: {}, window: {} });
+    assert.strictEqual('document' in globalThis, false);
+    assert.strictEqual('window' in globalThis, false);
 
-        const leftover = [...loadDirs()].filter((name) => !before.has(name));
-        ctx.expect(leftover).toEqual([]);
-      },
-    },
-  ],
+    const prior = { name: 'prior-window' };
+    globalThis.window = prior;
+    t.after(() => { delete globalThis.window; });
+    const fake = { name: 'fake-window' };
+
+    const loaded = await door.loadModule(pagePath, { window: fake });
+    assert.strictEqual(loaded.seenWindow, fake);
+    assert.strictEqual(globalThis.window, prior);
+    assert.strictEqual('document' in globalThis, false);
+  });
+
+  test('two loads of the same path answer two distinct module objects', async () => {
+    const first = await door.loadModule(pagePath, {});
+    const second = await door.loadModule(pagePath, {});
+
+    assert.notStrictEqual(first, second);
+    assert.notStrictEqual(first.token, second.token);
+  });
+
+  test('the temp dir the bundle landed in is gone after the call, on success and on a failed build', async () => {
+    const existing = loadDirs();
+
+    const loaded = await door.loadModule(pagePath, {});
+    assert.strictEqual(typeof loaded.bundlePath, 'string', 'the bundle was required from a file');
+    assert.strictEqual(fs.existsSync(path.dirname(loaded.bundlePath)), false, `${loaded.bundlePath}'s dir remains`);
+
+    await assert.rejects(async () => door.loadModule(brokenPath, {}));
+
+    const leftover = [...loadDirs()].filter((name) => !existing.has(name));
+    assert.deepStrictEqual(leftover, []);
+  });
 });

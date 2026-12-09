@@ -1,8 +1,36 @@
 {% comment %}
-  The desks — coverage-area cards in a paper well: rule head, lede header,
-  icon story-cards linking to their category pages, optional CTA button.
-  Newsflash-specific section; the index passes its copy over the data bridge.
+  The desks: coverage-area cards in a paper well (rule head, lede header,
+  icon story-cards linking to their category pages, optional CTA button).
+  Given `categories` (the slugs the build makes a page for), a desk linking a
+  missing category page drops, and the whole band with it when none remain.
 {% endcomment %}
+{% capture desk_cards %}
+  {% for desk in args.items %}
+    {% comment %} Each desk card links to its category page (href overrides the slugified title) {% endcomment %}
+    {% capture desk_href %}{% if desk.href %}{{ desk.href }}{% else %}/blog/categories/{{ desk.title | omega_slugify }}{% endif %}{% endcapture %}
+    {% assign desk_path = desk_href | split: "/blog/categories/" %}
+    {% assign desk_live = true %}
+    {% if args.categories and desk_path.size == 2 and desk_path.first == "" %}
+      {% comment %} The slug alone: a trailing slash, a ?query or a #hash names the same page {% endcomment %}
+      {% assign desk_slug = desk_path.last | split: "#" | first | split: "?" | first | split: "/" | first %}
+      {% unless args.categories contains desk_slug %}{% assign desk_live = false %}{% endunless %}
+    {% endif %}
+    {% if desk_live %}
+      <div class="col-md-4" data-lazy="@class animation-slide-up">
+        <a href="{{ desk_href }}" class="card newsflash-story-card h-100 p-4 text-decoration-none">
+          <span class="newsflash-desks__icon d-inline-flex align-items-center justify-content-center rounded-circle text-bg-primary mb-3">
+            <i class="{{ desk.icon }}" aria-hidden="true"></i>
+          </span>
+          <h3 class="h4 mb-2">{{ desk.title }}</h3>
+          <p class="text-body-secondary mb-0">{{ desk.description }}</p>
+          <span class="small fw-bold text-primary mt-3">Read the desk <i class="fa-solid fa-arrow-right ms-1"></i></span>
+        </a>
+      </div>
+    {% endif %}
+  {% endfor %}
+{% endcapture %}
+{% assign desk_cards = desk_cards | strip %}
+{% if desk_cards != "" %}
 <section class="bg-body-tertiary">
   <div class="container">
     {% component "heading/rule-head", text: args.superheadline.text %}
@@ -12,20 +40,7 @@
     </header>
 
     <div class="row g-4">
-      {% for desk in args.items %}
-        {% comment %} Each desk card links to its category page (href overrides the slugified title) {% endcomment %}
-        {% capture desk_href %}{% if desk.href %}{{ desk.href }}{% else %}/blog/categories/{{ desk.title | omega_slugify }}{% endif %}{% endcapture %}
-        <div class="col-md-4" data-lazy="@class animation-slide-up">
-          <a href="{{ desk_href }}" class="card newsflash-story-card h-100 p-4 text-decoration-none">
-            <span class="newsflash-desks__icon d-inline-flex align-items-center justify-content-center rounded-circle text-bg-primary mb-3">
-              <i class="{{ desk.icon }}" aria-hidden="true"></i>
-            </span>
-            <h3 class="h4 mb-2">{{ desk.title }}</h3>
-            <p class="text-body-secondary mb-0">{{ desk.description }}</p>
-            <span class="small fw-bold text-primary mt-3">Read the desk <i class="fa-solid fa-arrow-right ms-1"></i></span>
-          </a>
-        </div>
-      {% endfor %}
+      {{ desk_cards }}
     </div>
 
     {% iftruthy args.cta_button %}
@@ -37,3 +52,4 @@
     {% endiftruthy %}
   </div>
 </section>
+{% endif %}

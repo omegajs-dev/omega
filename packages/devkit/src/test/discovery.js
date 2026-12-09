@@ -83,7 +83,7 @@ function isSelfTest(config) {
  * Discover and scope the suites of one run.
  * @param {object} config - The runner config (`roots`, `projectRoot`, `packageName`, `frameworkAliases`, `lanes`).
  * @param {{targets?: string[], lane?: string}} options - The run options.
- * @returns {{files: Array<{file: string, source: string, root: string, rel: string}>, noMatch: string|null, invalid: string[]}}
+ * @returns {{files: Array<{file: string, source: string, root: string, rel: string}>, unmatched: string[], invalid: string[]}}
  */
 function discoverSuites(config, options) {
   const selfTest = isSelfTest(config);
@@ -106,13 +106,13 @@ function discoverSuites(config, options) {
   const targets = options.targets || [];
   const scope = parseTestScope(targets, scopeOptions);
 
-  // A path target that selects nothing is a typo: the run names it and fails.
-  const noMatch = targets.find((target) => {
+  // Each path target that selects nothing is a typo: the run names every one.
+  const unmatched = targets.filter((target) => {
     const single = parseTestScope([target], scopeOptions);
     return isPathTargeted(single) && selectByScope(candidates, single).length === 0;
-  }) || null;
+  });
 
-  return { files: selectByScope(candidates, scope), noMatch, invalid: scope.invalid };
+  return { files: selectByScope(candidates, scope), unmatched, invalid: scope.invalid };
 }
 
 module.exports = { discoverSuites, findTestFiles };

@@ -46,8 +46,8 @@ const DRY_RUN_KEYS = ['dry-run', 'dryRun'];
  * @param {string} verb - The verb ('build' | 'clean').
  * @param {object} [options] - The parsed CLI options (--target= consumed, the rest forwarded).
  * @param {object} [deps] - Test seam: { run } replaces runCommand.
- * @returns {Promise<void>} - Failures land on process.exitCode; only a retired
- *                            picker (#780) throws, and it throws before any work.
+ * @returns {Promise<number|undefined>} - 1 on a failure, else nothing; only a retired
+ *                                        picker throws, and it throws before any work.
  */
 async function runVerbFanout(verb, options = {}, deps = {}) {
   assertPickerFlags(options);
@@ -57,8 +57,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red(`✗ Not inside a brand monorepo (no config/omega.json5 up the tree): run it at a brand root, with --${PICKER_FLAG}=<name> to pick targets.`));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   // Tee the whole fan-out to <brandRoot>/logs/<verb>.log (#623) — the walk's
@@ -71,8 +70,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
 
   if (selected.length === 0) {
     console.error(chalk.red(`✗ This brand has no targets under targets/ — nothing ${verb === 'clean' ? 'cleaned' : 'built'}.`));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   const forwarded = buildForwardedFlags(options, DRY_RUN_KEYS);
@@ -80,14 +78,12 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
 
   console.log(chalk.bold(`\nOMEGA brand ${verb}: ${path.basename(brandRoot)}${dryRun ? chalk.dim(' (dry run)') : ''} ${chalk.dim(`(${selected.map((entry) => entry.name).join(' → ')})`)}`));
 
-  await walkTargets({ verb, selected, forwarded, dryRun, run });
+  return walkTargets({ verb, selected, forwarded, dryRun, run });
 }
 
 /**
  * Run one verb on each selected target in turn, through `resolveTargetRun`, and
- * print the summary. Targets are independent: a failure never stops the walk,
- * and any failure lands exit 1.
- *
+ * print the summary. Targets are independent: a failure never stops the walk.
  * @param {object} input
  * @param {string} input.verb - The verb as the targets receive it.
  * @param {Array} input.selected - The discovered targets, already in order.
@@ -95,7 +91,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
  * @param {boolean} [input.dryRun] - Stop at each lane's plan where the verb's row says so.
  * @param {Function} [input.run] - The runner (runCommand unless a test seams it).
  * @param {Function} [input.resolve] - entry to its run; a fan-out verb's `resolveTargetRun` unless given.
- * @returns {Promise<void>}
+ * @returns {Promise<number|undefined>} 1 when any target failed, else nothing
  */
 async function walkTargets({ verb, selected, forwarded, dryRun = false, run = runCommand, resolve }) {
   const summary = [];
@@ -140,7 +136,7 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
   }
 
   if (summary.some((entry) => !entry.ok)) {
-    process.exitCode = 1;
+    return 1;
   }
 }
 

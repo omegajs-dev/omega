@@ -685,7 +685,10 @@ function registerSectionTags(engine, options) {
         let passed = {};
         let dataArg;
         for (const { key, expr } of inlinePairs) {
-          const value = yield this.liquid.evalValue(expr, context);
+          const evaluated = yield this.liquid.evalValue(expr, context);
+          // Liquid's `nil` evaluates to a NullDrop object (its valueOf is null);
+          // as a real null it removes the value, as an explicit null does elsewhere.
+          const value = evaluated?.valueOf?.() === null ? null : evaluated;
           if (key === 'data') dataArg = value;
           else passed[key] = value;
         }

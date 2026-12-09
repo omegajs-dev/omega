@@ -130,8 +130,13 @@ cta:
   identity). Universal sections (hero, stats, cta, newsletter) keep
   the shared key names; `latest`, `rundown`, `desks`, and `more_stories` are
   newsflash-specific. Posts-driven sections disappear gracefully when
-  site.posts is empty.
+  site.posts is empty, and the desks band shows only desks whose category
+  page the build makes. A configured newsletter always has its #signup
+  target: the rail card, or the slab band when the feed is absent.
 {% endcomment %}
+
+{% assign signup_ready = false %}
+{% iftruthy resolved.newsletter %}{% assign signup_ready = true %}{% endiftruthy %}
 
 <!-- ============================================ -->
 <!-- HERO — front page lead: pitch left, cover story right -->
@@ -160,9 +165,11 @@ cta:
             </a>
           {% endiftruthy %}
           {% iftruthy resolved.hero.secondary_button %}
-            <a href="{{ resolved.hero.secondary_button.href }}" class="btn btn-outline-dark btn-lg">
-              <i class="{{ resolved.hero.secondary_button.icon }} me-2" aria-hidden="true"></i>{{ resolved.hero.secondary_button.text }}
-            </a>
+            {% if signup_ready or resolved.hero.secondary_button.href != "#signup" %}
+              <a href="{{ resolved.hero.secondary_button.href }}" class="btn btn-outline-dark btn-lg">
+                <i class="{{ resolved.hero.secondary_button.icon }} me-2" aria-hidden="true"></i>{{ resolved.hero.secondary_button.text }}
+              </a>
+            {% endif %}
           {% endiftruthy %}
         </div>
       </div>
@@ -275,14 +282,16 @@ cta:
             </div>
           {% endif %}
 
-          {% iftruthy resolved.newsletter %}
+          {% if signup_ready %}
             {% section "marketing/newsletter-cta", data: resolved.newsletter, variant: "rail", anchor: "signup" %}
-          {% endiftruthy %}
+          {% endif %}
         </div>
       </aside>
     </div>
   </div>
 </section>
+{% elsif signup_ready %}
+  {% section "marketing/newsletter-cta", data: resolved.newsletter, anchor: "signup" %}
 {% endif %}
 
 <!-- ============================================ -->
@@ -293,7 +302,8 @@ cta:
 <!-- ============================================ -->
 <!-- THE DESKS — coverage cards in a paper well -->
 <!-- ============================================ -->
-{% section "marketing/desks", data: resolved.desks %}
+{% assign desk_categories = collections.postCategories | map: "slug" %}
+{% section "marketing/desks", data: resolved.desks, categories: desk_categories %}
 
 <!-- ============================================ -->
 <!-- STATS — masthead numbers (base marketing/stats, restyled) -->
@@ -323,6 +333,8 @@ cta:
 <!-- ============================================ -->
 <!-- CTA — the dark big-read band (base marketing/cta, restyled) -->
 <!-- ============================================ -->
-{% section "marketing/cta", data: resolved.cta %}
+{% assign cta_button = resolved.cta.secondary_button %}
+{% unless signup_ready %}{% if cta_button.href == "#signup" %}{% assign cta_button = nil %}{% endif %}{% endunless %}
+{% section "marketing/cta", data: resolved.cta, secondary_button: cta_button %}
 
 {{ content | omega_content_format }}

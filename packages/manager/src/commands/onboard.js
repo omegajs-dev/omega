@@ -28,6 +28,6 @@ module.exports = async (options) => {
 
   const failed = (code) => code != null && code !== 0;
   if (!report.valid || report.installed === false || failed(report.manageExitCode) || failed(report.devExitCode)) {
-    process.exitCode = 1;
+    return 1;
   }
 };

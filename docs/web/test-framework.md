@@ -1,6 +1,9 @@
 # Test Framework
 
-`npx omega test` in an @omega.js/web app is **a production build, then ONE run of devkit's case runner**: the five smoke cases over the build, then your own suites, in one Results block. Every web suite is a `defineCases` file asserting with `ctx.expect`, the shape backend, desktop and extension write. The runner is devkit's (`createRunner`, [devkit/index.md](../devkit/index.md#the-case-runner)), as framework `web`, on its one layer, `build`. The verb is [src/commands/test.js](../../packages/web/src/commands/test.js).
+`npx omega test` in an @omega.js/web app is **a production build, then ONE run of the kit's test runner** (`workkit test`, from the installed `workkit-core`) in the target: the five smoke cases over the build and your own suites, each file in its own process, ending on one totals line.
+
+- Every web suite registers its cases with `describe` and `test` from the test door, `@omega.js/web/test`, and checks with Node's own `node:assert/strict`: the kit's shape ([testing.md](../shared/testing.md)).
+- The verb is [src/commands/test.js](../../packages/web/src/commands/test.js); it starts the runner through `@omega.js/devkit/test/run-kit` ([devkit/index.md](../devkit/index.md#test-modules-srctest)).
 
 ## 🚫 NEVER mock: test against a real build
 
@@ -16,8 +19,8 @@ A feature is not done when it works. It is done when every surface it exposes is
 
 | Coverage | Where | Proves |
 |---|---|---|
-| **Unit** | a `defineCases` suite calling the module directly | The function does the right thing with known inputs |
-| **Integration** | a `defineCases` suite that runs a REAL build over a fixture site | The pieces wire together: the page renders, the asset lands, the manifest names it |
+| **Unit** | a suite calling the module directly | The function does the right thing with known inputs |
+| **Integration** | a suite that runs a REAL build over a fixture site | The pieces wire together: the page renders, the asset lands, the manifest names it |
 | **End-to-end** | the monorepo's corpus / cross-stack lanes | The contract survives across framework boundaries (brand to backend, real browser) |
 
 **Skipping a layer is the exception, not the default.** A layer may be skipped ONLY when the feature genuinely has no surface there: a pure build-time utility has no rendered output; a CSS-token change has no logic to call. Convenience is never a reason. "The unit test already covers it" does NOT excuse the build test: unit tests prove the logic, build tests prove the wiring (a section can come unhooked while every unit test stays green). When in doubt, write the test.
@@ -25,29 +28,40 @@ A feature is not done when it works. It is done when every surface it exposes is
 ## Running tests
 
 ```bash
-npx omega test                 # PROJECT scope: production build, then the smoke cases and your test/ suites
-npx omega test project:        # same, spelled explicitly (`brand:` is an alias)
-npx omega test framework:      # ONLY @omega.js/web's own suite, no build (`omega:` / `mgr:` / `web:` are equivalent)
-npx omega test full:           # both sources
-npx omega test build/notes     # build, then only the project suites whose path contains build/notes
+npx omega test                               # production build, then every suite under the target: the smoke cases and your test/ suites
+npx omega test test/build/notes.test.js      # build, then only that file
+npx omega test test/build                    # build, then every suite under that folder
+npx omega test --filter=sitemap              # build, then only the cases whose name holds the text
 ```
 
-**A bare run is PROJECT-only.** The framework corpus is always an explicit choice: a bare `npx omega test` from a brand never drags it in (Ian 2026-07-11, the C5 grammar).
+- A path is a suite file or a folder, read from the target root as the kit reads it. A path naming no suite stops the run after the build with the kit's `No suite matches <path>`, exit 1, and a `--filter` that matches no case with its `No case matches <text>`, exit 1.
+- A scope word (`framework:`, `project:`, `brand:`, `full:`, `mgr:`, `omega:`, a framework id such as `web:`) is refused by name, and nothing runs; so is a `--filter` with no text.
+- `--extended` sets `TEST_EXTENDED_MODE=true` for the build, the hook and every suite, and prints the shared warning first.
+- Under a brand-root run (`OMEGA_TEST_FANOUT=1`), the three misses answer the no-match code 3 instead, so the brand counts a miss, not a failure ([testing.md § Brand root](../shared/testing.md#brand-root-cp94b)): a scope word at once, forwarded paths none of which this target carries before the build (it runs only those it carries), and a filter matching no case after it. Each forwarded path the target does not carry is also named in the file the brand root hands it (`OMEGA_TEST_UNMATCHED`), so the brand run names a path no target ran, even beside one that did.
 
 ### What a run does, in order
 
 1. **It names `testing`** for the whole run: `OMEGA_ENVIRONMENT=testing`, so every suite, the project `_init.js` and every child process read `isTesting()` as true ([docs/shared/config.md](../shared/config.md)).
-2. **It tees the run to `logs/test.log`** at the target root, truncated per run and ANSI-stripped: the build's lines and the runner's whole report, Results block included. Grep it rather than re-running ([docs/shared/logging.md](../shared/logging.md)).
-3. **`ensureTarget`** heals the target's framework-owned files, as every verb does.
-4. **A path target that matches no file stops here**, before the build (see [Scope grammar](#scope-grammar)).
-5. **The production build**, when the scope holds the project: the same code path as `npx omega build` (assets, Eleventy, PurgeCSS, `dist/`, plus translation when configured). The build names production for itself and puts back the environment it found when it ends, success or throw, so the suites still read `testing`.
-6. **One runner run**: `test/_init.js`'s `setup()` once (below), then every selected suite file, then ONE Results block (passing, failing, skipped, the total). The smoke suite comes first, then the target's `test/` suites. No `test/` directory means the run holds the smoke cases alone.
+2. **It tees the run to `logs/test.log`** at the target root, truncated per run and ANSI-stripped: the build's lines and the runner's whole output, its totals line included. Grep it rather than re-running ([docs/shared/logging.md](../shared/logging.md)).
+3. **`ensureTarget`** heals the target's framework-owned files, as every verb does, `test/smoke.test.js` among them when it is missing.
+4. **The production build**, always, a path run too: the same code path as `npx omega build` (assets, Eleventy, PurgeCSS, `dist/`, plus translation when configured). The build names production for itself and puts back the environment it found when it ends, success or throw, so the suites still read `testing`.
+5. **`test/_init.js`'s `setup()`**, awaited once (below).
+6. **The kit's runner** in the target root, `workkit test [paths] [--filter=<text>]`: every suite file it picks, then one totals line. Its output passes through the verb, so `logs/test.log` holds it.
 
-The verb exits 1 on a failed case or a run error, and 0 otherwise.
+The verb exits with the runner's code: 0 on a green run, non-zero on a failed case or a run error. A build or `_init.js` failure exits 1 before any suite runs.
 
 ### The smoke cases
 
-The smoke suite ships beside the verb ([src/test/smoke/smoke.test.js](../../packages/web/src/test/smoke/smoke.test.js)) and runs as a project suite with the target root as its cwd. It reads only what the build wrote there: `dist/` and `.omega/asset-manifest.json`. It is one `defineCases` group described `smoke`, five cases in this order:
+The smoke cases live in the framework ([src/test/smoke.js](../../packages/web/src/test/smoke.js)) and reach a target through `smokeCases()` on the test door: the runner cannot reach a suite file inside an installed package. Every verb scaffolds `test/smoke.test.js`, one call:
+
+```js
+// test/smoke.test.js
+const { smokeCases } = require('@omega.js/web/test');
+
+smokeCases();
+```
+
+`smokeCases()` registers one `describe('smoke')` over the target in the cwd. Each case reads only what the build wrote there, `dist/` and `.omega/asset-manifest.json`, and checks with `node:assert/strict`. Five cases, in this order:
 
 | Case | What must hold |
 |---|---|
@@ -57,7 +71,7 @@ The smoke suite ships beside the verb ([src/test/smoke/smoke.test.js](../../pack
 | `every internal link resolves` | the [internal link check](#the-internal-link-check) ([#430](https://github.com/Omega-JS-Stack/omega/issues/430)) |
 | `the built output audits clean` | the [four audit checks](#the-built-output-audit-checks): page meta, anchor fragments, image `alt`, sitemap orphans ([#468](https://github.com/Omega-JS-Stack/omega/issues/468)), stale exceptions included |
 
-A failing case's message lists every offender. Being a group, a failed case stops no other case, and your suites still run: one run names every break.
+A failing case's message lists every offender. A failed case stops no other case, and your suites still run: one run names every break.
 
 ### The internal link check
 
@@ -118,105 +132,80 @@ Pages the build **copies** rather than renders are not audited: Firebase's self-
 
 `@omega.js/web`'s own default pages resolve with **zero exceptions** ([#427](https://github.com/Omega-JS-Stack/omega/issues/427), guarded by the framework suite's `default-page-links` test through the same resolver), so anything the check reports in a brand is the brand's.
 
-### What framework scope runs
+### Web's own suite
 
-Every `*.test.js` under the resolved `@omega.js/web` package's `test/`, the top level and `test/watch/` alike, each with the package root as its cwd: the monorepo checkout while the brand is locally linked ([docs/shared/local-dev.md](../shared/local-dev.md)). `test/fixtures/` and `test/lib/` are support, not suites. A `framework:` run at a target runs no build and no smoke case.
-
-**Web's own `npm test` is the self-test**: `node dist/cli-run.js test`, the form desktop and extension use. Inside the web package a bare run means the framework suite, with no `ensureTarget`, no build and no smoke root.
+- **Web's own `npm test` is `workkit test test`**: the kit's runner over `packages/web/test/`, each file with the package root as its cwd. `test/fixtures/` and `test/lib/` are support, not suites.
+- The run names `test/` because `scaffold/test/smoke.test.js` is a target's suite, never the package's own.
+- No target reaches it: `npm test` in `packages/web` is the one way in, local-era only ([docs/shared/testing.md](../shared/testing.md)).
 
 ### How the files run
 
-- **Each file runs in its own process** (`isolation: 'process'`), so one file's module state, env or `require.cache` never reaches another.
-- **Up to `os.availableParallelism() - 1` files run at once** (at least 1): the case runner's own `concurrency` default under process isolation, `poolSize()`; web sets no `concurrency` of its own.
-- **The files under `test/watch/` run one at a time, after every other file has ended** (`serial: ['watch']`): the rebuild-polling suites never share the machine with another file ([docs/shared/testing.md](../shared/testing.md)).
-- **Each root sets its files' cwd**: the web package for framework suites, the target root for the smoke suite and yours. The runner honors a root's `cwd` on Node 23 and up. Below it, a run that selects a file from a root whose `cwd` is not the runner's own fails before any file runs, so only a `framework:` (or `full:`) run from a target needs Node 23: a bare target run and the web package's own self-test run on Node 22 as before.
-- **Output is released per file, in discovery order**: framework suites, then the smoke suite, then yours. The pretty output, the json report's `tests` and the log read as a one-at-a-time run reads; only the durations differ.
-- **The default case timeout is 120s.** A case's own `timeout`, else its suite's, wins.
-  - A suite's `setup` and `cleanup` and each `ctx.after` function run under the same limit, so a step that never settles reports `setup timed out after <N>ms` (or `cleanup`, or `after hook`) and the run goes on; a suite `cleanup` past its limit fails the run.
-- **A file's process lives at most ten minutes** (the runner's `fileTimeout` default; web sets none of its own).
-  - Past it the runner ends the file's process and every process under it (an esbuild service, a server it started), and the file fails once as `file deadline`, naming the case in flight or saying every case had reported.
-  - The other files' results stand, and the lane ends with its report.
+The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `docs/tests.md`):
+
+- **Each file runs in its own process**, so one file's module state, env or `require.cache` never reaches another, with the target root (the package root on web's own run) as its cwd.
+- **Up to the machine's cores less one run at once.**
+- **A file named `*.serial.test.js` runs alone, after every other file has ended.** Web's five rebuild-polling suites under `test/watch/` carry the name, so they never share the machine with another file ([docs/shared/testing.md](../shared/testing.md)).
+- **Each file's output prints whole, in sorted order**, so two files never interleave; the run ends on one totals line and the slowest files.
+- **A case's limit is the kit's `CASE_DEADLINE`** (120s) unless its own `timeout` option says otherwise; a file's process lives at most the kit's per-file deadline (`TEST_DEADLINE` seconds overrides it).
 
 ### Flags
 
-The runner flags ride to the run as they do on backend ([backend/test-framework.md](../backend/test-framework.md#the-runner)):
-
-- `--filter=<text>` keeps a case whose name contains the text, or every case of a suite whose description contains it.
-- `--layer=build` names web's one layer; an unknown name fails, listing the rows.
-- `--lane=<name>` opens an opt-in lane. Web declares none, so any name fails naming that.
-- `--extended` sets `TEST_EXTENDED_MODE` for the run.
-- `--reporter=pretty|json`. Under `json`, stdout is one JSON document (the run's counts and one entry per case); the verb's own lines and the build's go to stderr.
-
-Every other flag is forwarded to the build step, so `--cached-only` (skip cold-cache translation pages instead of translating them live) changes a test run too.
-
-### Scope grammar
-
-One grammar across every framework (parser: [`@omega.js/devkit/test/scope`](../../packages/devkit/src/test/scope.js)):
-
-| Target | Runs |
-|---|---|
-| *(bare)* | project scope only: the smoke suite and your `test/` |
-| `project:` / `brand:` | project scope only, explicit |
-| `framework:` / `omega:` / `mgr:` / `web:` | @omega.js/web's own suite |
-| `full:` | both sources |
-| `<path>` (bare, no prefix) | project scope, filtered to that path |
-| `framework:<path>` / `full:<path>` | the same filter, applied within that source |
-
-- **A path filter is a contains match** on each suite's path relative to its root: `build/notes` selects `test/build/notes.test.js`, and `notes` selects every suite whose path holds it. Type a longer path to narrow. A path filter narrows the smoke suite like any other: `npx omega test build/notes` builds, then runs only that suite, no smoke case, and `npx omega test smoke` runs the smoke cases alone.
-- A target that names a path and matches NO file is a hard error, resolved ahead of the production build: the run prints `No test file matches "<target>"` and exits 1 ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)), so a typo'd path, or a suite renamed out from under a target, can never run silently green. A run that named no file (bare, or a bare source prefix) still exits 0 when there is nothing to run. Inside a brand-root fan-out the manager sets `OMEGA_TEST_FANOUT=1` on every forwarded run, and the same miss answers with exit 3 instead: a path another target carries is a no-op here, and the brand run fails only when EVERY target missed ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
-- Unknown prefixes (`framwork:x`) warn (`Unknown test scope prefix ignored`) and are dropped; if every target was invalid, the run falls back to project scope.
-- Multiple targets union their sources; each path binds to its own source.
-- At a **brand root** (not a target dir) `omega` hands over to `@omega.js/manager`, which fans the same targets out over every target; `web:` routes to the web target only. Table: [docs/shared/testing.md](../shared/testing.md#brand-root-cp94b).
+- `--filter=<text>` runs only the cases whose name holds the text; the build still runs.
+- `--extended` sets `TEST_EXTENDED_MODE` for the run and prints the warning lines first.
+- `--lane=<name>` opens an opt-in lane. Web declares none, so any name fails naming that, before the build.
+- `--layer`, `--reporter`, `--isolation`, `--root` and `--log` are refused by name, and nothing runs.
+- Every other flag is forwarded to the build step, so `--cached-only` (skip cold-cache translation pages instead of translating them live) changes a test run too.
+- At a **brand root** `omega` hands over to `@omega.js/manager`, which runs this target's `npm test`; `npx omega test --target=web` picks it ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
 
 ## Writing consumer tests
 
-Every verb scaffolds the target's `test/` ([#818](https://github.com/Omega-JS-Stack/omega/issues/818)), as backend, desktop and extension do: `test/README.md` names the layers, and `test/_init.js` is the lifecycle hook, copied once and yours from then on. The README is marker-merged: every verb rewrites its Default section from the framework's source (`scaffold/test/README.md`), and your notes, a list of your suites say, live under the Custom marker ([shared/agent-docs.md](../shared/agent-docs.md)).
+Every verb scaffolds the target's `test/` ([#818](https://github.com/Omega-JS-Stack/omega/issues/818)), as backend, desktop and extension do: `test/README.md` names where a suite goes, `test/smoke.test.js` runs the smoke cases, and `test/_init.js` is the lifecycle hook, the last two copied once and yours from then on. The README is marker-merged: every verb rewrites its Default section from the framework's source (`scaffold/test/README.md`), and your notes, a list of your suites say, live under the Custom marker ([shared/agent-docs.md](../shared/agent-docs.md)).
 
 | Directory | Runtime | Use for |
 |---|---|---|
-| `test/build/` | Plain Node, the `build` layer | Config resolution and the built site in `dist/`: a page renders, carries the right content, links where it should |
-| `test/pages/` | Plain Node, the `build` layer | Page modules (`src/assets/js/pages/`): one that imports framework code loads through `loadModule` from `@omega.js/web/test`, with the browser objects it touches passed in |
-| `<brandRoot>/test/e2e/` | A real browser against the real local stack | End-to-end: the brand's own browser lane, `defineCases` suite files run by `npx omega test` at the brand root after every target ([docs/manager/brand.md](../manager/brand.md)) |
+| `test/build/` | Plain Node | Config resolution and the built site in `dist/`: a page renders, carries the right content, links where it should |
+| `test/pages/` | Plain Node | Page modules (`src/assets/js/pages/`): one that imports framework code loads through `loadModule` from `@omega.js/web/test`, with the browser objects it touches passed in |
+| `<brandRoot>/test/e2e/` | A real browser against the real local stack | End-to-end: the brand's own browser lane, run by `npx omega test` at the brand root after every target ([docs/manager/brand.md](../manager/brand.md)) |
 
-The directory is a convention, not a layer switch: every suite runs on the one `build` layer. OMEGA Playground's website carries one suite of each (`brands/playground-omega/targets/web/test/`) plus the brand lane at `brands/playground-omega/test/e2e/auth-return.test.js`.
+The directory is a convention: every suite is plain Node. OMEGA Playground's website carries one suite of each (`brands/playground-omega/targets/web/test/`) plus the brand lane at `brands/playground-omega/test/e2e/auth-return.test.js`.
 
-Every suite is a `defineCases` file, one file per concern, taking `{ defineCases, expect }` from web's public test API, `@omega.js/web/test` (the framework's own suites require `@omega.js/devkit/test/define-cases` instead):
+A suite is one file per concern, registering its cases with `describe` and `test` from web's test door, `@omega.js/web/test`, and checking with `node:assert/strict` (web's own suites take the same door):
 
 ```js
 // test/build/sitemap.test.js
-const { defineCases } = require('@omega.js/web/test');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { describe, test } = require('@omega.js/web/test');
 
 const DIST = path.join(__dirname, '..', '..', 'dist');
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'sitemap',
-  tests: [
-    {
-      name: 'the build emits a sitemap',
-      run: (ctx) => {
-        ctx.expect(fs.existsSync(path.join(DIST, 'sitemap.xml')), 'dist/sitemap.xml is missing').toBeTruthy();
-      },
-    },
-  ],
+describe('sitemap', () => {
+  test('the build emits a sitemap', () => {
+    assert.ok(fs.existsSync(path.join(DIST, 'sitemap.xml')), 'dist/sitemap.xml is missing');
+  });
 });
 ```
 
-- `npx omega test` runs the production build **before** your suites, so `dist/` is fresh: assert against it directly. Run `npx omega build` first when calling `node --test` on one file; a `defineCases` file loaded that way runs its own cases.
-- **Assert with `ctx.expect`**, devkit's one assertion library: `toBe`, `toEqual` (strict), `toBeTruthy`, `toMatch`, `toContain`, `toHaveProperty`, `toThrow`, `.not`, `.rejects`, `expect.fail` and the rest ([devkit/index.md](../devkit/index.md#the-case-runner)). A helper outside a case asserts with the file-level `expect`: `const { defineCases, expect } = require('@omega.js/web/test')`. `node:test` and `node:assert` have no place in a web suite.
+- `npx omega test` runs the production build **before** your suites, so `dist/` is fresh: assert against it directly. Run `npx omega build` first when calling `node <file>` on one suite; a file run that way runs its own cases.
+- **The door passes on everything `@omega.js/devkit/test` exports**: Node's `describe`, `test`, `before`, `after`, the kit's helpers (`mkTmp`, `run`, a case's `t.waitFor`) and devkit's (`withEnv`, `captureConsole`, the rest: [devkit/index.md](../devkit/index.md#test-modules-srctest)). It adds `require`, `loadModule` and `smokeCases`.
+- **Web's own run gets its own machine home from the door.** Loaded from the web package's root (web's own `npm test`), the door points `OMEGA_HOME` at a scratch folder for the suite and every child it spawns, so a temp brand's config load never records a line in the developer's `~/.omega/brands.json`. A brand's suites run from their target and keep the real home ([testing.md](../shared/testing.md)).
+- **Check with `node:assert/strict`**, taken from Node itself. A resource a case opens closes in `t.after(fn)` or an `after` hook; a file whose cases are steps of one flow wraps each with `steps()`.
 - **`require(name)`** answers a module from `@omega.js/web`'s own module context, the twin of backend's `omega.require(name)`: `require('@omega.js/web/test').require('esbuild')` is web's copy, whether or not the brand installs one. A name web does not carry throws Node's own `MODULE_NOT_FOUND`.
 - **`loadModule(modulePath, { omega, document, window })`** bundles one module (a page module under `src/assets/js/`, a path absolute or relative to the cwd) the way the asset build does, with `__main_assets__/`, `@omega.js/client` and web's own dependencies resolved as in a build, then evaluates it in-process and resolves to its exports (`default` carries the default export). `import omega from '@omega.js/web/runtime'` answers the `omega` you pass, and `document` and `window` are your objects while the module evaluates and are put back after, so every key is optional and every load is fresh.
-- A `type: 'group'` runs every case whatever fails; a `type: 'suite'` shares `state` and skips every later case after a failure. `setup(ctx)` and `cleanup` run once per suite, and `ctx.after(fn)` runs once its case settles.
-- **Name files `*.test.js`**: the suffix is the discovery signal across every OMEGA package ([docs/shared/testing.md](../shared/testing.md)). A `_`-prefixed file or directory is never a suite, and neither is a file without the suffix, so helpers and fixtures under `test/` are safe (`test/_helper.js`, `test/fixtures/data.js`).
-- There are no ctx extras and no boot harness on web: a browser proof goes in the brand's e2e lane.
+- **Name files `*.test.js`**: the suffix is the discovery signal across every OMEGA package ([docs/shared/testing.md](../shared/testing.md)). A `_`-prefixed file or directory is never a suite, and neither is a file without the suffix, so helpers and fixtures under `test/` are safe (`test/_helper.js`, `test/fixtures/data.js`). A suite that holds a fixed port or folder is named `*.serial.test.js` and runs alone.
+- There is no boot harness on web: a browser proof goes in the brand's e2e lane.
 
 **A brand's test never names a framework dependency; it asks web for it.** A library web carries reaches a page through the framework-deps hook in every bundle web builds, and reaches a suite through `require(name)` on the test door, so the brand declares no copy of its own and never leans on npm happening to hoist web's. A page module that imports framework code loads through `loadModule`, never through an esbuild call and alias list of the brand's own: the aliases live once, in web.
 
 ## `test/_init.js`: pre-test lifecycle hook
 
-The runner loads an optional `test/_init.js` and runs it **once, after the build and before the first case**, the smoke cases included (it is not itself a suite: without the `.test.js` suffix it is never discovered). It goes through devkit's one loader (`@omega.js/devkit/test/init-hooks`), the one backend, desktop and extension read, so the shape is one shape: the file **is an ES module whose one default export is a synchronous factory** (a factory that returns a promise stops the run), `export default (ctx) => ({ ... })`, called with `{ projectRoot }`, returning an object whose `async setup({ projectRoot })` seeds any fixture a suite needs. There is no `cleanup` hook and no `accounts` field: tests clean up after themselves. A hook that fails to load, is a `module.exports` file or a default export that is not a function (refused by name, `must be an ES module with one default export`), whose factory throws, returns a promise or returns a non-object, or whose `setup` throws, fails the run: one failing entry names the file and carries the cause, no case runs, and `omega test` exits 1.
+`omega test` loads an optional `test/_init.js` and awaits its `setup()` **once, after the build and before the runner starts**, so before the smoke cases too (it is not itself a suite: without the `.test.js` suffix it is never discovered).
+
+- It goes through devkit's one loader (`@omega.js/devkit/test/init-hooks`), the one backend, desktop and extension read, so the shape is one shape.
+- The file **is an ES module whose one default export is a synchronous factory** (a factory that returns a promise stops the run), `export default (ctx) => ({ ... })`, called with `{ projectRoot }`, returning an object whose `async setup({ projectRoot })` seeds any fixture a suite needs.
+- There is no `cleanup` hook and no `accounts` field: tests clean up after themselves.
+- A hook that fails to load, is a `module.exports` file or a default export that is not a function (refused by name, `must be an ES module with one default export`), whose factory throws, returns a promise or returns a non-object, or whose `setup` throws, stops the run: the verb prints one line naming the file and the cause, no suite runs, and `omega test` exits 1.
 
 ```javascript
 // test/_init.js
@@ -232,7 +221,7 @@ export default ({ projectRoot }) => ({
 
 ## See also
 
-- [docs/shared/testing.md](../shared/testing.md): the layered mantra, the verification tiers, the full C5 grammar, brand-root fan-out
-- [docs/devkit/index.md](../devkit/index.md#the-case-runner): the case runner, `defineCases` and `expect`
+- [docs/shared/testing.md](../shared/testing.md): the layered mantra, the verification tiers, the kit's runner, brand-root fan-out
+- [docs/devkit/index.md](../devkit/index.md#test-modules-srctest): devkit's test door and `run-kit`
 - [docs/web/index.md](index.md): the web framework guide
 - [src/commands/test.js](../../packages/web/src/commands/test.js): the command itself

@@ -12,14 +12,15 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, after } = require('@omega.js/web/test');
 
 const { buildAssets } = require('../src/assets.js');
-const { buildWith, miniData, PKG } = require('./lib/build.js');
+const { buildWith, miniData } = require('./lib/build.js');
+const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 
-const ROOT = path.resolve(PKG, '..', '..');
 const SITE_ASSETS = path.join(__dirname, 'fixtures', 'site-assets');
-const OUT = path.join(PKG, '.omega', `modulepreload-out-${process.pid}`);
+const OUT = path.join(WEB, '.omega', `modulepreload-out-${process.pid}`);
 
 let built = null;
 
@@ -30,15 +31,15 @@ let built = null;
 function fixture() {
   built = built || (async () => {
     fs.rmSync(OUT, { recursive: true, force: true });
-    const themeRoots = [path.join(PKG, 'themes', 'classy'), path.join(PKG, 'themes', 'base')];
+    const themeRoots = [path.join(THEMES_DIR, 'classy'), BASE_THEME];
     const manifest = await buildAssets({
-      layers: [SITE_ASSETS, ...themeRoots, path.join(PKG, 'core')],
+      layers: [SITE_ASSETS, ...themeRoots, CORE_DIR],
       themeRoots,
       sectionRoots: [SITE_ASSETS, ...themeRoots],
-      themesDir: path.join(PKG, 'themes'),
-      coreDir: path.join(PKG, 'core'),
+      themesDir: THEMES_DIR,
+      coreDir: CORE_DIR,
       outDir: OUT,
-      clientEntry: path.join(ROOT, 'packages', 'client', 'src', 'index.js'),
+      clientEntry: CLIENT_ENTRY,
     });
     const pages = await buildWith(miniData, { assetManifest: manifest, environment: 'production' }, 'modulepreload-test');
 
@@ -111,103 +112,91 @@ const manifestEntries = (manifest) => [
   ...Object.values(manifest.js.layouts).flat(),
 ];
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'modulepreload',
-  cleanup: () => fs.rmSync(OUT, { recursive: true, force: true }),
-  tests: [
-    {
-      name: 'case 11: each module entry a page loads preloads every chunk in its static chain, once, and nothing else',
-      run: async (ctx) => {
-        const { manifest, pages } = await fixture();
+describe('modulepreload', () => {
+  after(() => fs.rmSync(OUT, { recursive: true, force: true }));
 
-        // The premise, on /signin: the main entry and the page entry share a chunk,
-        // and the page entry has a chunk of its own no other entry on the page reaches.
-        const signin = pages.get('/signin');
-        const signinEntry = manifest.js.pages['signin/index'][0];
-        const entries = moduleEntries(signin);
-        ctx.expect(entries.includes(manifest.js.main), '/signin loads the main entry').toBeTruthy();
-        ctx.expect(entries.includes(signinEntry), '/signin loads its page entry').toBeTruthy();
+  test('case 11: each module entry a page loads preloads every chunk in its static chain, once, and nothing else', async () => {
+    const { manifest, pages } = await fixture();
 
-        const mainChain = staticChain(manifest.js.main);
-        const pageChain = staticChain(signinEntry);
-        const others = new Set(entries.filter((url) => url !== signinEntry).flatMap((url) => [...staticChain(url)]));
-        ctx.expect([...pageChain].some((url) => mainChain.has(url)), 'main and the signin entry share a static chunk').toBeTruthy();
-        ctx.expect([...pageChain].some((url) => !others.has(url)), 'the signin entry has a static chunk of its own').toBeTruthy();
+    // The premise, on /signin: the main entry and the page entry share a chunk,
+    // and the page entry has a chunk of its own no other entry on the page reaches.
+    const signin = pages.get('/signin');
+    const signinEntry = manifest.js.pages['signin/index'][0];
+    const entries = moduleEntries(signin);
+    assert.ok(entries.includes(manifest.js.main), '/signin loads the main entry');
+    assert.ok(entries.includes(signinEntry), '/signin loads its page entry');
 
-        for (const [url, html] of htmlPages(pages)) {
-          const expected = new Set(moduleEntries(html).flatMap((entry) => [...staticChain(entry)]));
-          const links = preloads(html);
+    const mainChain = staticChain(manifest.js.main);
+    const pageChain = staticChain(signinEntry);
+    const others = new Set(entries.filter((url) => url !== signinEntry).flatMap((url) => [...staticChain(url)]));
+    assert.ok([...pageChain].some((url) => mainChain.has(url)), 'main and the signin entry share a static chunk');
+    assert.ok([...pageChain].some((url) => !others.has(url)), 'the signin entry has a static chunk of its own');
 
-          for (const chunk of expected) {
-            const count = links.filter((href) => href === chunk).length;
-            ctx.expect(count, `${url}: ${chunk} has exactly one modulepreload link (found ${count})`).toBe(1);
-          }
-          for (const href of links) {
-            ctx.expect(expected.has(href), `${url}: modulepreload ${href} is outside the static chains of the page's entries`).toBeTruthy();
-          }
-        }
-      },
-    },
+    for (const [url, html] of htmlPages(pages)) {
+      const expected = new Set(moduleEntries(html).flatMap((entry) => [...staticChain(entry)]));
+      const links = preloads(html);
 
-    {
-      name: 'case 12: a chunk reached only by a dynamic import is on disk and never preloaded',
-      run: async (ctx) => {
-        const { manifest, pages } = await fixture();
+      for (const chunk of expected) {
+        const count = links.filter((href) => href === chunk).length;
+        assert.strictEqual(count, 1, `${url}: ${chunk} has exactly one modulepreload link (found ${count})`);
+      }
+      for (const href of links) {
+        assert.ok(expected.has(href), `${url}: modulepreload ${href} is outside the static chains of the page's entries`);
+      }
+    }
+  });
 
-        const staticAll = new Set(manifestEntries(manifest).flatMap((url) => [...staticChain(url)]));
-        const dynamicOnly = new Set();
-        for (const file of walkJs(path.join(OUT, 'assets', 'js'))) {
-          for (const match of fs.readFileSync(file, 'utf8').matchAll(DYNAMIC_IMPORT)) {
-            const url = toUrl(path.resolve(path.dirname(file), match[1]));
-            if (!staticAll.has(url)) dynamicOnly.add(url);
-          }
-        }
+  test('case 12: a chunk reached only by a dynamic import is on disk and never preloaded', async () => {
+    const { manifest, pages } = await fixture();
 
-        // The premise: the theme's `__theme__` import is the fixture's known
-        // dynamic-only chunk, and the pages preload something, so "none" is not vacuous.
-        ctx.expect([...dynamicOnly].some((url) => /\/chunks\/_theme-[A-Z0-9]+\.js$/.test(url)), 'the theme chunk is reached only dynamically').toBeTruthy();
-        ctx.expect(preloads(pages.get('/signin')).length > 0, '/signin carries modulepreload links').toBeTruthy();
+    const staticAll = new Set(manifestEntries(manifest).flatMap((url) => [...staticChain(url)]));
+    const dynamicOnly = new Set();
+    for (const file of walkJs(path.join(OUT, 'assets', 'js'))) {
+      for (const match of fs.readFileSync(file, 'utf8').matchAll(DYNAMIC_IMPORT)) {
+        const url = toUrl(path.resolve(path.dirname(file), match[1]));
+        if (!staticAll.has(url)) dynamicOnly.add(url);
+      }
+    }
 
-        // The two the Contract names, found by content: the file stems (`index.esm-`,
-        // `prod-`) are shared by other Firebase modules and say nothing about Sentry.
-        const chunks = walkJs(path.join(OUT, 'assets', 'js', 'chunks'));
-        const sdks = {
-          firestore: chunks.filter((file) => fs.readFileSync(file, 'utf8').includes('firestore.googleapis.com')).map(toUrl),
-          sentry: chunks.filter((file) => fs.readFileSync(file, 'utf8').includes('sentry.javascript.browser')).map(toUrl),
-        };
-        for (const [sdk, urls] of Object.entries(sdks)) {
-          ctx.expect(urls.length > 0, `the build has a ${sdk} SDK chunk`).toBeTruthy();
-          for (const url of urls) ctx.expect(dynamicOnly.has(url), `the ${sdk} SDK chunk ${url} is reached only dynamically`).toBeTruthy();
-        }
-        const named = new Set(htmlPages(pages).flatMap(([, html]) => preloads(html)));
-        for (const url of [...sdks.firestore, ...sdks.sentry]) {
-          ctx.expect(!named.has(url), `no page preloads the SDK chunk ${url}`).toBeTruthy();
-        }
+    // The premise: the theme's `__theme__` import is the fixture's known
+    // dynamic-only chunk, and the pages preload something, so "none" is not vacuous.
+    assert.ok([...dynamicOnly].some((url) => /\/chunks\/_theme-[A-Z0-9]+\.js$/.test(url)), 'the theme chunk is reached only dynamically');
+    assert.ok(preloads(pages.get('/signin')).length > 0, '/signin carries modulepreload links');
 
-        for (const chunk of dynamicOnly) {
-          ctx.expect(fs.existsSync(toFile(chunk)), `${chunk} is on disk`).toBeTruthy();
-        }
-        for (const [url, html] of htmlPages(pages)) {
-          for (const href of preloads(html)) {
-            ctx.expect(!dynamicOnly.has(href), `${url}: modulepreload names the dynamic-only chunk ${href}`).toBeTruthy();
-          }
-        }
-      },
-    },
+    // The two the Contract names, found by content: the file stems (`index.esm-`,
+    // `prod-`) are shared by other Firebase modules and say nothing about Sentry.
+    const chunks = walkJs(path.join(OUT, 'assets', 'js', 'chunks'));
+    const sdks = {
+      firestore: chunks.filter((file) => fs.readFileSync(file, 'utf8').includes('firestore.googleapis.com')).map(toUrl),
+      sentry: chunks.filter((file) => fs.readFileSync(file, 'utf8').includes('sentry.javascript.browser')).map(toUrl),
+    };
+    for (const [sdk, urls] of Object.entries(sdks)) {
+      assert.ok(urls.length > 0, `the build has a ${sdk} SDK chunk`);
+      for (const url of urls) assert.ok(dynamicOnly.has(url), `the ${sdk} SDK chunk ${url} is reached only dynamically`);
+    }
+    const named = new Set(htmlPages(pages).flatMap(([, html]) => preloads(html)));
+    for (const url of [...sdks.firestore, ...sdks.sentry]) {
+      assert.ok(!named.has(url), `no page preloads the SDK chunk ${url}`);
+    }
 
-    {
-      name: 'the manifest maps every entry URL to its static chunks',
-      run: async (ctx) => {
-        const { manifest } = await fixture();
-        const { imports } = manifest.js;
+    for (const chunk of dynamicOnly) {
+      assert.ok(fs.existsSync(toFile(chunk)), `${chunk} is on disk`);
+    }
+    for (const [url, html] of htmlPages(pages)) {
+      for (const href of preloads(html)) {
+        assert.ok(!dynamicOnly.has(href), `${url}: modulepreload names the dynamic-only chunk ${href}`);
+      }
+    }
+  });
 
-        ctx.expect(imports && typeof imports === 'object', 'the manifest carries js.imports').toBeTruthy();
-        for (const entry of manifestEntries(manifest)) {
-          ctx.expect(Object.hasOwn(imports, entry), `js.imports has a key for ${entry}`).toBeTruthy();
-        }
-        ctx.expect([...imports[manifest.js.main]].sort(), 'the main entry maps to its static chain').toEqual([...staticChain(manifest.js.main)].sort());
-      },
-    },
-  ],
+  test('the manifest maps every entry URL to its static chunks', async () => {
+    const { manifest } = await fixture();
+    const { imports } = manifest.js;
+
+    assert.ok(imports && typeof imports === 'object', 'the manifest carries js.imports');
+    for (const entry of manifestEntries(manifest)) {
+      assert.ok(Object.hasOwn(imports, entry), `js.imports has a key for ${entry}`);
+    }
+    assert.deepStrictEqual([...imports[manifest.js.main]].sort(), [...staticChain(manifest.js.main)].sort(), 'the main entry maps to its static chain');
+  });
 });

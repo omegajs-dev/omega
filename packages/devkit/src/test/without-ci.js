@@ -15,7 +15,7 @@ const { withEnv } = require('./with-env.js');
  * @returns {*} What `fn` returns; a promise when it returns one
  */
 function withoutCI(fn) {
-  return withEnv(Object.fromEntries(CI_FLAGS.map((name) => [name, undefined])), fn);
+  return withEnv(CI_FLAGS, fn);
 }
 
 module.exports = { withoutCI };

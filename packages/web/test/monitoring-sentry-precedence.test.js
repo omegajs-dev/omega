@@ -16,8 +16,8 @@
  * suite owns is that BOTH homes reach the browser; which of them wins is pinned
  * in packages/client's own suite (test/config.test.js, the #894 cases).
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const expect = require('@omega.js/devkit/test/expect');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 
 const { buildWith, readBuildJson, miniData } = require('./lib/build.js');
 
@@ -31,52 +31,39 @@ const legacyClient = { sentry: { enabled: true, config: { dsn: LEGACY_DSN } } };
 async function configurationOf(siteData, name) {
   const pages = await buildWith(siteData, {}, name);
   const buildJson = readBuildJson(pages);
-  expect(buildJson, 'the build wrote the OMEGA_BUILD_JSON snapshot').toBeTruthy();
+  assert.ok(buildJson, 'the build wrote the OMEGA_BUILD_JSON snapshot');
 
   return buildJson.config;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'monitoring-sentry-precedence',
-  tests: [
-    {
-      name: '#485: the canonical monitoring block reaches the browser whole, beside a stale client.sentry',
-      run: async (ctx) => {
-        const config = await configurationOf(
-          { ...miniData, monitoring, client: legacyClient },
-          'sentry-precedence-both',
-        );
+describe('monitoring-sentry-precedence', () => {
+  test('#485: the canonical monitoring block reaches the browser whole, beside a stale client.sentry', async () => {
+    const config = await configurationOf(
+      { ...miniData, monitoring, client: legacyClient },
+      'sentry-precedence-both',
+    );
 
-        ctx.expect(config.monitoring.providers.sentry.dsn, 'the canonical home rides').toBe(MONITORING_DSN);
-        ctx.expect(config.monitoring.providers.sentry.org, 'the whole provider block rides').toBe('mon-org');
-        // Both homes are baked as they are authored: the client picks the canonical
-        // one (its own suite pins that), so nothing here decides it by render order.
-        ctx.expect(config.client.sentry.config.dsn, 'the legacy blob rides as authored').toBe(LEGACY_DSN);
-      },
-    },
+    assert.strictEqual(config.monitoring.providers.sentry.dsn, MONITORING_DSN, 'the canonical home rides');
+    assert.strictEqual(config.monitoring.providers.sentry.org, 'mon-org', 'the whole provider block rides');
+    // Both homes are baked as they are authored: the client picks the canonical
+    // one (its own suite pins that), so nothing here decides it by render order.
+    assert.strictEqual(config.client.sentry.config.dsn, LEGACY_DSN, 'the legacy blob rides as authored');
+  });
 
-    {
-      name: '#485: a brand still parked at client.sentry bakes that blob',
-      run: async (ctx) => {
-        const config = await configurationOf(
-          { ...miniData, client: legacyClient },
-          'sentry-precedence-legacy',
-        );
+  test('#485: a brand still parked at client.sentry bakes that blob', async () => {
+    const config = await configurationOf(
+      { ...miniData, client: legacyClient },
+      'sentry-precedence-legacy',
+    );
 
-        ctx.expect(config.client.sentry.config.dsn, 'no monitoring DSN, so the legacy blob is the only one').toBe(LEGACY_DSN);
-        ctx.expect(config.monitoring?.providers?.sentry?.dsn, 'and nothing invents a canonical one').toBe(undefined);
-      },
-    },
+    assert.strictEqual(config.client.sentry.config.dsn, LEGACY_DSN, 'no monitoring DSN, so the legacy blob is the only one');
+    assert.strictEqual(config.monitoring?.providers?.sentry?.dsn, undefined, 'and nothing invents a canonical one');
+  });
 
-    {
-      name: '#485: no sentry config anywhere bakes no sentry config anywhere',
-      run: async (ctx) => {
-        const config = await configurationOf({ ...miniData }, 'sentry-precedence-none');
+  test('#485: no sentry config anywhere bakes no sentry config anywhere', async () => {
+    const config = await configurationOf({ ...miniData }, 'sentry-precedence-none');
 
-        ctx.expect(config.monitoring?.providers?.sentry?.dsn, 'nothing configured, nothing baked').toBe(undefined);
-        ctx.expect(config.client?.sentry, 'and no provider block invented').toBe(undefined);
-      },
-    },
-  ],
+    assert.strictEqual(config.monitoring?.providers?.sentry?.dsn, undefined, 'nothing configured, nothing baked');
+    assert.strictEqual(config.client?.sentry, undefined, 'and no provider block invented');
+  });
 });

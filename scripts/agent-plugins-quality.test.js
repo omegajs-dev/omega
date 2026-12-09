@@ -4,8 +4,7 @@
  * Run: node --test scripts/agent-plugins-quality.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, runOk } = require('@omega.js/devkit/test');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
+const { describe, test, runOk, escapeRegex } = require('@omega.js/devkit/test');
 const path = require('path');
 
 const { ROOT, readJson, project } = require('./agent-plugins-fixtures');

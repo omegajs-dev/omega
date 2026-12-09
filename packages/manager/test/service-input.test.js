@@ -9,7 +9,7 @@
 // wording has exactly one home.
 
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -24,10 +24,6 @@ const { openTtyPrompt } = require('./lib/interactive.js');
 const VAR = 'OMEGA_TEST_FAKE_INPUT';
 const VAR2 = 'OMEGA_TEST_FAKE_INPUT_TWO';
 const DOWN = '\x1B[B';
-
-function cleanup(...names) {
-  for (const name of names) delete process.env[name];
-}
 
 /** A spec with one required input, disabling into `fake.enabled`. */
 function fakeSpec(inputs = [{ name: VAR, label: 'Fake token' }]) {
@@ -56,9 +52,8 @@ const ASKED_KEYS = ['RECAPTCHA_SECRET_KEY', 'CLOUDFLARE_TOKEN', 'NAMECHEAP_USERN
  * @returns {Promise<object|null>} The gate.
  */
 function askHeadless(t, service, brandConfig) {
-  const absent = Object.fromEntries(ASKED_KEYS.map((key) => [key, undefined]));
   captureConsole(t);
-  return withEnv(absent, () => requestServiceInput({ brandRoot: '/nope', brandConfig, options: {} }, serviceInputSpec(service)));
+  return withEnv(ASKED_KEYS, () => requestServiceInput({ brandRoot: '/nope', brandConfig, options: {} }, serviceInputSpec(service)));
 }
 
 // ─── the mint lane (generated keys) ──────────────────────────────────────────
@@ -134,7 +129,7 @@ describe('service-input', () => {
   });
 
   test('service-input: missing + non-interactive → a LOUD skip line and the missingEnv list', async (t) => {
-    cleanup(VAR, VAR2);
+    t.after(applyEnv([VAR, VAR2]));
     const lines = captureConsole(t);
     const gate = await requestServiceInput(
       { brandRoot: '/nope', brandConfig: {}, options: {} },
@@ -149,8 +144,8 @@ describe('service-input', () => {
     assert.match(lines.join('\n'), new RegExp(`${VAR}.*${VAR2}`));
   });
 
-  test('service-input: dry run never prompts, even on a TTY', async () => {
-    cleanup(VAR);
+  test('service-input: dry run never prompts, even on a TTY', async (t) => {
+    t.after(applyEnv([VAR]));
     const tty = openTtyPrompt();
     try {
       const gate = await requestServiceInput(
@@ -164,8 +159,8 @@ describe('service-input', () => {
     }
   });
 
-  test('service-input: PROVIDE → pastes, saves to the brand .env, exports, proceeds', async () => {
-    cleanup(VAR);
+  test('service-input: PROVIDE → pastes, saves to the brand .env, exports, proceeds', async (t) => {
+    t.after(applyEnv([VAR]));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     fs.writeFileSync(path.join(brandRoot, '.env'), 'EXISTING_KEY="keep-me"\n');
 
@@ -185,11 +180,11 @@ describe('service-input', () => {
       assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
     } finally {
       tty.close();
-      cleanup(VAR);    }
+    }
   });
 
-  test('service-input: SKIP THIS RUN → skips without writing config or .env', async () => {
-    cleanup(VAR);
+  test('service-input: SKIP THIS RUN → skips without writing config or .env', async (t) => {
+    t.after(applyEnv([VAR]));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const tty = openTtyPrompt();
@@ -206,11 +201,11 @@ describe('service-input', () => {
       assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
     } finally {
       tty.close();
-      cleanup(VAR);    }
+    }
   });
 
-  test('service-input: DISABLE PERMANENTLY → lands enabled: false in omega.json5 and stops asking', async () => {
-    cleanup(VAR);
+  test('service-input: DISABLE PERMANENTLY → lands enabled: false in omega.json5 and stops asking', async (t) => {
+    t.after(applyEnv([VAR]));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  // keep me\n  fake: {},\n}\n');
     const brandConfig = { brand: { id: 'b' }, fake: {} };
 
@@ -232,11 +227,11 @@ describe('service-input', () => {
       assert.strictEqual(process.env[VAR], undefined);
     } finally {
       tty.close();
-      cleanup(VAR);    }
+    }
   });
 
-  test('service-input: an already-disabled service never prompts again', async () => {
-    cleanup(VAR);
+  test('service-input: an already-disabled service never prompts again', async (t) => {
+    t.after(applyEnv([VAR]));
     const tty = openTtyPrompt();
     try {
       const gate = await requestServiceInput(
@@ -247,12 +242,11 @@ describe('service-input', () => {
       assert.match(gate.reason, /fake\.enabled/);
     } finally {
       tty.close();
-      cleanup(VAR);
     }
   });
 
-  test('service-input: a url\'d input walks to the exact mint page before the paste', async () => {
-    cleanup(VAR);
+  test('service-input: a url\'d input walks to the exact mint page before the paste', async (t) => {
+    t.after(applyEnv([VAR]));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const tty = openTtyPrompt();
@@ -272,11 +266,11 @@ describe('service-input', () => {
       assert.strictEqual(process.env[VAR], 'v');
     } finally {
       tty.close();
-      cleanup(VAR);    }
+    }
   });
 
-  test('service-input: an empty paste skips this run (no writeback, no export)', async () => {
-    cleanup(VAR);
+  test('service-input: an empty paste skips this run (no writeback, no export)', async (t) => {
+    t.after(applyEnv([VAR]));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const tty = openTtyPrompt();
@@ -292,7 +286,7 @@ describe('service-input', () => {
       assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
     } finally {
       tty.close();
-      cleanup(VAR);    }
+    }
   });
 
   test('service-input: captcha asks for its secret while reCAPTCHA is on, and never once it is off', async (t) => {
@@ -319,7 +313,7 @@ describe('service-input', () => {
   });
 
   test('service-input: a GENERATED key is minted in place: no gate, no paste', async (t) => {
-    cleanup(GENERATED);
+    t.after(applyEnv([GENERATED]));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const tty = openTtyPrompt();
@@ -343,26 +337,23 @@ describe('service-input', () => {
       assert.doesNotMatch(readConfigSource(brandRoot), /enabled/);
     } finally {
       tty.close();
-      cleanup(GENERATED);    }
+    }
   });
 
-  test('service-input: a generated key is minted even on a headless run — nobody has to be asked', async () => {
-    cleanup(GENERATED);
+  test('service-input: a generated key is minted even on a headless run — nobody has to be asked', async (t) => {
+    t.after(applyEnv([GENERATED]));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
-    try {
-      const gate = await requestServiceInput(
-        { brandRoot, brandConfig: {}, brandId: 'b', options: {} },
-        { ...fakeSpec([{ name: GENERATED }]), service: 'campaigns' },
-      );
+    const gate = await requestServiceInput(
+      { brandRoot, brandConfig: {}, brandId: 'b', options: {} },
+      { ...fakeSpec([{ name: GENERATED }]), service: 'campaigns' },
+    );
 
-      assert.strictEqual(gate, null);
-      assert.ok(process.env[GENERATED]);
-    } finally {
-      cleanup(GENERATED);    }
+    assert.strictEqual(gate, null);
+    assert.ok(process.env[GENERATED]);
   });
 
-  test('service-input: a generated key beside a pasted one mints the first and still asks for the second', async () => {
-    cleanup(GENERATED, VAR);
+  test('service-input: a generated key beside a pasted one mints the first and still asks for the second', async (t) => {
+    t.after(applyEnv([GENERATED, VAR]));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const tty = openTtyPrompt();
@@ -380,11 +371,11 @@ describe('service-input', () => {
       assert.strictEqual(process.env[VAR], 'pasted-value');
     } finally {
       tty.close();
-      cleanup(GENERATED, VAR);    }
+    }
   });
 
   test('service-input: a dry run PLANS the mint, writes nothing, and never calls it a missing secret', async (t) => {
-    cleanup(GENERATED);
+    t.after(applyEnv([GENERATED]));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
 
     const lines = captureConsole(t);
@@ -393,22 +384,19 @@ describe('service-input', () => {
       { ...fakeSpec([{ name: GENERATED }]), service: 'newsletter' },
     );
 
-    try {
-      assert.strictEqual(gate.skip, true);
-      // The reason NAMES the key and says who produces it...
-      assert.match(gate.reason, new RegExp(`${GENERATED} will be minted on a real run`));
-      // ...but it is not a missing secret: the 🔑 section must never tell anyone
-      // to paste a key only OMEGA can produce
-      assert.deepStrictEqual(gate.missingEnv, []);
-      assert.strictEqual(process.env[GENERATED], undefined);
-      assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
-      assert.match(lines.join('\n'), new RegExp(`would mint ${GENERATED}`));
-    } finally {
-      cleanup(GENERATED);    }
+    assert.strictEqual(gate.skip, true);
+    // The reason NAMES the key and says who produces it...
+    assert.match(gate.reason, new RegExp(`${GENERATED} will be minted on a real run`));
+    // ...but it is not a missing secret: the 🔑 section must never tell anyone
+    // to paste a key only OMEGA can produce
+    assert.deepStrictEqual(gate.missingEnv, []);
+    assert.strictEqual(process.env[GENERATED], undefined);
+    assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);
+    assert.match(lines.join('\n'), new RegExp(`would mint ${GENERATED}`));
   });
 
-  test('service-input: DISABLE beside a generated key leaves NO minted secret behind', async () => {
-    cleanup(GENERATED, VAR);
+  test('service-input: DISABLE beside a generated key leaves NO minted secret behind', async (t) => {
+    t.after(applyEnv([GENERATED, VAR]));
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  fake: {},\n}\n');
     const brandConfig = { brand: { id: 'b' }, fake: {} };
 
@@ -430,7 +418,7 @@ describe('service-input', () => {
       assert.deepStrictEqual(gate.missingEnv, [VAR]);
     } finally {
       tty.close();
-      cleanup(GENERATED, VAR);    }
+    }
   });
 
   test('sweep: every credential a service actually reads says in the env schema when it is asked', () => {

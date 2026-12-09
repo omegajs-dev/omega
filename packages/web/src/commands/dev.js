@@ -418,65 +418,13 @@ function devServerOptions(outDir, authPort, devChrome) {
 }
 
 /**
- * Force a config RESET on edits under the template-source dirs (#49). Both
- * layered layouts (registered as virtual templates, content read at config
- * time) and the json-in-_includes data system (read into site.data._includes
- * at config time) are CAPTURES — and Eleventy reuses one config across watch
- * rebuilds unless the changed file triggers a reset, so without this the
- * rebuild logs "Wrote N files" and re-renders the stale capture until the
- * server is restarted.
- *
- * The targets are DERIVED, never listed (#200): `configureOmega` reads every
- * config-time input through the captured-read helper (@omega.js/devkit/reads), which
- * records the directory of each read — the union IS the set of dirs the
- * capture depends on, so a capture added to the engine later registers itself.
- * A hand list could only ever be the set someone remembered (#139).
- *
- * Ordering: Eleventy runs this before `configureOmega` in the same config
- * callback, so it ARMS the registration instead of doing it — the recorded
- * union only exists once the engine's capture scope closes, which happens on
- * the way out of `configureOmega`, still inside this callback and long before
- * Eleventy reads its watch targets.
- *
- * What lands in the union: each layer's machinery dirs (`_layouts`,
- * `_includes`, `_sections`, `_components`, a theme's `fonts/`), the packaged
- * `defaults` tree (#136), and the layer roots the theme chain PROBES — a
- * consumer-local `src/themes/<id>` included, so an scss edit inside a brand's
- * own theme rides BOTH lanes: the asset watcher's rebuild AND a config reset
- * (the same accepted cost the `_sections` dirs already pay, #138).
- *
- * Packaged targets register REAL paths (the helper realpaths anything outside
- * the consumer dir). A linked brand reaches the framework through a
- * `node_modules/@omega.js/web` symlink, and Eleventy's watcher ignores
- * everything under `node_modules` — the resolved path sidesteps it.
- *
- * BOTH path forms are registered for cwd-contained targets. The absolute form
- * alone carries the reset today (the dev loop hands Eleventy absolute dirs, so
- * the watcher's event arrives absolute and matches it). Registering the
- * relative form ADDS a second, relative event for the same edit — each event
- * decides the reset for itself and the last one wins the throttle, which is
- * why the relative form must never be registered ALONE — and is kept as
- * insurance so a reset still fires if Eleventy ever reports these edits in
- * relative form. Its observable cost is a duplicate "File changed" line per
- * save. A target OUTSIDE cwd (a linked brand's framework layers, a hoisted
- * node_modules) registers ONLY absolute: an escaping `../` watch target makes
- * Eleventy re-root its watcher to the common ancestor, after which NO event
- * path matches ANY registered target and every reset dies — including the
- * consumer ones (#134 verification).
- *
- * Dropping the relative form was TRIED and reverted (#344). It is not dead
- * insurance: with only the absolute form registered, the packaged-layer reset
- * starves — an interleaved A/B of dev-watch.test.js, one run per arm per
- * round, went 0/8 red on both forms and 5/8 red on absolute-only. The extra
- * registrations change how chokidar arranges its FSEvents streams (its
- * consolidation threshold is a count of watched paths under one parent), and
- * the arrangement the duplicates produce is the one that reliably delivers a
- * freshly created packaged tmp dir's events. Measure before touching this.
- *
- * ONLY the reset union lands here. The same scope also records the RESCAN
- * union (#200 Lane B) — the content scans, whose dirs must never carry a reset
- * — and `options.onRescans` hands it to the lane that owns it
- * (watchRescanTargets below).
+ * Force a config reset on edits under the dirs `configureOmega`'s captured reads
+ * (@omega.js/devkit/reads) record: layouts and `_includes` data are read at config
+ * time, and Eleventy reuses one config unless a changed file asks for a reset; it runs
+ * this first, arming the registration for the engine's scope. A dir inside cwd registers
+ * its absolute and relative forms, the pair that delivers a packaged layer's events
+ * (test/watch/dev-watch.serial.test.js): never drop the relative form. One outside only
+ * absolute, as a `../` target re-roots the watcher. Rescans go to `options.onRescans`.
  * @param {object} eleventyConfig
  * @param {object} [options]
  * @param {function} [options.onRescans] - (rescanTargets) => void, the rescan lane

@@ -1,13 +1,15 @@
 const assert = require('node:assert/strict');
 const { describe, test, before, after } = require('@omega.js/devkit/test');
-require('./setup.js');
+const { makeDocument } = require('./setup.js');
 const { registerHooks } = require('node:module');
 const { getOmega, TEST_CONFIG, createOmega, clearStorage, disposeOmega } = require('./helpers.js');
 
 const beforeEachHook = clearStorage;
 
 describe('session-moments', () => {
-  before(() => createOmega());
+  // The suite's own page: its tab flips never reach the shared document. The
+  // instance wires its moments once at boot, so the page is the suite's, not each case's.
+  before(() => createOmega(makeDocument()));
   after(() => disposeOmega());
 
   // #798: the probe is only worth having if something ASKS it. The boot wires the
@@ -65,7 +67,7 @@ describe('session-moments', () => {
     // has landed and the stub has really been called
     const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-    const listeners = (target, type) => global.__omegaListeners[target][type] || [];
+    const listeners = (target, type) => (target === 'document' ? getOmega().doc.listeners : global.__omegaListeners.window)[type] || [];
 
     // What a dispatched event does: every registered handler runs. The version
     // check owns an `online` listener of its own, so firing the whole set is
@@ -119,12 +121,12 @@ describe('session-moments', () => {
       await beforeHook();
       await beforeEachHook();
       beforeEachHook2();
-      global.document.visibilityState = 'hidden';
+      getOmega().doc.visibilityState = 'hidden';
       dispatch('document', 'visibilitychange');
       await flush();
       assert.strictEqual(calls.getIdToken.length, 0, 'a tab going away asks nothing');
 
-      global.document.visibilityState = 'visible';
+      getOmega().doc.visibilityState = 'visible';
       dispatch('document', 'visibilitychange');
       await flush();
 

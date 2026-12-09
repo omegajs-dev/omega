@@ -18,6 +18,7 @@ const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 const omegaConfig = require('@omega.js/config');
+const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 
 const ui = require('./ui');
 
@@ -122,7 +123,7 @@ async function runTargetChecks(main) {
   getRulesFile(main);
   // The rules SCHEMA version rides in the block's open marker:
   // `// ========== OMEGA Rules (v2.0.0) ==========`
-  main.default.rulesVersionRegex = new RegExp(`========== OMEGA Rules \\(v${RULES_VERSION.replace(/\./g, '\\.')}\\) ==========`);
+  main.default.rulesVersionRegex = new RegExp(`========== OMEGA Rules \\(v${escapeRegex(RULES_VERSION)}\\) ==========`);
 
   // Resolve project info — the checks read projectId (demo-* gating, live
   // index sync, campaign seeding). ensureTarget() guarantees .firebaserc.

@@ -8,7 +8,7 @@ const jetpack = require('fs-jetpack');
 const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const { describe, test, escapeRegex } = require('@omega.js/devkit/test');
 const expect = require('../../src/test/expect.js');
 const { normalizeSpec, createContext, runSuite, waitFor, SkipError } = require('../../src/test/run-case.js');
 const { createCaseSession } = require('../../src/test/register-suite.js');
@@ -310,7 +310,7 @@ describe('run-case: normalize, context and the run loop', () => {
 
   test('case-85 normalizeSpec throws naming the file and the case on a listed case with no run', () => {
     const spec = { type: 'group', tests: [{ name: 'fine', run: () => {} }, { name: 'old inspect form', inspect: () => {} }] };
-    assert.throws(() => normalizeSpec(spec, { file: FILE }), { message: new RegExp(`${FILE}: case 1 (old inspect form) has no \`run\` function`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) });
+    assert.throws(() => normalizeSpec(spec, { file: FILE }), { message: new RegExp(escapeRegex(`${FILE}: case 1 (old inspect form) has no \`run\` function`)) });
   });
 
   test('normalizeSpec refuses a view on any layer but boot, naming the file, and keeps it on boot', () => {
@@ -322,7 +322,7 @@ describe('run-case: normalize, context and the run loop', () => {
       'a suite with no layer': { view: 'main', tests: [{ name: 'a', run }] },
     };
     for (const [form, spec] of Object.entries(stale)) {
-      assert.throws(() => normalizeSpec(spec, { file: FILE }), { message: new RegExp(rule.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }, form);
+      assert.throws(() => normalizeSpec(spec, { file: FILE }), { message: new RegExp(escapeRegex(rule)) }, form);
     }
 
     assert.strictEqual(normalizeSpec({ layer: 'boot', view: 'main', tests: [{ name: 'a', run }] }, { file: FILE }).view, 'main');

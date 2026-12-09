@@ -76,20 +76,15 @@ export function swap(host, markup) {
 }
 
 /**
- * Boot a feed poller over a declared feed table.
- *
- * The cadence is the poller's own: it stops while the page is hidden (a covered
- * tab) and resumes on the way back with one immediate read. There is no option
- * for it.
+ * Boot a feed poller over a declared feed table. The cadence is its own, with no
+ * option: it stops while the page is hidden and comes back with one immediate read.
  *
  * @param {object} options
- * @param {Object<string, {path: string, every: number, fresh?: string}>} options.feeds -
- *   every feed this page reads: where it lives, how often it is re-read, and
- *   the optional path a user-triggered refresh uses instead (a cache bypass)
- * @param {(path: string) => Promise<any>} options.fetcher - an
- *   `omega.request`-shaped function: resolves with the body, throws on failure
- * @param {() => void} [options.onChange] - called at every state transition (a
- *   read starting, a read landing), which is when the page repaints
+ * @param {Object<string, {path: string, every: number, fresh?: string}>} options.feeds - each feed's
+ *   path, re-read interval, and the cache-bypass path a user-triggered refresh uses
+ * @param {(path: string) => Promise<any>} options.fetcher - `omega.request`-shaped: the body, or a throw
+ * @param {() => void} [options.onChange] - called as each read starts and lands (the repaint moments)
+ * @param {Document|null} [options.doc] - the page whose hidden state pauses it; the global one by default
  * @returns {{state: object, read: Function, readAll: Function, staleFeeds: Function, start: Function, stop: Function}}
  */
 export function createFeedPoller(options) {
@@ -112,7 +107,7 @@ export function createFeedPoller(options) {
   // The hidden-tab rule needs a document to read: a poller running where there
   // is none (the extension service worker the fetcher seam exists for) has no
   // tab that can be covered, and just keeps its cadence.
-  const page = typeof document === 'undefined' ? null : document;
+  const { doc: page = typeof document !== 'undefined' ? document : null } = options;
 
   // The fetcher throws; a feed result never does. Every way a read can let a
   // page down lands in the same four-key shape, told apart by status and reason.

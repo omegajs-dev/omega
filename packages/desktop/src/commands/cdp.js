@@ -49,5 +49,5 @@ module.exports = async function (options) {
   }
 
   const handler = require(path.join(__dirname, 'cdp', `${sub}.js`));
-  await handler(options);
+  return handler(options);
 };

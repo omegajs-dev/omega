@@ -28,8 +28,7 @@ module.exports = async function (options) {
 
   if (!jetpack.exists(paths.out)) {
     logger.error('No built site found (dist/) — run `omega build` first.');
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   const stats = await translateSite({
@@ -57,6 +56,6 @@ module.exports = async function (options) {
   if (stats.failures.length) {
     logger.error(`${stats.failures.length} page-language pair(s) failed (each copy shipped untranslated):`);
     stats.failures.forEach((failure) => logger.error(`  ${failure}`));
-    process.exitCode = 1;
+    return 1;
   }
 };

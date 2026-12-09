@@ -66,7 +66,7 @@ class Sentry {
     // init() logs its own failure; a scheduled start has no caller to rethrow to.
     // Where requestIdleCallback is missing, a timer stands in for it.
     whenSettled(() => this.init(config).catch(() => {}), {
-      doc: window.document,
+      doc: this.omega.doc,
       timeout: IDLE_WAIT_MS,
       fallbackDelay: IDLE_WAIT_MS,
     });

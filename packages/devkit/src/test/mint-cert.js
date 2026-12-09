@@ -8,6 +8,7 @@
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
+const { makeTempDir } = require('../temp-dir.js');
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const OUTFORMS = ['DER', 'PEM'];
@@ -64,7 +65,7 @@ function mintCert({ keyPath, certPath, days, subject = '/CN=Fixture/C=US', outfo
   if (!Number.isFinite(days)) throw new Error(`mintCert needs a numeric days, got ${days}`);
   if (!OUTFORMS.includes(outform)) throw new Error(`mintCert outform must be one of ${OUTFORMS.join(', ')}, got ${outform}`);
 
-  const dir = jetpack.tmpDir({ prefix: 'omega-mint-cert-' });
+  const dir = makeTempDir('omega-mint-cert-');
   try {
     const key = keyPath || dir.path('private.key');
     const openssl = (args) => execFileSync('openssl', args, { stdio: 'pipe' });

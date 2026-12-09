@@ -11,14 +11,14 @@
  * Same convention as the wakeup-ping suite: the REAL module through esbuild
  * behind its bundler aliases, with the instance stubbed at its boundary.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const fs = require('node:fs');
-const os = require('node:os');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const path = require('node:path');
 const esbuild = require('esbuild');
+const { WEB } = require('./lib/web-target.js');
 
-const RUNTIME = path.join(__dirname, '..', 'runtime', 'boot.js');
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-boot-build-json-'));
+const RUNTIME = path.join(WEB, 'runtime', 'boot.js');
+const BUNDLE_DIR = mkTmp('omega-boot-build-json-');
 
 let bundled = null;
 
@@ -92,37 +92,27 @@ async function boot(buildJson) {
   return { initialized };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'boot-build-json',
-  tests: [
-    {
-      name: '#894: bootMain hands the web runtime the page\'s OMEGA_BUILD_JSON.config',
-      run: async (ctx) => {
-        const config = {
-          runtime: 'web',
-          environment: 'production',
-          brand: { id: 'boot', name: 'Boot' },
-          client: { consent: { enabled: true } },
-        };
-        const { initialized } = await boot({ config, package: { name: 'boot', version: '1.0.0' }, mode: { environment: 'production' } });
+describe('boot-build-json', () => {
+  test('#894: bootMain hands the web runtime the page\'s OMEGA_BUILD_JSON.config', async () => {
+    const config = {
+      runtime: 'web',
+      environment: 'production',
+      brand: { id: 'boot', name: 'Boot' },
+      client: { consent: { enabled: true } },
+    };
+    const { initialized } = await boot({ config, package: { name: 'boot', version: '1.0.0' }, mode: { environment: 'production' } });
 
-        ctx.expect(initialized.length, 'the instance is initialized exactly once').toBe(1);
-        // The `config` blob and nothing around it: the wrapper's own facts (package,
-        // mode, license, builtAt) are never part of the client contract.
-        ctx.expect(initialized[0]).toEqual(config);
-      },
-    },
+    assert.strictEqual(initialized.length, 1, 'the instance is initialized exactly once');
+    // The `config` blob and nothing around it: the wrapper's own facts (package,
+    // mode, license, builtAt) are never part of the client contract.
+    assert.deepStrictEqual(initialized[0], config);
+  });
 
-    {
-      name: '#894: a page with no bake initializes with undefined, never a crash',
-      run: async (ctx) => {
-        // A minimal fixture page (no foot include) still boots: the client fills its
-        // own defaults, and a TypeError here would take every page module with it.
-        const { initialized } = await boot(undefined);
+  test('#894: a page with no bake initializes with undefined, never a crash', async () => {
+    // A minimal fixture page (no foot include) still boots: the client fills its
+    // own defaults, and a TypeError here would take every page module with it.
+    const { initialized } = await boot(undefined);
 
-        ctx.expect(initialized).toEqual([undefined]);
-      },
-    },
-  ],
+    assert.deepStrictEqual(initialized, [undefined]);
+  });
 });

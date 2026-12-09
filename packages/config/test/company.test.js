@@ -227,10 +227,11 @@ describe('company', () => {
     recordBrand({ id: 'acme', root: path.join(root, 'brand'), name: 'Acme' });
     assert.deepStrictEqual(lines, [], 'silent without OMEGA_DEBUG');
 
-    process.env.OMEGA_DEBUG = '1';
-    recordBrand({ id: 'acme', root: path.join(root, 'brand'), name: 'Acme Renamed' });
-    seedRegistry({ acme: readRegistry().acme, ghost: { root: path.join(root, 'deleted-brand'), name: null, url: null } });
-    recordBrand({ id: 'acme', root: path.join(root, 'brand'), name: 'Acme' });
+    withEnv({ OMEGA_DEBUG: '1' }, () => {
+      recordBrand({ id: 'acme', root: path.join(root, 'brand'), name: 'Acme Renamed' });
+      seedRegistry({ acme: readRegistry().acme, ghost: { root: path.join(root, 'deleted-brand'), name: null, url: null } });
+      recordBrand({ id: 'acme', root: path.join(root, 'brand'), name: 'Acme' });
+    });
 
     assert.strictEqual(lines.length, 2);
     assert.match(lines[1], /\[@omega\.js\/config:company\]/);

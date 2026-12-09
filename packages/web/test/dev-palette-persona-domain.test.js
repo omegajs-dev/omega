@@ -3,20 +3,18 @@
  * case table names for the same config (no host known: the page's hostname).
  * Harness as dev-palette.test.js: the REAL module through esbuild, client stubbed.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const fs = require('node:fs');
-const os = require('node:os');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const path = require('node:path');
 const esbuild = require('esbuild');
 const { User } = require('@omega.js/account');
 
 const CASES = require('../../config/test/_brand-host-cases.js');
+const { CORE_DIR } = require('./lib/web-target.js');
 
-const CORE_DIR = path.join(__dirname, '..', 'core');
 const PALETTE = path.join(CORE_DIR, 'js', 'core', 'dev-palette.js');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-dev-palette-domain-'));
-const BUNDLE = path.join(BUNDLE_DIR, 'dev-palette.cjs');
+const BUNDLE = path.join(mkTmp('omega-dev-palette-domain-'), 'dev-palette.cjs');
 
 // The page the palette runs on: its hostname is the fallback when no brand host resolves.
 const PAGE_HOSTNAME = 'localhost';
@@ -129,20 +127,13 @@ async function signInAs(config) {
   return signIns;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'dev-palette persona domain',
-  tests: [
-    {
-      name: 'the palette signs a persona in on the host resolvedBrandHost answers, for every row of the shared table',
-      run: async (ctx) => {
-        for (const row of CASES) {
-          const signIns = await signInAs(row.config);
-          const host = row.host || PAGE_HOSTNAME;
+describe('dev-palette persona domain', () => {
+  test('the palette signs a persona in on the host resolvedBrandHost answers, for every row of the shared table', async () => {
+    for (const row of CASES) {
+      const signIns = await signInAs(row.config);
+      const host = row.host || PAGE_HOSTNAME;
 
-          ctx.expect(signIns.map((entry) => entry.email), `${row.name}: signs in at ${host}`).toEqual([`${PERSONA}@${host}`]);
-        }
-      },
-    },
-  ],
+      assert.deepStrictEqual(signIns.map((entry) => entry.email), [`${PERSONA}@${host}`], `${row.name}: signs in at ${host}`);
+    }
+  });
 });

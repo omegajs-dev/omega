@@ -8,12 +8,14 @@
  * lane wires up (the same level the backend's stage-watch test pins): every
  * layer of the chain, and each layer's `.env.<environment>` overlay (#586).
  *
- * Run: npx omega test web:dev-env-watch
+ * Run: npm test -- test/dev-env-watch.test.js
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const {
+  describe, test, mkTmp, applyEnv,
+} = require('@omega.js/web/test');
 
 const { recordBrand } = require('@omega.js/config');
 
@@ -29,14 +31,8 @@ const dev = require('../src/commands/dev.js');
  * <root>/parent/company/.env, <root>/brand/.env, <root>/brand/targets/web/.
  */
 function brandFixture(t) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-web-env-watch-')));
-  const previousHome = process.env.OMEGA_HOME;
-  process.env.OMEGA_HOME = path.join(root, 'home');
-  t.after(() => {
-    fs.rmSync(root, { recursive: true, force: true });
-    if (previousHome === undefined) delete process.env.OMEGA_HOME;
-    else process.env.OMEGA_HOME = previousHome;
-  });
+  const root = mkTmp('omega-web-env-watch-');
+  t.after(applyEnv({ OMEGA_HOME: path.join(root, 'home') }));
 
   const companyDir = path.join(root, 'parent', 'company');
   const brandRoot = path.join(root, 'brand');
@@ -53,47 +49,36 @@ function brandFixture(t) {
   return { companyDir, brandRoot, targetDir };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'dev-env-watch',
-  tests: [
-    {
-      name: 'the dev watcher lists every layer of the .env chain, overlays included',
-      run: (ctx) => {
-        const { companyDir, brandRoot, targetDir } = brandFixture(ctx);
+describe('dev-env-watch', () => {
+  test('the dev watcher lists every layer of the .env chain, overlays included', (t) => {
+    const { companyDir, brandRoot, targetDir } = brandFixture(t);
 
-        const watcher = dev.watchEnvSources(targetDir, { environment: 'development' });
-        ctx.after(() => watcher.close());
+    const watcher = dev.watchEnvSources(targetDir, { environment: 'development' });
+    t.after(() => watcher.close());
 
-        ctx.expect(watcher.inputs.map((input) => input.path), 'company, brand and target — each layer with the overlay that wins over it, resolved through the chain').toEqual([
-          path.join(companyDir, '.env'),
-          path.join(companyDir, '.env.development'),
-          path.join(brandRoot, '.env'),
-          path.join(brandRoot, '.env.development'),
-          path.join(targetDir, '.env'),
-          path.join(targetDir, '.env.development'),
-        ]);
+    assert.deepStrictEqual(watcher.inputs.map((input) => input.path), [
+      path.join(companyDir, '.env'),
+      path.join(companyDir, '.env.development'),
+      path.join(brandRoot, '.env'),
+      path.join(brandRoot, '.env.development'),
+      path.join(targetDir, '.env'),
+      path.join(targetDir, '.env.development'),
+    ], 'company, brand and target: each layer with the overlay that wins over it, resolved through the chain');
 
-        ctx.expect(watcher.inputs.map((input) => input.layer)).toEqual([
-          'company', 'company', 'brand', 'brand', 'target', 'target',
-        ]);
-      },
-    },
+    assert.deepStrictEqual(watcher.inputs.map((input) => input.layer), [
+      'company', 'company', 'brand', 'brand', 'target', 'target',
+    ]);
+  });
 
-    {
-      name: 'a standalone target watches only its own .env layer',
-      run: (ctx) => {
-        const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omega-web-env-solo-')));
-        ctx.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  test('a standalone target watches only its own .env layer', (t) => {
+    const root = mkTmp('omega-web-env-solo-');
 
-        const watcher = dev.watchEnvSources(root, { environment: 'development' });
-        ctx.after(() => watcher.close());
+    const watcher = dev.watchEnvSources(root, { environment: 'development' });
+    t.after(() => watcher.close());
 
-        ctx.expect(watcher.inputs.map((input) => input.path), 'nothing above a standalone target — nothing extra to watch').toEqual([
-          path.join(root, '.env'),
-          path.join(root, '.env.development'),
-        ]);
-      },
-    },
-  ],
+    assert.deepStrictEqual(watcher.inputs.map((input) => input.path), [
+      path.join(root, '.env'),
+      path.join(root, '.env.development'),
+    ], 'nothing above a standalone target: nothing extra to watch');
+  });
 });

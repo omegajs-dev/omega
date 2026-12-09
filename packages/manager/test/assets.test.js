@@ -11,7 +11,7 @@
  * rebuilds anyway (#214).
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv, applyEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const opentype = require('opentype.js');
@@ -189,9 +189,7 @@ const { openTtyPrompt } = require('./lib/interactive.js');
 
 // Tests must never see real MrLogo credentials from the shell environment
 const MRLOGO_ENV_VARS = ['MRLOGO_SERVICE_ACCOUNT', 'MRLOGO_API_KEY', 'MRLOGO_API_URL', 'LOGO_API_ID_TOKEN'];
-for (const key of MRLOGO_ENV_VARS) {
-  delete process.env[key];
-}
+after(applyEnv(MRLOGO_ENV_VARS));
 
 const GENERATED_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40" fill="#1d3557"/></svg>';
 

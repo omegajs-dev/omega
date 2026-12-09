@@ -7,17 +7,16 @@
  * punctuation wherever it renders.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 
 const { buildSite, BARE } = require('./lib/build.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
 function makeConsumer() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-typographer-'));
-  const consumerDir = path.join(tmp, 'src');
+  const consumerDir = path.join(mkTmp('omega-typographer-'), 'src');
   fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
   fs.writeFileSync(path.join(consumerDir, 'pages', 'prose.md'), [
     '---',
@@ -37,48 +36,30 @@ function makeConsumer() {
     '<div id="quotes">{{ \'He said "hi"\' | omega_markdownify }}</div>',
     '',
   ].join('\n'));
-  return { tmp, consumerDir };
+  return consumerDir;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'markdown-typographer',
-  tests: [
-    {
-      name: '#547: a .md body renders straight punctuation as smart (Kramdown parity)',
-      run: async (ctx) => {
-        const { tmp, consumerDir } = makeConsumer();
-        try {
-          const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'typographer-md');
-          const html = pages.get('/prose');
-          ctx.expect(html, 'the prose page built').toBeTruthy();
+describe('markdown-typographer', () => {
+  test('#547: a .md body renders straight punctuation as smart (Kramdown parity)', async () => {
+    const consumerDir = makeConsumer();
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'typographer-md');
+    const html = pages.get('/prose');
+    assert.ok(html, 'the prose page built');
 
-          ctx.expect(html.includes('It’s the brand’s'), 'apostrophes curl').toBeTruthy();
-          ctx.expect(html.includes('“flagship”'), 'double quotes curl').toBeTruthy();
-          ctx.expect(html.includes('plan – the one'), '-- becomes an en dash').toBeTruthy();
-          ctx.expect(html.includes('asks about…'), '... becomes an ellipsis').toBeTruthy();
-          ctx.expect(!html.includes("It's the brand's"), 'no straight apostrophes survive in the body').toBeTruthy();
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
-      },
-    },
+    assert.ok(html.includes('It’s the brand’s'), 'apostrophes curl');
+    assert.ok(html.includes('“flagship”'), 'double quotes curl');
+    assert.ok(html.includes('plan – the one'), '-- becomes an en dash');
+    assert.ok(html.includes('asks about…'), '... becomes an ellipsis');
+    assert.ok(!html.includes("It's the brand's"), 'no straight apostrophes survive in the body');
+  });
 
-    {
-      name: '#547: the markdownify filter smartens the same way (one markdown contract)',
-      run: async (ctx) => {
-        const { tmp, consumerDir } = makeConsumer();
-        try {
-          const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'typographer-filter');
-          const html = pages.get('/filtered');
-          ctx.expect(html, 'the filtered page built').toBeTruthy();
+  test('#547: the markdownify filter smartens the same way (one markdown contract)', async () => {
+    const consumerDir = makeConsumer();
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'typographer-filter');
+    const html = pages.get('/filtered');
+    assert.ok(html, 'the filtered page built');
 
-          ctx.expect(html.includes('It’s here'), 'the engine markdown instance curls apostrophes').toBeTruthy();
-          ctx.expect(html.includes('He said “hi”'), 'the engine markdown instance curls quotes').toBeTruthy();
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
-      },
-    },
-  ],
+    assert.ok(html.includes('It’s here'), 'the engine markdown instance curls apostrophes');
+    assert.ok(html.includes('He said “hi”'), 'the engine markdown instance curls quotes');
+  });
 });

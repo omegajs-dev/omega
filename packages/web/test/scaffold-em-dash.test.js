@@ -3,20 +3,15 @@
  * refuse an em dash (U+2014) at commit time. So no scaffold file carries one.
  */
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 const { dashedFiles } = require('@omega.js/devkit/test/dashed-files');
+const { WEB } = require('./lib/web-target.js');
 
-const SCAFFOLD = path.resolve(__dirname, '..', 'scaffold');
+const SCAFFOLD = path.join(WEB, 'scaffold');
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'scaffold-em-dash',
-  tests: [
-    {
-      name: 'no scaffold file carries an em dash',
-      run: (ctx) => {
-        ctx.expect(dashedFiles(SCAFFOLD)).toEqual([]);
-      },
-    },
-  ],
+describe('scaffold-em-dash', () => {
+  test('no scaffold file carries an em dash', () => {
+    assert.deepStrictEqual(dashedFiles(SCAFFOLD), []);
+  });
 });

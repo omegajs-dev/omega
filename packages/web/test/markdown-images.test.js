@@ -7,7 +7,8 @@
  * `@post/…` src to production the way the legacy warn did.
  */
 const markdownIt = require('markdown-it');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 
 const { applyMarkdownImages } = require('../src/markdown-images.js');
 const { buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
@@ -25,110 +26,79 @@ function renderer() {
 const POST_ENV = { post: { id: 1000001 }, page: { inputPath: './src/_posts/2024-01-15-first-post.md' } };
 const PAGE_ENV = { page: { inputPath: './src/pages/about.md' } };
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'markdown-images',
-  tests: [
-    {
-      name: 'a plain markdown image renders the optimized picture markup',
-      run: (ctx) => {
-        const html = renderer().render('![A wide shot](/assets/images/mini/shot.jpg)', PAGE_ENV);
+describe('markdown-images', () => {
+  test('a plain markdown image renders the optimized picture markup', () => {
+    const html = renderer().render('![A wide shot](/assets/images/mini/shot.jpg)', PAGE_ENV);
 
-        ctx.expect(html.includes('<picture>'), 'the responsive builder ran').toBeTruthy();
-        ctx.expect(!/<img[^>]*\ssrc="\/assets/.test(html), 'no eager src — the builder lazy-loads').toBeTruthy();
-        ctx.expect(html.includes('data-lazy="@src /assets/images/mini/shot.jpg"'), 'the original rides the lazy attribute').toBeTruthy();
-        ctx.expect(html.includes('data-lazy="@srcset /assets/images/mini/shot-320px.webp"'), 'the webp ladder is the builder default').toBeTruthy();
-        ctx.expect(html.includes('data-lazy="@srcset /assets/images/mini/shot-1024px.jpg"'), 'the original-format ladder too').toBeTruthy();
-        ctx.expect(!/\swidth="/.test(html) && !/\sheight="/.test(html), 'no dimensions invented when the author supplies none').toBeTruthy();
-      },
-    },
+    assert.ok(html.includes('<picture>'), 'the responsive builder ran');
+    assert.ok(!/<img[^>]*\ssrc="\/assets/.test(html), 'no eager src: the builder lazy-loads');
+    assert.ok(html.includes('data-lazy="@src /assets/images/mini/shot.jpg"'), 'the original rides the lazy attribute');
+    assert.ok(html.includes('data-lazy="@srcset /assets/images/mini/shot-320px.webp"'), 'the webp ladder is the builder default');
+    assert.ok(html.includes('data-lazy="@srcset /assets/images/mini/shot-1024px.jpg"'), 'the original-format ladder too');
+    assert.ok(!/\swidth="/.test(html) && !/\sheight="/.test(html), 'no dimensions invented when the author supplies none');
+  });
 
-    {
-      name: 'alt and title survive the rewrite',
-      run: (ctx) => {
-        const html = renderer().render('![Ship it "safely" & often](/assets/images/mini/shot.jpg "The hero")', PAGE_ENV);
+  test('alt and title survive the rewrite', () => {
+    const html = renderer().render('![Ship it "safely" & often](/assets/images/mini/shot.jpg "The hero")', PAGE_ENV);
 
-        ctx.expect(html.includes('alt="Ship it &quot;safely&quot; &amp; often"'), 'alt preserved and attribute-escaped').toBeTruthy();
-        ctx.expect(html.includes('title="The hero"'), 'title preserved').toBeTruthy();
-      },
-    },
+    assert.ok(html.includes('alt="Ship it &quot;safely&quot; &amp; often"'), 'alt preserved and attribute-escaped');
+    assert.ok(html.includes('title="The hero"'), 'title preserved');
+  });
 
-    {
-      name: 'a titleless image carries no empty title attribute',
-      run: (ctx) => {
-        ctx.expect(!renderer().render('![Alt](/a.jpg)', PAGE_ENV).includes('title='), 'no phantom title').toBeTruthy();
-      },
-    },
+  test('a titleless image carries no empty title attribute', () => {
+    assert.ok(!renderer().render('![Alt](/a.jpg)', PAGE_ENV).includes('title='), 'no phantom title');
+  });
 
-    {
-      name: 'an external markdown image takes the builder external lane',
-      run: (ctx) => {
-        const html = renderer().render('![Remote](https://cdn.example.com/a.jpg "Remote title")', PAGE_ENV);
+  test('an external markdown image takes the builder external lane', () => {
+    const html = renderer().render('![Remote](https://cdn.example.com/a.jpg "Remote title")', PAGE_ENV);
 
-        ctx.expect(!html.includes('<picture>'), 'no source ladder for an image we cannot resize').toBeTruthy();
-        ctx.expect(html.includes('data-lazy="@src https://cdn.example.com/a.jpg"'), 'still lazy-loaded').toBeTruthy();
-        ctx.expect(html.includes('alt="Remote"') && html.includes('title="Remote title"'), 'alt/title preserved').toBeTruthy();
-        ctx.expect(html.includes('loading="lazy"'), 'the builder default').toBeTruthy();
-      },
-    },
+    assert.ok(!html.includes('<picture>'), 'no source ladder for an image we cannot resize');
+    assert.ok(html.includes('data-lazy="@src https://cdn.example.com/a.jpg"'), 'still lazy-loaded');
+    assert.ok(html.includes('alt="Remote"') && html.includes('title="Remote title"'), 'alt/title preserved');
+    assert.ok(html.includes('loading="lazy"'), 'the builder default');
+  });
 
-    {
-      name: 'a non-raster local image skips the ladder imagemin never builds',
-      run: (ctx) => {
-        const html = renderer().render('![Logo](/assets/images/logo.svg)', PAGE_ENV);
+  test('a non-raster local image skips the ladder imagemin never builds', () => {
+    const html = renderer().render('![Logo](/assets/images/logo.svg)', PAGE_ENV);
 
-        ctx.expect(!html.includes('<picture>'), 'no <source> ladder — imagemin derives none for svg, and a 404d <source> never falls back').toBeTruthy();
-        ctx.expect(html.includes('data-lazy="@src /assets/images/logo.svg"'), 'still lazy-loaded').toBeTruthy();
-        ctx.expect(html.includes('alt="Logo"'), 'alt preserved').toBeTruthy();
-      },
-    },
+    assert.ok(!html.includes('<picture>'), 'no <source> ladder: imagemin derives none for svg, and a 404d <source> never falls back');
+    assert.ok(html.includes('data-lazy="@src /assets/images/logo.svg"'), 'still lazy-loaded');
+    assert.ok(html.includes('alt="Logo"'), 'alt preserved');
+  });
 
-    {
-      name: 'the linked form nests without special casing',
-      run: (ctx) => {
-        const html = renderer().render('[![The chart](/assets/images/mini/chart.png)](/pricing)', PAGE_ENV);
+  test('the linked form nests without special casing', () => {
+    const html = renderer().render('[![The chart](/assets/images/mini/chart.png)](/pricing)', PAGE_ENV);
 
-        ctx.expect(/<a href="\/pricing">\s*<picture>/.test(html), 'the anchor wraps the optimized markup').toBeTruthy();
-        ctx.expect(html.includes('</picture></a>'), 'and closes around it').toBeTruthy();
-        ctx.expect(html.includes('alt="The chart"'), 'the nested image keeps its alt').toBeTruthy();
-      },
-    },
+    assert.ok(/<a href="\/pricing">\s*<picture>/.test(html), 'the anchor wraps the optimized markup');
+    assert.ok(html.includes('</picture></a>'), 'and closes around it');
+    assert.ok(html.includes('alt="The chart"'), 'the nested image keeps its alt');
+  });
 
-    {
-      name: '@post/ resolves against the rendering post image dir',
-      run: (ctx) => {
-        const html = renderer().render('![The hero](@post/hero.jpg)', POST_ENV);
+  test('@post/ resolves against the rendering post image dir', () => {
+    const html = renderer().render('![The hero](@post/hero.jpg)', POST_ENV);
 
-        ctx.expect(html.includes('data-lazy="@src /assets/images/blog/post-1000001/hero.jpg"'), 'the post image dir').toBeTruthy();
-        ctx.expect(html.includes('data-lazy="@srcset /assets/images/blog/post-1000001/hero-320px.webp"'), 'and its ladder').toBeTruthy();
-        ctx.expect(!html.includes('@post/'), 'the shorthand never reaches the output').toBeTruthy();
-      },
-    },
+    assert.ok(html.includes('data-lazy="@src /assets/images/blog/post-1000001/hero.jpg"'), 'the post image dir');
+    assert.ok(html.includes('data-lazy="@srcset /assets/images/blog/post-1000001/hero-320px.webp"'), 'and its ladder');
+    assert.ok(!html.includes('@post/'), 'the shorthand never reaches the output');
+  });
 
-    {
-      name: '@post/ off a post fails loudly, naming the file',
-      run: (ctx) => {
-        ctx.expect(() => renderer().render('![The hero](@post/hero.jpg)', PAGE_ENV)).toThrow((error) => {
-            ctx.expect(error.message, 'tagged').toMatch(/\[@omega\.js\/web:markdown-images\]/);
-            ctx.expect(error.message, 'names the offending file').toMatch(/pages\/about\.md/);
-            ctx.expect(error.message, 'names the offending reference').toMatch(/@post\/hero\.jpg/);
-            return true;
-          });
-      },
-    },
+  test('@post/ off a post fails loudly, naming the file', () => {
+    assert.throws(() => renderer().render('![The hero](@post/hero.jpg)', PAGE_ENV), (error) => {
+        assert.match(error.message, /\[@omega\.js\/web:markdown-images\]/, 'tagged');
+        assert.match(error.message, /pages\/about\.md/, 'names the offending file');
+        assert.match(error.message, /@post\/hero\.jpg/, 'names the offending reference');
+        return true;
+      });
+  });
 
-    {
-      name: 'a real post build carries the optimized markup',
-      run: async (ctx) => {
-        const pages = await buildWith(miniData);
-        const post = pages.get('/blog/first-post');
+  test('a real post build carries the optimized markup', async () => {
+    const pages = await buildWith(miniData);
+    const post = pages.get('/blog/first-post');
 
-        ctx.expect(post, 'the fixture post built').toBeTruthy();
-        ctx.expect(post.includes('data-lazy="@src /assets/images/blog/post-1000001/hero.jpg"'), '@post/ resolved through a real build').toBeTruthy();
-        ctx.expect(post.includes('title="Mini hero"') && post.includes('alt="The mini hero"'), 'alt/title survive the build').toBeTruthy();
-        ctx.expect(/<a href="\/pricing">\s*<picture>/.test(post), 'the linked image survives the build').toBeTruthy();
-        ctx.expect(!post.includes('@post/hero.jpg'), 'no raw shorthand in the output').toBeTruthy();
-      },
-    },
-  ],
+    assert.ok(post, 'the fixture post built');
+    assert.ok(post.includes('data-lazy="@src /assets/images/blog/post-1000001/hero.jpg"'), '@post/ resolved through a real build');
+    assert.ok(post.includes('title="Mini hero"') && post.includes('alt="The mini hero"'), 'alt/title survive the build');
+    assert.ok(/<a href="\/pricing">\s*<picture>/.test(post), 'the linked image survives the build');
+    assert.ok(!post.includes('@post/hero.jpg'), 'no raw shorthand in the output');
+  });
 });

@@ -100,16 +100,14 @@ module.exports = defineCases({
         const Main = freshCli();
         const errors = [];
         const origError = console.error;
-        const origExitCode = process.exitCode;
         console.error = (...args) => errors.push(args.join(' '));
         try {
-          await new Main().process({ _: ['totally-not-a-command-xyz'] });
+          const code = await new Main().process({ _: ['totally-not-a-command-xyz'] });
           ctx.expect(errors.join('\n')).toContain('Unknown command "totally-not-a-command-xyz"');
           ctx.expect(errors.join('\n')).toContain('Available:');
-          ctx.expect(process.exitCode).toBe(1);
+          ctx.expect(code).toBe(1);
         } finally {
           console.error = origError;
-          process.exitCode = origExitCode;
         }
       },
     },

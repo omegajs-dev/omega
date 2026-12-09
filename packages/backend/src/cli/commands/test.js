@@ -244,10 +244,9 @@ class TestCommand extends BaseCommand {
     // Load project configuration
     const projectConfig = this.loadProjectConfig(functionsDir, argv);
     if (!projectConfig) {
-      // Config-validation abort must fail the process — a bare return exits 0
-      // and reads as a green run to any script chaining on the exit code.
-      process.exitCode = 1;
-      return;
+      // A config-validation abort fails the run: a bare return would read as a
+      // green run to any script chaining on the exit code.
+      return 1;
     }
 
     // Opt-in lanes. OFF by default and gated on conditions the default suite
@@ -258,8 +257,8 @@ class TestCommand extends BaseCommand {
     if (argv.lane) {
       const gate = this.openLane(argv.lane);
 
-      if (!gate) {
-        return;
+      if (!gate.open) {
+        return gate.code;
       }
 
       this.lane = gate;
@@ -286,8 +285,7 @@ class TestCommand extends BaseCommand {
     // to the discovered suites, and one that needs the emulator fails on its own
     if (testConfig.custom) {
       this.log(chalk.cyan('Custom-server backend: running the suites with no emulator'));
-      process.exitCode = await this.runRunnerChild(this.buildTestCommand(testConfig), functionsDir);
-      return;
+      return this.runRunnerChild(this.buildTestCommand(testConfig), functionsDir);
     }
 
     // Adopt the running emulator only when it PROVES it is ours — a listener on
@@ -310,7 +308,7 @@ class TestCommand extends BaseCommand {
       const laneSession = await this.startLane(testConfig, emulatorPorts);
 
       try {
-        await this.runTestsDirectly(this.buildTestCommand({ ...testConfig, laneEnv: laneSession.env }), functionsDir, emulatorPorts);
+        return await this.runTestsDirectly(this.buildTestCommand({ ...testConfig, laneEnv: laneSession.env }), functionsDir, emulatorPorts);
       } finally {
         laneSession.stop();
       }
@@ -337,7 +335,8 @@ class TestCommand extends BaseCommand {
    * a port the emulator has not chosen yet.
    *
    * @param {string} name - The `--lane=` value
-   * @returns {object|null} The opened lane, or null when it stays shut
+   * @returns {{open: boolean, code?: number, laneModule?: object, decision?: object}} The opened
+   *   lane; a shut one is `open: false` (a skip), with `code: 1` for an unknown lane
    */
   openLane(name) {
     let laneModule;
@@ -346,20 +345,19 @@ class TestCommand extends BaseCommand {
       laneModule = require(path.join(__dirname, 'test-lanes', `${name}.js`));
     } catch (error) {
       this.logError(`Unknown test lane: ${name}`);
-      process.exitCode = 1;
-      return null;
+      return { open: false, code: 1 };
     }
 
     const decision = laneModule.resolveGate({ env: laneModule.env, hasStripeCli: !!laneModule.findStripeCli() });
 
     if (!decision.ok) {
       this.log(laneModule.skipLine(decision.reason));
-      return null;
+      return { open: false };
     }
 
     this.log(chalk.cyan(`  Lane --lane=${name}: ENABLED (real external services)`));
 
-    return { laneModule, decision };
+    return { open: true, laneModule, decision };
   }
 
   /**
@@ -780,6 +778,7 @@ class TestCommand extends BaseCommand {
 
   /**
    * Run tests directly (emulator already running)
+   * @returns {Promise<number>} The runner child's exit code
    */
   async runTestsDirectly(testCommand, functionsDir, emulatorPorts) {
     const projectDir = this.main.firebaseProjectPath;
@@ -796,7 +795,7 @@ class TestCommand extends BaseCommand {
     this.log(chalk.gray(`  Auth: 127.0.0.1:${emulatorPorts.auth}`));
     this.log(chalk.gray(`  UI: http://127.0.0.1:${emulatorPorts.ui}`));
 
-    process.exitCode = await this.runRunnerChild(testCommand, functionsDir);
+    return this.runRunnerChild(testCommand, functionsDir);
   }
 
   /**

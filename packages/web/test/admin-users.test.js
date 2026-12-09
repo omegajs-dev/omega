@@ -9,17 +9,17 @@
  * security-session-devices.test.js established); only the Firebase SDK calls
  * under the wrapper are answered in memory.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const esbuild = require('esbuild');
+const { CORE_DIR } = require('./lib/web-target.js');
 
-const CORE_DIR = path.join(__dirname, '..', 'core');
 const USERS_PAGE = path.join(CORE_DIR, 'js', 'pages', 'admin', 'users', 'index.js');
 const FIRESTORE = require.resolve('@omega.js/client/modules/firestore.js');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-admin-users-'));
+const BUNDLE_DIR = mkTmp('omega-admin-users-');
 const ENTRY = path.join(BUNDLE_DIR, 'entry.js');
 const BUNDLE = path.join(BUNDLE_DIR, 'admin-users.cjs');
 
@@ -87,18 +87,11 @@ async function makeFetch(docs) {
   return page.fetchFullUser;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'admin-users',
-  tests: [
-    {
-      name: '#950: a missing user resolves to null, not a bare { id }',
-      run: async (ctx) => {
-        const fetchFullUser = await makeFetch({ 'users/u1': { auth: { email: 'a@x.test' } } });
+describe('admin-users', () => {
+  test('#950: a missing user resolves to null, not a bare { id }', async () => {
+    const fetchFullUser = await makeFetch({ 'users/u1': { auth: { email: 'a@x.test' } } });
 
-        ctx.expect(await fetchFullUser('ghost')).toBe(null);
-        ctx.expect(await fetchFullUser('u1'), 'a present user still reads in full').toEqual({ id: 'u1', auth: { email: 'a@x.test' } });
-      },
-    },
-  ],
+    assert.strictEqual(await fetchFullUser('ghost'), null);
+    assert.deepStrictEqual(await fetchFullUser('u1'), { id: 'u1', auth: { email: 'a@x.test' } }, 'a present user still reads in full');
+  });
 });

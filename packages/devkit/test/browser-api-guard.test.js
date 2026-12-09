@@ -7,8 +7,7 @@
  * Static, the house pattern of packages/web/test/config-reads-guard.test.js.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
+const { describe, test, escapeRegex } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 

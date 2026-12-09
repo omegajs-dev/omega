@@ -5,7 +5,8 @@
  * these are the RENDER assertions — target present vs absent, on the pages.
  */
 const cheerio = require('cheerio');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 
 const { buildWith, miniData } = require('./lib/build.js');
 
@@ -29,82 +30,62 @@ const withTargets = {
 
 const RELEASES = 'https://github.com/mini-org/mini-releases/releases/latest';
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'target-derived-pages',
-  tests: [
-    {
-      name: '#26: declared targets fill the download page — every desktop card gets its link',
-      run: async (ctx) => {
-        const pages = await buildWith(withTargets, {}, 'targets-download');
-        const download = pages.get('/download');
-        ctx.expect(download, 'download page built').toBeTruthy();
+describe('target-derived-pages', () => {
+  test('#26: declared targets fill the download page: every desktop card gets its link', async () => {
+    const pages = await buildWith(withTargets, {}, 'targets-download');
+    const download = pages.get('/download');
+    assert.ok(download, 'download page built');
 
-        ctx.expect(download.split(`${RELEASES}/download/`).length - 1, 'mac + windows + linux (.deb and AppImage) all point at their derived direct download').toBe(4);
-        ctx.expect(cheerio.load(download)('[data-download-card][data-platform="linux"] .omega-dl-card__split [data-bs-toggle="dropdown"]').length, 'Linux offers its other derived formats behind the arrow half').toBe(1);
-        ctx.expect(!download.includes('Not available yet'), 'no desktop card falls back to the empty state').toBeTruthy();
+    assert.strictEqual(download.split(`${RELEASES}/download/`).length - 1, 4, 'mac + windows + linux (.deb and AppImage) all point at their derived direct download');
+    assert.strictEqual(cheerio.load(download)('[data-download-card][data-platform="linux"] .omega-dl-card__split [data-bs-toggle="dropdown"]').length, 1, 'Linux offers its other derived formats behind the arrow half');
+    assert.ok(!download.includes('Not available yet'), 'no desktop card falls back to the empty state');
 
-        // Mobile stays underived (MAM is parked): the notify-me form, not a link.
-        ctx.expect(download.includes('class="mobile-email-form"'), 'unshipped stores keep the notify form').toBeTruthy();
+    // Mobile stays underived (MAM is parked): the notify-me form, not a link.
+    assert.ok(download.includes('class="mobile-email-form"'), 'unshipped stores keep the notify form');
+  });
+
+  test('a brand that drops formats: their links go, and the card with one format left shows no arrow half', async () => {
+    const pages = await buildWith({
+      ...withTargets,
+      targets: {
+        ...withTargets.targets,
+        desktop: { type: 'desktop', releases: {}, platforms: { linux: { formats: { appimage: false, snap: false } } } },
       },
-    },
+    }, {}, 'targets-download-dropped');
+    const $ = cheerio.load(pages.get('/download'));
+    const linux = $('[data-download-card][data-platform="linux"]');
 
-    {
-      name: 'a brand that drops formats: their links go, and the card with one format left shows no arrow half',
-      run: async (ctx) => {
-        const pages = await buildWith({
-          ...withTargets,
-          targets: {
-            ...withTargets.targets,
-            desktop: { type: 'desktop', releases: {}, platforms: { linux: { formats: { appimage: false, snap: false } } } },
-          },
-        }, {}, 'targets-download-dropped');
-        const $ = cheerio.load(pages.get('/download'));
-        const linux = $('[data-download-card][data-platform="linux"]');
+    assert.strictEqual($(`a[href="${RELEASES}/download/MiniCo-linux-appimage.AppImage"]`).length, 0, 'the AppImage link is gone');
+    assert.strictEqual($('a[href^="https://snapcraft.io/"]').length, 0, 'the Snap Store link is gone');
+    assert.deepStrictEqual(linux.find('a[data-download]').toArray().map((link) => $(link).attr('href')), [`${RELEASES}/download/MiniCo-linux-deb.deb`], 'Linux keeps its one format');
+    assert.strictEqual(linux.find('[data-bs-toggle="dropdown"]').length, 0, 'and shows no arrow half');
+  });
 
-        ctx.expect($(`a[href="${RELEASES}/download/MiniCo-linux-appimage.AppImage"]`).length, 'the AppImage link is gone').toBe(0);
-        ctx.expect($('a[href^="https://snapcraft.io/"]').length, 'the Snap Store link is gone').toBe(0);
-        ctx.expect(linux.find('a[data-download]').toArray().map((link) => $(link).attr('href')), 'Linux keeps its one format')
-          .toEqual([`${RELEASES}/download/MiniCo-linux-deb.deb`]);
-        ctx.expect(linux.find('[data-bs-toggle="dropdown"]').length, 'and shows no arrow half').toBe(0);
-      },
-    },
+  test('#26: no desktop target → no download links, and nothing invented', async () => {
+    const pages = await buildWith(miniData, {}, 'targets-download-absent');
+    const download = pages.get('/download');
 
-    {
-      name: '#26: no desktop target → no download links, and nothing invented',
-      run: async (ctx) => {
-        const pages = await buildWith(miniData, {}, 'targets-download-absent');
-        const download = pages.get('/download');
+    assert.ok(!download.includes('releases/latest'), 'no releases URL without a desktop target');
+    assert.strictEqual((download.match(/Not available yet/g) || []).length, 3, 'mac, windows, and linux each show the designed empty state');
+    assert.ok(!download.includes('data-download="true"'), 'no download button anywhere on the page');
+  });
 
-        ctx.expect(!download.includes('releases/latest'), 'no releases URL without a desktop target').toBeTruthy();
-        ctx.expect((download.match(/Not available yet/g) || []).length, 'mac, windows, and linux each show the designed empty state').toBe(3);
-        ctx.expect(!download.includes('data-download="true"'), 'no download button anywhere on the page').toBeTruthy();
-      },
-    },
+  test('#26: extension listings fill the store buttons; unlisted browsers stay Coming soon', async () => {
+    const pages = await buildWith(withTargets, {}, 'targets-extension');
+    const extension = pages.get('/extension');
+    assert.ok(extension, 'extension page built');
 
-    {
-      name: '#26: extension listings fill the store buttons; unlisted browsers stay Coming soon',
-      run: async (ctx) => {
-        const pages = await buildWith(withTargets, {}, 'targets-extension');
-        const extension = pages.get('/extension');
-        ctx.expect(extension, 'extension page built').toBeTruthy();
+    assert.ok(extension.includes('https://chrome.example.com/mini'), 'the chrome listing renders its store link');
+    assert.ok(extension.includes('https://firefox.example.com/mini'), 'the firefox listing renders its store link');
+    assert.strictEqual((extension.match(/data-install="true"/g) || []).length, 2, 'only the listed stores get a button');
+    assert.strictEqual((extension.match(/Coming soon/g) || []).length, 4, 'edge, opera, safari, and brave keep the designed empty state');
+  });
 
-        ctx.expect(extension.includes('https://chrome.example.com/mini'), 'the chrome listing renders its store link').toBeTruthy();
-        ctx.expect(extension.includes('https://firefox.example.com/mini'), 'the firefox listing renders its store link').toBeTruthy();
-        ctx.expect((extension.match(/data-install="true"/g) || []).length, 'only the listed stores get a button').toBe(2);
-        ctx.expect((extension.match(/Coming soon/g) || []).length, 'edge, opera, safari, and brave keep the designed empty state').toBe(4);
-      },
-    },
+  test('#26: no extension target → every browser card is the empty state', async () => {
+    const pages = await buildWith(miniData, {}, 'targets-extension-absent');
+    const extension = pages.get('/extension');
 
-    {
-      name: '#26: no extension target → every browser card is the empty state',
-      run: async (ctx) => {
-        const pages = await buildWith(miniData, {}, 'targets-extension-absent');
-        const extension = pages.get('/extension');
-
-        ctx.expect(!extension.includes('data-install="true"'), 'no store button without listings').toBeTruthy();
-        ctx.expect((extension.match(/Coming soon/g) || []).length, 'all six browser cards wait').toBe(6);
-      },
-    },
-  ],
+    assert.ok(!extension.includes('data-install="true"'), 'no store button without listings');
+    assert.strictEqual((extension.match(/Coming soon/g) || []).length, 6, 'all six browser cards wait');
+  });
 });

@@ -23,18 +23,18 @@
  * accounts are the usage persona's five states (`USAGE_SPREAD_STATES` in
  * @omega.js/backend's test-accounts.js), on a 3,100-a-month feature.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const esbuild = require('esbuild');
 const { User, dayShare } = require('@omega.js/account');
+const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
 
-const CORE_DIR = path.join(__dirname, '..', 'core');
 const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
-const ACCOUNT_LAYOUT = path.join(__dirname, '..', 'themes', 'base', '_layouts', 'frontend', 'pages', 'account', 'index.html');
+const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'account', 'index.html');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-billing-usage-'));
+const BUNDLE_DIR = mkTmp('omega-billing-usage-');
 const BUNDLE = path.join(BUNDLE_DIR, 'billing.cjs');
 
 let building = null;
@@ -209,171 +209,134 @@ const PERSONA_STATES = {
   'override credits': { saves: { monthly: 3100, daily: 0 }, overrides: { saves: 6200 } },
 };
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'billing-usage-bars',
-  tests: [
-    {
-      name: 'usage cards: a card per counted feature, named and iconed from the catalog',
-      run: async (ctx) => {
-        const html = await renderUsage(paidAccount(PERSONA_STATES['untouched']));
+describe('billing-usage-bars', () => {
+  test('usage cards: a card per counted feature, named and iconed from the catalog', async () => {
+    const html = await renderUsage(paidAccount(PERSONA_STATES['untouched']));
 
-        ctx.expect(cards(html).length, `saves and exports, never the perk: ${html}`).toBe(2);
-        ctx.expect(cardFor(html, 'Saves').html.includes('class="fa-brands fa-figma'), 'the catalog icon, emitted exactly as authored (#929)').toBeTruthy();
-        ctx.expect(!html.includes('fa-solid fa-fa-'), 'and never re-wrapped by the card').toBeTruthy();
-        ctx.expect(!html.includes('Priority support'), 'a perk draws no card').toBeTruthy();
+    assert.strictEqual(cards(html).length, 2, `saves and exports, never the perk: ${html}`);
+    assert.ok(cardFor(html, 'Saves').html.includes('class="fa-brands fa-figma'), 'the catalog icon, emitted exactly as authored (#929)');
+    assert.ok(!html.includes('fa-solid fa-fa-'), 'and never re-wrapped by the card');
+    assert.ok(!html.includes('Priority support'), 'a perk draws no card');
 
-        // The real layout lays the cards out: the container the section writes into is the grid
-        const container = fs.readFileSync(ACCOUNT_LAYOUT, 'utf8').match(/<[a-z][a-z0-9]*\b[^>]*\bid="usage-metrics-container"[^>]*>/);
-        const containerClasses = container ? tags(container[0])[0].classes : [];
-        ctx.expect(containerClasses.includes('omega-usage-grid'), `the layout's usage container: ${container && container[0]}`).toBeTruthy();
-      },
-    },
+    // The real layout lays the cards out: the container the section writes into is the grid
+    const container = fs.readFileSync(ACCOUNT_LAYOUT, 'utf8').match(/<[a-z][a-z0-9]*\b[^>]*\bid="usage-metrics-container"[^>]*>/);
+    const containerClasses = container ? tags(container[0])[0].classes : [];
+    assert.ok(containerClasses.includes('omega-usage-grid'), `the layout's usage container: ${container && container[0]}`);
+  });
 
-    {
-      name: '#833 case 1: half spent on a paced feature: the month headline, a 50% warn fill, a day row',
-      run: async (ctx) => {
-        const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['half spent'])), 'Saves');
+  test('#833 case 1: half spent on a paced feature: the month headline, a 50% warn fill, a day row', async () => {
+    const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['half spent'])), 'Saves');
 
-        ctx.expect(saves.text.includes('1,550 of 3,100'), `the month figure is the headline: ${saves.html}`).toBeTruthy();
-        ctx.expect(fillWidth(saves), 'the fill is the share used').toBe(50);
-        ctx.expect(saves.classes.includes('omega-usage-card--warn'), `half spent warns: ${saves.classes}`).toBeTruthy();
-        ctx.expect(!saves.classes.includes('omega-usage-card--danger'), 'and is not yet danger').toBeTruthy();
-        ctx.expect(/left today/.test(saves.text), 'a paced feature carries a day row').toBeTruthy();
-        ctx.expect(saves.text.includes(dayResetText()), `with the day's reset: ${saves.html}`).toBeTruthy();
-      },
-    },
+    assert.ok(saves.text.includes('1,550 of 3,100'), `the month figure is the headline: ${saves.html}`);
+    assert.strictEqual(fillWidth(saves), 50, 'the fill is the share used');
+    assert.ok(saves.classes.includes('omega-usage-card--warn'), `half spent warns: ${saves.classes}`);
+    assert.ok(!saves.classes.includes('omega-usage-card--danger'), 'and is not yet danger');
+    assert.ok(/left today/.test(saves.text), 'a paced feature carries a day row');
+    assert.ok(saves.text.includes(dayResetText()), `with the day's reset: ${saves.html}`);
+  });
 
-    {
-      name: '#833 case 2: a feature that opted out of pacing has no day row and no day reset',
-      run: async (ctx) => {
-        const exports_ = cardFor(await renderUsage(paidAccount({ exports: { monthly: 10, daily: 10 } })), 'Exports');
+  test('#833 case 2: a feature that opted out of pacing has no day row and no day reset', async () => {
+    const exports_ = cardFor(await renderUsage(paidAccount({ exports: { monthly: 10, daily: 10 } })), 'Exports');
 
-        ctx.expect(exports_.text.includes('10 of 50'), `the month headline: ${exports_.html}`).toBeTruthy();
-        ctx.expect(!exports_.text.includes('left today'), 'no day cap exists, so no day row').toBeTruthy();
-        ctx.expect(!exports_.text.includes('Day resets'), 'and no day reset').toBeTruthy();
-      },
-    },
+    assert.ok(exports_.text.includes('10 of 50'), `the month headline: ${exports_.html}`);
+    assert.ok(!exports_.text.includes('left today'), 'no day cap exists, so no day row');
+    assert.ok(!exports_.text.includes('Day resets'), 'and no day reset');
+  });
 
-    {
-      name: "#833 case 3: day cap hit: nothing left today, and when the day resets in the viewer's time",
-      run: async (ctx) => {
-        const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['day cap hit'])), 'Saves');
+  test("#833 case 3: day cap hit: nothing left today, and when the day resets in the viewer's time", async () => {
+    const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['day cap hit'])), 'Saves');
 
-        // 3,100 a month over a 28-31 day month is 100..111 a day
-        const day = saves.text.match(/(\d[\d,]*) of (\d[\d,]*) left today/);
-        ctx.expect(day && day[1], `the day row: ${saves.html}`).toBe('0');
-        ctx.expect(Number(day[2]) >= 100 && Number(day[2]) <= 111, `today's share: ${day[2]}`).toBeTruthy();
-        ctx.expect(saves.text.includes(dayResetText()), `expected "${dayResetText()}": ${saves.html}`).toBeTruthy();
-        ctx.expect(saves.text.includes('775 of 3,100'), 'the month still has room').toBeTruthy();
-      },
-    },
+    // 3,100 a month over a 28-31 day month is 100..111 a day
+    const day = saves.text.match(/(\d[\d,]*) of (\d[\d,]*) left today/);
+    assert.strictEqual(day && day[1], '0', `the day row: ${saves.html}`);
+    assert.ok(Number(day[2]) >= 100 && Number(day[2]) <= 111, `today's share: ${day[2]}`);
+    assert.ok(saves.text.includes(dayResetText()), `expected "${dayResetText()}": ${saves.html}`);
+    assert.ok(saves.text.includes('775 of 3,100'), 'the month still has room');
+  });
 
-    {
-      name: '#833 case 4: month cap hit: a full danger fill and the month reset date',
-      run: async (ctx) => {
-        const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['month cap hit'])), 'Saves');
+  test('#833 case 4: month cap hit: a full danger fill and the month reset date', async () => {
+    const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['month cap hit'])), 'Saves');
 
-        ctx.expect(saves.text.includes('3,100 of 3,100'), `the headline: ${saves.html}`).toBeTruthy();
-        ctx.expect(fillWidth(saves), 'the fill is full').toBe(100);
-        ctx.expect(saves.classes.includes('omega-usage-card--danger'), `a spent month is danger: ${saves.classes}`).toBeTruthy();
-        ctx.expect(saves.text.includes(monthResetText()), `expected "${monthResetText()}": ${saves.html}`).toBeTruthy();
-      },
-    },
+    assert.ok(saves.text.includes('3,100 of 3,100'), `the headline: ${saves.html}`);
+    assert.strictEqual(fillWidth(saves), 100, 'the fill is full');
+    assert.ok(saves.classes.includes('omega-usage-card--danger'), `a spent month is danger: ${saves.classes}`);
+    assert.ok(saves.text.includes(monthResetText()), `expected "${monthResetText()}": ${saves.html}`);
+  });
 
-    {
-      name: '#833 case 5: override credits are IN the headline limit and named in a chip',
-      run: async (ctx) => {
-        const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['override credits'])), 'Saves');
+  test('#833 case 5: override credits are IN the headline limit and named in a chip', async () => {
+    const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['override credits'])), 'Saves');
 
-        ctx.expect(saves.text.includes('3,100 of 6,200'), `the override is the limit that counts: ${saves.html}`).toBeTruthy();
-        ctx.expect(saves.text.includes('+3,100 credits'), 'and the extra credits are named, not silently folded in').toBeTruthy();
-      },
-    },
+    assert.ok(saves.text.includes('3,100 of 6,200'), `the override is the limit that counts: ${saves.html}`);
+    assert.ok(saves.text.includes('+3,100 credits'), 'and the extra credits are named, not silently folded in');
+  });
 
-    {
-      name: 'usage cards: an override AT or BELOW the plan sets the limit and claims no credit',
-      run: async (ctx) => {
-        // An override is not always a grant: support can also DIAL A PLAN DOWN for
-        // one account, and a negative difference must never read as a gift.
-        const lower = cardFor(await renderUsage(paidAccount({
-          saves: { monthly: 100, daily: 0 },
-          overrides: { saves: 500 },
-        })), 'Saves');
+  test('usage cards: an override AT or BELOW the plan sets the limit and claims no credit', async () => {
+    // An override is not always a grant: support can also DIAL A PLAN DOWN for
+    // one account, and a negative difference must never read as a gift.
+    const lower = cardFor(await renderUsage(paidAccount({
+      saves: { monthly: 100, daily: 0 },
+      overrides: { saves: 500 },
+    })), 'Saves');
 
-        ctx.expect(lower.text.includes('100 of 500'), `the override is still the limit that counts: ${lower.html}`).toBeTruthy();
-        ctx.expect(!lower.text.includes('credits'), 'but nothing was granted, so no chip claims it was').toBeTruthy();
-        ctx.expect(!lower.text.includes('+-'), 'and no negative is dressed up as a credit').toBeTruthy();
+    assert.ok(lower.text.includes('100 of 500'), `the override is still the limit that counts: ${lower.html}`);
+    assert.ok(!lower.text.includes('credits'), 'but nothing was granted, so no chip claims it was');
+    assert.ok(!lower.text.includes('+-'), 'and no negative is dressed up as a credit');
 
-        const equal = cardFor(await renderUsage(paidAccount({
-          saves: { monthly: 100, daily: 0 },
-          overrides: { saves: 3100 },
-        })), 'Saves');
+    const equal = cardFor(await renderUsage(paidAccount({
+      saves: { monthly: 100, daily: 0 },
+      overrides: { saves: 3100 },
+    })), 'Saves');
 
-        ctx.expect(!equal.text.includes('credits'), 'an override equal to the plan grants nothing either').toBeTruthy();
-      },
-    },
+    assert.ok(!equal.text.includes('credits'), 'an override equal to the plan grants nothing either');
+  });
 
-    {
-      name: '#833 case 6: unlimited says so, with no fill and no reset rows',
-      run: async (ctx) => {
-        const html = await renderUsage(paidAccount({ saves: { monthly: 90000, daily: 10 } }), {
-          currency: 'USD',
-          products: [{ id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10 }, features: { saves: -1 } }],
-        });
-        const saves = cardFor(html, 'Saves');
+  test('#833 case 6: unlimited says so, with no fill and no reset rows', async () => {
+    const html = await renderUsage(paidAccount({ saves: { monthly: 90000, daily: 10 } }), {
+      currency: 'USD',
+      products: [{ id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10 }, features: { saves: -1 } }],
+    });
+    const saves = cardFor(html, 'Saves');
 
-        ctx.expect(saves.text.includes('Unlimited'), `unlimited is stated: ${saves.html}`).toBeTruthy();
-        ctx.expect(fillWidth(saves), 'no percentage of nothing').toBe(null);
-        ctx.expect(!saves.text.includes('Day resets') && !saves.text.includes('Month resets'), 'nothing to reset').toBeTruthy();
-        ctx.expect(!saves.text.includes('left today'), 'and no day share to be refused by').toBeTruthy();
-        ctx.expect(!html.includes('NaN') && !html.includes('Infinity'), 'and no arithmetic leaks').toBeTruthy();
-      },
-    },
+    assert.ok(saves.text.includes('Unlimited'), `unlimited is stated: ${saves.html}`);
+    assert.strictEqual(fillWidth(saves), null, 'no percentage of nothing');
+    assert.ok(!saves.text.includes('Day resets') && !saves.text.includes('Month resets'), 'nothing to reset');
+    assert.ok(!saves.text.includes('left today'), 'and no day share to be refused by');
+    assert.ok(!html.includes('NaN') && !html.includes('Infinity'), 'and no arithmetic leaks');
+  });
 
-    {
-      name: '#833 case 7: a plan that meters nothing says so',
-      run: async (ctx) => {
-        const html = await renderUsage(new User({
-          subscription: { product: { id: 'basic' }, status: 'active' },
-          usage: {},
-        }, { uid: 'user-647' }), { currency: 'USD', products: [{ id: 'basic', name: 'Basic', type: 'subscription', prices: {}, features: { support: true } }] });
+  test('#833 case 7: a plan that meters nothing says so', async () => {
+    const html = await renderUsage(new User({
+      subscription: { product: { id: 'basic' }, status: 'active' },
+      usage: {},
+    }, { uid: 'user-647' }), { currency: 'USD', products: [{ id: 'basic', name: 'Basic', type: 'subscription', prices: {}, features: { support: true } }] });
 
-        ctx.expect(html.includes('Usage tracking not available for this plan.'), html).toBeTruthy();
-      },
-    },
+    assert.ok(html.includes('Usage tracking not available for this plan.'), html);
+  });
 
-    {
-      name: '#833 case 9: every persona state renders from theme tokens: no Bootstrap progress, no color class, no inline color',
-      run: async (ctx) => {
-        const FORBIDDEN = ['bg-success', 'bg-warning', 'bg-danger', 'progress', 'progress-bar'];
+  test('#833 case 9: every persona state renders from theme tokens: no Bootstrap progress, no color class, no inline color', async () => {
+    const FORBIDDEN = ['bg-success', 'bg-warning', 'bg-danger', 'progress', 'progress-bar'];
 
-        for (const [state, usage] of Object.entries(PERSONA_STATES)) {
-          const html = await renderUsage(paidAccount(usage));
-          ctx.expect(cards(html).length, `${state}: the cards rendered`).toBe(2);
+    for (const [state, usage] of Object.entries(PERSONA_STATES)) {
+      const html = await renderUsage(paidAccount(usage));
+      assert.strictEqual(cards(html).length, 2, `${state}: the cards rendered`);
 
-          for (const tag of tags(html)) {
-            const bad = tag.classes.filter((name) => FORBIDDEN.includes(name));
-            ctx.expect(bad, `${state}: a forbidden class`).toEqual([]);
-            if (tag.style === null) continue;
-            ctx.expect(/^\s*width:\s*[\d.]+%;?\s*$/.test(tag.style), `${state}: the fill's width is the one inline value, not "${tag.style}"`).toBeTruthy();
-            ctx.expect(tag.classes.includes('omega-usage-card__fill'), `${state}: only the fill carries a style`).toBeTruthy();
-          }
-        }
-      },
-    },
+      for (const tag of tags(html)) {
+        const bad = tag.classes.filter((name) => FORBIDDEN.includes(name));
+        assert.deepStrictEqual(bad, [], `${state}: a forbidden class`);
+        if (tag.style === null) continue;
+        assert.ok(/^\s*width:\s*[\d.]+%;?\s*$/.test(tag.style), `${state}: the fill's width is the one inline value, not "${tag.style}"`);
+        assert.ok(tag.classes.includes('omega-usage-card__fill'), `${state}: only the fill carries a style`);
+      }
+    }
+  });
 
-    {
-      name: '#945: the cards read the plan off the User: a cancelled paid plan draws the basic limits',
-      run: async (ctx) => {
-        const html = await renderUsage(new User({
-          subscription: { product: { id: 'premium' }, status: 'cancelled' },
-          usage: { saves: { monthly: 40, daily: 5 } },
-        }, { uid: 'user-647' }));
+  test('#945: the cards read the plan off the User: a cancelled paid plan draws the basic limits', async () => {
+    const html = await renderUsage(new User({
+      subscription: { product: { id: 'premium' }, status: 'cancelled' },
+      usage: { saves: { monthly: 40, daily: 5 } },
+    }, { uid: 'user-647' }));
 
-        ctx.expect(cardFor(html, 'Saves').text.includes('40 of 100'), `the basic plan's number, not premium's: ${html}`).toBeTruthy();
-        ctx.expect(!html.includes('Exports'), 'and none of the premium-only meters').toBeTruthy();
-      },
-    },
-  ],
+    assert.ok(cardFor(html, 'Saves').text.includes('40 of 100'), `the basic plan's number, not premium's: ${html}`);
+    assert.ok(!html.includes('Exports'), 'and none of the premium-only meters');
+  });
 });

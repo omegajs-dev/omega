@@ -201,21 +201,19 @@ describe('company-init', () => {
     const dir = mkTmp('omega-company-init-');
     const lines = captureConsole(t, ['log', 'error']);
     const root = stageBrand(dir, 'fixture-co', 'self');
-    const priorExitCode = process.exitCode;
-    t.after(() => { process.exitCode = priorExitCode; });
     const cwd = process.cwd();
 
     process.chdir(root);
     t.after(() => process.chdir(cwd));
 
-    await inHome(dir, () => companyCommand({ _: ['company', 'init'] }));
+    assert.strictEqual(await inHome(dir, () => companyCommand({ _: ['company', 'init'] })), undefined, 'init succeeds');
     assert.strictEqual(jetpack.exists(path.join(root, 'company', 'config', 'omega.json5')), 'file', '`omega company init` scaffolds the brand it runs in');
 
     lines.length = 0;
-    await inHome(dir, () => companyCommand({ _: ['company', 'adopt'] }));
+    const code = await inHome(dir, () => companyCommand({ _: ['company', 'adopt'] }));
     const text = lines.join('\n');
     assert.match(text, /Unknown company command/);
     assert.match(text, /init/);
-    assert.strictEqual(process.exitCode, 1, 'an unknown subcommand fails loudly');
+    assert.strictEqual(code, 1, 'an unknown subcommand fails loudly');
   });
 });

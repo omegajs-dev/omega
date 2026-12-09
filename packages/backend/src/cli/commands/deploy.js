@@ -42,7 +42,7 @@ class DeployCommand extends BaseCommand {
 
     // Custom-server mode has no Cloud Functions to publish (#584) — refuse
     // before staging, so nothing is written for a deploy that cannot happen.
-    if (refuseWhenCustom(self.firebaseProjectPath, 'deploy')) return;
+    if (refuseWhenCustom(self.firebaseProjectPath, 'deploy')) return 1;
 
     // The lane's ONE production config read ([#856](https://github.com/Omega-JS-Stack/omega/issues/856)):
     // a deploy IS a production run, so the gate below, the dispatch address and
@@ -175,7 +175,7 @@ class DeployCommand extends BaseCommand {
       return this.log(`DRY RUN, would run: firebase deploy${only} (this machine)`);
     }
 
-    if (refuseWhenToolsMissing(self.firebaseProjectPath, 'deploy', ['firebase'])) return;
+    if (refuseWhenToolsMissing(self.firebaseProjectPath, 'deploy', ['firebase'])) return 1;
 
     const logPath = this.getLogsPath('deploy.log');
     const detachLog = attachLogFile(logPath);

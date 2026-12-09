@@ -30,6 +30,7 @@
 const assert = require('node:assert/strict');
 const os = require('node:os');
 const path = require('node:path');
+const { setTimeout } = require('node:timers/promises');
 
 // The solo floor. No derived deadline is ever shorter than this.
 const BASE_REBUILD_DEADLINE_MS = 30000;
@@ -185,7 +186,7 @@ async function waitForRebuild(options) {
     load,
     cpus,
     now = Date.now,
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep = setTimeout,
   } = options;
 
   const deadlineMs = rebuildDeadlineMs({ env, load, cpus });
@@ -249,7 +250,7 @@ async function waitForWatched(options) {
   let pending = unwatchedFiles(watcher, files);
 
   while (pending.length && Date.now() - startedAt < deadlineMs) {
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    await setTimeout(POLL_MS);
     pending = unwatchedFiles(watcher, files);
   }
 

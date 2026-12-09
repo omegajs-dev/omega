@@ -20,6 +20,6 @@ module.exports = async (options) => {
     });
   } catch (error) {
     console.error(`${chalk.red('❌ Error')}${chalk.dim(`: ${error.message}`)}`);
-    process.exitCode = 1;
+    return 1;
   }
 };

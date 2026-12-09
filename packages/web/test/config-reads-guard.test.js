@@ -12,9 +12,11 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
+const { WEB } = require('./lib/web-target.js');
 
-const SRC = path.join(__dirname, '..', 'src');
+const SRC = path.join(WEB, 'src');
 
 // Read-shaped calls only — writes (mkdir/write/rm) capture nothing.
 const DIRECT_READ = /\b(?:fs\.(?:readdirSync|readdir|readFileSync|readFile|existsSync|statSync|lstatSync)|jetpack\.(?:read|list|exists|find|inspect|inspectTree))\b/g;
@@ -109,49 +111,35 @@ function directReads(source) {
   return found;
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'config-reads-guard',
-  tests: [
-    ...(() => {
-      const cases = [];
-      for (const module of CONFIG_TIME_MODULES) {
-        cases.push({
-          name: `${module.file} reads the filesystem only through the captured-read helper`,
-          run: (ctx) => {
-            const source = fs.readFileSync(path.join(SRC, module.file), 'utf8');
-            const allowedFunctions = module.functions || [];
-            const allowedSnippets = module.snippets || [];
+describe('config-reads-guard', () => {
+  for (const module of CONFIG_TIME_MODULES) {
+    test(`${module.file} reads the filesystem only through the captured-read helper`, () => {
+      const source = fs.readFileSync(path.join(SRC, module.file), 'utf8');
+      const allowedFunctions = module.functions || [];
+      const allowedSnippets = module.snippets || [];
 
-            const offenders = directReads(source).filter((entry) => (
-              !allowedFunctions.includes(entry.fn)
-              && !allowedSnippets.some((snippet) => entry.text.includes(snippet))
-            ));
+      const offenders = directReads(source).filter((entry) => (
+        !allowedFunctions.includes(entry.fn)
+        && !allowedSnippets.some((snippet) => entry.text.includes(snippet))
+      ));
 
-            ctx.expect(offenders, offenders.map((entry) => (
-              `src/${module.file}:${entry.line} (${entry.fn}) reads directly — ${entry.text} — ${FIX}`
-            )).join('\n')).toEqual([]);
-          },
-        });
+      assert.deepStrictEqual(offenders, [], offenders.map((entry) => (
+        `src/${module.file}:${entry.line} (${entry.fn}) reads directly (${entry.text}): ${FIX}`
+      )).join('\n'));
+    });
+  }
+
+  test('every guard exception still matches a read in its module', () => {
+    for (const module of CONFIG_TIME_MODULES) {
+      const source = fs.readFileSync(path.join(SRC, module.file), 'utf8');
+      const reads = directReads(source);
+
+      for (const fn of module.functions || []) {
+        assert.ok(reads.some((entry) => entry.fn === fn), `src/${module.file}: ${fn} no longer reads directly: drop it from the guard's exceptions`);
       }
-      return cases;
-    })(),
-
-    {
-      name: 'every guard exception still matches a read in its module',
-      run: (ctx) => {
-        for (const module of CONFIG_TIME_MODULES) {
-          const source = fs.readFileSync(path.join(SRC, module.file), 'utf8');
-          const reads = directReads(source);
-
-          for (const fn of module.functions || []) {
-            ctx.expect(reads.some((entry) => entry.fn === fn), `src/${module.file}: ${fn} no longer reads directly — drop it from the guard's exceptions`).toBeTruthy();
-          }
-          for (const snippet of module.snippets || []) {
-            ctx.expect(reads.some((entry) => entry.text.includes(snippet)), `src/${module.file}: no read matches the exception "${snippet}" — drop or update it`).toBeTruthy();
-          }
-        }
-      },
-    },
-  ],
+      for (const snippet of module.snippets || []) {
+        assert.ok(reads.some((entry) => entry.text.includes(snippet)), `src/${module.file}: no read matches the exception "${snippet}": drop or update it`);
+      }
+    }
+  });
 });

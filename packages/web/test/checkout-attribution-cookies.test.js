@@ -15,17 +15,16 @@
  * the convention checkout-decline.test.js set. The assertion is the payload the
  * intent route would have received.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const fs = require('node:fs');
-const os = require('node:os');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const path = require('node:path');
 const esbuild = require('esbuild');
 const { get: _get, set: _set } = require('lodash');
+const { CORE_DIR } = require('./lib/web-target.js');
 
-const CORE_DIR = path.join(__dirname, '..', 'core');
 const API_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'api.js');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-checkout-cookies-'));
+const BUNDLE_DIR = mkTmp('omega-checkout-cookies-');
 const BUNDLE = path.join(BUNDLE_DIR, 'api.cjs');
 
 // The stored attribution a returning visitor carries into checkout.
@@ -99,67 +98,48 @@ async function createIntent({ cookie = '', attribution = STORED_ATTRIBUTION } = 
   return { payload: requests.at(-1).options.body, storage: storage };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'checkout-attribution-cookies',
-  tests: [
-    {
-      name: 'platform cookies: every present cookie rides the intent attribution',
-      run: async (ctx) => {
-        const { payload } = await createIntent({
-          cookie: '_ga=GA1.1.123; _fbc=fb.1.1754006400000.FB-CLICK; _fbp=fb.1.1754006400000.987654321; _ttp=TTP-COOKIE; session=abc',
-        });
+describe('checkout-attribution-cookies', () => {
+  test('platform cookies: every present cookie rides the intent attribution', async () => {
+    const { payload } = await createIntent({
+      cookie: '_ga=GA1.1.123; _fbc=fb.1.1754006400000.FB-CLICK; _fbp=fb.1.1754006400000.987654321; _ttp=TTP-COOKIE; session=abc',
+    });
 
-        ctx.expect(payload.attribution.cookies).toEqual({
-          fbc: 'fb.1.1754006400000.FB-CLICK',
-          fbp: 'fb.1.1754006400000.987654321',
-          ttp: 'TTP-COOKIE',
-        });
+    assert.deepStrictEqual(payload.attribution.cookies, {
+      fbc: 'fb.1.1754006400000.FB-CLICK',
+      fbp: 'fb.1.1754006400000.987654321',
+      ttp: 'TTP-COOKIE',
+    });
 
-        ctx.expect(payload.attribution.first, 'the captured touches ride unchanged').toEqual(STORED_ATTRIBUTION.first);
-        ctx.expect(payload.attribution.last).toEqual(STORED_ATTRIBUTION.last);
-      },
-    },
+    assert.deepStrictEqual(payload.attribution.first, STORED_ATTRIBUTION.first, 'the captured touches ride unchanged');
+    assert.deepStrictEqual(payload.attribution.last, STORED_ATTRIBUTION.last);
+  });
 
-    {
-      name: 'platform cookies: only the cookies that exist are sent',
-      run: async (ctx) => {
-        // A visitor who has the Meta pixel's browser id but never clicked a Meta ad,
-        // and no TikTok pixel at all. The server constructs `fbc` from the captured
-        // fbclid — the client only ever sends real cookies.
-        const { payload } = await createIntent({ cookie: '_fbp=fb.1.1754006400000.987654321' });
+  test('platform cookies: only the cookies that exist are sent', async () => {
+    // A visitor who has the Meta pixel's browser id but never clicked a Meta ad,
+    // and no TikTok pixel at all. The server constructs `fbc` from the captured
+    // fbclid: the client only ever sends real cookies.
+    const { payload } = await createIntent({ cookie: '_fbp=fb.1.1754006400000.987654321' });
 
-        ctx.expect(payload.attribution.cookies).toEqual({ fbp: 'fb.1.1754006400000.987654321' });
-      },
-    },
+    assert.deepStrictEqual(payload.attribution.cookies, { fbp: 'fb.1.1754006400000.987654321' });
+  });
 
-    {
-      name: 'platform cookies: an empty jar sends no cookies key at all',
-      run: async (ctx) => {
-        const { payload } = await createIntent({ cookie: '' });
+  test('platform cookies: an empty jar sends no cookies key at all', async () => {
+    const { payload } = await createIntent({ cookie: '' });
 
-        ctx.expect(Object.hasOwn(payload.attribution, 'cookies'), 'no husk when the pixels wrote nothing').toBe(false);
-        ctx.expect(payload.attribution, 'the stored attribution rides exactly as captured').toEqual(STORED_ATTRIBUTION);
-      },
-    },
+    assert.strictEqual(Object.hasOwn(payload.attribution, 'cookies'), false, 'no husk when the pixels wrote nothing');
+    assert.deepStrictEqual(payload.attribution, STORED_ATTRIBUTION, 'the stored attribution rides exactly as captured');
+  });
 
-    {
-      name: 'platform cookies: the read is fresh and never persisted',
-      run: async (ctx) => {
-        const { payload, storage } = await createIntent({ cookie: '_fbc=fb.1.1754006400000.FB-CLICK' });
+  test('platform cookies: the read is fresh and never persisted', async () => {
+    const { payload, storage } = await createIntent({ cookie: '_fbc=fb.1.1754006400000.FB-CLICK' });
 
-        ctx.expect(payload.attribution.cookies.fbc).toBe('fb.1.1754006400000.FB-CLICK');
-        ctx.expect(Object.hasOwn(storage.attribution, 'cookies'), 'a stale cookie in storage would match the wrong click on the next checkout').toBe(false);
-      },
-    },
+    assert.strictEqual(payload.attribution.cookies.fbc, 'fb.1.1754006400000.FB-CLICK');
+    assert.strictEqual(Object.hasOwn(storage.attribution, 'cookies'), false, 'a stale cookie in storage would match the wrong click on the next checkout');
+  });
 
-    {
-      name: 'platform cookies: a checkout with no stored attribution still sends what the jar holds',
-      run: async (ctx) => {
-        const { payload } = await createIntent({ cookie: '_ttp=TTP-COOKIE', attribution: {} });
+  test('platform cookies: a checkout with no stored attribution still sends what the jar holds', async () => {
+    const { payload } = await createIntent({ cookie: '_ttp=TTP-COOKIE', attribution: {} });
 
-        ctx.expect(payload.attribution).toEqual({ cookies: { ttp: 'TTP-COOKIE' } });
-      },
-    },
-  ],
+    assert.deepStrictEqual(payload.attribution, { cookies: { ttp: 'TTP-COOKIE' } });
+  });
 });

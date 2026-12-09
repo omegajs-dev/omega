@@ -30,10 +30,10 @@ module.exports = async (options) => {
     console.error(subcommand
       ? `${chalk.red('❌ Unknown company command')} ${chalk.dim(`"${subcommand}"`)}\n\n${USAGE}`
       : USAGE);
-    process.exitCode = 1;
+    return 1;
   } catch (error) {
     console.error(`${chalk.red('❌ Error')}${chalk.dim(`: ${error.message}`)}`);
-    process.exitCode = 1;
+    return 1;
   }
 };
 

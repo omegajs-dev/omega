@@ -13,8 +13,8 @@
 // Libraries
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { scanTree } = require('./private-refs');
 
 // Constants
@@ -99,7 +99,8 @@ function main() {
     process.exit(1);
   }
 
-  const scratchRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-release-check-'));
+  const scratchDir = makeTempDir('omega-release-check-');
+  const scratchRoot = scratchDir.path();
   const tarballRoot = path.join(scratchRoot, 'tarballs');
   const sfw = hasSfw();
   console.log(`release-check: scratch ${scratchRoot} (${sfw ? 'sfw-guarded installs' : 'plain npm installs — sfw not found'})`);
@@ -204,7 +205,7 @@ function main() {
   if (keep) {
     console.log(`\nscratch kept: ${scratchRoot}`);
   } else {
-    fs.rmSync(scratchRoot, { recursive: true, force: true });
+    scratchDir.remove();
   }
 
   process.exit(failed ? 1 : 0);

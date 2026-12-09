@@ -8,6 +8,7 @@ const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 
 const HARNESS_PATH = path.join(__dirname, '..', 'src', 'test', 'journey-harness.js');
 const harness = require(HARNESS_PATH);
@@ -36,6 +37,8 @@ function runInTempLogDir(options = {}) {
 function runWithClonedBrand(options = {}) {
   const made = runInTempLogDir(options);
   const tempRoot = mkTmp('omega-journey-');
+  // The handle clone() keeps, on the kit's scratch folder so a kept brand still goes at exit
+  made.run.temp = jetpack.cwd(tempRoot);
   made.run.tempRoot = tempRoot;
   made.run.brandRoot = path.join(tempRoot, 'journey-brand');
   fs.mkdirSync(made.run.brandRoot);
@@ -77,7 +80,7 @@ describe('journey-harness', () => {
     run.tempRoot = logDir;
 
     // The machine may set any of these itself; cleared here so "none is set" reads plainly
-    withEnv(Object.fromEntries(STORED_LOGIN_VARS.map((key) => [key, undefined])), () => {
+    withEnv(STORED_LOGIN_VARS, () => {
       const scrubbed = run.childEnv({}, { scrub: true });
       assert.strictEqual(scrubbed.GH_CONFIG_DIR, path.join(logDir, 'gh'));
       assert.strictEqual(scrubbed.XDG_CONFIG_HOME, path.join(logDir, 'xdg'));

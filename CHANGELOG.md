@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#1079](../../issues/1079) - A brand's parent company shows wherever the web footer credits it: the page's Organization data carries `parentOrganization`, the desktop copyright and `legalTrademarks` read `© <year> <brand> by <company>` unless `app.copyright` is set, and the default About view names the company, linked when `company.url` is set.
 
 ### Changed
+- [#1159](../../issues/1159) - A web target's suites run on workkit-core's runner, which `omega test` starts through devkit's `run-kit`, ending it when the verb dies. `omega test` names each forwarded path no target ran, and a `--filter` matching nothing fails with `No case matches "<text>" in any target.`
+- [#1241](../../issues/1241) - Commands on every framework return their exit code, and only the `omega` bin sets the process's. Runtime temp folders come from devkit's one `makeTempDir`, and the client's `Omega` takes its own document as `doc`.
 - [#1239](../../issues/1239) - Tests keep no copy of a helper that has one home. devkit's test door adds `runOk`, `describeRun`, `applyEnv`, `writeTree`, `withOrigin`, `trackedFiles`, `captureWrites`, `captureConsole`, `silenceConsole` and `freePort`, and `withStreams` waits for an async body. Source escapes regex text through one `escapeRegex`. CI installs mkcert, so devkit's local HTTPS cases run there.
 - [#1173](../../issues/1173) - The backend emulator's three stop loops run on devkit's `endProcesses`, which now answers `{ forced, spared, left }`; the stop path waits a second grace after a force. The MCP router forces a captured pid only while it still runs the same command.
 - [#1172](../../issues/1172) - devkit's walk-up to the folder a project installs from is named `findInstallRoot`, so `findBrandRoot` is config's alone: the brand a target sits in, or nothing. The walk's rule is unchanged.
@@ -35,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#609](../../issues/609) - The playground carries four `_alternatives` fixtures so /alternatives and its comparison pages are checkable, and drops both its hand-written `download` map (derived) and its `translation.exclude` list (framework-owned).
 
 ### Fixed
+- [#1159](../../issues/1159) - The newsflash home shows its desks band only for categories with a page, its "Get the newsletter" buttons always land on a signup band, and the CTA drops its button when no newsletter exists.
+- [#1241](../../issues/1241) - The web suites no longer write a `fixture` entry into the machine's brand list: each runs in its own home.
 - [#1187](../../issues/1187) - The marketing library's consent and validation skip lines, in `add()` and `sync()`, name a subscriber's address at debug level only; the warn line keeps the failed check and its reason.
 - [#1186](../../issues/1186) - A brand's run of the backend's framework suites leaves the machine's brand list alone: each suite that loads a temp brand or boots the bundled fixture takes a scratch home through `takeScratchHome()` of the new `@omega.js/devkit/test/scratch-home`, which the backend and desktop test verbs share.
 - [#1185](../../issues/1185) - An outside link in a desktop window (a `target="_blank"` link, `window.open` or a plain link) opens in the system browser, never inside the app. A `mailto:` link reaches the mail app, and any other scheme opens nothing.

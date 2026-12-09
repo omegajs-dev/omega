@@ -28,6 +28,7 @@
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
+const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const cheerio = require('cheerio');
 const Logger = require('@omega.js/devkit/logger');
 const {
@@ -67,7 +68,8 @@ const SENTINEL_RULE = `- "${SENTINEL}" is a brand-name placeholder: reproduce it
  * @returns {Promise<{ outDir: string, remove: Function }>}
  */
 async function renderDefaults(logger) {
-  const workDir = jetpack.tmpDir().cwd();
+  const work = makeTempDir('omega-defaults-render-');
+  const workDir = work.path();
   const consumerDir = path.join(workDir, 'site');
   const outDir = path.join(workDir, 'dist');
 
@@ -100,7 +102,7 @@ async function renderDefaults(logger) {
     skipPurge: true,
   });
 
-  return { outDir, remove: () => jetpack.remove(workDir) };
+  return { outDir, remove: () => work.remove() };
 }
 
 /**

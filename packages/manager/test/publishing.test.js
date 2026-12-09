@@ -41,8 +41,8 @@ const SHIP_KEYS = [
   'EDGE_CLIENT_ID', 'EDGE_API_KEY',
 ];
 
-/** The env a case runs under: every ship key cleared, then `set` on top; each is put back after. */
-const shipEnv = (set = {}) => ({ ...Object.fromEntries(SHIP_KEYS.map((name) => [name, undefined])), ...set });
+/** Run <fn> with every ship key cleared, then `vars` on top, in withEnv's order; each is put back after. */
+const withShipEnv = (vars, fn) => withEnv(SHIP_KEYS, () => withEnv(vars, fn));
 const EDGE_KEYS = { EDGE_CLIENT_ID: 'edge-client', EDGE_API_KEY: 'edge-key' };
 
 /** Stub the real browser launch: pressEnterToOpen's seam and the config flow's. */
@@ -151,7 +151,7 @@ async function runSnapBrand(t, world, { brandConfig = snapBrand() } = {}) {
   const prompt = { pressEnterToOpen: async (url) => { asked.push(url); return true; } };
 
   try {
-    return await withEnv(shipEnv({ SNAPCRAFT_STORE_CREDENTIALS: 'snap-blob', PATH: guardedPath() }), async () => {
+    return await withShipEnv({ SNAPCRAFT_STORE_CREDENTIALS: 'snap-blob', PATH: guardedPath() }, async () => {
       const result = await run({ ...context(brandRoot, brandConfig, { execFn: world, prompt }), brandId: SNAP_ID });
       return { result, printed: lines.join('\n'), opened: [...asked, ...browser.opened] };
     });
@@ -244,7 +244,7 @@ describe('publishing', () => {
   test('publishing: a brand with no desktop or extension target skips before any ask', async () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n  targets: { web: { type: "web" } },\n}\n');
 
-    const result = await withEnv(shipEnv(), () => run(context(brandRoot, { brand: { id: 'b' }, targets: { web: { type: 'web' } } })));
+    const result = await withShipEnv({}, () => run(context(brandRoot, { brand: { id: 'b' }, targets: { web: { type: 'web' } } })));
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /no desktop or extension target/);
   });
@@ -253,7 +253,7 @@ describe('publishing', () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const brandConfig = { publishing: { enabled: false }, targets: { extension: { type: 'extension' } } };
 
-    const result = await withEnv(shipEnv(), () => run(context(brandRoot, brandConfig)));
+    const result = await withShipEnv({}, () => run(context(brandRoot, brandConfig)));
     assert.strictEqual(result.status, 'skipped');
     assert.match(result.reason, /publishing\.enabled/);
   });
@@ -273,7 +273,7 @@ describe('publishing', () => {
     const tty = openTtyPrompt();
     const browser = stubBrowser();
     try {
-      await withEnv(shipEnv(), async () => {
+      await withShipEnv({}, async () => {
         const running = run(context(brandRoot, brandConfig, { execFn: snapcraftWorld({ names: ['b'] }) }));
         await tty.answer('Set up now?', '\r');                                     // Provide
         await tty.answer('Press Enter to open the Snap Store credentials page', '\r');
@@ -301,7 +301,7 @@ describe('publishing', () => {
     const tty = openTtyPrompt();
     const browser = stubBrowser();
     try {
-      await withEnv(shipEnv(EDGE_KEYS), async () => {
+      await withShipEnv(EDGE_KEYS, async () => {
         const running = run(context(brandRoot, brandConfig));
         await tty.answer('Set up now?', '\r');                                     // Provide
         await tty.answer('Microsoft Edge Add-ons listing id', 'edge-product-guid\r');
@@ -328,9 +328,9 @@ describe('publishing', () => {
     const tty = openTtyPrompt();
     const browser = stubBrowser();
     try {
-      await withEnv(shipEnv(EDGE_KEYS), async () => {
+      await withShipEnv(EDGE_KEYS, async () => {
         const running = run(context(brandRoot, brandConfig));
-        await tty.answer('Set up now?', `${DOWN}\r`);                              // Skip for now: not yet
+        await tty.answer('Set up now?', `${DOWN}\r`);                             // Skip for now: not yet
         const result = await running;
 
         assert.strictEqual(result.status, 'warned');
@@ -352,7 +352,7 @@ describe('publishing', () => {
     };
     const tty = openTtyPrompt();
     try {
-      const result = await withEnv(shipEnv(EDGE_KEYS), () => run(context(brandRoot, brandConfig)));
+      const result = await withShipEnv(EDGE_KEYS, () => run(context(brandRoot, brandConfig)));
 
       assert.strictEqual(result.status, 'success');
       assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false, 'nothing was written');
@@ -367,7 +367,7 @@ describe('publishing', () => {
   test('publishing: a headless run FAILS on a missing developer key, naming the key and the walk', async () => {
     const { brandRoot, brandConfig } = edgeOnlyBrand();
 
-    const result = await withEnv(shipEnv(), () => run(context(brandRoot, brandConfig, { dryRun: true })));
+    const result = await withShipEnv({}, () => run(context(brandRoot, brandConfig, { dryRun: true })));
 
     assert.strictEqual(result.status, 'error');
     assert.match(result.error, /EDGE_CLIENT_ID \(required by platforms\.edge\.formats\.store\)/);
@@ -381,7 +381,7 @@ describe('publishing', () => {
     const { brandRoot, brandConfig } = edgeOnlyBrand();
 
     const lines = captureConsole(t);
-    const result = await withEnv(shipEnv(EDGE_KEYS), () => run(context(brandRoot, brandConfig, { dryRun: true })));
+    const result = await withShipEnv(EDGE_KEYS, () => run(context(brandRoot, brandConfig, { dryRun: true })));
 
     assert.strictEqual(result.status, 'warned');
     assert.match(result.warned[0].reason, /targets\.extension\.listings\.edge\.id/);
@@ -396,7 +396,7 @@ describe('publishing', () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const brandConfig = { brand: { id: 'b' }, targets: { desktop: { type: 'desktop' } } };
 
-    const result = await withEnv(shipEnv(), () => run(context(brandRoot, brandConfig, { dryRun: true })));
+    const result = await withShipEnv({}, () => run(context(brandRoot, brandConfig, { dryRun: true })));
 
     assert.strictEqual(result.status, 'error');
     assert.match(result.error, /SNAPCRAFT_STORE_CREDENTIALS \(required by platforms\.linux\.formats\.snap\b/);
@@ -410,7 +410,7 @@ describe('publishing', () => {
     const brandRoot = makeBrandRoot('{\n  brand: { id: "b" },\n}\n');
     const brandConfig = { brand: { id: 'b' }, targets: { desktop: { type: 'desktop', platforms: { linux: false, windows: false } } } };
 
-    const result = await withEnv(shipEnv(), () => run(context(brandRoot, brandConfig, { dryRun: true })));
+    const result = await withShipEnv({}, () => run(context(brandRoot, brandConfig, { dryRun: true })));
 
     assert.strictEqual(result.status, 'success');
     assert.strictEqual(fs.existsSync(path.join(brandRoot, '.env')), false);

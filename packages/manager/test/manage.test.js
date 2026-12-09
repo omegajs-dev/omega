@@ -5,10 +5,9 @@
  * an unloadable brand config (secret-shaped keys).
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, withEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 
 const { recordBrand } = require('@omega.js/config');
 
@@ -22,6 +21,7 @@ const { CONSENT_REQUIRED } = require('../src/lib/google-auth.js');
 const { SERVICE_ORDER, BOOT_SERVICES } = require('../src/config.js');
 const { createMachine } = require('./lib/fake-claude.js');
 const { toolProbe } = require('./lib/tool-probe.js');
+const { CREDENTIAL_NAMES } = require('./lib/credential-names.js');
 
 // The workspace op reaches for `claude`. File-wide that is a fake machine that
 // already has the plugin, so no walk below spawns the real one or touches ~/.claude.
@@ -30,14 +30,7 @@ let restoreClaude;
 
 // Fixture brands must never reach a real Cloudflare/Namecheap/Google account
 // via shell-exported credentials — those services must skip in every e2e run
-after(applyEnv(Object.fromEntries([
-  'CLOUDFLARE_TOKEN', 'NAMECHEAP_USERNAME', 'NAMECHEAP_API_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
-  'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'META_ACCESS_TOKEN', 'TIKTOK_ACCESS_TOKEN', 'SENDGRID_API_KEY',
-  'OMEGA_WEBHOOK_KEY', 'BEEHIIV_API_KEY', 'STRIPE_SECRET_KEY', 'PAYPAL_CLIENT_SECRET', 'CHARGEBEE_API_KEY',
-  'SLAPFORM_SERVICE_ACCOUNT', 'CHATSY_SERVICE_ACCOUNT', 'REPLYIFY_SERVICE_ACCOUNT', 'SERVER_SERVICE_ACCOUNT',
-  'APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID', 'CSC_KEY_PASSWORD', 'APPLE_KEYCHAIN_PASSWORD',
-  'ACCOUNT_PASSWORD_SEED',
-].map((name) => [name, undefined]))));
+after(applyEnv(CREDENTIAL_NAMES));
 
 // ─── Fixture staging ─────────────────────────────────────────────────────────
 

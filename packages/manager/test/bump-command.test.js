@@ -67,18 +67,17 @@ function versions(brand) {
   };
 }
 
-/** Run the command from `cwd` with the case <t>'s console captured, restoring cwd + exitCode. */
+/** Run the command from `cwd` with the case <t>'s console captured and cwd restored; `code` is the exit code it returns. */
 async function runBump(t, cwd, ...tokens) {
   const cwd0 = process.cwd();
   const lines = captureConsole(t, ['log', 'error']);
   process.chdir(cwd);
 
   try {
-    await bumpCommand({ _: ['bump', ...tokens] });
-    return { text: lines.join('\n'), code: process.exitCode };
+    const code = await bumpCommand({ _: ['bump', ...tokens] });
+    return { text: lines.join('\n'), code };
   } finally {
     process.chdir(cwd0);
-    process.exitCode = undefined;
   }
 }
 

@@ -276,7 +276,7 @@ module.exports = defineCases({
         const { VertUnit } = await import(pathToFileURL(path.join(CLIENT_SRC, 'modules', 'verts.js')).href);
 
         const source = omega.verts.resolveSource();
-        const unit = new VertUnit(omega, {}, {
+        const unit = new VertUnit(omega, omega.doc, {}, {
           source,
           tags: omega.config.advertising.tags,
         });

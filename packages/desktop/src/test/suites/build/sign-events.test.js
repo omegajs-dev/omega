@@ -2,6 +2,7 @@
 // needs a Windows box: WHERE the file lands, and that a first write into a
 // directory nobody created yet actually lands instead of being dropped.
 
+require('../../utils/runner-scratch.js');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');

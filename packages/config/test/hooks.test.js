@@ -8,8 +8,7 @@
  * process, so every case writes its own hook file.
  */
 const assert = require('node:assert/strict');
-const { describe, test, writeTree } = require('@omega.js/devkit/test');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
+const { describe, test, writeTree, escapeRegex } = require('@omega.js/devkit/test');
 const path = require('node:path');
 
 const { resolveHook, loadHook } = require('../src/index.js');

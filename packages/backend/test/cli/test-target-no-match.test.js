@@ -74,9 +74,9 @@ module.exports = defineCases({
     {
       name: 'a-named-target-that-selects-no-file-comes-back-flagged',
       async run({ expect }) {
-        const { files, noMatch } = discover(['backend:cli/does-not-exist']);
+        const { files, unmatched } = discover(['backend:cli/does-not-exist']);
 
-        expect(noMatch).toBe('backend:cli/does-not-exist');
+        expect(unmatched).toEqual(['backend:cli/does-not-exist']);
         expect(files).toEqual([]);
       },
     },
@@ -96,9 +96,9 @@ module.exports = defineCases({
     {
       name: 'a-target-naming-a-real-suite-still-selects-it',
       async run({ expect }) {
-        const { files, noMatch } = discover(['backend:cli/test-runner-env']);
+        const { files, unmatched } = discover(['backend:cli/test-runner-env']);
 
-        expect(noMatch).toBe(null);
+        expect(unmatched).toEqual([]);
         expect(files.map(({ rel }) => rel)).toEqual([path.join('cli', 'test-runner-env.test.js')]);
       },
     },
@@ -106,9 +106,9 @@ module.exports = defineCases({
     {
       name: 'a-run-that-named-no-file-is-not-a-no-match-run',
       async run({ expect }) {
-        const { noMatch } = discover([]);
+        const { unmatched } = discover([]);
 
-        expect(noMatch).toBe(null);
+        expect(unmatched).toEqual([]);
       },
     },
 

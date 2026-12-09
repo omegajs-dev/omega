@@ -10,11 +10,10 @@
  * reconciliation, and the dry-run zero-write guarantee.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv, applyEnv, escapeRegex } = require('@omega.js/devkit/test');
 const { execSync } = require('node:child_process');
 const { generateKeyPairSync, verify } = require('node:crypto');
 const { join } = require('node:path');
-const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 const jetpack = require('fs-jetpack');
 
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../src/config.js');
@@ -25,21 +24,18 @@ const { setBrowserOpener } = require('@omega.js/devkit/flows');
 const { mintCert } = require('@omega.js/devkit/test/mint-cert');
 const { openTtyPrompt } = require('./lib/interactive.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
+const { APPLE_CREDENTIAL_NAMES } = require('./lib/credential-names.js');
 const service = require('../src/services/certificates/index.js');
 
 // Tests must never see real credentials from the shell environment
-const APPLE_ENV_VARS = ['APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID', 'CSC_KEY_PASSWORD', 'APPLE_KEYCHAIN_PASSWORD'];
-for (const key of APPLE_ENV_VARS) {
-  delete process.env[key];
-}
+after(applyEnv(APPLE_CREDENTIAL_NAMES));
 
-/** The Apple credentials a case runs under; the rest of APPLE_ENV_VARS cleared, so a run's own writes are put back too. */
-const appleEnv = (issuer, keyId) => ({
-  ...Object.fromEntries(APPLE_ENV_VARS.map((key) => [key, undefined])),
+/** Run <fn> under the Apple credentials a case names; the rest of APPLE_CREDENTIAL_NAMES cleared, so a run's own writes are put back too. */
+const withAppleEnv = (issuer, keyId, fn) => withEnv(APPLE_CREDENTIAL_NAMES, () => withEnv({
   APPLE_API_ISSUER: issuer,
   APPLE_API_KEY_ID: keyId,
   APPLE_TEAM_ID: 'TEAMTEST12',
-});
+}, fn));
 
 const BRAND_ID = 'fixture-brand';
 const BRAND_NAME = 'Fixture Brand';
@@ -305,7 +301,7 @@ describe('certificates', () => {
   });
 
   test('certificates: skips when the AuthKey .p8 is missing', async () => {
-    await withEnv(appleEnv('issuer-test', 'key-test'), async () => {
+    await withAppleEnv('issuer-test', 'key-test', async () => {
       const result = await runService(brandConfig(), { root: stageBrand() });
       assert.strictEqual(result.status, 'skipped');
       assert.match(result.reason, /AuthKey_<KEYID>\.p8/);
@@ -316,7 +312,7 @@ describe('certificates', () => {
     const root = stageBrand();
     stageP8(root);
     jetpack.write(join(root, '.env'), 'EXISTING_VAR="keep-me"\n');
-    await withEnv(appleEnv('issuer-test', 'key-test'), async () => {
+    await withAppleEnv('issuer-test', 'key-test', async () => {
       const result = await runService(brandConfig(), { root, operations: ONLY('api-key') });
 
       assert.strictEqual(result.status, 'success');
@@ -329,7 +325,7 @@ describe('certificates', () => {
   test('certificates: dry run never writes CSC_KEY_PASSWORD to .env', async () => {
     const root = stageBrand();
     stageP8(root);
-    await withEnv(appleEnv('issuer-test', 'key-test'), async () => {
+    await withAppleEnv('issuer-test', 'key-test', async () => {
       const result = await runService(brandConfig(), { root, operations: ONLY('api-key'), options: { dryRun: true } });
 
       assert.strictEqual(result.status, 'success');
@@ -494,7 +490,7 @@ describe('certificates', () => {
     });
 
     try {
-      await withEnv(appleEnv('ISSUER-TEST', 'TEST123AB'), async () => {
+      await withAppleEnv('ISSUER-TEST', 'TEST123AB', async () => {
         const run = runService(brandConfig(MANUAL_ONLY_CONFIG), {
           root, operations: [], companyRoot, downloadsDir: downloads,
         });

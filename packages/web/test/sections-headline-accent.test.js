@@ -10,23 +10,23 @@
  * takes the same forward — pinned in pricing.test.js, where the page builds.
  */
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 const { registerLiquid } = require('@omega.js/template-kit');
 const { resolveFontAwesomeRoots } = require('@omega.js/devkit/icons');
 
 const { registerSectionTags } = require('../src/sections.js');
 
-const PKG = path.resolve(__dirname, '..');
-const BASE = path.join(PKG, 'themes', 'base');
-const CORE_ICONS = path.join(PKG, 'core', 'icons');
+const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
+const CORE_ICONS = path.join(CORE_DIR, 'icons');
 
 /** Fresh engine over the real base layer, wired like src/engine.js does. */
 function makeEngine() {
   const warnings = [];
   const engine = new Liquid();
   const fa = resolveFontAwesomeRoots();
-  registerSectionTags(engine, { baseDirs: [BASE], warn: (message) => warnings.push(message) });
+  registerSectionTags(engine, { baseDirs: [BASE_THEME], warn: (message) => warnings.push(message) });
   registerLiquid(engine, {
     icons: {
       fontAwesomeDirs: [CORE_ICONS, ...fa.svgsDirs],
@@ -48,44 +48,30 @@ const DROPPERS = [
   ['about/principles', 'items:\n  - title: "Ship it simple"\n    description: "The smallest thing wins."\n'],
 ];
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'sections-headline-accent',
-  tests: [
-    ...(() => {
-      const cases = [];
-      for (const [name, body] of DROPPERS) {
-        cases.push({
-          name: `#471: ${name} accepts headline_accent, warn-free`,
-          run: async (ctx) => {
-            const { engine, warnings } = makeEngine();
-            const html = await engine.parseAndRender(
-              `{% section "${name}" %}\nheadline: "What builders"\nheadline_accent: "say"\n${body}{% endsection %}`,
-              {},
-            );
+describe('sections-headline-accent', () => {
+  for (const [name, body] of DROPPERS) {
+    test(`#471: ${name} accepts headline_accent, warn-free`, async () => {
+      const { engine, warnings } = makeEngine();
+      const html = await engine.parseAndRender(
+        `{% section "${name}" %}\nheadline: "What builders"\nheadline_accent: "say"\n${body}{% endsection %}`,
+        {},
+      );
 
-            ctx.expect(html.includes('What builders'), 'headline copy renders').toBeTruthy();
-            ctx.expect(html.includes('<em>say</em>'), 'headline_accent rides the same <em> accent mechanism as the siblings').toBeTruthy();
-            ctx.expect(warnings, 'ported head copy no longer warns as unknown').toEqual([]);
-          },
-        });
-      }
-      return cases;
-    })(),
+      assert.ok(html.includes('What builders'), 'headline copy renders');
+      assert.ok(html.includes('<em>say</em>'), 'headline_accent rides the same <em> accent mechanism as the siblings');
+      assert.deepStrictEqual(warnings, [], 'ported head copy no longer warns as unknown');
+    });
+  }
 
-    {
-      name: '#471: a band without accent copy renders exactly as it always did',
-      run: async (ctx) => {
-        const { engine, warnings } = makeEngine();
-        const html = await engine.parseAndRender(
-          `{% section "about/principles" %}\nheadline: "What we stand for"\nitems:\n  - title: "Ship it simple"\n    description: "The smallest thing wins."\n{% endsection %}`,
-          {},
-        );
+  test('#471: a band without accent copy renders exactly as it always did', async () => {
+    const { engine, warnings } = makeEngine();
+    const html = await engine.parseAndRender(
+      `{% section "about/principles" %}\nheadline: "What we stand for"\nitems:\n  - title: "Ship it simple"\n    description: "The smallest thing wins."\n{% endsection %}`,
+      {},
+    );
 
-        ctx.expect(html.includes('What we stand for'), 'the headline is the whole heading').toBeTruthy();
-        ctx.expect(!html.includes('<em>'), 'no empty accent tail without accent copy').toBeTruthy();
-        ctx.expect(warnings).toEqual([]);
-      },
-    },
-  ],
+    assert.ok(html.includes('What we stand for'), 'the headline is the whole heading');
+    assert.ok(!html.includes('<em>'), 'no empty accent tail without accent copy');
+    assert.deepStrictEqual(warnings, []);
+  });
 });

@@ -31,14 +31,10 @@ async function run() {
   const argv = require('@omega.js/devkit/argv').parseArgv(process.argv.slice(2), { booleans: BOOLEAN_FLAGS });
   const cli = new (require('./cli.js'))(argv);
 
-  try {
-    await cli.process(argv);
-  } catch (e) {
-    process.exit(1);
-  }
+  return cli.process(argv);
 }
 
 module.exports = { run, BOOLEAN_FLAGS };
 
 // Runnable as a file: the package's own `npm test` calls it directly, never through the dispatcher
-if (require.main === module) run();
+if (require.main === module) require('@omega.js/devkit/omega-bin').exitWith(run());

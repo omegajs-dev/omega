@@ -11,9 +11,10 @@
  * that one is ignored, because a stale lock must never wedge a build.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/web/test');
+const { webTarget, RETIRED_KEY_CONFIG } = require('./lib/web-target.js');
 
 const build = require('../src/commands/build.js');
 
@@ -22,34 +23,12 @@ const build = require('../src/commands/build.js');
 const DEAD_PID = 4194305;
 
 /**
- * A temp web consumer. Its config carries the retired `payment.processors` key
- * (fatal since #426), so a build that gets PAST the dev-lock guard fails fast
- * on the config instead of running a real 11ty build in a test.
+ * A temp web target. Its config carries the retired `payment.processors` key,
+ * a fatal finding, so a build that gets PAST the dev-lock guard fails fast on
+ * the config instead of running a real 11ty build in a test.
  */
-function consumer(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-web-dev-lock-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-  const files = {
-    'config/omega.json5': `{
-  brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com' },
-  payment: { processors: { stripe: {} } },
-  targets: { web: { type: 'web' } },
-}`,
-    'package.json': JSON.stringify({
-      name: 'fixture-website',
-      private: true,
-      dependencies: { '@omega.js/web': '*' },
-    }),
-    'src/index.md': '# home',
-  };
-
-  for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  return root;
+function consumer() {
+  return webTarget({ 'config/omega.json5': RETIRED_KEY_CONFIG, 'src/index.md': '# home' }, 'omega-web-dev-lock-');
 }
 
 /** Publish a ports file the way the dev server does, owned by `pid`. */
@@ -61,41 +40,31 @@ function publishPorts(root, pid) {
   );
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'build-dev-lock',
-  tests: [
-    {
-      name: '#617: a build refuses while this target\'s dev server is serving dist/',
-      run: async (ctx) => {
-        const root = consumer(ctx);
-        publishPorts(root, process.pid); // live — this very process stands in for the dev run
+describe('build-dev-lock', () => {
+  test('#617: a build refuses while this target\'s dev server is serving dist/', async (t) => {
+    const root = consumer();
+    publishPorts(root, process.pid); // live: this very process stands in for the dev run
 
-        const previous = process.cwd();
-        process.chdir(root);
-        ctx.after(() => process.chdir(previous));
+    const previous = process.cwd();
+    process.chdir(root);
+    t.after(() => process.chdir(previous));
 
-        await ctx.expect(build({ logFile: false }), 'the refusal names the running dev server, in one line').rejects.toThrow(/omega dev is serving this target on :4300/);
+    await assert.rejects(build({ logFile: false }), { message: /omega dev is serving this target on :4300/ }, 'the refusal names the running dev server, in one line');
 
-        ctx.expect(fs.existsSync(path.join(root, 'dist')), 'a refused build writes nothing into the served folder').toBe(false);
-        ctx.expect(fs.existsSync(path.join(root, 'logs', 'build.log')), 'refusing costs the target nothing — not even a truncated log').toBe(false);
-      },
-    },
+    assert.strictEqual(fs.existsSync(path.join(root, 'dist')), false, 'a refused build writes nothing into the served folder');
+    assert.strictEqual(fs.existsSync(path.join(root, 'logs', 'build.log')), false, 'refusing costs the target nothing, not even a truncated log');
+  });
 
-    {
-      name: '#617: a crash-stale ports file never wedges a build — the dead pid is ignored',
-      run: async (ctx) => {
-        const root = consumer(ctx);
-        publishPorts(root, DEAD_PID); // the leftover of a dev server that crashed
+  test('#617: a crash-stale ports file never wedges a build: the dead pid is ignored', async (t) => {
+    const root = consumer();
+    publishPorts(root, DEAD_PID); // the leftover of a dev server that crashed
 
-        const previous = process.cwd();
-        process.chdir(root);
-        ctx.after(() => process.chdir(previous));
+    const previous = process.cwd();
+    process.chdir(root);
+    t.after(() => process.chdir(previous));
 
-        // Past the guard, into the real work: this fixture's config is fatal, so the
-        // build fails on THAT — the proof it never stopped at the stale lock.
-        await ctx.expect(build({ logFile: false }), 'the build proceeded; the only thing that stopped it is the config').rejects.toThrow(/payment\.processors\.stripe is not a key the schema declares/);
-      },
-    },
-  ],
+    // Past the guard, into the real work: this fixture's config is fatal, so the
+    // build fails on THAT: the proof it never stopped at the stale lock.
+    await assert.rejects(build({ logFile: false }), { message: /payment\.processors\.stripe is not a key the schema declares/ }, 'the build proceeded; the only thing that stopped it is the config');
+  });
 });

@@ -29,8 +29,7 @@ module.exports = async (options = {}) => {
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red('✗ Not inside a brand monorepo (no config/omega.json5 up the tree) — run `omega migrate` at the brand root.'));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   // The picker refuses an unknown name BEFORE anything is written
@@ -67,7 +66,7 @@ module.exports = async (options = {}) => {
   console.log(`By-hand steps for every shape OMEGA changed after a conversion: ${registerPath(brandRoot)}`);
 
   // A key the strict schema refuses still fails the brand's load, so it fails the run in both modes
-  if (errors > 0 || (!execute && due > 0) || count('undeclared') > 0) process.exitCode = 1;
+  if (errors > 0 || (!execute && due > 0) || count('undeclared') > 0) return 1;
 };
 
 /**

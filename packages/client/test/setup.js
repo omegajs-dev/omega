@@ -1,10 +1,8 @@
 // Mock browser globals for Node.js testing
 
-// Every listener registration is RECORDED as well as ignored. The session
-// probe's moments of doubt (#798) are wired at boot with nothing to observe
-// but the registration itself; the handlers still do nothing by default, so
-// every other suite behaves exactly as it did.
-global.__omegaListeners = { window: {}, document: {} };
+// Every window listener registration is RECORDED as well as ignored: a suite
+// can read what was wired at boot, and the handlers do nothing by default.
+global.__omegaListeners = { window: {} };
 
 function recordListener(target, type, handler) {
   const listeners = global.__omegaListeners[target];
@@ -79,68 +77,92 @@ Object.defineProperty(globalThis, 'navigator', {
   writable: true,
 });
 
-global.document = {
-  readyState: 'complete',
-  createElement: (tag) => {
-    const attributes = {};
-    const element = {
-      tag,
-      className: '',
-      textContent: '',
-      type: '',
-      setAttribute: (name, value) => { attributes[name] = String(value); },
-      getAttribute: (name) => attributes[name] ?? null,
+/**
+ * A fresh fake document. A case that changes the page builds its own and hands
+ * it to the code under test; the global one is only the default. Its listeners
+ * are its own, kept by type on `listeners`.
+ * @returns {object} the document
+ */
+function makeDocument() {
+  const listeners = {};
+
+  return {
+    readyState: 'complete',
+    listeners,
+    createElement: (tag) => {
+      const attributes = {};
+      const element = {
+        tag,
+        className: '',
+        textContent: '',
+        type: '',
+        setAttribute: (name, value) => { attributes[name] = String(value); },
+        getAttribute: (name) => attributes[name] ?? null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        remove: () => {},
+        appendChild: (child) => {
+          if (child.nodeValue) {
+            element.innerHTML = child.nodeValue
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/"/g, '&quot;')
+              .replace(/'/g, '&#039;');
+          }
+        },
+        innerHTML: '',
+        value: '',
+        select: () => {},
+        style: {
+          cssText: '',
+          setProperty: () => {},
+          removeProperty: () => {},
+        },
+      };
+      return element;
+    },
+    createTextNode: (text) => ({ nodeValue: text }),
+    documentElement: {
+      dataset: {},
+      attributes: {},
+      setAttribute(name, value) { this.attributes[name] = String(value); },
+      getAttribute(name) { return this.attributes[name] ?? null; },
+      removeAttribute(name) { delete this.attributes[name]; },
+      appendChild: () => {},
+    },
+    head: {
+      appendChild: () => {},
+    },
+    addEventListener: (type, handler) => {
+      listeners[type] = listeners[type] || [];
+      listeners[type].push(handler);
+    },
+    removeEventListener: (type, handler) => {
+      const registered = listeners[type] || [];
+      const at = registered.indexOf(handler);
+      if (at !== -1) {
+        registered.splice(at, 1);
+      }
+    },
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    body: {
+      appendChild: () => {},
+      removeChild: () => {},
       addEventListener: () => {},
       removeEventListener: () => {},
-      remove: () => {},
-      appendChild: (child) => {
-        if (child.nodeValue) {
-          element.innerHTML = child.nodeValue
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#039;');
-        }
-      },
-      innerHTML: '',
-      value: '',
-      select: () => {},
-      style: {
-        cssText: '',
-        setProperty: () => {},
-        removeProperty: () => {},
-      },
-    };
-    return element;
-  },
-  createTextNode: (text) => ({ nodeValue: text }),
-  documentElement: {
-    dataset: {},
-    attributes: {},
-    setAttribute(name, value) { this.attributes[name] = String(value); },
-    getAttribute(name) { return this.attributes[name] ?? null; },
-    removeAttribute(name) { delete this.attributes[name]; },
-    appendChild: () => {},
-  },
-  head: {
-    appendChild: () => {},
-  },
-  addEventListener: (type, handler) => recordListener('document', type, handler),
-  removeEventListener: () => {},
-  querySelectorAll: () => [],
-  querySelector: () => null,
-  body: {
-    appendChild: () => {},
-    removeChild: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  },
-  execCommand: () => true
-};
+    },
+    execCommand: () => true
+  };
+}
+
+global.document = makeDocument();
 
 global.URL = URL;
 global.URLSearchParams = URLSearchParams;
 
 // Firebase Messaging checks for self
 global.self = global.window;
+
+module.exports = { makeDocument };

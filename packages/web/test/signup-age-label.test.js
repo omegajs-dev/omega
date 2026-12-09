@@ -6,8 +6,8 @@
  * Read off the rendered /signup of the mini fixture (the checks.test.js
  * harness), so the brand name is the one the build interpolates.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const expect = require('@omega.js/devkit/test/expect');
+const assert = require('node:assert/strict');
+const { describe, test, before } = require('@omega.js/web/test');
 
 const { buildWith, miniData } = require('./lib/build.js');
 
@@ -31,44 +31,32 @@ function legalCheckboxes() {
 function legalLabel() {
   const id = legalCheckboxes()[0].match(/\sid="([^"]+)"/)[1];
   const match = signup.match(new RegExp(`<label\\b[^>]*\\sfor="${id}"[^>]*>([\\s\\S]*?)</label>`));
-  expect(match, `a label is bound to #${id}`).toBeTruthy();
+  assert.ok(match, `a label is bound to #${id}`);
 
   return match[1];
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'signup-age-label',
-  setup: async () => {
+describe('signup-age-label', () => {
+  before(async () => {
     const pages = await buildWith(miniData, {}, 'signup-age-label-test');
     signup = pages.get('/signup');
-  },
-  tests: [
-    {
-      name: 'signup: the page has exactly one legal consent checkbox',
-      run: (ctx) => {
-        ctx.expect(signup, '/signup built').toBeTruthy();
-        ctx.expect(legalCheckboxes().length, 'one consentLegal checkbox').toBe(1);
-      },
-    },
+  });
 
-    {
-      name: 'signup: the terms label states the minimum age',
-      run: (ctx) => {
-        const text = legalLabel().replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  test('signup: the page has exactly one legal consent checkbox', () => {
+    assert.ok(signup, '/signup built');
+    assert.strictEqual(legalCheckboxes().length, 1, 'one consentLegal checkbox');
+  });
 
-        ctx.expect(text).toBe('I agree to MiniCo\'s Terms of Service and Privacy Policy, and I am at least 13 years old.');
-      },
-    },
+  test('signup: the terms label states the minimum age', () => {
+    const text = legalLabel().replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 
-    {
-      name: 'signup: the terms label still links the Terms and the Privacy Policy',
-      run: (ctx) => {
-        const label = legalLabel();
+    assert.strictEqual(text, 'I agree to MiniCo\'s Terms of Service and Privacy Policy, and I am at least 13 years old.');
+  });
 
-        ctx.expect(label, 'the Terms of Service link').toMatch(/<a\b[^>]*\shref="\/terms"/);
-        ctx.expect(label, 'the Privacy Policy link').toMatch(/<a\b[^>]*\shref="\/privacy"/);
-      },
-    },
-  ],
+  test('signup: the terms label still links the Terms and the Privacy Policy', () => {
+    const label = legalLabel();
+
+    assert.match(label, /<a\b[^>]*\shref="\/terms"/, 'the Terms of Service link');
+    assert.match(label, /<a\b[^>]*\shref="\/privacy"/, 'the Privacy Policy link');
+  });
 });

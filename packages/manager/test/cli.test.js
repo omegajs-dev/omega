@@ -25,16 +25,14 @@ const Main = require('../src/cli.js');
 describe('cli', () => {
   test('cli: a bare omega prints help and runs NOTHING: no walk, no writes', async (t) => {
     manageCalls.length = 0;
-    const priorExitCode = process.exitCode;
-    t.after(() => { process.exitCode = priorExitCode; });
 
     const lines = captureConsole(t);
-    await new Main({}).process({ _: [] });
+    const code = await new Main({}).process({ _: [] });
     const text = lines.join('\n');
 
     assert.strictEqual(manageCalls.length, 0, 'a bare CLI must never reconcile a brand behind the operator');
     assert.match(text, /Usage/);
-    assert.notStrictEqual(process.exitCode, 1, 'printing help is a success');
+    assert.strictEqual(code, 0, 'printing help is a success');
   });
 
   test('cli: the help names the three verbs and the fresh-brand path', async (t) => {
@@ -60,12 +58,10 @@ describe('cli', () => {
 
   test('cli: the walk answers to ONE name: the old positional aliases are gone', async (t) => {
     manageCalls.length = 0;
-    const priorExitCode = process.exitCode;
-    t.after(() => { process.exitCode = priorExitCode; });
 
     captureConsole(t);
     await new Main({}).process({ _: [] , m: true });
-    await new Main({}).process({ _: ['run'] });
+    assert.strictEqual(await new Main({}).process({ _: ['run'] }), 1, '`run` is an unknown command now');
 
     assert.strictEqual(manageCalls.length, 0, '`-m` and `run` no longer walk anything');
   });

@@ -75,20 +75,18 @@ function readCalls(brand) {
   return fs.readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 }
 
-/** Run the command from `cwd` with parsed options, restoring cwd + exitCode. */
+/** Run the command from `cwd` with parsed options, restoring cwd; answers the exit code the command returns. */
 async function runUpdateCommand(cwd, options = {}) {
   const cwd0 = process.cwd();
   const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
   process.chdir(cwd);
   try {
-    await updateCommand({ _: ['update'], ...options });
-    return process.exitCode;
+    return await updateCommand({ _: ['update'], ...options });
   } finally {
     // The verb tees to <brandRoot>/logs/<verb>.log (#623) — release the writers
     // so the next case starts from an unpatched stdout.
     restoreTee();
     process.chdir(cwd0);
-    process.exitCode = undefined;
   }
 }
 

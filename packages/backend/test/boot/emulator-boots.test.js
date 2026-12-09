@@ -11,6 +11,7 @@
  * smoke. It runs on the framework self-test only (devkit discovery.js skips framework boot/ elsewhere).
  */
 
+const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
@@ -48,7 +49,7 @@ module.exports = defineCases({
           skip('OMEGA_TEST_BOOT_PROJECT names a consumer, which keeps the real home');
         }
         const home = process.env.OMEGA_HOME || '';
-        expect(path.dirname(home), 'the fixture run\'s OMEGA_HOME should sit in the OS temp folder').toBe(os.tmpdir());
+        expect(path.dirname(home), 'the fixture run\'s OMEGA_HOME should sit in the OS temp folder').toBe(fs.realpathSync(os.tmpdir()));
         expect(path.basename(home), 'the fixture run\'s OMEGA_HOME should be the folder temp-home makes').toMatch(/^omega-test-home-/);
       },
     },

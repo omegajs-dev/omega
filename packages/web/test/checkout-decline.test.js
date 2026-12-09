@@ -14,17 +14,16 @@
  * one (@omega.js/client's Storage), so a nested path behaves as it does in a
  * browser. The assertion is the payload the intent route would have received.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const fs = require('node:fs');
-const os = require('node:os');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const path = require('node:path');
 const esbuild = require('esbuild');
 const { get: _get, set: _set } = require('lodash');
+const { CORE_DIR } = require('./lib/web-target.js');
 
-const CORE_DIR = path.join(__dirname, '..', 'core');
 const API_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'api.js');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-checkout-decline-'));
+const BUNDLE_DIR = mkTmp('omega-checkout-decline-');
 const BUNDLE = path.join(BUNDLE_DIR, 'api.cjs');
 
 let building = null;
@@ -110,45 +109,29 @@ async function createIntent({ development, search = '' }) {
   return { payload: client.requests.at(-1).options.body, removals: client.removals };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'checkout-decline',
-  tests: [
-    {
-      name: 'decline simulation: the applied param arms the intent, and stays armed after it',
-      run: async (ctx) => {
-        const { payload, removals } = await createIntent({ development: true, search: '?product=premium&_dev_decline=true' });
+describe('checkout-decline', () => {
+  test('decline simulation: the applied param arms the intent, and stays armed after it', async () => {
+    const { payload, removals } = await createIntent({ development: true, search: '?product=premium&_dev_decline=true' });
 
-        ctx.expect(payload.simulate, 'the armed checkout should ask the intent route to simulate a decline').toBe('decline');
-        ctx.expect(removals, 'the param is the whole state — nothing is consumed, so a retry declines too').toEqual([]);
-      },
-    },
+    assert.strictEqual(payload.simulate, 'decline', 'the armed checkout should ask the intent route to simulate a decline');
+    assert.deepStrictEqual(removals, [], 'the param is the whole state: nothing is consumed, so a retry declines too');
+  });
 
-    {
-      name: 'decline simulation: the bare param is an arm',
-      run: async (ctx) => {
-        const { payload } = await createIntent({ development: true, search: '?_dev_decline' });
+  test('decline simulation: the bare param is an arm', async () => {
+    const { payload } = await createIntent({ development: true, search: '?_dev_decline' });
 
-        ctx.expect(payload.simulate, 'presence is the arm — a hand-typed param needs no value').toBe('decline');
-      },
-    },
+    assert.strictEqual(payload.simulate, 'decline', 'presence is the arm: a hand-typed param needs no value');
+  });
 
-    {
-      name: 'decline simulation: an unarmed dev checkout sends no simulate',
-      run: async (ctx) => {
-        const { payload } = await createIntent({ development: true, search: '?product=premium' });
+  test('decline simulation: an unarmed dev checkout sends no simulate', async () => {
+    const { payload } = await createIntent({ development: true, search: '?product=premium' });
 
-        ctx.expect(Object.hasOwn(payload, 'simulate'), 'dev alone must not simulate anything').toBe(false);
-      },
-    },
+    assert.strictEqual(Object.hasOwn(payload, 'simulate'), false, 'dev alone must not simulate anything');
+  });
 
-    {
-      name: 'decline simulation: production never reads the param',
-      run: async (ctx) => {
-        const { payload } = await createIntent({ development: false, search: '?_dev_decline=true' });
+  test('decline simulation: production never reads the param', async () => {
+    const { payload } = await createIntent({ development: false, search: '?_dev_decline=true' });
 
-        ctx.expect(Object.hasOwn(payload, 'simulate'), 'a param a real user landed on can never decline their checkout').toBe(false);
-      },
-    },
-  ],
+    assert.strictEqual(Object.hasOwn(payload, 'simulate'), false, 'a param a real user landed on can never decline their checkout');
+  });
 });

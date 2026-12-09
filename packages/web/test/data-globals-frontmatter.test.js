@@ -6,9 +6,9 @@
  * sitting beside it. The scope is now the same cascade a template render gets.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 
 const { buildSite, BARE } = require('./lib/build.js');
 
@@ -25,7 +25,7 @@ const SHELL_LAYOUT = [
 ].join('\n');
 
 function makeConsumer(sidecarExtension) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-dataglobals-'));
+  const tmp = mkTmp('omega-dataglobals-');
   const consumerDir = path.join(tmp, 'src');
   fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
   fs.mkdirSync(path.join(consumerDir, '_data'), { recursive: true });
@@ -54,47 +54,33 @@ function makeConsumer(sidecarExtension) {
   return { tmp, consumerDir };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'data-globals-frontmatter',
-  tests: [
-    ...(() => {
-      const cases = [];
-      for (const extension of ['json', 'js']) {
-        cases.push({
-          name: `#542: a .11tydata.${extension} sidecar renders the consumer's _data globals`,
-          run: async (ctx) => {
-            const { tmp, consumerDir } = makeConsumer(extension);
-            try {
-              const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, `data-globals-${extension}`);
-              const html = pages.get('/');
-              ctx.expect(html, 'page built').toBeTruthy();
+describe('data-globals-frontmatter', () => {
+  for (const extension of ['json', 'js']) {
+    test(`#542: a .11tydata.${extension} sidecar renders the consumer's _data globals`, async () => {
+      const { tmp, consumerDir } = makeConsumer(extension);
+      try {
+        const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, `data-globals-${extension}`);
+        const html = pages.get('/');
+        assert.ok(html, 'page built');
 
-              ctx.expect(html.includes('<p id="blurb">We list 3 brands</p>'), 'the sidecar reads the _data file beside it').toBeTruthy();
-              ctx.expect(html.includes('<p id="tally">Alpha leads</p>'), 'and indexes into it like any template would').toBeTruthy();
-            } finally {
-              fs.rmSync(tmp, { recursive: true, force: true });
-            }
-          },
-        });
+        assert.ok(html.includes('<p id="blurb">We list 3 brands</p>'), 'the sidecar reads the _data file beside it');
+        assert.ok(html.includes('<p id="tally">Alpha leads</p>'), 'and indexes into it like any template would');
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
       }
-      return cases;
-    })(),
+    });
+  }
 
-    {
-      name: '#542: page frontmatter reads the same globals, the config included',
-      run: async (ctx) => {
-        const { tmp, consumerDir } = makeConsumer('json');
-        try {
-          const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'data-globals-meta');
-          const html = pages.get('/');
-          ctx.expect(html, 'page built').toBeTruthy();
+  test('#542: page frontmatter reads the same globals, the config included', async () => {
+    const { tmp, consumerDir } = makeConsumer('json');
+    try {
+      const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'data-globals-meta');
+      const html = pages.get('/');
+      assert.ok(html, 'page built');
 
-          ctx.expect(html.includes('<h1>3 brands · BareCo</h1>'), 'a _data ref and a config ref render side by side').toBeTruthy();
-        } finally {
-          fs.rmSync(tmp, { recursive: true, force: true });
-        }
-      },
-    },
-  ],
+      assert.ok(html.includes('<h1>3 brands · BareCo</h1>'), 'a _data ref and a config ref render side by side');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

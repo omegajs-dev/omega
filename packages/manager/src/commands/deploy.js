@@ -98,8 +98,7 @@ module.exports = async (options = {}) => {
   const brandRoot = resolveBrandRoot(process.cwd());
   if (!brandRoot) {
     console.error(chalk.red(`✗ Not inside a brand monorepo (no config/omega.json5 up the tree): run it at a brand root, with --${PICKER_FLAG}=<name> to pick targets.`));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   // Tee the whole fan-out — delivery lane included — to
@@ -114,8 +113,7 @@ module.exports = async (options = {}) => {
     // Only an empty brand reaches here: a picker token that named nothing
     // already stopped the run in the selector (#780).
     console.error(chalk.red('✗ This brand has no targets under targets/ — nothing deployed.'));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   const forwarded = buildForwardedFlags(options);
@@ -134,8 +132,7 @@ module.exports = async (options = {}) => {
   const delivery = await runManage(brandRoot, { lane: 'boot', dryRun });
   if (delivery.hasErrors) {
     console.error(chalk.red('\n✗ The delivery lane reported errors — nothing deployed (fix them above, then deploy again).'));
-    process.exitCode = 1;
-    return;
+    return 1;
   }
 
   // ─── Scaffold every selected target, before the delivery (#901) ───────────
@@ -174,8 +171,7 @@ module.exports = async (options = {}) => {
       });
     } catch (error) {
       console.error(chalk.red(`\n✗ ${entry.name} scaffold failed (${error.message}): nothing was pushed and nothing deployed.`));
-      process.exitCode = 1;
-      return;
+      return 1;
     }
 
     // The ensure prints what it healed, so a run that healed something has said
@@ -299,7 +295,7 @@ module.exports = async (options = {}) => {
   }
 
   if (failed) {
-    process.exitCode = 1;
+    return 1;
   }
 };
 

@@ -22,6 +22,7 @@ const { runPreflight, readTokenStore } = require('../src/lib/preflight.js');
 const { runManage } = require('../src/manage.js');
 const { googleTokenStorePath } = require('../src/lib/google-auth.js');
 const { createMachine } = require('./lib/fake-claude.js');
+const { CREDENTIAL_NAMES } = require('./lib/credential-names.js');
 
 // The workspace op reaches for `claude`. File-wide that is a fake machine that
 // already has the plugin, so no walk below spawns the real one or touches ~/.claude.
@@ -29,11 +30,7 @@ const MANAGER_VERSION = require('../package.json').version;
 let restoreClaude;
 
 // Preflight checks must be deterministic regardless of the shell's exports
-after(applyEnv(Object.fromEntries([
-  'CLOUDFLARE_TOKEN', 'NAMECHEAP_USERNAME', 'NAMECHEAP_API_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',
-  'RECAPTCHA_SITE_KEY', 'RECAPTCHA_SECRET_KEY', 'SENDGRID_API_KEY', 'BEEHIIV_API_KEY', 'SENTRY_AUTH_TOKEN',
-  'APPLE_API_ISSUER', 'APPLE_API_KEY_ID', 'APPLE_TEAM_ID',
-].map((name) => [name, undefined]))));
+after(applyEnv(CREDENTIAL_NAMES));
 
 const SECRET_VALUE = 'super-secret-preflight-value-never-printed';
 const GOOGLE_CLIENT = { GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: SECRET_VALUE };

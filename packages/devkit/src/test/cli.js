@@ -1,21 +1,13 @@
 /**
- * The runner's entry for a package no framework owns (a library, `scripts/`,
- * the root lanes):
- *
- *   node packages/devkit/src/test/cli.js [targets] [--root=<dir>] [--log=<path>]
- *     [--filter=<text>] [--layer=<name>] [--lane=<name>] [--extended] [--reporter=pretty|json]
- *     [--isolation=none|process]
- *
- * `--root` defaults to `test` and `--log` to `logs/test.log`, both under the cwd.
- * `--isolation` defaults to `none` (one process); `process` runs each file in its own child.
- * Exits 1 on a failed case, a target that matches nothing, or a broken init hook.
+ * The runner's entry for a package no framework owns (a library, `scripts/`, the root lanes):
+ * `node packages/devkit/src/test/cli.js [targets] [--root=test] [--log=logs/test.log] [--filter=] [--layer=] [--lane=] [--extended] [--reporter=pretty|json] [--isolation=none|process]`
  */
 
 const fs = require('fs');
 const path = require('path');
 
 const { parseArgv } = require('../argv.js');
-const { createRunner } = require('./runner.js');
+const { createRunner, exitCodeFor } = require('./runner.js');
 const { exitFlushed, guardEarlyExit } = require('./exit.js');
 
 function flag(args, name) {
@@ -54,7 +46,7 @@ async function main(argv) {
     reporter: flag(args, 'reporter') || 'pretty',
   });
 
-  return results.failed > 0 || results.noMatch ? 1 : 0;
+  return exitCodeFor(results);
 }
 
 if (require.main === module) {

@@ -6,87 +6,63 @@
  * consumer tree with the real command.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const defineCases = require('@omega.js/devkit/test/define-cases');
+const assert = require('node:assert/strict');
+const { describe, test, writeTree } = require('@omega.js/web/test');
 
 const clean = require('../src/commands/clean.js');
 
 // A temp consumer tree with build output present; returns its root.
-function consumer(t, extra = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-web-clean-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-  const files = {
+function consumer() {
+  return writeTree({
     'dist/index.html': '<html></html>',
     'dist/assets/app.js': 'built',
     '.omega/asset-manifest.json': '{}',
     'src/index.md': '# home',
     'config/omega.json5': '{}',
     'package.json': '{}',
-    ...extra,
-  };
-  for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
-  }
-  return root;
+  }, 'omega-web-clean-');
 }
 
 // Run the command with cwd pointed at the consumer (the command reads
-// process.cwd() through consumerPaths).
-async function runIn(t, root, options = {}) {
+// process.cwd() through consumerPaths), and put the cwd back, pass or throw.
+async function runIn(root, options = {}) {
   const previous = process.cwd();
   process.chdir(root);
-  t.after(() => process.chdir(previous));
-
-  await clean(options);
-  process.chdir(previous);
+  try {
+    await clean(options);
+  } finally {
+    process.chdir(previous);
+  }
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'commands-clean',
-  tests: [
-    {
-      name: 'dist/ and .omega/ are removed; the source tree is untouched',
-      run: async (ctx) => {
-        const root = consumer(ctx);
+describe('commands-clean', () => {
+  test('dist/ and .omega/ are removed; the source tree is untouched', async () => {
+    const root = consumer();
 
-        await runIn(ctx, root);
+    await runIn(root);
 
-        ctx.expect(fs.existsSync(path.join(root, 'dist'))).toBe(false);
-        ctx.expect(fs.existsSync(path.join(root, '.omega'))).toBe(false);
-        ctx.expect(fs.existsSync(path.join(root, 'src', 'index.md'))).toBe(true);
-        ctx.expect(fs.existsSync(path.join(root, 'config', 'omega.json5'))).toBe(true);
-        ctx.expect(fs.existsSync(path.join(root, 'package.json'))).toBe(true);
-      },
-    },
+    assert.strictEqual(fs.existsSync(path.join(root, 'dist')), false);
+    assert.strictEqual(fs.existsSync(path.join(root, '.omega')), false);
+    assert.strictEqual(fs.existsSync(path.join(root, 'src', 'index.md')), true);
+    assert.strictEqual(fs.existsSync(path.join(root, 'config', 'omega.json5')), true);
+    assert.strictEqual(fs.existsSync(path.join(root, 'package.json')), true);
+  });
 
-    {
-      name: 'clean is idempotent — a second run on an already-clean tree is a no-op',
-      run: async (ctx) => {
-        const root = consumer(ctx);
+  test('clean is idempotent: a second run on an already-clean tree is a no-op', async () => {
+    const root = consumer();
 
-        await runIn(ctx, root);
-        await runIn(ctx, root);
+    await runIn(root);
+    await runIn(root);
 
-        ctx.expect(fs.readdirSync(root).sort()).toEqual(['config', 'package.json', 'src']);
-      },
-    },
+    assert.deepStrictEqual(fs.readdirSync(root).sort(), ['config', 'package.json', 'src']);
+  });
 
-    {
-      name: 'a tree that never built cleans without error',
-      run: async (ctx) => {
-        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-web-clean-fresh-'));
-        ctx.after(() => fs.rmSync(root, { recursive: true, force: true }));
-        fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  test('a tree that never built cleans without error', async () => {
+    const root = writeTree({ 'package.json': '{}' }, 'omega-web-clean-fresh-');
 
-        await runIn(ctx, root);
+    await runIn(root);
 
-        ctx.expect(fs.readdirSync(root)).toEqual(['package.json']);
-      },
-    },
-  ],
+    assert.deepStrictEqual(fs.readdirSync(root), ['package.json']);
+  });
 });

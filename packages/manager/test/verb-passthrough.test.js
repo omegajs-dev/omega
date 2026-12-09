@@ -72,13 +72,11 @@ const binOf = (root, pkg) => path.join(root, 'node_modules', '@omega.js', pkg, '
 async function atRoot(t, root, fn) {
   spawned.length = 0;
   const cwd0 = process.cwd();
-  const exitCode0 = process.exitCode;
-  t.after(() => { process.exitCode = exitCode0; });
   const lines = captureConsole(t, ['log', 'error']);
   process.chdir(root);
   try {
-    await fn();
-    return { lines: lines.join('\n'), exitCode: process.exitCode };
+    const exitCode = await fn();
+    return { lines: lines.join('\n'), exitCode };
   } finally {
     process.chdir(cwd0);
   }

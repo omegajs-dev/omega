@@ -12,20 +12,19 @@
  * behind its bundler aliases, over a document that answers only the ids the
  * section writes, and the assertion is the HTML it wrote.
  */
-const defineCases = require('@omega.js/devkit/test/define-cases');
-const fs = require('node:fs');
-const os = require('node:os');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/web/test');
 const path = require('node:path');
 const esbuild = require('esbuild');
 const { User } = require('@omega.js/account');
+const { CORE_DIR } = require('./lib/web-target.js');
 
 // A seeded persona as the page receives it: the stored document built into a User
 const persona = (document) => new User(document, { uid: 'u1' });
 
-const CORE_DIR = path.join(__dirname, '..', 'core');
 const SECURITY_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'security.js');
 
-const BUNDLE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-security-devices-'));
+const BUNDLE_DIR = mkTmp('omega-security-devices-');
 const BUNDLE = path.join(BUNDLE_DIR, 'security.cjs');
 
 let building = null;
@@ -119,33 +118,23 @@ function rowWith(html, marker) {
   return html.split('<div class="px-0 py-3').find((row) => row.includes(marker)) || '';
 }
 
-module.exports = defineCases({
-  type: 'group',
-  description: 'security-session-devices',
-  tests: [
-    {
-      name: 'another session on platform `mac` reads macOS and draws the apple brand mark',
-      run: async (ctx) => {
-        const html = await renderSessions(
-          { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'windows' },
-          { 'session-mac': { platform: 'mac', ip: '203.0.113.7', timestamp: '2026-01-02T00:00:00.000Z', timestampUNIX: 1767312000 } },
-        );
-        const row = rowWith(html, '203.0.113.7');
+describe('security-session-devices', () => {
+  test('another session on platform `mac` reads macOS and draws the apple brand mark', async () => {
+    const html = await renderSessions(
+      { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', platform: 'windows' },
+      { 'session-mac': { platform: 'mac', ip: '203.0.113.7', timestamp: '2026-01-02T00:00:00.000Z', timestampUNIX: 1767312000 } },
+    );
+    const row = rowWith(html, '203.0.113.7');
 
-        ctx.expect(row, 'the other session has a row of its own').toBeTruthy();
-        ctx.expect(row, 'the client\'s platform word reads as its label').toMatch(/<strong>macOS<\/strong>/);
-        ctx.expect(row, 'and the mark is the brands-family apple, emitted verbatim').toMatch(/<i class="fa-brands fa-apple fa-xl"><\/i>/);
-      },
-    },
+    assert.ok(row, 'the other session has a row of its own');
+    assert.match(row, /<strong>macOS<\/strong>/, 'the client\'s platform word reads as its label');
+    assert.match(row, /<i class="fa-brands fa-apple fa-xl"><\/i>/, 'and the mark is the brands-family apple, emitted verbatim');
+  });
 
-    {
-      name: '#929: an unrecognized platform keeps the solid default, class string and all',
-      run: async (ctx) => {
-        const html = await renderSessions({ userAgent: 'Mozilla/5.0 (Unknown)', platform: 'FreeBSD' });
+  test('#929: an unrecognized platform keeps the solid default, class string and all', async () => {
+    const html = await renderSessions({ userAgent: 'Mozilla/5.0 (Unknown)', platform: 'FreeBSD' });
 
-        ctx.expect(html, 'the default is one class string too').toMatch(/<i class="fa-solid fa-desktop fa-xl"><\/i>/);
-        ctx.expect(!html.includes('fa-fa-'), 'and nothing wraps it a second time').toBeTruthy();
-      },
-    },
-  ],
+    assert.match(html, /<i class="fa-solid fa-desktop fa-xl"><\/i>/, 'the default is one class string too');
+    assert.ok(!html.includes('fa-fa-'), 'and nothing wraps it a second time');
+  });
 });

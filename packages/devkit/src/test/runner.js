@@ -7,20 +7,21 @@
  * at once (default `poolSize()`), then each `config.serial` file alone; a child
  * that outlives `config.fileTimeout` (default ten minutes) ends with every
  * process under it as a `file deadline` failure (src/test/file-deadline.js).
- * `createRunner(config).run(options)` resolves `{ passed, failed, skipped, noMatch, durationMs, tests }`.
+ * `createRunner(config).run(options)` resolves `{ passed, failed, skipped, unmatched, durationMs, tests }`,
+ * and `exitCodeFor(results)` is the code a verb ends that run on.
  */
 
 const fs = require('fs');
 const { AsyncLocalStorage } = require('async_hooks');
-const os = require('os');
 const path = require('path');
+const { makeTempDir } = require('../temp-dir.js');
 
 const expect = require('./expect.js');
 const { normalizeSpec, errorOf } = require('./run-case.js');
 const { layersFor, defaultLayer, needsDriver } = require('./layers.js');
 const { discoverSuites } = require('./discovery.js');
 const { runInitSetups, InitHookError } = require('./init-hooks.js');
-const { noMatchMessage } = require('./scope.js');
+const { noMatchMessage, FANOUT_ENV, NO_MATCH_EXIT_CODE, reportUnmatched } = require('./scope.js');
 const { makeExtendedModeWarning } = require('./extended-mode-warning.js');
 const { createReporter } = require('./reporter.js');
 const { createCaseSession, hostSession, registerSuite, registerLazySuites } = require('./register-suite.js');
@@ -33,8 +34,6 @@ const { fileDeadline } = require('./file-deadline.js');
 
 const ISOLATIONS = ['none', 'process'];
 const EVAL_FLAGS = ['-e', '--eval', '-p', '--print'];
-// The extended-mode warning's detail lines when a framework passes none of its own.
-const EXTENDED_MODE_LINES = ['Suites call REAL external services instead of skipping them.'];
 // The preload each `process` child takes, the one every package script names.
 // Resolved, never loaded here, and named so a host's vendor copy carries it.
 const STDOUT_GUARD = require.resolve('./stdout-guard.js');
@@ -288,8 +287,8 @@ function createRunner(config) {
     const id = `${process.pid}-${planCount += 1}`;
     const rootName = `omega-runner-${id}`;
     // A fresh file per run: node:test imports each file once per process.
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'omega-runner-'));
-    const bootstrap = path.join(dir, 'register.cjs');
+    const dir = makeTempDir('omega-runner-');
+    const bootstrap = dir.path('register.cjs');
     fs.writeFileSync(bootstrap, `require(${JSON.stringify(__filename)}).registerPlan(${JSON.stringify(id)});\n`);
     plans.set(id, { rootName, layers, onEvent });
 
@@ -311,7 +310,7 @@ function createRunner(config) {
       });
     } finally {
       plans.delete(id);
-      fs.rmSync(dir, { recursive: true, force: true });
+      dir.remove();
     }
   }
 
@@ -500,7 +499,7 @@ function createRunner(config) {
     reporter.start();
 
     if (process.env.TEST_EXTENDED_MODE) {
-      makeExtendedModeWarning(config.extendedModeLines || EXTENDED_MODE_LINES).forEach((line) => reporter.note(line));
+      makeExtendedModeWarning(config.extendedModeLines).forEach((line) => reporter.note(line));
     }
 
     let wanted = rows;
@@ -519,14 +518,12 @@ function createRunner(config) {
       return;
     }
 
-    const { files, noMatch, invalid } = discoverSuites(config, options);
+    const { files, unmatched, invalid } = discoverSuites(config, options);
     invalid.forEach((bad) => reporter.note(`⚠ Unknown test scope prefix ignored: ${bad}`));
-    if (noMatch) {
-      results.noMatch = noMatch;
-      reporter.note(noMatchMessage(noMatch));
-    }
+    results.unmatched = unmatched;
+    unmatched.forEach((target) => reporter.note(noMatchMessage(target)));
     if (files.length === 0) {
-      if (!noMatch) reporter.note('No test files found.');
+      if (unmatched.length === 0) reporter.note('No test files found.');
       return;
     }
 
@@ -583,7 +580,7 @@ function createRunner(config) {
   /**
    * Run the suites once.
    * @param {{targets?: string[], filter?: string, layer?: string, lane?: string, extended?: boolean, reporter?: string}} [options]
-   * @returns {Promise<{passed: number, failed: number, skipped: number, noMatch: string|null, durationMs: number, tests: object[]}>}
+   * @returns {Promise<{passed: number, failed: number, skipped: number, unmatched: string[], durationMs: number, tests: object[]}>}
    */
   async function run(options = {}) {
     const reporter = createReporter(options.reporter || 'pretty', { title: config.title });
@@ -596,7 +593,7 @@ function createRunner(config) {
     const priorExtended = process.env.TEST_EXTENDED_MODE;
     if (options.extended) process.env.TEST_EXTENDED_MODE = 'true';
 
-    const results = { passed: 0, failed: 0, skipped: 0, noMatch: null, durationMs: 0, tests: [] };
+    const results = { passed: 0, failed: 0, skipped: 0, unmatched: [], durationMs: 0, tests: [] };
     const startTime = Date.now();
     try {
       await execute(options, reporter, results, stray);
@@ -620,4 +617,20 @@ function createRunner(config) {
   return { run };
 }
 
-module.exports = { createRunner, registerPlan };
+/**
+ * The code a verb ends a run on: 1 on a failed case, and alone 1 on a path that
+ * matched nothing too. Under a brand fan-out each such path is named in the
+ * walk's unmatched file instead, and only a run that ran nothing answers the
+ * no-match code, so a typo beside a real path is the walk's to name.
+ * @param {{failed: number, unmatched: string[], tests: object[]}} results - What `run()` resolved.
+ * @param {object} [env] - The environment the fan-out signal and the file are read from (default process.env).
+ * @returns {number} The exit code.
+ */
+function exitCodeFor(results, env = process.env) {
+  if (!env[FANOUT_ENV]) return results.failed > 0 || results.unmatched.length > 0 ? 1 : 0;
+  reportUnmatched(results.unmatched, env);
+  if (results.unmatched.length > 0 && results.tests.length === 0) return NO_MATCH_EXIT_CODE;
+  return results.failed > 0 ? 1 : 0;
+}
+
+module.exports = { createRunner, registerPlan, exitCodeFor };

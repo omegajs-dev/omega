@@ -14,22 +14,20 @@ const Main = require('../../dist/cli/index.js');
 const table = require('../../dist/cli/command-table.js');
 const defineCases = require('../../dist/vendor/devkit/test/define-cases.js');
 
-// Capture console + exit code around a process() call, restoring after.
+// Capture the console around a process() call, restoring it after, and the exit code it answers.
 async function captured(fn) {
   const out = [];
   const err = [];
   const origLog = console.log;
   const origError = console.error;
-  const origExitCode = process.exitCode;
   console.log = (...args) => out.push(args.join(' '));
   console.error = (...args) => err.push(args.join(' '));
   try {
-    await fn();
-    return { out: out.join('\n'), err: err.join('\n'), exitCode: process.exitCode };
+    const exitCode = await fn();
+    return { out: out.join('\n'), err: err.join('\n'), exitCode };
   } finally {
     console.log = origLog;
     console.error = origError;
-    process.exitCode = origExitCode;
   }
 }
 
@@ -44,11 +42,11 @@ module.exports = defineCases({
         const { out, exitCode } = await captured(() => new Main().process(['node', 'script', '--help']));
         expect(out.includes('Usage: omega <command>'), 'help prints the usage banner').toBeTruthy();
         expect(!out.includes('setup'), 'help does not list the retired setup command').toBeTruthy();
-        expect(exitCode, 'help is not an error').not.toBe(1);
+        expect(exitCode, 'help is not an error').toBe(0);
       },
     },
     {
-      name: 'unknown-command-prints-listing-and-sets-exit-code-1',
+      name: 'unknown-command-prints-listing-and-returns-exit-code-1',
       async run({ expect }) {
         const { err, exitCode } = await captured(() => new Main().process(['node', 'script', 'dpeloy']));
         expect(err.includes('Unknown command "dpeloy"'), 'names the unknown command').toBeTruthy();
@@ -67,7 +65,7 @@ module.exports = defineCases({
 
         const { out, exitCode } = await captured(() => new Main().process(['node', 'script']));
         expect(out.includes('Usage: omega <command>'), 'a bare invocation prints the listing').toBeTruthy();
-        expect(exitCode, 'a bare invocation is not an error').not.toBe(1);
+        expect(exitCode, 'a bare invocation is not an error').toBe(0);
 
         const clean = table.COMMANDS.find((command) => command.name === 'clean');
         expect(clean, 'bare `clean` is a dispatchable command').toBeTruthy();

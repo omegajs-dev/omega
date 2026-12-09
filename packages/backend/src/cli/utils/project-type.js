@@ -136,13 +136,12 @@ function frameworkOwnedScripts(targetRoot) {
 
 /**
  * The gate every Firebase-only verb opens with. When this target runs in
- * custom mode it prints the refusal — the mode, and the lane that replaces
- * this verb — fails the process, and returns true; the caller returns at once.
+ * custom mode it prints the refusal (the mode, and the lane that replaces this
+ * verb) and returns true; the caller returns exit code 1 at once.
  *
  * The exit code matters: these verbs are chained in package scripts and fanned
  * out by the manager, and a refusal that read green would look like a deploy
  * that happened.
- *
  * @param {string} targetRoot - The backend target root.
  * @param {keyof FIREBASE_ONLY_VERBS} verb - The verb being refused.
  * @returns {boolean} True when the caller must stop.
@@ -151,7 +150,6 @@ function refuseWhenCustom(targetRoot, verb) {
   if (!isCustomProject(targetRoot)) return false;
 
   console.log(chalk.yellow(`\n⊘ omega ${verb}: this backend runs \`projectType: 'custom'\` (config/omega.json5 → targets.backend) — ${FIREBASE_ONLY_VERBS[verb]}.`));
-  process.exitCode = 1;
   return true;
 }
 
@@ -168,8 +166,8 @@ function missingBackendTools(targetRoot) {
 
 /**
  * The gate a verb that cannot run without a machine tool opens with: each
- * missing one of `names` prints its line, the process fails, and it returns
- * true; the caller returns at once.
+ * missing one of `names` prints its line and it returns true; the caller
+ * returns exit code 1 at once.
  *
  * @param {string} targetRoot - The backend target root.
  * @param {string} verb - The verb being refused.
@@ -181,7 +179,6 @@ function refuseWhenToolsMissing(targetRoot, verb, names) {
   if (misses.length === 0) return false;
 
   misses.forEach((miss) => console.log(chalk.yellow(`\n⊘ omega ${verb}: ${machineToolLine(miss)}`)));
-  process.exitCode = 1;
   return true;
 }
 

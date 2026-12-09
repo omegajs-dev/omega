@@ -3,8 +3,8 @@
  * builder a suite writes `{ relativePath: content }` files through.
  */
 
-const fs = require('node:fs');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 const { mkTmp } = require('workkit-core/test');
 
 /**
@@ -16,9 +16,7 @@ const { mkTmp } = require('workkit-core/test');
 function writeTree(files, prefix) {
   const root = mkTmp(prefix);
   for (const [relative, contents] of Object.entries(files)) {
-    const abs = path.join(root, relative);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, contents);
+    jetpack.write(path.join(root, relative), contents);
   }
   return root;
 }

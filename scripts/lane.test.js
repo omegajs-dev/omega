@@ -5,8 +5,7 @@
  * Run: node --test scripts/lane.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, run } = require('@omega.js/devkit/test');
-const { escapeRegex: esc } = require('@omega.js/devkit/escape-regex');
+const { describe, test, run, escapeRegex: esc } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { logFilePath } = require('./tee-log');
