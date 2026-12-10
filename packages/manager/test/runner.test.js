@@ -242,6 +242,13 @@ describe('runner', () => {
     assert.strictEqual(setups.length, 1);
   });
 
+  test('runner: a present but undefined switch (a mistyped SERVICE_SWITCHES key) throws at creation, naming the service', () => {
+    assert.throws(
+      () => createServiceRunner({ serviceDir: '/brand/services/chat', enabled: undefined }),
+      /createServiceRunner \(chat\): `enabled` must be a config rule/,
+    );
+  });
+
   test('runner: write-only operation routes through the write handler', async () => {
     const serviceDir = stageService({
       'write/push.js': `module.exports = async () => ({ state: { pushedId: 'w-1' } });`,

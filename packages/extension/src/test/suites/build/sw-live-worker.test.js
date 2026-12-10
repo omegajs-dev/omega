@@ -27,7 +27,8 @@ const statuses = (events) => events.map((event) => event.status);
 
 // A Chrome of this case's own on the harness extension, closed after the case.
 async function harnessBrowser(ctx) {
-  const { loadPuppeteer, launchChrome, closeChrome, waitForTarget } = require('../../runners/helpers.js');
+  const { closeChrome } = require('@omega.js/devkit/test/browser');
+  const { loadPuppeteer, launchChrome, waitForTarget } = require('../../runners/helpers.js');
   const browser = await launchChrome(loadPuppeteer(), HARNESS_EXT);
   ctx.after(() => closeChrome(browser));
   const target = await waitForTarget(browser, (t) => t.type() === 'service_worker', 5000);

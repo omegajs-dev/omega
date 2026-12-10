@@ -24,7 +24,7 @@
  * token warns with guidance and never fails; `analytics.providers.{provider}:
  * false` disables the provider and stops every ask.
  */
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
 const chalk = require('chalk').default;
@@ -42,7 +42,7 @@ const GOOGLE_OPERATIONS = new Set(['google-streams', 'google-firebase-link']);
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('analytics.enabled'),
+  enabled: SERVICE_SWITCHES.analytics,
   setup: async (context) => {
     const analytics = context.brandConfig.analytics || {};
 

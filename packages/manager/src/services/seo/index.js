@@ -9,7 +9,7 @@
  * no content is a clean skip. Auth is the default `gh` CLI auth, with per-item
  * author overrides (`author.tokenEnv`, `author.git`) for separate accounts.
  */
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const ghApi = require('./lib/gh-api.js');
@@ -17,7 +17,7 @@ const { ghGate } = require('../../lib/gh-gate.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('seo.enabled'),
+  enabled: SERVICE_SWITCHES.seo,
   setup: (context) => {
     const seo = context.brandConfig.seo;
 

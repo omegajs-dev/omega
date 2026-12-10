@@ -12,7 +12,7 @@
  */
 const chalk = require('chalk').default;
 const { input } = require('@omega.js/devkit/prompt');
-const { marketingOn } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { canPrompt, dryRunPlan } = require('../../../lib/run-gates.js');
 const { confirmSetup, landValue } = require('../../../lib/config-flow.js');
 const { BACKEND_SENDERS, senderFrom } = require('../../../lib/backend-marketing.js');
@@ -42,7 +42,7 @@ async function askBrandAddress(context) {
   const action = await confirmSetup(context, {
     label: 'Mailing address (CAN-SPAM)',
     instructions: ['Every marketing email must carry a physical mailing address; it lands in brand.address'],
-    disablePath: marketingOn('campaigns').path,
+    disablePath: SERVICE_SWITCHES.campaigns.path,
   });
   if (action !== 'yes') {
     return null;

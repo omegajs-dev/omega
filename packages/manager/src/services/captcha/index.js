@@ -23,7 +23,7 @@
  */
 const chalk = require('chalk').default;
 const { defaultAddressReason } = require('@omega.js/config');
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -34,7 +34,7 @@ const { recaptchaConsoleUrl } = require('./lib/console-url.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('captcha.providers.recaptcha.enabled'),
+  enabled: SERVICE_SWITCHES.captcha,
   setup: async (context) => {
     // Read before the site-key ask: a brand with no domain has no key to register
     const url = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '');
@@ -52,7 +52,7 @@ module.exports.run = createServiceRunner({
     const configuredSiteKey = await resolveConfigValue(context, {
       path: 'captcha.providers.recaptcha.siteKey',
       label: 'reCAPTCHA site key',
-      disablePath: 'captcha.providers.recaptcha.enabled',
+      disablePath: SERVICE_SWITCHES.captcha.path,
       instructions: [
         "Create a CLASSIC reCAPTCHA key in the brand's OWN GCP project (never a shared company key),",
         'then paste the SITE key here. The secret half stays in the brand .env.',

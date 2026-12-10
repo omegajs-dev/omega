@@ -14,7 +14,7 @@
  * shared contract (it is OMEGA's own key, #635). No API key → clean skip.
  */
 const { chosenProvider, emailProviderForRole } = require('@omega.js/config');
-const { marketingOn } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -23,7 +23,7 @@ const { BeehiivAPI } = require('./lib/beehiiv-api.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: marketingOn('newsletter'),
+  enabled: SERVICE_SWITCHES.newsletter,
   setup: async (context) => {
     const newsletter = context.brandConfig.marketing?.newsletter || {};
 

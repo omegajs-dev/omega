@@ -1,33 +1,18 @@
 /**
- * Chat service (`inbound.chat.providers.chatsy`) — the brand's support chat
- * agent on Chatsy (chatsy.ai): keeps the agent's settings + knowledge in sync
- * (baseline knowledge with brand values filled in + generated pricing + the
- * brand repo's config/chatsy.md appended) and sets the agent-owner account to
- * the configured plan (Chatsy's top tier by default) so the brand has full
- * access. Agents live in Chatsy's own Firestore, so this service is for
- * the Chatsy operator: it needs a service account for Chatsy's Firebase
- * project.
- *
- * Auth tiers (2b, Ian 2026-07-13):
- *   1. Operator SA — CHATSY_SERVICE_ACCOUNT in the brand .env (path to the
- *      service-account JSON, absolute or brand-root-relative). Full create
- *      + manage: a missing agentId with `inbound.chat.providers.chatsy.templateAgentId` configured
- *      (the company layer's shape donor) MINTS the brand's own agent —
- *      product user (email = brand contact email, password via the account
- *      service's owner channels) + doc shape-templated from the donor —
- *      and writes the new id back into omega.json5. The ensures then
- *      converge name/knowledge/plan in the same run.
- *   2. User API key — CHATSY_API_KEY (the product accepts
- *      user.api.privateKey): recognized, management via the product's
- *      public API lands when those routes are verified.
- *   3. Dashboard — interactive runs offer the setup flow (open chatsy.ai,
- *      paste the agent id back — comment-preserving writeback, with a
- *      Disable option that sets `chatsy: false`). Non-interactive and dry
- *      runs skip cleanly.
+ * Chat service (`inbound.chat.providers.chatsy`): syncs the brand's Chatsy
+ * agent (settings, baseline + config/chatsy.md knowledge, generated pricing)
+ * and sets its owner account to the configured plan. Agents live in Chatsy's
+ * own Firestore, so this is for the Chatsy operator. Auth tiers:
+ *   1. CHATSY_SERVICE_ACCOUNT (.env path to the SA JSON): full create +
+ *      manage; a missing agentId plus `templateAgentId` mints the brand's
+ *      own agent and writes its id back into omega.json5.
+ *   2. CHATSY_API_KEY: recognized, product-API management not wired yet.
+ *   3. Dashboard: interactive runs paste the agent id back, or Disable
+ *      (`chatsy.enabled: false`); other runs skip cleanly.
  */
 const chalk = require('chalk').default;
 const { hasTargetOfType } = require('@omega.js/config');
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -41,7 +26,7 @@ const CHATSY_URL = 'https://chatsy.ai';
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('inbound.chat.providers.chatsy.enabled'),
+  enabled: SERVICE_SWITCHES.chat,
   setup: async (context) => {
     const config = context.brandConfig.inbound?.chat?.providers?.chatsy;
 
@@ -110,7 +95,7 @@ module.exports.run = createServiceRunner({
           `2. Create a chat agent for ${chalk.cyan(brand.name || context.brandId)}`,
         ],
         entry: { url: CHATSY_URL, message: 'Chatsy agent ID:' },
-        disablePath: 'inbound.chat.providers.chatsy',
+        disablePath: SERVICE_SWITCHES.chat.path,
       });
     }
     if (!agentId) {

@@ -12,8 +12,9 @@ const chalk = require('chalk').default;
 const { serializeSuite, specKey } = require('@omega.js/devkit/test/serialize');
 const { EVENT_PREFIX, parseEventLine, reportEvery, createEventTracker } = require('@omega.js/devkit/test/events');
 const { evaluateHeld } = require('@omega.js/devkit/test/page-call');
+const { closeChrome } = require('@omega.js/devkit/test/browser');
 const { attachLiveWorker, whileWorkerLive, consoleText, SW_LIVE_TIMEOUT_MS } = require('./service-worker.js');
-const { loadPuppeteer, launchChrome, closeChrome, waitForTarget, evaluationError } = require('./helpers.js');
+const { loadPuppeteer, launchChrome, waitForTarget, evaluationError } = require('./helpers.js');
 
 // The two engine files a payload inlines; both stand alone, with no `require` call.
 const RUN_CASE_SRC = fs.readFileSync(require.resolve('@omega.js/devkit/test/run-case'), 'utf8');

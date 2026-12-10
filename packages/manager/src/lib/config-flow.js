@@ -22,6 +22,7 @@ const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 const { setAtPath, getAtPath, resolveConfigPath } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { input, select, isInteractive } = require('@omega.js/devkit/prompt');
 const { openBrowser } = require('@omega.js/devkit/flows');
 const { writeBrandConfig } = require('./config-write.js');
@@ -31,21 +32,15 @@ const CREATE_NEW = '__CREATE_NEW__';
 const OPT_OUT = '__OPT_OUT__';
 
 /**
- * Read a dot-notation path for the tri-state standard: `false` at the path
- * or any ancestor section means opted out; missing segments are undefined.
+ * Read a dot-notation path for the tri-state standard: opted out when
+ * config's switch rule (onUnlessOff: `false` at the path or any ancestor
+ * section) reads it off, else the value there (undefined when missing).
  */
 function readTriState(obj, path) {
-  let node = obj;
-  for (const key of path.split('.')) {
-    if (node === false) {
-      return { optedOut: true, value: undefined };
-    }
-    if (node == null) {
-      return { optedOut: false, value: undefined };
-    }
-    node = node[key];
+  if (!onUnlessOff(path)(obj)) {
+    return { optedOut: true, value: undefined };
   }
-  return { optedOut: node === false, value: node === false ? undefined : node };
+  return { optedOut: false, value: getAtPath(obj, path) };
 }
 
 /**

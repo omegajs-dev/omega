@@ -677,7 +677,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
   required:    true,                   // absent = the backend refuses to boot
   delivery:    { backend: 'env' },     // per target, HOW the value gets there
   requiredWhen: holds('captcha.providers.recaptcha.siteKey'), // the config now depends on it
-  askedWhen:   asks({ captcha: onUnlessOff('captcha.providers.recaptcha.enabled') }), // per asking service
+  askedWhen:   asks({ captcha: SERVICE_SWITCHES.captcha }), // per asking service
   publicAtRest: true,                  // sanctions a 'bake' (readable in the artifact)
   machineLocal: true,                  // this machine's fact — never published to CI
   label:       'Snap Store credentials',       // the human name an ask opens with
@@ -796,6 +796,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
   | `holds(path)` | the config path holds a value |
   | `onUnlessOff(path)` | the switch is not `false`, at the path or any section above it: absent means on |
   | `marketingOn(key)` | `onUnlessOff('marketing.<key>.enabled')`: the one read of a marketing switch (`campaigns`, `newsletter`, `prune`) for the env schema, the manager and the backend |
+  | `SERVICE_SWITCHES.<service>` | each manager service's own switch rule (`onUnlessOff`, or `marketingOn` for `campaigns` and `newsletter`), keyed by service: the one home of its path. The service's runner skips on it, and the manager's `REQUIRES` row reads its `.path` as the `disablePath` "Disable permanently" lands `false` at |
   | `chosen(path, name)` | the provider is the chosen one: a `providers` map picks by presence, a plain value by equality (`chosen('monitoring.providers', 'sentry')`) |
   | `hasTarget(...types)` | the brand declares a target of one of those types |
   | `ships(platform, format)` | a desktop target ships the format: on by default, so it holds until `platforms.<platform>` or `platforms.<platform>.formats.<format>` is `false`, judged per target view |

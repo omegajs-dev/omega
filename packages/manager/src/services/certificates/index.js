@@ -41,7 +41,7 @@ const chalk = require('chalk').default;
 const { openBrowserAndPoll } = require('@omega.js/devkit/flows');
 const { signingTree } = require('@omega.js/devkit/signing-tree');
 const { hasTargetOfType } = require('@omega.js/config');
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -197,7 +197,7 @@ async function resolveAppleSecrets(context, tree, signingRoot) {
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('certificates.enabled'),
+  enabled: SERVICE_SWITCHES.certificates,
   setup: async (context) => {
     if (!hasTargetOfType(context.brandConfig, 'desktop') && !hasTargetOfType(context.brandConfig, 'mobile')) {
       return { skip: true, reason: 'no desktop or mobile target' };

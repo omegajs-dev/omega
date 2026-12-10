@@ -62,7 +62,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#1192](../../issues/1192) - The license gate suite clears every Stripe key before its no-key case, so it passes on a brand that holds a real Stripe key.
 - [#1115](../../issues/1115) - The desktop boot runner prints no red idle line once every case has reported: it ends the idle app on one plain line, and fails only a case still waiting.
 - [#1109](../../issues/1109) - The desktop e2e second-instance launch starts Electron through the shared `electronArgs`, so it gets the same flags as every other launch and runs on Linux CI.
-- (no issue) - The extension test runner ends a Chrome that has not exited 5 seconds after its close, so a slow exit can no longer stall a case past its timeout.
+- (no issue) - Choosing Disable for chat, forms or email in `npm run manage` writes the provider's `enabled: false` and keeps its other keys, instead of replacing the provider block with `false`.
+- (no issue) - The extension test runner, a brand's e2e lanes and the monorepo's e2e lanes end a Chrome that has not exited 5 seconds after its close, so a slow exit can no longer stall a case or a lane.
 - [#1098](../../issues/1098) - A test run refuses to create or change the `.env` of a runner home that is not a scratch one, naming the command that was run. `sign-windows` names its signing log only when it writes one.
 - [#1193](../../issues/1193) - The bundled fixture's brand id is a valid slug, so a run prints no schema warning.
 - [#1235](../../issues/1235) - The dispute-alert case waits for the trigger that moves its status before it checks.

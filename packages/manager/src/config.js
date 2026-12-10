@@ -34,7 +34,7 @@
  */
 
 const { schemaDefaults, deepMerge, envSchemaEntry, ENV_SCHEMA, generatedEnvKeys, SHIP_SERVICE } = require('@omega.js/config');
-const { marketingOn } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { shipCredentials } = require('./services/publishing/lib/ship-list.js');
 const { OPERATIONS } = require('./operations.js');
 
@@ -440,7 +440,8 @@ const BOOT_SERVICES = [
  * WHICH keys a service asks for, and WHEN, is the env schema's (`askedWhen`,
  * and the format table for ship keys); missingEnvKeys answers it. A row holds
  * the manager's fields only: `why`, `label`, `disablePath` (where "Disable
- * permanently" writes `false`), `prompted` (a TTY run pastes mid-run),
+ * permanently" writes `false`: the path of the service's SERVICE_SWITCHES
+ * rule, the one its runner reads), `prompted` (a TTY run pastes mid-run),
  * `gates: false` (every input optional: preflight never gates) and `scopes`.
  * A key OMEGA mints, or one with a narrower switch of its own, never gates.
  */
@@ -448,7 +449,7 @@ const REQUIRES = {
   edge: {
     why: 'reconciles the zone, DNS records, rulesets, and settings via the Cloudflare API',
     label: 'Cloudflare',
-    disablePath: 'edge.providers.cloudflare.enabled',
+    disablePath: SERVICE_SWITCHES.edge.path,
     prompted: true,
     scopes: [],
   },
@@ -456,7 +457,7 @@ const REQUIRES = {
   domain: {
     why: 'points the registrar nameservers at the Cloudflare zone',
     label: 'Domain registrar',
-    disablePath: 'domain.enabled',
+    disablePath: SERVICE_SWITCHES.domain.path,
     prompted: true,
     scopes: [],
   },
@@ -464,7 +465,7 @@ const REQUIRES = {
   cloud: {
     why: 'reconciles the Firebase/GCP project (billing, APIs, hosting, auth, data stores) via Google APIs',
     label: 'Google Cloud',
-    disablePath: 'cloud.enabled',
+    disablePath: SERVICE_SWITCHES.cloud.path,
     scopes: [
       'https://www.googleapis.com/auth/firebase',
       'https://www.googleapis.com/auth/cloud-platform',
@@ -476,7 +477,7 @@ const REQUIRES = {
   captcha: {
     why: "proves the brand's own classic reCAPTCHA keys are valid (siteverify)",
     label: 'reCAPTCHA',
-    disablePath: 'captcha.providers.recaptcha.enabled',
+    disablePath: SERVICE_SWITCHES.captcha.path,
     prompted: true,
     scopes: [],
   },
@@ -486,14 +487,14 @@ const REQUIRES = {
   analytics: {
     why: 'reconciles GA4 streams and the Firebase link via the GA Admin API',
     label: 'Google Analytics',
-    disablePath: 'analytics.enabled',
+    disablePath: SERVICE_SWITCHES.analytics.path,
     scopes: ['https://www.googleapis.com/auth/analytics.edit'],
   },
 
   search: {
     why: 'creates/verifies the sc-domain property and submits sitemaps via the Search Console API',
     label: 'Search Console',
-    disablePath: 'search.providers.searchConsole.enabled',
+    disablePath: SERVICE_SWITCHES.search.path,
     scopes: [
       'https://www.googleapis.com/auth/webmasters',
       'https://www.googleapis.com/auth/siteverification',
@@ -512,7 +513,7 @@ const REQUIRES = {
   monitoring: {
     why: 'creates one Sentry project per enabled target and lands the DSNs',
     label: 'Sentry',
-    disablePath: 'monitoring.enabled',
+    disablePath: SERVICE_SWITCHES.monitoring.path,
     prompted: true,
     scopes: [],
   },
@@ -520,7 +521,7 @@ const REQUIRES = {
   campaigns: {
     why: 'reconciles domain auth, link branding, the sender, the list, unsubscribe groups, fields, segments, and the event webhook via the SendGrid API',
     label: 'SendGrid',
-    disablePath: marketingOn('campaigns').path,
+    disablePath: SERVICE_SWITCHES.campaigns.path,
     prompted: true,
     scopes: [],
   },
@@ -528,7 +529,7 @@ const REQUIRES = {
   newsletter: {
     why: 'verifies publication access, fields, segments, and the webhook via the Beehiiv API',
     label: 'Beehiiv',
-    disablePath: marketingOn('newsletter').path,
+    disablePath: SERVICE_SWITCHES.newsletter.path,
     prompted: true,
     scopes: [],
   },
@@ -536,7 +537,7 @@ const REQUIRES = {
   certificates: {
     why: 'reconciles Apple signing certs, bundle IDs, and provisioning profiles via App Store Connect',
     label: 'Apple signing',
-    disablePath: 'certificates.enabled',
+    disablePath: SERVICE_SWITCHES.certificates.path,
     prompted: true,
     scopes: [],
   },
@@ -547,7 +548,7 @@ const REQUIRES = {
   publishing: {
     why: 'collects the store API keys, the snap login and the Windows signing set the declared formats need, plus the per-listing store ids',
     label: 'Publishing',
-    disablePath: 'publishing.enabled',
+    disablePath: SERVICE_SWITCHES.publishing.path,
     prompted: true,
     gates: false,
     scopes: [],
@@ -558,7 +559,7 @@ const REQUIRES = {
   payment: {
     why: 'reconciles products, prices, and webhooks on the brand payment providers',
     label: 'Payments',
-    disablePath: 'payment.enabled',
+    disablePath: SERVICE_SWITCHES.payment.path,
     prompted: true,
     gates: false,
     scopes: [],
@@ -569,7 +570,7 @@ const REQUIRES = {
   forms: {
     why: "manages the brand's Slapform contact form and its owner account (Slapform operator only)",
     label: 'Slapform operator access',
-    disablePath: 'forms.providers.slapform.enabled',
+    disablePath: SERVICE_SWITCHES.forms.path,
     prompted: true,
     gates: false,
     scopes: [],
@@ -578,7 +579,7 @@ const REQUIRES = {
   chat: {
     why: "manages the brand's Chatsy agent, knowledge, and owner account (Chatsy operator only)",
     label: 'Chatsy operator access',
-    disablePath: 'inbound.chat.providers.chatsy.enabled',
+    disablePath: SERVICE_SWITCHES.chat.path,
     prompted: true,
     gates: false,
     scopes: [],
@@ -587,7 +588,7 @@ const REQUIRES = {
   email: {
     why: "manages the brand's Replyify agent, filter, and owner account (Replyify operator only)",
     label: 'Replyify operator access',
-    disablePath: 'inbound.email.providers.replyify.enabled',
+    disablePath: SERVICE_SWITCHES.email.path,
     prompted: true,
     gates: false,
     scopes: [],
@@ -598,7 +599,7 @@ const REQUIRES = {
   ai: {
     why: 'lets the backend call OpenAI/Anthropic (contact inference, content + newsletter generation)',
     label: 'AI providers',
-    disablePath: 'ai.enabled',
+    disablePath: SERVICE_SWITCHES.ai.path,
     prompted: true,
     gates: false,
     scopes: [],
@@ -607,7 +608,7 @@ const REQUIRES = {
   server: {
     why: "keeps the brand's registry entry on the company server's Firestore (company-server operators only)",
     label: 'Company server access',
-    disablePath: 'server.enabled',
+    disablePath: SERVICE_SWITCHES.server.path,
     prompted: true,
     gates: false,
     scopes: [],

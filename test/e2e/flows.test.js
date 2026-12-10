@@ -18,7 +18,7 @@ const { createRequire } = require('module');
 const { CLASSIC_PORTS, resolvePorts, composeTargetConfig, loadEnv } = require('@omega.js/config');
 const { startChild, stopChild } = require('@omega.js/devkit/test/boot-child');
 const { holdClassicPorts, releasePorts, CLASSIC_HOLD_PORTS } = require('@omega.js/devkit/test/port-hold');
-const { launchBrowser, resolvePuppeteer } = require('@omega.js/devkit/test/browser');
+const { launchBrowser, closeChrome, resolvePuppeteer } = require('@omega.js/devkit/test/browser');
 const { DEV_READY_MARKER } = require('@omega.js/devkit/test/e2e-harness');
 const { startPlaygroundEmulator, stopPlaygroundEmulator, assertNoLivePlayground, playgroundProjectId, PLAYGROUND_BACKEND } = require('./_emulator');
 const { waitForSignOutAtDoubt } = require('../../scripts/flows-session-doubt');
@@ -538,7 +538,7 @@ module.exports = defineCases({
     // A skipped lane started nothing and collected nothing.
     if (!state.consoleLog) return;
     if (state.browser) {
-      await state.browser.close().catch(() => {});
+      await closeChrome(state.browser).catch(() => {});
     }
     await stopChild(state.dev?.child);
     await stopPlaygroundEmulator(state.emulator);

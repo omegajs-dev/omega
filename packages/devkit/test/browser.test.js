@@ -12,7 +12,7 @@ const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
-const { launchBrowser, resolvePuppeteer, puppeteerRoot, LAUNCH_ARGS } = require('../src/test/browser.js');
+const { launchBrowser, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS } = require('../src/test/browser.js');
 
 /**
  * A brand root: package.json declaring @omega.js/manager, an optional fixture
@@ -107,6 +107,12 @@ describe('browser', () => {
     const root = stageBrand({ chrome: 'absent' });
     assert.throws(() => resolvePuppeteer(root), { message: /Chrome is not installed at .*no-such-chrome/ });
     assert.throws(() => resolvePuppeteer(root), { message: /puppeteer browsers install chrome/ });
+  });
+
+  // ---- chromeMissing
+  test('chromeMissing is false where Chrome resolves, and the reason where it does not', () => {
+    assert.strictEqual(chromeMissing(stageBrand()), false);
+    assert.match(chromeMissing(stageBrand({ chrome: 'absent' })), /Chrome is not installed at .*no-such-chrome/);
   });
 
   // ---- launchBrowser

@@ -1,21 +1,12 @@
 /**
- * The headless browser every e2e lane drives — resolved from the BRAND ROOT,
- * launched with one set of args.
+ * The headless browser every e2e lane drives: resolved from the BRAND ROOT,
+ * launched with one set of args, closed within a bounded grace.
  *
- * A brand installs nothing for this. `@omega.js/manager` carries puppeteer and
- * every brand root installs the manager, so the Chrome a lane drives is the
- * one hoisted beside that dependency — which is why the resolution walks up to
- * the manifest DECLARING the manager rather than requiring from wherever the
- * lane file happens to sit (a lane under `test/e2e/` of a target, or of the
- * brand, resolves the same browser either way). With no such manifest above it
- * — this monorepo's own root lanes — the NEAREST manifest above the caller
- * answers, and node's own resolution climbs from there to whatever install
- * hoisted puppeteer.
- *
- * The launch args are the lane contract, not preference: `--no-sandbox` +
- * `--disable-dev-shm-usage` are what make a CI container's Chrome start at
- * all, and `--ignore-certificate-errors` is what lets a page load the local
- * stack's mkcert HTTPS origin without a per-machine trust store.
+ * `@omega.js/manager` carries puppeteer, so resolution walks up to the manifest
+ * DECLARING the manager (a target's lane and the brand's resolve the same
+ * Chrome); with none above it, the NEAREST manifest answers. The launch args
+ * are the lane contract: `--no-sandbox` + `--disable-dev-shm-usage` start a CI
+ * container's Chrome, `--ignore-certificate-errors` loads the mkcert origin.
  */
 
 // Libraries
@@ -105,6 +96,22 @@ function resolvePuppeteer(fromDir) {
 }
 
 /**
+ * Why no Chrome can launch from `fromDir`, or false when one can: the skip
+ * reason a test that needs a real Chrome hands its describe.
+ *
+ * @param {string} [fromDir] - Directory to walk up from (default: cwd)
+ * @returns {string|false} resolvePuppeteer's error message, or false
+ */
+function chromeMissing(fromDir) {
+  try {
+    resolvePuppeteer(fromDir);
+    return false;
+  } catch (error) {
+    return error.message;
+  }
+}
+
+/**
  * Launch the lane's browser.
  *
  * @param {object} [options]
@@ -125,4 +132,25 @@ function launchBrowser(options = {}) {
   });
 }
 
-module.exports = { launchBrowser, resolvePuppeteer, puppeteerRoot, LAUNCH_ARGS, BRAND_DEPENDENCY };
+// How long a closing Chrome gets to exit by itself before it is killed. Puppeteer's
+// close waits on the process with no bound, and a loaded machine stretches it to tens of seconds.
+const CLOSE_GRACE_MS = 5000;
+
+/**
+ * Close a Chrome puppeteer launched, killing its process once it has not
+ * exited within CLOSE_GRACE_MS.
+ *
+ * @param {object} browser - The Puppeteer Browser
+ * @returns {Promise<void>} Settles once the Chrome process is gone; rejects with the close's own error
+ */
+async function closeChrome(browser) {
+  const closing = browser.close();
+  let timer;
+  const grace = new Promise((resolve) => { timer = setTimeout(() => resolve(true), CLOSE_GRACE_MS); });
+  const late = await Promise.race([closing.then(() => false), grace]).finally(() => clearTimeout(timer));
+  if (!late) return;
+  browser.process().kill('SIGKILL');
+  await closing;
+}
+
+module.exports = { launchBrowser, closeChrome, resolvePuppeteer, chromeMissing, puppeteerRoot, LAUNCH_ARGS, BRAND_DEPENDENCY, CLOSE_GRACE_MS };

@@ -567,4 +567,25 @@ describe('forms', () => {
       setOpener(null);
     }
   });
+
+  test('setup: interactive Disable writes slapform.enabled: false, keeps the section\'s other keys, and skips the service', async () => {
+    const config = brandConfig({ slapform: { formId: null } });
+    const brandRoot = makeRoot(`{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  forms: { providers: { slapform: { enabled: true, plan: 'grandmaster' } } }, // formId lands here
+}
+`);
+    const tty = openTty();
+
+    try {
+      const run = runService(config, { db: fakeDb({}), brandRoot });
+      await tty.answer('Set up now?', '\x1B[B\x1B[B\r'); // Disable (stop prompting)
+      const result = await run;
+
+      assert.strictEqual(result.status, 'skipped');
+      assert.ok(readSource(brandRoot).includes("forms: { providers: { slapform: { enabled: false, plan: 'grandmaster' } } }, // formId lands here"));
+    } finally {
+      tty.close();
+    }
+  });
 });

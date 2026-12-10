@@ -13,7 +13,7 @@
 
 const { ENV_SCHEMA, envSchemaEntry } = require('./env-schema.js');
 const { hasValue } = require('./env-has-value.js');
-const { onUnlessOff, targetViews } = require('./env-when.js');
+const { SERVICE_SWITCHES, targetViews } = require('./env-when.js');
 const { PLATFORMS, FORMATS, enabledFormats, formatKeys } = require('./platforms.js');
 const { hasTargetOfType } = require('./targets.js');
 
@@ -40,7 +40,7 @@ const VERB_DELIVERY = {
 
 // The manager service that collects the ship keys, and its switch
 const SHIP_SERVICE = 'publishing';
-const SHIPPING_ON = onUnlessOff('publishing.enabled');
+const SHIPPING_ON = SERVICE_SWITCHES[SHIP_SERVICE];
 
 /**
  * Whether the brand (or the one target asked about) reads a key at all.

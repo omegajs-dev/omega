@@ -1,32 +1,18 @@
 /**
- * Email service (`inbound.email.providers.replyify`) — the brand's
- * customer-service email agent on Replyify (replyify.app): keeps the agent's
- * Gmail filter + knowledge in sync (baseline templates with brand values +
- * the brand repo's config/replyify.md merged in) and sets the agent-owner
- * account to the configured plan (Replyify's top tier by default). Agents live in
- * Replyify's own Firestore, so this service is for the Replyify operator:
- * it needs a service account for Replyify's Firebase project.
- *
- * Auth tiers (2b, Ian 2026-07-13):
- *   1. Operator SA — REPLYIFY_SERVICE_ACCOUNT in the brand .env (path to
- *      the service-account JSON, absolute or brand-root-relative). Full
- *      create + manage: a missing agentId with `inbound.email.providers.replyify.templateAgentId`
- *      configured (the company layer's shape donor) MINTS the brand's own
- *      agent — product user (email = brand contact email, password via the
- *      account service's owner channels) + doc shape-templated from the
- *      donor — and writes the new id back into omega.json5. The ensures
- *      then converge filter/knowledge/plan in the same run.
- *   2. User API key — REPLYIFY_API_KEY (the product accepts
- *      user.api.privateKey): recognized, management via the product's
- *      public API lands when those routes are verified.
- *   3. Dashboard — interactive runs offer the setup flow (open
- *      replyify.app, paste the agent id back — comment-preserving
- *      writeback, with a Disable option that sets `replyify: false`).
- *      Non-interactive and dry runs skip cleanly.
+ * Email service (`inbound.email.providers.replyify`): syncs the brand's
+ * Replyify agent (Gmail filter, baseline + config/replyify.md knowledge) and
+ * sets its owner account to the configured plan. Agents live in Replyify's
+ * own Firestore, so this is for the Replyify operator. Auth tiers:
+ *   1. REPLYIFY_SERVICE_ACCOUNT (.env path to the SA JSON): full create +
+ *      manage; a missing agentId plus `templateAgentId` mints the brand's
+ *      own agent and writes its id back into omega.json5.
+ *   2. REPLYIFY_API_KEY: recognized, product-API management not wired yet.
+ *   3. Dashboard: interactive runs paste the agent id back, or Disable
+ *      (`replyify.enabled: false`); other runs skip cleanly.
  */
 const chalk = require('chalk').default;
 const { hasTargetOfType } = require('@omega.js/config');
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -40,7 +26,7 @@ const REPLYIFY_URL = 'https://replyify.app';
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('inbound.email.providers.replyify.enabled'),
+  enabled: SERVICE_SWITCHES.email,
   setup: async (context) => {
     const config = context.brandConfig.inbound?.email?.providers?.replyify;
 
@@ -109,7 +95,7 @@ module.exports.run = createServiceRunner({
           `2. Create an email agent for ${chalk.cyan(brand.name || context.brandId)}`,
         ],
         entry: { url: REPLYIFY_URL, message: 'Replyify agent ID:' },
-        disablePath: 'inbound.email.providers.replyify',
+        disablePath: SERVICE_SWITCHES.email.path,
       });
     }
     if (!agentId) {

@@ -224,4 +224,30 @@ function asks(byService) {
   return Object.assign(any(...Object.values(byService)), { services: byService });
 }
 
-module.exports = { holds, onUnlessOff, marketingOn, chosen, hasTarget, ships, signsWith, realProject, all, any, asks, targetViews, formatShips };
+// Each manager service's on/off switch, keyed by service: the one home of its
+// path. The service runner skips a service its rule reads off, and the
+// manager's REQUIRES row lands "Disable permanently" at the rule's `.path`.
+const SERVICE_SWITCHES = {
+  edge: onUnlessOff('edge.providers.cloudflare.enabled'),
+  domain: onUnlessOff('domain.enabled'),
+  cloud: onUnlessOff('cloud.enabled'),
+  captcha: onUnlessOff('captcha.providers.recaptcha.enabled'),
+  analytics: onUnlessOff('analytics.enabled'),
+  search: onUnlessOff('search.providers.searchConsole.enabled'),
+  monitoring: onUnlessOff('monitoring.enabled'),
+  campaigns: marketingOn('campaigns'),
+  newsletter: marketingOn('newsletter'),
+  payment: onUnlessOff('payment.enabled'),
+  forms: onUnlessOff('forms.providers.slapform.enabled'),
+  chat: onUnlessOff('inbound.chat.providers.chatsy.enabled'),
+  email: onUnlessOff('inbound.email.providers.replyify.enabled'),
+  server: onUnlessOff('server.enabled'),
+  assets: onUnlessOff('assets.enabled'),
+  certificates: onUnlessOff('certificates.enabled'),
+  publishing: onUnlessOff('publishing.enabled'),
+  ai: onUnlessOff('ai.enabled'),
+  seo: onUnlessOff('seo.enabled'),
+  account: onUnlessOff('account.enabled'),
+};
+
+module.exports = { SERVICE_SWITCHES, holds, onUnlessOff, marketingOn, chosen, hasTarget, ships, signsWith, realProject, all, any, asks, targetViews, formatShips };

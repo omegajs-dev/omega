@@ -21,7 +21,7 @@
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
 const { ensureProjectAccess } = require('./lib/access-heal.js');
 const { isDemoProject, defaultAddressReason } = require('@omega.js/config');
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const chalk = require('chalk').default;
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -37,7 +37,7 @@ const SHARED_OPERATIONS = new Set(['service-account', 'sdk-config']);
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('cloud.enabled'),
+  enabled: SERVICE_SWITCHES.cloud,
   setup: async (context) => {
     const cloud = context.brandConfig.cloud || {};
 

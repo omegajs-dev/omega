@@ -1,31 +1,18 @@
 /**
- * Forms service (`forms.providers.slapform`) — the brand's contact form on
- * Slapform (slapform.com): keeps the form's settings in sync and sets the
- * form-owner account to the configured plan (Slapform's top tier by default)
- * so the brand has full access. Forms live in Slapform's own Firestore, so this service is for
- * the Slapform operator: it needs a service account for Slapform's Firebase
- * project.
- *
- * Auth tiers (2b, Ian 2026-07-13):
- *   1. Operator SA — SLAPFORM_SERVICE_ACCOUNT in the brand .env (path to
- *      the service-account JSON, absolute or brand-root-relative). Full
- *      create + manage: a missing formId with `forms.providers.slapform.templateFormId`
- *      configured (the company layer's shape donor) MINTS the brand's own
- *      form — product user (email = brand contact email, password via the
- *      account service's owner channels) + doc shape-templated from the
- *      donor — and writes the new id back into omega.json5. The ensures
- *      then converge name/settings/plan in the same run.
- *   2. User API key — SLAPFORM_API_KEY (the product accepts
- *      user.api.privateKey): recognized, management via the product's
- *      public API lands when those routes are verified.
- *   3. Dashboard — interactive runs offer the setup flow (open
- *      slapform.com, paste the form id back — comment-preserving
- *      writeback, with a Disable option that sets `slapform: false`).
- *      Non-interactive and dry runs skip cleanly.
+ * Forms service (`forms.providers.slapform`): syncs the brand's Slapform
+ * contact form settings and sets its owner account to the configured plan.
+ * Forms live in Slapform's own Firestore, so this is for the Slapform
+ * operator. Auth tiers:
+ *   1. SLAPFORM_SERVICE_ACCOUNT (.env path to the SA JSON): full create +
+ *      manage; a missing formId plus `templateFormId` mints the brand's own
+ *      form and writes its id back into omega.json5.
+ *   2. SLAPFORM_API_KEY: recognized, product-API management not wired yet.
+ *   3. Dashboard: interactive runs paste the form id back, or Disable
+ *      (`slapform.enabled: false`); other runs skip cleanly.
  */
 const chalk = require('chalk').default;
 const { hasTargetOfType } = require('@omega.js/config');
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -39,7 +26,7 @@ const SLAPFORM_URL = 'https://slapform.com';
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('forms.providers.slapform.enabled'),
+  enabled: SERVICE_SWITCHES.forms,
   setup: async (context) => {
     const config = context.brandConfig.forms?.providers?.slapform;
 
@@ -109,7 +96,7 @@ module.exports.run = createServiceRunner({
           `2. Create a contact form for ${chalk.cyan(brand.name || context.brandId)}`,
         ],
         entry: { url: SLAPFORM_URL, message: 'Slapform form ID:' },
-        disablePath: 'forms.providers.slapform',
+        disablePath: SERVICE_SWITCHES.forms.path,
       });
     }
     if (!formId) {

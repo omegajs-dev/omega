@@ -15,7 +15,7 @@
  */
 const chalk = require('chalk').default;
 const { serviceAskedKeys, envSchemaEntry, chosenProvider, defaultAddressReason } = require('@omega.js/config');
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -26,7 +26,7 @@ const { DOMAIN_PROVIDERS, presencePick, resolveRegistrar } = require('./lib/prov
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('domain.enabled'),
+  enabled: SERVICE_SWITCHES.domain,
   setup: async (context) => {
     // Read before the registrar ask: a brand with no domain has no registrar
     const url = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '');
@@ -40,7 +40,7 @@ module.exports.run = createServiceRunner({
     await resolveConfigValue(context, {
       path: 'domain.providers',
       label: 'Domain registrar',
-      disablePath: 'domain.enabled',
+      disablePath: SERVICE_SWITCHES.domain.path,
       instructions: ['The registrar that holds the domain, so its nameservers can point at Cloudflare.'],
       present: (providers) => chosenProvider(providers) !== null,
       ...presencePick('registrar'),

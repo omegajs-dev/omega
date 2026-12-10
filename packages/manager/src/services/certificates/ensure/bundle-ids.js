@@ -11,6 +11,7 @@
  */
 const chalk = require('chalk').default;
 const { hasTargetOfType, composeBundleId } = require('@omega.js/config');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { catchAgreements } = require('../lib/apple-api.js');
 const { resolveConfigValue } = require('../../../lib/config-flow.js');
 
@@ -42,7 +43,7 @@ module.exports = catchAgreements(async (context) => {
       url: APPLE_PORTAL_IDENTIFIERS_URL,
       message: 'Apple bundle id prefix (reverse-DNS, e.g. com.yourcompany):',
     },
-    disablePath: 'certificates.enabled',
+    disablePath: SERVICE_SWITCHES.certificates.path,
     gate: false,
   });
 

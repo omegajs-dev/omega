@@ -124,7 +124,7 @@
  * missingEnvKeys (env-needs.js) is the ONE reader of all three.
  */
 const { randomBytes, randomUUID } = require('node:crypto');
-const { holds, onUnlessOff, marketingOn, chosen, hasTarget, ships, signsWith, realProject, all, asks } = require('./env-when.js');
+const { SERVICE_SWITCHES, holds, onUnlessOff, chosen, hasTarget, ships, signsWith, realProject, all, asks } = require('./env-when.js');
 const { ENV_GROUPS, envFileGroups } = require('./env-groups.js');
 
 // The three ways a key reaches a target (#627) — see the header.
@@ -134,18 +134,18 @@ const DELIVERY_MODES = ['env', 'ci', 'bake'];
 // is asked only of a brand that has one; a registrar must be chosen before
 // the domain service asks anything.
 const BACKEND = hasTarget('backend');
-const DOMAIN_ON = all(onUnlessOff('domain.enabled'), chosen('domain.providers'));
+const DOMAIN_ON = all(SERVICE_SWITCHES.domain, chosen('domain.providers'));
 // A demo project is local only, so the cloud service never asks there; the
 // other Google services ask on their own switches
 const GOOGLE_ASKS = asks({
-  cloud: all(onUnlessOff('cloud.enabled'), realProject()),
-  analytics: all(onUnlessOff('analytics.enabled'), holds('analytics.providers.google.propertyId')),
-  search: onUnlessOff('search.providers.searchConsole.enabled'),
+  cloud: all(SERVICE_SWITCHES.cloud, realProject()),
+  analytics: all(SERVICE_SWITCHES.analytics, holds('analytics.providers.google.propertyId')),
+  search: SERVICE_SWITCHES.search,
   advertising: holds('advertising.providers.adsense.client'),
 });
-const CAMPAIGNS_ON = all(marketingOn('campaigns'), chosen('marketing.campaigns.providers', require('./email-providers.js').emailProviderForRole('campaigns').id));
-const NEWSLETTER_ON = all(marketingOn('newsletter'), chosen('marketing.newsletter.providers', require('./email-providers.js').emailProviderForRole('newsletter').id));
-const APPLE_ASK = asks({ certificates: all(onUnlessOff('certificates.enabled'), hasTarget('desktop', 'mobile')) });
+const CAMPAIGNS_ON = all(SERVICE_SWITCHES.campaigns, chosen('marketing.campaigns.providers', require('./email-providers.js').emailProviderForRole('campaigns').id));
+const NEWSLETTER_ON = all(SERVICE_SWITCHES.newsletter, chosen('marketing.newsletter.providers', require('./email-providers.js').emailProviderForRole('newsletter').id));
+const APPLE_ASK = asks({ certificates: all(SERVICE_SWITCHES.certificates, hasTarget('desktop', 'mobile')) });
 const APPLE_SIGNING = holds('certificates.providers.apple');
 const GA4_STREAM = holds('analytics.providers.google.id');
 
@@ -230,7 +230,7 @@ const ENV_SCHEMA = [
     group:       'cloudflare',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ edge: onUnlessOff('edge.providers.cloudflare.enabled'), domain: DOMAIN_ON }),
+    askedWhen:   asks({ edge: SERVICE_SWITCHES.edge, domain: DOMAIN_ON }),
     delivery:    { web: 'ci', backend: 'env' },
     label:       'Cloudflare API token',
     url:         'https://dash.cloudflare.com/profile/api-tokens',
@@ -296,7 +296,7 @@ const ENV_SCHEMA = [
     secret:      true,
     required:    false,
     requiredWhen: holds('captcha.providers.recaptcha.siteKey'),
-    askedWhen:   asks({ captcha: all(BACKEND, onUnlessOff('captcha.providers.recaptcha.enabled')) }),
+    askedWhen:   asks({ captcha: all(BACKEND, SERVICE_SWITCHES.captcha) }),
     delivery:    { backend: 'env' },
     label:       'reCAPTCHA secret key',
     url:         'https://console.cloud.google.com/security/recaptcha',
@@ -320,7 +320,7 @@ const ENV_SCHEMA = [
     group:       'pixels',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ analytics: all(BACKEND, onUnlessOff('analytics.enabled'), onUnlessOff('analytics.providers.meta')) }),
+    askedWhen:   asks({ analytics: all(BACKEND, SERVICE_SWITCHES.analytics, onUnlessOff('analytics.providers.meta')) }),
     delivery:    { backend: 'env' },
     label:       'Meta Pixel access token',
     url:         'https://business.facebook.com/settings/system-users',
@@ -334,7 +334,7 @@ const ENV_SCHEMA = [
     group:       'pixels',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ analytics: all(BACKEND, onUnlessOff('analytics.enabled'), onUnlessOff('analytics.providers.tiktok')) }),
+    askedWhen:   asks({ analytics: all(BACKEND, SERVICE_SWITCHES.analytics, onUnlessOff('analytics.providers.tiktok')) }),
     delivery:    { backend: 'env' },
     label:       'TikTok Events API access token',
     url:         null,
@@ -349,7 +349,7 @@ const ENV_SCHEMA = [
     secret:      true,
     required:    false,
     requiredWhen: holds('monitoring.providers.sentry.dsn'),
-    askedWhen:   asks({ monitoring: all(onUnlessOff('monitoring.enabled'), chosen('monitoring.providers', 'sentry')) }),
+    askedWhen:   asks({ monitoring: all(SERVICE_SWITCHES.monitoring, chosen('monitoring.providers', 'sentry')) }),
     label:       'Sentry personal auth token',
     url:         'https://sentry.io/settings/account/api/auth-tokens/',
     hint:        'Create a personal token with scopes: org:read, project:read, project:write, team:read, team:write (organization tokens cannot create projects)',
@@ -388,7 +388,7 @@ const ENV_SCHEMA = [
     group:       'payment',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ payment: all(BACKEND, onUnlessOff('payment.enabled'), onUnlessOff('payment.providers.stripe')) }),
+    askedWhen:   asks({ payment: all(BACKEND, SERVICE_SWITCHES.payment, onUnlessOff('payment.providers.stripe')) }),
     delivery:    { backend: 'env' },
     label:       'Stripe secret key',
     url:         'https://dashboard.stripe.com/apikeys',
@@ -402,7 +402,7 @@ const ENV_SCHEMA = [
     group:       'payment',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ payment: all(BACKEND, onUnlessOff('payment.enabled'), onUnlessOff('payment.providers.paypal')) }),
+    askedWhen:   asks({ payment: all(BACKEND, SERVICE_SWITCHES.payment, onUnlessOff('payment.providers.paypal')) }),
     delivery:    { backend: 'env' },
     label:       'PayPal client secret',
     url:         'https://developer.paypal.com/dashboard/applications',
@@ -416,7 +416,7 @@ const ENV_SCHEMA = [
     group:       'payment',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ payment: all(BACKEND, onUnlessOff('payment.enabled'), onUnlessOff('payment.providers.chargebee')) }),
+    askedWhen:   asks({ payment: all(BACKEND, SERVICE_SWITCHES.payment, onUnlessOff('payment.providers.chargebee')) }),
     delivery:    { backend: 'env' },
     label:       'Chargebee API key',
     url:         'https://app.chargebee.com/',
@@ -432,7 +432,7 @@ const ENV_SCHEMA = [
     required:    false,
     // The key is the whole credential, so only an explicit ON asks; its own
     // switch is named too, because that is what Disable turns off
-    askedWhen:   asks({ payment: all(BACKEND, onUnlessOff('payment.enabled'), onUnlessOff('payment.providers.coinbase.enabled'), holds('payment.providers.coinbase.enabled')) }),
+    askedWhen:   asks({ payment: all(BACKEND, SERVICE_SWITCHES.payment, onUnlessOff('payment.providers.coinbase.enabled'), holds('payment.providers.coinbase.enabled')) }),
     delivery:    { backend: 'env' },
     label:       'Coinbase Commerce API key',
     url:         'https://commerce.coinbase.com/settings/security',
@@ -446,7 +446,7 @@ const ENV_SCHEMA = [
     group:       'service-accounts',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ forms: onUnlessOff('forms.providers.slapform.enabled') }),
+    askedWhen:   asks({ forms: SERVICE_SWITCHES.forms }),
     label:       'Slapform\'s service-account JSON path',
     url:         null,
     hint:        'Operator-only: the Slapform project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root',
@@ -459,7 +459,7 @@ const ENV_SCHEMA = [
     group:       'service-accounts',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ chat: onUnlessOff('inbound.chat.providers.chatsy.enabled') }),
+    askedWhen:   asks({ chat: SERVICE_SWITCHES.chat }),
     label:       'Chatsy\'s service-account JSON path',
     url:         null,
     hint:        'Operator-only: the Chatsy project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root',
@@ -472,7 +472,7 @@ const ENV_SCHEMA = [
     group:       'service-accounts',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ email: onUnlessOff('inbound.email.providers.replyify.enabled') }),
+    askedWhen:   asks({ email: SERVICE_SWITCHES.email }),
     label:       'Replyify\'s service-account JSON path',
     url:         null,
     hint:        'Operator-only: the Replyify project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root',
@@ -485,7 +485,7 @@ const ENV_SCHEMA = [
     group:       'service-accounts',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ server: onUnlessOff('server.enabled') }),
+    askedWhen:   asks({ server: SERVICE_SWITCHES.server }),
     label:       'the company server\'s service-account JSON path',
     url:         null,
     hint:        'Operator-only: the company server project\'s own service-account JSON, from its Firebase console. Absolute, or relative to the brand root',
@@ -877,7 +877,7 @@ const ENV_SCHEMA = [
     group:       'backend-services',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ ai: onUnlessOff('ai.enabled') }),
+    askedWhen:   asks({ ai: SERVICE_SWITCHES.ai }),
     delivery:    { web: 'env', backend: 'env', extension: 'env' },
     label:       'OpenAI API key',
     url:         'https://platform.openai.com/api-keys',
@@ -891,7 +891,7 @@ const ENV_SCHEMA = [
     group:       'backend-services',
     secret:      true,
     required:    false,
-    askedWhen:   asks({ ai: all(BACKEND, onUnlessOff('ai.enabled')) }),
+    askedWhen:   asks({ ai: all(BACKEND, SERVICE_SWITCHES.ai) }),
     delivery:    { backend: 'env' },
     label:       'Anthropic API key',
     url:         'https://console.anthropic.com/settings/keys',

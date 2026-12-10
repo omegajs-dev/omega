@@ -13,7 +13,8 @@ const { runSuite } = require('@omega.js/devkit/test/run-case');
 const { specKey } = require('@omega.js/devkit/test/serialize');
 const { reportEvery } = require('@omega.js/devkit/test/events');
 const { callPage } = require('@omega.js/devkit/test/page-call');
-const { loadPuppeteer, launchChrome, closeChrome, waitForTarget } = require('./helpers.js');
+const { closeChrome } = require('@omega.js/devkit/test/browser');
+const { loadPuppeteer, launchChrome, waitForTarget } = require('./helpers.js');
 const { runAppSuite, inPage } = require('./chromium.js');
 const { attachLiveWorker, SW_LIVE_TIMEOUT_MS } = require('./service-worker.js');
 

@@ -11,7 +11,7 @@
  * key, which the setup MINTS through the shared contract. No API key: a clean skip.
  */
 const { chosenProvider, defaultAddressReason, emailProviderForRole } = require('@omega.js/config');
-const { marketingOn } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -22,7 +22,7 @@ const { SendGridAPI } = require('./lib/sendgrid-api.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: marketingOn('campaigns'),
+  enabled: SERVICE_SWITCHES.campaigns,
   setup: async (context) => {
     const campaigns = context.brandConfig.marketing?.campaigns || {};
 

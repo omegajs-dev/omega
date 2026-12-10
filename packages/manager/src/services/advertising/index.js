@@ -19,7 +19,7 @@
  * (adsense.readonly scope, own token cache).
  */
 const { defaultAddressReason } = require('@omega.js/config');
-const { serviceInputSpec } = require('../../config.js');
+const { REQUIRES, serviceInputSpec } = require('../../config.js');
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -71,12 +71,9 @@ module.exports.run = createServiceRunner({
       const flowApi = makeApi();
       client = await resolveConfigValue(context, {
         path: 'advertising.providers.adsense.client',
-        // Disable must NOT land `client: false` — client is schema-typed as a
-        // string and the config would hard-fail validation forever. It opts
-        // the PROVIDER out instead (the chatsy/slapform shape): a falsy
-        // provider entry is the deliberate-absence skip above, and there is no
-        // second `enabled` switch to land it on since #527.
-        disablePath: 'advertising.providers.adsense',
+        // The provider opt-out, never `client: false`: a falsy provider entry
+        // is the deliberate-absence skip above.
+        disablePath: REQUIRES.advertising.disablePath,
         label: 'AdSense account',
         choices: () => flowApi.listAccounts(),
         getName: (account) => {

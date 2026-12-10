@@ -130,7 +130,7 @@ const DOWN_KEY = '\x1B[B';
 const WRITEBACK_CONFIG = `{
   // Fixture Brand — chatsy writeback target
   brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
-  inbound: { chat: { providers: { chatsy: { enabled: true } } } }, // agentId lands here
+  inbound: { chat: { providers: { chatsy: { enabled: true, plan: 'max' } } } }, // agentId lands here
 }
 `;
 
@@ -149,7 +149,7 @@ describe('chat', () => {
 
     assert.ok(source.includes("landValue(context, 'inbound.chat.providers.chatsy.agentId'"), 'the mint writeback lands the ONE path');
     assert.ok(source.includes("path: 'inbound.chat.providers.chatsy.agentId'"), 'the interactive flow lands the ONE path');
-    assert.ok(source.includes("disablePath: 'inbound.chat.providers.chatsy'"), 'Disable writes false at the section, not at a stale top-level key');
+    assert.ok(source.includes('disablePath: SERVICE_SWITCHES.chat.path'), 'Disable writes the service switch, the path its REQUIRES row reads');
     assert.ok(!/'chatsy\.agentId'/.test(source), 'no bare chatsy.* path survives');
   });
 
@@ -453,7 +453,7 @@ describe('chat', () => {
     }
   });
 
-  test('setup: interactive Disable writes chatsy: false and skips the service', async () => {
+  test('setup: interactive Disable writes chatsy.enabled: false, keeps the section\'s other keys, and skips the service', async () => {
     const config = brandConfig({ chatsy: { agentId: null } });
     const brandRoot = makeBrandRoot(WRITEBACK_CONFIG);
     const tty = openTtyPrompt();
@@ -464,7 +464,7 @@ describe('chat', () => {
       const result = await run;
 
       assert.strictEqual(result.status, 'skipped');
-      assert.ok(readConfigSource(brandRoot).includes('inbound: { chat: { providers: { chatsy: false } } }, // agentId lands here'));
+      assert.ok(readConfigSource(brandRoot).includes("inbound: { chat: { providers: { chatsy: { enabled: false, plan: 'max' } } } }, // agentId lands here"));
     } finally {
       tty.close();
     }

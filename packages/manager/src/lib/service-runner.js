@@ -6,13 +6,13 @@
  * @example
  * module.exports.run = createServiceRunner({
  *   serviceDir: __dirname,
- *   enabled: onUnlessOff('myService.enabled'),
+ *   enabled: SERVICE_SWITCHES.myService,
  *   setup: (context) => ({ api: new MyAPI(context) }),
  * });
  */
 
 const fs = require('node:fs');
-const { join } = require('node:path');
+const { join, basename } = require('node:path');
 const chalk = require('chalk').default;
 
 const { needsInteractiveSkip } = require('./run-gates.js');
@@ -271,8 +271,8 @@ async function runWrite(serviceDir, operation, context, accumulators, data) {
  * @param {Object} options - Configuration options
  * @param {string} options.serviceDir - The service's dir (handlers load from its ensure/read/transform/write
  *   subdirs); services pass __dirname, context.serviceDir is the fallback for tests/embedding.
- * @param {Function} [options.enabled] - The service's on/off switch, a config rule (`onUnlessOff(path)`, carrying
- *   `.path`), read against context.brandConfig before setup: off skips with `<path> = false`.
+ * @param {Function} [options.enabled] - The service's on/off switch, a config rule (its `SERVICE_SWITCHES` entry,
+ *   carrying `.path`), read against context.brandConfig before setup: off skips. Omit it for no switch.
  * @param {Function} [options.setup] - (context) => { skip?, reason?, ...merged into context }, run before operations.
  * @param {boolean} [options.logOperations=true] - Whether to log each operation
  * @param {boolean} [options.stopOnError=true] - Whether to stop on the first error
@@ -287,8 +287,10 @@ function createServiceRunner(options = {}) {
     stopOnError = true,
   } = options;
 
-  if (enabled && !enabled.path) {
-    throw new Error('createServiceRunner: `enabled` must be a config rule carrying its path (onUnlessOff from @omega.js/config/env-when)');
+  // A present key with no rule is a mistyped switch, never "no switch".
+  if (Object.hasOwn(options, 'enabled') && !enabled?.path) {
+    const service = ownServiceDir ? basename(ownServiceDir) : 'a service with no serviceDir';
+    throw new Error(`createServiceRunner (${service}): \`enabled\` must be a config rule carrying its path (its SERVICE_SWITCHES entry in @omega.js/config/env-when), got ${enabled}`);
   }
 
   return async function run(context) {

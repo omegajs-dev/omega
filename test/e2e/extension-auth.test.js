@@ -32,6 +32,7 @@ const { readBakedBuildJson } = require(path.join(ROOT, 'packages', 'extension', 
 const { attachLiveWorker, whileWorkerLive, evaluateInWorker, consoleText } = require(path.join(ROOT, 'packages', 'extension', 'src', 'test', 'runners', 'service-worker.js'));
 const { whileLive } = require('@omega.js/devkit/cdp-live');
 const { callPage } = require('@omega.js/devkit/test/e2e-harness');
+const { closeChrome, resolvePuppeteer } = require('@omega.js/devkit/test/browser');
 
 // This lane's own seeded persona, never shared with another suite
 const PERSONA_LOCALPART = '_test.extension-auth-e2e';
@@ -125,14 +126,11 @@ module.exports = defineCases({
   setup(ctx) {
     if (process.env.OMEGA_SKIP_E2E === '1') ctx.skip('OMEGA_SKIP_E2E=1');
 
+    // No browser is a SKIP, never a failure.
     try {
-      ctx.state.puppeteer = require('puppeteer');
-      const chrome = ctx.state.puppeteer.executablePath();
-      if (!chrome || !fs.existsSync(chrome)) {
-        throw new Error(`puppeteer's Chrome is not installed at ${chrome}`);
-      }
+      ctx.state.puppeteer = resolvePuppeteer(ROOT);
     } catch (error) {
-      ctx.skip(`${error.message} (install it with \`npx puppeteer browsers install chrome\`)`);
+      ctx.skip(error.message);
     }
 
     ctx.state.swConsole = [];
@@ -146,7 +144,7 @@ module.exports = defineCases({
     // A worker Chrome stopped took its session with it.
     if (swSession) await swSession.detach().catch(() => {});
     if (browser) {
-      await browser.close().catch(() => {});
+      await closeChrome(browser).catch(() => {});
     }
     await stopPlaygroundEmulator(emulator);
     fs.mkdirSync(LOG_DIR, { recursive: true });

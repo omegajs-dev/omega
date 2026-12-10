@@ -166,7 +166,8 @@ describe('ports', () => {
     const close = await block(port, '0.0.0.0');
     try {
       const { ports, bumped } = await resolvePorts({ wanted: { a: port } });
-      assert.strictEqual(ports.a, port + 1);
+      // freePort draws from the ephemeral range, where any outbound socket may hold port + 1.
+      assert.ok(ports.a > port, `${ports.a} should be past the held ${port}`);
       assert.deepStrictEqual(bumped, ['a']);
     } finally {
       await close();

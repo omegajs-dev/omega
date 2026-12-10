@@ -1,6 +1,7 @@
 /**
  * Shared helpers for the extension's Chrome drivers (chromium.js, boot.js):
- * puppeteer, the launch and the bounded close, the target wait, and an evaluate's error.
+ * puppeteer, the launch, the target wait, and an evaluate's error. The bounded
+ * close is devkit's `closeChrome` (`@omega.js/devkit/test/browser`).
  */
 
 /**
@@ -35,26 +36,6 @@ function launchChrome(puppeteer, extensionDir) {
   });
 }
 
-// How long a closing Chrome gets to exit by itself before it is killed. Puppeteer's
-// close waits on the process with no bound, and a loaded machine stretches it to tens of seconds.
-const CLOSE_GRACE_MS = 5000;
-
-/**
- * Close a Chrome launchChrome started, killing its process once it has not
- * exited within CLOSE_GRACE_MS.
- * @param {object} browser - The Puppeteer Browser.
- * @returns {Promise<void>} Settles once the Chrome process is gone.
- */
-async function closeChrome(browser) {
-  const closing = browser.close();
-  let timer;
-  const grace = new Promise((resolve) => { timer = setTimeout(() => resolve(true), CLOSE_GRACE_MS); });
-  const late = await Promise.race([closing.then(() => false), grace]).finally(() => clearTimeout(timer));
-  if (!late) return;
-  browser.process().kill('SIGKILL');
-  await closing;
-}
-
 /**
  * Resolve a Puppeteer target matching predicate: existing targets first, then
  * `targetcreated` events, resolving null on timeout.
@@ -83,4 +64,4 @@ function evaluationError(exceptionDetails) {
   return new Error((exceptionDetails.exception && exceptionDetails.exception.description) || exceptionDetails.text);
 }
 
-module.exports = { loadPuppeteer, launchChrome, closeChrome, CLOSE_GRACE_MS, waitForTarget, evaluationError };
+module.exports = { loadPuppeteer, launchChrome, waitForTarget, evaluationError };

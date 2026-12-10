@@ -418,6 +418,27 @@ describe('email', () => {
     }
   });
 
+  test('setup: interactive Disable writes replyify.enabled: false, keeps the section\'s other keys, and skips the service', async () => {
+    const config = brandConfig({ replyify: { agentId: null } });
+    const brandRoot = makeRoot(`{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  inbound: { email: { providers: { replyify: { enabled: true, plan: 'max' } } } }, // agentId lands here
+}
+`);
+    const tty = openTty();
+
+    try {
+      const run = runService(config, { db: fakeDb({}), brandRoot });
+      await tty.answer('Set up now?', '\x1B[B\x1B[B\r'); // Disable (stop prompting)
+      const result = await run;
+
+      assert.strictEqual(result.status, 'skipped');
+      assert.ok(readSource(brandRoot).includes("inbound: { email: { providers: { replyify: { enabled: false, plan: 'max' } } } }, // agentId lands here"));
+    } finally {
+      tty.close();
+    }
+  });
+
   // ─── 2b create-on-missing (operator SA mints the brand's own agent) ──────────
   test('email 2b: missing agentId + SA + template donor mints the brand-owned agent', async () => {
     const docs = { 'agents/tmplAgent1': { name: 'Donor Agent', owner: 'uid_donor', filter: { query: 'to:(donor)' } } };

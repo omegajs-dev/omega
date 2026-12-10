@@ -14,7 +14,7 @@
  * the service skips.
  */
 const { defaultAddressReason } = require('@omega.js/config');
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -25,7 +25,7 @@ const { GoogleSearchConsoleAPI } = require('./lib/search-console-api.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('search.providers.searchConsole.enabled'),
+  enabled: SERVICE_SWITCHES.search,
   setup: async (context) => {
     const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
     if (!domain) {

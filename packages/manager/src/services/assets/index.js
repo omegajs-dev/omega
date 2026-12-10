@@ -19,11 +19,11 @@ const { resolveLogoAuth, generateBrandmark, MRLOGO_URL } = require('./lib/brandm
 const { resolveResetKinds, resetAssetsCache } = require('./lib/reset.js');
 const { canPrompt } = require('../../lib/run-gates.js');
 const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, hasLogoSources } = require('@omega.js/config');
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
-  enabled: onUnlessOff('assets.enabled'),
+  enabled: SERVICE_SWITCHES.assets,
   setup: async (context) => {
     const logoDir = join(context.brandRoot, LOGO_SOURCES_DIR);
     const brandmarkPath = join(context.brandRoot, BRANDMARK_SOURCE);

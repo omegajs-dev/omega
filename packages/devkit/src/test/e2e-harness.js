@@ -15,7 +15,7 @@ const { readPortsFile, resolvePorts, CLASSIC_PORTS } = require('@omega.js/config
 const { findTarget } = require('../omega-bin.js');
 const { startChild, stopChild } = require('./boot-child.js');
 const { holdClassicPorts, releasePorts, CLASSIC_HOLD_PORTS } = require('./port-hold.js');
-const { launchBrowser } = require('./browser.js');
+const { launchBrowser, closeChrome } = require('./browser.js');
 const { targetOfType } = require('./target-of-type.js');
 const { callPage } = require('./page-call.js');
 
@@ -257,7 +257,7 @@ class E2eHarness {
     fs.writeFileSync(path.join(this.logDir, 'page.log'), `${this.pageConsole.join('\n')}\n`);
 
     if (this.browser) {
-      await this.browser.close().catch(() => {});
+      await closeChrome(this.browser).catch(() => {});
       this.browser = null;
     }
 

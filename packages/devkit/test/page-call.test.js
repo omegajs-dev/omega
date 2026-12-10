@@ -6,18 +6,9 @@ const assert = require('node:assert/strict');
 const { describe, test, before, after } = require('@omega.js/devkit/test');
 
 const { callPage, evaluateHeld } = require('../src/test/page-call');
-const { launchBrowser, resolvePuppeteer } = require('../src/test/browser');
+const { launchBrowser, closeChrome, chromeMissing } = require('../src/test/browser');
 
-const chromeMissing = (() => {
-  try {
-    resolvePuppeteer(__dirname);
-    return false;
-  } catch (error) {
-    return error.message;
-  }
-})();
-
-describe('page-call', { skip: chromeMissing }, () => {
+describe('page-call', { skip: chromeMissing(__dirname) }, () => {
   let browser = null;
   let page = null;
   let cdp = null;
@@ -30,7 +21,7 @@ describe('page-call', { skip: chromeMissing }, () => {
   });
 
   after(async () => {
-    if (browser) await browser.close();
+    if (browser) await closeChrome(browser);
   });
 
   // Settles after a timer, then queues allocating microtasks ahead of the

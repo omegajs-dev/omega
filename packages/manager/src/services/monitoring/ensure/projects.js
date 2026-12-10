@@ -8,6 +8,7 @@
  */
 const chalk = require('chalk').default;
 const { targetEntries } = require('@omega.js/config');
+const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
 const { resolveConfigValue } = require('../../../lib/config-flow.js');
@@ -47,7 +48,7 @@ module.exports = async function ensureProjects(context) {
       choices: async () => orgs,
       getName: (candidate) => candidate.slug,
       getValue: (candidate) => candidate.slug,
-      disablePath: 'monitoring.enabled',
+      disablePath: SERVICE_SWITCHES.monitoring.path,
       gate: false,
     });
     org = picked ? orgs.find((candidate) => candidate.slug === picked) : null;
