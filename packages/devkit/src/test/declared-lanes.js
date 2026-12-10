@@ -2,7 +2,7 @@
  * The one reader of a framework manifest's `omega.testLanes`, the opt-in test
  * lanes it serves, with no dependency, so a vendored framework and the manager
  * read it without loading the kit's runner. Its callers: backend's
- * `declaredLanes()`, web's `omega test`, and the manager's `--lane` fan-out.
+ * `declaredLanes()` and the manager's `--lane` fan-out.
  */
 
 /**

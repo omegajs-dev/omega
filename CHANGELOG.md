@@ -38,6 +38,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#1168](../../issues/1168) - Each download card keeps one button row: a platform with several formats shows a split button whose main half downloads the first format and whose arrow half opens a menu of the rest. The click report names the format, not the button's words.
 - [#1066](../../issues/1066) - A target lacking its own brand image takes the brand's `assets/logo/brandmark.svg`: web derives its favicon set, brandmark and social image (cached by hash), desktop its app icon, extension its icon sizes. The mint bridge, its CI gate, the snapshot's mint files and the manager's `favicons` operation are gone.
 - [#609](../../issues/609) - The playground carries four `_alternatives` fixtures so /alternatives and its comparison pages are checkable, and drops both its hand-written `download` map (derived) and its `translation.exclude` list (framework-owned).
+- [#975](../../issues/975) - An extension boot case reaches the service worker through `ctx.extension.worker()`, which attaches the LIVE worker when called and answers a CDP session, detached once the case reports. A worker gone for good fails as `service worker for <id> is not active`. `ctx.extension.swTarget` is gone.
+- (no issue) - Web's `omega test` refuses every `--lane`, since web runs no lane.
+- (no issue) - Every manager service reads its on/off switch by the config package's one rule, declared to the service runner, so a `false` at the switch or any section above it (`inbound.chat: false`) skips the service. The backend, env schema and manager read marketing switches through config's `marketingOn(key)`.
 
 ### Removed
 - [#1159](../../issues/1159) - The monorepo's own CI workflow (`.github/workflows/ci.yml`) is gone: its CI is workkit's checks alone, set through `.workkit/settings.json`.
@@ -57,6 +60,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#1236](../../issues/1236) - Two emulator suites set the port variables through `withEnv` and read them through one helper.
 - [#1020](../../issues/1020) - The port diagnostic case holds its own listener, so another process can no longer race it for the port.
 - [#1192](../../issues/1192) - The license gate suite clears every Stripe key before its no-key case, so it passes on a brand that holds a real Stripe key.
+- [#1115](../../issues/1115) - The desktop boot runner prints no red idle line once every case has reported: it ends the idle app on one plain line, and fails only a case still waiting.
+- [#1109](../../issues/1109) - The desktop e2e second-instance launch starts Electron through the shared `electronArgs`, so it gets the same flags as every other launch and runs on Linux CI.
+- (no issue) - The extension test runner ends a Chrome that has not exited 5 seconds after its close, so a slow exit can no longer stall a case past its timeout.
+- [#1098](../../issues/1098) - A test run refuses to create or change the `.env` of a runner home that is not a scratch one, naming the command that was run. `sign-windows` names its signing log only when it writes one.
 - [#1193](../../issues/1193) - The bundled fixture's brand id is a valid slug, so a run prints no schema warning.
 - [#1235](../../issues/1235) - The dispute-alert case waits for the trigger that moves its status before it checks.
 - [#1159](../../issues/1159) - The newsflash home shows its desks band only for categories with a page, its "Get the newsletter" buttons always land on a signup band, and the CTA drops its button when no newsletter exists.

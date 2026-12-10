@@ -26,6 +26,8 @@
  * --provider=stripe|paypal|chargebee|coinbase narrows the run to one provider's
  * operations (omega-manager's flag, unchanged).
  */
+const { onUnlessOff } = require('@omega.js/config/env-when');
+
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -39,12 +41,9 @@ const PROVIDERS = ['paypal', 'stripe', 'chargebee', 'coinbase'];
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('payment.enabled'),
   setup: async (context) => {
     const payment = context.brandConfig.payment || {};
-
-    if (payment.enabled === false) {
-      return { skip: true, reason: 'payment.enabled = false' };
-    }
 
     const url = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
     if (!url) {

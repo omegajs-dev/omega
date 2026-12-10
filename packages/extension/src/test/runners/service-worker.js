@@ -1,5 +1,5 @@
 /**
- * Attach the extension's LIVE service worker for the background lane.
+ * Attach the extension's LIVE service worker for the background and boot lanes.
  *
  * A worker that restarts while an old client stays attached pauses on start,
  * and the old handle hangs or reads a torn-down `chrome`. So each attach opens a
@@ -7,7 +7,11 @@
  */
 
 const { whileLive } = require('@omega.js/devkit/cdp-live');
+const { evaluateHeld } = require('@omega.js/devkit/test/page-call');
+const { evaluationError } = require('./helpers.js');
 
+// How long a lane waits for a live worker before failing by name.
+const SW_LIVE_TIMEOUT_MS = 10000;
 // One probe's ceiling; a stopped worker never answers, so the attempt is bounded.
 const PROBE_TIMEOUT_MS = 1000;
 const POLL_INTERVAL_MS = 100;
@@ -28,7 +32,7 @@ async function attachLiveWorker(browser, extId, timeoutMs) {
     if (target) {
       const session = await within(target.createCDPSession(), PROBE_TIMEOUT_MS).catch(() => null);
       if (session) {
-        const id = await within(probeId(session), PROBE_TIMEOUT_MS).catch(() => null);
+        const id = await within(probeId(session, extId), PROBE_TIMEOUT_MS).catch(() => null);
         if (id === extId) return session;
         // The worker is not live, so its session may already be gone with it.
         await session.detach().catch(() => {});
@@ -52,17 +56,37 @@ function whileWorkerLive(session, extId, work) {
   return whileLive(session, work, () => notActive(extId));
 }
 
+/**
+ * Evaluate one expression on the attached worker and answer its value, a
+ * promise's awaited value, held in the worker until it arrives (devkit's evaluateHeld).
+ * @param {object} session - the CDPSession `attachLiveWorker` opened
+ * @param {string} extId - the extension id a crash names
+ * @param {string} expression - the JavaScript to evaluate in the worker
+ * @returns {Promise<*>} its value, by value; rejects with the expression's own error text when it throws or rejects
+ */
+async function evaluateInWorker(session, extId, expression) {
+  const send = (method, params) => session.send(method, params);
+  const { result, exceptionDetails } = await whileWorkerLive(session, extId, evaluateHeld(send, { expression, returnByValue: true }));
+  if (exceptionDetails) throw evaluationError(exceptionDetails);
+  return result.value;
+}
+
+/**
+ * One `Runtime.consoleAPICalled` line from the worker, as text.
+ * @param {object[]} args - the event's RemoteObject arguments
+ * @returns {string} each argument's value, or its description, space-joined
+ */
+function consoleText(args) {
+  return args.map((a) => (a.value !== undefined ? String(a.value) : (a.description || ''))).join(' ');
+}
+
 function notActive(extId) {
   return new Error(`service worker for ${extId} is not active`);
 }
 
-async function probeId(session) {
+async function probeId(session, extId) {
   await session.send('Runtime.runIfWaitingForDebugger');
-  const { result } = await session.send('Runtime.evaluate', {
-    expression: `typeof chrome === 'object' && chrome && chrome.runtime ? chrome.runtime.id : null`,
-    returnByValue: true,
-  });
-  return result.value;
+  return evaluateInWorker(session, extId, `typeof chrome === 'object' && chrome && chrome.runtime ? chrome.runtime.id : null`);
 }
 
 function within(promise, ms) {
@@ -71,4 +95,4 @@ function within(promise, ms) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-module.exports = { attachLiveWorker, whileWorkerLive };
+module.exports = { attachLiveWorker, whileWorkerLive, evaluateInWorker, consoleText, SW_LIVE_TIMEOUT_MS };

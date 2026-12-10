@@ -27,6 +27,7 @@
  */
 const chalk = require('chalk').default;
 const { hasTargetOfType } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -40,12 +41,9 @@ const CHATSY_URL = 'https://chatsy.ai';
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('inbound.chat.providers.chatsy.enabled'),
   setup: async (context) => {
     const config = context.brandConfig.inbound?.chat?.providers?.chatsy;
-
-    if (config === false || config?.enabled === false) {
-      return { skip: true, reason: 'inbound.chat.providers.chatsy.enabled = false' };
-    }
 
     // A shared agent managed by another brand must not be rewritten here
     if (config?.updateAgentInfo === false) {

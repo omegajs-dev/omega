@@ -70,7 +70,7 @@ await omega.initialize();
 
 `initialize()` returns the instance, and `omega.ready` is the same promise, so a module that did not call it can still await it.
 
-The package root, `require('@omega.js/extension')`, is the build-time entry and never a context: `{ version, build }`, the package version and the build module (`@omega.js/extension/build`). `@omega.js/extension/test` is the public test API, `{ defineCases, expect }`: `defineCases` wraps every consumer case file's spec, and `expect` is the same assertion library every suite gets as `ctx.expect` ([docs/extension/test-framework.md](test-framework.md)).
+The package root, `require('@omega.js/extension')`, is the build-time entry and never a context: `{ version, build }`, the package version and the build module (`@omega.js/extension/build`). `@omega.js/extension/test` is the public test API, `{ defineCases, expect, evaluateInWorker }`: `defineCases` wraps every consumer case file's spec, `expect` is the same assertion library every suite gets as `ctx.expect`, and `evaluateInWorker` reads one expression's value on a boot case's live worker session ([docs/extension/test-framework.md](test-framework.md)).
 
 ### The instance (`omega`)
 

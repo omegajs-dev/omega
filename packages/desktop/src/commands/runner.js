@@ -156,7 +156,7 @@ module.exports = async function (options) {
   // which is how the round-4 case — two scratch homes, both behaving — deleted
   // the box's three real shortcuts. Off Windows it is null unless the seam names
   // one, and `.filter(Boolean)` drops it.
-  if (MUTATING_SUBCOMMANDS.has(sub)) assertTestSafeRunnerHome(sub, home, RUNNER_HOME, STARTUP_DIR);
+  if (MUTATING_SUBCOMMANDS.has(sub)) assertTestSafeRunnerHome(`runner ${sub}`, home, RUNNER_HOME, STARTUP_DIR);
 
   // The platform gate BEFORE the log file: off Windows every box subcommand
   // refuses, and a refusal must not leave a runner home behind in whatever
@@ -195,12 +195,12 @@ async function install(options) {
   // org listing comes back with it (`adminOrgs`), so step 2 below does not pay
   // for the same page of API calls twice.
   const { adminOrgs } = await reconfigureRunnerEnv({
-    home,
-    logger,
+    home, logger,
     prompt:         options._prompt,
     interactive:    options._interactive,
     discoverOrgs:   discoverAdminOrgs,
     registeredOrgs: readConfig(home).registeredOrgs || [],
+    command:        'runner install',
   });
   // No admin anywhere in here: the runner home is per-user (%LOCALAPPDATA%\omega-runner),
   // config.cmd registers without --runasservice (so no SCM access), and the
@@ -334,14 +334,14 @@ async function configureRunner(options) {
 
   const registered = readConfig(home).registeredOrgs || [];
   const { file, orgs } = await reconfigureRunnerEnv({
-    home,
-    env,
+    home, env,
     logger:          log,
     prompt:          options._prompt,
     interactive:     options._interactive,
     discoverOrgs:    options._discoverOrgs || discoverAdminOrgs,
     registeredOrgs:  registered,
     requireTerminal: true,
+    command:         'runner config',
   });
   log.log(`Saved to ${file}.`);
 
@@ -356,7 +356,7 @@ async function registerOrg(options) {
   options = options || {};
   ensureWindows();
   const home = options._home || RUNNER_HOME;
-  await ensureRunnerConfig({ home, logger, scopes: ['runner'] });
+  await ensureRunnerConfig({ home, logger, scopes: ['runner'], command: 'runner register-org' });
   ensureGhToken();
 
   const org = options._?.[2] || options.org;
@@ -531,8 +531,8 @@ async function registerOrg(options) {
 // start only ever ADDS a named admin org (reconcileRunnerInstall); reshaping the
 // box to the list is install's, so the mismatch names it.
 async function startPreflight(options) {
-  const { home, env = process.env, logger: log = logger, prompt, interactive } = options || {};
-  await ensureRunnerConfig({ home, env, logger: log, prompt, interactive });
+  const { home, env = process.env, logger: log = logger, prompt, interactive, command } = options || {};
+  await ensureRunnerConfig({ home, env, logger: log, prompt, interactive, command });
 
   // Heal the private HOME ([#807](https://github.com/Omega-JS-Stack/omega/issues/807)):
   // an install that predates it, or a runner dir whose `.env` was replaced, has
@@ -707,7 +707,7 @@ async function startServices(options) {
   }
   const env = options._env || process.env;
   if (!options._preflightDone) {
-    await startPreflight({ home, env, logger: log, prompt: options._prompt, interactive: options._interactive });
+    await startPreflight({ home, env, logger: log, prompt: options._prompt, interactive: options._interactive, command: 'runner start' });
   }
   const reconciled = options._reconcileDone ? undefined : await reconcileRunnerInstall({ ...options, _home: home, _env: env, _logger: log, _listeners: listen });
   const targets = runnerStartupTargets(home);
@@ -768,7 +768,7 @@ async function restartServices(options) {
   const log    = options._logger || logger;
   const listen = options._listeners || listRunnerListenerProcessesUnder;
 
-  await startPreflight({ home, env: options._env || process.env, logger: log, prompt: options._prompt, interactive: options._interactive });
+  await startPreflight({ home, env: options._env || process.env, logger: log, prompt: options._prompt, interactive: options._interactive, command: 'runner restart' });
   await stopServices(options);
 
   let standing = 0;

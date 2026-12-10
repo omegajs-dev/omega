@@ -9,6 +9,7 @@
 // `<cwd>/dist/`.
 
 const defineCases = require('@omega.js/devkit/test/define-cases');
+const { evaluateInWorker } = require('../../runners/service-worker.js');
 
 module.exports = defineCases({
   type: 'group',
@@ -31,10 +32,10 @@ module.exports = defineCases({
       },
     },
     {
-      name: 'service worker target was discovered',
+      name: 'the live service worker answers as this extension',
       run: async (ctx) => {
-        ctx.expect(ctx.extension.swTarget).not.toBeNull();
-        ctx.expect(ctx.extension.swTarget.type()).toBe('service_worker');
+        const session = await ctx.extension.worker();
+        ctx.expect(await evaluateInWorker(session, ctx.extension.id, 'chrome.runtime.id')).toBe(ctx.extension.id);
       },
     },
     {

@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
 const { describe, test, freePort, captureConsole } = require('@omega.js/backend/test');
 const TestCommand = require('../../dist/cli/commands/test.js');
-const { readRunFacts } = require('../../dist/test/run-facts.js');
+const { readRunFacts } = require('../../dist/vendor/devkit/test/run-facts.js');
 const { backendTarget, MARK_SUITE } = require('./_backend-target.js');
 
 describe('the pre-flight health check', () => {

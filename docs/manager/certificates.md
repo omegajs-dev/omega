@@ -81,7 +81,7 @@ profiles/{BRAND_ID}/{TYPE}/{PLATFORM}.mobileprovision   per-brand — a profile 
 
 | Key | Meaning |
 |---|---|
-| `certificates.enabled: false` | Skip. Also skipped with no desktop or mobile target. |
+| `certificates.enabled: false` (or `certificates: false`) | Skip. Also skipped with no desktop or mobile target. |
 | `certificates.providers.apple.bundleIdPrefix` | The reverse-DNS prefix. A brand without one is ASKED ([#635](https://github.com/Omega-JS-Stack/omega/issues/635)). |
 | `certificates.providers.apple.certificates` | Which cert types to reconcile. |
 

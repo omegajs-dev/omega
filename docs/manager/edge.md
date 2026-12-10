@@ -29,7 +29,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 
 Everything sits under `edge.providers.cloudflare`:
 
-- `enabled: false` — the tri-state opt-out; the whole service skips.
+- `enabled: false` (or `edge.providers: false`, or `edge: false`): the tri-state opt-out; the whole service skips.
 - `zone` — the resolved zone id, written back by the `zone` operation.
 - `dns` — `spf` (`'strict'`/`'soft'`), `dmarcPolicy`, `spfIncludes`, `dmarcReports.{rua,ruf}`,
   `bimiLogo`, and `records[]` for custom entries such as verification TXTs. The SendGrid

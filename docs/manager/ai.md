@@ -18,7 +18,7 @@ the operation's output.
 
 ## Config and credentials
 
-- `ai.enabled: false` — the tri-state opt-out. A brand that does not want AI answers "Disable
+- `ai.enabled: false` (or `ai: false`) is the tri-state opt-out. A brand that does not want AI answers "Disable
   permanently" once and is never asked again.
 
 `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` in the brand `.env`. Both are OPTIONAL

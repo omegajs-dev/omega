@@ -31,7 +31,7 @@ web build share one social-square recipe (`makeSocialSquare`).
 
 ## Config
 
-- `assets.enabled: false` — skip.
+- `assets.enabled: false` (or `assets: false`): skip.
 - `brand.font` — a font FILE NAME without extension, resolved from the brand repo's
   `assets/fonts/` first, then the system font dirs. No font configured means nothing to
   generate a wordmark with (noted and passed); configured but not found is an ERROR — the

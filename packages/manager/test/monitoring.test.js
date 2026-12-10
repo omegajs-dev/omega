@@ -122,7 +122,7 @@ describe('monitoring', () => {
 
     const disabled = await runService(brandConfig({ monitoring: false }), { sentry: fakeSentry() });
     assert.strictEqual(disabled.status, 'skipped');
-    assert.match(disabled.reason, /disabled/);
+    assert.strictEqual(disabled.reason, 'monitoring.enabled = false');
 
     const other = await runService(brandConfig({ monitoring: { providers: { other: {} } } }), { sentry: fakeSentry() });
     assert.strictEqual(other.status, 'skipped');

@@ -25,6 +25,7 @@
  */
 const chalk = require('chalk').default;
 const { hasTargetOfType } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -38,12 +39,9 @@ const SLAPFORM_URL = 'https://slapform.com';
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('forms.providers.slapform.enabled'),
   setup: async (context) => {
     const config = context.brandConfig.forms?.providers?.slapform;
-
-    if (config === false || config?.enabled === false) {
-      return { skip: true, reason: 'forms.providers.slapform.enabled = false' };
-    }
 
     // Shared form: another brand owns its branding (the chatsy/replyify
     // updateAgentInfo pattern) — never rename or re-enable it from here

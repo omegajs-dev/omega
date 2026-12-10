@@ -153,7 +153,7 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 
 - `--filter=<text>` runs only the cases whose name holds the text; the build still runs.
 - `--extended` sets `TEST_EXTENDED_MODE` for the run and prints the warning lines first.
-- `--lane=<name>` opens an opt-in lane. Web declares none, so any name fails naming that, before the build.
+- `--lane=<name>` is refused for every name, before the build: web owns no lane runner.
 - `--layer`, `--reporter`, `--isolation`, `--root`, `--log`, `--offline` and `--seed-campaigns` are refused by name, and nothing runs.
 - Every other flag is forwarded to the build step, so `--cached-only` (skip cold-cache translation pages instead of translating them live) changes a test run too.
 - At a **brand root** `omega` hands over to `@omega.js/manager`, which runs this target's `npm test`; `npx omega test --target=web` picks it ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).

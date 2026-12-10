@@ -1,7 +1,8 @@
 /**
  * The `boot` driver: Chrome with the project's built extension loaded unpacked.
  * A suite without `view` runs here, in the runner process, each case with
- * `ctx.extension`, a fresh `ctx.page` and `ctx.callPage` bound to it; a suite with `view: '<name>'` runs
+ * `ctx.extension` (its `worker()` attaching the live service worker), a fresh
+ * `ctx.page` and `ctx.callPage` bound to it; a suite with `view: '<name>'` runs
  * inside `views/<name>/index.html` of the same loaded extension.
  */
 
@@ -12,8 +13,9 @@ const { runSuite } = require('@omega.js/devkit/test/run-case');
 const { specKey } = require('@omega.js/devkit/test/serialize');
 const { reportEvery } = require('@omega.js/devkit/test/events');
 const { callPage } = require('@omega.js/devkit/test/page-call');
-const { loadPuppeteer, launchChrome, waitForTarget } = require('./helpers.js');
+const { loadPuppeteer, launchChrome, closeChrome, waitForTarget } = require('./helpers.js');
 const { runAppSuite, inPage } = require('./chromium.js');
+const { attachLiveWorker, SW_LIVE_TIMEOUT_MS } = require('./service-worker.js');
 
 // Why a loaded Chrome shows no extension target at all.
 const NOT_LOADED = [
@@ -107,11 +109,11 @@ function bootBlocker(discovery) {
 }
 
 /**
- * The loaded extension, as every boot case sees it. Most MV3 extensions have a
- * service worker; one without still shows a chrome-extension target.
+ * The loaded extension's facts. Most MV3 extensions have a service worker; one
+ * without still shows a chrome-extension target.
  * @param {object} browser - Puppeteer Browser.
  * @param {string} manifestPath - The loaded manifest.json.
- * @returns {Promise<{id: string, manifest: object, swTarget: object|null, popupUrl: string|null, optionsUrl: string|null}>}
+ * @returns {Promise<{id: string, manifest: object, popupUrl: string|null, optionsUrl: string|null}>}
  */
 async function loadedExtension(browser, manifestPath) {
   const swTarget = await waitForTarget(browser, (t) => t.type() === 'service_worker' && t.url().startsWith('chrome-extension://'), 5000);
@@ -125,19 +127,49 @@ async function loadedExtension(browser, manifestPath) {
   return {
     id,
     manifest,
-    swTarget,
     popupUrl: popupRel ? `chrome-extension://${id}/${popupRel}` : null,
     optionsUrl: optionsRel ? `chrome-extension://${id}/${optionsRel}` : null,
   };
 }
 
 /**
+ * The live worker sessions boot cases open through `ctx.extension.worker()`,
+ * each attached afresh at the call, and all detached once the case reports;
+ * one still attaching then detaches itself and rejects.
+ * @param {object} browser - Puppeteer Browser.
+ * @param {{id: string}} loaded - loadedExtension()'s result.
+ * @returns {{attach: Function, close: Function}}
+ */
+function workerSlot(browser, loaded) {
+  const sessions = [];
+  let closes = 0;
+  return {
+    async attach() {
+      const opened = closes;
+      const session = await attachLiveWorker(browser, loaded.id, SW_LIVE_TIMEOUT_MS);
+      // Its case reported while it attached, so no later close would detach it.
+      if (closes !== opened) {
+        await session.detach().catch(() => {});
+        throw new Error(`the worker for ${loaded.id} attached after its case reported, so it was detached`);
+      }
+      sessions.push(session);
+      return session;
+    },
+    async close() {
+      closes += 1;
+      // A worker that stopped took its session with it.
+      await Promise.all(sessions.splice(0).map((session) => session.detach().catch(() => {})));
+    },
+  };
+}
+
+/**
  * Run the boot suites on one loaded extension: the host set first, each case
- * on its own page (closed once it reports), then each view suite in its built view.
- * @param {{browser: object, dir: string, extension: object, suites: object[], report: Function, pages: {close: Function, open: Function}}} options
+ * on its own page and worker sessions (closed once it reports), then each view suite in its built view.
+ * @param {{browser: object, dir: string, extension: object, suites: object[], report: Function, pages: {close: Function, open: Function}, workers: {close: Function}}} options
  * @returns {Promise<void>}
  */
-async function runBootSuites({ browser, dir, extension, suites, report, pages }) {
+async function runBootSuites({ browser, dir, extension, suites, report, pages, workers }) {
   for (const suite of suites.filter((s) => typeof specKey(s, 'view') !== 'string')) {
     await runSuite(suite, {
       expect,
@@ -147,7 +179,7 @@ async function runBootSuites({ browser, dir, extension, suites, report, pages })
       },
       report: async (event) => {
         report(event);
-        await pages.close();
+        await Promise.all([pages.close(), workers.close()]);
       },
     });
   }
@@ -206,21 +238,23 @@ const bootDriver = {
     }
 
     const browser = await launchChrome(puppeteer, discovery.dir);
-    let extension;
+    let loaded;
     try {
-      extension = await loadedExtension(browser, discovery.manifestPath);
+      loaded = await loadedExtension(browser, discovery.manifestPath);
     } catch (e) {
-      await browser.close();
+      await closeChrome(browser);
       throw e;
     }
 
     const pages = pageSlot(browser);
-    const finished = runBootSuites({ browser, dir: discovery.dir, extension, suites, report, pages });
+    const workers = workerSlot(browser, loaded);
+    const extension = { ...loaded, worker: workers.attach };
+    const finished = runBootSuites({ browser, dir: discovery.dir, extension, suites, report, pages, workers });
     return {
       finished,
       async stop() {
-        await pages.close();
-        await browser.close();
+        await Promise.all([pages.close(), workers.close()]);
+        await closeChrome(browser);
       },
     };
   },

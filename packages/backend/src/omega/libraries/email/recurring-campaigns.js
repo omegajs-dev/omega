@@ -11,7 +11,7 @@
  */
 const _ = require('lodash');
 const { nextWeekday, nextNthWeekday } = require('./constants.js');
-const { marketingSwitchOn } = require('./marketing-switch.js');
+const { marketingOn } = require('@omega.js/config/env-when');
 
 const COLLECTION = 'marketing-campaigns';
 
@@ -194,7 +194,7 @@ async function ensureRecurringCampaigns(admin, config) {
   const firestore = admin.firestore();
   const created = [];
   const enforced = [];
-  const campaigns = recurringCampaigns().filter((campaign) => campaign.doc.generator !== 'newsletter' || marketingSwitchOn(config, 'newsletter'));
+  const campaigns = recurringCampaigns().filter((campaign) => campaign.doc.generator !== 'newsletter' || marketingOn('newsletter')(config));
 
   for (const campaign of campaigns) {
     const ref = firestore.doc(`${COLLECTION}/${campaign.id}`);

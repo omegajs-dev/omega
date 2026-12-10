@@ -58,7 +58,7 @@ Beside the `ctx` every layer gets (`expect`, `waitFor`, `state`, `layer`, `skip`
 | `ctx.extension.manifest` | object | Parsed manifest.json |
 | `ctx.extension.popupUrl` | string\|null | `chrome-extension://<id>/<manifest.action.default_popup>` or null |
 | `ctx.extension.optionsUrl` | string\|null | `chrome-extension://<id>/<manifest.options_ui.page>` or null |
-| `ctx.extension.swTarget` | Puppeteer Target | The service worker target (null when the extension has no SW) |
+| `ctx.extension.worker()` | async function | Attaches the LIVE service worker and answers a CDP session, detached once the case reports; the door's `evaluateInWorker` reads it, awaiting a promise. A late attach detaches and rejects; so does a worker not live past the lane's wait |
 | `ctx.page` | Puppeteer Page | A fresh tab: use `page.goto`, `page.evaluate`, `page.$eval`, etc. |
 | `ctx.callPage(fn, ...args)` | function | Runs `fn` in `ctx.page` with its arguments and answers its value, the page holding its promise until the value has arrived; a page promise a case awaits goes through it, never a bare `page.evaluate` ([test-framework.md](test-framework.md#the-ctx-object)) |
 

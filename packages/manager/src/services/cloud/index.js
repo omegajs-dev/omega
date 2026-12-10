@@ -21,6 +21,7 @@
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
 const { ensureProjectAccess } = require('./lib/access-heal.js');
 const { isDemoProject, defaultAddressReason } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const chalk = require('chalk').default;
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -36,12 +37,9 @@ const SHARED_OPERATIONS = new Set(['service-account', 'sdk-config']);
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('cloud.enabled'),
   setup: async (context) => {
     const cloud = context.brandConfig.cloud || {};
-
-    if (cloud.enabled === false) {
-      return { skip: true, reason: 'cloud.enabled = false' };
-    }
 
     // Hostname-only (cp268): this value feeds authDomain + api.{domain}: a
     // brand.url carrying a path or port must never leak them into either.

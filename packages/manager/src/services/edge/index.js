@@ -12,6 +12,7 @@
  */
 const chalk = require('chalk').default;
 const { defaultAddressReason } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { CloudflareAPI } = require('./lib/cloudflare-api.js');
@@ -24,13 +25,8 @@ const SUBDOMAIN_OPERATIONS = new Set(['zone', 'dns-records']);
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('edge.providers.cloudflare.enabled'),
   setup: async (context) => {
-    const cloudflare = context.brandConfig.edge?.providers?.cloudflare || {};
-
-    if (cloudflare.enabled === false) {
-      return { skip: true, reason: 'edge.providers.cloudflare.enabled = false' };
-    }
-
     // Read before the token ask: a brand with no domain has no use for one
     const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '');
     if (!domain) {

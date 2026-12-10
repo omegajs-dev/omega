@@ -284,7 +284,8 @@ function buildTestApp(effectiveRoot, testApp) {
 /**
  * Spawn the booted app and report what its harness writes, under an IDLE budget:
  * every envelope line rearms it, and a whole budget of silence fails every case
- * still unreported (quoting the last runtime.log line) and ends the child.
+ * still unreported (quoting the last runtime.log line) and ends the child. With no case
+ * left unreported it ends the child on one plain line, since the silence fails nothing.
  * `spawnFn`, `platform`, `timeoutMs` and `killGraceMs` are the seams a build suite drives;
  * `electronArgs` reads the CI check off `childEnv` and defaults `platform` to this process's.
  * @param {object} options - `{ electronBin, entry, childEnv, effectiveRoot, specFile, cases, report, spawnFn, platform, timeoutMs, killGraceMs }`.
@@ -322,9 +323,14 @@ function runBootChild({ electronBin, entry, childEnv, effectiveRoot, specFile, c
       if (exited) return;
       timer = setTimeout(() => {
         if (!finish()) return;
-        const message = `boot: no harness output after ${Math.round(timeoutMs / 1000)}s; last runtime.log line: "${lastRuntimeLogLine(effectiveRoot)}"`;
-        console.log(chalk.red(`    ✗ ${message}`));
-        events.settle(cases, new Error(message));
+        // Every case has reported: the silence fails nothing, so the child ends without a red line.
+        if (events.unreported(cases).length === 0) {
+          console.log(chalk.gray('      boot: the app went idle after its last report; ending it'));
+        } else {
+          const message = `boot: no harness output after ${Math.round(timeoutMs / 1000)}s; last runtime.log line: "${lastRuntimeLogLine(effectiveRoot)}"`;
+          console.log(chalk.red(`    ✗ ${message}`));
+          events.settle(cases, new Error(message));
+        }
         endChild(child, killGraceMs);
         resolve();
       }, timeoutMs);

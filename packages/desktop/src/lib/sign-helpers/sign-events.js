@@ -1,54 +1,41 @@
-// Structured signing event log — appends JSONL lines to `<runner-dir>/omega-signing.log`
-// (or another path via `OMEGA_SIGN_LOG`) so a separate `mgr runner monitor` process can
-// tail + pretty-print them in real time on the Windows box.
-//
-// Why JSONL not plain text: lets the monitor pretty-print durations, color the failure
-// events distinctively, and group sign-start / sign-done pairs without parsing English.
-//
-// Where the file lands (resolved in this priority order):
-//   1. `OMEGA_SIGN_LOG` env var (explicit override) — wins if set
-//   2. `<OMEGA_RUNNER_HOME>/omega-signing.log` — when caller has set the runner home
-//   3. `<defaultRunnerHome()>/omega-signing.log` on Windows — the runner home the
-//      install actually uses (`%LOCALAPPDATA%\omega-runner`), read from
-//      src/commands/runner.js so the two can never drift again. This is the
-//      machine-wide default, so EVERY signing job from every org/repo writes to
-//      the same file and `npx omega runner monitor` with no args picks it up.
-//   4. `<RUNNER_TOOLSDIRECTORY>/omega-signing.log` — fallback if someone runs
-//      sign-windows outside the runner-installed path
-//   5. `<process.cwd()>/logs/signing.log` — local dev fallback (matches dev.log, build.log, etc.)
+// Structured signing event log: JSONL lines appended to `<runner home>/omega-signing.log`
+// (or `OMEGA_SIGN_LOG`), which `npx omega runner monitor` tails and pretty-prints on the box.
+// JSONL so the monitor can time, color and pair sign-start / sign-done without parsing English.
 
 const os      = require('os');
 const path    = require('path');
 const jetpack = require('fs-jetpack');
 
+const runnerEnv = require('../../utils/runner-env.js');
 const logger = require('../../build.js').logger('sign-events');
 
+// `{ file, home }`, first match wins: `OMEGA_SIGN_LOG`; the box's runner home, named as `home`
+// (`OMEGA_RUNNER_HOME`, else on Windows `%LOCALAPPDATA%\omega-runner`, the one file every
+// signing job on the box writes and `runner monitor` reads with no args); the CI runner's
+// tools directory; else `logs/signing.log` beside dev.log. `home` is null off the second step.
 function resolveLogPath(env, platform) {
   env      = env || process.env;
   platform = platform || process.platform;
 
-  if (env.OMEGA_SIGN_LOG) return env.OMEGA_SIGN_LOG;
-  if (env.OMEGA_RUNNER_HOME) {
-    return path.join(env.OMEGA_RUNNER_HOME, 'omega-signing.log');
-  }
-  if (platform === 'win32') {
-    // Required lazily: runner.js pulls sign-events in from `monitor`, and a
-    // top-level require here would make that a cycle.
-    const { defaultRunnerHome } = require('../../commands/runner.js');
-    return path.join(defaultRunnerHome(platform, env), 'omega-signing.log');
-  }
+  if (env.OMEGA_SIGN_LOG) return { file: env.OMEGA_SIGN_LOG, home: null };
+  const home = runnerEnv.boxRunnerHome(env, platform);
+  if (home) return { file: path.join(home, 'omega-signing.log'), home };
   const ciRoot = env.RUNNER_TOOLSDIRECTORY
     || env.RUNNER_WORKSPACE
     || env.RUNNER_ROOT;
   if (ciRoot) {
-    return path.join(ciRoot, 'omega-signing.log');
+    return { file: path.join(ciRoot, 'omega-signing.log'), home: null };
   }
-  return path.join(process.cwd(), 'logs', 'signing.log');
+  return { file: path.join(process.cwd(), 'logs', 'signing.log'), home: null };
 }
 
-const logPath = resolveLogPath();
+const { file: logPath, home: logHome } = resolveLogPath();
+// The rule sign-windows' runner.log tee follows: a test run pointed at a runner home
+// that is not a scratch writes nowhere, since that file is the box's own record.
+const writesLog = !logHome || runnerEnv.isTestSafeRunnerHome(logHome);
 
 function emit(event, data) {
+  if (!writesLog) return;
   const line = `${JSON.stringify({
     ts:    new Date().toISOString(),
     pid:   process.pid,
@@ -62,14 +49,16 @@ function emit(event, data) {
     // dropped first line is a whole signing run with no trail.
     jetpack.append(logPath, line);
   } catch (e) {
-    // If we can't write the event file, don't crash the sign — warn on the
+    // If we can't write the event file, don't crash the sign: warn on the
     // framework logger so the GH Actions runner log still has the trace.
     logger.warn(`write failed: ${e.message}`);
   }
 }
 
 module.exports = {
+  // The path the monitor reads, written or not; `writtenLogPath` is null when emit writes nothing.
   getLogPath: () => logPath,
+  writtenLogPath: () => (writesLog ? logPath : null),
   emit,
   resolveLogPath,
 };

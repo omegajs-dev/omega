@@ -247,6 +247,19 @@ function isScratchRunnerHome(home) {
   return safeRealpath(resolved).startsWith(`${safeRealpath(os.tmpdir())}${path.sep}`);
 }
 
+// May this process write into `home`? Always outside a test run, and only a scratch
+// inside one. The non-throwing half of `assertTestSafeRunnerHome`, for a box log that
+// writes nowhere rather than refuse the command.
+function isTestSafeRunnerHome(home) {
+  return !isTestRun() || isScratchRunnerHome(home);
+}
+
+// The runner home a box log sits in: the override, else the Windows default; none off Windows.
+function boxRunnerHome(env, platform) {
+  if (env.OMEGA_RUNNER_HOME) return env.OMEGA_RUNNER_HOME;
+  return platform === 'win32' ? defaultRunnerHome(platform, env) : null;
+}
+
 // realpath so /var/folders/… and its /private/var/… twin (macOS) compare equal;
 // a path that does not exist yet answers as itself.
 function safeRealpath(target) {
@@ -257,49 +270,37 @@ function safeRealpath(target) {
   }
 }
 
-// The refusal that makes 2026-09-04 impossible to repeat: a test process asked a
-// MUTATING box command to act on a surface that is not a scratch. It happened —
-// `runner install` from the suite, with no home of its own, tore the signing
-// box's runner down and registered 34 orgs — so this is a hard stop, not a warn.
-//
-// EVERY surface the command could reach is checked, and the refusal names the
-// one that is real. There are THREE:
-//   1. the passed `_home`,
-//   2. the module-level `RUNNER_HOME` — every subcommand honours a passed
-//      `_home` now, but the command module's `loadRunnerEnv({ home: RUNNER_HOME })`
-//      runs at REQUIRE time, so a process whose RUNNER_HOME is the box's already
-//      has the box's token and PIN in its environment and a scratch `_home`
-//      alone proves nothing,
-//   3. the Startup folder (`STARTUP_DIR`) — added after the SECOND incident,
-//      2026-09-04: the round-4 `uninstall` case ran with both homes scratch, and
-//      `uninstall` swept the REAL Startup folder anyway, deleting the box's three
-//      `omega-runner-*.cmd` shortcuts. A home scopes nothing machine-wide, so the
-//      folder needs its own scratch seam (`OMEGA_RUNNER_STARTUP_DIR`) and its own
-//      place in this check.
-//
-// It is checked before the platform gate: "a test may not touch this machine"
-// is true on every platform, and the box is the one machine where the platform
-// gate would have let it through.
-//
-// @param {string} verb - The subcommand, for the message.
-// @param {...string} surfaces - Every home + Startup folder this run could act on.
-function assertTestSafeRunnerHome(verb, ...surfaces) {
-  if (!isTestRun()) return;
+/**
+ * A hard stop for a test process asking a mutating box command to act on a
+ * surface that is not a scratch, naming the real one. Every surface counts:
+ * the passed `_home`, the module-level `RUNNER_HOME` (its `.env` is read at
+ * require time) and the Startup folder, which no home scopes. It runs before
+ * the platform gate, since a test may not touch this machine on any platform.
+ * @param {string} command - The command that was run (`runner install`, `sign-windows`), for the message; required.
+ * @param {...string} surfaces - Every home + Startup folder this run could act on.
+ */
+function assertTestSafeRunnerHome(command, ...surfaces) {
+  if (typeof command !== 'string' || command === '') {
+    throw new Error(`assertTestSafeRunnerHome needs the command that was run, for its refusal; got ${JSON.stringify(command)}.`);
+  }
 
-  const offender = surfaces.filter(Boolean).find((surface) => !isScratchRunnerHome(surface));
+  const offender = surfaces.filter(Boolean).find((surface) => !isTestSafeRunnerHome(surface));
   if (!offender) return;
 
   throw new Error(
-    `Refusing \`runner ${verb}\` against ${offender}: this process is a test run (OMEGA_ENVIRONMENT=testing), `
-    + 'and a test may only act on scratch surfaces — the runner home AND the Startup folder, each under a `.temp` directory or the OS temp dir. '
+    `Refusing \`${command}\` against ${offender}: this process is a test run (OMEGA_ENVIRONMENT=testing), `
+    + 'and a test may only act on scratch surfaces: the runner home AND the Startup folder, each under a `.temp` directory or the OS temp dir. '
     + 'Point OMEGA_RUNNER_HOME and OMEGA_RUNNER_STARTUP_DIR at scratch ones before the command module is required.',
   );
 }
 
 // Lay the template down when the box has no file yet. Returns true when written.
-function ensureRunnerEnvFile(home) {
+// Only the write is guarded: a test run on the box still reads the real file.
+// `command` is the one that was run, named by a refusal.
+function ensureRunnerEnvFile(home, command) {
   const file = runnerEnvFile(home);
   if (fs.existsSync(file)) return false;
+  assertTestSafeRunnerHome(command, home);
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(file, RUNNER_ENV_TEMPLATE);
   return true;
@@ -309,12 +310,13 @@ function ensureRunnerEnvFile(home) {
 // first line or `# KEY=""` placeholder takes the new line and later ones drop,
 // so dotenv reads the new value; a key the file never had is appended. Comments
 // and order survive, so the file stays the one a person reads.
-function writeRunnerEnvValues(home, values) {
+function writeRunnerEnvValues(home, values, command) {
+  assertTestSafeRunnerHome(command, home);
   // envLine is the one .env serializer; it refuses, naming the key, a value
   // dotenv would read back changed, before the file is touched.
   const lineFor = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, envLine(key, value)]));
 
-  ensureRunnerEnvFile(home);
+  ensureRunnerEnvFile(home, command);
   const file    = runnerEnvFile(home);
   const content = setEnvLines(fs.readFileSync(file, 'utf8'), lineFor);
   assertEnvReadsBack(content, values);
@@ -446,11 +448,12 @@ async function ensureRunnerConfig(options) {
     logger,
     interactive,
     prompt,
+    command,
   } = options || {};
   const root = home || env.OMEGA_RUNNER_HOME || defaultRunnerHome(undefined, env);
   const file = runnerEnvFile(root);
 
-  if (ensureRunnerEnvFile(root) && logger) {
+  if (ensureRunnerEnvFile(root, command) && logger) {
     logger.log(`Wrote ${file} — this box's signing configuration. It survives uninstall.`);
   }
   loadRunnerEnv({ home: root, env });
@@ -479,7 +482,7 @@ async function ensureRunnerConfig(options) {
       env[entry.key] = value;
       asked.push(entry.key);
     }
-    if (asked.length > 0) writeRunnerEnvValues(root, answers);
+    if (asked.length > 0) writeRunnerEnvValues(root, answers, command);
   }
 
   const still = missing();
@@ -556,11 +559,12 @@ async function reconfigureRunnerEnv(options) {
     discoverOrgs,
     registeredOrgs = [],
     requireTerminal = false,
+    command,
   } = options || {};
   const root = home || env.OMEGA_RUNNER_HOME || defaultRunnerHome(undefined, env);
   const file = runnerEnvFile(root);
 
-  if (ensureRunnerEnvFile(root) && logger) {
+  if (ensureRunnerEnvFile(root, command) && logger) {
     logger.log(`Wrote ${file} — this box's signing configuration. It survives uninstall.`);
   }
   loadRunnerEnv({ home: root, env });
@@ -621,7 +625,7 @@ async function reconfigureRunnerEnv(options) {
   // brings a file the pre-quoting code wrote up to the rule: the writer
   // serializes `KEY="value"` and is idempotent, so a walk of Enters rewrites
   // every line quoted without changing one value.
-  if (Object.keys(answers).length > 0) writeRunnerEnvValues(root, answers);
+  if (Object.keys(answers).length > 0) writeRunnerEnvValues(root, answers, command);
   if (empty.length > 0) throw missingKeysError(empty, file, true);
 
   const savedOrgs = parseRunnerOrgs(saved.OMEGA_RUNNER_ORGS);
@@ -635,7 +639,7 @@ async function reconfigureRunnerEnv(options) {
     const value = chosen.join(',');
     if (value !== (saved.OMEGA_RUNNER_ORGS || '')) {
       answers.OMEGA_RUNNER_ORGS = value;
-      writeRunnerEnvValues(root, { OMEGA_RUNNER_ORGS: value });
+      writeRunnerEnvValues(root, { OMEGA_RUNNER_ORGS: value }, command);
     }
     env.OMEGA_RUNNER_ORGS = value;
   }
@@ -649,6 +653,8 @@ module.exports = {
   runnerLogFile,
   isTestRun,
   isScratchRunnerHome,
+  isTestSafeRunnerHome,
+  boxRunnerHome,
   assertTestSafeRunnerHome,
   detectSigntool,
   loadRunnerEnv,

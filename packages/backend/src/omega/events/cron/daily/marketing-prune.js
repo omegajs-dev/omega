@@ -11,15 +11,16 @@
  * The stages: ../helpers/marketing-prune.js.
  */
 import { stageReengage, stagePrune, stageNewsletterPrune } from '../helpers/marketing-prune.js';
-import { marketingSwitchOn } from '../../../libraries/email/marketing-switch.js';
+import { marketingOn } from '@omega.js/config/env-when';
 
 export default async ({ ctx, omega }) => {
   if (new Date().getDate() !== 1) {
     return;
   }
 
-  if (!marketingSwitchOn(omega.config, 'prune')) {
-    ctx.log('Marketing prune: disabled (marketing.prune.enabled resolved false, the schema default is true)');
+  const pruneOn = marketingOn('prune');
+  if (!pruneOn(omega.config)) {
+    ctx.log(`Marketing prune: disabled (${pruneOn.path} resolved false, the schema default is true)`);
     return;
   }
 

@@ -21,7 +21,7 @@ outcome (the credential never gates a run).
 
 | Key | Meaning |
 |---|---|
-| `inbound.chat.providers.chatsy.enabled: false` (or `chatsy: false`) | Skip. |
+| `inbound.chat.providers.chatsy.enabled: false` (or `false` at `chatsy`, `providers`, `chat` or `inbound`) | Skip. |
 | `inbound.chat.providers.chatsy.agentId` | The agent. Missing → minted (below) or asked for. |
 | `inbound.chat.providers.chatsy.templateAgentId` | The shape donor for create-on-missing. |
 | `inbound.chat.providers.chatsy.plan` | The owner account's plan (`plan.id` required). |

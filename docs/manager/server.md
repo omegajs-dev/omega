@@ -22,7 +22,7 @@ drift.
 
 ## Config and credentials
 
-- `server.enabled: false` (or `server: false`) — skip.
+- `server.enabled: false` (or `server: false`): skip.
 - The entry id is `brand.id`.
 
 `SERVER_SERVICE_ACCOUNT` in the brand `.env` — a path to the company server's Firebase

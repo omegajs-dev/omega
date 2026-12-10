@@ -48,7 +48,7 @@ import pushid from 'pushid';
 import notification from '../../../libraries/notification.js';
 import { getNextFutureOccurrence } from '../../../libraries/email/constants.js';
 import { ensureRecurringCampaigns } from '../../../libraries/email/recurring-campaigns.js';
-import { marketingSwitchOn } from '../../../libraries/email/marketing-switch.js';
+import { marketingOn } from '@omega.js/config/env-when';
 // firebase-admin v13 dropped the admin.firestore.FieldValue static: import
 // the modular way (same pattern as admin/send-email.js).
 import { FieldValue } from 'firebase-admin/firestore';
@@ -60,7 +60,7 @@ export default async ({ ctx, omega }) => {
   const collection = admin.firestore().collection('marketing-campaigns');
 
   // --- Ensure the recurring campaigns: create the missing, put enforced fields back ---
-  if (marketingSwitchOn(omega.config, 'campaigns')) {
+  if (marketingOn('campaigns')(omega.config)) {
     const { created, enforced } = await ensureRecurringCampaigns(admin, omega.config);
 
     if (created.length || enforced.length) {
@@ -126,15 +126,16 @@ export default async ({ ctx, omega }) => {
     if (generator) {
       // The brand turned its newsletter off: a recurring one skips its occurrence
       // (the doc kept), a one-off has no next occurrence and fails
-      if (generator === 'newsletter' && !marketingSwitchOn(omega.config, 'newsletter')) {
+      const newsletterOn = marketingOn('newsletter');
+      if (generator === 'newsletter' && !newsletterOn(omega.config)) {
         if (!recurrence) {
-          await failCampaign(doc, ctx, campaignId, 'The newsletter is off (marketing.newsletter.enabled is false)');
+          await failCampaign(doc, ctx, campaignId, `The newsletter is off (${newsletterOn.path} is false)`);
           return;
         }
 
         const nextSendAt = await advanceOccurrence(doc, data, now);
 
-        ctx.log(`Newsletter is off (marketing.newsletter.enabled: false) on ${campaignId}, skipping to next occurrence: ${moment.unix(nextSendAt).toISOString()}`);
+        ctx.log(`Newsletter is off (${newsletterOn.path}: false) on ${campaignId}, skipping to next occurrence: ${moment.unix(nextSendAt).toISOString()}`);
         return;
       }
 

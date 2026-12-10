@@ -17,17 +17,16 @@
  * It runs before the delivery lane: the keys must be in the brand .env before
  * a target's runtime env composes from it.
  */
+const { onUnlessOff } = require('@omega.js/config/env-when');
+
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('ai.enabled'),
   setup: async (context) => {
-    if (context.brandConfig.ai?.enabled === false) {
-      return { skip: true, reason: 'ai.enabled = false' };
-    }
-
     const gate = await requestServiceInput(context, serviceInputSpec('ai'));
     if (gate) return gate;
 

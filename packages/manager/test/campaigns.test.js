@@ -314,6 +314,12 @@ describe('campaigns', () => {
     assert.match(result.reason, /marketing\.campaigns\.enabled/);
   });
 
+  test('campaigns: marketing.campaigns = false skips the service', async (t) => {
+    const result = await runService(t, { ...brandConfig(), marketing: { campaigns: false } }, { sendgrid: fakeSendgrid() });
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /marketing\.campaigns\.enabled/);
+  });
+
   test('campaigns: a different campaigns provider skips the service', async (t) => {
     const result = await runService(t, brandConfig({ campaigns: { providers: { other: {} } } }), { sendgrid: fakeSendgrid() });
     assert.strictEqual(result.status, 'skipped');

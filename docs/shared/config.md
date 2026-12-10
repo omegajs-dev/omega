@@ -795,6 +795,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
   |---|---|
   | `holds(path)` | the config path holds a value |
   | `onUnlessOff(path)` | the switch is not `false`, at the path or any section above it: absent means on |
+  | `marketingOn(key)` | `onUnlessOff('marketing.<key>.enabled')`: the one read of a marketing switch (`campaigns`, `newsletter`, `prune`) for the env schema, the manager and the backend |
   | `chosen(path, name)` | the provider is the chosen one: a `providers` map picks by presence, a plain value by equality (`chosen('monitoring.providers', 'sentry')`) |
   | `hasTarget(...types)` | the brand declares a target of one of those types |
   | `ships(platform, format)` | a desktop target ships the format: on by default, so it holds until `platforms.<platform>` or `platforms.<platform>.formats.<format>` is `false`, judged per target view |

@@ -16,6 +16,7 @@
  * monitoring.providers.sentry.org.
  */
 const { chosenProvider } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -24,12 +25,10 @@ const { SentryAPI } = require('./lib/sentry-api.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('monitoring.enabled'),
   setup: async (context) => {
     const monitoring = context.brandConfig.monitoring;
 
-    if (monitoring === false || monitoring?.enabled === false) {
-      return { skip: true, reason: 'monitoring disabled' };
-    }
     if (!monitoring) {
       return { skip: true, reason: 'no monitoring config' };
     }

@@ -113,7 +113,7 @@ npx omega test --layer=boot
 npx omega test --layer=boot --reporter=json
 ```
 
-The booted app's own stdout lines pass through to the run's output as they come. Its silence is budgeted: a boot that writes no harness line for 60s (`OMEGA_TEST_BOOT_TIMEOUT_MS` overrides) fails every case it has not reported, naming the last line of its `logs/runtime.log`, and the child is ended.
+The booted app's own stdout lines pass through to the run's output as they come. After 60s with no harness line (`OMEGA_TEST_BOOT_TIMEOUT_MS` overrides) the child is ended. A case still waiting fails, on a red line naming the last `logs/runtime.log` line; with every case reported, one gray line says the app went idle, and nothing fails.
 
 ## Isolated build output
 

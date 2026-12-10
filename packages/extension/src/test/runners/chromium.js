@@ -12,8 +12,8 @@ const chalk = require('chalk').default;
 const { serializeSuite, specKey } = require('@omega.js/devkit/test/serialize');
 const { EVENT_PREFIX, parseEventLine, reportEvery, createEventTracker } = require('@omega.js/devkit/test/events');
 const { evaluateHeld } = require('@omega.js/devkit/test/page-call');
-const { attachLiveWorker, whileWorkerLive } = require('./service-worker.js');
-const { loadPuppeteer, launchChrome, waitForTarget } = require('./helpers.js');
+const { attachLiveWorker, whileWorkerLive, consoleText, SW_LIVE_TIMEOUT_MS } = require('./service-worker.js');
+const { loadPuppeteer, launchChrome, closeChrome, waitForTarget, evaluationError } = require('./helpers.js');
 
 // The two engine files a payload inlines; both stand alone, with no `require` call.
 const RUN_CASE_SRC = fs.readFileSync(require.resolve('@omega.js/devkit/test/run-case'), 'utf8');
@@ -21,14 +21,9 @@ const EXPECT_SRC = fs.readFileSync(require.resolve('@omega.js/devkit/test/expect
 
 const HARNESS_DIR = path.join(__dirname, '..', 'harness', 'extension');
 
-// How long a background suite waits for a live worker before failing by name.
-const SW_LIVE_TIMEOUT_MS = 10000;
-
 const literal = (value) => (value === undefined ? 'undefined' : JSON.stringify(value));
 // A body spliced in as a literal function: an MV3 worker refuses every runtime compile (`eval`, `new Function`).
 const fnLiteral = (source) => (source === undefined ? 'undefined' : `async (ctx) => {\n${source}\n}`);
-// The error a payload threw or rejected with in the worker or the page, by its own text.
-const payloadError = (exceptionDetails) => new Error((exceptionDetails.exception && exceptionDetails.exception.description) || exceptionDetails.text);
 
 /**
  * The script one suite runs as inside a worker or a page: devkit's engine
@@ -112,7 +107,7 @@ async function runAppSuite(suite, { layer, report, evaluate }) {
 function inWorker(browser, extId) {
   return async (payload, onLine) => {
     const session = await attachLiveWorker(browser, extId, SW_LIVE_TIMEOUT_MS);
-    const onConsole = (evt) => onLine(evt.args.map((a) => (a.value !== undefined ? String(a.value) : (a.description || ''))).join(' '), `sw:${evt.type}`);
+    const onConsole = (evt) => onLine(consoleText(evt.args), `sw:${evt.type}`);
     session.on('Runtime.consoleAPICalled', onConsole);
     // One crash race for the suite, run by every command: a crashed worker answers
     // nothing more, so a command sent after the crash (the handle's release) fails at once.
@@ -124,7 +119,7 @@ function inWorker(browser, extId) {
       await send('Runtime.discardConsoleEntries');
       await send('Runtime.enable');
       const { exceptionDetails } = await evaluateHeld(send, { expression: payload });
-      if (exceptionDetails) throw payloadError(exceptionDetails);
+      if (exceptionDetails) throw evaluationError(exceptionDetails);
     } finally {
       suiteDone();
       session.off('Runtime.consoleAPICalled', onConsole);
@@ -151,7 +146,7 @@ function inPage(browser, url) {
       const session = await page.createCDPSession();
       try {
         const { exceptionDetails } = await evaluateHeld((method, params) => session.send(method, params), { expression: payload, userGesture: true });
-        if (exceptionDetails) throw payloadError(exceptionDetails);
+        if (exceptionDetails) throw evaluationError(exceptionDetails);
       } finally {
         // A page the browser already lost took its session with it.
         await session.detach().catch(() => {});
@@ -174,7 +169,7 @@ async function launchHarness(puppeteer) {
   const browser = await launchChrome(puppeteer, HARNESS_DIR);
   const swTarget = await waitForTarget(browser, (t) => t.type() === 'service_worker' && t.url().includes('background.js'), 5000);
   if (!swTarget) {
-    await browser.close();
+    await closeChrome(browser);
     throw new Error('the harness service worker never came up');
   }
   return { browser, extId: swTarget.url().split('/')[2] };
@@ -196,7 +191,7 @@ async function releaseHarness() {
   if (held.users > 0) return;
   harness = null;
   const { browser } = await held.ready;
-  await browser.close();
+  await closeChrome(browser);
 }
 
 /**

@@ -38,8 +38,9 @@ npx omega test      # production build, then ONE run of the kit's runner (workki
                     #   node:assert/strict, a process each, side by side; test/_init.js
                     #   setup first; every verb scaffolds test/README.md, smoke.test.js
                     #   and the _init.js hook
-                    #   [paths] --filter=<text> --lane --extended; logs/test.log holds the
-                    #   run; a scope word (framework:, web:, full:) is refused
+                    #   [paths] --filter=<text> --extended; logs/test.log holds the
+                    #   run; a scope word (framework:, web:, full:) and every --lane
+                    #   are refused, since web owns no lane
                     #   (docs/web/test-framework.md in the Omega repo)
 npx omega deploy    # THE publish verb (D13): sync (push triggers nothing) → dispatch
                     #   build.yml so CI builds + publishes; --dry-run prints the exact

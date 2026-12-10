@@ -61,10 +61,11 @@ function reportEvery(cases, report, outcome) {
 /**
  * The case events of one app run, as its driver reads them: each event goes to
  * `report` and its id into `reported`, and the first malformed line (`id: null`)
- * is kept. `settle(cases, error)` fails every case still unreported with `error`,
- * else with the kept malformed error; with neither, the runner's ended check fails them.
+ * is kept. `unreported(cases)` is the cases with no event yet. `settle(cases, error)`
+ * fails every one of them with `error`, else with the kept malformed error; with
+ * neither, the runner's ended check fails them.
  * @param {Function} report - The runner's `report(event)`.
- * @returns {{reported: Set<string>, onEvent: Function, settle: Function}} The tracker.
+ * @returns {{reported: Set<string>, onEvent: Function, unreported: Function, settle: Function}} The tracker.
  */
 function createEventTracker(report) {
   const reported = new Set();
@@ -79,10 +80,13 @@ function createEventTracker(report) {
       reported.add(event.id);
       report(event);
     },
+    unreported(cases) {
+      return cases.filter((caseDef) => !reported.has(caseDef.id));
+    },
     settle(cases, error) {
       const cause = error || malformed;
       if (!cause) return;
-      reportEvery(cases.filter((caseDef) => !reported.has(caseDef.id)), report, { status: 'fail', error: cause });
+      reportEvery(this.unreported(cases), report, { status: 'fail', error: cause });
     },
   };
 }

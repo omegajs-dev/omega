@@ -22,7 +22,7 @@ marketing lanes (`campaigns`, `newsletter`).
 
 | Key | Meaning |
 |---|---|
-| `inbound.email.providers.replyify.enabled: false` (or `replyify: false`) | Skip. |
+| `inbound.email.providers.replyify.enabled: false` (or `false` at `replyify`, `providers`, `email` or `inbound`) | Skip. |
 | `inbound.email.providers.replyify.agentId` | The agent. Missing → minted or asked for. |
 | `inbound.email.providers.replyify.templateAgentId` | The shape donor for create-on-missing. |
 | `inbound.email.providers.replyify.plan` | The owner account's plan. |

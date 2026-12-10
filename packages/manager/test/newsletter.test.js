@@ -161,6 +161,12 @@ describe('newsletter', () => {
     assert.match(result.reason, /marketing\.newsletter\.enabled/);
   });
 
+  test('newsletter: marketing.newsletter = false skips the service', async (t) => {
+    const result = await runService(t, { ...brandConfig(), marketing: { newsletter: false } }, { beehiiv: fakeBeehiiv() });
+    assert.strictEqual(result.status, 'skipped');
+    assert.match(result.reason, /marketing\.newsletter\.enabled/);
+  });
+
   test('newsletter: a different newsletter provider skips the service', async (t) => {
     const result = await runService(t, brandConfig({ newsletter: { providers: { other: {} } } }), { beehiiv: fakeBeehiiv() });
     assert.strictEqual(result.status, 'skipped');

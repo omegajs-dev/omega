@@ -21,6 +21,7 @@ const { mintPersonaToken } = require('../../scripts/roster-persona');
 const ROOT = path.join(__dirname, '..', '..');
 const DESKTOP = path.join(ROOT, 'packages', 'desktop');
 const DESKTOP_DIST = path.join(DESKTOP, 'dist');
+const DESKTOP_RUNNERS = path.join(DESKTOP_DIST, 'test', 'runners');
 const FIXTURE = path.join(DESKTOP, 'src', 'test', 'fixtures', 'consumer-app');
 // The staged app lives INSIDE packages/desktop on purpose: the fixture resolves
 // gulp/esbuild/firebase through the upward node_modules walk, which only reaches
@@ -173,8 +174,10 @@ const bootSpec = {
         env.OMEGA_TEST_KEEP_USERDATA = '1';
         const log = require('fs').openSync(process.env.OMEGA_E2E_SECOND_INSTANCE_LOG, 'w');
         // The duplicate must boot the SAME app the primary booted: the staged
-        // test root, not the project root, whose dist/ is gone by then.
-        const child = spawn(process.env.OMEGA_E2E_ELECTRON_BIN, [appRoot, url], {
+        // test root, not the project root, whose dist/ is gone by then. Its args come
+        // from the drivers' own helper, so a Linux CI run gets the same --no-sandbox.
+        const { electronArgs } = require(process.env.OMEGA_E2E_APP_CHILD);
+        const child = spawn(process.env.OMEGA_E2E_ELECTRON_BIN, [...electronArgs(appRoot, { env }), url], {
           cwd: appRoot,
           env,
           stdio: ['ignore', log, log],
@@ -286,7 +289,7 @@ module.exports = defineCases({
       ctx.skip(`${error.message} (install it with \`npm install\` at the monorepo root)`);
     }
 
-    const bootRunnerPath = path.join(DESKTOP_DIST, 'test', 'runners', 'boot.js');
+    const bootRunnerPath = path.join(DESKTOP_RUNNERS, 'boot.js');
     if (!fs.existsSync(bootRunnerPath)) {
       ctx.skip(`@omega.js/desktop has no dist at ${path.relative(ROOT, DESKTOP_DIST)} (build it with \`npm run prepare -w @omega.js/desktop\`)`);
     }
@@ -356,6 +359,7 @@ module.exports = defineCases({
           OMEGA_E2E_UID:            signIn.uid,
           OMEGA_E2E_EMAIL:          signIn.email,
           OMEGA_E2E_ELECTRON_BIN:   electronBin,
+          OMEGA_E2E_APP_CHILD:      path.join(DESKTOP_RUNNERS, 'app-child.js'),
           OMEGA_E2E_SECOND_INSTANCE_LOG: path.join(LOG_DIR, 'second-instance.log'),
         });
         delete process.env.OMEGA_HTTPS_PORT;

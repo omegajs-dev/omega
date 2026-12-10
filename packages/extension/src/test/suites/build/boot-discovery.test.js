@@ -9,9 +9,9 @@ const os   = require('os');
 const defineCases = require('@omega.js/devkit/test/define-cases');
 const { withEnv } = require('@omega.js/devkit/test/with-env');
 const { normalizeSpec } = require('@omega.js/devkit/test/run-case');
+const { driveLane } = require('../../utils/drive-lane.js');
 
 const BOOT_RUNNER = path.join(__dirname, '..', '..', 'runners', 'boot.js');
-const VERB = path.join(__dirname, '..', '..', '..', 'commands', 'test.js');
 
 // Two boot cases, so "every case" means more than one.
 const PROBE = {
@@ -49,23 +49,9 @@ function stageConsumer(manifests) {
 // each case clears both boot env vars so it sees only what it staged.
 const CLEARED = { OMEGA_TEST_BOOT_PROJECT: undefined, OMEGA_TEST_BOOT_DIR: undefined };
 
-// The verb's boot driver, started on `projectRoot` with the probe suite; resolves to the events it reported.
-async function driveBoot(driver, projectRoot) {
-  const suite = normalizeSpec(PROBE, { file: path.join(projectRoot, 'probe.test.js') });
-  const events = [];
-  const handle = await driver.start({ projectRoot, options: {}, suites: [suite], hooks: [], report: (event) => { events.push(event); } });
-  try {
-    await handle.finished;
-  } finally {
-    await handle.stop();
-  }
-  return events;
-}
-
-// The consumer config's boot driver, read before a case moves the boot env.
-function bootDriver(projectRoot) {
-  const { runnerConfig } = require(VERB);
-  return runnerConfig({ projectRoot, selfTest: false }).drivers.boot;
+// The verb's boot driver, run on `projectRoot` with the probe suite under `env`; resolves to the events it reported.
+function driveProbe(projectRoot, env) {
+  return driveLane('boot', projectRoot, [normalizeSpec(PROBE, { file: path.join(projectRoot, 'probe.test.js') })], env);
 }
 
 module.exports = defineCases({
@@ -78,20 +64,20 @@ module.exports = defineCases({
       run: async (ctx) => {
         const { resolveBootDir } = require(BOOT_RUNNER);
         const tmp = stageConsumer({ dist: JSON5_MANIFEST });
-        const driver = bootDriver(tmp);
+        const env = { ...CLEARED, OMEGA_TEST_BOOT_PROJECT: tmp };
 
         try {
-          await withEnv({ ...CLEARED, OMEGA_TEST_BOOT_PROJECT: tmp }, async () => {
+          await withEnv(env, async () => {
             const discovery = resolveBootDir(tmp);
             ctx.expect(discovery.dir).toBe(null);
             // The JSON5 copy is REPORTED, so the skip can say why it was passed over
             ctx.expect(discovery.rejected.length).toBe(1);
             ctx.expect(discovery.rejected[0].dir).toBe(path.join(tmp, 'dist'));
-
-            const events = await driveBoot(driver, tmp);
-            ctx.expect(events.map((event) => event.status)).toEqual(['skip', 'skip']);
-            for (const event of events) ctx.expect(event.reason).toContain('npm run build');
           });
+
+          const events = await driveProbe(tmp, env);
+          ctx.expect(events.map((event) => event.status)).toEqual(['skip', 'skip']);
+          for (const event of events) ctx.expect(event.reason).toContain('npm run build');
         } finally {
           fs.rmSync(tmp, { recursive: true, force: true });
         }
@@ -122,20 +108,20 @@ module.exports = defineCases({
       run: async (ctx) => {
         const { resolveBootDir } = require(BOOT_RUNNER);
         const tmp = stageConsumer({ dist: JSON5_MANIFEST });
-        const driver = bootDriver(tmp);
+        const env = { ...CLEARED, OMEGA_TEST_BOOT_PROJECT: tmp, OMEGA_TEST_BOOT_DIR: path.join(tmp, 'dist') };
 
         try {
-          await withEnv({ ...CLEARED, OMEGA_TEST_BOOT_PROJECT: tmp, OMEGA_TEST_BOOT_DIR: path.join(tmp, 'dist') }, async () => {
+          await withEnv(env, async () => {
             const discovery = resolveBootDir(tmp);
             ctx.expect(discovery.dir).toBe(null);
-            // The caller named this directory — a manifest Chrome cannot parse
+            // The caller named this directory: a manifest Chrome cannot parse
             // there is an error, never a candidate to walk past
             ctx.expect(discovery.error).toBeInstanceOf(Error);
-
-            const events = await driveBoot(driver, tmp);
-            ctx.expect(events.map((event) => event.status)).toEqual(['fail', 'fail']);
-            for (const event of events) ctx.expect(event.error.message).toContain(path.join('dist', 'manifest.json'));
           });
+
+          const events = await driveProbe(tmp, env);
+          ctx.expect(events.map((event) => event.status)).toEqual(['fail', 'fail']);
+          for (const event of events) ctx.expect(event.error.message).toContain(path.join('dist', 'manifest.json'));
         } finally {
           fs.rmSync(tmp, { recursive: true, force: true });
         }

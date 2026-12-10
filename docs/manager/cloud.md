@@ -27,7 +27,7 @@ everything that depends on a backend.
 
 ## Config
 
-- `cloud.enabled: false` — skip.
+- `cloud.enabled: false` (or `cloud: false`): skip.
 - `brand.url`: none skips the service, and so does one on a default Pages host (`*.github.io`,
   the address an unset `brand.url` resolves to, [config.md](../shared/config.md)), with
   `brand.url is the hosting provider's default address (<host>): no domain to manage`: authDomain and `api.<domain>` need a domain

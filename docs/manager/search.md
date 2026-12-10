@@ -26,7 +26,7 @@ association points at).
 
 | Key | Meaning |
 |---|---|
-| `search.providers.searchConsole.enabled: false` | Skip the service. |
+| `search.providers.searchConsole.enabled: false` (or `false` at `searchConsole`, `providers` or `search`) | Skip the service. |
 | `search.providers.searchConsole.sitemapPaths` | Paths to submit (default `/sitemap.xml`). |
 | `search.providers.searchConsole.submitSitemap: false` | Turn sitemap submission off. |
 | `search.providers.searchConsole.gaLinked` | The one-time GA-association confirm. |

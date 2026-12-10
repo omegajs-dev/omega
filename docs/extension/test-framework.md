@@ -103,7 +103,9 @@ TEST_EXTENDED_MODE=true npx omega test build/config
 
 With no `--layer`, every row runs in that order.
 
-Each background suite attaches the harness's LIVE service worker afresh, releasing a restarted worker's start pause and probing `chrome.runtime.id` first, so a worker that is gone fails that suite as `service worker for <id> is not active` instead of an undefined `chrome.runtime` read. A worker that dies mid-suite fails that suite's unreported cases with the same message the moment Chrome reports it crashed, instead of waiting out the case timeout.
+- Each background suite attaches the harness's LIVE service worker afresh, releasing a restarted worker's start pause and probing `chrome.runtime.id` first, so a worker that is gone fails that suite as `service worker for <id> is not active` instead of an undefined `chrome.runtime` read.
+- A worker that dies mid-suite fails that suite's unreported cases with the same message the moment Chrome reports it crashed, instead of waiting out the case timeout.
+- A boot case attaches the same way, at each `ctx.extension.worker()` call ([test-boot-layer.md](test-boot-layer.md#the-boot-ctx)).
 
 ## NEVER mock — test against the real harness
 
@@ -290,6 +292,7 @@ The layer adds its own:
 - `view`: `ctx.page` is the harness page's `window`.
 - `boot`: `ctx.extension` (the loaded extension) and `ctx.page`, a fresh Puppeteer page per case, closed once the case reports. A suite that declares `view: '<name>'` runs inside that built view instead, where `ctx.page` is its `window`. See [test-boot-layer.md](test-boot-layer.md).
   - `ctx.callPage(fn, ...args)` runs `fn` in `ctx.page` with its arguments, as `page.evaluate` does, and answers its value; a page promise a case awaits goes through it, never a bare `page.evaluate` (why: [devkit/index.md](../devkit/index.md#test-modules-srctest)).
+  - `ctx.extension.worker()` attaches the live service worker at the call and answers a CDP session; the door's `evaluateInWorker(session, ctx.extension.id, expression)` reads one value through it, awaiting a promise-valued expression.
 
 A `background`, `view` or built-view case runs INSIDE the worker or the page, so it also reaches the page through its globals (`document`, `window`, `chrome`).
 
@@ -441,7 +444,7 @@ For the boot layer's own cases (`run(ctx)` with `ctx.extension` and a Puppeteer 
 
 MV3 service workers have a strict CSP that forbids `eval` / `new Function` / `new AsyncFunction`. So a case body can never be rebuilt from a string inside the worker.
 
-Instead each suite travels as ONE payload, built in the runner: the source text of devkit's `run-case.js` and `expect.js` (the same engine and assertions the build layer runs), then the suite as `@omega.js/devkit/test/serialize` writes it (`serializeSuite`: every body as its text), each body spliced in as a literal `async (ctx) => { ... }`. The payload is evaluated once, by CDP `Runtime.evaluate` (exempt from the page CSP) on the worker's session or the page's own, through devkit's `evaluateHeld` ([devkit/index.md](../devkit/index.md#test-modules-srctest)), and runs the suite through devkit's `runSuite`; each case reports as one console line, the envelope of `@omega.js/devkit/test/events` (its `EVENT_PREFIX` plus the event's JSON, the prefix handed in from the runner, never typed in the payload). The driver reads each line back through that module's `createEventTracker(report)`, which returns `{ reported, onEvent(event), settle(cases, error?) }`: `onEvent` hands a parsed event to the runner by case id, and `settle` runs once the suite has. A load or harness failure fails every case of that suite not yet reported; so does a malformed envelope line (a prefixed line whose rest is not JSON), failing those cases with its parse error.
+Instead each suite travels as ONE payload, built in the runner: the source text of devkit's `run-case.js` and `expect.js` (the same engine and assertions the build layer runs), then the suite as `@omega.js/devkit/test/serialize` writes it (`serializeSuite`: every body as its text), each body spliced in as a literal `async (ctx) => { ... }`. The payload is evaluated once, by CDP `Runtime.evaluate` (exempt from the page CSP) on the worker's session or the page's own, through devkit's `evaluateHeld` ([devkit/index.md](../devkit/index.md#test-modules-srctest)), and runs the suite through devkit's `runSuite`; each case reports as one console line, the envelope of `@omega.js/devkit/test/events` (its `EVENT_PREFIX` plus the event's JSON, the prefix handed in from the runner, never typed in the payload). The driver reads each line back through that module's `createEventTracker(report)`, which returns `{ reported, onEvent(event), unreported(cases), settle(cases, error?) }`: `onEvent` hands a parsed event to the runner by case id, `unreported` lists the cases with no report yet, and `settle` runs once the suite has. A load or harness failure fails every case of that suite not yet reported; so does a malformed envelope line (a prefixed line whose rest is not JSON), failing those cases with its parse error.
 
 You don't have to think about this (write tests in normal JS), but it's why test bodies must be **self-contained**: they can't close over their file's module scope. A body takes `ctx` (or nothing) and uses `ctx` and the browser globals (`chrome`, `document`, `window`) only; a body that cannot travel (a parameter other than `ctx`, a bound or native function) fails its case naming the file.
 

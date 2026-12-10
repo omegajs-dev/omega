@@ -31,7 +31,7 @@ Fields and segments `@omega.js/backend` does not own are never touched.
 
 | Key | Meaning |
 |---|---|
-| `marketing.newsletter.enabled: false` | Skip. |
+| `marketing.newsletter.enabled: false` (or `marketing.newsletter: false`) | Skip. |
 | `marketing.newsletter.providers.beehiiv` | The vendor is a KEY under `providers`: no entry, no service. The service runs only for the provider whose row serves the `newsletter` role (`emailProviderForRole('newsletter')` in `@omega.js/config`), and its field and segment views take that row's id. |
 | `marketing.newsletter.providers.beehiiv.publicationId` | The publication; written back when resolved. |
 | `company.id` | Whose backend the webhook points at: the RESOLVED `company.url`, which is this brand's own url when it names no company ([#677](https://github.com/Omega-JS-Stack/omega/issues/677)). |

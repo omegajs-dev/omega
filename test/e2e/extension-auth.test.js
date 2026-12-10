@@ -29,7 +29,7 @@ const EXTENSION_DIR = path.join(LOG_DIR, 'extension');
 // The snapshot is the ONE `build.js` at the artifact's root, so this lane reads
 // it back the way a browser does: by running the file.
 const { readBakedBuildJson } = require(path.join(ROOT, 'packages', 'extension', 'src', 'gulp', 'tasks', 'utils', 'build-json.js'));
-const { attachLiveWorker } = require(path.join(ROOT, 'packages', 'extension', 'src', 'test', 'runners', 'service-worker.js'));
+const { attachLiveWorker, whileWorkerLive, evaluateInWorker, consoleText } = require(path.join(ROOT, 'packages', 'extension', 'src', 'test', 'runners', 'service-worker.js'));
 const { whileLive } = require('@omega.js/devkit/cdp-live');
 const { callPage } = require('@omega.js/devkit/test/e2e-harness');
 
@@ -140,9 +140,11 @@ module.exports = defineCases({
   },
 
   async cleanup(ctx) {
-    const { browser, emulator, swConsole, pageConsole } = ctx.state;
+    const { browser, emulator, swConsole, pageConsole, swSession } = ctx.state;
     // A skipped lane collected nothing, so it writes no logs.
     if (!swConsole) return;
+    // A worker Chrome stopped took its session with it.
+    if (swSession) await swSession.detach().catch(() => {});
     if (browser) {
       await browser.close().catch(() => {});
     }
@@ -262,11 +264,12 @@ module.exports = defineCases({
         );
         state.extensionId = swTarget.url().split('/')[2];
 
-        const worker = await swTarget.worker();
-        if (!worker) {
-          throw new Error('could not attach to the background service worker');
-        }
-        worker.on('console', (message) => state.swConsole.push(`[${message.type()}] ${message.text()}`));
+        // The live worker, not the target's handle, which a restart leaves stale.
+        // Its console feeds sw.log until Chrome stops this worker; enabling replays its boot lines.
+        const live = await attachLiveWorker(state.browser, state.extensionId, WORKER_ATTACH_TIMEOUT);
+        state.swSession = live;
+        live.on('Runtime.consoleAPICalled', ({ type, args }) => state.swConsole.push(`[${type}] ${consoleText(args)}`));
+        await whileWorkerLive(live, state.extensionId, live.send('Runtime.enable'));
         console.log(`    extension ${state.extensionId}`);
       },
     },
@@ -421,8 +424,8 @@ module.exports = defineCases({
         await control.detach().catch(() => {});
 
         // The message wakes a fresh worker, which restores its session before
-        // answering. The lane's console client from boot pauses the new worker on
-        // start, so attaching it live releases that pause.
+        // answering. A restarted worker can pause on start under the debugger,
+        // so attaching it live releases that pause.
         const answer = askBackground(state.sender, 'notes:count').catch((error) => ({ error: error.message }));
         const live = await attachLiveWorker(state.browser, state.extensionId, WORKER_ATTACH_TIMEOUT);
         await live.detach().catch(() => {});
@@ -447,13 +450,11 @@ module.exports = defineCases({
         const held = new Promise((resolve) => live.on('Runtime.consoleAPICalled', ({ args }) => {
           if (args[0]?.value === 'e2e:held') resolve();
         }));
-        await live.send('Runtime.evaluate', {
-          expression: `chrome.runtime.onMessage.addListener((message) => {
-            if (message.command !== 'e2e:hold') return undefined;
-            console.log('e2e:held');
-            return true;
-          })`,
-        });
+        await evaluateInWorker(live, state.extensionId, `chrome.runtime.onMessage.addListener((message) => {
+          if (message.command !== 'e2e:hold') return undefined;
+          console.log('e2e:held');
+          return true;
+        })`);
 
         const page = await state.browser.newPage();
         await page.goto(`chrome-extension://${state.extensionId}/manifest.json`);

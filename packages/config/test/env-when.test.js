@@ -7,7 +7,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { holds, onUnlessOff, chosen, hasTarget, realProject, ships, signsWith, all, any } = require('../src/env-when.js');
+const { holds, onUnlessOff, marketingOn, chosen, hasTarget, realProject, ships, signsWith, all, any } = require('../src/env-when.js');
 
 const DESKTOP = { targets: { desktop: { type: 'desktop' } } };
 
@@ -83,6 +83,18 @@ describe('env-when', () => {
     assert.strictEqual(rule({}), true, 'a config that says nothing has the feature on');
     assert.strictEqual(rule({ captcha: { providers: { recaptcha: { enabled: true } } } }), true);
     assert.strictEqual(rule({ captcha: { providers: { recaptcha: { enabled: false } } } }), false);
+  });
+
+  test('marketingOn(key): the marketing.<key>.enabled switch, on when absent, off at the switch or any section above it', () => {
+    const rule = marketingOn('newsletter');
+
+    assert.strictEqual(rule.path, 'marketing.newsletter.enabled');
+    assert.strictEqual(rule({}), true, 'a config that says nothing has the switch on');
+    assert.strictEqual(rule({ marketing: { newsletter: { enabled: true } } }), true);
+    assert.strictEqual(rule({ marketing: { newsletter: { enabled: false } } }), false, 'enabled: false reads off');
+    assert.strictEqual(rule({ marketing: { newsletter: false } }), false, 'marketing.newsletter: false reads off');
+    assert.strictEqual(rule({ marketing: false }), false, 'marketing: false reads off');
+    assert.strictEqual(rule({ marketing: { campaigns: { enabled: false } } }), true, 'another key off leaves this one on');
   });
 
   test('chosen(path, name): holds only when the path names that provider', () => {

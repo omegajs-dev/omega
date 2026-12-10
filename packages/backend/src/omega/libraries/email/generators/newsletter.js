@@ -20,7 +20,6 @@
  * marketing library can either send the HTML directly (contentHtml) or fall back to
  * the markdown pipeline (content) if needed.
  */
-const fetch = require('wonderful-fetch');
 const powertools = require('node-powertools');
 
 const { filterSources } = require('./lib/filter.js');
@@ -40,10 +39,10 @@ function resolveSectionImageFn(newsletterConfig) {
 }
 const { renderMarkdown } = require('./lib/markdown-renderer.js');
 const { escapeHtml, safeUrl, senderFrom } = require('../constants.js');
-const { uploadAssets, USE_CDN_URLS, REPO_OWNER, REPO_NAME, RAW_BASE } = require('./lib/image-host.js');
+const { uploadAssets, USE_CDN_URLS, REPO_OWNER, REPO_NAME } = require('./lib/image-host.js');
 const { buildPublicConfig } = require('../../../routes/brand/public-config.js');
 const { writeArticle, publishArticle } = require('../../../libraries/content/ghostii.js');
-const { trackContentSource, contentSourceHash, resolveSources } = require('../../../libraries/content/source-resolver.js');
+const { trackContentSource, resolveSources } = require('../../../libraries/content/source-resolver.js');
 
 /**
  * Generate newsletter content from parent server sources.
@@ -78,7 +77,7 @@ async function generate(omega, ctx, settings, opts = {}) {
     return null;
   }
 
-  // The newsletter switch is the caller's gate (the campaign cron reads it through marketingSwitchOn)
+  // The newsletter switch is the caller's gate (the campaign cron reads it through config's marketingOn)
   const rawContent = omega.config?.marketing?.newsletter?.content;
 
   if (!rawContent) {

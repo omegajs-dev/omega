@@ -124,7 +124,7 @@
  * missingEnvKeys (env-needs.js) is the ONE reader of all three.
  */
 const { randomBytes, randomUUID } = require('node:crypto');
-const { holds, onUnlessOff, chosen, hasTarget, ships, signsWith, realProject, all, asks } = require('./env-when.js');
+const { holds, onUnlessOff, marketingOn, chosen, hasTarget, ships, signsWith, realProject, all, asks } = require('./env-when.js');
 const { ENV_GROUPS, envFileGroups } = require('./env-groups.js');
 
 // The three ways a key reaches a target (#627) — see the header.
@@ -143,8 +143,8 @@ const GOOGLE_ASKS = asks({
   search: onUnlessOff('search.providers.searchConsole.enabled'),
   advertising: holds('advertising.providers.adsense.client'),
 });
-const CAMPAIGNS_ON = all(onUnlessOff('marketing.campaigns.enabled'), chosen('marketing.campaigns.providers', require('./email-providers.js').emailProviderForRole('campaigns').id));
-const NEWSLETTER_ON = all(onUnlessOff('marketing.newsletter.enabled'), chosen('marketing.newsletter.providers', require('./email-providers.js').emailProviderForRole('newsletter').id));
+const CAMPAIGNS_ON = all(marketingOn('campaigns'), chosen('marketing.campaigns.providers', require('./email-providers.js').emailProviderForRole('campaigns').id));
+const NEWSLETTER_ON = all(marketingOn('newsletter'), chosen('marketing.newsletter.providers', require('./email-providers.js').emailProviderForRole('newsletter').id));
 const APPLE_ASK = asks({ certificates: all(onUnlessOff('certificates.enabled'), hasTarget('desktop', 'mobile')) });
 const APPLE_SIGNING = holds('certificates.providers.apple');
 const GA4_STREAM = holds('analytics.providers.google.id');

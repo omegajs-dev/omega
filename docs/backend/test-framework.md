@@ -88,7 +88,7 @@ npx omega test
    - the [persona seed](#test-data-cleanup--at-the-start-of-every-run) and the accounts' rules roles;
    - the [connect trap](#the-connect-trap), then each `test/_init.js` `setup()` once ([below](#test_initjs--pre-test-lifecycle-hook)).
    - A custom-server backend skips the health check and the seeds.
-8. **The run facts**: the config (with the run's `apiUrl`, `emulatorPorts`, `projectDir`, `custom`, keys and `domain`), the seeded accounts and the hooks' accounts table, in one JSON file named by `OMEGA_TEST_RUN` ([src/test/run-facts.js](../../packages/backend/src/test/run-facts.js)). [`emulator()`](#the-emulator-helpers) reads it in each suite.
+8. **The run facts**: the config (with the run's `apiUrl`, `emulatorPorts`, `projectDir`, `custom`, keys and `domain`), the seeded accounts and the hooks' accounts table, in one JSON file named by `OMEGA_TEST_RUN` (devkit's [src/test/run-facts.js](../../packages/devkit/src/test/run-facts.js)). [`emulator()`](#the-emulator-helpers) reads it in each suite.
 9. **The kit's runner**, `workkit test --pool=1 [paths] [--filter=<text>]`, through `runKit` from `@omega.js/devkit/test/run-kit` ([devkit/index.md](../devkit/index.md#test-modules-srctest)).
    - Its env is this process's with the run's over it: the resolved ports, the emulator hosts, `GCLOUD_PROJECT`, an opened lane's vars and `OMEGA_TEST_RUN`.
    - It starts in the target root, or in the package root on a self-test or a lane run.
@@ -659,7 +659,7 @@ after(async () => {
 | `src/test/emulator-database.js` | `emulatorDatabaseUrl()`: the Realtime Database emulator's URL for a project, as the Functions runtime gets it |
 | `src/test/index.js` | The test door, `@omega.js/backend/test` |
 | `src/test/emulator.js` | `emulator()`: a suite's helpers, built once per file |
-| `src/test/run-facts.js` | The run's facts file (`OMEGA_TEST_RUN`), written by the verb, read by `emulator()` |
+| devkit's [`src/test/run-facts.js`](../../packages/devkit/src/test/run-facts.js) | The run's facts file (`OMEGA_TEST_RUN`), written by the verb, read by `emulator()` |
 | `src/test/runner-host.js` | firebase-admin and the instance booted as a runner host |
 | `src/test/connect-trap.js` | The connect trap |
 | `src/utils/test-lanes.js` | `declaredLanes()`: the opt-in lane list |

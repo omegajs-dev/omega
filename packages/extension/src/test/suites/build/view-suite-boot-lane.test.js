@@ -6,8 +6,8 @@
 const path = require('path');
 const defineCases = require('@omega.js/devkit/test/define-cases');
 const { normalizeSpec } = require('@omega.js/devkit/test/run-case');
+const { driveLane } = require('../../utils/drive-lane.js');
 
-const VERB = path.join(__dirname, '..', '..', '..', 'commands', 'test.js');
 const FIXTURE_ROOT = path.join(__dirname, '..', '..', 'fixtures', 'consumer-extension');
 const FIXTURE_DIST = path.join(FIXTURE_ROOT, 'dist');
 
@@ -35,30 +35,11 @@ module.exports = defineCases({
   description: 'boot suites naming a view run in the project\'s built page',
   timeout: 60000,
   run: async (ctx) => {
-    const { runnerConfig } = require(VERB);
-    const driver = runnerConfig({ projectRoot: FIXTURE_ROOT, selfTest: false }).drivers.boot;
     const suites = [
       normalizeSpec(BUILT, { file: path.join(FIXTURE_ROOT, 'built.test.js') }),
       normalizeSpec(UNBUILT, { file: path.join(FIXTURE_ROOT, 'unbuilt.test.js') }),
     ];
-    const events = [];
-
-    const previous = { dir: process.env.OMEGA_TEST_BOOT_DIR, project: process.env.OMEGA_TEST_BOOT_PROJECT };
-    process.env.OMEGA_TEST_BOOT_DIR = FIXTURE_DIST;
-    process.env.OMEGA_TEST_BOOT_PROJECT = FIXTURE_ROOT;
-    try {
-      const handle = await driver.start({ projectRoot: FIXTURE_ROOT, options: {}, suites, hooks: [], report: (event) => { events.push(event); } });
-      try {
-        await handle.finished;
-      } finally {
-        await handle.stop();
-      }
-    } finally {
-      for (const [key, value] of [['OMEGA_TEST_BOOT_DIR', previous.dir], ['OMEGA_TEST_BOOT_PROJECT', previous.project]]) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    }
+    const events = await driveLane('boot', FIXTURE_ROOT, suites, { OMEGA_TEST_BOOT_DIR: FIXTURE_DIST, OMEGA_TEST_BOOT_PROJECT: FIXTURE_ROOT });
 
     const byId = Object.fromEntries(events.map((event) => [event.id, event]));
     ctx.expect(events.length).toBe(3);

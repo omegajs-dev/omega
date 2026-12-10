@@ -557,8 +557,8 @@ describe('partial moved', () => {
 });
 `;
 
-// One file per key whose door comes in a later stage, each holding that key alone.
-const LATER = {
+// One file per layer key on a door with no app layer (devkit's), each holding that key alone.
+const LAYER_KEYS = {
   'in-app.test.js': "{ type: 'group', description: 'in app', layer: 'renderer', tests: [{ name: 'paints', run: () => {} }] }",
   'window.test.js': "{ type: 'group', description: 'window', view: 'main', tests: [{ name: 'shows', run: () => {} }] }",
   'page.test.js': "{ type: 'group', description: 'page', context: 'options', tests: [{ name: 'opens', run: () => {} }] }",
@@ -1029,7 +1029,7 @@ describe('what the converter leaves', () => {
     'hoisted.test.js': HOISTED,
     'stray.test.js': STRAY,
     'persona.test.js': OFF_DOOR,
-    ...Object.fromEntries(Object.entries(LATER).map(([name, spec]) => [name, `${HEAD}\nmodule.exports = defineCases(${spec});\n`])),
+    ...Object.fromEntries(Object.entries(LAYER_KEYS).map(([name, spec]) => [name, `${HEAD}\nmodule.exports = defineCases(${spec});\n`])),
   };
   let first;
   let afterFirst;
@@ -1076,10 +1076,18 @@ describe('what the converter leaves', () => {
     assert.match(linesNaming(first, 'stray.test.js').join('\n'), /^left \S*stray\.test\.js\S* .*\bcheckTotal\b/m, first);
   });
 
-  test('a file using layer, view, context or secondLaunch is listed, its reason naming a later stage', () => {
-    for (const name of Object.keys(LATER)) {
+  test('a layer its framework has no row for, or a view on a suite not on boot, is listed naming its key and left byte for byte', () => {
+    for (const [name, key] of [['in-app.test.js', /\blayer\b/], ['window.test.js', /\bview\b.*\bboot\b/]]) {
       assert.strictEqual(afterFirst[name], inputs[name], name);
-      assert.match(linesNaming(first, name).join('\n'), /later stage/i, `${name} in\n${first}`);
+      assert.match(linesNaming(first, name).join('\n'), new RegExp(`^left \\S*${name.replace('.', '\\.')}:\\d+ .*${key.source}`, 'm'), `${name} in\n${first}`);
+    }
+  });
+
+  test('a context or secondLaunch its layer never reads is dropped with a note naming it, and the suite converts', () => {
+    for (const [name, key] of [['page.test.js', 'context'], ['relaunch.test.js', 'secondLaunch']]) {
+      assert.notStrictEqual(afterFirst[name], inputs[name], `${name} in\n${first}`);
+      assert.doesNotMatch(afterFirst[name], new RegExp(`\\b${key}\\b`), afterFirst[name]);
+      assert.match(linesNaming(first, name).join('\n'), new RegExp(`^note \\S*${name.replace('.', '\\.')}:\\d+ .*\\b${key}\\b`, 'm'), `${name} in\n${first}`);
     }
   });
 
@@ -1481,10 +1489,10 @@ describe('a backend suite converted onto emulator()', () => {
     assert.doesNotMatch(said, /later stage/i, first);
   });
 
-  test('a desktop helper in a backend-less file is still listed for stage 4 and left byte for byte', () => {
+  test('a desktop helper read in a build-layer file is listed naming the layer that does not hand it, and left byte for byte', () => {
     for (const name of ['page.test.js', 'exits.test.js']) {
       assert.strictEqual(afterFirst[`targets/app/test/${name}`], inputs[`targets/app/test/${name}`], name);
-      assert.match(linesNaming(first, name).join('\n'), /^left \S*\.test\.js:\d+ .*stage 4/m, `${name} in\n${first}`);
+      assert.match(linesNaming(first, name).join('\n'), /^left \S*\.test\.js:\d+ .*\bbuild layer does not hand\b/m, `${name} in\n${first}`);
     }
   });
 

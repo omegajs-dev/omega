@@ -9,18 +9,17 @@
  * no content is a clean skip. Auth is the default `gh` CLI auth, with per-item
  * author overrides (`author.tokenEnv`, `author.git`) for separate accounts.
  */
+const { onUnlessOff } = require('@omega.js/config/env-when');
+
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const ghApi = require('./lib/gh-api.js');
 const { ghGate } = require('../../lib/gh-gate.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('seo.enabled'),
   setup: (context) => {
     const seo = context.brandConfig.seo;
-
-    if (seo === false || seo?.enabled === false) {
-      return { skip: true, reason: 'seo.enabled = false' };
-    }
 
     if (!seo?.github?.content?.length) {
       return { skip: true, reason: 'no SEO content configured (add seo.github.content to config/omega.json5 or a config/seo.json5 sidecar)' };

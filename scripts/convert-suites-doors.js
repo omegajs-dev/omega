@@ -1,7 +1,7 @@
 /**
  * The doors, for `scripts/convert-suites.js`: every door specifier, which door
- * a converted suite imports, which later stage brings the door a key or a
- * context helper waits on, and what the backend door's `emulator()` answers.
+ * a converted suite imports, the context helpers an app layer handed, and what
+ * the backend door's `emulator()` answers.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,12 +19,9 @@ const EXPECT_MODULE = /(^|\/)devkit\/test\/expect(\.js)?$/;
 
 // What the backend door's `emulator()` answers, each once per file; a file on another door has none of them.
 const EMULATOR = ['http', 'accounts', 'firestore', 'pubsub', 'admin', 'omega', 'ctx', 'rules', 'config', 'payments'];
-// The stage whose door a key or a context helper waits on; `null` reads the file's framework.
-const STAGE_NAMES = { 2: 'stage 2 (web)', 4: 'stage 4 (desktop and extension, inApp)' };
-const LATER_KEYS = { layer: null, view: 4, context: 4, secondLaunch: 4 };
-const HELPERS = {
-  omega: null, page: 4, extension: 4, projectRoot: 4, appRoot: 4, exits: 4, frameworkDistRoot: 4, distSnapshotBefore: 4,
-};
+// The context helpers an app layer handed; a suite whose layer does not hand one is left.
+const HELPERS = ['omega', 'page', 'extension', 'projectRoot', 'appRoot', 'exits', 'frameworkDistRoot', 'distSnapshotBefore'];
+const unhanded = (name, layer) => `reads ${name}, which the ${layer} layer does not hand`;
 
 /** The door a suite imports: its framework's when it lives in one or in a brand target of one, else devkit's. */
 function doorFor(file) {
@@ -43,19 +40,6 @@ function doorFor(file) {
 }
 
 /**
- * The words naming the stage that brings the door `name` waits on.
- * @param {string} name - A key or a context helper of `table`.
- * @param {string} door - The file's door.
- * @param {object} table - `LATER_KEYS` or `HELPERS`.
- * @returns {string|null} The words; null when no stage brings that door to this file's framework.
- */
-function stageFor(name, door, table) {
-  const framework = door.match(/@omega\.js\/(\w+)\//)[1];
-  const stage = table[name] !== null ? table[name] : { web: 2, backend: null, desktop: 4, extension: 4, devkit: 4 }[framework];
-  return stage === null ? null : `a later stage, ${STAGE_NAMES[stage]}`;
-}
-
-/**
  * Why a file off the backend door is left when it names what only that door gives.
  * @param {string} what - The words naming it: `uses auth`, `reads http`.
  * @returns {string}
@@ -63,5 +47,5 @@ function stageFor(name, door, table) {
 const backendOnly = (what) => `${what}, which only the backend door (${BACKEND_DOOR}) gives, in a file not on that door`;
 
 module.exports = {
-  doorFor, stageFor, backendOnly, LATER_KEYS, HELPERS, DOORS, FRAMEWORK_DOORS, EXPECT_MODULE, BACKEND_DOOR, EMULATOR, DEFINE_CASES,
+  doorFor, backendOnly, unhanded, HELPERS, DOORS, FRAMEWORK_DOORS, EXPECT_MODULE, BACKEND_DOOR, EMULATOR, DEFINE_CASES,
 };

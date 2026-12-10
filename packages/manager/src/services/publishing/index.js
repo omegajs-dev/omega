@@ -10,6 +10,8 @@
  * and never quietly steps aside: a missing key FAILS naming it and this walk,
  * and a missing listing id is warned with the manual step the publish prints.
  */
+const { onUnlessOff } = require('@omega.js/config/env-when');
+
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -18,13 +20,8 @@ const { shipTargets } = require('./lib/ship-list.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('publishing.enabled'),
   setup: async (context) => {
-    const config = context.brandConfig.publishing;
-
-    if (config === false || config?.enabled === false) {
-      return { skip: true, reason: 'publishing.enabled = false' };
-    }
-
     // Nothing else ships an artifact a human installs: web and backend deploy.
     const shipping = shipTargets(context.brandConfig);
     if (shipping.length === 0) {

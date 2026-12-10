@@ -294,12 +294,13 @@ module.exports = defineCases({
     },
     {
       // A consumer case file wraps its spec in defineCases from this one door
-      name: 'case-173 the ./test door hands out { defineCases, expect }, expect being devkit\'s own',
+      name: 'case-173 the ./test door hands out { defineCases, expect, evaluateInWorker }, expect being devkit\'s own',
       run: (ctx) => {
         const door = require('@omega.js/extension/test');
-        ctx.expect(Object.keys(door).sort()).toEqual(['defineCases', 'expect']);
+        ctx.expect(Object.keys(door).sort()).toEqual(['defineCases', 'evaluateInWorker', 'expect']);
         ctx.expect(door.defineCases).toBe(defineCases);
         ctx.expect(door.expect).toBe(require('@omega.js/devkit/test/expect'));
+        ctx.expect(door.evaluateInWorker).toBe(require('../../runners/service-worker.js').evaluateInWorker);
       },
     },
   ],

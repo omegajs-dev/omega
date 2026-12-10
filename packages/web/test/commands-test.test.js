@@ -145,7 +145,7 @@ describe('omega test on a web target', () => {
     }
   });
 
-  test('a --lane web does not declare is refused naming the declared ones, and nothing runs', () => {
+  test('every --lane is refused, since web owns no lane runner, and nothing runs', () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
     const result = runVerb(dir, ['--lane=stripe-live'], SPAWN_DEADLINE);
 

@@ -23,6 +23,7 @@
  */
 const chalk = require('chalk').default;
 const { defaultAddressReason } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -33,13 +34,8 @@ const { recaptchaConsoleUrl } = require('./lib/console-url.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('captcha.providers.recaptcha.enabled'),
   setup: async (context) => {
-    const recaptchaConfig = context.brandConfig.captcha?.providers?.recaptcha || {};
-
-    if (recaptchaConfig.enabled === false) {
-      return { skip: true, reason: 'captcha.providers.recaptcha.enabled = false' };
-    }
-
     // Read before the site-key ask: a brand with no domain has no key to register
     const url = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '');
     if (!url) {

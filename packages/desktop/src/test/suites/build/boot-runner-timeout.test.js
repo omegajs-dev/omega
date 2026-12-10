@@ -7,6 +7,7 @@ const path = require('path');
 const os = require('os');
 const fs = require('fs');
 const { EventEmitter } = require('events');
+const { stripVTControlCharacters } = require('util');
 const jetpack = require('fs-jetpack');
 const defineCases = require('@omega.js/devkit/test/define-cases');
 const { EVENT_PREFIX } = require('@omega.js/devkit/test/events');
@@ -48,10 +49,11 @@ function passLine(caseDef) {
   return `${EVENT_PREFIX}${JSON.stringify({ id: caseDef.id, name: caseDef.name, status: 'pass', durationMs: 12 })}\n`;
 }
 
-// The driver may print its verdict too; silence it so it never lands in THIS run.
-async function quiet(fn) {
+// The driver may print its verdict too; silence it so it never lands in THIS run,
+// and keep each line in `printed` for a case that asserts what was said.
+async function quiet(fn, printed = []) {
   const realLog = console.log;
-  console.log = () => {};
+  console.log = (...args) => { printed.push(args.join(' ')); };
   try {
     return await fn();
   } finally {
@@ -93,13 +95,15 @@ module.exports = defineCases({
         const child = fakeChild();
         const cases = casesOf(3);
         const events = [];
+        const printed = [];
         const started = Date.now();
 
-        await quiet(() => runBootChild(childOptions(root, specFile, child, cases, events, { timeoutMs: 1000 })));
+        await quiet(() => runBootChild(childOptions(root, specFile, child, cases, events, { timeoutMs: 1000 })), printed);
 
         // Resolved on its own timer, not at the child's leisure.
         ctx.expect(Date.now() - started).toBeLessThan(5000);
         ctx.expect(events.map((event) => [event.id, event.status])).toEqual(cases.map((caseDef) => [caseDef.id, 'fail']));
+        ctx.expect(printed.some((line) => line.includes('✗ boot: no harness output after 1s'))).toBe(true);
         for (const event of events) {
           ctx.expect(event.error.message).toMatch(/no harness output after 1s/);
           ctx.expect(event.error.message).toMatch(/last runtime\.log line: "\[@omega\.js\/desktop:startup\] isLaunchHidden: true"/);
@@ -111,6 +115,67 @@ module.exports = defineCases({
         ctx.expect(child.signals).toEqual(['SIGTERM', 'SIGKILL']);
 
         ctx.expect(fs.existsSync(specFile)).toBe(false);
+        jetpack.remove(root);
+      },
+    },
+    {
+      // A booted app that stays open after its last report goes silent too. With
+      // nothing left waiting the budget only ends the child: a red line here
+      // would read as a failure in a green run.
+      name: 'the budget firing after EVERY case has reported fails nothing and prints no red line',
+      run: async (ctx) => {
+        const root = seedRoot('[@omega.js/desktop:app] app event: quit code=0');
+        const specFile = path.join(root, 'spec.json');
+        jetpack.write(specFile, '{}');
+        const child = fakeChild();
+        const cases = casesOf(2);
+        const events = [];
+        const printed = [];
+
+        await quiet(async () => {
+          const pending = runBootChild(childOptions(root, specFile, child, cases, events, { timeoutMs: 50 }));
+
+          for (const caseDef of cases) {
+            child.stdout.emit('data', passLine(caseDef));
+          }
+
+          return pending;
+        }, printed);
+
+        ctx.expect(events.map((event) => [event.id, event.status])).toEqual(cases.map((caseDef) => [caseDef.id, 'pass']));
+        ctx.expect(printed.map(stripVTControlCharacters)).toEqual(['      boot: the app went idle after its last report; ending it']);
+        ctx.expect(child.signals[0]).toBe('SIGTERM');
+        jetpack.remove(root);
+      },
+    },
+    {
+      name: 'the budget firing with ONE case still waiting fails only that case, and prints the red line',
+      run: async (ctx) => {
+        const root = seedRoot('[@omega.js/desktop:startup] isLaunchHidden: true');
+        const specFile = path.join(root, 'spec.json');
+        jetpack.write(specFile, '{}');
+        const child = fakeChild();
+        const cases = casesOf(3);
+        const events = [];
+        const printed = [];
+
+        await quiet(async () => {
+          const pending = runBootChild(childOptions(root, specFile, child, cases, events, { timeoutMs: 50 }));
+
+          child.stdout.emit('data', passLine(cases[0]));
+          child.stdout.emit('data', passLine(cases[1]));
+
+          return pending;
+        }, printed);
+
+        ctx.expect(events.map((event) => [event.id, event.status])).toEqual([
+          [cases[0].id, 'pass'],
+          [cases[1].id, 'pass'],
+          [cases[2].id, 'fail'],
+        ]);
+        ctx.expect(events[2].error.message).toMatch(/no harness output after/);
+        ctx.expect(printed.some((line) => line.includes('✗ boot: no harness output after'))).toBe(true);
+        ctx.expect(child.signals[0]).toBe('SIGTERM');
         jetpack.remove(root);
       },
     },

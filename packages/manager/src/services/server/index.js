@@ -12,6 +12,8 @@
  * .output/ tree instead; its legacy-brand `_` prefix skip was a
  * company-instance convention and is dropped.
  */
+const { onUnlessOff } = require('@omega.js/config/env-when');
+
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -19,13 +21,8 @@ const { FirestoreREST, loadServiceAccount } = require('../../lib/firestore-rest.
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('server.enabled'),
   setup: async (context) => {
-    const config = context.brandConfig.server;
-
-    if (config === false || config?.enabled === false) {
-      return { skip: true, reason: 'server.enabled = false' };
-    }
-
     // Tests inject a fake client via context.serverDb
     let db = context.serverDb;
     if (!db) {

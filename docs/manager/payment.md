@@ -43,7 +43,7 @@ provider auto-disabled, and diffs the event set.
 
 ## Config
 
-- `payment.enabled: false` — skip. The service also skips when `payment.products` has no paid,
+- `payment.enabled: false` (or `payment: false`): skip. The service also skips when `payment.products` has no paid,
   non-archived entry.
 - `payment.products[]` — the SSOT. Free tiers have no prices; an archived product keeps its
   provider objects but stops being reconciled.

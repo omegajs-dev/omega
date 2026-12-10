@@ -19,6 +19,7 @@
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 const { hasTargetOfType, defaultAddressReason, apiAddress } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { SERVICE_ACCOUNT_REL } = require('@omega.js/devkit/service-account');
 
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -29,12 +30,9 @@ const { createPasswordResolver } = require('./lib/resolve-password.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('account.enabled'),
   setup: (context) => {
     const config = context.brandConfig.account;
-
-    if (config === false || config?.enabled === false) {
-      return { skip: true, reason: 'account.enabled = false' };
-    }
 
     if (!hasTargetOfType(context.brandConfig, 'backend')) {
       return { skip: true, reason: 'no backend target' };

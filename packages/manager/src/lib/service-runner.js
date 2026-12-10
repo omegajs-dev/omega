@@ -1,28 +1,13 @@
 /**
- * Service Runner — shared library for running service operations. Ported from
- * omega-manager's src/lib/service-runner.js with the SAME strict contract so
- * services port over without semantic drift.
- *
- * All services use this same pattern:
- * 1. Operations are declared in src/operations.js OPERATIONS[serviceName]
- * 2. Handlers live in ensure/, read/, transform/, write/ directories
- * 3. This runner loads and executes handlers in operation order
- *
+ * Service Runner: every service runs its operations through it (ported from
+ * omega-manager with the SAME strict contract). Operations are declared in
+ * src/operations.js OPERATIONS[serviceName]; handlers live in the service's
+ * ensure/, read/, transform/, write/ dirs and run in operation order.
  * @example
- * // In src/services/my-service/index.js
- * const { createServiceRunner } = require('../../lib/service-runner.js');
- * module.exports.run = createServiceRunner({ serviceDir: __dirname });
- *
- * @example
- * // With custom setup/hooks
  * module.exports.run = createServiceRunner({
  *   serviceDir: __dirname,
- *   setup: (context) => {
- *     if (!context.brandConfig.myService) {
- *       return { skip: true, reason: 'no config' };
- *     }
- *     return { api: new MyAPI() };
- *   },
+ *   enabled: onUnlessOff('myService.enabled'),
+ *   setup: (context) => ({ api: new MyAPI(context) }),
  * });
  */
 
@@ -51,6 +36,23 @@ function pendingGate(error, operationName) {
 
   console.log(`      ${chalk.yellow('⚑')} Needs an interactive run${chalk.dim(`: ${error.message}`)}`);
   return needsInteractiveSkip(operationName, error.message);
+}
+
+/**
+ * The skipped service result, with its one dim log line.
+ *
+ * @param {object} result - `{ reason?, missingEnv? }`.
+ * @returns {object} The skipped result.
+ */
+function skipped(result) {
+  console.log(`    ${chalk.dim(`⊘ Skipped (${result.reason || 'setup returned skip'})`)}`);
+  return {
+    status: 'skipped',
+    reason: result.reason,
+    // Machine-readable missing-secret list (cp114): the run summary
+    // aggregates these into the 🔑 section
+    ...(result.missingEnv ? { missingEnv: result.missingEnv } : {}),
+  };
 }
 
 /**
@@ -265,43 +267,42 @@ async function runWrite(serviceDir, operation, context, accumulators, data) {
 }
 
 /**
- * Create a service runner function
- *
+ * Create a service runner function.
  * @param {Object} options - Configuration options
- * @param {string} options.serviceDir - Absolute path to the service's directory
- *   (handlers load from its ensure/read/transform/write subdirs). Services pass
- *   __dirname; context.serviceDir is the fallback for tests/embedding.
- * @param {Function} options.setup - Optional setup function called before operations
- *   - Receives: (context) => { skip?, reason?, ...additionalContext }
- *   - Return { skip: true, reason: 'message' } to skip the service
- *   - Return additional properties to merge into context (e.g., { api: new API() })
- * @param {boolean} options.logOperations - Whether to log each operation (default: true)
- * @param {boolean} options.stopOnError - Whether to stop on first error (default: true)
+ * @param {string} options.serviceDir - The service's dir (handlers load from its ensure/read/transform/write
+ *   subdirs); services pass __dirname, context.serviceDir is the fallback for tests/embedding.
+ * @param {Function} [options.enabled] - The service's on/off switch, a config rule (`onUnlessOff(path)`, carrying
+ *   `.path`), read against context.brandConfig before setup: off skips with `<path> = false`.
+ * @param {Function} [options.setup] - (context) => { skip?, reason?, ...merged into context }, run before operations.
+ * @param {boolean} [options.logOperations=true] - Whether to log each operation
+ * @param {boolean} [options.stopOnError=true] - Whether to stop on the first error
  * @returns {Function} - Service runner function
  */
 function createServiceRunner(options = {}) {
   const {
     serviceDir: ownServiceDir = null,
+    enabled = null,
     setup = null,
     logOperations = true,
     stopOnError = true,
   } = options;
 
+  if (enabled && !enabled.path) {
+    throw new Error('createServiceRunner: `enabled` must be a config rule carrying its path (onUnlessOff from @omega.js/config/env-when)');
+  }
+
   return async function run(context) {
+    if (enabled && !enabled(context.brandConfig)) {
+      return skipped({ reason: `${enabled.path} = false` });
+    }
+
     // Run setup if provided
     let setupResult = {};
     if (setup) {
       setupResult = await setup(context);
 
       if (setupResult?.skip) {
-        console.log(`    ${chalk.dim(`⊘ Skipped (${setupResult.reason || 'setup returned skip'})`)}`);
-        return {
-          status: 'skipped',
-          reason: setupResult.reason,
-          // Machine-readable missing-secret list (cp114) — the run summary
-          // aggregates these into the 🔑 section
-          ...(setupResult.missingEnv ? { missingEnv: setupResult.missingEnv } : {}),
-        };
+        return skipped(setupResult);
       }
     }
 

@@ -15,6 +15,7 @@
  */
 const chalk = require('chalk').default;
 const { serviceAskedKeys, envSchemaEntry, chosenProvider, defaultAddressReason } = require('@omega.js/config');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
 const { requestServiceInput } = require('../../lib/service-input.js');
@@ -25,13 +26,8 @@ const { DOMAIN_PROVIDERS, presencePick, resolveRegistrar } = require('./lib/prov
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: onUnlessOff('domain.enabled'),
   setup: async (context) => {
-    const domainConfig = context.brandConfig.domain || {};
-
-    if (domainConfig.enabled === false) {
-      return { skip: true, reason: 'domain.enabled = false' };
-    }
-
     // Read before the registrar ask: a brand with no domain has no registrar
     const url = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '');
     if (!url) {

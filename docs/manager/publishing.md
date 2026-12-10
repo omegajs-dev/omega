@@ -79,7 +79,7 @@ into `config/omega.json5` on its own.
 
 ## Config and credentials
 
-- `publishing.enabled: false` is the tri-state opt-out the gate's Disable lands. It silences
+- `publishing.enabled: false` (or `publishing: false`) is the tri-state opt-out the gate's Disable lands. It silences
   the whole service.
 - Dropping ONE store is the DECLARATION's job, not this switch:
   `platforms.<store>.formats.store: false` stops the ask, the refusal, and the publish

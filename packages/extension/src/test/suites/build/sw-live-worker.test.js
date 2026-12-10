@@ -6,25 +6,16 @@
 const path = require('path');
 const defineCases = require('@omega.js/devkit/test/define-cases');
 const { normalizeSpec } = require('@omega.js/devkit/test/run-case');
-const { callPage } = require('@omega.js/devkit/test/page-call');
+const { driveLane } = require('../../utils/drive-lane.js');
+const { stopWorker, wakeWorker } = require('../../utils/worker-cycle.js');
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
-const VERB = path.join(__dirname, '..', '..', '..', 'commands', 'test.js');
 const SW_CONTEXT_SUITE = path.join(__dirname, '..', 'background', 'sw-context.test.js');
 const HARNESS_EXT = path.join(__dirname, '..', '..', 'harness', 'extension');
 
 // The verb's background driver over `suites`; resolves to the events it reported.
-async function driveBackground(suites) {
-  const { runnerConfig } = require(VERB);
-  const driver = runnerConfig({ projectRoot: PACKAGE_ROOT, selfTest: true }).drivers.background;
-  const events = [];
-  const handle = await driver.start({ projectRoot: PACKAGE_ROOT, options: {}, suites, hooks: [], report: (event) => { events.push(event); } });
-  try {
-    await handle.finished;
-  } finally {
-    await handle.stop();
-  }
-  return events;
+function driveBackground(suites) {
+  return driveLane('background', PACKAGE_ROOT, suites, {});
 }
 
 // One spec, normalized under a file name of its own so its ids stay distinct.
@@ -34,21 +25,11 @@ function suiteAs(spec, name) {
 
 const statuses = (events) => events.map((event) => event.status);
 
-// Stop every service worker in the browser through the real CDP domain.
-async function stopAllWorkers(browser) {
-  const page = await browser.newPage();
-  const session = await page.createCDPSession();
-  await session.send('ServiceWorker.enable');
-  await session.send('ServiceWorker.stopAllWorkers');
-  await session.detach();
-  await page.close();
-}
-
 // A Chrome of this case's own on the harness extension, closed after the case.
 async function harnessBrowser(ctx) {
-  const { loadPuppeteer, launchChrome, waitForTarget } = require('../../runners/helpers.js');
+  const { loadPuppeteer, launchChrome, closeChrome, waitForTarget } = require('../../runners/helpers.js');
   const browser = await launchChrome(loadPuppeteer(), HARNESS_EXT);
-  ctx.after(() => browser.close());
+  ctx.after(() => closeChrome(browser));
   const target = await waitForTarget(browser, (t) => t.type() === 'service_worker', 5000);
   return { browser, target, extId: target.url().split('/')[2] };
 }
@@ -136,14 +117,9 @@ module.exports = defineCases({
 
         // The stale client: a handle attached before the restart, never released.
         await target.worker();
-        await stopAllWorkers(browser);
-
-        // A real event restarts the worker; its reply waits on the release, and a
-        // failed run leaves it pending until the browser closes, so it settles to a value.
         const page = await browser.newPage();
-        await page.goto(`chrome-extension://${extId}/popup.html`);
-        const ping = callPage(page, () => chrome.runtime.sendMessage({ type: 'extension:test:ping' }))
-          .catch((e) => ({ error: e.message }));
+        await stopWorker(ctx, page, extId);
+        const ping = wakeWorker(page, `chrome-extension://${extId}/popup.html`, { type: 'extension:test:ping' });
 
         const suite = suiteAs(require(SW_CONTEXT_SUITE), 'sw-context-restarted.test.js');
         const events = [];

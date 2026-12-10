@@ -75,8 +75,11 @@ function strictAssert({ ast, parentOf, used, edit, note }) {
 }
 
 // A node's text where an operator or a member read follows it: parenthesized unless it binds tighter
-// (a number literal too, whose `.` would read as its decimal point).
-const par = (node, s) => (PRIMARY.test(node.type) && typeof node.value !== 'number' ? s(node) : `(${s(node)})`);
+// (a number literal too, whose `.` would read as its decimal point) or is written as a bare name.
+const par = (node, s) => {
+  const text = s(node);
+  return (PRIMARY.test(node.type) && typeof node.value !== 'number') || /^[A-Za-z_$][\w$]*$/.test(text) ? text : `(${text})`;
+};
 
 // A value read twice in one check is safe only when reading it changes nothing: a name, a member chain,
 // or a literal (an object or array of such values) written twice builds the same value twice.

@@ -34,6 +34,7 @@
  */
 
 const { schemaDefaults, deepMerge, envSchemaEntry, ENV_SCHEMA, generatedEnvKeys, SHIP_SERVICE } = require('@omega.js/config');
+const { marketingOn } = require('@omega.js/config/env-when');
 const { shipCredentials } = require('./services/publishing/lib/ship-list.js');
 const { OPERATIONS } = require('./operations.js');
 
@@ -519,7 +520,7 @@ const REQUIRES = {
   campaigns: {
     why: 'reconciles domain auth, link branding, the sender, the list, unsubscribe groups, fields, segments, and the event webhook via the SendGrid API',
     label: 'SendGrid',
-    disablePath: 'marketing.campaigns.enabled',
+    disablePath: marketingOn('campaigns').path,
     prompted: true,
     scopes: [],
   },
@@ -527,7 +528,7 @@ const REQUIRES = {
   newsletter: {
     why: 'verifies publication access, fields, segments, and the webhook via the Beehiiv API',
     label: 'Beehiiv',
-    disablePath: 'marketing.newsletter.enabled',
+    disablePath: marketingOn('newsletter').path,
     prompted: true,
     scopes: [],
   },

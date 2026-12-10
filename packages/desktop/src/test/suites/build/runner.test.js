@@ -79,12 +79,12 @@ module.exports = defineCases({
           // read into this process at require time.
           let threw;
           try {
-            runnerEnv.assertTestSafeRunnerHome('install', SCRATCH_HOME, realish);
+            runnerEnv.assertTestSafeRunnerHome('runner install', SCRATCH_HOME, realish);
           } catch (e) { threw = e; }
           ctx.expect(threw).toBeDefined();
           ctx.expect(threw.message).toContain(realish);
           ctx.expect(threw.message).not.toContain(SCRATCH_HOME);
-          runnerEnv.assertTestSafeRunnerHome('install', SCRATCH_HOME, SCRATCH_HOME);   // both scratch: allowed
+          runnerEnv.assertTestSafeRunnerHome('runner install', SCRATCH_HOME, SCRATCH_HOME);   // both scratch: allowed
         } finally {
           if (origForce === undefined) delete process.env.OMEGA_RUNNER_FORCE; else process.env.OMEGA_RUNNER_FORCE = origForce;
           jetpack.remove(realish);
@@ -1070,8 +1070,8 @@ module.exports = defineCases({
           ctx.expect(missing.file).toBe(path.join(home, ENV_FILE));
 
           // install lays the template down ONCE.
-          ctx.expect(runnerEnv.ensureRunnerEnvFile(home)).toBe(true);
-          ctx.expect(runnerEnv.ensureRunnerEnvFile(home)).toBe(false);
+          ctx.expect(runnerEnv.ensureRunnerEnvFile(home, 'runner install')).toBe(true);
+          ctx.expect(runnerEnv.ensureRunnerEnvFile(home, 'runner install')).toBe(false);
           const template = jetpack.read(path.join(home, ENV_FILE));
           for (const key of runnerEnv.RUNNER_ENV_KEYS) ctx.expect(template).toContain(`${key}=""`);
 
@@ -1192,7 +1192,7 @@ module.exports = defineCases({
           // Off a TTY: refuse, and say which keys and which file.
           let threw;
           try {
-            await runnerEnv.ensureRunnerConfig({ home, env: {}, interactive: false, prompt: {} });
+            await runnerEnv.ensureRunnerConfig({ home, env: {}, interactive: false, prompt: {}, command: 'runner start' });
           } catch (e) { threw = e; }
           ctx.expect(threw).toBeDefined();
           ctx.expect(threw.message).toContain('GH_TOKEN, WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD, SIGNTOOL_PATH');
@@ -1203,7 +1203,7 @@ module.exports = defineCases({
           // Only the signing scope: GH_TOKEN is not that caller's business.
           threw = undefined;
           try {
-            await runnerEnv.ensureRunnerConfig({ home, env: { WIN_EV_TOKEN_PATH: 'f'.repeat(40) }, scopes: ['signing'], interactive: false, prompt: {} });
+            await runnerEnv.ensureRunnerConfig({ home, env: { WIN_EV_TOKEN_PATH: 'f'.repeat(40) }, scopes: ['signing'], interactive: false, prompt: {}, command: 'sign-windows' });
           } catch (e) { threw = e; }
           ctx.expect(threw.message).toContain('WIN_CSC_KEY_PASSWORD, SIGNTOOL_PATH are not set');
           ctx.expect(threw.message).not.toContain('GH_TOKEN');
@@ -1216,7 +1216,7 @@ module.exports = defineCases({
             password: async ({ message }) => { asked.push(['password', message]); return message.startsWith('GH_TOKEN') ? 'ghp_answered' : '1234'; },
           };
           const env = { OMEGA_RUNNER_ORGS: 'acme' };
-          const result = await runnerEnv.ensureRunnerConfig({ home, env, interactive: true, prompt: fakePrompt });
+          const result = await runnerEnv.ensureRunnerConfig({ home, env, interactive: true, prompt: fakePrompt, command: 'runner start' });
           ctx.expect(result.asked).toEqual(['GH_TOKEN', 'WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD', 'SIGNTOOL_PATH']);
           ctx.expect(asked.map((a) => a[0])).toEqual(['password', 'input', 'password', 'input']);
           ctx.expect(asked.some((a) => a[1].startsWith('OMEGA_RUNNER_ORGS') || a[1].startsWith('WIN_TIMESTAMP_URL'))).toBe(false);
@@ -1232,21 +1232,21 @@ module.exports = defineCases({
           ctx.expect((written.match(/^GH_TOKEN=/gm) || []).length).toBe(1);       // replaced in place, not appended
 
           // Satisfied now: nothing is asked again, from a fresh env read off the file.
-          const again = await runnerEnv.ensureRunnerConfig({ home, env: {}, interactive: false, prompt: {} });
+          const again = await runnerEnv.ensureRunnerConfig({ home, env: {}, interactive: false, prompt: {}, command: 'runner start' });
           ctx.expect(again.asked).toEqual([]);
 
           // An empty answer to a required key is still a refusal.
           jetpack.write(path.join(home, ENV_FILE), 'GH_TOKEN=x\nWIN_EV_TOKEN_PATH=\nWIN_CSC_KEY_PASSWORD=\nSIGNTOOL_PATH=s\n');
           threw = undefined;
           try {
-            await runnerEnv.ensureRunnerConfig({ home, env: {}, interactive: true, prompt: { input: async () => '  ', password: async () => '' } });
+            await runnerEnv.ensureRunnerConfig({ home, env: {}, interactive: true, prompt: { input: async () => '  ', password: async () => '' }, command: 'runner start' });
           } catch (e) { threw = e; }
           ctx.expect(threw.message).toContain('WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD are not set');
           ctx.expect(threw.message).not.toContain('no terminal');
 
           // Every value is written double-quoted, so a PIN with spaces or a `#`
           // reads back whole and the file obeys the one .env quoting rule.
-          runnerEnv.writeRunnerEnvValues(home, { WIN_CSC_KEY_PASSWORD: 'p in spaces #1', NEW_KEY: 'appended' });
+          runnerEnv.writeRunnerEnvValues(home, { WIN_CSC_KEY_PASSWORD: 'p in spaces #1', NEW_KEY: 'appended' }, 'runner config');
           const quoted = jetpack.read(path.join(home, ENV_FILE));
           ctx.expect(quoted).toContain('WIN_CSC_KEY_PASSWORD="p in spaces #1"');
           ctx.expect(quoted).toContain('NEW_KEY="appended"');
@@ -1257,12 +1257,12 @@ module.exports = defineCases({
 
           // A `"` is written raw and reads back whole. A quote followed by # would
           // not, so it is refused naming the key, never the value, file untouched.
-          runnerEnv.writeRunnerEnvValues(home, { WIN_CSC_KEY_PASSWORD: 'p in "quotes"' });
+          runnerEnv.writeRunnerEnvValues(home, { WIN_CSC_KEY_PASSWORD: 'p in "quotes"' }, 'runner config');
           delete back.WIN_CSC_KEY_PASSWORD;
           runnerEnv.loadRunnerEnv({ home, env: back });
           ctx.expect(back.WIN_CSC_KEY_PASSWORD).toBe('p in "quotes"');
           let refused;
-          try { runnerEnv.writeRunnerEnvValues(home, { WIN_CSC_KEY_PASSWORD: 'p "x" #tail' }); } catch (e) { refused = e; }
+          try { runnerEnv.writeRunnerEnvValues(home, { WIN_CSC_KEY_PASSWORD: 'p "x" #tail' }, 'runner config'); } catch (e) { refused = e; }
           ctx.expect(refused.message).toContain('WIN_CSC_KEY_PASSWORD');
           ctx.expect(refused.message).not.toContain('#tail');
           ctx.expect(jetpack.read(path.join(home, ENV_FILE))).toContain('WIN_CSC_KEY_PASSWORD="p in "quotes""');
@@ -1304,7 +1304,7 @@ module.exports = defineCases({
           const env = { OMEGA_RUNNER_ORGS: 'org1,org2,org3', GH_TOKEN: 'ghp_from_the_brand' };
           const result = await runnerEnv.reconfigureRunnerEnv({
             home, env, interactive: true, prompt,
-            discoverOrgs: async () => ['acme', 'zed'],
+            discoverOrgs: async () => ['acme', 'zed'], command: 'runner config',
           });
 
           // Every schema key of both scopes, in schema order, required or not.
@@ -1364,7 +1364,7 @@ module.exports = defineCases({
               password: async ({ message }) => { asked.push([message, undefined]); return ''; },                   // Enter
               checkbox: async () => ['acme'],
             },
-            discoverOrgs: async () => ['acme'],
+            discoverOrgs: async () => ['acme'], command: 'runner config',
           });
 
           // Offered as the default (secret: said, never echoed), and saved.
@@ -1414,7 +1414,7 @@ module.exports = defineCases({
               password: async () => '',
               checkbox: async () => ['acme'],
             },
-            discoverOrgs: async () => ['acme'],
+            discoverOrgs: async () => ['acme'], command: 'runner config',
           });
 
           // Every KEY= line in the file is now KEY="…", commented ones included.
@@ -1466,7 +1466,7 @@ module.exports = defineCases({
               password: async () => '',
               checkbox: async (opts) => { choices = opts.choices; return ['Acme']; },
             },
-            discoverOrgs: async () => ['Acme', 'zed', 'solo'],
+            discoverOrgs: async () => ['Acme', 'zed', 'solo'], command: 'runner config',
           });
           return choices.map((c) => `${c.value}:${c.checked ? 'on' : 'off'}`);
         };
@@ -1517,7 +1517,7 @@ module.exports = defineCases({
             await runnerEnv.reconfigureRunnerEnv({
               home, env: {}, interactive: true,
               prompt: { ...keep, checkbox: async () => [] },
-              discoverOrgs: async () => ['Acme', 'zed'],
+              discoverOrgs: async () => ['Acme', 'zed'], command: 'runner config',
             });
           } catch (e) { threw = e; }
           ctx.expect(threw).toBeDefined();
@@ -1533,7 +1533,7 @@ module.exports = defineCases({
           const result = await runnerEnv.reconfigureRunnerEnv({
             home, env, interactive: true, logger,
             prompt: { ...keep, checkbox: async () => { throw new Error('nothing to tick'); } },
-            discoverOrgs: async () => [],
+            discoverOrgs: async () => [], command: 'runner config',
           });
           ctx.expect(result.orgs).toBeNull();
           ctx.expect(result.adminOrgs).toEqual([]);                       // asked GitHub, got nothing — install need not ask again
@@ -1568,7 +1568,7 @@ module.exports = defineCases({
           const env = {};
           const result = await runnerEnv.reconfigureRunnerEnv({
             home, env, interactive: false, prompt: {},
-            discoverOrgs: async () => { discovered = true; return ['Acme']; },
+            discoverOrgs: async () => { discovered = true; return ['Acme']; }, command: 'runner install',
           });
           ctx.expect(result.answers).toEqual([]);
           ctx.expect(discovered).toBe(false);                    // no terminal, no question, no API call
@@ -1588,7 +1588,7 @@ module.exports = defineCases({
           jetpack.write(path.join(home, ENV_FILE), 'GH_TOKEN="ghp_from_the_box"\n');
           let threw;
           try {
-            await runnerEnv.reconfigureRunnerEnv({ home, env: {}, interactive: false, prompt: {} });
+            await runnerEnv.reconfigureRunnerEnv({ home, env: {}, interactive: false, prompt: {}, command: 'runner install' });
           } catch (e) { threw = e; }
           ctx.expect(threw).toBeDefined();
           ctx.expect(threw.message).toContain('WIN_EV_TOKEN_PATH, WIN_CSC_KEY_PASSWORD, SIGNTOOL_PATH');
@@ -1598,7 +1598,7 @@ module.exports = defineCases({
           // `config` has nothing to ask WITH, so it refuses even fully configured.
           threw = undefined;
           try {
-            await runnerEnv.reconfigureRunnerEnv({ home, env: {}, interactive: false, prompt: {}, requireTerminal: true });
+            await runnerEnv.reconfigureRunnerEnv({ home, env: {}, interactive: false, prompt: {}, requireTerminal: true, command: 'runner config' });
           } catch (e) { threw = e; }
           ctx.expect(threw.message).toContain(path.join(home, ENV_FILE));
           ctx.expect(threw.message).toContain('interactive terminal');
@@ -1719,7 +1719,7 @@ module.exports = defineCases({
               input:    async ({ message, default: suggestion }) => (message.startsWith('SIGNTOOL_PATH') ? (suggestion || 'C:/sdk/signtool.exe') : 'a'.repeat(40)),
               password: async ({ message }) => (message.startsWith('GH_TOKEN') ? 'ghp_answered' : '1234'),
               checkbox: async () => { checkboxes++; return []; },
-            },
+            }, command: 'runner start',
           });
           ctx.expect(env.GH_TOKEN).toBe('ghp_answered');
           ctx.expect(jetpack.read(path.join(home, ENV_FILE))).toContain('GH_TOKEN="ghp_answered"');
@@ -1751,7 +1751,7 @@ module.exports = defineCases({
         try {
           jetpack.write(path.join(home, 'config.json'), { registeredOrgs: ['acme'] });
 
-          await runner.startPreflight({ home, env: { ...filled, OMEGA_RUNNER_ORGS: 'Acme, zed' }, logger, interactive: false, prompt: {} });
+          await runner.startPreflight({ home, env: { ...filled, OMEGA_RUNNER_ORGS: 'Acme, zed' }, logger, interactive: false, prompt: {}, command: 'runner start' });
           const warns = logged.filter((l) => l[0] === 'warn').map((l) => l[1]).join('\n');
           ctx.expect(warns).toContain('OMEGA_RUNNER_ORGS names Acme, zed');
           ctx.expect(warns).toContain('registered acme');
@@ -1759,11 +1759,11 @@ module.exports = defineCases({
 
           // The same set spelled differently is the same set: nothing to say.
           logged.length = 0;
-          await runner.startPreflight({ home, env: { ...filled, OMEGA_RUNNER_ORGS: 'ACME' }, logger, interactive: false, prompt: {} });
+          await runner.startPreflight({ home, env: { ...filled, OMEGA_RUNNER_ORGS: 'ACME' }, logger, interactive: false, prompt: {}, command: 'runner start' });
           ctx.expect(logged.filter((l) => l[0] === 'warn')).toEqual([]);
 
           // Blank means every admin org, which no registered list contradicts.
-          await runner.startPreflight({ home, env: { ...filled }, logger, interactive: false, prompt: {} });
+          await runner.startPreflight({ home, env: { ...filled }, logger, interactive: false, prompt: {}, command: 'runner start' });
           ctx.expect(logged.filter((l) => l[0] === 'warn')).toEqual([]);
         } finally {
           jetpack.remove(home);

@@ -19,7 +19,7 @@ credential never gates a run.
 
 | Key | Meaning |
 |---|---|
-| `forms.providers.slapform.enabled: false` (or `slapform: false`) | Skip. |
+| `forms.providers.slapform.enabled: false` (or `false` at `slapform`, `providers` or `forms`) | Skip. |
 | `forms.providers.slapform.formId` | The form. Missing → minted (below) or asked for interactively. |
 | `forms.providers.slapform.templateFormId` | The company layer's shape donor for create-on-missing. |
 | `forms.providers.slapform.plan` | The owner account's plan (`plan.id` required). |

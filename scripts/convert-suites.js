@@ -6,7 +6,8 @@
  * new-shape file taking `expect` from a door gets the checks pass alone. A file
  * it cannot convert safely is left byte for byte and listed with the reason.
  * Prints `converted <path> (<n> cases)` or `left <path>:<line> <why>` per file,
- * and `note <path>:<line> <what>` to check.
+ * `note <path>:<line> <what>` to check, and `hand <path>:<line> <why>` for each
+ * check an in-app suite keeps in its run until a hand lifts it.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,15 +16,17 @@ const {
   Left, requires, walk, finds, parentMap, isFunction, patternNames, topBindings, topFunction, rebinds, refsOf, liftedNames, shadowAt,
 } = require('./convert-suites-ast.js');
 const {
-  doorFor, stageFor, backendOnly, LATER_KEYS, HELPERS, FRAMEWORK_DOORS, BACKEND_DOOR, EMULATOR, DEFINE_CASES,
+  doorFor, backendOnly, unhanded, HELPERS, FRAMEWORK_DOORS, BACKEND_DOOR, EMULATOR, DEFINE_CASES,
 } = require('./convert-suites-doors.js');
 const {
-  mapChecks, convertDoorChecks, strictAssert, expectRequires, strayExpectRequire, moduleRefs, par, GONE,
+  mapChecks, convertDoorChecks, strictAssert, expectRequires, strayExpectRequire, moduleRefs, GONE,
 } = require('./convert-suites-checks.js');
 const {
   personaOf, checkHttp, emulatorLines, openOnEmulator, unwrapScratchHome,
 } = require('./convert-suites-emulator.js');
 const { editor } = require('./convert-suites-editor.js');
+const { mapWaitFor } = require('./convert-suites-wait.js');
+const { inAppOf } = require('./convert-suites-inapp.js');
 
 const isDefineCases = (spec) => DEFINE_CASES.test(spec);
 // The old shape's require: devkit's define-cases module, or a framework door.
@@ -96,6 +99,10 @@ function convertText(text, file) {
   // Each name the converted text writes inside the file, with where: no scope around that spot may bind it.
   const sites = [];
   const wrote = (name, node) => sites.push({ name, node });
+  // The suite's layer keys, and the in-app frame when its layer runs in an app.
+  const { taken, layer, frame } = inAppOf({
+    spec, door, text, ast, editor: { edits, edit, render, shiftText, indentAt }, wrote, note: (left) => notes.push(left),
+  });
 
   // `after` functions a converted function or helper registers, a repeat (a loop, a callback) counting two.
   const afterCounts = new Map();
@@ -121,6 +128,7 @@ function convertText(text, file) {
     // `target` reads the context's `name` (`ctx.name`, or a destructured `name`); `parents` are its ancestors.
     const mapped = (name, target, parents, nested) => {
       const parent = parents[parents.length - 1];
+      if (frame && frame.maps(name, target, parents)) return;
       if (name === 'expect') {
         doorExpects.push(target);
       } else if (name === 'state') {
@@ -144,15 +152,16 @@ function convertText(text, file) {
       } else if (name === 'waitFor') {
         if (kind !== 'case') throw new Left(`waits in a suite ${kind}, where Node's before and after have no t.waitFor`, target);
         tSites.push(target);
-        mapWaitFor(target, parents, isExpect);
+        mapWaitFor(target, parents, isExpect, {
+          edit, wrote, uses, waitDone,
+        });
+        flags.wait = true;
       } else if (EMULATOR.includes(name) && door === BACKEND_DOOR) {
         helperReads.push({ name, target, parents });
-      } else if (name in HELPERS) {
-        throw new Left(`reads ${name}, whose door comes in ${stageFor(name, door, HELPERS)}`, target);
+      } else if (HELPERS.includes(name)) {
+        throw new Left(unhanded(name, layer), target);
       } else if (EMULATOR.includes(name)) {
         throw new Left(backendOnly(`reads ${name}`), target);
-      } else if (name in LATER_KEYS && stageFor(name, door, LATER_KEYS)) {
-        throw new Left(`reads ${name}, whose door comes in ${stageFor(name, door, LATER_KEYS)}`, target);
       } else {
         throw new Left(`reads ${name} from its context, which has no mapped form`, target);
       }
@@ -259,62 +268,8 @@ function convertText(text, file) {
     return helper;
   }
 
-  // `await <waitFor>(check, ms?, interval?)` as a statement, or its answer checked truthy: the case's own
-  // `t.waitFor` on a check whose every answer asserts. Both look again on a throw and reject on a timeout.
+  // Expect callees a `t.waitFor` rewrite took whole.
   const waitDone = new Set();
-  const booleanish = (n) => /^(Identifier|MemberExpression|Literal)$/.test(n.type) || (n.type === 'UnaryExpression' && n.operator === '!')
-    || (n.type === 'BinaryExpression' && /^([<>]=?|[!=]==?|in|instanceof)$/.test(n.operator))
-    || (n.type === 'LogicalExpression' && booleanish(n.left) && booleanish(n.right));
-  function mapWaitFor(target, parents, isExpect) {
-    const [stmt, matcherCall, member, expectCall, wait, call] = [null, null, null, null, ...parents].slice(-6);
-    const [check, ms, interval, extra] = call.type === 'CallExpression' && call.callee === target ? call.arguments : [];
-    const fnCheck = check && /^(ArrowFunction|Function)Expression$/.test(check.type) && !check.generator && check.params.length === 0 ? check : null;
-    // A block's answers are its returns, the last statement one of them, so no path ends without answering;
-    // a `try` in it could catch the assert a return became, so a block holding one is no form.
-    const returns = [];
-    let caught = false;
-    if (fnCheck && !fnCheck.expression) {
-      walk(fnCheck.body, (n) => {
-        if (n.type === 'ReturnStatement') returns.push(n);
-        if (n.type === 'TryStatement') caught = true;
-        return !isFunction(n);
-      });
-    }
-    const block = fnCheck && !fnCheck.expression ? fnCheck.body.body : [];
-    const lastReturn = block[block.length - 1];
-    const answers = !fnCheck ? [] : fnCheck.expression ? [fnCheck.body] : returns.map((r) => r.argument);
-    const body = fnCheck && !caught && (fnCheck.expression || (lastReturn && lastReturn.type === 'ReturnStatement' && answers.every(Boolean))) ? fnCheck : null;
-    // Only `.toBeTruthy()`: the old waitFor answered its first truthy value, which `.toBe(true)` failed unless it was `true`.
-    const truthy = matcherCall && matcherCall.type === 'CallExpression' && member.type === 'MemberExpression' && matcherCall.callee === member && !member.computed
-      && member.property.name === 'toBeTruthy' && matcherCall.arguments.length === 0;
-    const checked = truthy && expectCall.type === 'CallExpression' && member.object === expectCall && isExpect(expectCall.callee)
-      && expectCall.arguments[0] === wait && expectCall.arguments.length <= 2 && stmt.type === 'ExpressionStatement';
-    const statement = parents[parents.length - 3];
-    if (!body || extra || (ms && /^(ObjectExpression|SpreadElement)$/.test(ms.type)) || (interval && interval.type === 'SpreadElement')
-      || wait.type !== 'AwaitExpression' || !(checked || statement.type === 'ExpressionStatement')) {
-      throw new Left('uses waitFor in a form t.waitFor does not answer the same way (its value read or checked other than truthy, '
-        + 'a named or parameterized check, a block holding a try or not ending on its answer)', target);
-    }
-    const whole = checked ? matcherCall : wait;
-    const message = checked ? expectCall.arguments[1] : null;
-    if (checked) waitDone.add(expectCall.callee);
-    // An answer that may be a promise is awaited, as the old waitFor awaited it.
-    const awaits = (n) => !booleanish(n);
-    const asserted = (n, s) => `assert.ok(${[awaits(n) ? `await ${par(n, s)}` : s(n), ...(message ? [s(message)] : [])].join(', ')})`;
-    const asyncWord = !body.async && answers.some(awaits) ? 'async ' : '';
-    for (const r of returns) edit(r, (s) => (r === lastReturn ? `${asserted(r.argument, s)};` : `return ${asserted(r.argument, s)};`));
-    flags.wait = true;
-    wrote('assert', whole);
-    if (!ms) {
-      uses.add('SPAWN_DEADLINE');
-      wrote('SPAWN_DEADLINE', whole);
-    }
-    edit(whole, (s) => {
-      const condition = body.expression ? `${body.async ? 'async ' : asyncWord}() => ${asserted(body.body, s)}` : `${asyncWord}${s(body)}`;
-      const options = [`timeout: ${ms ? s(ms) : 'SPAWN_DEADLINE'}`, ...(interval ? [`interval: ${s(interval)}`] : [])].join(', ');
-      return `await t.waitFor(${condition}, { ${options} })`;
-    });
-  }
 
   // A function's text in a case's slot: a method becomes an arrow, or a function when it reads `this`.
   const fnText = (prop, shift) => {
@@ -343,8 +298,7 @@ function convertText(text, file) {
       const key = p.key.name || p.key.value;
       if (what === 'case' && key === 'cleanup') throw new Left('a case-level cleanup, which ran only after a pass: no mapped form', p);
       if (key === 'auth' && door !== BACKEND_DOOR) throw new Left(backendOnly('uses auth'), p);
-      const later = key in LATER_KEYS && stageFor(key, door, LATER_KEYS);
-      if (later) throw new Left(`uses ${key}, whose door comes in ${later}`, p);
+      if (taken.has(p)) continue;
       if (!allowed.includes(key)) throw new Left(`a ${what} key ${key} with no mapped form`, p);
       out[key] = p;
     }
@@ -368,6 +322,7 @@ function convertText(text, file) {
   function caseCall(obj, indent, own = keysOf(obj, CASE_KEYS, 'case'), nameNode = null) {
     if (!own.run) throw new Left('a case with no run', obj);
     convertFunction(own.run.value, 'case', { persona: personaOf(own.auth, props.auth), method: own.run.method });
+    if (frame) frame.run(own.run.value);
     uses.add('test');
     caseCount += 1;
     const fallbackName = `'step-${caseCount}'`;
@@ -379,7 +334,8 @@ function convertText(text, file) {
       if (own.skip) opts.push(`skip: ${skipText(own.skip.value, shiftOf(own.skip))}`);
       const body = fnText(own.run, shiftOf(own.run));
       const lead = commentsIn(obj.start, obj.end, Object.values(own).map((p) => p.value), indent);
-      const call = `test(${name}, ${opts.length > 0 ? `{ ${opts.join(', ')} }, ` : ''}${flags.step ? `step(${body})` : body});`;
+      const check = frame ? frame.checkFor(own.run.value, indent) : '';
+      const call = `test(${name}, ${opts.length > 0 ? `{ ${opts.join(', ')} }, ` : ''}${flags.step ? `step(${body})` : body}${check});`;
       return [...lead, call].join(`\n${' '.repeat(indent)}`);
     };
   }
@@ -416,8 +372,8 @@ function convertText(text, file) {
     return scoped ? () => `{\n${' '.repeat(indent + 2)}${statements()}\n${' '.repeat(indent)}}` : statements;
   }
 
-  // ---- the pieces: hooks, then the cases in order ----
-  const indent = standalone ? 0 : 2;
+  // ---- the pieces: hooks, then the cases in order, an in-app frame one level in ----
+  const indent = (standalone ? 0 : 2) + (frame ? 2 : 0);
   const pad = ' '.repeat(indent);
   const specComments = spec.type === 'ObjectExpression' ? commentsIn(spec.start, spec.end, Object.values(props).map((p) => p.value), indent) : [];
   const hooks = [];
@@ -460,8 +416,9 @@ function convertText(text, file) {
     throw new Left(why, node);
   };
   const reads = mapChecks({
-    text, ast, parentOf, callees: doorExpects, skip: removed, done: waitDone, edit, hand: leave, note: (why, node) => notes.push(new Left(why, node)),
+    text, ast, parentOf, callees: doorExpects, skip: removed, done: waitDone, ...(frame ? { edit: frame.edit, hand: frame.hand } : { edit, hand: leave }), note: (why, node) => notes.push(new Left(why, node)),
   });
+  if (frame) frame.lift();
   reads.forEach((name) => name !== 'assert' && uses.add(name));
   const assertUsed = reads.has('assert') || flags.wait;
   const assertLine = strictAssert({
@@ -471,9 +428,10 @@ function convertText(text, file) {
   // ---- names the converted file reads, which nothing in reach of where it reads them may bind ----
   // Every name binds at the module scope, and each spot inside the file that writes one has no scope rebinding it.
   const top = topBindings(ast).filter((id) => !removed.has(id));
-  const wanted = [...IMPORT_ORDER.filter((name) => uses.has(name)), ...kept.filter((name) => !uses.has(name) && !GONE.includes(name))];
+  const keptNames = kept.filter((name) => !uses.has(name) && !GONE.includes(name));
+  const { imports: wanted, handed } = frame ? frame.names(uses, keptNames, standalone) : { imports: [...IMPORT_ORDER.filter((name) => uses.has(name)), ...keptNames], handed: [] };
   const outer = new Set([...top.map((id) => id.name), ...(assertUsed ? ['assert'] : [])]);
-  for (const name of [...wanted, ...(flags.state ? ['state'] : []), ...(flags.step ? ['step'] : [])]) {
+  for (const name of [...wanted, ...handed, ...(frame ? frame.state : []), ...(flags.state ? ['state'] : []), ...(flags.step ? ['step'] : [])]) {
     outer.add(name);
     const clash = top.find((id) => id.name === name);
     if (clash) throw new Left(`binds its own ${name}, a name the converted file needs`, clash);
@@ -497,17 +455,19 @@ function convertText(text, file) {
     start: exportStmt.start,
     end: exportStmt.end,
     text: () => {
-      const state = flags.state ? [`${pad}const state = {};`] : [];
-      if (standalone) return [...state, ...pieces[0].lead, pieces[0].make()].join('\n');
+      const state = frame ? frame.lets(pad) : flags.state ? [`${pad}const state = {};`] : [];
+      const framed = (body) => (frame ? frame.wrap(body, ' '.repeat(indent - 2)) : body);
+      if (standalone) return framed([...state, ...pieces[0].lead, pad + pieces[0].make()].join('\n'));
       const name = props.description ? render(props.description.value.start, props.description.value.end, 0) : `'${path.basename(file, '.test.js')}'`;
       const opts = props.skip ? `{ skip: ${skipText(props.skip.value, 0)} }, ` : '';
       const head = [...specComments.map((c) => pad + c), ...state, ...(flags.step ? [`${pad}const step = steps();`] : []), ...hooks.map((make) => make())];
       const blocks = pieces.filter((p) => p.make).map((p) => [...p.lead, pad + p.make()].join('\n'));
       const sections = [head.join('\n'), blocks.join('\n\n'), pieces[pieces.length - 1].lead.join('\n')].filter(Boolean);
-      return `describe(${name}, ${opts}() => {\n${sections.join('\n\n')}\n});`;
+      return `describe(${name}, ${opts}() => {\n${framed(sections.join('\n\n'))}\n});`;
     },
   });
-  return { text: render(0, text.length, 0), cases: caseCount, notes };
+  const result = { text: render(0, text.length, 0), cases: caseCount, notes };
+  return frame ? frame.finish(result) : result;
 }
 
 /** Every `*.test.js` under `dir` (or `dir` itself), sorted, past `_` and `.` names and `node_modules`. */
@@ -534,6 +494,7 @@ function convertFolder(folder, { cwd = process.cwd() } = {}) {
       fs.writeFileSync(file, result.text);
       lines.push(`converted ${rel} (${result.cases} case${result.cases === 1 ? '' : 's'})`);
       for (const note of [...result.notes].sort((a, b) => a.line - b.line)) lines.push(`note ${rel}:${note.line} ${note.message}`);
+      for (const hand of result.hands || []) lines.push(`hand ${rel}:${hand.line} ${hand.why}`);
     } catch (error) {
       if (error instanceof Left) lines.push(`left ${rel}:${error.line} ${error.message}`);
       else if (error instanceof SyntaxError) lines.push(`left ${rel}:${error.loc ? error.loc.line : 1} does not parse: ${error.message}`);

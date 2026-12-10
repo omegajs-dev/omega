@@ -64,7 +64,8 @@ module.exports = async function (options) {
     github_owner:     ghOwner || null,
     github_repo:      ghRepo  || null,
   });
-  logger.log(`Signing event log: ${signEvents.getLogPath()}`);
+  const eventLog = signEvents.writtenLogPath();
+  if (eventLog) logger.log(`Signing event log: ${eventLog}`);
 
   try {
     const result = await runSignCommand(options);
@@ -83,7 +84,7 @@ async function runSignCommand(options) {
   // This is the fastest possible end-to-end check that the EV token, drivers, signtool,
   // and password cache are all working — no @omega.js/desktop build required.
   if (options.smoke) {
-    await runnerEnv.ensureRunnerConfig({ logger, scopes: ['signing'] });
+    await runnerEnv.ensureRunnerConfig({ logger, scopes: ['signing'], command: 'sign-windows' });
     return smokeTest();
   }
 
@@ -118,7 +119,7 @@ async function runSignCommand(options) {
   // After the input checks on purpose: a mistyped --target fails before anyone
   // is asked for a PIN.
   if (strategy === 'self-hosted' || strategy === 'local') {
-    await runnerEnv.ensureRunnerConfig({ logger, scopes: ['signing'] });
+    await runnerEnv.ensureRunnerConfig({ logger, scopes: ['signing'], command: 'sign-windows' });
   }
 
   // Verify-only mode: don't sign anything, just run signtool verify against each.
@@ -170,10 +171,8 @@ function boxLogTarget(env, platform) {
   env = env || process.env;
   platform = platform || process.platform;
 
-  const home = env.OMEGA_RUNNER_HOME
-    || (platform === 'win32' ? runnerEnv.defaultRunnerHome(platform, env) : null);
-  if (!home) return null;
-  if (runnerEnv.isTestRun() && !runnerEnv.isScratchRunnerHome(home)) return null;
+  const home = runnerEnv.boxRunnerHome(env, platform);
+  if (!home || !runnerEnv.isTestSafeRunnerHome(home)) return null;
 
   return runnerEnv.runnerLogFile(home);
 }

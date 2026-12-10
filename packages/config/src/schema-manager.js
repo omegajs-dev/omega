@@ -48,7 +48,7 @@ const MANAGER_RULES = [
     type:        'boolean',
     required:    false,
     default:     true,
-    description: "false (or `account: false`) skips the manager's account service: no managed accounts are created or converged in the brand's Firebase Auth.",
+    description: "false skips the manager's account service: no managed accounts are created or converged in the brand's Firebase Auth.",
   },
   {
     path:        'account.admins',

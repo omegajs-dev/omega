@@ -1,10 +1,11 @@
 /**
  * Service-runner contract tests — the ported omega-manager semantics pinned:
  * strict { state, output, status, error } handler returns, state/output
- * accumulation across handlers, setup skip, stop-on-error.
+ * accumulation across handlers, the declared switch, setup skip, stop-on-error.
  */
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/devkit/test');
+const { onUnlessOff } = require('@omega.js/config/env-when');
 
 const { createServiceRunner, splitReturn } = require('../src/lib/service-runner.js');
 const { CONSENT_REQUIRED } = require('../src/lib/google-auth.js');
@@ -214,6 +215,31 @@ describe('runner', () => {
 
     assert.strictEqual(result.status, 'skipped');
     assert.strictEqual(result.reason, 'not configured');
+  });
+
+  test('runner: a declared switch skips before setup when a section above it is false, and runs when absent', async () => {
+    const serviceDir = stageService({
+      'ensure/work.js': `module.exports = async () => ({ output: { ran: true } });`,
+    });
+    const setups = [];
+
+    const run = createServiceRunner({
+      serviceDir,
+      logOperations: false,
+      enabled: onUnlessOff('inbound.chat.providers.chatsy.enabled'),
+      setup: (context) => { setups.push(context.brandConfig); return {}; },
+    });
+    const operations = [{ name: 'work', ensure: true }];
+
+    const off = await run({ brandConfig: { inbound: { chat: false } }, operations, serviceData: {} });
+    assert.strictEqual(off.status, 'skipped');
+    assert.strictEqual(off.reason, 'inbound.chat.providers.chatsy.enabled = false');
+    assert.strictEqual(setups.length, 0, 'a switched-off service never reaches its setup');
+
+    const on = await run({ brandConfig: {}, operations, serviceData: {} });
+    assert.strictEqual(on.status, 'success');
+    assert.deepStrictEqual(on.output, { ran: true });
+    assert.strictEqual(setups.length, 1);
   });
 
   test('runner: write-only operation routes through the write handler', async () => {

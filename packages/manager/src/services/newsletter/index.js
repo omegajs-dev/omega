@@ -14,6 +14,7 @@
  * shared contract (it is OMEGA's own key, #635). No API key → clean skip.
  */
 const { chosenProvider, emailProviderForRole } = require('@omega.js/config');
+const { marketingOn } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -22,12 +23,9 @@ const { BeehiivAPI } = require('./lib/beehiiv-api.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: marketingOn('newsletter'),
   setup: async (context) => {
     const newsletter = context.brandConfig.marketing?.newsletter || {};
-
-    if (newsletter.enabled === false) {
-      return { skip: true, reason: 'marketing.newsletter.enabled = false' };
-    }
 
     // The vendor is a KEY under marketing.newsletter.providers (#425) — no
     // entry means none chosen and this service skips.

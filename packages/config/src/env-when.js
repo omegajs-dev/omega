@@ -65,6 +65,16 @@ function onUnlessOff(path) {
 }
 
 /**
+ * A marketing switch (`marketing.<key>.enabled`: the campaigns and newsletter
+ * roles, the monthly prune), read by onUnlessOff.
+ * @param {string} key - The switch's section (`campaigns`, `newsletter`, `prune`).
+ * @returns {function} The rule.
+ */
+function marketingOn(key) {
+  return onUnlessOff(`marketing.${key}.enabled`);
+}
+
+/**
  * A provider is the chosen one. The path names either a `providers` map
  * (presence picks, `false` drops) or a plain value (`strategy: 'cloud'`).
  * With no name, any chosen provider holds.
@@ -214,4 +224,4 @@ function asks(byService) {
   return Object.assign(any(...Object.values(byService)), { services: byService });
 }
 
-module.exports = { holds, onUnlessOff, chosen, hasTarget, ships, signsWith, realProject, all, any, asks, targetViews, formatShips };
+module.exports = { holds, onUnlessOff, marketingOn, chosen, hasTarget, ships, signsWith, realProject, all, any, asks, targetViews, formatShips };

@@ -11,6 +11,7 @@
  * key, which the setup MINTS through the shared contract. No API key: a clean skip.
  */
 const { chosenProvider, defaultAddressReason, emailProviderForRole } = require('@omega.js/config');
+const { marketingOn } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -21,12 +22,9 @@ const { SendGridAPI } = require('./lib/sendgrid-api.js');
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
+  enabled: marketingOn('campaigns'),
   setup: async (context) => {
     const campaigns = context.brandConfig.marketing?.campaigns || {};
-
-    if (campaigns.enabled === false) {
-      return { skip: true, reason: 'marketing.campaigns.enabled = false' };
-    }
 
     // The vendor is a KEY under marketing.campaigns.providers (#425) — no
     // entry means none chosen and this service skips.

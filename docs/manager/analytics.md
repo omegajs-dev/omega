@@ -19,7 +19,7 @@ The cross-framework event contract — the catalog, the placement rule, consent 
 
 ## Config
 
-- `analytics.enabled: false` — skip.
+- `analytics.enabled: false` (or `analytics: false`): skip.
 - `analytics.providers.google.propertyId` / `.accountId` — the GA4 property. Missing, with
   credentials available, an interactive run offers the account + property selection/creation
   flow and lands both ids; without a propertyId the two google operations are filtered out.
