@@ -37,6 +37,7 @@ const { validate } = require('../validation.js');
 const prepare = require('../prepare.js');
 const { errorWithCode } = require('../constants.js');
 const { providerModule } = require('../providers/index.js');
+const { marketingSwitchOn } = require('../marketing-switch.js');
 const { EMAIL_PROVIDERS, emailProviderForRole } = require('@omega.js/config/email-providers');
 const env = require('../../env.js');
 
@@ -64,7 +65,7 @@ function Marketing(ctx) {
  * @returns {boolean}
  */
 function roleOn(config, role) {
-  return config?.marketing?.[role]?.enabled !== false && env.has(emailProviderForRole(role).envKey);
+  return marketingSwitchOn(config, role) && env.has(emailProviderForRole(role).envKey);
 }
 
 /**

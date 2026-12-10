@@ -21,11 +21,13 @@ const {
   NEWSLETTER_SOURCES,
   newsletterAi,
   stubAssetUpload,
+  recurringNewsletter,
 } = require('./_campaign-harness.js');
 
 const CAMPAIGN_ID = '_newsletter-run';
+const NEWSLETTER_SETTINGS = recurringNewsletter().doc.settings;
 
-/** A due one-off newsletter campaign, the seed's settings plus `extra`. */
+/** A due one-off newsletter campaign, the recurring newsletter's settings plus `extra`. */
 function newsletterCampaign(extra = {}) {
   const now = Math.round(Date.now() / 1000);
   const stamp = { timestamp: new Date(now * 1000).toISOString(), timestampUNIX: now };
@@ -35,7 +37,7 @@ function newsletterCampaign(extra = {}) {
     type: 'email',
     generator: 'newsletter',
     sendAt: now - 600,
-    settings: { name: 'Acme Newsletter', subject: '', preheader: '', sender: 'newsletter', providers: ['newsletter'], ...extra },
+    settings: { ...NEWSLETTER_SETTINGS, ...extra },
     metadata: { created: stamp, updated: stamp },
   };
 }

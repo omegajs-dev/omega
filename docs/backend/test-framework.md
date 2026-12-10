@@ -11,14 +11,16 @@ Tests run against a **real Firebase emulator** (real Firestore/Auth). **Do NOT h
 
 If you're writing `const mockX = {...}` to satisfy a function under test, STOP and pass the real `omega` or `ctx` from `emulator()` instead.
 
-### The ONLY two exceptions where a stub is allowed
+### The ONLY three exceptions where a stub is allowed
 
-Mock **nothing** by default. There are exactly two narrow cases where the real dependency genuinely cannot run in the test environment, and even then, stub the *smallest possible seam*, never a whole `omega`/`ctx`:
+Mock **nothing** by default. There are exactly three narrow cases where the real dependency genuinely cannot run in the test environment, and even then, stub the *smallest possible seam*, never a whole `omega`/`ctx`:
 
 1. **A side effect that would destroy the test run itself.** If invoking the real method would kill or corrupt the harness — e.g. a process-exit, an `app.quit()`, a destructive filesystem wipe, a recursive re-invocation of the test/build command — you may stub *that one call* to a no-op, assert the surrounding logic, then restore it. You are not faking behavior; you are preventing the harness from terminating mid-assertion.
 2. **Cross-project fan-out that needs infrastructure you can't run locally.** Some routes fan out to *other* @omega.js/backend backends (parent → child brand servers). Only **one** @omega.js/backend emulator runs locally, so the real cross-project call has no second backend to hit. A unit test may hand-roll the minimal inputs (`makeManager`/`makeAdminMock`/mocked `wonderful-fetch`) to exercise the *fan-out logic* in isolation — but a companion integration test MUST still verify the real route's gate/wiring against the emulator. (Example: `test/helpers/webhook-forward.test.js`.)
+3. **A write order no real input can force (a race between two real writers).** A case may prove what code does when another real writer (the webhook pipeline in the emulator's process) lands between two of its own writes.
+   - No config or input fixes that order, so a stand-in may hold or follow the code's own write on a real instance. (Example: the `forward` stand-ins in `test/routes/payments/intent.test.js`.)
 
-**Rules for both exceptions:** stub the narrowest seam (one method / one module), restore it immediately, and add a comment stating *why the real thing can't run here*. If you can run it for real, you must.
+**Rules for every exception:** stub the narrowest seam (one method / one module), restore it immediately, and add a comment stating *why the real thing can't run here*. If you can run it for real, you must.
 
 ## Test coverage — every surface gets a test (HARD RULE)
 
@@ -95,7 +97,7 @@ npx omega test
 The verb's exit:
 
 - It exits with the runner's code: 0 on a green run, non-zero on a failed case or a run error.
-- A pre-flight failure ends the run before any suite with one `Pre-flight <step>: …` error line (`Pre-flight health check: …`), the step's own `✗` lines above it, and exit 1.
+- A pre-flight failure ends the run before any suite with its reason printed once, on one `Pre-flight <step>: …` error line (`Pre-flight health check: …`), and exit 1.
 - A broken `test/_init.js` is one line naming the file and the cause, and exit 1 the same way.
 - **The runner ends with the verb.** A stop signal (SIGINT, SIGTERM, SIGHUP) sends the runner SIGTERM once, tears down an emulator the run booted, and the run answers 130.
 - A verb that dies with no signal reaching the runner (a SIGKILL) still ends it: the runner starts with an IPC channel to the verb, and a keeper script run before the kit's bin hears the channel close as a SIGTERM.
@@ -343,7 +345,9 @@ The verb tees its whole run to `logs/test.log` at the target root: its setup lin
 
 A LANE is a suite that needs something the default run must never depend on: credentials, the network, an external CLI. It is off by default and stays off — `npx omega test --lane=<name>` is the only way in, and a lane that cannot satisfy its gate prints **one line** saying which condition failed and exits clean. A skipped lane is a normal outcome, not a failure.
 
-- Lanes are unreachable by anything else: the lane list's one home is `declaredLanes()` in `src/utils/test-lanes.js`, read from the package's `omega.testLanes`.
+- Lanes are unreachable by anything else: the lane list's one home is `declaredLanes()` in `src/utils/test-lanes.js`, read from the package's `omega.testLanes` through devkit's `./test/declared-lanes`.
+- A name the framework does not declare is refused before any lane opens, `Unknown lane "<name>" (lanes: stripe-live)`, and exit 1: the refusal every framework's verb prints (devkit's `unknownLane`).
+- An opened lane names itself in `OMEGA_TEST_LANE` for the runner and every suite; its one home is `LANE_ENV` in the same module, and a suite reads it off the door (`const { LANE_ENV } = require('@omega.js/backend/test')`).
 - A lane's suites are the framework's, under `test/<lane>/`, so an opened lane starts the runner in the package with `test/<lane>` added to the paths, beside any typed ones.
   - In a consumer the package is the installed copy, and the kit's runner takes no path outside the folder it starts in, so a typed path into the target's own suites is refused before the target checks, so nothing is scaffolded or healed: one line naming the path to run in its own `omega test`, and exit 1.
 - An opened lane comes up around the suites on every run path, an adopted emulator, a booted one and a custom-server backend alike: its fixtures and forwarder start against the run's resolved ports, its vars reach the runner, and the forwarder stops when the suites end, pass or fail.
@@ -387,7 +391,7 @@ The gate and the fixture plan are pure functions with their own offline suite (`
 
 - A suite is a CommonJS `*.test.js` that registers its cases with `describe` and `test` from the test door, `@omega.js/backend/test`, and checks with Node's own `node:assert/strict` (`const assert = require('node:assert/strict');`). The framework's own suites take the same door.
 - **Require the door at the top of the file**: `emulator()` hangs its file-end hook from the context the door loaded in.
-- **The door passes on everything `@omega.js/devkit/test` exports**: Node's `describe`, `test`, `before`, `after`, the kit's helpers (`mkTmp`, `run`, a case's `t.waitFor`) and devkit's (`steps`, `assertSuccess`, `assertError`, `withEnv`, the rest: [devkit/index.md](../devkit/index.md#test-modules-srctest)). It adds `emulator()`.
+- **The door passes on everything `@omega.js/devkit/test` exports**: Node's `describe`, `test`, `before`, `after`, the kit's helpers (`mkTmp`, `run`, a case's `t.waitFor`) and devkit's (`steps`, `assertSuccess`, `assertError`, `withEnv`, the rest: [devkit/index.md](../devkit/index.md#test-modules-srctest)). It adds `emulator()` and `LANE_ENV`.
 - A case's own tools are Node's: `t.skip(reason)`, `t.after(fn)`, `t.waitFor(...)`, and the `timeout` and `skip` options of `test` and `describe`; shared state between cases is a variable in the file; a once-per-file setup is a `before` or `after` hook.
 - **A file whose cases are steps of one flow wraps each with `steps()`**: once a step fails, every later step skips with `an earlier step failed`, and a step that skips itself at run time stops the flow with its reason.
 - A file run alone (`node <file>`) registers its cases, but `emulator()` throws there: a suite that calls it runs under `npx omega test`, which writes the facts it reads.
@@ -461,6 +465,7 @@ describe('Submission lifecycle', () => {
 - `emulator()` arms the connect trap in each suite process, and the verb arms it in its own before the `test/_init.js` setups ([src/test/connect-trap.js](../../packages/backend/src/test/connect-trap.js)).
 - A TCP connect or DNS lookup to any host but this machine (`127.0.0.1`, `::1`, `localhost`, `0.0.0.0`, `::`) throws `CONNECT_TRAP`, so a suite can never reach the real project with whatever credentials the environment carries; the emulator on loopback stays reachable.
 - It is off under `--extended` (`TEST_EXTENDED_MODE`) and under an opened lane (`OMEGA_TEST_LANE`), which exist to reach real services.
+- The shipped `test/unit/socket-free.test.js` proves the trap is armed and refuses. It is the framework's: every verb rewrites it to the shipped copy, so a brand never runs an older check.
 
 ## HTTP Routing
 
@@ -500,7 +505,10 @@ await assert.rejects(promise, /x/)             // Rejection
 
 ## Auth Levels
 
-`http` alone is signed out. `http.as('<persona>')` signs in: `admin` (the admin key), `user` (the basic account), any seeded account id (`basic`, `premium-active`, `premium-expired`, a `test/_init.js` account), or `none`. An id no account was seeded for signs in as nobody.
+- `http` alone is signed out. `http.as('<persona>')` signs in: `admin` (the admin key), `user` (the basic account), any seeded account id (`basic`, `premium-active`, `premium-expired`, a `test/_init.js` account), or `none`.
+- An id no account was seeded for throws at once, `Unknown persona "<id>" (personas: …)` naming the ids that would answer, so a typo never passes a case that expects a signed-out answer.
+- A seeded id whose private key the seed could not read (no user doc, or no key on it) throws at once too, naming the persona, rather than sign in as nobody.
+- The `rules` client's `asAccount()` refuses an unseeded id the same way.
 
 ## Email Tests (`test/email/`)
 

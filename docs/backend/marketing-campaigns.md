@@ -62,6 +62,28 @@ All scheduling helpers live in `constants.js` (SSOT): `nextWeekday()`, `nextNthW
 
 **Catch-up safety:** the cron advances recurring campaigns with `getNextFutureOccurrence()`, which skips ALL missed occurrences and always lands in the future. A weekly campaign stalled for 3 weeks (cron outage, dried-up sources) sends ONE issue and resumes its schedule — never a catch-up burst of back-to-back sends.
 
+### The built-in recurring campaigns
+
+- Every brand carries five recurring campaigns, four with its newsletter off. Their one definition is `recurringCampaigns()` in `src/omega/libraries/email/recurring-campaigns.js`.
+- The frequent campaign cron ensures them at the start of every run through `ensureRecurringCampaigns()`, so a deployed backend creates them on its first run, with nothing to do by hand.
+- A missing campaign is created from its definition, first due at its next occurrence.
+- An existing campaign has only its `enforced` fields put back (its type, sender, providers, template, generator and segments), with `metadata.updated` stamped. Every other field is the brand's to change: content, subject, `sendAt`, recurrence timing.
+- A run with nothing to put back writes nothing, so running it twice equals running once.
+- `marketing.campaigns.enabled: false` turns the step off with the rest of the campaigns role: nothing is created or enforced.
+- The newsletter campaign follows `marketing.newsletter.enabled`. With it false:
+  - `_recurring-newsletter` is neither created nor enforced, and an existing one is kept as the brand left it.
+  - The cron skips each due occurrence as it skips a missed one: `sendAt` advances to the next future occurrence, the status stays `pending`, and no history doc is written.
+  - A due one-off newsletter campaign has no next occurrence, so it is finalized as `failed` with an error naming the switch, like an unknown generator, and its generator never runs.
+- The suites that seed a newsletter campaign take its settings from the same definitions, never a copy.
+
+| ID | Type | Description |
+|----|------|-------------|
+| `_recurring-sale-free` | email (campaigns) | Sale targeting free users, 2nd Wednesday of the month, 17:30 UTC |
+| `_recurring-sale-churned-trial` | email (campaigns) | Sale targeting churned trial users, 2nd Wednesday, 17:30 UTC |
+| `_recurring-sale-churned-paid` | email (campaigns) | Sale targeting churned paid users, 2nd Wednesday, 17:30 UTC |
+| `_recurring-sale-cancelled` | email (campaigns) | Sale targeting cancelled users, 2nd Wednesday, 17:30 UTC |
+| `_recurring-newsletter` | email (newsletter) | AI-generated newsletter (`generator: 'newsletter'`), every Wednesday, 17:30 UTC |
+
 ## Generator Campaigns
 
 Campaigns with a `generator` field (e.g. `generator: 'newsletter'`) are handled by the frequent cron inline — generate content and send in one shot when `sendAt` is due:
@@ -405,4 +427,5 @@ marketing: {
 | Beehiiv provider | `src/omega/libraries/email/providers/beehiiv.js` |
 | Campaign routes | `src/omega/routes/marketing/campaign/{get,post,put,delete}.js` |
 | Campaign + newsletter cron | `src/omega/events/cron/frequent/marketing-campaigns.js` |
+| Recurring campaign definitions + ensure | `src/omega/libraries/email/recurring-campaigns.js` |
 | Pruning cron | `src/omega/events/cron/daily/marketing-prune.js` |

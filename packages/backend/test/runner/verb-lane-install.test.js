@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, run, writeTree, alive, pidIn, trackedFiles, VERB_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, run, writeTree, alive, pidIn, trackedFiles, VERB_DEADLINE, LANE_ENV } = require('@omega.js/backend/test');
 const { backendTarget, runVerb, MARK_SUITE } = require('./_backend-target.js');
 
 // The backend package, and the parts of it an install carries but `test/`.
@@ -20,7 +20,7 @@ const path = require('node:path');
 const { test } = require('@omega.js/backend/test');
 
 test('the lane suite ran', () => {
-  fs.writeFileSync(path.resolve(__dirname, '..', '..', '..', '..', '..', 'lane-ran.txt'), String(process.env.OMEGA_TEST_LANE));
+  fs.writeFileSync(path.resolve(__dirname, '..', '..', '..', '..', '..', 'lane-ran.txt'), String(process.env.${LANE_ENV}));
 });
 `;
 

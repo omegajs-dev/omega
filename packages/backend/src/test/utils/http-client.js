@@ -1,4 +1,5 @@
 const fetch = require('wonderful-fetch');
+const { unknownPersona } = require('./unknown-persona.js');
 
 /**
  * HTTP Client wrapper for making API calls during tests
@@ -56,8 +57,9 @@ class HttpClient {
 
   /**
    * Get auth config for a specific account type
-   * @param {string} accountType - 'admin', 'basic', 'premium', 'expired', 'none'
+   * @param {string} accountType - 'admin', 'user' (the basic account), any seeded account id, or 'none'
    * @returns {object} - { headers, authParams } for the request
+   * @throws {Error} For an id no account was seeded for, naming the ids that would answer, or a seeded one whose key was not read
    */
   _getAuthConfig(accountType) {
     if (accountType === 'none') {
@@ -73,15 +75,27 @@ class HttpClient {
 
     // User accounts - use privateKey; `user` is the basic account
     const account = this.accounts?.[accountType === 'user' ? 'basic' : accountType];
-    if (account?.privateKey) {
-      return {
-        headers: { 'Authorization': `Bearer ${account.privateKey}` },
-        authParams: {},
-      };
+    if (!account) {
+      throw unknownPersona(accountType, this._personaIds());
     }
 
-    // Fallback to no auth if account not found
-    return { headers: {}, authParams: {} };
+    if (!account.privateKey) {
+      throw new Error(`Persona "${accountType}" was seeded but its private key could not be read (no user doc, or no key on it), so a request as it would sign in as nobody`);
+    }
+
+    return {
+      headers: { 'Authorization': `Bearer ${account.privateKey}` },
+      authParams: {},
+    };
+  }
+
+  /**
+   * Every id `as()` answers: `none`, `admin`, `user` while a basic account is seeded, and each seeded account.
+   * @returns {string[]}
+   */
+  _personaIds() {
+    const seeded = Object.keys(this.accounts || {});
+    return [...new Set(['none', 'admin', ...(seeded.includes('basic') ? ['user'] : []), ...seeded])];
   }
 
   /**
@@ -120,7 +134,7 @@ class HttpClient {
    * Usage:
    *   - http.as('admin').post('marketing/contact', data)
    *   - http.as('none').get('general/uuid', {version: '4'})
-   * @param {string} accountType - 'admin', 'user' (the basic account), any seeded account id, or 'none'; an unseeded id signs in as nobody
+   * @param {string} accountType - 'admin', 'user' (the basic account), any seeded account id, or 'none'; an unseeded id throws
    * @returns {object} - Object with get(), post(), put(), delete() methods
    */
   as(accountType) {

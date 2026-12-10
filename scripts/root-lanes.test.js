@@ -1,6 +1,7 @@
 /**
- * root-lanes.js tests: the root run's lanes narrow to the packages lane on a
- * CI run, keep every lane otherwise, and each lane names a real root script.
+ * root-lanes.js tests: the root run's lanes narrow to the packages lane and
+ * the release check on a CI run, keep every lane otherwise, and each lane
+ * names a real root script.
  * Run: npx workkit test scripts/root-lanes.test.js
  */
 const assert = require('node:assert/strict');
@@ -11,8 +12,11 @@ const { LANES, lanesFor } = require('./root-lanes');
 
 const ROOT_PACKAGE = path.join(__dirname, '..', 'package.json');
 
+const CI_RUN = ['npm run test:packages', 'npm run release:check'];
+
 const EVERY_LANE = [
   'npm run test:packages',
+  'npm run release:check',
   'npm run test:corpus',
   'npm run test:e2e',
   'npm run test:e2e-extension',
@@ -24,15 +28,15 @@ const EVERY_LANE = [
 ];
 
 describe('root-lanes', () => {
-  test('root-lanes: CI set runs the packages lane alone, no emulator lane', () => {
-    assert.deepStrictEqual(lanesFor({ CI: 'true' }), ['npm run test:packages']);
+  test('root-lanes: CI set runs the packages lane and the release check, no emulator lane', () => {
+    assert.deepStrictEqual(lanesFor({ CI: 'true' }), CI_RUN);
   });
 
-  test('root-lanes: GITHUB_ACTIONS set with no CI runs the packages lane alone', () => {
-    assert.deepStrictEqual(lanesFor({ GITHUB_ACTIONS: 'true' }), ['npm run test:packages']);
+  test('root-lanes: GITHUB_ACTIONS set with no CI runs the packages lane and the release check', () => {
+    assert.deepStrictEqual(lanesFor({ GITHUB_ACTIONS: 'true' }), CI_RUN);
   });
 
-  test('root-lanes: CI unset or empty runs the packages lane first, then every emulator lane', () => {
+  test('root-lanes: CI unset or empty runs the packages lane and the release check first, then every emulator lane', () => {
     assert.deepStrictEqual(lanesFor({}), EVERY_LANE);
     assert.deepStrictEqual(lanesFor({ CI: '' }), EVERY_LANE);
   });

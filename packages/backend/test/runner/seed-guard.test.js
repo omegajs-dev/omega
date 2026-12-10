@@ -83,4 +83,19 @@ describe('the seed\'s Firestore wipe', () => {
     assert.ok(outcome.message.includes(projectId), `the refusal names ${projectId}: ${outcome.message}`);
     assert.deepStrictEqual(attempts, [], 'the wipe reached nothing');
   });
+
+  test('a flush the client cannot make fails loud, never passing for a clean slate', async (t) => {
+    const emulatorHost = `127.0.0.1:${await freePort()}`;
+    const made = await emulatorAdmin(demoProject(), { database: null });
+    t.after(() => made.app().delete());
+
+    // An ended client refuses every call at once, offline, as a dead emulator would after its retries.
+    const outcome = await withEnv({ FIRESTORE_EMULATOR_HOST: emulatorHost }, async () => {
+      await made.firestore().terminate();
+      return wipeOutcome(made);
+    });
+
+    assert.ok(outcome instanceof Error, `the flush failed, got ${outcome}`);
+    assert.match(outcome.message, /terminated/, `the failure is the client's own: ${outcome.message}`);
+  });
 });

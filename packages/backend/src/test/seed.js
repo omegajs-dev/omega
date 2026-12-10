@@ -131,7 +131,8 @@ async function seed({ admin, domain, config, hooks, quiet }) {
   try {
     result = await testAccounts.createTestAccounts(admin, domain, config, extraAccounts);
   } catch (error) {
-    logLn(chalk.red(`✗ ${error.message}`));
+    // The caller prints the reason: the test verb's Pre-flight line, the emulator verb's warning
+    logLn(chalk.red('✗'));
     throw error;
   }
 

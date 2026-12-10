@@ -1,21 +1,18 @@
 /**
  * private-refs tests: the self-containment gate's reference shape has ONE
  * home, devkit's PRIVATE_REFERENCE, and every reader derives it: vendor.test's
- * dist assertions read the export, release-check scans with scanTree, and
- * CI's pack-smoke runs this script's CLI. Each reader must catch every
- * whitespace form a shipped raw reference can take.
+ * dist assertions read the export, and release-check scans with scanTree.
+ * Each reader must catch every whitespace form a shipped raw reference can take.
  *
- * Run: node --test scripts/private-refs.test.js
+ * Run: npx workkit test scripts/private-refs.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, runOk, describeRun, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const { PRIVATE_REFERENCE } = require('../packages/devkit/tools/vendor');
 const { scanTree } = require('./private-refs.js');
-
-const SCRIPT = path.join(__dirname, 'private-refs.js');
 
 // The forms a line-bound or `\s`-less grep misses.
 const WHITESPACE_FORMS = {
@@ -53,20 +50,5 @@ describe('private-refs', () => {
 
     assert.deepStrictEqual(hits.sort(), ['from-newline.mjs:1', 'spaced-import.cjs:1', 'spaced-require.js:1']);
     assert.strictEqual(files, 4);
-  });
-
-  test('CLI (the CI step): a tree with raw private references exits 1 naming each; a clean tree exits 0', () => {
-    const dir = fixtureTree();
-
-    const dirty = run(process.execPath, [SCRIPT, dir]);
-    assert.strictEqual(dirty.status, 1, describeRun(dirty));
-    for (const name of Object.keys(WHITESPACE_FORMS)) {
-      assert.match(dirty.stderr, new RegExp(`raw private ref: ${escapeRegex(name)}:1`));
-    }
-
-    for (const name of Object.keys(WHITESPACE_FORMS)) {
-      fs.rmSync(path.join(dir, name));
-    }
-    runOk(process.execPath, [SCRIPT, dir]);
   });
 });

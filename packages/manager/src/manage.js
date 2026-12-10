@@ -15,6 +15,7 @@
 const chalk = require('chalk').default;
 const { loadEnvRoots, resolveCompany, targetEntries } = require('@omega.js/config');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
+const { unknownLane } = require('@omega.js/devkit/test/unknown-lane');
 
 const { SERVICE_ORDER, BOOT_SERVICES, OPERATIONS } = require('./config.js');
 const { resolveBrandRoot, loadBrand } = require('./lib/brand.js');
@@ -187,7 +188,7 @@ async function runManage(startDir, options = {}) {
   // wins outright; a lane narrows the walk to its slice (#228) — 'boot' is the
   // local one `omega dev` runs before its legs, in SERVICE_ORDER order.
   if (options.lane && options.lane !== 'boot') {
-    throw new Error(`Unknown lane: ${options.lane}. Available: boot`);
+    throw new Error(unknownLane(options.lane, ['boot']));
   }
 
   const servicesToRun = options.service

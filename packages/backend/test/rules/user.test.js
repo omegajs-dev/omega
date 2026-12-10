@@ -12,6 +12,7 @@
  * @see templates/firestore.framework.rules (compiled into dist/firestore.rules)
  */
 
+const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
 describe('Firestore security rules for user documents', () => {
   // Test 1: User can read their own document
@@ -428,4 +429,14 @@ describe('Firestore security rules for user documents', () => {
   // on-delete auth trigger owns that), so an owner delete is denied by the
   // RULE. rules/field-helpers.test.js covers both owner paths: the CREATE of
   // a users/{uid} doc writing no framework-owned key, and that denied DELETE.
+
+  test('an-unseeded-id-throws-naming-it-and-the-known-ids', async () => {
+    const { rules } = await emulator();
+
+    assert.throws(
+      () => rules.asAccount('basci'),
+      (error) => error.message.startsWith('Unknown persona "basci" (personas: ') && error.message.includes(', basic, '),
+      'a typo is refused the way http.as refuses one',
+    );
+  });
 });

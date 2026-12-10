@@ -66,8 +66,9 @@ async function runCron(seed, { sendCampaign, generate } = {}) {
   const logs = [];
   const errors = [];
 
+  // The campaigns switch off keeps the recurring campaigns out of the store these cases count
   const omega = {
-    config: { brand: BRAND_WITHOUT_URL },
+    config: { brand: BRAND_WITHOUT_URL, marketing: { campaigns: { enabled: false } } },
     firebase: { admin },
     isProduction: () => false,
   };

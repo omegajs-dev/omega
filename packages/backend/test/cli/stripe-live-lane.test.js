@@ -190,10 +190,10 @@ describe('The stripe-live lane: the gate that keeps it shut, and the fixtures it
     // directory against the lanes the manifest declares. Drift the two
     // apart and the lane either vanishes from every run or joins the
     // default one, a suite hitting a real payment API.
-    const { declaredLanes } = require('../../dist/utils/test-lanes.js');
+    const { declaredLanes, LANE_ENV } = require('../../dist/utils/test-lanes.js');
 
     assert.ok(declaredLanes().includes(lane.LANE), `the runner must skip test/${lane.LANE}/ by default; the declared lanes are ${declaredLanes().join(', ')}`);
-    assert.strictEqual(lane.LANE_ENV, 'OMEGA_TEST_LANE', 'and the runner reads the open lane off exactly this env var');
+    assert.strictEqual(LANE_ENV, 'OMEGA_TEST_LANE', 'and the runner reads the open lane off exactly this env var');
   });
 
   test('the-forward-url-is-the-real-webhook-door', async () => {

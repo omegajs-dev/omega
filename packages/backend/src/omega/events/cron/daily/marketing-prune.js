@@ -11,16 +11,14 @@
  * The stages: ../helpers/marketing-prune.js.
  */
 import { stageReengage, stagePrune, stageNewsletterPrune } from '../helpers/marketing-prune.js';
+import { marketingSwitchOn } from '../../../libraries/email/marketing-switch.js';
 
 export default async ({ ctx, omega }) => {
   if (new Date().getDate() !== 1) {
     return;
   }
 
-  // `!== false`, not `!== true`: the switch is default-ON, so a config assembled
-  // outside loadConfig()'s materialization (a hand-built omega.config, a test
-  // fixture) still runs the monthly prune the schema promises
-  if (omega.config?.marketing?.prune?.enabled === false) {
+  if (!marketingSwitchOn(omega.config, 'prune')) {
     ctx.log('Marketing prune: disabled (marketing.prune.enabled resolved false, the schema default is true)');
     return;
   }

@@ -122,6 +122,13 @@ function rowSenders() {
   }));
 }
 
+/** The recurring newsletter campaign, `{ id, doc, enforced }`, from the email library's one definition. */
+function recurringNewsletter() {
+  const { recurringCampaigns } = require('../../dist/omega/libraries/email/recurring-campaigns.js');
+
+  return recurringCampaigns().find((campaign) => campaign.id === '_recurring-newsletter');
+}
+
 /**
  * A fake of the two provider APIs. `sendgridSegments` is the account's
  * segment list, `{ key: { id, query } }` (a null query is a segment with no
@@ -357,6 +364,7 @@ module.exports = {
   brandConfig,
   memoryAdmin,
   rowSenders,
+  recurringNewsletter,
   fakeProviderApi,
   withProviderApi,
   campaignCtx,

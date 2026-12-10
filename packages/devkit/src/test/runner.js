@@ -23,6 +23,7 @@ const { discoverSuites } = require('./discovery.js');
 const { runInitSetups, InitHookError } = require('./init-hooks.js');
 const { noMatchMessage, FANOUT_ENV, NO_MATCH_EXIT_CODE, reportUnmatched } = require('./scope.js');
 const { makeExtendedModeWarning } = require('./extended-mode-warning.js');
+const { unknownLane } = require('./unknown-lane.js');
 const { createReporter } = require('./reporter.js');
 const { createCaseSession, hostSession, registerSuite, registerLazySuites } = require('./register-suite.js');
 const { guardStdout } = require('./guard-stdout.js');
@@ -514,7 +515,7 @@ function createRunner(config) {
 
     const lanes = config.lanes || [];
     if (options.lane && !lanes.includes(options.lane)) {
-      fail({ name: `--lane=${options.lane}`, error: new Error(`Unknown lane "${options.lane}" (lanes: ${lanes.join(', ') || 'none declared'})`) });
+      fail({ name: `--lane=${options.lane}`, error: new Error(unknownLane(options.lane, lanes)) });
       return;
     }
 

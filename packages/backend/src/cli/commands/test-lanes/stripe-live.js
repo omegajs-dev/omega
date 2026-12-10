@@ -49,11 +49,6 @@ const env = require('../../../omega/libraries/env.js');
 // lane unreachable (src/utils/test-lanes.js).
 const LANE = assertDeclaredLane(path.basename(__filename, '.js'));
 
-// The env var the lane sets for the runner child. The runner's discovery skips
-// `test/stripe-live/` unless it names this lane, so the suites are unreachable by
-// any run that did not deliberately ask for them.
-const LANE_ENV = 'OMEGA_TEST_LANE';
-
 // What a Stripe TEST secret key looks like. Restricted keys (`rk_test_`) are
 // deliberately excluded: the lane creates products and prices, and a restricted
 // key would fail deep inside the fixture step instead of at the gate.
@@ -422,7 +417,6 @@ function skipLine(reason) {
 
 module.exports = {
   LANE,
-  LANE_ENV,
   TEST_KEY_PREFIX,
   FIXTURE_TAG_KEY,
   FREQUENCY_TO_INTERVAL,

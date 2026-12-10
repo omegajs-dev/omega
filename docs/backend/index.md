@@ -260,7 +260,7 @@ The key inventory (owner, targets, generated-or-third-party, required, descripti
 - In the monorepo `dist/` is the prepare output the root watch keeps fresh: edit `src/`, and the suite reads it once the watch has copied it.
 - `test/boot/suite-portability.test.js` audits every require and package-relative path literal in `test/` against the published `files` list, so a suite that reaches back into `src/` fails at home instead of in a consumer.
 
-The unit suites ship as skeletons in `test/unit/` the brand OWNS and edits, suites like every other: `registration.test.js` (index.js boots the installed framework; every dispatched route resolves and its imports load), `rules-posture.test.js` (every Firestore/Storage path the brand opens is declared in the suite, so adding a rule is deliberate), `socket-free.test.js` (the trap is armed, and refuses). They pass on a freshly scaffolded target and need no emulator, so they run on a custom-server backend too.
+The unit suites ship in `test/unit/`, suites like every other: `registration.test.js` (index.js boots the installed framework; every dispatched route resolves and its imports load) and `rules-posture.test.js` (every Firestore/Storage path the brand opens is declared in the suite, so adding a rule is deliberate) are skeletons the brand OWNS and edits, copied once; `socket-free.test.js` (the trap is armed, and refuses) is the framework's, rewritten to the shipped copy on every verb. They pass on a freshly scaffolded target and need no emulator, so they run on a custom-server backend too.
 
 ### Test coverage
 

@@ -1057,7 +1057,7 @@ const SHARED_SCHEMA = [
     type:        'boolean',
     required:    false,
     default:     true,
-    description: 'Role-level switch for email marketing (default true). false skips the campaigns service and the backend contact sync.',
+    description: 'Role-level switch for email marketing (default true). false skips the campaigns service, the backend contact sync and the built-in recurring campaigns.',
   },
   {
     path:        'marketing.campaigns.providers.sendgrid.listId',
@@ -1112,7 +1112,7 @@ const SHARED_SCHEMA = [
     type:        'boolean',
     required:    false,
     default:     true,
-    description: 'Role-level switch for the newsletter (default true). false skips the newsletter service and the backend subscriber sync.',
+    description: 'Role-level switch for the newsletter (default true). false skips the newsletter service, the backend subscriber sync and the recurring newsletter campaign.',
   },
   {
     path:        'marketing.newsletter.providers.beehiiv.publicationId',

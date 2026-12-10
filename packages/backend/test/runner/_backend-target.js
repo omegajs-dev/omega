@@ -10,7 +10,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const JSON5 = require('json5');
 const { stripVTControlCharacters } = require('node:util');
-const { start, mkTmp, writeTree } = require('@omega.js/backend/test');
+const { start, mkTmp, writeTree, LANE_ENV } = require('@omega.js/backend/test');
 const { resolvePorts, portsToEnv, CLASSIC_PORTS } = require('@omega.js/backend/config');
 const { emulatorHostsEnv } = require('../../dist/cli/utils/emulator-hosts.js');
 
@@ -25,7 +25,7 @@ const EMULATORS = ['auth', 'functions', 'firestore', 'database', 'hosting', 'sto
 
 // What a verb child must not inherit: a runner's context, a CI flag, a run mode, a brand walk's channels, an outer run's emulator.
 const DROPPED_ENV = [
-  'CI', 'GITHUB_ACTIONS', 'ENVIRONMENT', 'OMEGA_ENVIRONMENT', 'TEST_EXTENDED_MODE', 'OMEGA_TEST_LANE', 'WORKKIT_TEST_NO_MATCH',
+  'CI', 'GITHUB_ACTIONS', 'ENVIRONMENT', 'OMEGA_ENVIRONMENT', 'TEST_EXTENDED_MODE', LANE_ENV, 'WORKKIT_TEST_NO_MATCH',
   ...Object.keys(emulatorHostsEnv({})), 'GCLOUD_PROJECT', 'GOOGLE_CLOUD_PROJECT', 'FIREBASE_CONFIG',
 ];
 const DROPPED_PREFIXES = ['NODE_TEST', 'OMEGA_TEST'];

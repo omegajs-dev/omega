@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
 const { describe, test, run, start, alive, pidIn, mkTmp, writeTree, marked, totals } = require('@omega.js/devkit/test');
 const { kitArgs, suitePaths, NO_MATCH_ENV } = require('@omega.js/devkit/test/run-kit');
-const { GONE_SWITCHES } = require('@omega.js/devkit/test/gone-flags');
+const { GONE_SWITCHES, goneFlagRefusal } = require('@omega.js/devkit/test/gone-flags');
 const { parseArgv } = require('@omega.js/devkit/argv');
 const { FANOUT_ENV, UNMATCHED_ENV } = require('@omega.js/devkit/test/scope');
 
@@ -238,7 +238,7 @@ describe('kitArgs', () => {
   test('a universal alias or a target type id is a scope word, refused by name, exiting 1 alone and 3 under a brand fan-out', () => {
     for (const word of ['omega:', 'backend:', 'web:routes']) {
       const alone = kitArgs({ _: ['test', word] }, {});
-      assert.ok(alone.refused.includes(`"${word}"`), alone.refused);
+      assert.strictEqual(alone.refused, `omega test refuses the scope word "${word}": a run takes suite paths, [paths] [--filter=<text>]`);
       assert.strictEqual(alone.exitCode, 1, word);
       assert.strictEqual(kitArgs({ _: ['test', word] }, FANOUT).exitCode, 3, word);
     }
@@ -247,7 +247,7 @@ describe('kitArgs', () => {
   test('a bare --filter, or one with no text, is refused by name rather than read as a filter', () => {
     for (const filter of [true, '']) {
       const { refused, filter: read, exitCode } = kitArgs({ _: ['test'], filter }, FANOUT);
-      assert.ok(refused.includes('--filter with no text'), refused);
+      assert.strictEqual(refused, 'omega test refuses --filter with no text: a run takes suite paths, [paths] [--filter=<text>]');
       assert.strictEqual(read, null);
       assert.strictEqual(exitCode, 1);
     }
@@ -267,6 +267,18 @@ describe('kitArgs', () => {
       assert.ok(refused.includes(`--${flag}`), refused);
       assert.strictEqual(exitCode, 1);
     }
+  });
+});
+
+describe('goneFlagRefusal', () => {
+  test('names the first gone flag of the list it is given, and passes every other flag', () => {
+    assert.strictEqual(goneFlagRefusal({ offline: true }, GONE_SWITCHES), 'omega test refuses --offline: a run takes suite paths, [paths] [--filter=<text>]');
+    assert.strictEqual(goneFlagRefusal({ layer: 'background', filter: 'x' }, GONE_SWITCHES), null);
+    assert.strictEqual(goneFlagRefusal({ layer: 'background' }), 'omega test refuses --layer: a run takes suite paths, [paths] [--filter=<text>]');
+  });
+
+  test('ends on the usage line it is given', () => {
+    assert.strictEqual(goneFlagRefusal({ offline: true }, GONE_SWITCHES, 'a root run takes scopes, [scope]'), 'omega test refuses --offline: a root run takes scopes, [scope]');
   });
 });
 

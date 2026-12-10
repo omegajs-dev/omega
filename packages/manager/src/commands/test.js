@@ -18,7 +18,8 @@ const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const Logger = require('@omega.js/devkit/logger');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { createRunner } = require('@omega.js/devkit/test/runner');
-const { GONE_SWITCHES } = require('@omega.js/devkit/test/gone-flags');
+const { GONE_SWITCHES, goneFlagRefusal } = require('@omega.js/devkit/test/gone-flags');
+const { declaredLanes } = require('@omega.js/devkit/test/declared-lanes');
 const { TARGET_TYPE_ROWS } = require('@omega.js/config');
 const { UNIVERSAL_FRAMEWORK_ALIASES, PROJECT_ALIASES, FULL_ALIASES, FANOUT_ENV, NO_MATCH_EXIT_CODE, noMatchMessage, parseTestScope, isPathTargeted, UNMATCHED_ENV, unmatchedIn } = require('@omega.js/devkit/test/scope');
 const { resolveBrandRoot, discoverTargets } = require('../lib/brand.js');
@@ -38,6 +39,9 @@ const UNIVERSAL_PREFIXES = new Set([
 const ID_TO_FRAMEWORK = Object.fromEntries(
   TARGET_TYPE_ROWS.filter((row) => row.framework).map((row) => [row.id, row.framework])
 );
+
+// What the brand-root `omega test` takes: the tail of the refusal it prints.
+const ROOT_USAGE = 'a brand-root run takes scope words and paths, [scope|paths] [--target=<name>] [--lane=<name>] [--filter=<text>]';
 
 // The brand's own e2e lane: every suite file in this folder, on devkit's runner.
 const BRAND_E2E_DIR = path.join('test', 'e2e');
@@ -146,8 +150,7 @@ function pathsRunNowhere(tokens, runs) {
  */
 function declaresLane(entry, framework, lane) {
   const resolved = resolveFrameworkPackage(entry.path, framework);
-  const lanes = resolved?.pkg?.omega?.testLanes;
-  return Array.isArray(lanes) && lanes.includes(lane);
+  return resolved !== null && declaredLanes(resolved.pkg).includes(lane);
 }
 
 /**
@@ -205,10 +208,10 @@ function printSummary(summary, skipped) {
  * @throws {Error} a refusal naming the flag
  */
 function assertNoGoneSwitch(options) {
-  const gone = GONE_SWITCHES.find((name) => options[name] !== undefined);
-  if (gone === undefined) return;
+  const refused = goneFlagRefusal(options, GONE_SWITCHES, ROOT_USAGE);
+  if (refused === null) return;
 
-  const error = new Error(`omega test refuses --${gone}: the flag is gone. Nothing ran.`);
+  const error = new Error(refused);
   error.refusal = true;
   throw error;
 }

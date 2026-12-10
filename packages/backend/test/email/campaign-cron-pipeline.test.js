@@ -1,40 +1,18 @@
 /**
- * Test: Campaign cron pipeline
- *
- * Verifies that omega_cronFrequent correctly picks up and processes campaigns
- * from the marketing-campaigns collection when their sendAt is past due.
- *
- * Covers:
- *   1. One-off campaigns: status changes from 'pending' to 'sent'/'failed'
- *   2. Recurring campaigns: sendAt advances, history doc created, status
- *      returns to 'pending'
- *   3. Generator campaigns (e.g. newsletter): NOT skipped — the generator
- *      pipeline runs inline; when it yields nothing the campaign stays
- *      pending with generatorAttempts incremented (retry next run)
- *   4. Claim/lease lifecycle: stale 'processing' leases are reclaimed and
- *      re-processed; fresh leases are left alone (no double-send)
- *   5. Unknown campaign types / generators are marked 'failed' (config
- *      typos must not retry forever)
- *   6. Generator retry cap: after GENERATOR_MAX_ATTEMPTS empty runs, a
- *      recurring campaign skips to its next occurrence and a one-off fails
- *   7. Catch-up-safe advance: a recurring campaign stalled multiple periods
- *      advances to the next FUTURE occurrence (no catch-up burst)
- *
- * Default mode: the newsletter generator is gated by TEST_EXTENDED_MODE and
- * returns null — the suite verifies the retry bookkeeping deterministically
- * with zero AI cost. Extended mode: the generator runs the full AI pipeline
- * and the suite verifies the generated history doc + sendAt advance.
+ * The deployed omega_cronFrequent, triggered on the emulator, processes every due
+ * campaign: a one-off is finalized, a recurring one writes a history doc and
+ * advances to its next FUTURE occurrence (no catch-up burst), a stale lease is
+ * reclaimed while a fresh one is left alone, and an unknown type or generator
+ * is failed. The newsletter generator's paths run on an instance of their own
+ * in recurring-campaigns.test.js, since this run's brand may turn it off.
  */
 const {
   getNextOccurrence,
   getNextFutureOccurrence,
 } = require('../../dist/omega/libraries/email/constants.js');
-const {
-  PROCESSING_LEASE_SECONDS,
-  GENERATOR_MAX_ATTEMPTS,
-} = require('../../dist/omega/events/cron/helpers/marketing-campaigns.js');
+const { PROCESSING_LEASE_SECONDS } = require('../../dist/omega/events/cron/helpers/marketing-campaigns.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, steps, SUITE_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, emulator, steps } = require('@omega.js/backend/test');
 
 const WEEK = 7 * 86400;
 
@@ -132,23 +110,6 @@ describe('Campaign cron pipeline (frequent cron processes all campaign types)', 
       metadata: meta,
     });
 
-    // Generator campaign (newsletter, sendAt 10 min ago)
-    await firestore.set('marketing-campaigns/_test-generator', {
-      status: 'pending',
-      type: 'email',
-      generator: 'newsletter',
-      sendAt: pastSendAt,
-      recurrence: { pattern: 'weekly', hour: 17, minute: 30, day: 2 },
-      settings: {
-        name: '{brand.name} Newsletter: {date.month} {date.year}',
-        subject: '',
-        preheader: '',
-        sender: 'newsletter',
-        providers: ['newsletter'],
-      },
-      metadata: meta,
-    });
-
     // Unknown generator: a config typo must be marked failed, not
     // retried every 10 minutes forever
     await firestore.set('marketing-campaigns/_test-unknown-generator', {
@@ -190,35 +151,6 @@ describe('Campaign cron pipeline (frequent cron processes all campaign types)', 
       settings: emailSettings('[TEST] Fresh processing lease'),
       metadata: meta,
     });
-
-    // Retry-cap seeds run the real generator in extended mode, so they
-    // are DEFAULT-MODE ONLY (the generator nulls instantly via the
-    // test-mode gate, letting us exercise the cap deterministically).
-    if (!process.env.TEST_EXTENDED_MODE) {
-      // One-off generator at the attempts cap → must be marked failed
-      await firestore.set('marketing-campaigns/_test-gen-cap-oneoff', {
-        status: 'pending',
-        type: 'email',
-        generator: 'newsletter',
-        sendAt: pastSendAt,
-        generatorAttempts: GENERATOR_MAX_ATTEMPTS - 1,
-        settings: emailSettings('[TEST] Generator cap one-off'),
-        metadata: meta,
-      });
-
-      // Recurring generator at the attempts cap, stalled 3 weeks → must
-      // skip to the next FUTURE occurrence and reset the counter
-      await firestore.set('marketing-campaigns/_test-gen-cap-recurring', {
-        status: 'pending',
-        type: 'email',
-        generator: 'newsletter',
-        sendAt: staleSendAt,
-        generatorAttempts: GENERATOR_MAX_ATTEMPTS - 1,
-        recurrence: { pattern: 'weekly', hour: 10, minute: 0, day: 1 },
-        settings: emailSettings('[TEST] Generator cap recurring'),
-        metadata: meta,
-      });
-    }
   }));
 
   test('trigger-frequent-cron', step(async (t) => {
@@ -334,104 +266,27 @@ describe('Campaign cron pipeline (frequent cron processes all campaign types)', 
     assert.ok(/carrier-pigeon/.test(unknownType?.error || ''), 'Error names the unknown type');
   }));
 
-  test('generator-campaign-not-skipped', { timeout: SUITE_DEADLINE }, step(async (t) => {
-    const { firestore, config } = await emulator();
-    const newsletterEnabled = config.marketing?.newsletter?.enabled;
-
-    if (newsletterEnabled && process.env.TEST_EXTENDED_MODE) {
-      // Extended mode with newsletter enabled: the generator runs the
-      // full AI pipeline inline (minutes): wait for the sendAt advance
-      // that marks completion, then verify the history doc.
-      await t.waitFor(async () => {
-          const doc = await firestore.get('marketing-campaigns/_test-generator');
-          assert.ok(doc?.sendAt !== state.pastSendAt);
-        }, { timeout: 570000, interval: 5000 });
-
-      const doc = await firestore.get('marketing-campaigns/_test-generator');
-      const expectedNext = getNextFutureOccurrence(state.pastSendAt, {
-        pattern: 'weekly',
-        hour: 17,
-        minute: 30,
-        day: 2,
-      }, state.now);
-      assert.strictEqual(doc.sendAt, expectedNext, 'Generator campaign sendAt should advance');
-      assert.strictEqual(doc.status, 'pending', 'Recurring generator returns to pending');
-
-      const histSnapshot = await firestore.collection('marketing-campaigns')
-        .where('generatedFrom', '==', '_test-generator')
-        .limit(1)
-        .get();
-      assert.ok(!histSnapshot.empty, 'Should have a history doc from the generator');
-      const histDoc = histSnapshot.docs[0].data();
-      assert.ok(histDoc.status === 'sent' || histDoc.status === 'failed', 'History doc status should be sent or failed');
-      assert.ok(!histDoc.generator, 'History doc should NOT have a generator field');
-      assert.ok(!histDoc.settings?.article, 'History settings should NOT carry the full article payload');
-    } else {
-      // Default mode: the generator is gated by TEST_EXTENDED_MODE and
-      // returns null instantly. The campaign must be ATTEMPTED (claimed,
-      // generator run) and then released back to pending with the
-      // attempts counter incremented: the deterministic retry path.
-      await t.waitFor(async () => {
-          const doc = await firestore.get('marketing-campaigns/_test-generator');
-          assert.ok(doc?.status === 'pending' && (doc?.generatorAttempts || 0) >= 1);
-        }, { timeout: 30000, interval: 500 });
-
-      const doc = await firestore.get('marketing-campaigns/_test-generator');
-      assert.strictEqual(doc.status, 'pending', 'Status returns to pending when generator returns null');
-      assert.strictEqual(doc.sendAt, state.pastSendAt, 'sendAt stays unchanged for retry when generator returns null');
-      assert.strictEqual(doc.generatorAttempts, 1, 'generatorAttempts is incremented for the retry cap');
-    }
-  }));
-
-  test('generator-retry-cap-fails-oneoff-and-skips-recurring', step(async (t) => {
-    const { firestore } = await emulator();
-    // Default-mode only: extended mode would run the real pipeline for
-    // these seeds, so they are not created there.
-    if (process.env.TEST_EXTENDED_MODE) {
-      return;
-    }
-
-    await t.waitFor(async () => {
-        const oneoff = await firestore.get('marketing-campaigns/_test-gen-cap-oneoff');
-        const recurring = await firestore.get('marketing-campaigns/_test-gen-cap-recurring');
-        assert.ok(oneoff?.status === 'failed' && recurring?.sendAt !== state.staleSendAt);
-      }, { timeout: 30000, interval: 500 });
-
-    const oneoff = await firestore.get('marketing-campaigns/_test-gen-cap-oneoff');
-    assert.strictEqual(oneoff.status, 'failed', 'One-off generator at the cap is marked failed');
-    assert.ok(/attempts/.test(oneoff.error || ''), 'Error explains the attempts cap');
-
-    const recurring = await firestore.get('marketing-campaigns/_test-gen-cap-recurring');
-    assert.strictEqual(recurring.status, 'pending', 'Recurring generator at the cap stays pending');
-    assert.ok(recurring.sendAt > state.now, 'Recurring generator at the cap skips to a FUTURE occurrence');
-    assert.ok(!recurring.generatorAttempts, 'Attempts counter resets after skipping the occurrence');
-  }));
-
   test('cleanup', step(async () => {
     const { firestore } = await emulator();
     const docs = [
       '_test-oneoff',
       '_test-recurring',
       '_test-recurring-stale',
-      '_test-generator',
       '_test-unknown-generator',
       '_test-unknown-type',
       '_test-stale-processing',
       '_test-fresh-processing',
-      '_test-gen-cap-oneoff',
-      '_test-gen-cap-recurring',
     ];
 
     for (const id of docs) {
       await firestore.delete(`marketing-campaigns/${id}`);
     }
 
-    // Clean up history docs (from recurring and generator campaigns)
+    // Clean up the recurring campaigns' history docs
     for (const [field, value] of [
       ['recurringId', '_test-recurring'],
       ['recurringId', '_test-recurring-stale'],
       ['recurringId', '_test-stale-processing'],
-      ['generatedFrom', '_test-generator'],
     ]) {
       const snapshot = await firestore.collection('marketing-campaigns')
         .where(field, '==', value)

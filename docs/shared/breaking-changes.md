@@ -34,7 +34,12 @@ input, not its implementation. The legacy repos stay read-only reference
 
 - The target checks inside `omega test` and `omega dev` read and write local files only. The live campaign check, the live index sync and the storage lifecycle check are gone, and so are the `--offline` and `--seed-campaigns` flags.
 - A missing `firestore.indexes.json` takes the framework template; it is no longer pulled from the live project.
+- The five recurring marketing campaigns (`_recurring-*`) come from the deployed backend: its frequent campaign cron creates any that is missing and puts back their enforced fields on every run, unless `marketing.campaigns.enabled` is false. Nothing to do by hand.
 - By hand: drop `--offline` and `--seed-campaigns` from any script that passes them. Pull live indexes with `npx omega indexes --target=<backend>`, and deploy them with `npx omega deploy`.
+- By hand, the storage lifecycle policy the removed check set on the live project, one delete rule per bucket:
+  - `gs://us.artifacts.<projectId>.appspot.com` (the Cloud Functions build artifacts) deletes objects older than 1 day, and `gs://bm-backup-firestore-<projectId>` (the Firestore backups) those older than 30 days.
+  - Set each once: save `{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 1}}]}` as `lifecycle-1-day.json`, run `gcloud storage buckets update gs://us.artifacts.<projectId>.appspot.com --lifecycle-file=lifecycle-1-day.json`, then do the same with `"age": 30` for `gs://bm-backup-firestore-<projectId>`.
+  - Or in the Cloud Console: open the bucket's Lifecycle tab and add a rule, action "Delete object", condition "Age" 1 day (30 for the backups). A bucket the project lacks needs nothing.
 
 ## 2026-11-30: a payment product id is lowercase letters, digits and hyphens ([#1178](https://github.com/Omega-JS-Stack/omega/issues/1178))
 

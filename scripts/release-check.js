@@ -1,9 +1,10 @@
 /**
- * Local publish rehearsal, `npm run release:check`: the laptop mirror of CI's
- * pack-smoke. Per publishable: `npm pack` (the real prepare, vendoring included),
- * install the tarball into a scratch project with `overrides` pinning client,
- * backend and mcp-router to their local tarballs, `require.resolve` it, and scan
- * the installed tree with scripts/private-refs.js.
+ * Publish rehearsal, `npm run release:check`: a root lane (scripts/root-lanes.js)
+ * that runs on CI too, and the one pack smoke. Per publishable: `npm pack` (the real
+ * prepare, vendoring included), install the tarball into a scratch project with
+ * `overrides` pinning client, backend and mcp-router to their local tarballs,
+ * `require.resolve` it, and scan the installed tree with scripts/private-refs.js.
+ * Then every manifest carries the one family version.
  *
  * Flags:
  *   --only=web,manager   check a subset (the override packages still pack)
@@ -39,8 +40,8 @@ function run(command, args, options = {}) {
 }
 
 /**
- * Detect Socket Firewall once — scratch installs route through it when
- * present (same supply-chain lane as safeInstall()/CI's `sfw npm ci`).
+ * Detect Socket Firewall once: scratch installs route through it when
+ * present (same supply-chain lane as safeInstall()).
  * @returns {boolean}
  */
 function hasSfw() {

@@ -132,7 +132,11 @@ The scripts are the named verbs (`omega manage`, `omega dev`, `omega deploy`); a
 
 `omega`, `omg`, and `mgr` are the same context-aware dispatcher: at the brand root it runs the manager, which runs each target's own `npm run <verb>`, and inside a target it runs that target's framework CLI for the verbs the framework owns.
 
-Tests follow the layered doctrine in each framework's `docs/<framework>/test-framework.md` (unit for functions, integration for in-package systems, e2e only across framework boundaries; never mock what you can test real). Bare `npx omega test` runs are PROJECT-only — the framework corpus needs an explicit `framework:` or `full:` target.
+Tests follow the layered doctrine in each framework's `docs/<framework>/test-framework.md` (unit for functions, integration for in-package systems, e2e only across framework boundaries; never mock what you can test real).
+
+- A bare `npx omega test` in a target runs the target's own suites, never the framework corpus.
+- A web or backend target takes only paths and `--filter` and refuses every scope word; a backend's framework suites reach a target only through an opted-in `--lane=<name>`.
+- A desktop or extension target reaches its framework corpus with an explicit `framework:` or `full:` scope.
 
 ## One version for the whole family ([#794](https://github.com/Omega-JS-Stack/omega/issues/794))
 

@@ -13,7 +13,7 @@ const { makeTempDir } = require('../temp-dir.js');
 const { SCOPE_WORDS, SCOPE_PREFIX, FANOUT_ENV, noMatchExitCode, noMatchMessage, reportUnmatched } = require('./scope.js');
 const { withEnv } = require('./with-env.js');
 
-const { GONE_FLAGS } = require('./gone-flags.js');
+const { RUN_USAGE, goneFlagRefusal } = require('./gone-flags.js');
 
 // The kit's no-match knob: a run whose filter matched no case writes the filter to this file.
 const NO_MATCH_ENV = 'WORKKIT_TEST_NO_MATCH';
@@ -60,12 +60,12 @@ function kitGitEnv(root) {
 function kitArgs(options, env = process.env) {
   const positionals = (options._ || []).slice(1).map(String);
   const word = positionals.find((arg) => SCOPE_WORDS.includes((arg.match(SCOPE_PREFIX) || [])[1]));
-  const flag = GONE_FLAGS.find((name) => options[name] !== undefined);
+  const gone = goneFlagRefusal(options);
   const bareFilter = options.filter === true || options.filter === '';
   let refused = null;
-  if (word !== undefined) refused = `omega test refuses the scope word "${word}": a run takes suite paths, [paths] [--filter=<text>]`;
-  else if (flag !== undefined) refused = `omega test refuses --${flag}: a run takes suite paths, [paths] [--filter=<text>]`;
-  else if (bareFilter) refused = 'omega test refuses --filter with no text: a run takes suite paths, [paths] [--filter=<text>]';
+  if (word !== undefined) refused = `omega test refuses the scope word "${word}": ${RUN_USAGE}`;
+  else if (gone !== null) refused = gone;
+  else if (bareFilter) refused = `omega test refuses --filter with no text: ${RUN_USAGE}`;
   const filter = options.filter === undefined || bareFilter ? null : String(options.filter);
   return { paths: positionals, filter, refused, exitCode: word === undefined ? 1 : noMatchExitCode(env) };
 }

@@ -1,14 +1,12 @@
 /**
- * Self-containment scan: `node scripts/private-refs.js <dir>`.
+ * Self-containment scan: `scanTree(dir)`, which release-check calls on each
+ * scratch install.
  *
  * Walks a shipped package tree and reports every raw reference to a PRIVATE
  * @omega.js package (devkit's PRIVATE_REFERENCE, built from its
  * VENDORABLE_PACKAGES). Vendoring must have rewritten or eliminated every one;
  * published runtime deps (@omega.js/client, @omega.js/backend,
  * @omega.js/mcp-router) are legitimate package requires and never match.
- *
- * CI's pack-smoke runs the CLI on each scratch install; release-check calls
- * scanTree. Exits 1 on any hit, naming each file:line.
  */
 
 // Libraries
@@ -52,26 +50,6 @@ function scanTree(dir) {
 
   walk(dir);
   return { hits, files, bytes };
-}
-
-function main() {
-  const dir = process.argv[2];
-  if (!dir || !fs.existsSync(dir)) {
-    console.error(`private-refs: no such directory '${dir}' (usage: node scripts/private-refs.js <dir>)`);
-    process.exit(1);
-  }
-
-  const { hits, files } = scanTree(dir);
-  if (hits.length > 0) {
-    hits.forEach((hit) => console.error(`raw private ref: ${hit}`));
-    console.error(`private-refs: ${hits.length} raw private @omega.js references in ${dir}`);
-    process.exit(1);
-  }
-  console.log(`private-refs: ${files} files, no raw private @omega.js references in ${dir}`);
-}
-
-if (require.main === module) {
-  main();
 }
 
 module.exports = { scanTree };

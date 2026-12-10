@@ -449,7 +449,7 @@ describe('manage', () => {
   test('runManage: an unknown lane throws instead of silently walking everything', async () => {
     const root = stageBrand();
 
-    await assert.rejects((() => runManage(root, { lane: 'quick' }))(), { message: /Unknown lane/ });
+    await assert.rejects((() => runManage(root, { lane: 'quick' }))(), { message: 'Unknown lane "quick" (lanes: boot)' });
   });
 
   test('runManage: --service still wins over a lane (the more specific ask)', async () => {

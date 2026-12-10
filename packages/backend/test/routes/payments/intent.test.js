@@ -14,6 +14,12 @@ const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js')
 const intentHandler = loadHandler(require.resolve('../../../dist/omega/routes/payments/intent/post.js'));
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { stagedOmegaWith } = require('../../helpers/_staged-omega.js');
+
+// Why a stand-in: the third stub exception of docs/backend/test-framework.md, a
+// write order no real input can force. The webhook pipeline must write the intent
+// between two of the route's own writes, so the stand-in holds the route's intent
+// write (the one seam) on a real instance; nothing else is faked.
 
 /**
  * A stand-in that answers every key off the real object, functions bound to it,
@@ -63,10 +69,10 @@ function webhookFirstOmega(t, omega, firestore) {
     return ref[method](...args);
   };
 
-  const doc = (path) => {
-    const ref = admin.firestore().doc(path);
+  const doc = (docPath) => {
+    const ref = admin.firestore().doc(docPath);
 
-    return path.startsWith('payments-intents/')
+    return docPath.startsWith('payments-intents/')
       ? forward(ref, { set: heldWrite(ref, 'set'), update: heldWrite(ref, 'update') })
       : ref;
   };
@@ -102,27 +108,37 @@ function autoWebhookSettled(t, firestore, sessionId) {
 }
 
 /**
- * The run's Omega selling `product` with no price on it, so the test provider
- * throws once the route has written the intent. Each `payments-intents` doc the
- * route writes lands in `written`, after `afterIntentWrite` runs on it.
- * @param {object} omega - The run's Omega
+ * A real Omega of the case's own that sells `product` with no price on it, so
+ * the test provider throws once the route has written the intent. The catalog
+ * is the only change to the run's staged project.
+ * @param {object} t - The case
+ * @param {object} config - The run's config (`projectDir` read)
  * @param {object} product - The one-time product to strip of its price
- * @param {string[]} written - Where each written intent path goes
- * @param {Function} [afterIntentWrite] - Called with the intent's ref once the route's write has landed
+ * @returns {object} The instance
+ */
+function unpricedOmega(t, config, product) {
+  return stagedOmegaWith(t, config, (staged) => {
+    staged.payment.products = staged.payment.products.map((p) => (p.id === product.id ? { ...p, prices: {} } : p));
+  });
+}
+
+/**
+ * `omega` with `afterIntentWrite` run on each `payments-intents` doc the route
+ * writes, once its write has landed and before the route goes on.
+ * @param {object} omega - The instance to hand the route
+ * @param {Function} afterIntentWrite - Called with the intent's ref
  * @returns {object} The Omega to hand the route
  */
-function unpricedOmega(omega, product, written, afterIntentWrite = async () => {}) {
+function afterIntentWrites(omega, afterIntentWrite) {
   const admin = omega.firebase.admin;
-  const products = omega.config.payment.products.map((p) => (p.id === product.id ? { ...p, prices: {} } : p));
 
-  const doc = (path) => {
-    const ref = admin.firestore().doc(path);
+  const doc = (docPath) => {
+    const ref = admin.firestore().doc(docPath);
 
-    return path.startsWith('payments-intents/')
+    return docPath.startsWith('payments-intents/')
       ? forward(ref, {
         set: async (...args) => {
           const result = await ref.set(...args);
-          written.push(path);
           await afterIntentWrite(ref);
           return result;
         },
@@ -131,13 +147,23 @@ function unpricedOmega(omega, product, written, afterIntentWrite = async () => {
   };
 
   return forward(omega, {
-    config: { ...omega.config, payment: { ...omega.config.payment, products } },
     firebase: forward(omega.firebase, {
       admin: forward(admin, {
         firestore: () => forward(admin.firestore(), { doc }),
       }),
     }),
   });
+}
+
+/**
+ * The ids of every `payments-intents` doc `uid` owns.
+ * @param {object} admin - The run's firebase-admin
+ * @param {string} uid - The owner
+ * @returns {Promise<string[]>}
+ */
+async function intentIdsOf(admin, uid) {
+  const snapshot = await admin.firestore().collection('payments-intents').where('owner', '==', uid).get();
+  return snapshot.docs.map((doc) => doc.id);
 }
 
 /**
@@ -580,17 +606,18 @@ describe('Payment intent creation', () => {
   });
 
   test('a-provider-call-that-throws-deletes-the-intent-it-left', async (t) => {
-    const { accounts, firestore, omega, config } = await emulator();
+    const { accounts, firestore, admin, config } = await emulator();
     const product = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
     if (!product) {
       return t.skip('No one-time product configured in this brand');
     }
 
-    const userDoc = await firestore.get(`users/${accounts['journey-payments-intent-attribution'].uid}`);
-    const written = [];
+    const uid = accounts['journey-payments-intent-attribution'].uid;
+    const userDoc = await firestore.get(`users/${uid}`);
+    const before = await intentIdsOf(admin, uid);
 
     const sent = await callHandler({
-      omega: unpricedOmega(omega, product, written),
+      omega: unpricedOmega(t, config, product),
       handler: intentHandler,
       functionName: 'payments-intent',
       user: buildUser(userDoc),
@@ -598,12 +625,11 @@ describe('Payment intent creation', () => {
     });
 
     assert.strictEqual(sent.code, 500, `The failed provider call answers 500, got ${sent.code}: ${JSON.stringify(sent.body)}`);
-    assert.strictEqual(written.length, 1, 'The route wrote the intent before it called the provider');
-    assert.strictEqual(await firestore.exists(written[0]), false, 'The intent no checkout stands behind is deleted');
+    assert.deepStrictEqual(await intentIdsOf(admin, uid), before, 'No intent is left with no checkout behind it');
   });
 
   test('a-provider-call-that-throws-keeps-an-intent-the-pipeline-wrote-since', async (t) => {
-    const { accounts, firestore, omega, config } = await emulator();
+    const { accounts, firestore, config } = await emulator();
     const product = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
     if (!product) {
       return t.skip('No one-time product configured in this brand');
@@ -612,10 +638,13 @@ describe('Payment intent creation', () => {
     const userDoc = await firestore.get(`users/${accounts['journey-payments-intent-attribution'].uid}`);
     const written = [];
     // A later write to the intent, as the webhook pipeline's would be, landing before the provider throws
-    const pipelineWrite = (ref) => ref.update({ status: 'completed' });
+    const pipelineWrite = async (ref) => {
+      written.push(ref.path);
+      await ref.update({ status: 'completed' });
+    };
 
     const sent = await callHandler({
-      omega: unpricedOmega(omega, product, written, pipelineWrite),
+      omega: afterIntentWrites(unpricedOmega(t, config, product), pipelineWrite),
       handler: intentHandler,
       functionName: 'payments-intent',
       user: buildUser(userDoc),

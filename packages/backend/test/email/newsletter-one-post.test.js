@@ -20,10 +20,11 @@ const {
   NEWSLETTER_SOURCES: SOURCES,
   newsletterAi,
   stubAssetUpload,
+  recurringNewsletter,
 } = require('./_campaign-harness.js');
 
-// A recurring newsletter campaign's settings.
-const SEED_SETTINGS = { name: 'Acme Newsletter', subject: '', preheader: '', sender: 'newsletter', providers: ['newsletter'] };
+// The recurring newsletter campaign's settings.
+const SEED_SETTINGS = recurringNewsletter().doc.settings;
 
 /**
  * One run: the generator, then the cron's send. A testing run is the extended

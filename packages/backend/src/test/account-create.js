@@ -36,44 +36,32 @@ async function fetchPrivateKeys(admin, domain, config, extraAccounts) {
   const entries = Object.entries(definitions);
   const results = await Promise.all(
     entries.map(async ([key, account]) => {
-      try {
-        const doc = await admin.firestore().doc(`users/${account.uid}`).get();
+      const doc = await admin.firestore().doc(`users/${account.uid}`).get().catch((error) => {
+        throw new Error(`Reading the ${key} account (users/${account.uid}): ${error.message}`, { cause: error });
+      });
 
-        if (doc.exists) {
-          const data = doc.data();
-          return {
-            key,
-            data: {
-              uid: account.uid,
-              email: account.email,
-              privateKey: data.api?.privateKey || null,
-              exists: true,
-            },
-          };
-        }
-
+      if (doc.exists) {
+        const data = doc.data();
         return {
           key,
           data: {
             uid: account.uid,
             email: account.email,
-            privateKey: null,
-            exists: false,
-          },
-        };
-      } catch (error) {
-        console.error(`Error fetching account ${key}:`, error.message);
-        return {
-          key,
-          data: {
-            uid: account.uid,
-            email: account.email,
-            privateKey: null,
-            exists: false,
-            error: error.message,
+            privateKey: data.api?.privateKey || null,
+            exists: true,
           },
         };
       }
+
+      return {
+        key,
+        data: {
+          uid: account.uid,
+          email: account.email,
+          privateKey: null,
+          exists: false,
+        },
+      };
     })
   );
 
@@ -115,7 +103,7 @@ async function createAccount(admin, account) {
       // A retry may find the Auth user already present (its doc was clobbered, not the
       // user). Delete it first so the fresh createUser re-fires a clean on-create.
       if (e.code === 'auth/uid-already-exists') {
-        await admin.auth().deleteUser(account.uid).catch(() => {});
+        await admin.auth().deleteUser(account.uid);
         await waitForDocGone(userRef);
         await admin.auth().createUser({
           uid: account.uid,
@@ -147,7 +135,7 @@ async function createAccount(admin, account) {
     // Clobbered (or never completed). Tear down the Auth user so the next attempt starts
     // from a clean slate, then retry.
     if (attempt < maxAttempts) {
-      await admin.auth().deleteUser(account.uid).catch(() => {});
+      await admin.auth().deleteUser(account.uid);
       await waitForDocGone(userRef);
     }
   }
@@ -171,7 +159,11 @@ async function importGoogleAccount(admin, account) {
   // and the wipe never reaches these doc-less personas, so a warm emulator failed
   // the whole seed here. Deleting rather than skipping keeps the import
   // authoritative: the record that lands is always the definition.
-  await admin.auth().deleteUser(account.uid).catch(() => {});
+  await admin.auth().deleteUser(account.uid).catch((e) => {
+    if (e.code !== 'auth/user-not-found') {
+      throw e;
+    }
+  });
 
   const result = await admin.auth().importUsers([{
     uid: account.uid,
@@ -235,7 +227,7 @@ async function waitForDocGone(userRef) {
   }
 
   // Fallback: force-delete the lingering doc so the next create starts clean.
-  await userRef.delete().catch(() => {});
+  await userRef.delete();
 }
 
 /**

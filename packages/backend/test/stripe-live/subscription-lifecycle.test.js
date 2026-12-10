@@ -11,11 +11,11 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, steps, emulator, assertError, CASE_DEADLINE, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, steps, emulator, assertError, CASE_DEADLINE, SPAWN_DEADLINE, LANE_ENV } = require('@omega.js/backend/test');
 
 const PERSONA = 'basic';
 const LANE_SHUT = 'the stripe-live lane is not open';
-const laneOpen = () => process.env.OMEGA_TEST_LANE === 'stripe-live';
+const laneOpen = () => process.env[LANE_ENV] === 'stripe-live';
 
 describe('Stripe LIVE lane: real test-mode events through the real webhook door', () => {
   const step = steps();

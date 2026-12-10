@@ -15,11 +15,17 @@ const { runKit, kitArgs, carriedPaths } = require('@omega.js/devkit/test/run-kit
 const { runInitSetups, InitHookError } = require('@omega.js/devkit/test/init-hooks');
 const { exitFlushed } = require('@omega.js/devkit/test/exit');
 const { startExtendedMode } = require('@omega.js/devkit/test/extended-mode-warning');
+const { unknownLane } = require('@omega.js/devkit/test/unknown-lane');
+const { declaredLanes } = require('@omega.js/devkit/test/declared-lanes');
 const { setEnvironment } = require('@omega.js/config/environment');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { consumerPaths } = require('../consumer.js');
 
 const logger = new Logger('test');
+
+// The opt-in lanes web serves: its manifest's `omega.testLanes`, which the
+// brand-root fan-out reads too. Web declares none today.
+const LANES = declaredLanes(require('../../package.json'));
 
 module.exports = async function (options) {
   const { paths, filter, refused, exitCode } = kitArgs(options);
@@ -27,9 +33,8 @@ module.exports = async function (options) {
     logger.error(refused);
     return exitFlushed(exitCode);
   }
-  // Web serves no opt-in lane.
-  if (options.lane !== undefined) {
-    logger.error(`Unknown lane "${options.lane}" (lanes: none declared)`);
+  if (options.lane !== undefined && !LANES.includes(options.lane)) {
+    logger.error(unknownLane(options.lane, LANES));
     return exitFlushed(1);
   }
 

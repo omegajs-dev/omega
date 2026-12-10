@@ -8,7 +8,7 @@ const net = require('node:net');
 const dns = require('node:dns');
 const assert = require('node:assert/strict');
 const { installForPlainRun, MARKER } = require('../../dist/test/connect-trap.js');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, LANE_ENV } = require('@omega.js/backend/test');
 
 describe('The runner installs the connect trap on a plain run, and stands it down for extended and lane runs', () => {
   test('an-extended-run-stands-the-trap-down', () => {
@@ -17,7 +17,7 @@ describe('The runner installs the connect trap on a plain run, and stands it dow
   });
 
   test('a-lane-run-stands-the-trap-down', () => {
-    installForPlainRun({ OMEGA_TEST_LANE: 'stripe-live' });
+    installForPlainRun({ [LANE_ENV]: 'stripe-live' });
     assert.strictEqual(globalThis[MARKER], undefined, 'a lane run arms no trap');
   });
 

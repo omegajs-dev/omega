@@ -15,7 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - [#1159](../../issues/1159) - A backend target's suites run on workkit-core's runner, which `omega test` starts through devkit's `run-kit`. Cases use the runner's one deadline, and a suite that checks a sequence waits for each step.
-- [#1159](../../issues/1159) - A backend's target checks in `omega test` and `omega dev` read and write local files only. The live campaign check, the live index sync and the storage lifecycle check are gone; `omega test` refuses `--offline` and `--seed-campaigns` by name, and a missing `firestore.indexes.json` takes the template. By-hand step in breaking-changes.
+- [#1159](../../issues/1159) - A backend's target checks in `omega test` and `omega dev` read and write local files only, and a missing `firestore.indexes.json` takes the template. By-hand step in breaking-changes.
+- [#1159](../../issues/1159) - The pack smoke is `npm run release:check`, a root lane that every CI run takes after the packages lane.
 - [#1159](../../issues/1159) - A web target's suites run on workkit-core's runner, which `omega test` starts through devkit's `run-kit`, ending it when the verb dies. `omega test` names each forwarded path no target ran, and a `--filter` matching nothing fails with `No case matches "<text>" in any target.`
 - [#1241](../../issues/1241) - Commands on every framework return their exit code, and only the `omega` bin sets the process's. Runtime temp folders come from devkit's one `makeTempDir`, and the client's `Omega` takes its own document as `doc`.
 - [#1239](../../issues/1239) - Tests keep no copy of a helper that has one home. devkit's test door adds `runOk`, `describeRun`, `applyEnv`, `writeTree`, `withOrigin`, `trackedFiles`, `captureWrites`, `captureConsole`, `silenceConsole` and `freePort`, and `withStreams` waits for an async body. Source escapes regex text through one `escapeRegex`. CI installs mkcert, so devkit's local HTTPS cases run there.
@@ -38,11 +39,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - [#1066](../../issues/1066) - A target lacking its own brand image takes the brand's `assets/logo/brandmark.svg`: web derives its favicon set, brandmark and social image (cached by hash), desktop its app icon, extension its icon sizes. The mint bridge, its CI gate, the snapshot's mint files and the manager's `favicons` operation are gone.
 - [#609](../../issues/609) - The playground carries four `_alternatives` fixtures so /alternatives and its comparison pages are checkable, and drops both its hand-written `download` map (derived) and its `translation.exclude` list (framework-owned).
 
+### Removed
+- [#1159](../../issues/1159) - The monorepo's own CI workflow (`.github/workflows/ci.yml`) is gone: its CI is workkit's checks alone, set through `.workkit/settings.json`.
+- [#1159](../../issues/1159) - A backend's live setup checks are gone: the marketing campaign check and its seeding, the live index sync and the storage bucket lifecycle policy. `omega test` refuses the gone `--offline` and `--seed-campaigns` flags by name. By-hand step in breaking-changes.
+
 ### Fixed
 - [#1159](../../issues/1159) - A test or dev process never opens the live project: the CLI's emulator setup replaces a live app with its own, and Omega booted by a test run outside the emulator refuses the service account.
 - [#1159](../../issues/1159) - `omega test --lane=<lane>` in an installed brand finds the lane's suites and sets the lane on a custom-server backend too. A path into the target's own suites on a lane run is refused by name.
 - [#1159](../../issues/1159) - `POST /payments/intent` saves the intent before it calls the provider, so a webhook that arrives first still finds it. A provider call that throws deletes the intent it left.
 - [#1159](../../issues/1159) - A backend target with an empty `firebase.json` takes the template instead of crashing the scaffold step.
+- [#1159](../../issues/1159) - A deployed backend gets its five recurring marketing campaigns again: the frequent campaign cron creates any that is missing and puts back their enforced fields on every run, unless `marketing.campaigns.enabled` is false. Their one definition lives in the email library.
+- [#1159](../../issues/1159) - A brand with `marketing.newsletter.enabled: false` gets no recurring newsletter campaign, and the cron skips a due one to its next occurrence instead of running the newsletter. A due one-off newsletter campaign is failed, naming the switch. An existing newsletter campaign is kept as the brand left it.
+- [#1159](../../issues/1159) - A backend target's `test/unit/socket-free.test.js` is the framework's: every verb rewrites it to the shipped copy, so a brand never keeps an older check.
 - [#1132](../../issues/1132) - `npx omega test <path>` with a path that names no suite stops before the emulator boots.
 - [#1229](../../issues/1229) - The shipped rules-posture test strips comments before it checks a storage rule, so a comment inside the rule no longer fails it.
 - [#1189](../../issues/1189) - The backend's own suites boot Omega on a scratch home, and a test proves a brand run adds no line to the machine's brand list.

@@ -690,7 +690,7 @@ describe('test-command', () => {
       const { brand } = stageBrand();
       await assert.rejects(runTestCommand(brand, argv._.slice(1), { [flag]: argv[flag] }), (error) => {
         assert.strictEqual(error.refusal, true, 'a refusal prints its message alone (no stack)');
-        assert.match(error.message, new RegExp(`refuses --${flag}`));
+        assert.strictEqual(error.message, `omega test refuses --${flag}: a brand-root run takes scope words and paths, [scope|paths] [--target=<name>] [--lane=<name>] [--filter=<text>]`);
         return true;
       });
       assert.deepStrictEqual(readCalls(brand), [], `--${flag} reached no target`);

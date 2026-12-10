@@ -1,23 +1,23 @@
 /**
  * The opt-in test lanes THIS framework serves.
  *
- * A lane is two halves that must agree: a gate module at
- * `src/cli/commands/test-lanes/<name>.js`, and a suite directory `test/<name>/`
- * the runner keeps unreachable until that gate opens it. The NAME binding them
- * has one home, the framework's own package.json `omega.testLanes`, because a
- * third party reads it too: the brand-root `omega test --lane=<name>` fan-out
- * asks each target's framework which lanes it declares before forwarding the
- * flag ([#775](https://github.com/Omega-JS-Stack/omega/issues/775)). Two
- * hardcoded copies of the string is exactly how a lane goes silently
- * unreachable, or worse, silently open.
+ * A lane is a gate module at `src/cli/commands/test-lanes/<name>.js` and a
+ * suite directory `test/<name>/` the runner keeps unreachable until that gate
+ * opens it. The NAME binding them has one home, this package.json's
+ * `omega.testLanes`, which the brand-root `--lane=` fan-out reads too.
  *
- * Plain `fs` and a resolve from this file: the manifest sits two levels up in
- * both layouts, `src/utils/` in the monorepo and `dist/utils/` in an install.
+ * The manifest sits two levels up in both layouts (`src/utils/`, `dist/utils/`);
+ * devkit's `declaredLanes` reads it, the one reader every caller shares.
  */
 const fs = require('fs');
 const path = require('path');
+const { declaredLanes: manifestLanes } = require('@omega.js/devkit/test/declared-lanes');
 
 const MANIFEST = path.resolve(__dirname, '..', '..', 'package.json');
+
+// The env var an opened lane names itself in for the runner and every suite: a
+// lane suite runs its cases only under its own name, and the connect trap stands down.
+const LANE_ENV = 'OMEGA_TEST_LANE';
 
 let cached = null;
 
@@ -29,9 +29,7 @@ let cached = null;
 function declaredLanes() {
   if (cached) return cached;
 
-  const manifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
-  const lanes = manifest.omega && manifest.omega.testLanes;
-  cached = Array.isArray(lanes) ? [...lanes] : [];
+  cached = manifestLanes(JSON.parse(fs.readFileSync(MANIFEST, 'utf8')));
 
   return cached;
 }
@@ -59,4 +57,4 @@ function assertDeclaredLane(name) {
   return name;
 }
 
-module.exports = { declaredLanes, assertDeclaredLane, MANIFEST };
+module.exports = { declaredLanes, assertDeclaredLane, MANIFEST, LANE_ENV };

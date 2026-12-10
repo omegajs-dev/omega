@@ -19,9 +19,9 @@ const frameworkPackage = require('../../package.json');
 const WORKFLOW = '.github/workflows/deploy.yml';
 
 // Last-match-wins, matched on the RAW defaults-tree path (`_.gitignore`, before
-// the `_.` strip). Everything copies on first scaffold only, .gitignore
-// marker-merges, and no target .env is scaffolded: the brand root's is the one
-// edited file (docs/backend/index.md, The env cascade).
+// the `_.` strip). A default copies on first scaffold unless its entry below says
+// otherwise, .gitignore marker-merges, and no target .env is scaffolded: the
+// brand root's is the one edited file (docs/backend/index.md, The env cascade).
 const FILE_MAP = {
   '**/*': { overwrite: false },
   '_.gitignore': { mergeLines: true },
@@ -32,6 +32,9 @@ const FILE_MAP = {
   // generated env block tracks the schema and the pinned node tracks the
   // framework ([#872](https://github.com/Omega-JS-Stack/omega/issues/872)).
   [WORKFLOW]: { overwrite: true },
+  // The socket-free suite is FRAMEWORK-owned: re-copied on every verb so a
+  // brand always runs the shipped check of the connect trap.
+  'test/unit/socket-free.test.js': { overwrite: true },
 };
 
 /**

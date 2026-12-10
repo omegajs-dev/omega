@@ -15,6 +15,7 @@ const {
   assertFails,
 } = require('@firebase/rules-unit-testing');
 const { TEST_DATA } = require('../test-accounts.js');
+const { unknownPersona } = require('./unknown-persona.js');
 
 let testEnv = null;
 
@@ -220,7 +221,7 @@ async function createRulesContext(options) {
     asAccount: (accountType) => {
       const account = options.accounts?.[accountType];
       if (!account) {
-        throw new Error(`Unknown account type: ${accountType}`);
+        throw unknownPersona(accountType, Object.keys(options.accounts || {}));
       }
 
       const claims = {

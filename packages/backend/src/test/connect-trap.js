@@ -6,6 +6,7 @@
  */
 const net = require('node:net');
 const dns = require('node:dns');
+const { LANE_ENV } = require('../utils/test-lanes.js');
 
 const MARKER = '__omegaConnectTrap';
 
@@ -72,7 +73,7 @@ function install() {
 
 /** Install the trap on a plain run: an extended or lane run exists to reach real services. */
 function installForPlainRun(env = process.env) {
-  if (!env.TEST_EXTENDED_MODE && !env.OMEGA_TEST_LANE) install();
+  if (!env.TEST_EXTENDED_MODE && !env[LANE_ENV]) install();
 }
 
 module.exports = { install, installForPlainRun, isLoopback, LOOPBACK, MARKER };

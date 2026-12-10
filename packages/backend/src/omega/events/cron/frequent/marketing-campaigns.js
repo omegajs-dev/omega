@@ -47,6 +47,8 @@ import moment from 'moment';
 import pushid from 'pushid';
 import notification from '../../../libraries/notification.js';
 import { getNextFutureOccurrence } from '../../../libraries/email/constants.js';
+import { ensureRecurringCampaigns } from '../../../libraries/email/recurring-campaigns.js';
+import { marketingSwitchOn } from '../../../libraries/email/marketing-switch.js';
 // firebase-admin v13 dropped the admin.firestore.FieldValue static: import
 // the modular way (same pattern as admin/send-email.js).
 import { FieldValue } from 'firebase-admin/firestore';
@@ -56,6 +58,15 @@ export default async ({ ctx, omega }) => {
   const admin = omega.firebase.admin;
   const now = Math.round(Date.now() / 1000);
   const collection = admin.firestore().collection('marketing-campaigns');
+
+  // --- Ensure the recurring campaigns: create the missing, put enforced fields back ---
+  if (marketingSwitchOn(omega.config, 'campaigns')) {
+    const { created, enforced } = await ensureRecurringCampaigns(admin, omega.config);
+
+    if (created.length || enforced.length) {
+      ctx.log(`Recurring campaigns: created [${created.join(', ')}], enforced fields put back on [${enforced.join(', ')}]`);
+    }
+  }
 
   // --- Reclaim stale processing leases (crashed or timed-out runs) ---
   // Single-equality query + in-memory cutoff — no composite index required.
@@ -113,16 +124,24 @@ export default async ({ ctx, omega }) => {
 
     // --- Generator campaigns: generate content + send in one shot ---
     if (generator) {
+      // The brand turned its newsletter off: a recurring one skips its occurrence
+      // (the doc kept), a one-off has no next occurrence and fails
+      if (generator === 'newsletter' && !marketingSwitchOn(omega.config, 'newsletter')) {
+        if (!recurrence) {
+          await failCampaign(doc, ctx, campaignId, 'The newsletter is off (marketing.newsletter.enabled is false)');
+          return;
+        }
+
+        const nextSendAt = await advanceOccurrence(doc, data, now);
+
+        ctx.log(`Newsletter is off (marketing.newsletter.enabled: false) on ${campaignId}, skipping to next occurrence: ${moment.unix(nextSendAt).toISOString()}`);
+        return;
+      }
+
       const generators = loadGenerators();
 
       if (!generators[generator]) {
-        await doc.ref.set({
-          status: 'failed',
-          error: `Unknown generator "${generator}"`,
-          metadata: { updated: stamp() },
-        }, { merge: true });
-
-        ctx.log(`Unknown generator "${generator}" on ${campaignId} — marked failed`);
+        await failCampaign(doc, ctx, campaignId, `Unknown generator "${generator}"`);
         return;
       }
 
@@ -148,7 +167,7 @@ export default async ({ ctx, omega }) => {
           throw e;
         }
 
-        await failConfigFault(doc, ctx, campaignId, e.message);
+        await failCampaign(doc, ctx, campaignId, e.message);
         return;
       }
 
@@ -159,24 +178,11 @@ export default async ({ ctx, omega }) => {
 
         if (attempts >= GENERATOR_MAX_ATTEMPTS) {
           if (recurrence) {
-            const nextSendAt = getNextFutureOccurrence(data.sendAt, recurrence, now);
-
-            await doc.ref.set({
-              status: 'pending',
-              sendAt: nextSendAt,
-              generatorAttempts: FieldValue.delete(),
-              metadata: { updated: stamp() },
-            }, { merge: true });
+            const nextSendAt = await advanceOccurrence(doc, data, now);
 
             ctx.log(`Generator "${generator}" yielded nothing ${attempts}x on ${campaignId} — skipping to next occurrence: ${moment.unix(nextSendAt).toISOString()}`);
           } else {
-            await doc.ref.set({
-              status: 'failed',
-              error: `Generator "${generator}" yielded no content after ${attempts} attempts`,
-              metadata: { updated: stamp() },
-            }, { merge: true });
-
-            ctx.log(`Generator "${generator}" yielded nothing ${attempts}x on one-off ${campaignId} — marked failed`);
+            await failCampaign(doc, ctx, campaignId, `Generator "${generator}" yielded no content after ${attempts} attempts`);
           }
 
           return;
@@ -226,7 +232,7 @@ export default async ({ ctx, omega }) => {
           await generators[generator].sendReport(omega, ctx, report, { success: false, error: e.message, code: e.code });
         }
 
-        await failConfigFault(doc, ctx, campaignId, e.message);
+        await failCampaign(doc, ctx, campaignId, e.message);
         return;
       }
 
@@ -238,7 +244,7 @@ export default async ({ ctx, omega }) => {
       const generatorFault = findConfigFault(campaignResults);
 
       if (generatorFault) {
-        await failConfigFault(doc, ctx, campaignId, generatorFault);
+        await failCampaign(doc, ctx, campaignId, generatorFault);
         return;
       }
 
@@ -259,15 +265,7 @@ export default async ({ ctx, omega }) => {
       });
 
       if (recurrence) {
-        // Advance sendAt to the next FUTURE occurrence
-        const nextSendAt = getNextFutureOccurrence(data.sendAt, recurrence, now);
-
-        await doc.ref.set({
-          status: 'pending',
-          sendAt: nextSendAt,
-          generatorAttempts: FieldValue.delete(),
-          metadata: { updated: stamp() },
-        }, { merge: true });
+        const nextSendAt = await advanceOccurrence(doc, data, now);
 
         ctx.log(`${success ? 'Sent' : 'Failed'} generator campaign ${campaignId}, next: ${moment.unix(nextSendAt).toISOString()}`);
       } else {
@@ -306,13 +304,7 @@ export default async ({ ctx, omega }) => {
           }),
         };
       } else {
-        await doc.ref.set({
-          status: 'failed',
-          error: `Unknown campaign type "${type}"`,
-          metadata: { updated: stamp() },
-        }, { merge: true });
-
-        ctx.log(`Unknown campaign type "${type}" on ${campaignId} — marked failed`);
+        await failCampaign(doc, ctx, campaignId, `Unknown campaign type "${type}"`);
         return;
       }
     } catch (e) {
@@ -322,7 +314,7 @@ export default async ({ ctx, omega }) => {
         throw e;
       }
 
-      await failConfigFault(doc, ctx, campaignId, e.message);
+      await failCampaign(doc, ctx, campaignId, e.message);
       return;
     }
 
@@ -333,7 +325,7 @@ export default async ({ ctx, omega }) => {
     const configFault = findConfigFault(campaignResults);
 
     if (configFault) {
-      await failConfigFault(doc, ctx, campaignId, configFault);
+      await failCampaign(doc, ctx, campaignId, configFault);
       return;
     }
 
@@ -354,14 +346,7 @@ export default async ({ ctx, omega }) => {
         metadata: { created: stamp(), updated: stamp() },
       });
 
-      // Advance sendAt to the next FUTURE occurrence
-      const nextSendAt = getNextFutureOccurrence(data.sendAt, recurrence, now);
-
-      await doc.ref.set({
-        status: 'pending',
-        sendAt: nextSendAt,
-        metadata: { updated: stamp() },
-      }, { merge: true });
+      const nextSendAt = await advanceOccurrence(doc, data, now);
 
       ctx.log(`Recurring campaign ${campaignId} ${success ? 'sent' : 'failed'}, next: ${moment.unix(nextSendAt).toISOString()}`);
     } else {
@@ -435,18 +420,37 @@ function findConfigFault(campaignResults) {
 }
 
 /**
- * Finalize a campaign that hit a permanent config fault, exactly like the
- * unknown-type/unknown-generator branches. Recurring campaigns fail outright
- * too: advancing to the next occurrence would just meet the same hole.
+ * Finalize a campaign that can never succeed (a config fault, an unknown type
+ * or generator, a spent attempts cap, a one-off newsletter while it is off) so
+ * it is never picked up again. A recurring campaign at a config fault fails
+ * outright too: its next occurrence would just meet the same hole.
  */
-async function failConfigFault(doc, ctx, campaignId, message) {
+async function failCampaign(doc, ctx, campaignId, message) {
   await doc.ref.set({
     status: 'failed',
     error: message,
     metadata: { updated: stamp() },
   }, { merge: true });
 
-  ctx.log(`Config fault on ${campaignId} — marked failed: ${message}`);
+  ctx.log(`Campaign ${campaignId} marked failed: ${message}`);
+}
+
+/**
+ * Move a recurring campaign on to its next FUTURE occurrence, skipping every
+ * missed one (no catch-up bursts): sendAt advances, the attempts counter
+ * resets and status returns to 'pending'. Returns the new sendAt.
+ */
+async function advanceOccurrence(doc, data, now) {
+  const nextSendAt = getNextFutureOccurrence(data.sendAt, data.recurrence, now);
+
+  await doc.ref.set({
+    status: 'pending',
+    sendAt: nextSendAt,
+    generatorAttempts: FieldValue.delete(),
+    metadata: { updated: stamp() },
+  }, { merge: true });
+
+  return nextSendAt;
 }
 
 function stamp() {

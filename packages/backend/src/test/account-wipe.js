@@ -21,11 +21,9 @@ const { SEED_CONCURRENCY } = require('./account-create.js');
 async function flushEmulatorFirestore(admin) {
   assertEmulator(admin, { firestore: true, ownApp: true });
   const firestore = admin.firestore();
-  const collections = await firestore.listCollections().catch(() => []);
+  const collections = await firestore.listCollections();
 
-  await Promise.all(
-    collections.map((collectionRef) => firestore.recursiveDelete(collectionRef).catch(() => {}))
-  );
+  await Promise.all(collections.map((collectionRef) => firestore.recursiveDelete(collectionRef)));
 }
 
 /**
@@ -111,13 +109,10 @@ async function deleteTestUsers(admin, extraAccounts) {
     }
   }
 
-  // Realtime Database: wipe the `_test` namespace in full (the guard above proved
-  // it is the emulator's). RTDB is optional for a project, so a failure is ignored.
-  try {
-    await admin.database().ref('_test').remove();
-  } catch (e) {
-    // RTDB not configured / no database URL: ignore.
-  }
+  // Realtime Database: wipe the `_test` namespace in full. The guard above proved
+  // it is the emulator's, and emulatorAdmin always gives the app a database URL,
+  // so a failed remove is a broken wipe and throws.
+  await admin.database().ref('_test').remove();
 
   return {
     success: results.failed.length === 0,
@@ -148,13 +143,13 @@ async function _deleteAccountsIndividually(admin, allAccounts, results) {
       }
 
       if (waited >= maxWait) {
-        await admin.firestore().doc(`users/${account.uid}`).delete().catch(() => {});
+        await admin.firestore().doc(`users/${account.uid}`).delete();
       }
 
       results.deleted.push(account.uid);
     } catch (error) {
       if (error.code === 'auth/user-not-found') {
-        await admin.firestore().doc(`users/${account.uid}`).delete().catch(() => {});
+        await admin.firestore().doc(`users/${account.uid}`).delete();
         results.skipped.push(account.uid);
       } else {
         results.failed.push({ uid: account.uid, error: error.message });

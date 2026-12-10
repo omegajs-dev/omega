@@ -139,6 +139,10 @@ After `build()`, `send()` delivers via SendGrid, handles scheduled sends (>71h �
 
 `sendCampaign()` reads each role's two legs from one table (`ROLE_LEGS`): it builds every role's audience first (`campaignsAudience()`, `newsletterAudience()`), then dispatches each role's sender: `sendCampaignsEmail()` follows the same prepare → render → deliver pattern, and `sendNewsletterPost()` creates one post. Content comes from `data.content.message` (markdown), the same location as transactional callers. Key difference: audience targeting uses brand-scoped dynamic segments, and a segment key or an audience that resolves to nothing fails the campaign before anything is sent (see [marketing-campaigns.md](marketing-campaigns.md#segments-ssot)).
 
+### Recurring campaigns (`recurring-campaigns.js`)
+
+- The five recurring campaigns every brand carries have their one definition here, `recurringCampaigns()`, and the frequent cron ensures them through `ensureRecurringCampaigns()`: the rule, the ids, the enforced fields and the schedule are in [marketing-campaigns.md](marketing-campaigns.md#the-built-in-recurring-campaigns).
+
 ### Email Validation Pipeline (`validation.js`)
 
 All marketing contact operations (`add`, `sync`) pass through `validate()` before reaching providers. Checks run in order; the first failure short-circuits. (The library consent gate runs even earlier — a user with `consent.marketing.status === 'revoked'` returns `{ blocked: 'consent', email }` before validation; see [consent.md](consent.md#email-library-consent-gate).)
@@ -453,6 +457,7 @@ All extended email tests send to `_test-<purpose>@{domain}` addresses (e.g. `_te
 | Shared preparation | `src/omega/libraries/email/prepare.js` |
 | Transactional pipeline | `src/omega/libraries/email/transactional/index.js` |
 | Marketing pipeline | `src/omega/libraries/email/marketing/index.js` |
+| Recurring campaign definitions + ensure | `src/omega/libraries/email/recurring-campaigns.js` |
 | MJML compiler (both email + newsletter) | `src/omega/libraries/email/generators/lib/mjml-template.js` |
 | Template registry | `src/omega/libraries/email/generators/lib/templates/index.js` |
 | Base blocks | `src/omega/libraries/email/generators/lib/templates/base.js` |

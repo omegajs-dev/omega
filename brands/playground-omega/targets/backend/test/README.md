@@ -5,13 +5,13 @@
 
 ## The unit suites (`test/unit/`)
 
-Three skeletons ship with the project and are YOURS to extend. They need no emulator, so they also run on a custom-server backend (`projectType: 'custom'`), where a case whose Firebase file is absent skips:
+Three suites ship with the project: the registration and rules-posture skeletons are YOURS to extend, and socket-free is the framework's. They need no emulator, so they also run on a custom-server backend (`projectType: 'custom'`), where a case whose Firebase file is absent skips:
 
 | File | Pins |
 |---|---|
 | `unit/registration.test.js` | `src/index.js` boots the framework that is actually installed; every route it dispatches to exists and its imports load (a broken require fails here, not at cold start) |
 | `unit/rules-posture.test.js` | Every Firestore/Storage path your rules open is declared in the suite: adding a rule is a deliberate act, not a diff nobody read |
-| `unit/socket-free.test.js` | The connect trap is armed and refuses. Leave this one as shipped: it is what turns a run that lost the trap into a red test |
+| `unit/socket-free.test.js` | The connect trap is armed and refuses: it is what turns a run that lost the trap into a red test. The framework rewrites this file on every verb, so a local edit is lost |
 
 A test that needs a real network client passes a stub, or runs under `--extended`.
 

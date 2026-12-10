@@ -78,13 +78,8 @@ async function generate(omega, ctx, settings, opts = {}) {
     return null;
   }
 
-  const newsletterRoleConfig = omega.config?.marketing?.newsletter;
-  const rawContent = newsletterRoleConfig?.content;
-
-  if (!newsletterRoleConfig?.enabled) {
-    ctx.log('Newsletter generator: newsletter disabled in config');
-    return null;
-  }
+  // The newsletter switch is the caller's gate (the campaign cron reads it through marketingSwitchOn)
+  const rawContent = omega.config?.marketing?.newsletter?.content;
 
   if (!rawContent) {
     ctx.log('Newsletter generator: no marketing.newsletter.content config block');

@@ -1,8 +1,9 @@
 /**
  * A failed pre-flight health check ends the run before any suite, naming the
  * step: the verb's run of the suites against a hosting URL nothing answers on
- * prints one `Pre-flight health check:` line, answers 1, and never starts the
- * runner. The run's own facts give the rest of the config, so no emulator boots.
+ * prints its failure once, on the `Pre-flight health check:` line, answers 1, and
+ * never starts the runner. The run's own facts give the rest of the config, so
+ * no emulator boots.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,8 +28,10 @@ describe('the pre-flight health check', () => {
     const code = await command.runSuites(config, { root, paths: [], filter: null });
 
     const printed = lines.map(stripVTControlCharacters);
+    const named = printed.filter((line) => line.includes(deadUrl));
     assert.equal(code, 1, 'a failed health check answers 1');
-    assert.ok(printed.some((line) => line.includes('Pre-flight health check: ')), `one line names the step:\n${printed.join('\n')}`);
+    assert.equal(named.length, 1, `the failure prints once:\n${printed.join('\n')}`);
+    assert.ok(named[0].includes('Pre-flight health check: '), `and that line names the step:\n${printed.join('\n')}`);
     assert.equal(fs.existsSync(path.join(root, 'suite-ran.txt')), false, 'no suite ran');
   });
 });

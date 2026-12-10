@@ -145,6 +145,16 @@ describe('omega test on a web target', () => {
     }
   });
 
+  test('a --lane web does not declare is refused naming the declared ones, and nothing runs', () => {
+    const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
+    const result = runVerb(dir, ['--lane=stripe-live'], SPAWN_DEADLINE);
+
+    assert.strictEqual(result.status, 1, result.output);
+    assert.ok(result.output.includes('Unknown lane "stripe-live" (lanes: none declared)'), result.output);
+    assert.ok(!fs.existsSync(path.join(dir, 'dist')), 'nothing built');
+    assert.ok(!fs.existsSync(path.join(dir, 'env-seen.txt')), 'no suite ran');
+  });
+
   test('a path that names no suite in the target fails naming it, before the build', { timeout: VERB_DEADLINE }, () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
     const result = runVerb(dir, ['test/nope.test.js']);

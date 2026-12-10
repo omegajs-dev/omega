@@ -65,8 +65,7 @@ function checkProjectMismatch(config, healthData) {
   const expected = config.cloud.config.projectId;
   const running = healthData?.projectId;
   if (running && running !== expected) {
-    logger.error(`✗ Project mismatch: the running emulator belongs to "${running}" but this project is "${expected}". Stop the other emulator first, then run: npx omega emulator`);
-    throw new PreflightError('health check', `project mismatch: the running emulator belongs to "${running}", this project is "${expected}"`);
+    throw new PreflightError('health check', `project mismatch: the running emulator belongs to "${running}", this project is "${expected}". Stop the other emulator first, then run: npx omega emulator`);
   }
 }
 
@@ -75,13 +74,11 @@ async function checkHealth(config) {
   try {
     response = await new HttpClient({ apiUrl: config.apiUrl }).get('omega/health');
   } catch (error) {
-    logger.error(`✗ Server health: ${error.message}`);
     throw new PreflightError('health check', error.message);
   }
 
   if (!response.success) {
-    logger.error(`✗ Server health: not responding at ${config.apiUrl}: ${response.error} (are the functions running?)`);
-    throw new PreflightError('health check', `server not responding at ${config.apiUrl}: ${response.error}`);
+    throw new PreflightError('health check', `server not responding at ${config.apiUrl}: ${response.error} (are the functions running?)`);
   }
 
   logger.log('✓ Server health');
@@ -109,7 +106,6 @@ async function seedRulesRoles(config, { accounts, extraAccounts }) {
   try {
     await rulesClient.seedRulesAccounts({ projectId: config.cloud.config.projectId, port: config.emulatorPorts.firestore, accounts, extraAccounts });
   } catch (error) {
-    logger.error(`✗ The accounts' rules roles: ${error.message}`);
     throw new PreflightError('rules context', error.message);
   }
   logger.log('✓ The accounts\' rules roles');

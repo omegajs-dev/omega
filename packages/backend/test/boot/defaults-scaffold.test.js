@@ -104,8 +104,8 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
   });
 
   test('unit-skeletons-are-the-consumers-to-edit', async () => {
-    // Copy-if-missing, like every other default: a brand that already has
-    // the lane (every hand-ported one does) is left alone.
+    // The brand-owned skeletons (registration, rules-posture) copy only when
+    // missing: a brand's own edit is left alone. Socket-free is the framework's.
     const tmp = makeTmp();
     scaffoldDefaults({ outputDir: tmp, logger: quiet });
 
@@ -116,6 +116,24 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
 
     assert.strictEqual(jetpack.read(suite), '// the brand pinned its own posture here\n', 'a consumer-edited skeleton must never be clobbered');
     assert.strictEqual(second.written.length + second.merged.length, 0, 'nothing rewrites on the second run');
+  });
+
+  test('a-stale-socket-free-suite-is-rewritten-and-the-consumers-own-suite-beside-it-stays', async () => {
+    // The socket-free suite is framework-owned, so a brand's older copy heals
+    // to the shipped one; a suite the consumer wrote in test/unit/ is theirs.
+    const tmp = makeTmp();
+    scaffoldDefaults({ outputDir: tmp, logger: quiet });
+
+    const socketFree = path.join(tmp, 'test', 'unit', 'socket-free.test.js');
+    const shipped = jetpack.read(socketFree);
+    const own = path.join(tmp, 'test', 'unit', 'notes.test.js');
+    jetpack.write(socketFree, '// an older socket-free suite\n');
+    jetpack.write(own, '// the brand\'s own suite\n');
+
+    scaffoldDefaults({ outputDir: tmp, logger: quiet });
+
+    assert.strictEqual(jetpack.read(socketFree), shipped, 'the stale copy is rewritten to the shipped one');
+    assert.strictEqual(jetpack.read(own), '// the brand\'s own suite\n', 'the consumer\'s own suite is left alone');
   });
 
   test('rules-posture-reads-a-commented-storage-deny-all-as-deny-all', async () => {

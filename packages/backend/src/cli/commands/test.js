@@ -19,12 +19,13 @@ const { writeJson } = require('@omega.js/devkit/write-json');
 const { makeTempDir } = require('@omega.js/devkit/temp-dir');
 const { runKit, kitArgs, suitePaths, carriedPaths } = require('@omega.js/devkit/test/run-kit');
 const { InitHookError } = require('@omega.js/devkit/test/init-hooks');
+const { unknownLane } = require('@omega.js/devkit/test/unknown-lane');
 const { exitFlushed } = require('@omega.js/devkit/test/exit');
 const { startExtendedMode } = require('@omega.js/devkit/test/extended-mode-warning');
 const { writeTestMode, captureSyncedEnv } = require('../../test/utils/test-mode-file');
 const { EXTENDED_MODE_LINES } = require('../../test/extended-mode-lines.js');
 const { RUN_FACTS_ENV, writeRunFacts } = require('../../test/run-facts.js');
-const { declaredLanes } = require('../../utils/test-lanes.js');
+const { declaredLanes, LANE_ENV } = require('../../utils/test-lanes.js');
 const { runEnv, prepareRun, PreflightError } = require('../utils/test-run.js');
 const { decideEmulatorAdoption, readHubLocatorProjectId } = require('../utils/emulator-adoption.js');
 const EmulatorCommand = require('./emulator');
@@ -228,15 +229,14 @@ class TestCommand extends BaseCommand {
    *   lane; a shut one is `open: false` (a skip), with `code: 1` for an unknown lane
    */
   openLane(name) {
-    let laneModule;
-
-    try {
-      laneModule = require(path.join(__dirname, 'test-lanes', `${name}.js`));
-    } catch (error) {
-      this.logError(`Unknown test lane: ${name}`);
+    const lanes = declaredLanes();
+    if (!lanes.includes(name)) {
+      this.logError(unknownLane(name, lanes));
       return { open: false, code: 1 };
     }
 
+    // A declared lane's gate module is the framework's own (test-lanes.js), so a load that throws is a bug
+    const laneModule = require(path.join(__dirname, 'test-lanes', `${name}.js`));
     const decision = laneModule.resolveGate({ env: laneModule.env, hasStripeCli: !!laneModule.findStripeCli() });
 
     if (!decision.ok) {
@@ -316,7 +316,7 @@ class TestCommand extends BaseCommand {
 
     return {
       env: {
-        [laneModule.LANE_ENV]: laneModule.LANE,
+        [LANE_ENV]: laneModule.LANE,
         STRIPE_CLI_PATH: stripePath,
       },
       stop: stop,
