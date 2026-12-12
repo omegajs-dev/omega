@@ -45,7 +45,7 @@ describe('Backend machine tools (#1032): the emulator lane refuses on a missing 
     const line = machineToolLine({ target: 'backend', type: 'backend', name: java.name, why: java.why, install: java.install[process.platform] });
     const printed = captureConsole(t, ['log', 'warn', 'error']);
 
-    const code = await withEnv({ PATH: mkTmp('omega-empty-path-') }, () => new TestCommand({ firebaseProjectPath: dir, argv: { _: [] }, options: {} }).runEmulatorTests({}, {}));
+    const code = (await withEnv({ PATH: mkTmp('omega-empty-path-') }, () => new TestCommand({ firebaseProjectPath: dir, argv: { _: [] }, options: {} }).bootEmulator({}))).exitCode;
     const output = printed.join('\n');
 
     assert.ok(output.includes(line), `the refusal is the list's one line: ${output}`);

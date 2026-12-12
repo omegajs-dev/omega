@@ -7,9 +7,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
-const { describe, test, before, run, mkTmp, marked, totals, SPAWN_DEADLINE, VERB_DEADLINE } = require('@omega.js/web/test');
-const { webTarget, childEnv, CLI_RUN } = require('./lib/web-target.js');
-const { FANOUT_ENV, UNMATCHED_ENV } = require('@omega.js/devkit/test/scope');
+const { describe, test, before, mkTmp, marked, totals, verbEnv, runTestVerb, SPAWN_DEADLINE, VERB_DEADLINE } = require('@omega.js/web/test');
+const { webTarget, CLI_RUN } = require('./lib/web-target.js');
+const { FANOUT_ENV, UNMATCHED_ENV } = require('../dist/vendor/devkit/test/scope.js');
 
 const SMOKE = [
   'the build wrote pages',
@@ -20,6 +20,10 @@ const SMOKE = [
 ];
 const HOME_CASE = 'the home page was built';
 const OTHER_CASE = 'the other suite runs';
+
+// One small suite of the framework's own, as a path read against its test/, and its one case.
+const FRAMEWORK_SUITE = 'scaffold-em-dash.test.js';
+const FRAMEWORK_CASE = 'no scaffold file carries an em dash';
 
 // A project suite as a brand writes one: it records the environment it saw and
 // whether the hook's setup had run, and passes only once the build wrote the home page.
@@ -66,11 +70,8 @@ export default () => ({
 });
 `;
 
-// The verb as its own process, with no runner context, CI flag or environment name of this one's, plus `env`.
-function runVerb(dir, args, deadline = VERB_DEADLINE, env = {}) {
-  const result = run(process.execPath, [CLI_RUN, 'test', ...args], { cwd: dir, env: childEnv(env), deadline });
-  return { ...result, output: stripVTControlCharacters(result.output) };
-}
+// The verb leading its own process group, with no runner context, CI flag or environment name of this one's, plus `env`.
+const runVerb = (dir, args, deadline = VERB_DEADLINE, env = {}) => runTestVerb(CLI_RUN, dir, args, { env: verbEnv(env), deadline });
 
 const readText = (file) => (fs.existsSync(file) ? stripVTControlCharacters(fs.readFileSync(file, 'utf8')) : null);
 
@@ -78,11 +79,11 @@ describe('omega test on a web target', () => {
   let green;
 
   // One green target with a project suite and a hook, run once; its cases read the one run.
-  before(() => {
+  before(async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE, 'test/_init.js': INIT_HOOK });
     green = {
       dir,
-      run: runVerb(dir, []),
+      run: await runVerb(dir, []),
       log: () => readText(path.join(dir, 'logs', 'test.log')),
       envSeen: () => readText(path.join(dir, 'env-seen.txt')),
       initSeen: () => readText(path.join(dir, 'init-seen.txt')),
@@ -108,9 +109,9 @@ describe('omega test on a web target', () => {
     assert.strictEqual(green.initSeen(), 'setup\n', green.run.output);
   });
 
-  test('a path still builds, then runs only that path\'s suites', { timeout: VERB_DEADLINE }, () => {
+  test('a path still builds, then runs only that path\'s suites', { timeout: VERB_DEADLINE }, async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE, 'test/pages/other.test.js': OTHER_SUITE });
-    const result = runVerb(dir, ['test/build/home.test.js']);
+    const result = await runVerb(dir, ['build/home.test.js']);
 
     assert.strictEqual(result.status, 0, result.output);
     assert.ok(marked(result.output, '✓', HOME_CASE), result.output);
@@ -119,35 +120,40 @@ describe('omega test on a web target', () => {
     assert.deepStrictEqual(totals(result.output), { passed: 1, failed: 0 }, result.output);
   });
 
-  test('a scope word or a retired runner flag is refused by name, and nothing runs', () => {
+  test('a prefix word, a retired runner flag, an unknown --scope or a --target is refused by name with what replaced it, and nothing runs', async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
+    // The verb reads devkit's one reader, whose suite holds every word and flag; one of each proves the wiring.
     const refused = [
-      ['--reporter=json', '--reporter'],
-      ['--layer=build', '--layer'],
-      ['--isolation=process', '--isolation'],
-      ['--root=test', '--root'],
-      ['--log=out.log', '--log'],
-      ['framework:', 'framework:'],
-      ['project:', 'project:'],
-      ['brand:', 'brand:'],
-      ['full:', 'full:'],
-      ['mgr:', 'mgr:'],
-      ['web:', 'web:'],
+      ['--layer=build', ['--layer', '--target', '--scope', '--filter']],
+      ['web:', ['web:', '--scope']],
+      ['--scope=other', ['--scope', 'brand', 'framework', 'all']],
+      ['--target=web', ['--target', 'brand root']],
     ];
 
-    for (const [arg, name] of refused) {
+    for (const [arg, names] of refused) {
       // A refusal comes before any work, so the run's own spawn deadline is its bound.
-      const result = runVerb(dir, [arg], SPAWN_DEADLINE);
+      const result = await runVerb(dir, [arg], SPAWN_DEADLINE);
       assert.strictEqual(result.status, 1, `${arg} is refused\n${result.output}`);
-      assert.ok(result.output.includes(name), `the refusal names ${name}\n${result.output}`);
+      for (const name of names) assert.ok(result.output.includes(name), `the ${arg} refusal names ${name}\n${result.output}`);
       assert.ok(!fs.existsSync(path.join(dir, 'dist')), `${arg} built nothing`);
       assert.ok(!fs.existsSync(path.join(dir, 'env-seen.txt')), `${arg} ran no suite`);
     }
   });
 
-  test('every --lane is refused, since web owns no lane runner, and nothing runs', () => {
+  test('--scope=framework with a path builds, then runs only that framework file, never the target\'s own suites', { timeout: VERB_DEADLINE }, async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
-    const result = runVerb(dir, ['--lane=stripe-live'], SPAWN_DEADLINE);
+    const result = await runVerb(dir, ['--scope=framework', FRAMEWORK_SUITE]);
+
+    assert.strictEqual(result.status, 0, result.output);
+    assert.ok(marked(result.output, '✓', FRAMEWORK_CASE), result.output);
+    assert.ok(!fs.existsSync(path.join(dir, 'env-seen.txt')), `the target's own suite never ran\n${result.output}`);
+    for (const name of SMOKE) assert.ok(!result.output.includes(name), `${name} did not run\n${result.output}`);
+    assert.deepStrictEqual(totals(result.output), { passed: 1, failed: 0 }, result.output);
+  });
+
+  test('every --lane is refused, since web owns no lane runner, and nothing runs', async () => {
+    const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
+    const result = await runVerb(dir, ['--lane=stripe-live'], SPAWN_DEADLINE);
 
     assert.strictEqual(result.status, 1, result.output);
     assert.ok(result.output.includes('Unknown lane "stripe-live" (lanes: none declared)'), result.output);
@@ -155,9 +161,9 @@ describe('omega test on a web target', () => {
     assert.ok(!fs.existsSync(path.join(dir, 'env-seen.txt')), 'no suite ran');
   });
 
-  test('a path that names no suite in the target fails naming it, before the build', { timeout: VERB_DEADLINE }, () => {
+  test('a path that names no suite in the target fails naming it, before the build', { timeout: VERB_DEADLINE }, async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
-    const result = runVerb(dir, ['test/nope.test.js']);
+    const result = await runVerb(dir, ['test/nope.test.js']);
 
     assert.strictEqual(result.status, 1, result.output);
     assert.ok(result.output.includes('test/nope.test.js'), `the run names the path\n${result.output}`);
@@ -165,20 +171,20 @@ describe('omega test on a web target', () => {
     assert.ok(!fs.existsSync(path.join(dir, 'env-seen.txt')), 'no suite ran');
   });
 
-  test('under a brand fan-out, a scope word is a miss: the no-match code 3, and nothing builds', () => {
+  test('under a brand fan-out, a scope word is refused like anywhere else: exit 1, and nothing builds', async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
 
     for (const word of ['framework:', 'full:', 'web:']) {
-      const result = runVerb(dir, [word], SPAWN_DEADLINE, FANOUT);
-      assert.strictEqual(result.status, 3, `${word}\n${result.output}`);
+      const result = await runVerb(dir, [word], SPAWN_DEADLINE, FANOUT);
+      assert.strictEqual(result.status, 1, `${word}\n${result.output}`);
       assert.ok(!fs.existsSync(path.join(dir, 'dist')), `${word} built nothing`);
     }
   });
 
-  test('under a brand fan-out, forwarded paths this target does not carry are a miss before the build, each named to the brand', () => {
+  test('under a brand fan-out, forwarded paths this target does not carry are a miss before the build, each named to the brand', async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
     const unmatched = path.join(mkTmp('omega-web-unmatched-'), 'unmatched');
-    const result = runVerb(dir, ['routes/general', 'test/nope.test.js'], SPAWN_DEADLINE, { ...FANOUT, [UNMATCHED_ENV]: unmatched });
+    const result = await runVerb(dir, ['routes/general', 'test/nope.test.js'], SPAWN_DEADLINE, { ...FANOUT, [UNMATCHED_ENV]: unmatched });
 
     assert.strictEqual(result.status, 3, result.output);
     for (const each of ['routes/general', 'test/nope.test.js']) assert.ok(result.output.includes(`No test file matches "${each}".`), result.output);
@@ -186,10 +192,10 @@ describe('omega test on a web target', () => {
     assert.strictEqual(readText(unmatched), '"routes/general"\n"test/nope.test.js"\n');
   });
 
-  test('under a brand fan-out, of the forwarded paths only those this target carries run, and the rest are named to the brand', { timeout: VERB_DEADLINE }, () => {
+  test('under a brand fan-out, of the forwarded paths only those this target carries run, and the rest are named to the brand', { timeout: VERB_DEADLINE }, async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE, 'test/pages/other.test.js': OTHER_SUITE });
     const unmatched = path.join(mkTmp('omega-web-unmatched-'), 'unmatched');
-    const result = runVerb(dir, ['routes/general', 'test/build/home.test.js'], VERB_DEADLINE, { ...FANOUT, [UNMATCHED_ENV]: unmatched });
+    const result = await runVerb(dir, ['routes/general', 'build/home.test.js'], VERB_DEADLINE, { ...FANOUT, [UNMATCHED_ENV]: unmatched });
 
     assert.strictEqual(result.status, 0, result.output);
     assert.ok(marked(result.output, '✓', HOME_CASE), result.output);
@@ -198,18 +204,18 @@ describe('omega test on a web target', () => {
     assert.strictEqual(readText(unmatched), '"routes/general"\n');
   });
 
-  test('under a brand fan-out, a --filter that matches no case builds, then answers the no-match code 3', { timeout: VERB_DEADLINE }, () => {
+  test('under a brand fan-out, a --filter that matches no case builds, then answers the no-match code 3', { timeout: VERB_DEADLINE }, async () => {
     const dir = webTarget({ 'test/build/home.test.js': HOME_SUITE });
-    const result = runVerb(dir, ['--filter=no such case'], VERB_DEADLINE, FANOUT);
+    const result = await runVerb(dir, ['--filter=no such case'], VERB_DEADLINE, FANOUT);
 
     assert.ok(result.output.includes('No case matches no such case'), result.output);
     assert.ok(fs.existsSync(path.join(dir, 'dist', 'index.html')), 'the build ran first');
     assert.strictEqual(result.status, 3, result.output);
   });
 
-  test('--extended warns under the shared headline, and every suite reads TEST_EXTENDED_MODE as true', { timeout: VERB_DEADLINE }, () => {
+  test('--extended warns under the shared headline, and every suite reads TEST_EXTENDED_MODE as true', { timeout: VERB_DEADLINE }, async () => {
     const dir = webTarget({ 'test/build/extended.test.js': EXTENDED_SUITE });
-    const result = runVerb(dir, ['--extended', 'test/build/extended.test.js']);
+    const result = await runVerb(dir, ['--extended', 'build/extended.test.js']);
 
     assert.strictEqual(result.status, 0, result.output);
     assert.ok(result.output.includes('WARNING: TEST_EXTENDED_MODE IS TRUE'), result.output);
@@ -217,12 +223,12 @@ describe('omega test on a web target', () => {
     assert.strictEqual(readText(path.join(dir, 'extended-seen.txt')), 'true', result.output);
   });
 
-  test('a project _init.js that throws names the file, runs no case, and exits 1', { timeout: VERB_DEADLINE }, () => {
+  test('a project _init.js that throws names the file, runs no case, and exits 1', { timeout: VERB_DEADLINE }, async () => {
     const dir = webTarget({
       'test/_init.js': "throw new Error('the init hook exploded');\nexport default () => ({});\n",
       'test/build/home.test.js': HOME_SUITE,
     });
-    const result = runVerb(dir, []);
+    const result = await runVerb(dir, []);
 
     assert.ok(result.output.includes(path.join('test', '_init.js')), result.output);
     assert.ok(!fs.existsSync(path.join(dir, 'env-seen.txt')), 'the project case never ran');
@@ -230,7 +236,7 @@ describe('omega test on a web target', () => {
     assert.strictEqual(result.status, 1, result.output);
   });
 
-  test('a target whose build fails exits 1 and runs no suite', () => {
+  test('a target whose build fails exits 1 and runs no suite', async () => {
     const dir = webTarget({
       'config/omega.json5': `{
   brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.example.com', description: 'A fixture brand.' },
@@ -239,7 +245,7 @@ describe('omega test on a web target', () => {
 }`,
       'test/build/home.test.js': HOME_SUITE,
     });
-    const result = runVerb(dir, []);
+    const result = await runVerb(dir, []);
 
     assert.ok(result.output.includes('notAConfigKey'), result.output);
     assert.ok(!fs.existsSync(path.join(dir, 'env-seen.txt')), 'the project case never ran');

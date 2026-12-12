@@ -15,71 +15,33 @@
  * the harness account-orders.test.js uses.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, escapeRegex } = require('@omega.js/web/test');
+const { describe, test, loadModule, escapeRegex } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setImmediate } = require('node:timers/promises');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
 
 const SECTIONS_DIR = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections');
 const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'account', 'index.html');
 
-const BUNDLE_DIR = mkTmp('omega-account-page-');
-const BUNDLE = path.join(BUNDLE_DIR, 'profile.cjs');
+// The profile section, loaded with the client and its FormManager stubbed,
+// because neither exists off a page.
+const PROFILE = path.join(SECTIONS_DIR, 'profile.js');
 
-let building = null;
-
-// The profile section, bundled the way the page bundle imports it — with the
-// client and its FormManager stubbed, because neither exists off a page.
-function bundleOnce() {
-  building ||= esbuild.build({
-    stdin: {
-      contents: `export * as profile from './profile.js';`,
-      resolveDir: SECTIONS_DIR,
-      loader: 'js',
-    },
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        // The profile form's manager: it keeps the payload the section sets, which
-        // is the only way to see which fields the page is loaded with.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return {
-            contents: [
-              'export class FormManager {',
-              '  constructor() { globalThis.__profileForm = this; }',
-              '  on(name, handler) { if (name === \'submit\') { this.submit = handler; } }',
-              '  setData(data) { this.data = data; }',
-              '  ready() { this.isReady = true; }',
-              '  showSuccess(message) { this.success = message; }',
-              '}',
-            ].join('\n'),
-          };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const STUBS = {
+  // The profile form's manager: it keeps the payload the section sets, which
+  // is the only way to see which fields the page is loaded with.
+  '@omega.js/client/modules/form-manager.js': [
+    'export class FormManager {',
+    '  constructor() { globalThis.__profileForm = this; }',
+    '  on(name, handler) { if (name === \'submit\') { this.submit = handler; } }',
+    '  setData(data) { this.data = data; }',
+    '  ready() { this.isReady = true; }',
+    '  showSuccess(message) { this.success = message; }',
+    '}',
+  ].join('\n'),
+};
 
 /** The attributes of the one input the layout names `name`. */
 function inputNamed(markup, name) {
@@ -114,8 +76,6 @@ describe('account-page', () => {
   });
 
   test('#663: the saved address is loaded back into the form', async () => {
-    await bundleOnce();
-
     globalThis.window = { location: { href: 'https://example.com/dashboard/account', origin: 'https://example.com', search: '', hash: '#profile' } };
     globalThis.document = {
       getElementById: () => null,
@@ -124,10 +84,7 @@ describe('account-page', () => {
       addEventListener: () => {},
     };
     // The join date reads the Firebase session's own metadata; none here
-    globalThis.__omegaClient = { firebaseAuth: { currentUser: null } };
-
-    delete require.cache[require.resolve(BUNDLE)];
-    const { profile } = require(BUNDLE);
+    const profile = await loadModule(PROFILE, { omega: { firebaseAuth: { currentUser: null } } }, { stubs: STUBS });
 
     profile.init();
     profile.loadData(new User({
@@ -142,8 +99,6 @@ describe('account-page', () => {
   });
 
   test('a profile save reloads the signed-in user once, after the write resolves', async () => {
-    await bundleOnce();
-
     const order = [];
     let finishWrite;
     const write = new Promise((resolve) => { finishWrite = resolve; });
@@ -156,7 +111,7 @@ describe('account-page', () => {
       addEventListener: () => {},
     };
     // The write is held open, so the reload's place after it shows.
-    globalThis.__omegaClient = {
+    const omega = {
       firebaseAuth: { currentUser: null },
       auth: {
         user: { uid: 'uid-1' },
@@ -173,8 +128,7 @@ describe('account-page', () => {
       },
     };
 
-    delete require.cache[require.resolve(BUNDLE)];
-    const { profile } = require(BUNDLE);
+    const profile = await loadModule(PROFILE, { omega }, { stubs: STUBS });
 
     profile.init();
     const saving = globalThis.__profileForm.submit({ data: { personal: { name: { first: 'Ada', last: 'Lovelace' } } } });

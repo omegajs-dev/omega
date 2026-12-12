@@ -15,7 +15,7 @@ const assert = require('node:assert/strict');
 const { describe, test, escapeRegex } = require('@omega.js/web/test');
 const sass = require('sass');
 
-const { layeredFileImporter, sectionsImporter } = require('../src/assets.js');
+const { layeredFileImporter, sectionsImporter } = require('../dist/assets.js');
 const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
 
 const COMPONENTS_SHEET = path.join(CORE_DIR, 'css', 'components', '_index.scss');

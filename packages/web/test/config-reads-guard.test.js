@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { WEB } = require('./lib/web-target.js');
 
-const SRC = path.join(WEB, 'src');
+const SRC = path.join(WEB, 'dist');
 
 // Read-shaped calls only — writes (mkdir/write/rm) capture nothing.
 const DIRECT_READ = /\b(?:fs\.(?:readdirSync|readdir|readFileSync|readFile|existsSync|statSync|lstatSync)|jetpack\.(?:read|list|exists|find|inspect|inspectTree))\b/g;

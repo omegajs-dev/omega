@@ -15,12 +15,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
-const { withoutCI } = require('@omega.js/devkit/test/without-ci');
+const { withoutCI } = require('../dist/vendor/devkit/test/without-ci.js');
 
-const { routeIncluded, includePatterns, readTranslateStamp } = require('../src/translate/route-include.js');
-const { TRANSLATION_INCLUDE_DEFAULT } = require('@omega.js/config/schema');
-const { translateSite } = require('../src/translate/index.js');
-const { CONTROL } = require('@omega.js/devkit/translate');
+const { routeIncluded, includePatterns, readTranslateStamp } = require('../dist/translate/route-include.js');
+const { TRANSLATION_INCLUDE_DEFAULT } = require('../dist/vendor/config/schema.js');
+const { translateSite } = require('../dist/translate/index.js');
+const { CONTROL } = require('../dist/vendor/devkit/translate/index.js');
 const { buildSite, BARE } = require('./lib/build.js');
 
 // ─── The wiring ──────────────────────────────────────────────────────────────

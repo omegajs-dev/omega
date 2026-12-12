@@ -32,17 +32,17 @@ function capture(method, fn) {
  */
 const fs = require('fs');
 const path = require('path');
-const Logger = require('@omega.js/devkit/logger');
+const Logger = require('../dist/vendor/devkit/logger.js');
 const { WEB } = require('./lib/web-target.js');
 
-const SRC_DIR = path.join(WEB, 'src');
+const SRC_DIR = path.join(WEB, 'dist');
 
 // Strip chalk's escapes so the assertion reads the tag itself.
 function plain(value) {
   return String(value).replace(new RegExp('\\u001B\\[[0-9;]*m', 'g'), '');
 }
 
-// Every JS file under src/, recursively.
+// Every JS file under dist/, recursively.
 function sourceFiles(dir) {
   const found = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

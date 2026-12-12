@@ -2,7 +2,7 @@
 dist/
 
 # The runner symlinks @omega.js/backend, firebase-admin, and firebase-functions in here
-# before booting the fixture emulator (see src/cli/commands/test.js). Never committed.
+# before booting the fixture emulator (see src/cli/commands/test-self.js). Never committed.
 node_modules/
 *.log
 .temp/
@@ -12,12 +12,12 @@ service-account.json
 
 # Boot-seeded env: the keys the env schema marks required, from the fixture's
 # own config values (emulator-only). See ensureFixtureEnv in
-# src/cli/commands/test.js. Never committed.
+# src/cli/commands/test-self.js. Never committed.
 .env
 
 # Boot-seeded BRAND rules source (from templates/firestore.rules) — the stage
 # compiles it with the framework half into dist/firestore.rules, which
-# firebase.json points at. See ensureFixtureRules in src/cli/commands/test.js.
+# firebase.json points at. See ensureFixtureRules in src/cli/commands/test-self.js.
 # Never committed.
 firestore.rules
 

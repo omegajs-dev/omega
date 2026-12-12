@@ -25,7 +25,7 @@ const [, , commandPath, emulatorPath, runKitPath, projectDir, statePath, holdRoo
 
 const TestCommand = require(commandPath);
 const EmulatorCommand = require(emulatorPath);
-const { runKit } = require(runKitPath);
+const { runScopes } = require(runKitPath);
 
 EmulatorCommand.prototype.startEmulators = async () => ({
   // Slow on purpose: a real teardown signals a tree and waits on ports, and a
@@ -44,10 +44,12 @@ command.log = (message) => {
 };
 command.logError = () => {};
 command.logWarning = () => {};
-command.startLane = async () => ({ env: {}, stop: () => {} });
-command.runSuites = () => runKit({ cwd: holdRoot, paths: ['hold.test.js'] });
 
-command.runEmulatorTests({}, {}).catch(() => {});
+(async () => {
+  const stack = await command.bootEmulator({});
+  await runScopes({ scope: 'brand', targetRoot: holdRoot, frameworkRoot: holdRoot, paths: ['hold.test.js'], log: () => {} });
+  await stack.done();
+})().catch(() => {});
 `;
 
 // The one suite the run's kit runner holds on: it names that runner (its
@@ -72,12 +74,13 @@ async function bootedRun(t) {
   const dir = mkTmp('omega-test-signal-');
   const holdRoot = mkTmp('omega-test-signal-hold-');
   const statePath = path.join(dir, 'state.txt');
-  const runnerFile = path.join(holdRoot, 'runner.pid');
+  const runnerFile = path.join(holdRoot, 'test', 'runner.pid');
 
   // getLogsPath() writes test.log into dist/: the one real folder the run touches.
   fs.mkdirSync(path.join(dir, 'dist'));
   fs.writeFileSync(path.join(dir, 'driver.js'), SIGNAL_DRIVER);
-  fs.writeFileSync(path.join(holdRoot, 'hold.test.js'), HOLD_SUITE);
+  fs.mkdirSync(path.join(holdRoot, 'test'));
+  fs.writeFileSync(path.join(holdRoot, 'test', 'hold.test.js'), HOLD_SUITE);
 
   // Detached: the run leads its OWN process group, so the signal lands on that
   // ONE process, as a supervisor's stop and a closed terminal both deliver it.

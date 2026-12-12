@@ -6,20 +6,15 @@
  * opens it. The NAME binding them has one home, this package.json's
  * `omega.testLanes`, which the brand-root `--lane=` fan-out reads too.
  *
- * The manifest sits two levels up in both layouts (`src/utils/`, `dist/utils/`);
- * devkit's `declaredLanes` reads it, the one reader every caller shares.
+ * The manifest is package-root.js's `PACKAGE_JSON`; devkit's `declaredLanes`
+ * reads its lanes, the one reader every caller shares.
  */
-const fs = require('fs');
-const path = require('path');
 const { declaredLanes: manifestLanes } = require('@omega.js/devkit/test/declared-lanes');
-
-const MANIFEST = path.resolve(__dirname, '..', '..', 'package.json');
+const { PACKAGE_JSON } = require('./package-root.js');
 
 // The env var an opened lane names itself in for the runner and every suite: a
 // lane suite runs its cases only under its own name, and the connect trap stands down.
 const LANE_ENV = 'OMEGA_TEST_LANE';
-
-let cached = null;
 
 /**
  * Every lane this framework declares.
@@ -27,11 +22,7 @@ let cached = null;
  * @returns {string[]} The declared lane names (empty when none are declared)
  */
 function declaredLanes() {
-  if (cached) return cached;
-
-  cached = manifestLanes(JSON.parse(fs.readFileSync(MANIFEST, 'utf8')));
-
-  return cached;
+  return manifestLanes(PACKAGE_JSON);
 }
 
 /**
@@ -49,7 +40,7 @@ function assertDeclaredLane(name) {
   const lanes = declaredLanes();
   if (!lanes.includes(name)) {
     throw new Error(
-      `test lane "${name}" is not declared in ${MANIFEST} (omega.testLanes: ${JSON.stringify(lanes)}) — `
+      `test lane "${name}" is not declared in ${PACKAGE_JSON.name}'s package.json (omega.testLanes: ${JSON.stringify(lanes)}): `
       + 'declare it there, or rename the lane module to a declared name.',
     );
   }
@@ -57,4 +48,4 @@ function assertDeclaredLane(name) {
   return name;
 }
 
-module.exports = { declaredLanes, assertDeclaredLane, MANIFEST, LANE_ENV };
+module.exports = { declaredLanes, assertDeclaredLane, LANE_ENV };

@@ -15,8 +15,8 @@ const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/web/test');
 
 const { buildWith, miniData, MINI } = require('./lib/build.js');
-const { applyCollectionLimits, readLimits, sampleDocuments, collectionDocuments } = require('../src/limit-collections.js');
-const { setEnvironment } = require('@omega.js/config/environment');
+const { applyCollectionLimits, readLimits, sampleDocuments, collectionDocuments } = require('../dist/limit-collections.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
 
 // The mini fixture's posts, newest first (dated filenames under _posts/).
 const MINI_POSTS = 17;

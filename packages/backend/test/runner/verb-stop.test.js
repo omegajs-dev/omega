@@ -30,7 +30,7 @@ test('hold', async () => {
 describe('omega test on a backend target', () => {
   test('a SIGKILL to the verb mid-run ends the kit runner it started, and the runner\'s worker', { skip: process.platform === 'win32' && 'no process groups on Windows', timeout: HOLD_DEADLINE * 2 }, async (t) => {
     const dir = backendTarget({ 'test/hold/hold.test.js': HOLD_SUITE }, { custom: true });
-    const verb = startVerb(dir, ['test/hold'], { deadline: HOLD_DEADLINE });
+    const verb = startVerb(dir, ['hold'], { deadline: HOLD_DEADLINE });
     const pids = () => [pidIn(path.join(dir, 'runner.pid')), pidIn(path.join(dir, 'worker.pid'))];
     t.after(async () => {
       for (const pid of pids()) if (pid > 0 && alive(pid)) process.kill(pid, 'SIGKILL');

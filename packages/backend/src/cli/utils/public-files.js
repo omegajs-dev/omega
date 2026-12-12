@@ -16,8 +16,9 @@ const jetpack = require('fs-jetpack');
 const path = require('path');
 const powertools = require('node-powertools');
 const { hasOmegaConfig, loadConfig } = require('@omega.js/config');
+const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 
-const TEMPLATE_DIR = path.resolve(__dirname, '../../../templates/public');
+const TEMPLATE_DIR = path.join(TEMPLATES_DIR, 'public');
 const FILES = ['index.html', '404.html'];
 
 function writePublicFiles(projectPath, options) {

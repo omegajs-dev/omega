@@ -9,7 +9,7 @@
 // file: specs, and a registry stub on an ephemeral 127.0.0.1 port for the
 // registry side.
 
-const { describe, test, mkTmp, runOk, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeLinkedTree, runOk, withEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -308,14 +308,13 @@ describe('local', () => {
   });
 
   test('linkLocalPackages skips deps already resolving to the monorepo copy under its file: spec', async () => {
-    const scratch = mkTmp('omega-local-test-');
+    const scratch = writeLinkedTree({}, 'omega-local-test-', { '@omega.js/client': path.join(FAKE_MONOREPO, 'packages', 'client') });
+    // The spec is relative to the folder, so the manifest follows it.
     const clientSpec = `file:${path.relative(scratch, fs.realpathSync(path.join(FAKE_MONOREPO, 'packages', 'client'))).split(path.sep).join('/')}`;
     fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({
       name: 'scratch-target',
       dependencies: { '@omega.js/client': clientSpec },
     }));
-    fs.mkdirSync(path.join(scratch, 'node_modules', '@omega.js'), { recursive: true });
-    fs.symlinkSync(path.join(FAKE_MONOREPO, 'packages', 'client'), path.join(scratch, 'node_modules', '@omega.js', 'client'));
 
     const actions = await local.linkLocalPackages({ dir: scratch, monorepoRoot: FAKE_MONOREPO, dryRun: true });
     assert.deepStrictEqual(actions.map(({ name, action }) => ({ name, action })), [

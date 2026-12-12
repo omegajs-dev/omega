@@ -15,51 +15,14 @@
  * and window hand-rolled to the minimum the module touches.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { firebaseAuthStub } = require('./lib/firebase-auth-stub.js');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const OAUTH_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'oauth.js');
 
-const BUNDLE = path.join(mkTmp('omega-auth-oauth-'), 'oauth.cjs');
-
-const FIREBASE_AUTH_STUB = firebaseAuthStub();
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [OAUTH_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: FIREBASE_AUTH_STUB.filter }, () => {
-          return { path: 'firebase-auth', namespace: 'firebase-auth-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'firebase-auth-stub' }, () => {
-          return { contents: FIREBASE_AUTH_STUB.contents };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const STUBS = { '@firebase/auth': firebaseAuthStub() };
 
 /** The minimum client the module reaches for, plus the captured Sentry calls. */
 function makeClient({ development = false } = {}) {
@@ -99,17 +62,10 @@ function makeBrowser({ href = 'https://brand.test/signin', store = {}, top = nul
 
 /** Load the real module against one stub client + browser. */
 async function load({ development, href, store, top } = {}) {
-  await bundleOnce();
-
   const client = makeClient({ development });
   const state = makeBrowser({ href, store, top });
 
-  globalThis.__omegaClient = client;
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-
-  return { module: require(BUNDLE), client, store: state };
+  return { module: await loadModule(OAUTH_ENTRY, { omega: client }, { stubs: STUBS }), client, store: state };
 }
 
 /** A FormManager that records what the user was shown. */

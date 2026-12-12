@@ -13,7 +13,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { buildAssets } = require('../src/assets.js');
+const { buildAssets } = require('../dist/assets.js');
 const { WEB, CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('./lib/web-target.js');
 
 const graph = require('../core/js/libs/graph.js');

@@ -18,74 +18,26 @@
  * the marker's namespace clear is a lodash-path behavior.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const lodash = require('lodash');
 const { firebaseAuthStub } = require('./lib/firebase-auth-stub.js');
-const { User } = require('@omega.js/account');
+const { FORM_MANAGER_SEAM_STUB } = require('./lib/client-stubs.js');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const AUTH_ENTRY = path.join(CORE_DIR, 'js', 'core', 'auth.js');
 const OAUTH_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'oauth.js');
 const AUTH_PAGES_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'index.js');
 
-const BUNDLE_DIR = mkTmp('omega-auth-orphan-');
-const AUTH_BUNDLE = path.join(BUNDLE_DIR, 'auth.cjs');
-const OAUTH_BUNDLE = path.join(BUNDLE_DIR, 'oauth.cjs');
-const AUTH_PAGES_BUNDLE = path.join(BUNDLE_DIR, 'auth-pages.cjs');
+// The retry imports the SDK lazily for the ONE thing the client's user
+// projection cannot do: delete itself.
+const FIREBASE_STUBS = { '@firebase/auth': firebaseAuthStub() };
 
 // The real FormManager wants a live DOM; the pages boot gets the same
-// globalThis-seam treatment the client stub gets.
-const FORM_MANAGER_STUB = {
-  filter: /^@omega\.js\/client\/modules\/form-manager\.js$/,
-  contents: 'export const FormManager = function (...args) { return globalThis.__makeFormManager(...args); };',
-};
-
-let building = null;
-
-function bundleModule(entryPoint, outfile, stubs) {
-  return esbuild.build({
-    entryPoints: [entryPoint],
-    outfile,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-
-        stubs.forEach((stub, index) => {
-          const namespace = `harness-stub-${index}`;
-          build.onResolve({ filter: stub.filter }, () => ({ path: namespace, namespace }));
-          build.onLoad({ filter: /.*/, namespace }, () => ({ contents: stub.contents }));
-        });
-      },
-    }],
-  });
-}
-
-function bundleOnce() {
-  building ||= Promise.all([
-    // The retry imports the SDK lazily for the ONE thing the client's user
-    // projection cannot do: delete itself.
-    bundleModule(AUTH_ENTRY, AUTH_BUNDLE, [firebaseAuthStub()]),
-    bundleModule(OAUTH_ENTRY, OAUTH_BUNDLE, [firebaseAuthStub()]),
-    bundleModule(AUTH_PAGES_ENTRY, AUTH_PAGES_BUNDLE, [firebaseAuthStub(), FORM_MANAGER_STUB]),
-  ]);
-
-  return building;
-}
+// globalThis-seam treatment the SDK gets.
+const PAGES_STUBS = { ...FIREBASE_STUBS, ...FORM_MANAGER_SEAM_STUB };
 
 /** The client's storage, for real: lodash paths, so a namespace clear behaves. */
 function makeStorage(initial = {}) {
@@ -176,17 +128,11 @@ function makeBrowser({ href = 'https://brand.test/dashboard/account', pagePath =
 
 /** Boot the REAL policy listener (the retry's call site) on one page. */
 async function bootPolicy({ href, pagePath, policy, storage, firebaseAuth }) {
-  await bundleOnce();
-
   const client = makeClient({ policy, storage });
   const navigations = makeBrowser({ href, pagePath });
 
-  globalThis.__omegaClient = client;
   globalThis.__firebaseAuth = firebaseAuth;
-  // require.resolve, not the path: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(AUTH_BUNDLE)];
-  require(AUTH_BUNDLE).default({ omega: globalThis.__omegaClient });
+  (await loadModule(AUTH_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS })).default({ omega: client });
 
   return { client, navigations, fire: (state) => client.listeners[0](state) };
 }
@@ -305,18 +251,15 @@ describe('auth-orphan', () => {
   });
 
   test('orphan: a reversal whose delete fails marks the uid for the next visit (#703)', async () => {
-    await bundleOnce();
-
     const storage = makeStorage();
     const client = makeClient({ storage });
     makeBrowser({ href: 'https://brand.test/signin', pagePath: '/signin' });
 
-    globalThis.__omegaClient = client;
     globalThis.__firebaseAuth = { getAuth: () => ({}), signOut: async () => {} };
-    delete require.cache[require.resolve(OAUTH_BUNDLE)];
+    const oauth = await loadModule(OAUTH_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS });
 
     const formManager = { showError: () => {}, ready: () => {} };
-    await require(OAUTH_BUNDLE).reverseAccidentalSignup({ formManager }, {
+    await oauth.reverseAccidentalSignup({ formManager }, {
       uid: ORPHAN_UID,
       delete: async () => { throw new Error('network down'); },
     });
@@ -326,18 +269,15 @@ describe('auth-orphan', () => {
   });
 
   test('orphan: a reversal that deletes cleanly marks nothing (#703)', async () => {
-    await bundleOnce();
-
     const storage = makeStorage();
     const client = makeClient({ storage });
     makeBrowser({ href: 'https://brand.test/signin', pagePath: '/signin' });
 
-    globalThis.__omegaClient = client;
     globalThis.__firebaseAuth = { getAuth: () => ({}), signOut: async () => {} };
-    delete require.cache[require.resolve(OAUTH_BUNDLE)];
+    const oauth = await loadModule(OAUTH_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS });
 
     const formManager = { showError: () => {}, ready: () => {} };
-    await require(OAUTH_BUNDLE).reverseAccidentalSignup({ formManager }, {
+    await oauth.reverseAccidentalSignup({ formManager }, {
       uid: ORPHAN_UID,
       delete: async () => {},
     });
@@ -346,8 +286,6 @@ describe('auth-orphan', () => {
   });
 
   test('orphan: a deliberate signup clears the markers before the account is touched (#703)', async () => {
-    await bundleOnce();
-
     const storage = makeStorage(MARKED);
     const client = makeClient({ policy: 'unauthenticated', storage });
     makeBrowser({ href: 'https://brand.test/signup', pagePath: '/signup' });
@@ -362,15 +300,13 @@ describe('auth-orphan', () => {
       showSuccess: () => {},
     };
 
-    globalThis.__omegaClient = client;
     globalThis.__firebaseAuth = {
       getAuth: () => ({}),
       getRedirectResult: async () => null,
       signInWithRedirect: async () => {},
     };
     globalThis.__makeFormManager = () => formManager;
-    delete require.cache[require.resolve(AUTH_PAGES_BUNDLE)];
-    require(AUTH_PAGES_BUNDLE).default();
+    (await loadModule(AUTH_PAGES_ENTRY, { omega: client }, { stubs: PAGES_STUBS })).default();
 
     // The boot is a promise chain off dom().ready() with nothing to await out here.
     await delay(50);

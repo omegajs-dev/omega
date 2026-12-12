@@ -57,9 +57,9 @@ const build = require('@omega.js/extension/build');
 build.getConfig();         // → RESOLVED config/omega.json5 (targets.extension overlaid; via @omega.js/config)
 build.getManifest();       // → parsed src/manifest.json (JSON5)
 build.getPackage('project');   // → cwd's package.json
-build.getPackage('main');      // → @omega.js/extension's own package.json
+build.getPackage('main');      // → @omega.js/extension's own package.json (src/utils/package-root.js's PACKAGE_JSON)
 build.getRootPath('project');  // → process.cwd()
-build.getRootPath('main');     // → path to @omega.js/extension's dist
+build.getRootPath('main');     // → @omega.js/extension's package root (src/utils/package-root.js's PACKAGE_ROOT)
 build.getEnvironment();    // → the lane's OMEGA_ENVIRONMENT
 build.getVersion();        // → cwd's package.json version
 build.getLiveReloadPort(); // → 35729 by default

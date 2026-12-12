@@ -17,56 +17,19 @@
  * reads back is what a browser would actually have persisted.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const { setImmediate } = require('node:timers/promises');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { CORE_DIR, CLIENT_DIR } = require('./lib/web-target.js');
+const { CORE_DIR } = require('./lib/web-target.js');
 
 const CAPTURE_ENTRY = path.join(CORE_DIR, 'js', 'core', 'query-strings.js');
-const STORAGE_ENTRY = path.join(CLIENT_DIR, 'src', 'modules', 'storage.js');
+const STORAGE_ENTRY = require.resolve('@omega.js/client/modules/storage.js');
 
 // The key @omega.js/client's Storage writes its whole blob under.
 const STORAGE_KEY = '_manager';
 
-const BUNDLE_DIR = mkTmp('omega-attribution-');
-const BUNDLE = path.join(BUNDLE_DIR, 'query-strings.cjs');
-const STORAGE_BUNDLE = path.join(BUNDLE_DIR, 'storage.cjs');
-
-let building = null;
-
-function bundleModule(entryPoint, outfile) {
-  return esbuild.build({
-    entryPoints: [entryPoint],
-    outfile,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-}
-
-function bundleOnce() {
-  building ||= Promise.all([
-    bundleModule(CAPTURE_ENTRY, BUNDLE),
-    bundleModule(STORAGE_ENTRY, STORAGE_BUNDLE),
-  ]);
-
-  return building;
-}
+// The client's Storage, loaded once: every browser below builds on the one class.
+let storageLoading = null;
 
 /** The minimum of localStorage the real Storage module touches. */
 function makeLocalStorage() {
@@ -85,15 +48,14 @@ function makeLocalStorage() {
  * touch model is what survives from one page load to the next.
  */
 async function makeBrowser(seedAttribution) {
-  await bundleOnce();
-
   const localStorage = makeLocalStorage();
 
   if (seedAttribution) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ attribution: seedAttribution }));
   }
 
-  const Storage = require(STORAGE_BUNDLE).default;
+  storageLoading ||= loadModule(STORAGE_ENTRY);
+  const Storage = (await storageLoading).default;
 
   // Storage reads window.localStorage on every call, so the global has to exist
   // before it is constructed AND on every visit below.
@@ -116,15 +78,12 @@ async function makeBrowser(seedAttribution) {
 
     globalThis.document = { referrer };
 
-    globalThis.__omegaClient = {
+    const omega = {
       dom: { ready: () => Promise.resolve() },
       storage: storage,
     };
 
-    // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-    // macOS's tmpdir is a symlink (/var → /private/var).
-    delete require.cache[require.resolve(BUNDLE)];
-    require(BUNDLE).default({ omega: globalThis.__omegaClient });
+    (await loadModule(CAPTURE_ENTRY, { omega })).default({ omega });
 
     // The module runs behind dom().ready() — let the microtask land.
     await setImmediate();

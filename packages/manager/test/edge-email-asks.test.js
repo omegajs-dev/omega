@@ -15,7 +15,7 @@ const JSON5 = require('json5');
 require('@omega.js/devkit/test/temp-home');
 
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
-const { makeStreams } = require('@omega.js/devkit/test/prompt-streams');
+const { makeStreams, DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const ensureEmailRouting = require('../src/services/edge/ensure/email-routing.js');
 const ensureDns = require('../src/services/edge/ensure/dns-records.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
@@ -27,10 +27,9 @@ const { openTtyPrompt } = require('./lib/interactive.js');
 // Tests must never see a real token from the shell environment
 after(applyEnv({ CLOUDFLARE_TOKEN: undefined, SENDGRID_API_KEY: undefined }));
 
-const DOWN = '\x1B[B'; // arrow-down escape for select() answers
 const YES = '\r';
-const SKIP = `${DOWN}\r`;
-const DISABLE = `${DOWN}${DOWN}\r`;
+const SKIP = `${DOWN_ARROW}\r`;
+const DISABLE = `${DOWN_ARROW}${DOWN_ARROW}\r`;
 
 const EMAIL_ASK_CONFIG = `{
   // Fixture Brand: the email answers land here
@@ -362,7 +361,7 @@ describe('edge-email-asks', () => {
 
     try {
       const run = ensureEmailRouting(askContext(config, routingApi(), brandRoot));
-      await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       await run;
 
       assert.strictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.email.forwarding, false);

@@ -17,9 +17,9 @@ const {
   describe, test, mkTmp, applyEnv,
 } = require('@omega.js/web/test');
 
-const { recordBrand } = require('@omega.js/config');
+const { recordBrand } = require('../dist/vendor/config/index.js');
 
-const dev = require('../src/commands/dev.js');
+const dev = require('../dist/commands/dev.js');
 
 /**
  * A web target inside a brand monorepo whose brand names a company

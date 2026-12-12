@@ -12,15 +12,12 @@ const assert = require('node:assert/strict');
 const { describe, test, captureConsole } = require('@omega.js/devkit/test');
 const { setPromptStreams } = require('@omega.js/devkit/prompt');
 const { setBrowserOpener } = require('@omega.js/devkit/flows');
-const { makeStreams } = require('@omega.js/devkit/test/prompt-streams');
+const { makeStreams, DOWN_ARROW, UP_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const JSON5 = require('json5');
 const { stripVTControlCharacters } = require('node:util');
 const { resolveConfigValue, sortChoicesForBrand, isAuthored } = require('../src/lib/config-flow.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
-
-const DOWN = '\x1B[B';
-const UP = '\x1B[A';
 
 const BRAND = { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' };
 
@@ -177,7 +174,7 @@ describe('config-flow', () => {
       const context = makeContext({ config });
 
       const run = resolveConfigValue(context, registrarSpec());
-      await tty.answer('Set up now?', `${DOWN}\r`); // Skip for now: the gate opening is the proof
+      await tty.answer('Set up now?', `${DOWN_ARROW}\r`); // Skip for now: the gate opening is the proof
       assert.strictEqual(await run, null);
       assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE);
     } finally {
@@ -270,7 +267,7 @@ describe('config-flow', () => {
         label: 'Chatsy chat agent',
         entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
       });
-      await tty.answer('Set up now?', `${DOWN}\r`); // Skip for now
+      await tty.answer('Set up now?', `${DOWN_ARROW}\r`); // Skip for now
       assert.strictEqual(await run, null);
       assert.strictEqual(readConfigSource(context.brandRoot), CONFIG_SOURCE);
     } finally {
@@ -330,7 +327,7 @@ describe('config-flow', () => {
       };
 
       const run = resolveConfigValue(context, spec);
-      await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       assert.strictEqual(await run, null);
 
       assert.strictEqual(context.brandConfig.inbound.chat.providers.chatsy.agentId, false);
@@ -353,7 +350,7 @@ describe('config-flow', () => {
       }));
       await tty.answer('Set up now?', '\r');
       // Choices: Fixture Brand (222), Other Org (111), No analytics — cursor on the brand match
-      await tty.answer('Select Google Analytics account:', `${DOWN}${DOWN}\r`);
+      await tty.answer('Select Google Analytics account:', `${DOWN_ARROW}${DOWN_ARROW}\r`);
       assert.strictEqual(await run, null);
 
       assert.strictEqual(context.brandConfig.analytics.providers.google.accountId, false);
@@ -374,7 +371,7 @@ describe('config-flow', () => {
         entry: { url: 'https://chatsy.ai', message: 'Chatsy agent ID:' },
         disablePath: 'inbound.chat.providers.chatsy',
       });
-      await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       assert.strictEqual(await run, null);
 
       assert.strictEqual(context.brandConfig.inbound.chat.providers.chatsy, false);
@@ -420,7 +417,7 @@ describe('config-flow', () => {
       }));
       await tty.answer('Set up now?', '\r');
       // Cursor starts on the brand match — UP wraps to "+ Create new account"
-      await tty.answer('Select Google Analytics account:', `${UP}\r`);
+      await tty.answer('Select Google Analytics account:', `${UP_ARROW}\r`);
       const value = await run;
 
       assert.strictEqual(value, 'created-999');
@@ -449,7 +446,7 @@ describe('config-flow', () => {
       }));
       await tty.answer('Set up now?', '\r');
       // Cursor starts on the only real item — UP wraps to "+ Create new account"
-      await tty.answer('Select Google Analytics account:', `${UP}\r`);
+      await tty.answer('Select Google Analytics account:', `${UP_ARROW}\r`);
       await tty.answer('Press ENTER when done...', '\r');
       // Refreshed list: brand match "Fixture Brand (222)" sorts first
       await tty.answer('Select the new account:', '\r');

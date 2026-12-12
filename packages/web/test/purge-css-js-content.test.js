@@ -9,7 +9,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { purgeCss } = require('../src/assets.js');
+const { purgeCss } = require('../dist/assets.js');
 const { WEB } = require('./lib/web-target.js');
 
 describe('purge-css-js-content', () => {

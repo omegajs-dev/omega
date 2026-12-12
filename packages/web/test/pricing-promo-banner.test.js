@@ -13,58 +13,19 @@
  * over a document that answers only the selectors the page reads.
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, mkTmp } = require('@omega.js/web/test');
+const { describe, test, before, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const cheerio = require('cheerio');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 
 const { buildWith, miniData } = require('./lib/build.js');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { MOTION_STUB } = require('./lib/client-stubs.js');
 
 const PRICING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'pricing', 'index.js');
 
-const BUNDLE_DIR = mkTmp('omega-pricing-promo-');
-const BUNDLE = path.join(BUNDLE_DIR, 'pricing.cjs');
-
 /** The banner height a wrapped mobile banner reports. */
 const BANNER_HEIGHT = 118;
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [PRICING_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        // The price TWEEN is the motion module's job and nothing this suite
-        // touches renders a price.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/motion\.js$/ }, () => {
-          return { path: 'motion', namespace: 'omega-motion-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-motion-stub' }, () => {
-          return { contents: 'export function parseCountTarget() { return null; } export function formatCount() { return \'\'; }' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /**
  * A document over the RENDERED /pricing page that answers only the promo
@@ -173,8 +134,6 @@ function renderedDocument(html) {
  * @returns {Promise<object>} the same parts, plus every element the page measured
  */
 async function loadPricingPage(parts) {
-  await bundleOnce();
-
   // Every element the page asked the browser to MEASURE: reading the opening
   // section's padding is the first half of moving it.
   const computedReads = [];
@@ -191,7 +150,7 @@ async function loadPricingPage(parts) {
     return { paddingTop: '160px' };
   };
 
-  globalThis.__omegaClient = {
+  const omega = {
     config: { analytics: { providers: {} } },
     dom: { ready: async () => {} },
     request: async () => {},
@@ -202,6 +161,9 @@ async function loadPricingPage(parts) {
     storage: { get: (key, fallback) => fallback, set: () => {} },
   };
 
+  // Loaded before the schedulers are swapped, so the bundler keeps real timers.
+  const page = await loadModule(PRICING_ENTRY, { omega }, { stubs: MOTION_STUB });
+
   // The page waits a second before it shows the banner, then polls a countdown
   // forever: this suite is about the push, so both schedulers run inline.
   const realSetTimeout = globalThis.setTimeout;
@@ -210,8 +172,7 @@ async function loadPricingPage(parts) {
   globalThis.setInterval = () => 0;
 
   try {
-    delete require.cache[require.resolve(BUNDLE)];
-    await require(BUNDLE).default();
+    await page.default();
   } finally {
     globalThis.setTimeout = realSetTimeout;
     globalThis.setInterval = realSetInterval;

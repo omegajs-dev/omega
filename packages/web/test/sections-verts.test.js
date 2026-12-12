@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 
-const { registerSectionTags, collectSectionAssets, buildSectionLibrary } = require('../src/sections.js');
+const { registerSectionTags, collectSectionAssets, buildSectionLibrary } = require('../dist/sections.js');
 
 const { WEB, THEMES_DIR, BASE_THEME } = require('./lib/web-target.js');
 const NEWSFLASH = path.join(THEMES_DIR, 'newsflash');

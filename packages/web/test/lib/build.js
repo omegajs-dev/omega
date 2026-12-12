@@ -14,8 +14,8 @@ const vm = require('node:vm');
 // sampleAnchor option (it outranks the env pin).
 process.env.OMEGA_SAMPLE_ANCHOR = process.env.OMEGA_SAMPLE_ANCHOR || '2026-07-18';
 
-const { setEnvironment } = require('@omega.js/config/environment');
-const { configureOmega } = require('../../src/index.js');
+const { setEnvironment } = require('../../dist/vendor/config/environment.js');
+const { configureOmega } = require('../../dist/index.js');
 
 const { WEB } = require('./web-target.js');
 const MINI = path.join(WEB, 'test', 'fixtures', 'mini-site');

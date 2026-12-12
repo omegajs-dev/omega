@@ -1,17 +1,13 @@
 /**
  * The `window.__omega` hook surface the sandbox brand's cross-stack e2e lane
- * drives (test/e2e/cross-stack.test.js), bound to /e2e by the page-asset key — nothing
- * declares it.
+ * drives (test/e2e/cross-stack.serial.test.js), bound to /e2e by the page-asset key:
+ * nothing declares it.
  *
- * It hangs off the REAL client the framework boots: `bootPage` awaits the main
- * boot before calling this module, so `omega` is initialized and, in a dev
- * build, already connected to the local emulator suite with zero flags. That
- * is the whole point of the lane after
- * [#775](https://github.com/Omega-JS-Stack/omega/issues/775): the page under
- * test is a real @omega.js/web page served by the real `omega dev`, so the
- * cases prove the product's own boot rather than a fixture's.
+ * It hangs off the REAL client the framework boots (`bootPage` awaits the main
+ * boot first, so a dev build is already on the emulator suite), so the cases
+ * prove the product's own boot rather than a fixture's.
  *
- * The hooks are THIN on purpose — one client call each, no logic of their own.
+ * The hooks are THIN on purpose: one client call each, no logic of their own.
  * A step that fails must indict the stack, never this file.
  */
 

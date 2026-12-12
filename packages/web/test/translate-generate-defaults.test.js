@@ -15,9 +15,9 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { CONTROL, hashKey } = require('@omega.js/devkit/translate');
-const { generateDefaultTranslations, parseLanguages, FIXTURE_BRAND } = require('../src/translate/generate-defaults.js');
-const { SENTINEL, pageNamespace } = require('../src/translate/packaged-defaults.js');
+const { CONTROL, hashKey } = require('../dist/vendor/devkit/translate/index.js');
+const { generateDefaultTranslations, parseLanguages, FIXTURE_BRAND } = require('../dist/translate/generate-defaults.js');
+const { SENTINEL, pageNamespace } = require('../dist/translate/packaged-defaults.js');
 
 const silent = { log: () => {}, warn: () => {}, error: () => {} };
 

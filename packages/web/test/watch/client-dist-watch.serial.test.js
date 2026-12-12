@@ -22,8 +22,8 @@ const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { buildAssets } = require('../../src/assets.js');
-const { watchAssetSources } = require('../../src/commands/dev.js');
+const { buildAssets } = require('../../dist/assets.js');
+const { watchAssetSources } = require('../../dist/commands/dev.js');
 
 // The rebuild deadline scales with the lane's load knob (#211) and with this
 // machine's measured contention (#615).

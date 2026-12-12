@@ -16,9 +16,9 @@ const {
   describe, test, mkTmp, writeTree, captureWrites, escapeRegex,
 } = require('@omega.js/web/test');
 
-const customize = require('../src/commands/customize.js');
-const { buildAssets } = require('../src/assets.js');
-const { buildOverrideMap, materializeOverride } = require('../src/overrides.js');
+const customize = require('../dist/commands/customize.js');
+const { buildAssets } = require('../dist/assets.js');
+const { buildOverrideMap, materializeOverride } = require('../dist/overrides.js');
 
 const BASE_FOOTER = '_includes/frontend/sections/footer.html';
 const { CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');

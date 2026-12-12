@@ -31,7 +31,7 @@ const path = require('path');
 const conversions = require('../../dist/omega/libraries/analytics/conversions.js');
 const matchData = require('../../dist/omega/libraries/analytics/match-data.js');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, applyEnv } = require('@omega.js/backend/test');
+const { describe, test, emulator, applyEnv, stubModule } = require('@omega.js/backend/test');
 
 // A uid the way one actually looks — Firebase's alphabet is case-SENSITIVE —
 // carrying the padding a stored id can pick up. A lowercased or untrimmed
@@ -156,20 +156,14 @@ const TIKTOK_PIXEL = '_TEST_TIKTOK_PIXEL';
 function fireOnRecordedWire({ production }) {
   const modulePath = require.resolve('../../dist/omega/libraries/analytics/conversions.js');
   const fetchPath = require.resolve('wonderful-fetch', { paths: [path.dirname(modulePath)] });
-  const realFetch = require.cache[fetchPath];
   const calls = [];
   const lines = [];
   const record = (...args) => lines.push(args.map((arg) => String(arg)).join(' '));
 
-  require.cache[fetchPath] = {
-    id: fetchPath,
-    filename: fetchPath,
-    loaded: true,
-    exports: (url, options) => {
-      calls.push({ url: url, options: options });
-      return Promise.resolve({});
-    },
-  };
+  const unstubFetch = stubModule(fetchPath, (url, options) => {
+    calls.push({ url: url, options: options });
+    return Promise.resolve({});
+  });
   delete require.cache[modulePath];
 
   // A configured brand is the only one that can send at all — without a token
@@ -197,12 +191,7 @@ function fireOnRecordedWire({ production }) {
     return { results: results, calls: calls, lines: lines };
   } finally {
     restoreEnv();
-
-    if (realFetch) {
-      require.cache[fetchPath] = realFetch;
-    } else {
-      delete require.cache[fetchPath];
-    }
+    unstubFetch();
     delete require.cache[modulePath];
     require(modulePath);
   }

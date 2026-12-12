@@ -16,6 +16,7 @@ const BRAND_AGENTS_MD = '<!-- ========== Default Values ========== -->\n@node_mo
 const agentsOp = require('../src/services/workspace/ensure/agents.js');
 const { MAP_FILE } = require('../../devkit/tools/vendor-docs.js');
 const docsSync = require('../../devkit/src/preludes/docs-sync.js');
+const { linkedBrand } = require('@omega.js/devkit/test/linked-brand');
 
 const PKG_ROOT = path.join(__dirname, '..');
 const MONOREPO = path.join(PKG_ROOT, '..', '..');
@@ -37,26 +38,12 @@ function followChain(file) {
   return chain;
 }
 
-// A locally linked brand: a fake monorepo (docs/ with the map, the manager's
-// tracked AGENTS.md, the REAL devkit linked in so its docs lane runs) and a
-// brand whose node_modules/@omega.js/manager symlinks into it.
+// A locally linked brand (devkit's fixture) whose manager carries this
+// package's tracked AGENTS.md.
 function linkFixture() {
-  const root = mkTmp('omega-agents-md-');
-  const monorepo = path.join(root, 'omega');
-  const manager = path.join(monorepo, 'packages', 'manager');
-  fs.mkdirSync(path.join(monorepo, 'docs', 'shared'), { recursive: true });
-  fs.mkdirSync(manager, { recursive: true });
-  fs.writeFileSync(path.join(monorepo, 'package.json'), JSON.stringify({ name: 'omega' }));
-  fs.writeFileSync(path.join(manager, 'package.json'), JSON.stringify({ name: '@omega.js/manager' }));
-  fs.symlinkSync(path.join(MONOREPO, 'packages', 'devkit'), path.join(monorepo, 'packages', 'devkit'));
-  fs.writeFileSync(path.join(monorepo, MAP_FILE), '# the map\n');
-  fs.writeFileSync(path.join(monorepo, 'docs', 'shared', 'config.md'), '# config\n');
-  fs.copyFileSync(path.join(PKG_ROOT, 'AGENTS.md'), path.join(manager, 'AGENTS.md'));
-
-  const brand = path.join(root, 'brand');
-  fs.mkdirSync(path.join(brand, 'node_modules', '@omega.js'), { recursive: true });
-  fs.symlinkSync(manager, path.join(brand, 'node_modules', '@omega.js', 'manager'));
-  return { monorepo, manager, brand };
+  const fixture = linkedBrand('omega-agents-md-');
+  fs.copyFileSync(path.join(PKG_ROOT, 'AGENTS.md'), path.join(fixture.manager, 'AGENTS.md'));
+  return fixture;
 }
 
 // A published brand: a REAL manager package directory (no monorepo above it)

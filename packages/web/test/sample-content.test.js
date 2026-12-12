@@ -23,8 +23,8 @@ const {
   resolveAnchor,
   generateSampleSet,
   reconcileSampleContent,
-} = require('../src/sample-content.js');
-const { PATHS } = require('../src/paths.js');
+} = require('../dist/sample-content.js');
+const { PATHS } = require('../dist/paths.js');
 
 const EPOCH_DAY = '2026-07-18';
 const PLUS_30 = '2026-08-17';

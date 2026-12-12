@@ -17,22 +17,17 @@
  * config loads, not what any of them then does.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
+const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
 
 const { CORE_DIR } = require('./lib/web-target.js');
-const CORE_JS = path.join(CORE_DIR, 'js');
-
-const BUNDLE = path.join(mkTmp('omega-main-modules-'), 'main.cjs');
-
-let building = null;
+const MAIN = path.join(CORE_DIR, 'js', 'main.js');
 
 /**
- * Every module main.js imports, static or dynamic, as a recorder that pushes
- * its own path onto `globalThis.__loaded`. The named exports are the ones
- * main.js destructures — a new one fails the BUILD, loudly, rather than
- * silently loading nothing.
+ * A recorder module that pushes its own name onto `globalThis.__loaded`. The
+ * named exports are the ones main.js destructures: a new one fails the BUILD,
+ * loudly, rather than silently loading nothing.
  */
 function recorderModule(id) {
   return [
@@ -46,32 +41,10 @@ function recorderModule(id) {
   ].join('\n');
 }
 
-function bundleOnce() {
-  building ||= esbuild.build({
-    stdin: {
-      contents: `export { default } from './main.js';`,
-      resolveDir: CORE_JS,
-      loader: 'js',
-    },
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^(__main_assets__|__theme__)\// }, (args) => {
-          return { path: args.path, namespace: 'omega-module-recorder' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-module-recorder' }, (args) => {
-          return { contents: recorderModule(path.basename(args.path)), loader: 'js' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+// Every module main.js imports, static or dynamic, read off its source, each
+// answered by its recorder.
+const STUBS = Object.fromEntries([...fs.readFileSync(MAIN, 'utf8').matchAll(/['"]((?:__main_assets__|__theme__)\/[^'"]+)['"]/g)]
+  .map(([, specifier]) => [specifier, recorderModule(path.basename(specifier))]));
 
 /**
  * Boot the real main.js against one client config, and hand back the module
@@ -81,8 +54,6 @@ function bundleOnce() {
  * @returns {Promise<string[]>}
  */
 async function boot(config, page = {}) {
-  await bundleOnce();
-
   globalThis.__loaded = [];
   const omega = {
     config: config,
@@ -96,8 +67,7 @@ async function boot(config, page = {}) {
     },
   };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const bundle = require(BUNDLE);
+  const bundle = await loadModule(MAIN, {}, { stubs: STUBS });
 
   await bundle.default({ omega, options: {} });
 

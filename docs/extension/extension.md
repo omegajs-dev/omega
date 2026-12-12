@@ -73,7 +73,7 @@ The wrapper imports cleanly from Node (build-time scripts, tests, gulp tasks) â€
 ```js
 // build-layer test (Node)
 const ext = require('@omega.js/extension/lib/extension');
-ctx.expect(ext.runtime).toBeNull();   // no chrome global in Node
+assert.equal(ext.runtime, null);   // no chrome global in Node
 ```
 
 ## Why not `webextension-polyfill`?

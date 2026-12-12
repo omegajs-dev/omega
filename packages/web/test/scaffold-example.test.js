@@ -55,7 +55,7 @@ function setMembers(source, name) {
 
 describe('scaffold-example', () => {
   test('the documented frontmatter allow-list IS the engine\'s allow-list', () => {
-    const engine = fs.readFileSync(path.join(WEB, 'src', 'engine.js'), 'utf8');
+    const engine = fs.readFileSync(path.join(WEB, 'dist', 'engine.js'), 'utf8');
 
     // What the engine really permits on a page: the meta-only allow set, plus
     // the plumbing keys the guard never inspects (they're filtered upstream by

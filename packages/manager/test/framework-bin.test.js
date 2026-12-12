@@ -75,7 +75,7 @@ describe('framework-bin', () => {
       assert.deepStrictEqual(resolveTargetRun(targets.web, 'deploy', ['--direct']).args, ['run', 'deploy', '--', '--direct']);
       assert.strictEqual(resolveTargetRun(targets.web, 'deploy', ['--direct']).frameworkScript, true);
       assert.deepStrictEqual(resolveTargetRun(targets.web, 'build', ['--quick']).args, ['run', 'build'], 'a framework target\'s own edit of a script runs bare too');
-      assert.deepStrictEqual(resolveTargetRun(targets.backend, 'test', ['--extended', 'framework:']).args, ['run', 'test'], 'a custom-mode backend\'s test is the brand\'s');
+      assert.deepStrictEqual(resolveTargetRun(targets.backend, 'test', ['--extended', '--scope=framework']).args, ['run', 'test'], 'a custom-mode backend\'s test is the brand\'s');
     });
   });
 

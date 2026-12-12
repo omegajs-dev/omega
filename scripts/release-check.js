@@ -1,6 +1,6 @@
 /**
- * Publish rehearsal, `npm run release:check`: a root lane (scripts/root-lanes.js)
- * that runs on CI too, and the one pack smoke. Per publishable: `npm pack` (the real
+ * Publish rehearsal, `npm run release:check`, and in root `npm test` through
+ * scripts/release-check.serial.test.js: the one pack smoke. Per publishable: `npm pack` (the real
  * prepare, vendoring included), install the tarball into a scratch project with
  * `overrides` pinning client, backend and mcp-router to their local tarballs,
  * `require.resolve` it, and scan the installed tree with scripts/private-refs.js.
@@ -88,8 +88,13 @@ function checkLockstepVersions(root = ROOT) {
   return { ok: false, detail: `root ${family}; ${off.map((entry) => `${entry.name} ${entry.version}`).join(', ')}` };
 }
 
-function main() {
-  const args = process.argv.slice(2);
+/**
+ * The whole rehearsal: pack, install, resolve and scan each publishable, then
+ * the lockstep check, printing a summary.
+ * @param {string[]} args - The script's flags (`--only=a,b`, `--keep`)
+ * @returns {number} the exit code, 0 when every check passed
+ */
+function releaseCheck(args) {
   const keep = args.includes('--keep');
   const onlyArg = args.find((a) => a.startsWith('--only='));
   const only = onlyArg ? onlyArg.slice('--only='.length).split(',').map((s) => s.trim()) : null;
@@ -97,7 +102,7 @@ function main() {
   const checkList = PUBLISHABLES.filter((name) => !only || only.includes(name));
   if (checkList.length === 0) {
     console.error(`release-check: --only matched nothing (valid: ${PUBLISHABLES.join(', ')})`);
-    process.exit(1);
+    return 1;
   }
 
   const scratchDir = makeTempDir('omega-release-check-');
@@ -209,12 +214,12 @@ function main() {
     scratchDir.remove();
   }
 
-  process.exit(failed ? 1 : 0);
+  return failed ? 1 : 0;
 }
 
 if (require.main === module) {
-  main();
+  process.exit(releaseCheck(process.argv.slice(2)));
 }
 
 // PUBLISHABLES is the one home of what publishes; the lockstep test reads it.
-module.exports = { PUBLISHABLES, checkLockstepVersions };
+module.exports = { PUBLISHABLES, checkLockstepVersions, releaseCheck };

@@ -1,5 +1,6 @@
 /**
- * Test: the self-test fixture's `.env` seeding (`ensureFixtureEnv`).
+ * Test: the self-test fixture's `.env` seeding (`ensureFixtureEnv`), and its
+ * dep links (`linkFixtureDeps`), which a fixture inside the package never gets.
  *
  * The seeder appends every env-schema REQUIRED key the fixture's `.env` does
  * not already set, and "already set" is what dotenv reads, the reader every
@@ -17,6 +18,9 @@ const TestCommand = require('../../dist/cli/commands/test.js');
 const { baseMissingKeys } = require('../../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
+
+// The package's gitignored scratch folder: a fixture made here sits inside the package.
+const PACKAGE_TEMP = path.resolve(__dirname, '..', '..', '.temp');
 
 /** Run the seeder against a temp fixture holding `existing` (null: no .env). */
 function seed(existing) {
@@ -59,6 +63,22 @@ describe('the self-test fixture .env seeding', () => {
       const first = jetpack.read(envPath);
       new TestCommand({ firebaseProjectPath: fixture, argv: {}, options: {} }).ensureFixtureEnv(fixture);
       assert.strictEqual(jetpack.read(envPath), first);
+    } finally {
+      jetpack.remove(fixture);
+    }
+  });
+});
+
+describe('the self-test fixture dep links', () => {
+  test('a link of a fixture inside the package plants no link', () => {
+    fs.mkdirSync(PACKAGE_TEMP, { recursive: true });
+    const fixture = fs.mkdtempSync(path.join(PACKAGE_TEMP, 'fixture-links-'));
+    jetpack.write(path.join(fixture, 'package.json'), { name: 'backend-fixture' });
+    try {
+      const unlink = new TestCommand({ firebaseProjectPath: fixture, argv: {}, options: {} }).linkFixtureDeps(fixture);
+      const planted = fs.existsSync(path.join(fixture, 'node_modules'));
+      unlink();
+      assert.strictEqual(planted, false, 'a link back to the package is a cycle a recursive walk loops on');
     } finally {
       jetpack.remove(fixture);
     }

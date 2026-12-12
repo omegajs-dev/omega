@@ -11,7 +11,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { defaultExcludedRoutes, legalRoutes } = require('../src/translate/default-routes.js');
+const { defaultExcludedRoutes, legalRoutes } = require('../dist/translate/default-routes.js');
 
 // The list every brand had to hand-write before the framework owned it — the
 // playground's old `translation.exclude`, verbatim (#605 deletes it there).

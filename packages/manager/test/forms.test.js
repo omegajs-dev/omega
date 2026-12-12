@@ -171,6 +171,7 @@ function createConfig() {
 const { setBrowserOpener: setOpener } = require('@omega.js/devkit/flows');
 const { makeBrandRoot: makeRoot, readConfigSource: readSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt: openTty } = require('./lib/interactive.js');
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 describe('forms', () => {
   // ─── Registry / defaults pins ────────────────────────────────────────────────
@@ -579,7 +580,7 @@ describe('forms', () => {
 
     try {
       const run = runService(config, { db: fakeDb({}), brandRoot });
-      await tty.answer('Set up now?', '\x1B[B\x1B[B\r'); // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       const result = await run;
 
       assert.strictEqual(result.status, 'skipped');

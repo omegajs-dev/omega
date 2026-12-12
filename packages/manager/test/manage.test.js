@@ -5,7 +5,7 @@
  * an unloadable brand config (secret-shaped keys).
  */
 const assert = require('node:assert/strict');
-const { describe, test, before, after, mkTmp, withEnv, applyEnv, captureConsole, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, before, after, mkTmp, withEnv, applyEnv, captureConsole, escapeRegex, stubModule } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -397,31 +397,19 @@ describe('manage', () => {
 
     // A dead Google grant surfaces as the coded throw from inside the service,
     // past preflight (which only knows what the token store RECORDS).
-    const servicePath = require.resolve('../src/services/repo/index.js');
-    const original = require.cache[servicePath];
-    require.cache[servicePath] = {
-      id: servicePath,
-      filename: servicePath,
-      path: path.dirname(servicePath),
-      loaded: true,
-      exports: {
-        run: async () => {
-          const error = new Error('Google consent required (scopes: webmasters) — run the service once interactively to grant it');
-          error.code = CONSENT_REQUIRED;
-          throw error;
-        },
+    const unstubService = stubModule(require.resolve('../src/services/repo/index.js'), {
+      run: async () => {
+        const error = new Error('Google consent required (scopes: webmasters), run the service once interactively to grant it');
+        error.code = CONSENT_REQUIRED;
+        throw error;
       },
-    };
+    });
 
     let report;
     try {
       report = await runManage(root, { ...FAKE_FETCH_200 });
     } finally {
-      if (original) {
-        require.cache[servicePath] = original;
-      } else {
-        delete require.cache[servicePath];
-      }
+      unstubService();
     }
 
     assert.strictEqual(report.results.repo.status, 'warned', 'a pending human gate is not a failure');

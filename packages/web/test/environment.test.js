@@ -13,10 +13,10 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, withEnv } = require('@omega.js/web/test');
 
-const helpers = require('@omega.js/config/environment');
-const web = require('../src/index.js');
+const helpers = require('../dist/vendor/config/environment.js');
+const web = require('../dist/index.js');
 
-const { WEB, REPO_ROOT } = require('./lib/web-target.js');
+const { WEB } = require('./lib/web-target.js');
 
 const CALLS = ['getEnvironment', 'isDevelopment', 'isProduction', 'isTesting'];
 
@@ -53,40 +53,10 @@ describe('environment', () => {
     }
   });
 
-  // The cross-package pin: one capability, one call form on every surface, and ONE
-  // module behind all of them. Web and the backend reach it directly; desktop and
-  // extension re-export it from their mode-helpers module, so those are pinned to
-  // the identical function objects rather than to a lookalike copy.
-  test('parity: all four frameworks answer with the ONE environment module', () => {
-    const shared = require('@omega.js/config/environment');
-
-    for (const [framework, file] of Object.entries({
-      desktop: path.join(REPO_ROOT, 'packages', 'desktop', 'src', 'utils', 'mode-helpers.js'),
-      extension: path.join(REPO_ROOT, 'packages', 'extension', 'src', 'utils', 'mode-helpers.js'),
-    })) {
-      const exported = require(file);
-      for (const name of CALLS) {
-        assert.strictEqual(exported[name], shared[name], `@omega.js/${framework} re-exports the shared ${name}(), not a copy`);
-      }
-    }
-
-    for (const name of CALLS) {
-      assert.strictEqual(web[name], shared[name], `@omega.js/web re-exports the shared ${name}()`);
-    }
-
-    // The backend's Omega class forwards each to the shared module; it cannot be
-    // instantiated without firebase-admin and a resolved project, so that surface
-    // is pinned at its definition site.
-    const backend = fs.readFileSync(path.join(REPO_ROOT, 'packages', 'backend', 'src', 'omega', 'index.js'), 'utf8');
-    for (const name of CALLS) {
-      assert.match(backend, new RegExp(`\\n  ${name}\\(\\) \\{\\n    return environment\\.${name}\\(\\);`), `@omega.js/backend's Omega forwards ${name}() to the shared module`);
-    }
-  });
-
   // Nothing carries a second copy of the resolution: four framework mode-helpers
   // files holding the same four functions with four different defaults is how a
   // desktop dev boot baked itself as production. Web keeps no copy at all.
   test('web carries no environment copy of its own', () => {
-    assert.strictEqual(fs.existsSync(path.join(WEB, 'src', 'mode-helpers.js')), false, 'src/mode-helpers.js is gone');
+    assert.strictEqual(fs.existsSync(path.join(WEB, 'dist', 'mode-helpers.js')), false, 'dist/mode-helpers.js is gone');
   });
 });

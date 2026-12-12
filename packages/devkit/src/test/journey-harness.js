@@ -3,10 +3,9 @@
  * Birth clones the brand template and runs the REAL onboard (flags mode) in it;
  * link is one `omega i local` at the brand root; boot is `omega dev` plus a
  * homepage probe; manage runs headless, judged by its run file. Spec-driven,
- * heavy by design: each stage is a `JourneyRun` method the root journey lane runs
+ * heavy by design: each stage is a `JourneyRun` method the root journey suite runs
  * as one case, and `checkPreconditions` names what the machine lacks to run it.
  * Install legs keep the machine env; runtime legs run credential-scrubbed.
- *
  * Layering: bins are spawned by path and @omega.js/manager is never required
  * (the manager depends on devkit), save the manager's template marker source and
  * template fixture, read by path at run time to judge the clone.
@@ -150,7 +149,7 @@ function templateAnswers(monorepoRoot) {
 
 /**
  * One wizard journey for one brand spec: each stage is a method returning its
- * detail line, run in order by the root journey lane, and `finish()` tears down.
+ * detail line, run in order as the steps of the root journey suite, and `finish()` tears down.
  *
  * @param {Object} options
  * @param {string} options.monorepoRoot - The omega monorepo (framework source)

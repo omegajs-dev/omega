@@ -10,7 +10,7 @@
  * answers with a profile, so a leak has something to leak.
  */
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole } = require('@omega.js/backend/test');
+const { describe, test, captureConsole, stubModule } = require('@omega.js/backend/test');
 
 // Replace wonderful-fetch BEFORE the providers are required: each does
 // `require('wonderful-fetch')` at module load. The file runs in its own
@@ -22,12 +22,7 @@ const IDENTITY = { id: 'provider-user-1', user_id: 'provider-user-1', email: 'bu
 // One answer both identity shapes read: the flat profile Discord and Spotify
 // return, and the `data: [user]` envelope Twitch's Helix and Kick's public API
 // return. Either way it is the user's PII, which is the point of the leak check.
-require.cache[fetchPath] = {
-  id: fetchPath,
-  filename: fetchPath,
-  loaded: true,
-  exports: async () => ({ ...IDENTITY, data: [{ ...IDENTITY }] }),
-};
+stubModule(fetchPath, async () => ({ ...IDENTITY, data: [{ ...IDENTITY }] }));
 
 const google = require('../../../dist/omega/routes/user/connections/providers/google.js');
 const discord = require('../../../dist/omega/routes/user/connections/providers/discord.js');

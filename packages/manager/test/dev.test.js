@@ -3,7 +3,7 @@
 // tested pieces (discoverTargets, resolveTargetNode, watch-all's forwarding
 // pattern); the SELECTION is the behavior with rules worth pinning: default
 // set, --target=/--all, unknown tokens, backend-first ordering.
-const { describe, test, mkTmp, withEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv, captureConsole, stubModule } = require('@omega.js/devkit/test');
 const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -84,64 +84,43 @@ const sweepHosts = [];
 // one and no watch ever runs.
 let linkedMonorepo = null;
 const realLocal = require('@omega.js/devkit/local');
-const localPath = require.resolve('@omega.js/devkit/local');
-require.cache[localPath] = {
-  id: localPath,
-  filename: localPath,
-  path: path.dirname(localPath),
-  loaded: true,
-  exports: {
-    ...realLocal,
-    freshnessSweep: ({ hosts }) => {
-      boot.push(`sweep:${hosts.map((host) => host.packageName).join(',') || 'none'}`);
-      sweepHosts.push(hosts);
-      return sweepResult;
-    },
-    resolveLinkedMonorepo: () => linkedMonorepo,
-    resolveMonorepoRoot: () => '/the/monorepo',
-    linkLocalPackages: async ({ dir, monorepoRoot }) => {
-      boot.push(`link:${dir}<-${monorepoRoot}`);
-      return [];
-    },
+stubModule(require.resolve('@omega.js/devkit/local'), {
+  ...realLocal,
+  freshnessSweep: ({ hosts }) => {
+    boot.push(`sweep:${hosts.map((host) => host.packageName).join(',') || 'none'}`);
+    sweepHosts.push(hosts);
+    return sweepResult;
   },
-};
+  resolveLinkedMonorepo: () => linkedMonorepo,
+  resolveMonorepoRoot: () => '/the/monorepo',
+  linkLocalPackages: async ({ dir, monorepoRoot }) => {
+    boot.push(`link:${dir}<-${monorepoRoot}`);
+    return [];
+  },
+});
 
 // The local certificate's root (#795): the helper is stubbed at its module
 // boundary so a leg's trust is observable on a host with no mkcert, and so the
 // "resolved ONCE per boot" rule is countable.
 let caRootPem = null;
 let caRootPemCalls = 0;
-const httpsPath = require.resolve('@omega.js/devkit/local-https');
-require.cache[httpsPath] = {
-  id: httpsPath,
-  filename: httpsPath,
-  path: path.dirname(httpsPath),
-  loaded: true,
-  exports: {
-    ...require('@omega.js/devkit/local-https'),
-    mkcertCaRootPem: () => {
-      caRootPemCalls += 1;
-      return caRootPem;
-    },
+stubModule(require.resolve('@omega.js/devkit/local-https'), {
+  ...require('@omega.js/devkit/local-https'),
+  mkcertCaRootPem: () => {
+    caRootPemCalls += 1;
+    return caRootPem;
   },
-};
+});
 
-const managePath = require.resolve('../src/manage.js');
-require.cache[managePath] = {
-  id: managePath,
-  filename: managePath,
-  path: path.dirname(managePath),
-  loaded: true,
-  exports: {
-    runManage: async (startDir, options) => {
-      boot.push(`manage:${startDir}`);
-      nonInteractiveAt.manage.push(process.env.OMEGA_NON_INTERACTIVE);
-      manageOptions.push(options);
-      manageSideEffect(startDir);
-      return manageReport;
-    },
+stubModule(require.resolve('../src/manage.js'), {
+  runManage: async (startDir, options) => {
+    boot.push(`manage:${startDir}`);
+    nonInteractiveAt.manage.push(process.env.OMEGA_NON_INTERACTIVE);
+    manageOptions.push(options);
+    manageSideEffect(startDir);
+    return manageReport;
   },
-};
+});
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega (#677).

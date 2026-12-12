@@ -27,10 +27,10 @@ const JSON5 = require('json5');
 const sass = require('sass');
 const { Liquid } = require('liquidjs');
 
-const { registerSectionTags } = require('../src/sections.js');
-const { registerLiquid } = require('@omega.js/template-kit/register-liquid');
+const { registerSectionTags } = require('../dist/sections.js');
+const { registerLiquid } = require('../dist/vendor/template-kit/register-liquid.js');
 const { buildWith, miniData } = require('./lib/build.js');
-const { CORE_DIR, BASE_THEME, CLIENT_DIR } = require('./lib/web-target.js');
+const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
 
 const HERO_META = path.join(BASE_THEME, '_sections', 'marketing', 'hero', 'section.json5');
 const MOTION_SCSS = path.join(CORE_DIR, 'css', 'motion', '_index.scss');
@@ -258,7 +258,7 @@ describe('hero-first-paint', () => {
   });
 
   test('#763: the engine skips an element the starter already stamped', () => {
-    const engine = fs.readFileSync(path.join(CLIENT_DIR, 'src', 'modules', 'motion.js'), 'utf8');
+    const engine = fs.readFileSync(require.resolve('@omega.js/client/modules/motion.js'), 'utf8');
 
     // observeReveal's early return IS the handover: whatever the head's starter
     // stamped is already at its final state, so the engine must not hand it to

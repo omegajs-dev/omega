@@ -7,7 +7,7 @@
  * child_process.spawn is replaced (before run-command.js binds it), so nothing
  * real starts.
  */
-const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole, stubModule } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -25,14 +25,7 @@ childProcess.spawn = (command, args, options) => {
 // The manager's own clean fan-out, stubbed before cli.js resolves it, so which
 // door a clean spelling took is observable.
 const cleanCommandCalls = [];
-const cleanCommandPath = require.resolve('../src/commands/clean.js');
-require.cache[cleanCommandPath] = {
-  id: cleanCommandPath,
-  filename: cleanCommandPath,
-  path: path.dirname(cleanCommandPath),
-  loaded: true,
-  exports: async (options) => { cleanCommandCalls.push(options); },
-};
+stubModule(require.resolve('../src/commands/clean.js'), async (options) => { cleanCommandCalls.push(options); });
 
 const { parseArgv } = require('@omega.js/devkit/argv');
 const { VERBS } = require('@omega.js/devkit/verbs');

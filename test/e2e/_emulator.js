@@ -1,5 +1,5 @@
 /**
- * The ONE playground emulator boot the root lanes share: the playground
+ * The ONE playground emulator boot the root end-to-end suites share: the playground
  * backend's `mgr emulator`, teed to `<logDir>/emulator.log`, ready on the
  * CLI's post-seed marker, stopped as a process group. It stands on devkit's
  * `boot-child`, and it never clobbers a live playground stack: a taken
@@ -38,7 +38,7 @@ async function assertNoLivePlayground() {
 /**
  * Boot the playground emulator and resolve once it is ready.
  * @param {object} options
- * @param {string} options.logDir - The lane's log dir; the emulator tees to `emulator.log` there.
+ * @param {string} options.logDir - The suite's log dir; the emulator tees to `emulator.log` there.
  * @param {string[]} [options.args] - Flags after `mgr emulator` (`--no-https`, `--no-seed`).
  * @param {object} [options.env] - The child's environment (defaults to this process's).
  * @param {number} [options.timeout] - ms to wait for the ready marker.

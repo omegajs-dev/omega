@@ -16,16 +16,12 @@
  * intent route would have received.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { get: _get, set: _set } = require('lodash');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const API_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'api.js');
-
-const BUNDLE_DIR = mkTmp('omega-checkout-cookies-');
-const BUNDLE = path.join(BUNDLE_DIR, 'api.cjs');
 
 // The stored attribution a returning visitor carries into checkout.
 const STORED_ATTRIBUTION = {
@@ -33,44 +29,14 @@ const STORED_ATTRIBUTION = {
   last: { clickIds: { fbclid: 'FB-CLICK' }, referrer: 'https://facebook.com/', url: 'https://brand.test/pricing', page: '/pricing', timestamp: '2026-08-01T00:00:00.000Z' },
 };
 
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [API_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
-
 /** Run the REAL intent call once with a given cookie jar; hand back the payload + storage. */
 async function createIntent({ cookie = '', attribution = STORED_ATTRIBUTION } = {}) {
-  await bundleOnce();
-
   const storage = { attribution: attribution };
   const requests = [];
 
   globalThis.window = { location: { search: '' } };
   globalThis.document = { cookie: cookie };
-  globalThis.__omegaClient = {
+  const omega = {
     config: { environment: 'production' },
     isDevelopment: () => false,
     storage: {
@@ -84,10 +50,7 @@ async function createIntent({ cookie = '', attribution = STORED_ATTRIBUTION } = 
     },
   };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const api = require(BUNDLE);
+  const api = await loadModule(API_ENTRY, { omega });
 
   await api.createPaymentIntent({
     state: { product: { id: 'premium' }, frequency: 'monthly', trialEligible: false },

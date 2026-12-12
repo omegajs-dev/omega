@@ -1,9 +1,11 @@
-// boot-harness: hands the booted main-process instance to the boot test lane's harness.
-// The runner sets OMEGA_TEST_BOOT=1, OMEGA_TEST_BOOT_HARNESS=<absolute path> and
-// OMEGA_TEST_BOOT_SPEC=<path>; the harness writes one envelope line per case on stdout
-// (devkit's test/events.js, read by test/runners/boot.js), then app.exit()s.
+// boot-harness: hands the booted main-process instance to the boot layer's harness.
+// The boot drive sets OMEGA_TEST_BOOT=1, OMEGA_TEST_BOOT_HARNESS=<absolute path> and
+// OMEGA_TEST_BOOT_SPEC=<path>; the harness writes one kit event line per case on
+// stdout (read by test/runners/boot.js), then ends the app.
 // The harness path is a runtime env value, never a static require: this file is bundled
 // into the consumer's bundle, where a static require would inline test code or vanish.
+
+const { endRun } = require('./end-run.js');
 
 /**
  * Start the boot harness against `omega` when this process is a boot test run.
@@ -44,7 +46,7 @@ function startBootHarness(omega) {
 // A harness that cannot start is a fatal on stderr; the runner fails the cases it never reported
 function fail(message) {
   process.stderr.write(`${message}\n`);
-  require('electron').app.exit(1);
+  endRun(1);
 }
 
 module.exports = startBootHarness;

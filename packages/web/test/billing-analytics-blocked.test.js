@@ -23,62 +23,14 @@
  * ids `init()` wires its controls by.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const { setImmediate } = require('node:timers/promises');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 
-const { CORE_DIR, CLIENT_ANALYTICS } = require('./lib/web-target.js');
+const { CORE_DIR } = require('./lib/web-target.js');
+const { FORM_MANAGER_STUB } = require('./lib/client-stubs.js');
 const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
-
-// The client's built module — the door web core reaches the analytics package
-// (catalog, adapters, guarded transport) through.
-
-const BUNDLE_DIR = mkTmp('omega-billing-analytics-');
-const BUNDLE = path.join(BUNDLE_DIR, 'billing.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [BILLING_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        // The REAL client module: the catalog is what decides which provider
-        // hears an event, so stubbing it would prove nothing.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/analytics\.js$/ }, () => {
-          return { path: CLIENT_ANALYTICS };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        // Same reason billing-actions.test.js keeps it a name: the published
-        // FormManager build's `module.exports =` tail clobbers the harness
-        // bundle's own exports, and there is no cancellation form here.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return { contents: 'export class FormManager {}' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 const PAYMENT_CONFIG = {
   currency: 'USD',
@@ -111,8 +63,6 @@ function cancellingAccount() {
  * run, so the names are simply not there.
  */
 async function wireBilling({ analyticsBlocked }) {
-  await bundleOnce();
-
   const requests = [];
   const opened = [];
   const tracked = [];
@@ -144,7 +94,7 @@ async function wireBilling({ analyticsBlocked }) {
     history: { replaceState: () => {} },
     open: (url) => opened.push(url),
   };
-  globalThis.__omegaClient = {
+  const omega = {
     config: { analytics: { providers: {} } },
     bindings: { update: () => {} },
     utilities: { showNotification: () => {}, escapeHTML: (value) => value },
@@ -171,10 +121,9 @@ async function wireBilling({ analyticsBlocked }) {
     globalThis.ttq = { track: (...args) => tracked.push(['ttq', ...args]) };
   }
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const billing = require(BUNDLE);
+  // The client's analytics module stays the REAL one: the catalog is what decides
+  // which provider hears an event, so stubbing it would prove nothing.
+  const billing = await loadModule(BILLING_ENTRY, { omega }, { stubs: FORM_MANAGER_STUB });
 
   await billing.init();
   await billing.loadData(cancellingAccount(), PAYMENT_CONFIG);

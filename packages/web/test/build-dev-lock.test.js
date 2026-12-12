@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { webTarget, RETIRED_KEY_CONFIG } = require('./lib/web-target.js');
 
-const build = require('../src/commands/build.js');
+const build = require('../dist/commands/build.js');
 
 // A dead pid — the crash leftover a build has to see through. Above the
 // platform's pid ceiling, so it can never belong to a live process.

@@ -41,12 +41,10 @@ const storage = {
 
     let ElectronStore;
     try {
-      // electron-store is ESM-only. The STATIC specifier is what matters: the
-      // bundler inlines it INTO main.bundle.js (no lazy chunk, no runtime
-      // resolution) — packaged consumers need nothing installed. Unbundled
-      // (@omega.js/desktop's own harness), Node resolves it from
-      // @omega.js/desktop's node_modules. Pinned by
-      // src/test/suites/boot/storage-bundled.test.js.
+      // electron-store is ESM-only, and the STATIC specifier is what matters: the bundler
+      // inlines it INTO main.bundle.js, so packaged consumers need nothing installed;
+      // unbundled (the framework's own harness), Node resolves it from the package's
+      // node_modules. Pinned by test/boot/storage-bundled.test.js.
       const mod = await import('electron-store');
       ElectronStore = mod.default || mod;
     } catch (e) {

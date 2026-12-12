@@ -1,6 +1,6 @@
 const uuid = require('uuid');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, waitTimedOut } = require('@omega.js/backend/test');
+const { describe, test, emulator, happensWithin } = require('@omega.js/backend/test');
 
 /**
  * Test: auth:on-delete race condition
@@ -93,13 +93,10 @@ describe('auth:on-delete race condition (create → delete → recreate)', () =>
     // on-create writes a fresh doc only once on-delete has removed the first, so
     // a fresh key is the race settled without a clobber; none in on-create's
     // window means on-create kept the first doc and on-delete then removed it.
-    const survived = await t.waitFor(async () => {
+    const survived = await happensWithin(t, async () => {
       const data = (await userRef.get()).data();
       assert.ok(data?.api?.privateKey && data.api.privateKey !== firstKey, 'the re-create wrote a fresh doc');
-    }, READY_WAIT).then(() => true, (error) => {
-      if (!waitTimedOut(error)) throw error;
-      return false;
-    });
+    }, READY_WAIT);
 
     // The race resolves either way: an on-delete that finishes BEFORE the
     // re-create's onCreate never clobbers, by scheduler luck, not a fix.

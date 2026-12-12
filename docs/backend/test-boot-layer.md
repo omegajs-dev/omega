@@ -8,7 +8,7 @@
 
 Things that ONLY break when the whole self-test path assembles correctly:
 - The Firebase emulator boots against the fixture (functions, firestore, auth, hosting, …)
-- The fixture's `src/index.js` runs `initialize()` inside the emulator's functions runtime: the **local** `@omega.js/backend` (symlinked in) loads and wires the built-in `omega_api` function
+- The fixture's `src/index.js` runs `initialize()` inside the emulator's functions runtime: the **local** `@omega.js/backend` (reached through the require climb, or linked in where the climb cannot reach it) loads and wires the built-in `omega_api` function
 - The hosting rewrite routes `/omega/**` → `omega_api`
 - A health request returns `200` with the fixture's `projectId` (`demo-omega-backend`) and the live `backendVersion`
 
@@ -40,9 +40,14 @@ describe('Boot smoke: fixture emulator + omega_api reachable', () => {
 - `package.json` + `config/omega.json5`: fake brand/config (no real secrets).
 - `storage.rules` / `database.rules.json` / `firestore.indexes.json` — minimal locked rules (`omega_api` uses the Admin SDK, which bypasses rules). `firestore.rules` is NOT committed — the boot seeds it from the setup SSOT (`templates/firestore.rules`, the BRAND source half, exactly as shipped) and the stage compiles the framework half in, so the `rules/` suite exercises the same `dist/firestore.rules` artifact a consumer deploys ([#255](https://github.com/Omega-JS-Stack/omega/issues/255)). The seed never clobbers: an edit to the fixture's copy survives the run that reads it.
 
-**Runtime-only, gitignored** (never committed): before boot, the test command symlinks the local `@omega.js/backend` (+ `firebase-admin`/`firebase-functions` from @omega.js/backend's own `node_modules`) into the fixture's `functions/node_modules`, injects the fixture admin keys + `OMEGA_NAMESPACE` into the env, generates a **throwaway RSA `service-account.json`** (emulator-only — a `demo-` project never authenticates against Google), and seeds the brand-half `firestore.rules` that the stage compiles into `dist/firestore.rules`. All of this lives in `setupSelfTest()` / `linkFixtureDeps()` / `ensureFixtureServiceAccount()` / `ensureFixtureRules()` in [src/cli/commands/test.js](../../packages/backend/src/cli/commands/test.js).
+- **Runtime-only, gitignored** (never committed): before boot, the test command:
+  - symlinks the local `@omega.js/backend` (+ `firebase-admin`/`firebase-functions` from @omega.js/backend's own `node_modules`) into the fixture's `functions/node_modules`;
+  - injects the fixture admin keys + `OMEGA_NAMESPACE` into the env;
+  - generates a **throwaway RSA `service-account.json`** (emulator-only: a `demo-` project never authenticates against Google);
+  - seeds the brand-half `firestore.rules` that the stage compiles into `dist/firestore.rules`.
+- All of this lives in `setupSelfTest()` / `linkFixtureDeps()` / `ensureFixtureServiceAccount()` / `ensureFixtureRules()` in [src/cli/commands/test-self.js](../../packages/backend/src/cli/commands/test-self.js).
 
-Two packaging details keep the fixture sound: the fixture's `.firebaserc` is **re-included over the repo's global `.firebaserc` ignore** (the emulator boots with no `--project` flag, so it resolves `demo-omega-backend` from that file — a fresh clone needs it), and a `prepublishOnly` script **removes the runtime symlinks before `npm publish`** (the `@omega.js/backend` symlink points back at the repo root, which would loop prepare-package's publish-time tree walk; the next self-test run relinks them).
+Two packaging details keep the fixture sound: the fixture's `.firebaserc` is **re-included over the repo's global `.firebaserc` ignore** (the emulator boots with no `--project` flag, so it resolves `demo-omega-backend` from that file, so a fresh clone needs it), and the self-test links `@omega.js/backend` and the firebase packages into the fixture only where its require climb cannot reach them, through devkit's `linkFixtureDeps()` (`./test/fixture-links`), and **removes the links when the run ends**, however it ends (a link back at the package is a directory cycle a recursive walk loops on).
 
 ## `OMEGA_TEST_BOOT_PROJECT`
 

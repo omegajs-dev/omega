@@ -15,7 +15,7 @@ const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/web/test');
 const jetpack = require('fs-jetpack');
 
-const { resolveStaticDirs, brandmarkSvgUrl } = require('../src/static-assets.js');
+const { resolveStaticDirs, brandmarkSvgUrl } = require('../dist/static-assets.js');
 const { buildSite, buildWith, miniData, MINI } = require('./lib/build.js');
 const { WEB } = require('./lib/web-target.js');
 

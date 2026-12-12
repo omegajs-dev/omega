@@ -23,66 +23,29 @@
  * behind it, because the catalog is what decides who hears a page view.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, applyEnv } = require('@omega.js/web/test');
+const { describe, test, after, loadModule, applyEnv } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { get: _get, set: _set } = require('lodash');
-const { ANALYTICS_PROVIDERS, clientConfig } = require('@omega.js/config');
+const { ANALYTICS_PROVIDERS, clientConfig } = require('../dist/vendor/config/index.js');
 
-const { CORE_DIR, CLIENT_ANALYTICS } = require('./lib/web-target.js');
+const { CORE_DIR } = require('./lib/web-target.js');
+const { entryModule } = require('./lib/entry-module.js');
 const CORE_JS = path.join(CORE_DIR, 'js');
 
-// The client's built module — the door web core reaches the analytics package
-// (catalog, adapters, guarded transport) through. The REAL one, as
-// analytics-blocked.test.js drives it: the catalog is what decides which
-// provider hears a page view, so stubbing it would prove nothing.
+// The client's analytics module is the REAL one, as analytics-blocked.test.js
+// drives it: the catalog is what decides which provider hears a page view, so
+// stubbing it would prove nothing.
 
 // Everything the loader writes onto the page, cleared between boots.
 const PAGE_GLOBALS = ['dataLayer', 'gtag', 'fbq', '_fbq', 'ttq', 'TiktokAnalyticsObject'];
 
-const BUNDLE_DIR = mkTmp('omega-consent-gating-');
-const BUNDLE = path.join(BUNDLE_DIR, 'analytics-loader.cjs');
-
 const IDS = { google: 'G-TEST123', meta: '1234567890', tiktok: 'TTTEST' };
 
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    stdin: {
-      contents: [
-        `export { default } from './core/analytics-loader.js';`,
-        `export { setTrackingConsent, getTrackingConsent } from './libs/tracking-consent.js';`,
-      ].join('\n'),
-      resolveDir: CORE_JS,
-      loader: 'js',
-    },
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/analytics\.js$/ }, () => {
-          return { path: CLIENT_ANALYTICS };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const ENTRY = entryModule(CORE_JS, [
+  `export { default } from './core/analytics-loader.js';`,
+  `export { setTrackingConsent, getTrackingConsent } from './libs/tracking-consent.js';`,
+].join('\n'));
 
 // Each boot names its own region; the describe's `after` puts TZ back.
 let restoreTz = () => {};
@@ -92,8 +55,6 @@ let restoreTz = () => {};
  * back the seams: what was injected, and what was queued for gtag.
  */
 async function boot({ timeZone, ids = IDS, storage = {} } = {}) {
-  await bundleOnce();
-
   restoreTz();
   restoreTz = applyEnv({ TZ: timeZone || 'America/New_York' });
 
@@ -110,7 +71,7 @@ async function boot({ timeZone, ids = IDS, storage = {} } = {}) {
   globalThis.window = globalThis;
   // The page's own analytics host reads the platform cookies at fire time.
   globalThis.document = { cookie: '' };
-  globalThis.__omegaClient = {
+  const omega = {
     // The build's own bake, so the provider rows ride it as analytics.capabilities
     config: clientConfig({
       analytics: {
@@ -134,10 +95,9 @@ async function boot({ timeZone, ids = IDS, storage = {} } = {}) {
     },
   };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const bundle = require(BUNDLE);
+  const bundle = await loadModule(ENTRY, { omega });
 
-  bundle.default({ omega: globalThis.__omegaClient });
+  bundle.default({ omega });
 
   return {
     injected,

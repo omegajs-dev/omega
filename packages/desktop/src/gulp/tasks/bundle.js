@@ -508,8 +508,8 @@ function nativeExternals() {
   return Object.keys(declared).filter((name) => NATIVE.includes(name));
 }
 
-// The list behind the renderer's Node-builtin shim (#737) — pinned by
-// src/test/suites/build/renderer-node-shims.test.js.
+// The list behind the renderer's Node-builtin shim, pinned by
+// test/build/renderer-node-shims.test.js.
 module.exports.RENDERER_EMPTY_MODULES = RENDERER_EMPTY_MODULES;
 module.exports.buildFacts = buildFacts;
 module.exports.composeBuildConfig = composeBuildConfig;

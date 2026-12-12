@@ -53,8 +53,8 @@ function buildTheme(theme) {
 
 // The forked half: build the named theme and hand the result back.
 if (require.main === module) {
-  const { setEnvironment } = require('@omega.js/config/environment');
-  const { buildSite } = require('../../src/build.js');
+  const { setEnvironment } = require('../../dist/vendor/config/environment.js');
+  const { buildSite } = require('../../dist/build.js');
   const siteData = JSON.parse(fs.readFileSync(path.join(SITE, 'site-data.json'), 'utf8'));
   const theme = process.argv[2];
 

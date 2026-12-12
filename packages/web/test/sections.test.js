@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, escapeRegex } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 
-const { registerSectionTags, collectSectionAssets, buildSectionLibrary, parseInlineArgs } = require('../src/sections.js');
+const { registerSectionTags, collectSectionAssets, buildSectionLibrary, parseInlineArgs } = require('../dist/sections.js');
 const { buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
 const { THEMES_DIR, BASE_THEME } = require('./lib/web-target.js');
 

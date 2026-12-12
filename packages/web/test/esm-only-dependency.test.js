@@ -19,9 +19,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
-const { buildAssets } = require('../src/assets.js');
-const { buildServiceWorker } = require('../src/service-worker.js');
-const { installEsmOnlyFixture, FIXTURE_NAME, BROWSER_MARKER } = require('@omega.js/devkit/test/esm-only-fixture');
+const { buildAssets } = require('../dist/assets.js');
+const { buildServiceWorker } = require('../dist/service-worker.js');
+const { installEsmOnlyFixture, FIXTURE_NAME, BROWSER_MARKER } = require('../dist/vendor/devkit/test/esm-only-fixture.js');
 
 const { CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('./lib/web-target.js');
 

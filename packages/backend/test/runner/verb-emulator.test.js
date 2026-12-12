@@ -1,14 +1,15 @@
 /**
- * `omega test` on a backend target, against a REAL emulator: the one suite here
- * that boots one, through the verb, for a scratch target of its own whose config
- * pins free ports under the ephemeral range, never the classic ones. Two target
+ * `omega test --scope=all` on a backend target, against a REAL emulator: the one
+ * suite here that boots one, through the verb, for a scratch target of its own whose
+ * config pins free ports under the ephemeral range, never the classic ones. Two target
  * suites record what each saw into the target, a third runs a second `omega test`
- * that adopts the running emulator, the run happens once, and each case reads it.
+ * that adopts the running emulator, one framework suite runs after them, the run
+ * happens once, and each case reads it.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, before, marked, SPAWN_DEADLINE } = require('@omega.js/backend/test');
 const { backendTarget, freePins, runVerb } = require('./_backend-target.js');
 
 // An emulator boot, the seed, two suites and a second verb adopting the boot: several spawn deadlines.
@@ -109,6 +110,13 @@ test('${name} records what its file saw', async () => {
 
 const FILES = ['a', 'b'];
 
+// One framework suite the run takes beside the target's, as a path read against the package's test/, and one of its cases.
+const FRAMEWORK_SUITE = 'helpers/sanitize.test.js';
+const FRAMEWORK_CASE = 'strips-script-tags';
+
+// The line each emulator boot of the verb prints.
+const BOOT_LINE = 'Starting Firebase emulator...';
+
 // The one suite the adopting run carries: it records its pid, the setup pids
 // it found before it ran, and who `http.as('basic')` signed in as on that run's keys.
 const PROBE_SUITE = `const fs = require('node:fs');
@@ -135,7 +143,7 @@ const { runVerb } = require(${JSON.stringify(path.join(__dirname, '_backend-targ
 const ROOT = path.join(__dirname, '..', '..');
 
 test('a second omega test runs in the target', { timeout: SPAWN_DEADLINE * 3 }, async () => {
-  const result = await runVerb(ROOT, ['test/adopt-probe'], { deadline: SPAWN_DEADLINE * 2 });
+  const result = await runVerb(ROOT, ['adopt-probe'], { deadline: SPAWN_DEADLINE * 2 });
   fs.writeFileSync(path.join(ROOT, 'adopt.json'), JSON.stringify(result));
 });
 `;
@@ -152,7 +160,7 @@ describe('omega test on a backend target, against a real emulator', () => {
       'test/runner-facts/z-adopt.test.js': ADOPT_SUITE,
       'test/adopt-probe/probe.test.js': PROBE_SUITE,
     }, { ports: pins });
-    const result = await runVerb(dir, ['test/runner-facts'], { deadline: EMULATOR_DEADLINE });
+    const result = await runVerb(dir, ['--scope=all', 'runner-facts', FRAMEWORK_SUITE], { deadline: EMULATOR_DEADLINE });
     // A record a suite never wrote reads null, and the case naming it fails with the run's output.
     const record = (file) => (fs.existsSync(path.join(dir, file)) ? JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')) : null);
     const setupFile = path.join(dir, 'setup-runs.txt');
@@ -187,6 +195,14 @@ describe('omega test on a backend target, against a real emulator', () => {
       assert.notStrictEqual(seen.pid, result.pid, `${name}.test.js runs outside the verb's process`);
     }
     assert.notStrictEqual(facts.a.pid, facts.b.pid, 'each file runs in its own process');
+  });
+
+  test('under --scope=all the emulator boots and the setup runs once for both scopes, the target\'s suites first, then the framework\'s', () => {
+    const { result } = run;
+    assert.strictEqual(result.output.split(BOOT_LINE).length - 1, 1, `one boot for the run\n${result.output}`);
+    assert.strictEqual(run.setupPids.filter((pid) => pid === String(result.pid)).length, 1, `one setup for the run\n${result.output}`);
+    assert.ok(marked(result.output, '✓', FRAMEWORK_CASE), `the framework's suite ran\n${result.output}`);
+    assert.ok(result.output.indexOf('a records what its file saw') < result.output.indexOf(FRAMEWORK_CASE), `the target ran first\n${result.output}`);
   });
 
   test('a target whose config pins its emulator ports boots the emulator on those ports', () => {

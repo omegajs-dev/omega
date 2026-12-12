@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 const sass = require('sass');
 
-const { layeredFileImporter, sectionsImporter } = require('../src/assets.js');
+const { layeredFileImporter, sectionsImporter } = require('../dist/assets.js');
 const { buildSite, buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR } = require('./lib/web-target.js');
 
@@ -75,7 +75,7 @@ describe('shell', () => {
   });
 
   test('purge keeps the shell mechanics: runtime-stamped states never appear in static HTML', async () => {
-    const { purgeCss } = require('../src/assets.js');
+    const { purgeCss } = require('../dist/assets.js');
 
     const outDir = mkTmp('omega-shell-purge-');
     fs.mkdirSync(path.join(outDir, 'assets', 'css'), { recursive: true });

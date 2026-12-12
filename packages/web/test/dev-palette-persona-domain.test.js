@@ -4,49 +4,18 @@
  * Harness as dev-palette.test.js: the REAL module through esbuild, client stubbed.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 
-const CASES = require('../../config/test/_brand-host-cases.js');
+const CASES = require('../dist/vendor/config/test/brand-host-cases.js');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const PALETTE = path.join(CORE_DIR, 'js', 'core', 'dev-palette.js');
 
-const BUNDLE = path.join(mkTmp('omega-dev-palette-domain-'), 'dev-palette.cjs');
-
 // The page the palette runs on: its hostname is the fallback when no brand host resolves.
 const PAGE_HOSTNAME = 'localhost';
 const PERSONA = '_test.premium-active';
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [PALETTE],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /** The minimum element the palette builds with: children, text, listeners. */
 function makeElement(tagName) {
@@ -82,8 +51,6 @@ function flatten(node) {
 
 /** Boot the real palette on `config`, switch to the persona, and hand back the sign-ins it made. */
 async function signInAs(config) {
-  await bundleOnce();
-
   const signIns = [];
   const storage = {};
 
@@ -98,7 +65,7 @@ async function signInAs(config) {
     location: { hostname: PAGE_HOSTNAME, pathname: '/', search: '', reload: () => {} },
     setTimeout: () => {},
   };
-  globalThis.__omegaClient = {
+  const omega = {
     config,
     auth: {
       user: new User(),
@@ -114,10 +81,8 @@ async function signInAs(config) {
     request: async () => ({ personas: [{ localpart: PERSONA, label: 'Premium' }] }),
   };
 
-  // The cache is keyed by the real path (macOS's tmpdir is a symlink), and a
-  // fresh require gives each boot its own module state.
-  delete require.cache[require.resolve(BUNDLE)];
-  require(BUNDLE).default();
+  // A fresh load gives each boot its own module state.
+  (await loadModule(PALETTE, { omega })).default();
   await new Promise((resolve) => setImmediate(resolve));
 
   const dropdown = flatten(globalThis.document.body).find((element) => element.tagName === 'select');

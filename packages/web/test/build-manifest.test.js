@@ -14,8 +14,8 @@ const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { setEnvironment } = require('@omega.js/config/environment');
-const { writeBuildMeta } = require('../src/service-worker.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
+const { writeBuildMeta } = require('../dist/service-worker.js');
 
 const { WEB, CORE_DIR, BASE_THEME, CLIENT_DIR, CLIENT_ENTRY } = require('./lib/web-target.js');
 

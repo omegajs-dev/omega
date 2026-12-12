@@ -1,36 +1,21 @@
 /**
- * GA4 identity has exactly ONE owner
- * ([#328](https://github.com/Omega-JS-Stack/omega/issues/328)).
+ * GA4 identity has exactly ONE owner: `@omega.js/client`'s `setUserId()`, which
+ * sends the DERIVED id (`uuidv5(uid, namespace)`) every surface sends for that
+ * account. Web core's `identify()` never sends a `user_id`; it keeps only what
+ * the client does not set: the GA4 user properties, and the Meta/TikTok
+ * identity settings, where the RAW uid is correct (`external_id` is each
+ * platform's own key, hashed and matched on their side, not GA4's `user_id`).
  *
- * Two modules set an identity on the same page. `@omega.js/client`'s
- * `setUserId()` sends the DERIVED id (`uuidv5(uid, namespace)`) — the same value
- * the backend's Measurement Protocol and the desktop singleton emit for that
- * account, which is the only reason a person is one person across surfaces. Web
- * core's `identify()` used to send the RAW uid under the same `user_id` key, on
- * the same page, from the same auth transition: last writer wins, and when it
- * won, GA4 held an id nothing else in the ecosystem would ever send again.
- *
- * So `user_id` belongs to the client, and `identify()` keeps only what the
- * client does not set: the GA4 user properties, and the Meta/TikTok identity
- * settings, where the RAW uid is correct (`external_id` is each platform's own
- * key, hashed and matched on their side — it is not GA4's `user_id`).
- *
- * The real module through esbuild, the real client analytics module under it —
- * the convention analytics-blocked.test.js sets.
+ * The real module through loadModule, the real client analytics module under
+ * it: the convention analytics-blocked.test.js sets.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 
-const { CORE_DIR, CLIENT_ANALYTICS } = require('./lib/web-target.js');
+const { CORE_DIR } = require('./lib/web-target.js');
 const CORE_JS = path.join(CORE_DIR, 'js');
 const ENTRY = path.join(CORE_JS, 'libs', 'analytics.js');
-
-// The client's built module — the door web core reaches the analytics package through.
-
-const BUNDLE_DIR = mkTmp('omega-analytics-identity-');
-const BUNDLE = path.join(BUNDLE_DIR, 'analytics.cjs');
 
 const PIXEL_ID = '_TEST_META_PIXEL';
 // A uid the way one actually looks — Firebase's alphabet is case-SENSITIVE —
@@ -56,44 +41,11 @@ const TIKTOK_PHONE_HASH = 'abbf04d6f629b136344993dfb197f1fd9296f712eaf103ebc22b1
 // conversion stop meeting.
 const TIKTOK_EXTERNAL_ID_HASH = '12266491d7fe2f07c833999f4d011444564df71cfd7aaafb346f0edf473572b4';
 
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/analytics\.js$/ }, () => {
-          return { path: CLIENT_ANALYTICS };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
-
 /** The page globals as recorders; hand back the module plus every call each one took. */
 async function boot() {
-  await bundleOnce();
-
   const calls = { gtag: [], fbq: [], ttq: [] };
 
-  globalThis.__omegaClient = {
+  const omega = {
     config: { analytics: { providers: { meta: { id: PIXEL_ID } } } },
     storage: { get: (key, fallback) => fallback },
   };
@@ -101,9 +53,7 @@ async function boot() {
   globalThis.fbq = (...args) => calls.fbq.push(args);
   globalThis.ttq = { identify: (...args) => calls.ttq.push(args) };
 
-  delete require.cache[require.resolve(BUNDLE)];
-
-  return { analytics: require(BUNDLE), calls };
+  return { analytics: await loadModule(ENTRY, { omega }), calls };
 }
 
 describe('analytics-identity', () => {

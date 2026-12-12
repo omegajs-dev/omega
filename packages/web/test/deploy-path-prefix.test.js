@@ -21,9 +21,9 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { deployPathPrefix, targetPathPrefix } = require('../src/commands/deploy.js');
-const { resolvePathPrefix } = require('../src/path-prefix.js');
-const { scaffoldDefaults } = require('../src/scaffold.js');
+const { deployPathPrefix, targetPathPrefix } = require('../dist/commands/deploy.js');
+const { resolvePathPrefix } = require('../dist/path-prefix.js');
+const { scaffoldDefaults } = require('../dist/scaffold.js');
 const { WEB } = require('./lib/web-target.js');
 
 const quiet = { log() {}, warn() {}, error() {} };
@@ -102,7 +102,7 @@ describe('deploy-path-prefix', () => {
   });
 
   test('the --direct lane sets the variable around the build it runs itself', () => {
-    const source = fs.readFileSync(path.join(WEB, 'src', 'commands', 'deploy.js'), 'utf8');
+    const source = fs.readFileSync(path.join(WEB, 'dist', 'commands', 'deploy.js'), 'utf8');
     // The plan carries the derived value: the address it publishes to and
     // the path the build mounts under come from the one derivation
     assert.match(source, /pathPrefix = deployPathPrefix\(config, env, cwd\)/, 'the plan derives it');

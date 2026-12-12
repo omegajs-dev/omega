@@ -6,29 +6,23 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before, mkTmp, run } = require('@omega.js/devkit/test');
-const { createInApp } = require('../src/test/in-app.js');
+const {
+  describe, test, before, mkTmp, runKitFixture, marked, parseEventLine,
+} = require('@omega.js/devkit/test');
+const { createInApp, skipEvery } = require('../src/test/in-app.js');
 
+// Run from the fixtures folder, so the `_` name that keeps it out of discovery does not hide it.
 const FIXTURES = path.join(__dirname, '_in-app');
-const KIT_BIN = path.join(path.dirname(require.resolve('workkit-core/test')), '..', 'bin', 'workkit.js');
 
-/**
- * Run one fixture suite under the kit's runner, from the fixtures folder so the
- * `_` name that keeps it out of discovery does not hide it.
- * @param {string} name - the fixture's file name
- * @param {object} [env] - added to the child's env
- * @returns {{status: number, output: string, lines: string[]}} The run, each line trimmed.
- */
-function runFixture(name, env = {}) {
-  const { status, output } = run(process.execPath, [KIT_BIN, 'test', name], { cwd: FIXTURES, env: { ...process.env, NO_COLOR: '1', ...env } });
-  return { status, output, lines: output.split('\n').map((line) => line.trim()) };
-}
+// One fixture suite under the kit's runner, `env` added to the child's.
+const runFixture = (name, env) => runKitFixture(FIXTURES, [name], env);
 
 // An inApp over a layer `app` whose driver is never reached: every case here is refused before it.
 function refusingInApp() {
   return createInApp({
     app: {
       helpers: ['omega'],
+      viewHelpers: ['page'],
       options: ['view'],
       drive: () => { throw new Error('the refused call reached its driver'); },
     },
@@ -62,6 +56,22 @@ describe('inApp listing', () => {
     assert.throws(() => inApp('app', ({ omega }) => { omega.storage.get('key'); }), /omega/);
   });
 
+  test('a call passing view is handed the driver\'s viewHelpers in place of its helpers', () => {
+    const inApp = refusingInApp();
+    const handedTo = (options) => {
+      let names = null;
+      // fn throws once it has looked, so the call stops before it reaches the driver.
+      assert.throws(() => inApp('app', options, (handed) => {
+        names = Object.keys(handed).filter((name) => !['test', 'before', 'after', 'steps', 'waitFor', 'thrownBy'].includes(name));
+        throw new Error('listed');
+      }), { message: 'listed' });
+      return names;
+    };
+
+    assert.deepEqual(handedTo({ view: 'popup' }), ['page']);
+    assert.deepEqual(handedTo({}), ['omega']);
+  });
+
   test('an unknown layer is refused by name', () => {
     const inApp = refusingInApp();
     assert.throws(() => inApp('sidebar', ({ test }) => { test('never listed', () => {}); }), /sidebar/);
@@ -86,6 +96,18 @@ describe('inApp listing', () => {
   });
 });
 
+describe('skipEvery', () => {
+  test('reports each case of a call skipped with the reason, as its app would', () => {
+    const lines = [];
+    skipEvery([{ id: '0', name: 'first' }, { id: '1', name: 'second' }], (line) => lines.push(line), 'no Electron here');
+
+    assert.deepEqual(lines.map(parseEventLine), [
+      { id: '0', name: 'first', status: 'skipped', reason: 'no Electron here', durationMs: 0 },
+      { id: '1', name: 'second', status: 'skipped', reason: 'no Electron here', durationMs: 0 },
+    ]);
+  });
+});
+
 describe('inApp end to end', () => {
   let checks;
   before(() => {
@@ -93,43 +115,54 @@ describe('inApp end to end', () => {
   });
 
   test('a passing Node check passes', () => {
-    assert.ok(checks.lines.includes('✓ reads the helper'), checks.output);
+    assert.ok(marked(checks.output, '✓', 'reads the helper'), checks.output);
   });
 
   test('a failing Node check fails with Node\'s assertion message', () => {
     assert.equal(checks.status, 1, checks.output);
-    assert.ok(checks.lines.includes('✗ sums wrong'), checks.output);
+    assert.ok(marked(checks.output, '✗', 'sums wrong'), checks.output);
     assert.ok(checks.output.includes('3 !== 2'), checks.output);
   });
 
   test('a case with no check that returns a value fails as the kit says', () => {
-    assert.ok(checks.lines.includes('✗ returns unchecked'), checks.output);
+    assert.ok(marked(checks.output, '✗', 'returns unchecked'), checks.output);
     assert.ok(checks.output.includes('2 reported a value, and its case has no check'), checks.output);
   });
 
   test('a driver that ends early fails every unreported case', () => {
-    const { status, output, lines } = runFixture('early-end.test.js');
+    const { status, output } = runFixture('early-end.test.js');
 
     assert.equal(status, 1, output);
-    assert.ok(lines.includes('✓ reported'), output);
-    assert.ok(lines.includes('✗ cut off'), output);
-    assert.ok(lines.includes('✗ cut off too'), output);
+    assert.ok(marked(output, '✓', 'reported'), output);
+    assert.ok(marked(output, '✗', 'cut off'), output);
+    assert.ok(marked(output, '✗', 'cut off too'), output);
     assert.ok(output.includes('no event reported for 1'), output);
     assert.ok(output.includes('no event reported for 2'), output);
   });
 
   test('a case\'s own timeout past its driver\'s is the limit Node waits on too', () => {
-    const { status, output, lines } = runFixture('case-timeout.test.js');
+    const { status, output } = runFixture('case-timeout.test.js');
 
     assert.equal(status, 0, output);
-    assert.ok(lines.includes('✓ waits past the driver limit'), output);
+    assert.ok(marked(output, '✓', 'waits past the driver limit'), output);
+  });
+
+  test('a step whose Node check fails skips every later step of its flow, and the run is red', () => {
+    const { status, output } = runFixture('steps.test.js');
+
+    assert.equal(status, 1, output);
+    assert.ok(marked(output, '✓', 'opens the cart'), output);
+    assert.ok(marked(output, '✗', 'pays'), output);
+    assert.ok(output.includes('3 !== 2'), output);
+    assert.ok(marked(output, '⊘', 'sends the receipt: an earlier step failed'), output);
+    assert.ok(marked(output, '✓', 'stands alone'), output);
   });
 
   test('an event whose name is not its listed name fails that case by name', () => {
-    const { status, output, lines } = runFixture('renamed.test.js');
+    const { status, output } = runFixture('renamed.test.js');
 
     assert.equal(status, 1, output);
-    assert.ok(lines.includes('✗ everywhere'), output);
+    assert.ok(marked(output, '✗', 'everywhere'), output);
     assert.ok(output.includes('only in the app'), output);
   });
 });

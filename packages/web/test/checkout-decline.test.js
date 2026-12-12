@@ -15,44 +15,12 @@
  * browser. The assertion is the payload the intent route would have received.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { get: _get, set: _set } = require('lodash');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const API_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'api.js');
-
-const BUNDLE_DIR = mkTmp('omega-checkout-decline-');
-const BUNDLE = path.join(BUNDLE_DIR, 'api.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [API_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /** The minimum client the module reaches for, plus the captured calls. */
 function makeClient({ development, storage }) {
@@ -85,20 +53,13 @@ function makeClient({ development, storage }) {
 
 /** Run the REAL intent call once against one page URL; hand back the payload. */
 async function createIntent({ development, search = '' }) {
-  await bundleOnce();
-
   const client = makeClient({ development, storage: {} });
 
   globalThis.window = { location: { search } };
   // The intent payload also reads the ad platforms' cookies (#385) — an empty
   // jar is what a decline rehearsal has.
   globalThis.document = { cookie: '' };
-  globalThis.__omegaClient = client;
-
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const api = require(BUNDLE);
+  const api = await loadModule(API_ENTRY, { omega: client });
 
   await api.createPaymentIntent({
     state: { product: { id: 'premium' }, frequency: 'monthly', trialEligible: false },

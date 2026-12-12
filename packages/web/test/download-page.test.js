@@ -14,7 +14,7 @@ const vm = require('node:vm');
 const { setImmediate: settle } = require('node:timers/promises');
 const cheerio = require('cheerio');
 const esbuild = require('esbuild');
-const { clientConfig } = require('@omega.js/config');
+const { clientConfig } = require('../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 

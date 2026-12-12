@@ -7,7 +7,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { createFrontmatterResolver } = require('../src/frontmatter-liquid.js');
+const { createFrontmatterResolver } = require('../dist/frontmatter-liquid.js');
 
 const site = { brand: { name: 'MiniCo' }, theme: { id: 'classy' } };
 

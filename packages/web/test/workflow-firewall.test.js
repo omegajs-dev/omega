@@ -15,7 +15,7 @@ const assert = require('node:assert/strict');
 const { describe, test, before, mkTmp } = require('@omega.js/web/test');
 const yaml = require('js-yaml');
 
-const { scaffoldDefaults } = require('../src/scaffold.js');
+const { scaffoldDefaults } = require('../dist/scaffold.js');
 
 const quiet = { log() {}, warn() {}, error() {} };
 

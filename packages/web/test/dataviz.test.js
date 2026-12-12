@@ -16,7 +16,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 const sass = require('sass');
 
-const { buildAssets } = require('../src/assets.js');
+const { buildAssets } = require('../dist/assets.js');
 const { buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 

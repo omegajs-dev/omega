@@ -33,11 +33,10 @@ const Storage = require('./services/storage.js');
 const Email = require('./libraries/email/index.js');
 const AI = require('./libraries/ai/index.js');
 const { watchTestMode } = require('../test/utils/test-mode-file.js');
+const { PACKAGE_JSON, TEMPLATES_DIR } = require('../utils/package-root.js');
 
 const EVENTS_DIR = path.resolve(__dirname, './events');
 const CRON_DIR = path.resolve(EVENTS_DIR, './cron');
-const TEMPLATES_DIR = path.resolve(__dirname, '../../templates');
-const PACKAGE = require('../../package.json');
 
 // Process-level latch for the TEST-environment banner: initialize() can run more
 // than once in a process, and the banner is boot information, said once.
@@ -101,7 +100,7 @@ class Omega extends EventEmitter {
   constructor() {
     super();
 
-    this.version = PACKAGE.version;
+    this.version = PACKAGE_JSON.version;
 
     // The consumer's pre/post hooks, keyed by function name (events.js)
     this.handlers = {};

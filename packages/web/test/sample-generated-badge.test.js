@@ -19,8 +19,8 @@ const assert = require('node:assert/strict');
 const { describe, test, withEnv } = require('@omega.js/web/test');
 
 const { buildSite, BARE } = require('./lib/build.js');
-const { SAMPLE_SETS, generateSampleSet, resolveAnchor } = require('../src/sample-content.js');
-const { PATHS } = require('../src/paths.js');
+const { SAMPLE_SETS, generateSampleSet, resolveAnchor } = require('../dist/sample-content.js');
+const { PATHS } = require('../dist/paths.js');
 const { CORE_DIR, THEMES_DIR } = require('./lib/web-target.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));

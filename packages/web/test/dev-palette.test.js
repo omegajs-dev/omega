@@ -15,19 +15,17 @@
  */
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, silenceConsole,
+  describe, test, loadModule, silenceConsole,
 } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { get: _get, set: _set } = require('lodash');
-const { resolvedBrandHost } = require('@omega.js/config');
-const { User } = require('@omega.js/account');
+const { resolvedBrandHost } = require('../dist/vendor/config/index.js');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { entryModule } = require('./lib/entry-module.js');
 
 const PALETTE_DIR = path.join(CORE_DIR, 'js', 'core');
-
-const BUNDLE = path.join(mkTmp('omega-dev-palette-'), 'dev-palette.cjs');
 
 // What the emulator answers `/omega/test/roster` with (#400): the personas the
 // SEED labels as human-facing, in the seeder's own order. A fixture, not a copy
@@ -53,44 +51,14 @@ const ROSTER_URL = '/omega/test/roster';
 // always did.
 const CONFIG = { brand: { url: 'https://playground.omegajs.dev' } };
 
-let building = null;
-
 // One entry exposing the palette AND the registry it reads, so a test
-// registers into the SAME module instance the panel renders from — which is
+// registers into the SAME module instance the panel renders from, which is
 // what esbuild's `splitting: true` guarantees in a real build (the registry
 // lands in the shared chunk both the palette and a page bundle import).
-function bundleOnce() {
-  building ||= esbuild.build({
-    stdin: {
-      contents: [
-        `export { default } from './dev-palette.js';`,
-        `export { registerDevSection } from './dev-sections.js';`,
-      ].join('\n'),
-      resolveDir: PALETTE_DIR,
-      loader: 'js',
-    },
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const ENTRY = entryModule(PALETTE_DIR, [
+  `export { default } from './dev-palette.js';`,
+  `export { registerDevSection } from './dev-sections.js';`,
+].join('\n'));
 
 /** The minimum element the palette builds with: children, text, listeners. */
 function makeElement(tagName) {
@@ -210,8 +178,6 @@ function makeClient(storage, roster, signedInAtBoot, config) {
 
 /** Boot the real palette against one stub client + document; hand back the seams. */
 async function boot(storage = {}, { pathname = '/', roster = ROSTER, signedInAtBoot = null, config = CONFIG } = {}) {
-  await bundleOnce();
-
   const doc = makeDocument();
   const client = makeClient(storage, roster, signedInAtBoot, config);
   const reloads = [];
@@ -230,13 +196,9 @@ async function boot(storage = {}, { pathname = '/', roster = ROSTER, signedInAtB
     // so a test decides when the retry runs instead of waiting out a real one.
     setTimeout: (handler, delay) => timers.push({ handler, delay }),
   };
-  globalThis.__omegaClient = client;
-
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var). Re-requiring also gives
-  // each boot a FRESH section registry, so tests never leak into each other.
-  delete require.cache[require.resolve(BUNDLE)];
-  const bundle = require(BUNDLE);
+  // A fresh load gives each boot a FRESH section registry, so tests never leak
+  // into each other.
+  const bundle = await loadModule(ENTRY, { omega: client });
   bundle.default();
 
   // The palette builds the panel and THEN fetches its roster (#400), so every

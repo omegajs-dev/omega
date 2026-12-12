@@ -2,8 +2,7 @@
  * The campaign send path, run for real against a fake SendGrid and Beehiiv API.
  *
  * The providers capture `wonderful-fetch` at module load, so the email library
- * and the crons are loaded FRESH behind a stub in the require cache (the idiom
- * of email/marketing/custom-fields-catalog.test.js), and every cache entry is
+ * and the crons are loaded FRESH behind a `stubModule` stand-in, and every cache entry is
  * put back afterwards, so a later case in the file sees the real modules. The fake answers only
  * the endpoints a send reaches and throws on anything else, so no call can
  * leave the machine. `_`-prefixed: a helper, never a suite.
@@ -17,7 +16,7 @@ const FRESH_DIRS = [
 ];
 const FETCH_PATH = require.resolve('wonderful-fetch');
 const omega = require('../../dist/omega/index.js');
-const { withEnv } = require('@omega.js/backend/test');
+const { withEnv, stubModule } = require('@omega.js/backend/test');
 
 const BRAND = {
   id: 'acme',
@@ -231,12 +230,11 @@ const PROVIDER_KEYS = {
  */
 function withProviderApi(api, fn, config = brandConfig()) {
   return withEnv(PROVIDER_KEYS, async () => {
-    const savedFetch = require.cache[FETCH_PATH];
     const savedFresh = Object.keys(require.cache).filter(freshEntry).map((key) => [key, require.cache[key]]);
     const savedConfig = omega.config;
 
     savedFresh.forEach(([key]) => { delete require.cache[key]; });
-    require.cache[FETCH_PATH] = { id: FETCH_PATH, filename: FETCH_PATH, loaded: true, exports: api.fetch };
+    const unstubFetch = stubModule(FETCH_PATH, api.fetch);
     omega.config = config;
 
     const load = (relative) => require(path.join(DIST, 'omega', relative));
@@ -246,13 +244,7 @@ function withProviderApi(api, fn, config = brandConfig()) {
     } finally {
       Object.keys(require.cache).filter(freshEntry).forEach((key) => { delete require.cache[key]; });
       savedFresh.forEach(([key, entry]) => { require.cache[key] = entry; });
-
-      if (savedFetch) {
-        require.cache[FETCH_PATH] = savedFetch;
-      } else {
-        delete require.cache[FETCH_PATH];
-      }
-
+      unstubFetch();
       omega.config = savedConfig;
     }
   });

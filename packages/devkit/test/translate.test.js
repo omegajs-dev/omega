@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, withEnv, stubModule } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const { withoutCI } = require('@omega.js/devkit/test/without-ci');
 
@@ -448,61 +448,43 @@ describe('translate', () => {
   });
 
   test('claude provider surfaces SDK error results immediately — a failed call never hangs the build', async () => {
-    const sdkPath = require.resolve('@anthropic-ai/claude-agent-sdk');
-    require.cache[sdkPath] = {
-      id: sdkPath,
-      filename: sdkPath,
-      loaded: true,
-      exports: {
-        query: () => (async function* () {
-          yield { type: 'result', subtype: 'error_during_execution', result: 'Session limit reached · resets 6pm' };
-        })(),
-      },
-    };
+    const unstubSdk = stubModule(require.resolve('@anthropic-ai/claude-agent-sdk'), {
+      query: () => (async function* () {
+        yield { type: 'result', subtype: 'error_during_execution', result: 'Session limit reached · resets 6pm' };
+      })(),
+    });
 
     try {
       await assert.rejects(resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' }), { message: /failed \(error_during_execution\).*Session limit/s });
     } finally {
-      delete require.cache[sdkPath];
+      unstubSdk();
     }
   });
 
   test('claude provider times out a stalled SDK call instead of hanging', async () => {
-    const sdkPath = require.resolve('@anthropic-ai/claude-agent-sdk');
-    require.cache[sdkPath] = {
-      id: sdkPath,
-      filename: sdkPath,
-      loaded: true,
-      exports: {
-        // A call that never yields and never returns — the cp119 28-minute stall
-        query: () => (async function* () { await new Promise(() => {}); })(),
-      },
-    };
+    const unstubSdk = stubModule(require.resolve('@anthropic-ai/claude-agent-sdk'), {
+      // A call that never yields and never returns: a stalled SDK session
+      query: () => (async function* () { await new Promise(() => {}); })(),
+    });
 
     try {
       await withEnv({ OMEGA_TRANSLATE_TIMEOUT_MS: '80' }, () => assert.rejects(resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' }), { message: /exceeded .*stalled SDK call/ }));
     } finally {
-      delete require.cache[sdkPath];
+      unstubSdk();
     }
   });
 
   test('claude provider hides ANTHROPIC_API_KEY from the SDK — subscription-only auth by contract', async () => {
     // Inject a fake SDK before sendClaude's lazy require runs
-    const sdkPath = require.resolve('@anthropic-ai/claude-agent-sdk');
     const seen = {};
-    require.cache[sdkPath] = {
-      id: sdkPath,
-      filename: sdkPath,
-      loaded: true,
-      exports: {
-        query: ({ options }) => {
-          seen.env = options.env;
-          return (async function* () {
-            yield { type: 'result', usage: { input_tokens: 1, output_tokens: 1 } };
-          })();
-        },
+    const unstubSdk = stubModule(require.resolve('@anthropic-ai/claude-agent-sdk'), {
+      query: ({ options }) => {
+        seen.env = options.env;
+        return (async function* () {
+          yield { type: 'result', usage: { input_tokens: 1, output_tokens: 1 } };
+        })();
       },
-    };
+    });
 
     try {
       await withEnv({ ANTHROPIC_API_KEY: 'sk-would-bill-api-credits' }, () => resolveProvider({ provider: 'claude' }).send({ system: 's', user: 'u' }));
@@ -510,7 +492,7 @@ describe('translate', () => {
       assert.strictEqual(seen.env.ANTHROPIC_API_KEY, undefined, 'the API key never reaches the SDK');
       assert.ok(Object.keys(seen.env).length > 0, 'the rest of the environment passes through');
     } finally {
-      delete require.cache[sdkPath];
+      unstubSdk();
     }
   });
 });

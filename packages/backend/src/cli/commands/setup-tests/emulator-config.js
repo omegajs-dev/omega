@@ -18,8 +18,8 @@ const DEFAULT_EMULATOR_PORTS = Object.fromEntries(EMULATOR_NAMES.map((name) => [
 
 /**
  * Load a project's emulator ports from firebase.json, falling back to the
- * classic defaults. ONE home (N7) — emulator.js, test.js, and
- * firebase-init.js import this instead of carrying their own copies.
+ * classic defaults. ONE home: emulator.js, test-stack.js, firebase-init.js and
+ * the rest import this instead of carrying their own copies.
  * @param {string} projectDir - Firebase project directory.
  * @returns {object} Name → port map.
  */

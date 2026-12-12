@@ -4,28 +4,19 @@
 // REQUIRE time, so each test stages a temp project, chdirs into it, and requires
 // the task fresh.
 const path = require('path');
-const { makeTempDir } = require('@omega.js/devkit/temp-dir');
-
-// Every staged project, removed when the process exits. Not the kit's mkTmp: its door
-// loads the kit's stdout guard, and these suites run on the devkit case runner's own.
-const staged = [];
-process.once('exit', () => staged.forEach((dir) => dir.remove()));
+const { writeTree } = require('@omega.js/devkit/test');
 
 const SRC       = path.join(__dirname, '..', '..');
 const TASK_PATH = path.join(SRC, 'gulp', 'tasks', 'package.js');
 
-// Stage a temp extension project, removed when the process exits. `files` is a
-// relative-path → contents map written verbatim (dist/manifest.json, the minted icons, …).
+// Stage a temp extension project, removed when the process exits (the kit's mkTmp).
+// `files` is a relative-path → contents map written verbatim (dist/manifest.json, the minted icons, …).
 function stageProject(opts = {}) {
-  const dir = makeTempDir('extension-package-task-');
-  staged.push(dir);
-  const files = {
+  return writeTree({
     'package.json': opts.pkg ?? `{ "name": "staged-ext", "version": "3.1.4" }`,
     ...(opts.config === undefined ? {} : { 'config/omega.json5': opts.config }),
     ...opts.files,
-  };
-  for (const [relative, contents] of Object.entries(files)) dir.write(relative, contents);
-  return dir.path();
+  }, 'extension-package-task-');
 }
 
 // Run `fn(task)` with cwd pinned to `dir` and the task module loaded fresh.

@@ -6,10 +6,10 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, writeTree, applyEnv } = require('@omega.js/web/test');
 
-const reads = require('@omega.js/devkit/reads');
-const { setEnvironment } = require('@omega.js/config/environment');
-const { permalinkOf, scanConsumerPages } = require('../src/consumer-scan.js');
-const { createDecisions } = require('../src/decisions.js');
+const reads = require('../dist/vendor/devkit/reads.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
+const { permalinkOf, scanConsumerPages } = require('../dist/consumer-scan.js');
+const { createDecisions } = require('../dist/decisions.js');
 
 describe('consumer-scan', () => {
   test('permalinkOf: bare value', () => {

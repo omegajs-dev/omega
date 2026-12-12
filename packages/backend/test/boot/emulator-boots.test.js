@@ -27,7 +27,7 @@ describe('Boot smoke: fixture emulator + omega_api reachable', () => {
     const { http } = await emulator();
     // /health is served by the omega_api function, which only exists if
     // omega.initialize() ran in the fixture's functions runtime. A success here
-    // means the local @omega.js/backend (symlinked into the fixture) booted.
+    // means the local @omega.js/backend (the workspace copy the fixture reaches) booted.
     const response = await http.get('omega/health');
     assertSuccess(response, 'omega.initialize() should have wired omega_api in the fixture functions runtime');
   });

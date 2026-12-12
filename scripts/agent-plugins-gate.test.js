@@ -116,7 +116,7 @@ describe('agent-plugins-gate', () => {
       const result = gate(path.join(dir, 'packages', free, 'src', 'index.js'), session);
       assert.strictEqual(result.status, 0, `packages/${free} gated on a skill that does not exist: ${describeRun(result)}`);
     }
-    for (const free of ['docs/shared/testing.md', 'scripts/lane.js', 'agent-plugins/claude/hooks/gate/run.sh']) {
+    for (const free of ['docs/shared/testing.md', 'scripts/release-check.js', 'agent-plugins/claude/hooks/gate/run.sh']) {
       const result = gate(path.join(dir, free), session);
       assert.strictEqual(result.status, 0, `${free} was refused: ${describeRun(result)}`);
     }

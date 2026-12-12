@@ -1,27 +1,22 @@
 /**
- * `site.target`: WHICH target this build IS
- * ([#887](https://github.com/Omega-JS-Stack/omega/issues/887)).
- *
- * A brand can run several websites (`targets/web`, `targets/community`), and
- * they share ONE backend. The CMS routes therefore take a `target` naming the
- * site a post belongs to, which means a page has to know its own target name:
- * `site.targets` is the MAP of every target the brand declares and answers a
- * different question entirely.
+ * `site.target`: WHICH target this build IS. A brand's websites share ONE backend,
+ * so the CMS routes take a `target` naming a post's site and a page must know its
+ * own target name (`site.targets` is the MAP of every declared target instead).
  *
  * The chain this pins, end to end: the resolved target name from the config
  * loader, the `site.target` build fact the engine publishes from it, and the
- * `OMEGA_BUILD_JSON.config.target` the build snapshot hands the client runtime (which is what
- * the admin post editor sends to the backend).
+ * `OMEGA_BUILD_JSON.config.target` the build snapshot hands the client runtime
+ * (which the admin post editor sends to the backend).
  *
- * Run: node --require @omega.js/devkit/test/stdout-guard --test test/site-target.test.js
+ * Run: npm test -- test/site-target.test.js (from packages/web)
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { loadSiteData } = require('../src/consumer.js');
-const { SITE_FACT_KEYS } = require('../src/config-sections.js');
+const { loadSiteData } = require('../dist/consumer.js');
+const { SITE_FACT_KEYS } = require('../dist/config-sections.js');
 const { buildWith, readBuildJson, miniData } = require('./lib/build.js');
 
 /** A brand monorepo on disk whose ONE web target is named `community`. */
@@ -38,7 +33,7 @@ function brandWithCommunityTarget() {
   return path.join(root, 'targets', 'community');
 }
 
-/** The client config a built page hands the client runtime (#894). */
+/** The client config a built page hands the client runtime. */
 async function configurationOf(siteData, name) {
   const pages = await buildWith(siteData, {}, name);
   const buildJson = readBuildJson(pages);

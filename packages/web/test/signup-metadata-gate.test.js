@@ -21,68 +21,21 @@
  * behind two bundler aliases, so esbuild drives the REAL file.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { get: _get, set: _set } = require('lodash');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { ANALYTICS_STUB } = require('./lib/client-stubs.js');
 
 const AUTH_ENTRY = path.join(CORE_DIR, 'js', 'core', 'auth.js');
-
-const BUNDLE_DIR = mkTmp('omega-signup-gate-');
-const BUNDLE = path.join(BUNDLE_DIR, 'auth.cjs');
 
 const UID = 'rEfUKtestuid';
 const MARKER_PATH = `temporary.signupMetadata.${UID}`;
 const SIGNUP_MARKER_TTL_MS = 10 * 60 * 1000;
 
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [AUTH_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\// }, () => {
-          return { path: 'client-modules', namespace: 'omega-client-modules-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-modules-stub' }, () => {
-          return {
-            contents: `export const analytics = {
-              configure() {},
-              event() {},
-              transports: { browser: {} },
-              createConsentGate: () => ({ granted: () => false }),
-              identity: {},
-            };`,
-          };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
-
 /** One page load: the real gate, a seeded storage tree, the requests it made. */
 async function pageLoad({ user, stored = {}, requestError = null } = {}) {
-  await bundleOnce();
-
   const storage = { attribution: {}, consent: {}, trackingConsent: null };
   const requests = [];
 
@@ -96,7 +49,7 @@ async function pageLoad({ user, stored = {}, requestError = null } = {}) {
     cookie: '',
     documentElement: { getAttribute: () => '/pricing' },
   };
-  globalThis.__omegaClient = {
+  const omega = {
     config: { environment: 'production', analytics: { providers: {} } },
     isDevelopment: () => false,
     storage: {
@@ -120,12 +73,9 @@ async function pageLoad({ user, stored = {}, requestError = null } = {}) {
     },
   };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const auth = require(BUNDLE);
+  const auth = await loadModule(AUTH_ENTRY, { omega }, { stubs: ANALYTICS_STUB });
 
-  await auth.sendUserSignupMetadata(globalThis.__omegaClient, user);
+  await auth.sendUserSignupMetadata(omega, user);
 
   return { requests: requests, marker: _get(storage, MARKER_PATH) };
 }

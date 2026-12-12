@@ -54,6 +54,9 @@ function parentMap(ast) {
 
 const isFunction = (node) => /Function/.test(node.type);
 
+// Whether a node with these ancestors sits in a loop statement, so it runs a count of times no read knows.
+const inLoop = (parents) => parents.some((p) => /^(For|ForIn|ForOf|While|DoWhile)Statement$/.test(p.type));
+
 function patternNames(pattern, out = []) {
   if (!pattern) return out;
   if (pattern.type === 'Identifier') out.push(pattern);
@@ -187,5 +190,5 @@ function matcherKind(ast, name) {
 }
 
 module.exports = {
-  Left, requires, walk, finds, parentMap, isFunction, patternNames, topBindings, topFunction, rebinds, refsOf, liftedNames, shadowAt, matcherKind,
+  Left, requires, walk, finds, parentMap, isFunction, inLoop, patternNames, topBindings, topFunction, rebinds, refsOf, liftedNames, shadowAt, matcherKind,
 };

@@ -20,6 +20,7 @@
     "runtime/",
     "scaffold/",
     "sw/",
+    "test/",
     "themes/",
     "translations/"
   ],
@@ -64,8 +65,18 @@
       "afterBlocking": true
     }
   },
+  "omega": {
+    "vendorAssets": [
+      {
+        "package": "@omega.js/devkit",
+        "from": "src/test/fixtures/esm-only-package",
+        "to": "vendor/devkit/test/fixtures/esm-only-package"
+      }
+    ]
+  },
   "dependencies": {
     "@11ty/eleventy": "^3.1.6",
+    "@11ty/eleventy-dev-server": "^2.0.8",
     "@fortawesome/fontawesome-free": "^7.3.1",
     "@minify-html/node": "^0.18.1",
     "@omega.js/client": "0.57.0",

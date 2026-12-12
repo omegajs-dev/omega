@@ -2,8 +2,8 @@
  * The machine home, pointed at a temp dir for a PART of a test run.
  *
  * `./temp-home` takes a scratch home for the whole process through `takeScratchHome`.
- * A suite that loads a brand with recording on, inside a run that keeps the real home (a brand's
- * `omega test framework:`), takes one here for its own length and gives it back
+ * A suite that loads a brand with recording on, inside a run that keeps the real home (a brand
+ * target's `omega test --scope=framework`), takes one here for its own length and gives it back
  * when it ends, so its load adds no line to the developer's `brands.json`.
  */
 const path = require('node:path');

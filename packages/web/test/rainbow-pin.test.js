@@ -10,10 +10,10 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { THEMES_DIR, CLIENT_DIR } = require('./lib/web-target.js');
+const { THEMES_DIR } = require('./lib/web-target.js');
 
 const UTILITIES = path.join(THEMES_DIR, 'classy', 'css', 'base', '_utilities.scss');
-const MOTION = path.join(CLIENT_DIR, 'src', 'modules', 'motion.js');
+const MOTION = require.resolve('@omega.js/client/modules/motion.js');
 
 /**
  * Pull an ordered hex list out of a source file.

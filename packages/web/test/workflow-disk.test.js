@@ -20,7 +20,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, before, mkTmp } = require('@omega.js/web/test');
 
-const { scaffoldDefaults } = require('../src/scaffold.js');
+const { scaffoldDefaults } = require('../dist/scaffold.js');
 const { WEB } = require('./lib/web-target.js');
 
 const quiet = { log() {}, warn() {}, error() {} };
@@ -49,7 +49,7 @@ describe('workflow-disk', () => {
     assert.ok(workflow.includes('node "${{ github.workspace }}/node_modules/@omega.js/web/bin/omega" deploy --direct'), 'the framework verb does the build and the push, run by path (#877)');
     assert.ok(/name: Build and deploy to gh-pages[\s\S]{0,200}GH_TOKEN: \$\{\{ secrets\.GH_TOKEN \}\}/.test(workflow), 'with the brand cross-repo token in the step env: the website repo is not the repo this workflow lives in');
 
-    const source = fs.readFileSync(path.join(WEB, 'src', 'commands', 'deploy.js'), 'utf8');
+    const source = fs.readFileSync(path.join(WEB, 'dist', 'commands', 'deploy.js'), 'utf8');
     assert.match(source, /'push', '-q', '-f', plan\.pushUrl, plan\.branch/, 'and the verb force-pushes the freshly inited repo in dist: one commit, forever');
   });
 

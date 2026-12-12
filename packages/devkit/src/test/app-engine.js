@@ -12,24 +12,25 @@
 const CASE_TIMEOUT = 30000;
 
 /**
- * Poll a condition until it returns a truthy value. A throwing condition counts as not ready.
+ * Poll a condition until it returns a truthy value, in the call form of Node's
+ * `t.waitFor`, which takes any return that does not throw: an app holds no
+ * `assert`, so a falsy return and a throw alike count as not ready.
  * @param {Function} condition - Sync or async; its first truthy return wins.
- * @param {number} [timeoutMs=5000] - How long to keep polling.
- * @param {number} [intervalMs=100] - The pause between polls.
+ * @param {{timeout?: number, interval?: number}} [options] - How long to keep polling (5000ms) and the pause between polls (100ms).
  * @returns {Promise<*>} The first truthy value; rejects once the time is up.
  */
-async function waitFor(condition, timeoutMs = 5000, intervalMs = 100) {
+async function waitFor(condition, { timeout = 5000, interval = 100 } = {}) {
   const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
+  while (Date.now() - start < timeout) {
     try {
       const result = await condition();
       if (result) return result;
     } catch {
       // Not ready yet: a condition that throws is polled again.
     }
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    await new Promise((resolve) => setTimeout(resolve, interval));
   }
-  throw new Error(`waitFor timed out after ${timeoutMs}ms`);
+  throw new Error(`waitFor timed out after ${timeout}ms`);
 }
 
 /**
@@ -70,6 +71,23 @@ function errorOf(error) {
     return { message: error.message, stack: error.stack };
   }
   return { message: String(error) };
+}
+
+/**
+ * The message <fn> throws, for a case to return where Node would call `assert.throws`.
+ * @param {Function} fn - Sync or async.
+ * @returns {string|null|Promise<string|null>} The message, null when it returns; a promise
+ *   of either when it answers one.
+ */
+function thrownBy(fn) {
+  let answer;
+  try {
+    answer = fn();
+  } catch (error) {
+    return errorOf(error).message;
+  }
+  if (typeof answer?.then !== 'function') return null;
+  return Promise.resolve(answer).then(() => null, (error) => errorOf(error).message);
 }
 
 /**
@@ -131,7 +149,7 @@ async function runCase(item) {
  * Run an `inApp` function's cases here, in the app, reporting each by `emit`.
  * A `before` that throws fails every case with its error; an `after` that
  * throws rejects, once every hook has run. Each case's id is its index.
- * @param {Function} fn - The suite's function, handed `{ test, before, after, steps, waitFor }` and the layer's helpers.
+ * @param {Function} fn - The suite's function, handed `{ test, before, after, steps, waitFor, thrownBy }` and the layer's helpers.
  * @param {object} handed - The layer's helpers (`omega`, `page`, ...).
  * @param {(line: string) => void} emit - Takes one kit event line per case.
  * @returns {Promise<void>}
@@ -144,7 +162,7 @@ async function runInApp(fn, handed, emit) {
     const [options, run] = typeof rest[0] === 'function' ? [{}, rest[0]] : [rest[0] || {}, rest[1]];
     cases.push({ id: String(cases.length), name, options, run });
   };
-  fn({ ...handed, test, before: (hook) => befores.push(hook), after: (hook) => afters.push(hook), steps, waitFor });
+  fn({ ...handed, test, before: (hook) => befores.push(hook), after: (hook) => afters.push(hook), steps, waitFor, thrownBy });
 
   let setupFailure = null;
   try {

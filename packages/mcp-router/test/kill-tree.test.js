@@ -12,7 +12,7 @@
 
 const assert = require('node:assert/strict');
 const {
-  describe, test, before, after, waitTimedOut, SPAWN_DEADLINE, alive, endTree, mkTmp, readPid, start,
+  describe, test, before, after, happensWithin, SPAWN_DEADLINE, alive, endTree, mkTmp, readPid, start,
 } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -175,6 +175,7 @@ describe('kill-tree', () => {
     await t.waitFor(() => assert.ok(readProcessTable().some((row) => row.pid === watcher && row.command === 'sleep 30'), `the watcher ${watcher} never became another program`), { timeout: SPAWN_DEADLINE });
 
     // The 2s grace starts once close() returns, which the answer above waited for.
-    await assert.rejects(t.waitFor(() => assert.ok(!alive(watcher)), { interval: 1, timeout: 3000 }), waitTimedOut, `the router forced ${watcher}, a captured id now running another command`);
+    const forced = await happensWithin(t, () => assert.ok(!alive(watcher)), { interval: 1, timeout: 3000 });
+    assert.strictEqual(forced, false, `the router forced ${watcher}, a captured id now running another command`);
   });
 });

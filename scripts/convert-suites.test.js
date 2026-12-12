@@ -6,13 +6,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { describe, test, before, mkTmp, run } = require('@omega.js/devkit/test');
+const {
+  describe, test, before, writeTree, writeLinkedTree, run, fileBlock, failureOf, runKitFixture,
+} = require('@omega.js/devkit/test');
 const { convertFolder } = require('./convert-suites');
 
 const CONVERTER = path.join(__dirname, 'convert-suites.js');
 const DEVKIT = path.join(__dirname, '..', 'packages', 'devkit');
 const KIT = path.join(path.dirname(require.resolve('workkit-core/test')), '..');
-const KIT_BIN = path.join(KIT, 'bin', 'workkit.js');
 const ASSERT_LINE = "const assert = require('node:assert/strict');";
 // devkit's whole-process scratch home, by package name or by a framework's vendored path.
 const TEMP_HOME = /devkit\/test\/temp-home(\.js)?$/;
@@ -200,6 +201,42 @@ module.exports = defineCases({
 });
 `;
 
+// Two pushes per key of a two-key record: four cases from a loop body holding two.
+const PAIRS = `${HEAD}
+const ACTIONS = { connect: { method: 'POST' }, disconnect: { method: 'DELETE' } };
+
+module.exports = defineCases({
+  type: 'group',
+  description: 'payouts page',
+  tests: [
+    ...(() => {
+      const cases = [];
+      for (const [name, { method }] of Object.entries(ACTIONS)) {
+        cases.push({ name: \`a \${name} disables every control\`, run: () => { if (!method) throw new Error('no method'); } });
+        cases.push({ name: \`a refused \${name} enables every control again\`, run: () => { if (!method) throw new Error('no method'); } });
+      }
+      return cases;
+    })(),
+  ],
+});
+`;
+
+// An IIFE case list of two pushes with no loop around them: a count the converter knows.
+const PUSHED = `${HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'pushed',
+  tests: [
+    ...(() => {
+      const cases = [];
+      cases.push({ name: 'pushes the first', run: () => {} });
+      cases.push({ name: 'pushes the second', run: () => {} });
+      return cases;
+    })(),
+  ],
+});
+`;
+
 const HELPER = `${HEAD}
 const checkTotal = (ctx, total) => { ctx.expect(total, 'the total').toBe(3); };
 
@@ -357,6 +394,8 @@ module.exports = defineCases({
     { name: 'toContain an item of a list', run: ({ expect }) => { expect(['a', 'b']).toContain('b'); } },
     { name: 'toContain text of a string', run: ({ expect }) => { expect('omega').toContain('meg'); } },
     { name: 'toContain an item the list lacks', run: ({ expect }) => { expect(['a', 'b']).toContain('c'); } },
+    { name: 'toContain with its message, on an item the list lacks', run: ({ expect }) => { expect(['a', 'b'], 'the letters').toContain('c'); } },
+    { name: 'toContain on a list a call builds', run: ({ expect }) => { expect(['a', 'b'].slice()).toContain('c'); } },
     { name: 'toThrow text the error holds', run: ({ expect }) => { expect(declined).toThrow('$5 (net)'); } },
     { name: 'toThrow text the error lacks', run: ({ expect }) => { expect(declined).toThrow('approved'); } },
     { name: 'rejects.toThrow on a rejection', run: async ({ expect }) => { await expect(Promise.reject(new Error('declined'))).rejects.toThrow('declined'); } },
@@ -370,7 +409,7 @@ module.exports = defineCases({
 `;
 
 // More rows, each a pair that holds and breaks: thrown errors whose name holds the text, the
-// argument-less and class forms of toThrow, the property, relation, type and nullish matchers,
+// class form of toThrow, the property, relation, type and nullish matchers,
 // and the .not forms.
 const MORE_CHECKS = `${HEAD}
 const boom = () => { throw new TypeError('boom'); };
@@ -385,8 +424,6 @@ module.exports = defineCases({
     { name: 'toThrow a regex of the name alone', run: ({ expect }) => { expect(boom).toThrow(/type/i); } },
     { name: 'rejects.toThrow text of the message', run: async ({ expect }) => { await expect(Promise.reject(new TypeError('boom'))).rejects.toThrow('boom'); } },
     { name: 'rejects.toThrow text of the name alone', run: async ({ expect }) => { await expect(Promise.reject(new TypeError('boom'))).rejects.toThrow('Type'); } },
-    { name: 'toThrow with nothing on a throw', run: ({ expect }) => { expect(boom).toThrow(); } },
-    { name: 'toThrow with nothing on a return', run: ({ expect }) => { expect(() => 'fine').toThrow(); } },
     { name: 'toThrow the class thrown', run: ({ expect }) => { expect(boom).toThrow(TypeError); } },
     { name: 'toThrow another class', run: ({ expect }) => { expect(boom).toThrow(RangeError); } },
     { name: 'toHaveProperty on a record holding the key', run: ({ expect }) => { expect({ k: 1 }).toHaveProperty('k'); } },
@@ -537,6 +574,16 @@ describe('moved onto the kit', () => {
 });
 `;
 
+// A new-shape file whose loop body calls test once, for three cases.
+const LOOPED_MOVED = `const { describe, test, expect } = require('@omega.js/devkit/test');
+
+describe('looped moved', () => {
+  for (const word of ['gamma', 'alpha', 'beta']) {
+    test('reads ' + word, () => { expect(typeof word).toBe('string'); });
+  }
+});
+`;
+
 // A check the mapping marks a hand line, in each shape.
 const PARTIAL = `${HEAD}
 module.exports = defineCases({
@@ -554,6 +601,27 @@ const PARTIAL_MOVED = `const { describe, test, expect } = require('@omega.js/dev
 describe('partial moved', () => {
   test('a plain check', () => { expect(1).toBe(1); });
   test('a partial record', () => { expect({ a: 1, b: 2 }).toMatchObject({ a: 1 }); });
+});
+`;
+
+// A throw check with no matcher, in each form, then the not.toThrow that needs none.
+const BARE_THROWS = `const { describe, test, expect } = require('@omega.js/devkit/test');
+const boom = () => { throw new TypeError('boom'); };
+
+describe('bare throws', () => {
+  test('a bare toThrow', () => { expect(boom).toThrow(); });
+  test('a bare toThrow with a message', () => { expect(boom, 'the charge').toThrow(); });
+  test('a bare rejects.toThrow', async () => { await expect(Promise.reject(new TypeError('boom'))).rejects.toThrow(); });
+  test('an awaited bare toThrow', async () => { await expect(async () => boom()).toThrow(); });
+  test('a not.toThrow', () => { expect(() => 'fine').not.toThrow(); });
+});
+`;
+
+const BARE_THROW_CASES = `${HEAD}
+module.exports = defineCases({
+  type: 'group',
+  description: 'bare throw',
+  tests: [{ name: 'a bare toThrow', run: ({ expect }) => { expect(() => { throw new Error('x'); }).toThrow(); } }],
 });
 `;
 
@@ -688,19 +756,8 @@ module.exports = defineCases({
 });
 `;
 
-/**
- * A scratch folder holding <files>, keyed by their path inside it.
- * @param {Object<string, string>} files
- * @returns {string} the folder
- */
-function world(files) {
-  const dir = mkTmp('convert-suites-');
-  for (const [name, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
-    fs.writeFileSync(path.join(dir, name), text);
-  }
-  return dir;
-}
+// The scratch folders' name prefix.
+const WORLD = 'convert-suites-';
 
 /** Every file under <dir> but node_modules, keyed by its path inside it, with its text. */
 function snapshot(dir, prefix = '', files = {}) {
@@ -717,17 +774,11 @@ function convert(dir) {
   return run(process.execPath, [CONVERTER, dir]).output;
 }
 
-/** Links devkit's door and the kit's into <dir>, so a converted file there loads either. */
-function linkDoors(dir) {
-  fs.mkdirSync(path.join(dir, 'node_modules', '@omega.js'), { recursive: true });
-  fs.symlinkSync(DEVKIT, path.join(dir, 'node_modules', '@omega.js', 'devkit'), 'dir');
-  fs.symlinkSync(KIT, path.join(dir, 'node_modules', 'workkit-core'), 'dir');
-}
+// Devkit's door and the kit's, linked into a scratch folder so a converted file there loads either.
+const DOORS = { '@omega.js/devkit': DEVKIT, 'workkit-core': KIT };
 
 /** The kit's runner over <dir>: its whole output, uncolored. */
-function runKit(dir) {
-  return run(process.execPath, [KIT_BIN, 'test'], { cwd: dir, env: { ...process.env, NO_COLOR: '1' } }).output;
-}
+const runKit = (dir) => runKitFixture(dir).output;
 
 /** The `@omega.js/*` modules <text> requires: a converted file's door. */
 function doorsOf(text) {
@@ -739,6 +790,9 @@ function linesNaming(output, file) {
   return output.split('\n').filter((line) => line.includes(file));
 }
 
+/** A listed line with its scratch folder cut from the path. */
+const unrooted = (line) => line.replace(/^(\w+) \S*\//, '$1 ');
+
 /**
  * The mark lines (`✓ name`, `✗ name`, `⊘ name: reason`) the kit's runner printed for <suite>, in order.
  * @param {string} output - the run's output
@@ -746,15 +800,7 @@ function linesNaming(output, file) {
  * @returns {string[]}
  */
 function marksOf(output, suite) {
-  const lines = output.split('\n');
-  const start = lines.indexOf(`▶ ${suite}`);
-  if (start === -1) return [];
-  const marks = [];
-  for (const line of lines.slice(start + 1)) {
-    if (line.startsWith('▶ ') || /^\d+ passed/.test(line)) break;
-    if (/^[✓✗⊘] /.test(line.trim())) marks.push(line.trim());
-  }
-  return marks;
+  return fileBlock(output, suite).split('\n').map((line) => line.trim()).filter((line) => /^[✓✗⊘] /.test(line));
 }
 
 /** The marks of <suite> whose case is one of <names>, in run order. */
@@ -762,26 +808,11 @@ function marksNamed(output, suite, names) {
   return marksOf(output, suite).filter((mark) => names.includes(mark.slice(2)));
 }
 
-/**
- * The lines the kit's runner printed under the failed case <name> of <suite>, trimmed.
- * @param {string} output - the run's output
- * @param {string} suite - the suite's printed name
- * @param {string} name - the case's name
- * @returns {string} those lines, joined; '' when the case shows no failure
- */
-function failureOf(output, suite, name) {
-  const lines = output.split('\n');
-  const start = lines.indexOf(`▶ ${suite}`);
-  const at = lines.findIndex((line, index) => index > start && line.trim() === `✗ ${name}`);
-  if (start === -1 || at === -1) return '';
-  const indent = lines[at].search(/\S/);
-  const under = [];
-  for (const line of lines.slice(at + 1)) {
-    if (line.trim() && line.search(/\S/) <= indent) break;
-    under.push(line.trim());
-  }
-  return under.join('\n');
-}
+/** The lines the kit's runner printed under the failed case <name> of <suite>, trimmed. */
+const failureIn = (output, suite, name) => failureOf(fileBlock(output, suite), name);
+
+/** The first line of <text>: a failure's message, above the frame the runner adds. */
+const firstLine = (text) => text.split('\n')[0];
 
 /** The names a file's door destructure binds, an `expect: check` read as `expect`. */
 function doorNamesOf(text) {
@@ -856,6 +887,8 @@ describe('a converted folder under the kit runner', () => {
     'waits.test.js': WAITS,
     'options.test.js': OPTIONS,
     'loop.test.js': LOOP,
+    'pairs.test.js': PAIRS,
+    'pushed.test.js': PUSHED,
     'helper.test.js': HELPER,
     'inner.test.js': hidden('label'),
   };
@@ -864,8 +897,7 @@ describe('a converted folder under the kit runner', () => {
   let output;
 
   before(() => {
-    dir = world(inputs);
-    linkDoors(dir);
+    dir = writeLinkedTree(inputs, WORLD, DOORS);
     said = convert(dir);
     output = `${said}\n${runKit(dir)}`;
   });
@@ -961,6 +993,19 @@ describe('a converted folder under the kit runner', () => {
     ], output);
   });
 
+  test('a case list built in a loop prints no count, where a plain list prints its own', () => {
+    const convertedLine = (name) => linesNaming(said, `/${name}`).filter((line) => line.startsWith('converted ')).map(unrooted);
+    assert.deepStrictEqual(convertedLine('loop.test.js'), ['converted loop.test.js (cases built in a loop)'], said);
+    assert.deepStrictEqual(convertedLine('pairs.test.js'), ['converted pairs.test.js (cases built in a loop)'], said);
+    assert.strictEqual(marksOf(output, 'pairs.test.js').length, 4, output);
+    assert.deepStrictEqual(convertedLine('group.test.js'), ['converted group.test.js (3 cases)'], said);
+  });
+
+  test('an IIFE case list pushing with no loop prints its exact count, and runs every case', () => {
+    assert.deepStrictEqual(linesNaming(said, '/pushed.test.js').map(unrooted), ['converted pushed.test.js (2 cases)'], said);
+    assert.deepStrictEqual(marksOf(output, 'pushed.test.js'), ['✓ pushes the first', '✓ pushes the second'], output);
+  });
+
   test('a case handing its context to a same-file helper keeps the helper checks', () => {
     assert.deepStrictEqual(marksOf(output, 'helper.test.js'), [
       '✓ a helper check that holds', '✗ a helper check that fails',
@@ -990,7 +1035,7 @@ describe('the door a converted file names', () => {
   let afterSecond;
 
   before(() => {
-    const dir = world(inputs);
+    const dir = writeTree(inputs, WORLD);
     first = convert(dir);
     afterFirst = snapshot(dir);
     second = convert(dir);
@@ -1036,7 +1081,7 @@ describe('what the converter leaves', () => {
   let afterSecond;
 
   before(() => {
-    const dir = world(inputs);
+    const dir = writeTree(inputs, WORLD);
     first = convert(dir);
     afterFirst = snapshot(dir);
     convert(dir);
@@ -1122,6 +1167,7 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
     'waits.test.js': NODE_WAITS,
     'moved-devkit.test.js': MOVED_DEVKIT,
     'moved-kit.test.js': MOVED_KIT,
+    'looped-moved.test.js': LOOPED_MOVED,
     'partial.test.js': PARTIAL,
     'partial-moved.test.js': PARTIAL_MOVED,
     'more-checks.test.js': MORE_CHECKS,
@@ -1136,8 +1182,7 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
   let output;
 
   before(() => {
-    const dir = world(inputs);
-    linkDoors(dir);
+    const dir = writeLinkedTree(inputs, WORLD, DOORS);
     first = convert(dir);
     afterFirst = snapshot(dir);
     convert(dir);
@@ -1165,11 +1210,16 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
     }
   });
 
+  test('a new-shape file calling test in a loop prints no count, and runs every case', () => {
+    assert.deepStrictEqual(linesNaming(first, 'looped-moved.test.js').map(unrooted), ['converted looped-moved.test.js (cases built in a loop)'], first);
+    assert.deepStrictEqual(marksOf(output, 'looped-moved.test.js'), ['✓ reads gamma', '✓ reads alpha', '✓ reads beta'], output);
+  });
+
   test('toBe holds on equal values and breaks on unequal ones with its message and Node comparison', () => {
     assert.deepStrictEqual(marksNamed(output, 'checks.test.js', ['toBe on equal values', 'toBe on unequal values']), [
       '✓ toBe on equal values', '✗ toBe on unequal values',
     ], output);
-    const failure = failureOf(output, 'checks.test.js', 'toBe on unequal values');
+    const failure = failureIn(output, 'checks.test.js', 'toBe on unequal values');
     assert.ok(failure.includes('the sum'), output);
     assert.ok(failure.includes('3 !== 4'), output);
   });
@@ -1190,7 +1240,7 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
     assert.deepStrictEqual(marksOf(output, 'moved-devkit.test.js'), [
       '✓ toStrictEqual on equal records', '✗ toStrictEqual on unequal records',
     ], output);
-    const failure = failureOf(output, 'moved-devkit.test.js', 'toStrictEqual on unequal records');
+    const failure = failureIn(output, 'moved-devkit.test.js', 'toStrictEqual on unequal records');
     assert.ok(failure.includes('the record'), output);
     assert.ok(failure.includes('+ actual - expected'), output);
   });
@@ -1211,10 +1261,10 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
     assert.deepStrictEqual(marksNamed(output, 'checks.test.js', names), [
       `✓ ${names[0]}`, `✗ ${names[1]}`, `✓ ${names[2]}`, `✗ ${names[3]}`, `✓ ${names[4]}`, `✗ ${names[5]}`,
     ], output);
-    const sum = failureOf(output, 'checks.test.js', names[1]);
+    const sum = failureIn(output, 'checks.test.js', names[1]);
     assert.ok(sum.includes('the sum') && sum.includes('3 !== 4'), output);
-    assert.ok(failureOf(output, 'checks.test.js', names[3]).includes("'a' !== 'b'"), output);
-    assert.ok(failureOf(output, 'checks.test.js', names[5]).includes("'string' !== 'number'"), output);
+    assert.ok(failureIn(output, 'checks.test.js', names[3]).includes("'a' !== 'b'"), output);
+    assert.ok(failureIn(output, 'checks.test.js', names[5]).includes("'string' !== 'number'"), output);
   });
 
   test('a sync toThrow outside an await, in a callback or a helper callback, holds on a throw and breaks on a return inside its case', () => {
@@ -1222,8 +1272,8 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
     assert.deepStrictEqual(marksOf(output, 'unawaited.test.js'), [
       `✓ ${names[0]}`, `✗ ${names[1]}`, `✓ ${names[2]}`, `✗ ${names[3]}`,
     ], output);
-    assert.ok(failureOf(output, 'unawaited.test.js', names[1]).includes('Missing expected exception'), output);
-    assert.ok(failureOf(output, 'unawaited.test.js', names[3]).includes('Missing expected exception'), output);
+    assert.ok(failureIn(output, 'unawaited.test.js', names[1]).includes('Missing expected exception'), output);
+    assert.ok(failureIn(output, 'unawaited.test.js', names[3]).includes('Missing expected exception'), output);
   });
 
   test('a same-file helper handed expect loses that parameter and argument, and its checks hold and break', () => {
@@ -1232,7 +1282,7 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
     assert.deepStrictEqual(marksOf(output, 'expect-helper.test.js'), [
       '✓ a helper given expect, on the total', '✗ a helper given expect, on another total', '✓ a helper given expect alone',
     ], output);
-    assert.ok(failureOf(output, 'expect-helper.test.js', 'a helper given expect, on another total').includes('4 !== 3'), output);
+    assert.ok(failureIn(output, 'expect-helper.test.js', 'a helper given expect, on another total').includes('4 !== 3'), output);
   });
 
   test('toMatch with a regex holds where the pattern matches and breaks where it does not', () => {
@@ -1245,13 +1295,25 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
     assert.deepStrictEqual(marksNamed(output, 'checks.test.js', ['toMatch text it holds', 'toMatch text only a pattern would find']), [
       '✓ toMatch text it holds', '✗ toMatch text only a pattern would find',
     ], output);
+    assert.strictEqual(firstLine(failureIn(output, 'checks.test.js', 'toMatch text only a pattern would find')), 'expected "abc" to include "a.c"', output);
   });
 
-  test('toContain finds an item of a list and text of a string, and breaks on a missing item', () => {
+  test('toContain finds an item of a list and text of a string, and breaks on a missing item naming the value it read', () => {
     const names = ['toContain an item of a list', 'toContain text of a string', 'toContain an item the list lacks'];
     assert.deepStrictEqual(marksNamed(output, 'checks.test.js', names), [
       '✓ toContain an item of a list', '✓ toContain text of a string', '✗ toContain an item the list lacks',
     ], output);
+    assert.strictEqual(firstLine(failureIn(output, 'checks.test.js', names[2])), 'expected ["a","b"] to include "c"', output);
+  });
+
+  test('a toContain with its own message keeps it ahead of the value it read', () => {
+    const failure = failureIn(output, 'checks.test.js', 'toContain with its message, on an item the list lacks');
+    assert.strictEqual(firstLine(failure), 'the letters: expected ["a","b"] to include "c"', output);
+  });
+
+  test('a toContain on a value read with side effects reads it once, and is listed as a note', () => {
+    assert.ok(afterFirst['checks.test.js'].includes("assert.ok(['a', 'b'].slice().includes('c'));"), afterFirst['checks.test.js']);
+    assert.match(linesNaming(first, 'checks.test.js').join('\n'), /^note \S*checks\.test\.js:\d+ a toContain on a value read with side effects/m, first);
   });
 
   test('toThrow with a string holds only when the thrown message holds that text, regex characters and all', () => {
@@ -1277,7 +1339,7 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
     assert.deepStrictEqual(marksOf(output, 'moved-kit.test.js'), [
       '✓ a renamed check that holds', '✗ a renamed check that breaks',
     ], output);
-    const failure = failureOf(output, 'moved-kit.test.js', 'a renamed check that breaks');
+    const failure = failureIn(output, 'moved-kit.test.js', 'a renamed check that breaks');
     assert.ok(failure.includes('the total'), output);
     assert.ok(failure.includes('4 !== 5'), output);
   });
@@ -1290,7 +1352,7 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
 
   test('a converted wait whose condition never turns true fails as Node waitFor timing out', () => {
     assert.deepStrictEqual(marksNamed(output, 'waits.test.js', ['a condition never true']), ['✗ a condition never true'], output);
-    assert.ok(failureOf(output, 'waits.test.js', 'a condition never true').includes('waitFor() timed out'), output);
+    assert.ok(failureIn(output, 'waits.test.js', 'a condition never true').includes('waitFor() timed out'), output);
   });
 
   test('a converted wait keeps its own bound, above Node default and below it', () => {
@@ -1325,10 +1387,6 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
     holdsThenBreaks('rejects.toThrow text of the message', 'rejects.toThrow text of the name alone');
   });
 
-  test('toThrow with nothing holds on any throw and breaks on a return', () => {
-    holdsThenBreaks('toThrow with nothing on a throw', 'toThrow with nothing on a return');
-  });
-
   test('toThrow with a class holds on that class and breaks on another', () => {
     holdsThenBreaks('toThrow the class thrown', 'toThrow another class');
   });
@@ -1353,6 +1411,7 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
 
   test('the .not forms of toContain, toMatch and toThrow hold and break the other way round', () => {
     holdsThenBreaks('not.toContain an item the list lacks', 'not.toContain an item of the list');
+    assert.strictEqual(firstLine(failureIn(output, 'more-checks.test.js', 'not.toContain an item of the list')), 'expected ["a"] not to include "a"', output);
     holdsThenBreaks('not.toMatch a regex that misses', 'not.toMatch a regex that matches');
     holdsThenBreaks('not.toThrow on a return', 'not.toThrow on a throw');
   });
@@ -1376,6 +1435,33 @@ describe('checks moved onto node:assert/strict, run under the kit runner', () =>
   test('a second run over the converter output changes nothing', () => {
     assert.notStrictEqual(afterFirst['checks.test.js'], NODE_CHECKS, first);
     assert.deepStrictEqual(afterSecond, afterFirst);
+  });
+});
+
+describe('a throw check with no matcher', () => {
+  const NO_MATCHER = 'a toThrow with no matcher: name the error it expects';
+  let first;
+  let afterFirst;
+
+  before(() => {
+    const dir = writeTree({ 'bare-throws.test.js': BARE_THROWS, 'bare-throw-cases.test.js': BARE_THROW_CASES }, WORLD);
+    first = convert(dir);
+    afterFirst = snapshot(dir);
+  });
+
+  test('a bare toThrow, with a message, under rejects or awaited, is each listed naming the error to write', () => {
+    const notes = linesNaming(first, 'bare-throws.test.js').filter((line) => line.startsWith('note ')).map(unrooted);
+    // Lines of the converted file, which gains the assert require above its door.
+    assert.deepStrictEqual(notes, [6, 7, 8, 9].map((line) => `note bare-throws.test.js:${line} ${NO_MATCHER}`), first);
+  });
+
+  test('a not.toThrow beside them still converts to doesNotThrow', () => {
+    assert.match(afterFirst['bare-throws.test.js'], /^ {2}test\('a not\.toThrow', \(\) => \{ assert\.doesNotThrow\(\(\) => 'fine'\); \}\);$/m, afterFirst['bare-throws.test.js']);
+  });
+
+  test('a defineCases file holding a bare toThrow is listed as left with that reason, and left byte for byte', () => {
+    assert.strictEqual(afterFirst['bare-throw-cases.test.js'], BARE_THROW_CASES);
+    assert.deepStrictEqual(linesNaming(first, 'bare-throw-cases.test.js').map(unrooted), [`left bare-throw-cases.test.js:6 ${NO_MATCHER}`], first);
   });
 });
 
@@ -1403,7 +1489,7 @@ describe('a backend suite converted onto emulator()', () => {
   let afterSecond;
 
   before(() => {
-    const dir = world(inputs);
+    const dir = writeTree(inputs, WORLD);
     first = convertFolder(dir, { cwd: dir }).join('\n');
     afterFirst = snapshot(dir);
     convertFolder(dir, { cwd: dir });

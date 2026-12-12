@@ -17,8 +17,8 @@ const {
   checkDistLinks,
   loadLinkExceptions,
   EXCEPTIONS_FILE,
-} = require('../src/link-resolver.js');
-const { linkCheckFailures } = require('../src/test/smoke.js');
+} = require('../dist/link-resolver.js');
+const { linkCheckFailures } = require('../dist/test/smoke.js');
 
 /** A target root with a `dist/` written from `{ relativePath: contents }`. */
 function tmpTarget(dist) {

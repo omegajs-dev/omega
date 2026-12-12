@@ -22,7 +22,7 @@ after(restore);
 
 const SIGN_IN_LINE = 'GitHub CLI is not authenticated. Run: gh auth login (or set GH_TOKEN in the brand .env)';
 const INSTALL_LINE = 'GitHub CLI (gh) is not installed. Install from: https://cli.github.com/';
-const JOURNEY = path.join(__dirname, '..', '..', '..', 'test', 'e2e', 'journey.test.js');
+const JOURNEY = path.join(__dirname, '..', '..', '..', 'test', 'e2e', 'journey.serial.test.js');
 
 /** A brand with a repo block, walked through the service with no client injected. */
 function walk() {

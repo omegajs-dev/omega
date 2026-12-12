@@ -9,10 +9,10 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 const JSON5 = require('json5');
-const { loadConfig } = require('@omega.js/config');
-const { migrateTarget } = require('../src/migrate/index.js');
-const { convertConfig } = require('../src/migrate/config-convert.js');
-const { mergeIntoBrand } = require('../src/migrate/brand-config.js');
+const { loadConfig } = require('../dist/vendor/config/index.js');
+const { migrateTarget } = require('../dist/migrate/index.js');
+const { convertConfig } = require('../dist/migrate/config-convert.js');
+const { mergeIntoBrand } = require('../dist/migrate/brand-config.js');
 const { LEGACY_JEKYLL, LEGACY_UJM, stageLegacyConsumer } = require('./lib/migrate-fixtures.js');
 
 const ROOT_CONFIG = [

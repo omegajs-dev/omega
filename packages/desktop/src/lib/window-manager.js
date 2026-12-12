@@ -37,6 +37,7 @@ const logger = new LoggerLite('window-manager');
 const SAVE_DEBOUNCE_MS = 250;
 
 const windowManager = {
+  SAVE_DEBOUNCE_MS,
   _initialized: false,
   _omega:       null,
   _windows:     {}, // name -> BrowserWindow

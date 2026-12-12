@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
 const EmulatorCommand = require('../../dist/cli/commands/emulator.js');
 const { isPortFree, CLASSIC_PORTS } = require('../../dist/vendor/config/index.js');
 require('../../dist/vendor/devkit/test/temp-home.js');
-const { describe, test, mkTmp, withEnv, waitTimedOut, SPAWN_DEADLINE } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, withEnv, happensWithin, SPAWN_DEADLINE } = require('@omega.js/backend/test');
 const { portEnvNow } = require('../runner/_backend-target.js');
 const frameworkPackage = require('../../package.json');
 
@@ -181,10 +181,9 @@ async function heldOf(ports) {
 
 /** The ports in `ports` still held once they have had PORT_RELEASE_MS to come back free. */
 async function stillHeld(t, ports) {
-  await t.waitFor(async () => assert.deepStrictEqual(await heldOf(ports), []), { timeout: PORT_RELEASE_MS, interval: 200 })
-    .catch((error) => { if (!waitTimedOut(error)) throw error; });
+  const freed = await happensWithin(t, async () => assert.deepStrictEqual(await heldOf(ports), []), { timeout: PORT_RELEASE_MS, interval: 200 });
 
-  return heldOf(ports);
+  return freed ? [] : heldOf(ports);
 }
 
 /**

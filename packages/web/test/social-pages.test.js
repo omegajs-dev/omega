@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
 const { describe, test, before } = require('@omega.js/web/test');
 
 const { buildWith, miniData } = require('./lib/build.js');
-const { readSocials, socialPages } = require('../src/social-pages.js');
+const { readSocials, socialPages } = require('../dist/social-pages.js');
 
 // The block a migrated brand carries: handles for the platforms whose profile
 // URL IS the destination, and kirue's Spotify case — an artist page the

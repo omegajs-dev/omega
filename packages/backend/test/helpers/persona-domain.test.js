@@ -31,7 +31,7 @@ const SPLIT_BRAND = {
 // none of them may go back to shaping the domain out of a contact address.
 const SEEDING_LANES = [
   'dist/cli/commands/emulator.js',
-  'dist/cli/commands/test.js',
+  'dist/cli/commands/test-stack.js',
   'dist/omega/routes/test/reset-account/post.js',
 ];
 

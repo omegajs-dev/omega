@@ -1,14 +1,15 @@
 // The runner suites' one scratch home and Startup folder. runner.js freezes both
-// when it is first REQUIRED, and every suite shares one process, so each runner
-// suite requires this file before runner.js: the first require wins for all.
+// when it is first REQUIRED, so each runner suite requires this file before
+// runner.js. Each suite file runs in its own process, with its own scratch home.
 // `OMEGA_ENVIRONMENT=testing` arms the production refusal in utils/runner-env.js.
 
 const path = require('path');
 const fs   = require('fs');
+const { PACKAGE_ROOT } = require('../../utils/package-root.js');
 
 // <packages/desktop>/.temp/runner-<kind>-<pid>: fresh per run, never a real home.
-const SCRATCH_HOME        = path.join(__dirname, '..', '..', '..', '.temp', `runner-home-${process.pid}`);
-const SCRATCH_STARTUP_DIR = path.join(__dirname, '..', '..', '..', '.temp', `runner-startup-${process.pid}`);
+const SCRATCH_HOME        = path.join(PACKAGE_ROOT, '.temp', `runner-home-${process.pid}`);
+const SCRATCH_STARTUP_DIR = path.join(PACKAGE_ROOT, '.temp', `runner-startup-${process.pid}`);
 
 process.env.OMEGA_RUNNER_HOME = SCRATCH_HOME;
 process.env.OMEGA_RUNNER_STARTUP_DIR = SCRATCH_STARTUP_DIR;

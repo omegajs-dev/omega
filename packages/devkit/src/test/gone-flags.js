@@ -10,19 +10,17 @@ const GONE_SWITCHES = ['offline', 'seed-campaigns'];
 // The gone `omega test` flags: the verb refuses each by name rather than ignore it.
 const GONE_FLAGS = ['layer', 'reporter', 'isolation', 'root', 'log', ...GONE_SWITCHES];
 
-// What a target's `omega test` takes: the tail of every refusal it prints.
-const RUN_USAGE = 'a run takes suite paths, [paths] [--filter=<text>]';
+// What `omega test` takes on every target and at a brand root: the tail of every refusal it prints.
+const RUN_USAGE = 'a run takes omega test [--target=<names>] [--scope=brand|framework|all] [--filter=<text>] [paths]';
 
 /**
- * The one line refusing a gone `omega test` flag, for the first of `names` the argv carries.
+ * The one line refusing a gone `omega test` flag, for the first the argv carries.
  * @param {object} options - The verb's parsed argv.
- * @param {string[]} [names] - The gone flags this verb refuses (default `GONE_FLAGS`, every one).
- * @param {string} [usage] - What this verb takes, the line's tail (default `RUN_USAGE`, a target's).
  * @returns {string|null} The refusal line, or null when the argv carries none of them.
  */
-function goneFlagRefusal(options, names = GONE_FLAGS, usage = RUN_USAGE) {
-  const flag = names.find((name) => options[name] !== undefined);
-  return flag === undefined ? null : `omega test refuses --${flag}: ${usage}`;
+function goneFlagRefusal(options) {
+  const flag = GONE_FLAGS.find((name) => options[name] !== undefined);
+  return flag === undefined ? null : `omega test refuses --${flag}: ${RUN_USAGE}`;
 }
 
 module.exports = { GONE_FLAGS, GONE_SWITCHES, RUN_USAGE, goneFlagRefusal };

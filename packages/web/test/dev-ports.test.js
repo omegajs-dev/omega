@@ -14,8 +14,8 @@ const {
   describe, test, mkTmp, withEnv,
 } = require('@omega.js/web/test');
 
-const { resolveWebsitePort, websiteWantedPort, devPortsOption, devWebsiteOrigin } = require('../src/commands/dev.js');
-const { writePortsFile, readPortsFile } = require('@omega.js/config');
+const { resolveWebsitePort, websiteWantedPort, devPortsOption, devWebsiteOrigin } = require('../dist/commands/dev.js');
+const { writePortsFile, readPortsFile } = require('../dist/vendor/config/index.js');
 const { buildWith, readBuildJson, runBuildJs, miniData } = require('./lib/build.js');
 
 function occupy(port) {
@@ -82,7 +82,7 @@ function navigate(port, urlPath) {
 
 /** A dev server over `outDir`, wired exactly as the dev loop wires it. */
 function devServer(name, outDir, port, dev) {
-  const { devServerOptions } = require('../src/commands/dev.js');
+  const { devServerOptions } = require('../dist/commands/dev.js');
   const EleventyDevServer = require('@11ty/eleventy-dev-server');
   const server = new EleventyDevServer(name, outDir, {
     ...devServerOptions(outDir, () => dev().ports.auth, dev),
@@ -177,7 +177,7 @@ describe('dev-ports', () => {
   });
 
   test('devPortsOption: the classic floor, the backend map over it, this server\'s port on top (#300, #834)', () => {
-    const { CLASSIC_PORTS } = require('@omega.js/config');
+    const { CLASSIC_PORTS } = require('../dist/vendor/config/index.js');
     const { website, publish } = bumpedBrand({ auth: 9100, firestore: 8081, hosting: 5003 });
 
     const dev = devPortsOption(website, 4001, 'https://localhost:4001');
@@ -202,7 +202,7 @@ describe('dev-ports', () => {
   });
 
   test('the dev website ORIGIN is a resolved fact: published beside the map, carried in the chrome (#262)', () => {
-    const { readSiblingOrigin } = require('@omega.js/config');
+    const { readSiblingOrigin } = require('../dist/vendor/config/index.js');
     const { website, brand } = bumpedBrand({ auth: 9100 });
 
     // Protocol is not derivable from a port number: https when the mkcert proxy
@@ -223,7 +223,7 @@ describe('dev-ports', () => {
     const { website, publish } = bumpedBrand({ auth: 9100, firestore: 8081, hosting: 5003 });
     const dev = devPortsOption(website, 4001);
 
-    const { CLASSIC_PORTS } = require('@omega.js/config');
+    const { CLASSIC_PORTS } = require('../dist/vendor/config/index.js');
 
     const first = await buildWith(miniData, { environment: 'development', dev }, 'dev-ports-render-1');
     assert.ok(first.get('/'), 'the dev page rendered');
@@ -237,7 +237,7 @@ describe('dev-ports', () => {
   });
 
   test('boot order website-then-backend: the SERVED /build.js carries the backend map, no rebuild in between (#346)', async (t) => {
-    const { CLASSIC_PORTS } = require('@omega.js/config');
+    const { CLASSIC_PORTS } = require('../dist/vendor/config/index.js');
     const { website, publish } = bumpedBrand(null);
     const port = 42850;
     const dev = devPortsOption(website, port);
@@ -314,7 +314,7 @@ describe('dev-ports', () => {
   });
 
   test('devServerOptions: auth-emulator proxy + clean-url + image fallback middleware + live-reload watch on the built asset trees', () => {
-    const { devServerOptions } = require('../src/commands/dev.js');
+    const { devServerOptions } = require('../dist/commands/dev.js');
     const options = devServerOptions('/tmp/site-out');
 
     assert.strictEqual(options.middleware.length, 3);
@@ -328,7 +328,7 @@ describe('dev-ports', () => {
   });
 
   test('devAuthEmulator middleware: the proxy target follows the LIVE map, per request (#300)', async (t) => {
-    const { devServerOptions } = require('../src/commands/dev.js');
+    const { devServerOptions } = require('../dist/commands/dev.js');
     const open = [];
     t.after(() => Promise.all(open.map((server) => new Promise((resolve) => server.close(resolve)))));
 
@@ -366,7 +366,7 @@ describe('dev-ports', () => {
   });
 
   test('devCleanUrls middleware: /signin, /signin/ and dotted slugs resolve to flat .html files', () => {
-    const { devServerOptions } = require('../src/commands/dev.js');
+    const { devServerOptions } = require('../dist/commands/dev.js');
     const out = mkTmp('dev-clean-urls-');
     fs.writeFileSync(path.join(out, 'signin.html'), 'x');
     fs.mkdirSync(path.join(out, 'updates'));
@@ -390,7 +390,7 @@ describe('dev-ports', () => {
   });
 
   test('devAuthEmulator middleware: the emulator surface answers on the SITE origin, everything else falls through (#156)', async () => {
-    const { devServerOptions } = require('../src/commands/dev.js');
+    const { devServerOptions } = require('../dist/commands/dev.js');
 
     // A real stand-in emulator on a real socket: the proxy is plumbing, and
     // plumbing is only proven by traffic actually arriving
@@ -458,7 +458,7 @@ describe('dev-ports', () => {
   });
 
   test('devAuthEmulator middleware: a non-loopback client never reaches the emulator (#156)', () => {
-    const { devServerOptions } = require('../src/commands/dev.js');
+    const { devServerOptions } = require('../dist/commands/dev.js');
     const middleware = devServerOptions('/tmp/site-out', 9099).middleware[0];
 
     // The emulator binds loopback only, on purpose; the site listens on every
@@ -476,7 +476,7 @@ describe('dev-ports', () => {
   });
 
   test('applyDevSiteUrl: dev builds link to the local origin, never the live site', () => {
-    const { applyDevSiteUrl } = require('../src/commands/dev.js');
+    const { applyDevSiteUrl } = require('../dist/commands/dev.js');
     const siteData = { url: 'https://playground.omegajs.dev', brand: { url: 'https://playground.omegajs.dev' } };
 
     // site.url IS the resolved dev origin: the same one the ports file and the

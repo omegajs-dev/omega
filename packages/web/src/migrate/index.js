@@ -3,7 +3,7 @@
  * converts a UJM consumer to @omega.js/web. In order: config (legacy configs →
  * an omega.json5 of declared keys only), codemod (rules.js over src/** templates and
  * consumer JS, plus consumer-assets.js), lint over the rewritten templates,
- * legacy-file removal, the legacy test harness (reported, never rewritten), and
+ * legacy-file removal, the retired test suites (reported, never rewritten), and
  * bare requires (devkit's scan, shared with the backend leg; web adds its
  * bundler aliases). Report only by default, in memory; `execute: true` writes.
  * `migrateTarget` folds the report into the three line lists every leg answers.
@@ -34,25 +34,18 @@ const LEGACY_FILES = [
   '.ruby-version',
 ];
 
-// The legacy UJM harness. Its runner discovered ALL of `test/**/*.js`
-// (excluding `_`-prefixed files and any `_`-prefixed directory — helpers,
-// fixtures, `_init.js`) and read the layer from the module's own export, never
-// from the path; `omega test` runs `node --test 'test/**/*.test.js'`, which
-// matches almost none of them and reports a green `pass 0` — a migrated
-// brand's whole regression suite goes dark without a word
-// ([#248](https://github.com/Omega-JS-Stack/omega/issues/248)).
-//
-// Detection is by SHAPE, not by name: a harness module named `config.test.js`
-// IS discovered by node:test, loads, registers no tests, and counts as a pass —
-// the loudest false green there is. So a file that exports a module and never
-// touches node:test is legacy whatever it is called, and a file that requires
-// node:test is ported whatever it is called. Cheap enough to read: no execution.
+// The retired suite shape: a `defineCases` suite (`module.exports = defineCases(...)`),
+// or an older UJM harness module, exports its cases for a runner that is gone, where the
+// current shape calls `describe` and `test` from @omega.js/web/test. Detection is by shape,
+// read without running: a file that exports a module and never imports node:test is retired.
 const NODE_TEST_IMPORT = /(?:require\(\s*|from\s+)['"]node:test['"]/;
 const MODULE_EXPORT = /(?:^|\n)\s*(?:module\.exports\s*=|exports\.[\w$]+\s*=|export\s+default\b)/;
 
+// A retired file naming `defineCases`, the one shape the omega repo's converter rewrites.
+const DEFINE_CASES = /\bdefineCases\b/;
+
 /**
- * Whether a test-dir file is a legacy-harness module rather than a node:test
- * file, judged by its content.
+ * Whether a test-dir file is a suite in the retired shape, judged by its content.
  * @param {string} text - the file's source
  * @returns {boolean}
  */
@@ -62,8 +55,7 @@ function isLegacyHarnessFile(text) {
 }
 
 /**
- * Collect the legacy-harness test files `omega test` cannot discover (or
- * discovers and silently counts as an empty pass).
+ * Collect the test files still in the retired suite shape.
  * @param {string} root - consumer project root
  * @returns {string[]} paths relative to the root
  */
@@ -86,6 +78,20 @@ function collectLegacyTests(root) {
   };
   walk(testDir);
   return files.sort();
+}
+
+/**
+ * The due line for one retired test file: a `defineCases` suite names the
+ * converter, an older harness module only the shape to rewrite it in.
+ * @param {string} root - consumer project root
+ * @param {string} rel - the file, relative to the root
+ * @returns {string}
+ */
+function legacyTestDue(root, rel) {
+  if (DEFINE_CASES.test(fs.readFileSync(path.join(root, rel), 'utf8'))) {
+    return `${rel}: a retired defineCases suite; rewrite it with describe and test from @omega.js/web/test and checks from node:assert/strict (node scripts/convert-suites.js <folder> in the omega repo converts it)`;
+  }
+  return `${rel}: a legacy harness file; rewrite it with describe and test from @omega.js/web/test and checks from node:assert/strict`;
 }
 
 /**
@@ -201,8 +207,7 @@ function runMigration(root, options = {}) {
     report.removed.push(rel);
   }
 
-  // ---- 5. Legacy test harness (reported, never rewritten — porting a suite
-  // to node:test is by hand)
+  // ---- 5. Retired suites (reported, never rewritten: the omega repo's converter moves a defineCases suite, a hand rewrite the rest)
   report.legacyTests = collectLegacyTests(root);
 
   // ---- 6. Dependency resolution (#600): a bare require that only the legacy
@@ -259,7 +264,7 @@ function migrateTarget(targetDir, options = {}) {
   writes.push(...report.removed.map((rel) => `${execute ? 'removed' : 'remove'} ${rel}`));
 
   byHand.push(...report.lint.map((finding) => `${finding.file}:${finding.line}: ${finding.message}`));
-  byHand.push(...report.legacyTests.map((rel) => `${rel}: a legacy harness file \`omega test\` never discovers (it runs test/**/*.test.js), port it to node:test`));
+  byHand.push(...report.legacyTests.map((rel) => legacyTestDue(targetDir, rel)));
   byHand.push(...report.bareRequires.map((entry) => formatBareRequire(entry)));
 
   return execute

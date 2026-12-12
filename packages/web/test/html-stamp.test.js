@@ -8,10 +8,10 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { readHtmlStamp } = require('../src/html-stamp.js');
-const { minifyHtml } = require('../src/minify-html.js');
-const { readPathPrefixStamp } = require('../src/path-prefix.js');
-const { readTranslateStamp } = require('../src/translate/route-include.js');
+const { readHtmlStamp } = require('../dist/html-stamp.js');
+const { minifyHtml } = require('../dist/minify-html.js');
+const { readPathPrefixStamp } = require('../dist/path-prefix.js');
+const { readTranslateStamp } = require('../dist/translate/route-include.js');
 
 const PAGE = [
   '<!DOCTYPE html>',

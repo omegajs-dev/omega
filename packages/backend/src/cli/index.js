@@ -23,6 +23,7 @@ if (__dirname.startsWith(path.join(_homeDir, 'node_modules'))) {
 // The dispatchable surface lives in ONE table, read by both the dispatch loop
 // below and `omega help` — the listing cannot drift from what dispatches.
 const { COMMANDS, matchCommand, defaultCommand, buildHelpText } = require('./command-table');
+const { PACKAGE_JSON } = require('../utils/package-root.js');
 
 function Main() {}
 
@@ -37,7 +38,7 @@ Main.prototype.process = async function (args) {
   self.testTotal = 0;
   self.warnCount = 0;
   self.default = {};
-  self.packageJSON = require('../../package.json');
+  self.packageJSON = PACKAGE_JSON;
   self.default.version = self.packageJSON.version;
 
   // Parse arguments into options

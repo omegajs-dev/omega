@@ -29,7 +29,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { configureOmega } = require('../src/index.js');
+const { configureOmega } = require('../dist/index.js');
 const { WEB } = require('./lib/web-target.js');
 
 const DEFAULTS = path.join(WEB, 'defaults');

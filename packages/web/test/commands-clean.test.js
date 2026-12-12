@@ -10,7 +10,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/web/test');
 
-const clean = require('../src/commands/clean.js');
+const clean = require('../dist/commands/clean.js');
 
 // A temp consumer tree with build output present; returns its root.
 function consumer() {

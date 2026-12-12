@@ -10,7 +10,7 @@
  */
 const { resolveTarget } = require('../../dist/cli/utils/target.js');
 const assert = require('node:assert/strict');
-const { describe, test, captureWrites } = require('@omega.js/backend/test');
+const { describe, test, captureWrites, stubModule } = require('@omega.js/backend/test');
 
 const FIREBASE_INIT_PATH = require.resolve('../../dist/cli/commands/firebase-init.js');
 const FIRESTORE_PATH = require.resolve('../../dist/cli/commands/firestore.js');
@@ -40,22 +40,16 @@ function recordingAdmin() {
 // Run a CLI subcommand with the Firebase door swapped for a recorder, capturing
 // both the target it asked for and everything it printed.
 async function runSubcommand(t, commandPath, args, argv) {
-  const originalInit = require.cache[FIREBASE_INIT_PATH];
   const admin = recordingAdmin();
   const asked = [];
 
-  require.cache[FIREBASE_INIT_PATH] = {
-    id: FIREBASE_INIT_PATH,
-    filename: FIREBASE_INIT_PATH,
-    loaded: true,
-    exports: {
-      initFirebase: (options) => {
-        asked.push(options);
-        return { admin, projectId: options.emulator ? 'demo-fixture' : 'live-fixture' };
-      },
-      resolveProjectId: () => 'demo-fixture',
+  const unstubInit = stubModule(FIREBASE_INIT_PATH, {
+    initFirebase: (options) => {
+      asked.push(options);
+      return { admin, projectId: options.emulator ? 'demo-fixture' : 'live-fixture' };
     },
-  };
+    resolveProjectId: () => 'demo-fixture',
+  });
 
   // Drop the command module so it re-requires the stubbed door.
   delete require.cache[commandPath];
@@ -75,11 +69,7 @@ async function runSubcommand(t, commandPath, args, argv) {
     return { emulator: asked[0]?.emulator, output: writes.stdout.join(''), writes: admin.writes };
   } finally {
     delete require.cache[commandPath];
-    if (originalInit) {
-      require.cache[FIREBASE_INIT_PATH] = originalInit;
-    } else {
-      delete require.cache[FIREBASE_INIT_PATH];
-    }
+    unstubInit();
   }
 }
 

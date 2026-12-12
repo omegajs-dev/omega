@@ -31,7 +31,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
 const { buildSite, BARE } = require('./lib/build.js');
-const { scanLinks, applyExceptions, normalize, HTML_OUTPUT } = require('../src/link-resolver.js');
+const { scanLinks, applyExceptions, normalize, HTML_OUTPUT } = require('../dist/link-resolver.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 

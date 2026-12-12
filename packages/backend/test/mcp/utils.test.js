@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv, applyEnv } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, withEnv, applyEnv, stubModule } = require('@omega.js/backend/test');
 
 describe('MCP utility functions', () => {
   // --- resolveAuthInfo ---
@@ -61,22 +61,17 @@ describe('MCP utility functions', () => {
     const safeComparePath = require.resolve('../../dist/omega/helpers/safe-compare.js');
     const utilsPath = require.resolve('../../dist/mcp/utils.js');
     const realSafeCompare = require(safeComparePath);
-    const savedSafeCompare = require.cache[safeComparePath];
     const savedUtils = require.cache[utilsPath];
     const calls = [];
 
     t.after(applyEnv({ OMEGA_ADMIN_KEY: 'test-admin-key' }));
 
+    const unstubSafeCompare = stubModule(safeComparePath, (a, b) => {
+      calls.push([a, b]);
+      return realSafeCompare(a, b);
+    });
+
     try {
-      require.cache[safeComparePath] = {
-        id: safeComparePath,
-        filename: safeComparePath,
-        loaded: true,
-        exports: (a, b) => {
-          calls.push([a, b]);
-          return realSafeCompare(a, b);
-        },
-      };
       delete require.cache[utilsPath];
 
       const { resolveAuthInfo } = require(utilsPath);
@@ -85,7 +80,7 @@ describe('MCP utility functions', () => {
       assert.strictEqual(result.role, 'admin', 'Should still classify the admin key as admin');
       assert.deepStrictEqual(calls, [['test-admin-key', 'test-admin-key']], 'safeCompare receives the presented token and the admin key');
     } finally {
-      require.cache[safeComparePath] = savedSafeCompare;
+      unstubSafeCompare();
       if (savedUtils) {
         require.cache[utilsPath] = savedUtils;
       } else {

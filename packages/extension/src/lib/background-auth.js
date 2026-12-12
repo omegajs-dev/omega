@@ -16,13 +16,17 @@ import Messaging from './messaging.js';
 // The worker's Firebase app, by name: it never shares the [DEFAULT] app slot
 const APP_NAME = 'omega-auth';
 
-// The boot account read holds every message, so a hung API must not hold them for good
-const RESTORE_TIMEOUT = 10000;
+// The account read holds every message, so a hung API must not hold them for good
+const ACCOUNT_TIMEOUT = 10000;
+
+// Chrome's error for a tab that is already gone, the one expected tabs failure
+const TAB_GONE = /No tab with id/;
 
 /**
- * Background's auth. `user` is always a `User`: on boot the account of the
- * session this worker's Firebase persisted, then the account document a page
- * context pushes for that uid, and signed out the moment that session ends.
+ * Background's auth. `user` is always a `User`: the account of this worker's
+ * own session, landed when it is restored on boot or signed in by the website
+ * token, then the account document a page context pushes for that uid, and
+ * signed out the moment that session ends.
  */
 class BackgroundAuth {
   /**
@@ -301,9 +305,7 @@ class BackgroundAuth {
 
   /**
    * Restore the session Firebase persisted in this worker (IndexedDB), and
-   * land its account: the stored document the API serves for that session,
-   * resolved into a `User`. A document that cannot be fetched lands the
-   * signed-in identity alone, the way @omega.js/client degrades a failed read.
+   * land its account (see landAccount).
    * @returns {Promise<void>} settles once `user` holds the restored account.
    */
   async restoreSession() {
@@ -324,15 +326,27 @@ class BackgroundAuth {
 
     this.logger.log('Firebase restored session from persistence:', firebaseUser.email);
 
+    await this.landAccount(firebaseUser);
+  }
+
+  /**
+   * Land the account of this worker's own signed-in session, restored or just
+   * signed in: the stored document the API serves for it, resolved into a
+   * `User`. A document that cannot be fetched lands the signed-in identity
+   * alone, the way @omega.js/client degrades a failed read.
+   * @param {object} firebaseUser - the session's Firebase user.
+   * @returns {Promise<void>} settles once `user` holds the account, or once a newer session owns it.
+   */
+  async landAccount(firebaseUser) {
     let document = {};
     try {
-      ({ user: document } = await this.omega.request('/omega/user', { timeout: RESTORE_TIMEOUT }));
+      ({ user: document } = await this.omega.request('/omega/user', { timeout: ACCOUNT_TIMEOUT }));
     } catch (error) {
-      this.logger.error('restoreSession: account fetch failed, landing the identity alone:', error.message);
+      this.logger.error('landAccount: account fetch failed, landing the identity alone:', error.message);
     }
 
     // A sign-out or another sign-in during the fetch owns the truth now
-    if (auth.currentUser?.uid !== firebaseUser.uid) {
+    if (this._firebaseAuth.currentUser?.uid !== firebaseUser.uid) {
       return;
     }
 
@@ -416,28 +430,46 @@ class BackgroundAuth {
       // Log
       this.logger.log('Signed in successfully:', user.email);
 
+      // Background is the source of truth: its own sign-in lands its account,
+      // with no page context open to push one. Messages wait for it, as at
+      // boot; the auth tab's close does not.
+      this.omega.messenger.holdUntil(this.landAccount(user));
+
       // Broadcast token to all open extension contexts so they can sign in immediately
       // Token is NOT stored - it expires in 1 hour and is only needed for initial sign-in
       this.broadcastAuthToken(token);
 
-      // Close the auth tab
-      await this.omega.extension.tabs.remove(tabId);
-      this.logger.log('Auth tab closed');
-
-      // Reactivate the source tab if provided
-      if (authSourceTabId) {
-        try {
-          await this.omega.extension.tabs.update(authSourceTabId, { active: true });
-          this.logger.log('Restored source tab:', authSourceTabId);
-        } catch (e) {
-          // Tab may have been closed, ignore
-          this.logger.log('Could not restore source tab (may be closed):', authSourceTabId);
-        }
-      }
-
+      await this.closeAuthTab(tabId, authSourceTabId);
     } catch (error) {
       this.logger.error('Error handling auth token:', error);
     }
+  }
+
+  // Close the auth tab, then reactivate the tab sign-in started from, if any.
+  // The user may have closed either tab already, Chrome's one expected failure,
+  // so neither step stops the other; any other failure is an error.
+  async closeAuthTab(tabId, authSourceTabId) {
+    try {
+      await this.omega.extension.tabs.remove(tabId);
+      this.logger.log('Auth tab closed');
+    } catch (e) {
+      this.logTabFailure('Could not close auth tab', tabId, e);
+    }
+
+    if (authSourceTabId) {
+      try {
+        await this.omega.extension.tabs.update(authSourceTabId, { active: true });
+        this.logger.log('Restored source tab:', authSourceTabId);
+      } catch (e) {
+        this.logTabFailure('Could not restore source tab', authSourceTabId, e);
+      }
+    }
+  }
+
+  // A gone tab is logged; any other tabs failure reaches logger.error.
+  logTabFailure(what, tabId, error) {
+    if (TAB_GONE.test(error.message)) this.logger.log(`${what} (already closed):`, tabId, error.message);
+    else this.logger.error(`${what}:`, tabId, error);
   }
 
   // Broadcast auth token to all open extension contexts

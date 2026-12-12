@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const { describe, test, escapeRegex } = require('@omega.js/web/test');
 const sass = require('sass');
 
-const { composeBrandTokens } = require('@omega.js/devkit/brand-tokens');
+const { composeBrandTokens } = require('../dist/vendor/devkit/brand-tokens.js');
 const { buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
 const { CORE_DIR, THEMES_DIR } = require('./lib/web-target.js');
 

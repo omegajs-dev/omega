@@ -1,112 +1,125 @@
 /**
- * parseTestScope — the C5 test-scoping grammar (one meaning everywhere).
+ * readTestArgs, the one reader of `omega test`'s flags on every verb, and the
+ * no-match signals a brand-root run and its targets share.
  */
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { parseArgv } = require('@omega.js/devkit/argv');
+const { GONE_SWITCHES } = require('@omega.js/devkit/test/gone-flags');
 
-const { parseTestScope, isPathTargeted, noMatchMessage, noMatchExitCode, NO_MATCH_EXIT_CODE, FANOUT_ENV, UNMATCHED_ENV, reportUnmatched, unmatchedIn } = require('../src/test/scope.js');
+const { readTestArgs, noMatchMessage, noMatchExitCode, NO_MATCH_EXIT_CODE, FANOUT_ENV, UNMATCHED_ENV, reportUnmatched, unmatchedIn } = require('../src/test/scope.js');
+
+// Every prefix word the old grammar answered to: each is refused now.
+const PREFIX_WORDS = ['brand', 'project', 'framework', 'mgr', 'omega', 'full', 'desktop', 'extension', 'web', 'backend'];
+
+// The gone runner flags, each as a verb's parse reads it.
+const GONE = [['layer', 'build'], ['reporter', 'json'], ['isolation', 'process'], ['root', 'test'], ['log', 'out.log'], ['offline', true], ['seed-campaigns', true]];
+
+// The new flag set every refusal shows.
+const NEW_FLAGS = ['--target', '--scope', '--filter'];
+
+describe('readTestArgs', () => {
+  test('a bare run reads every target, the brand scope, no path and no filter, in each place', () => {
+    for (const place of ['root', 'target', 'package']) {
+      assert.deepStrictEqual(readTestArgs({ _: ['test'] }, place, []), { targets: null, scope: 'brand', paths: [], filter: null, refused: null }, place);
+    }
+  });
+
+  test('--target, --scope, --filter and the paths after them are read as typed at a brand root', () => {
+    const argv = parseArgv(['test', '--target=web,backend', '--scope=all', '--filter=auth', 'test/build', 'test/pages/x.test.js'], { booleans: GONE_SWITCHES });
+    const read = readTestArgs(argv, 'root', null);
+
+    assert.deepStrictEqual(read.targets, ['web', 'backend']);
+    assert.strictEqual(read.scope, 'all');
+    assert.deepStrictEqual(read.paths, ['test/build', 'test/pages/x.test.js']);
+    assert.strictEqual(read.filter, 'auth');
+    assert.strictEqual(read.refused, null);
+
+    assert.strictEqual(readTestArgs({ _: ['test'], scope: 'framework' }, 'target', []).scope, 'framework');
+    assert.strictEqual(readTestArgs({ _: ['test'], scope: 'brand' }, 'target', []).scope, 'brand');
+  });
+
+  test('every prefix word, bare or with a path, is refused by name, naming --scope', () => {
+    for (const word of PREFIX_WORDS) {
+      for (const token of [`${word}:`, `${word}:routes/general`]) {
+        const { refused } = readTestArgs({ _: ['test', token] }, 'target', []);
+        assert.ok(refused !== null && refused.includes(`${word}:`), `${token} is refused by name: ${refused}`);
+        assert.ok(refused.includes('--scope'), `${token}: the refusal names --scope: ${refused}`);
+      }
+    }
+  });
+
+  test('every gone runner flag is refused by name with the new flag set', () => {
+    for (const [flag, value] of GONE) {
+      const argv = parseArgv(['test', value === true ? `--${flag}` : `--${flag}=${value}`, 'test/x.test.js'], { booleans: GONE_SWITCHES });
+      assert.deepStrictEqual(argv._, ['test', 'test/x.test.js'], `--${flag} took no path as its value`);
+
+      const { refused } = readTestArgs(argv, 'target', []);
+      assert.ok(refused !== null && refused.includes(`--${flag}`), `--${flag} is refused by name: ${refused}`);
+      for (const each of NEW_FLAGS) assert.ok(refused.includes(each), `the --${flag} refusal names ${each}: ${refused}`);
+    }
+  });
+
+  test('an unknown --scope is refused naming brand, framework and all', () => {
+    const { refused } = readTestArgs({ _: ['test'], scope: 'other' }, 'target', []);
+
+    assert.ok(refused !== null && refused.includes('--scope'), refused);
+    for (const scope of ['brand', 'framework', 'all']) assert.ok(refused.includes(scope), `the refusal names ${scope}: ${refused}`);
+  });
+
+  test('a bare --filter, or one with no text, is refused by name rather than read as a filter', () => {
+    for (const filter of [true, '']) {
+      const { refused, filter: read } = readTestArgs({ _: ['test'], filter }, 'target', []);
+      assert.ok(refused !== null && refused.includes('--filter'), refused);
+      assert.strictEqual(read, null);
+    }
+  });
+
+  test('at a brand root, a bare --target, or one naming no target, is refused by name like an empty --filter', () => {
+    for (const target of [true, '', ' , ']) {
+      const { refused } = readTestArgs({ _: ['test'], target }, 'root', null);
+      assert.ok(refused !== null && refused.includes('--target with no names'), `${JSON.stringify(target)}: ${refused}`);
+    }
+  });
+
+  test('--target in a target or a package\'s own run is refused by name, saying it picks targets at the brand root', () => {
+    for (const place of ['target', 'package']) {
+      const { refused } = readTestArgs({ _: ['test'], target: 'web' }, place, []);
+      assert.ok(refused !== null && refused.includes('--target'), `${place}: ${refused}`);
+      assert.ok(refused.includes('brand root'), `${place}: the refusal says where --target picks: ${refused}`);
+    }
+  });
+
+  test('--scope in a framework package\'s own run is refused by name, whatever its value, and read in a target', () => {
+    for (const scope of ['brand', 'framework', 'all', 'other']) {
+      const { refused } = readTestArgs({ _: ['test'], scope }, 'package', []);
+      assert.ok(refused !== null && refused.includes('--scope') && refused.includes('own test/'), `${scope}: ${refused}`);
+    }
+    assert.strictEqual(readTestArgs({ _: ['test'], scope: 'all' }, 'target', []).refused, null);
+  });
+
+  test('a --lane the verb does not declare is refused naming the declared lanes, a declared one is read, and a brand root hands every lane on', () => {
+    assert.strictEqual(readTestArgs({ _: ['test'], lane: 'stripe-lvie' }, 'target', ['stripe-live']).refused, 'Unknown lane "stripe-lvie" (lanes: stripe-live)');
+    assert.strictEqual(readTestArgs({ _: ['test'], lane: 'stripe-live' }, 'package', []).refused, 'Unknown lane "stripe-live" (lanes: none declared)');
+    assert.strictEqual(readTestArgs({ _: ['test'], lane: 'stripe-live' }, 'target', ['stripe-live']).refused, null);
+    assert.strictEqual(readTestArgs({ _: ['test'], lane: 'nonexistent' }, 'root', null).refused, null);
+  });
+
+  test('lanes that are neither a list nor null are a caller\'s bug, thrown', () => {
+    assert.throws(() => readTestArgs({ _: ['test'] }, 'target'), /lanes/);
+    assert.throws(() => readTestArgs({ _: ['test'] }, 'target', 'stripe-live'), /lanes/);
+  });
+
+  test('a place that is no root, target or package is a caller\'s bug, thrown', () => {
+    assert.throws(() => readTestArgs({ _: ['test'] }), /place/);
+    assert.throws(() => readTestArgs({ _: ['test'] }, 'brand'), /place/);
+  });
+});
 
 describe('scope', () => {
-  test('no targets in consumer context → project only', () => {
-    const scope = parseTestScope([]);
-    assert.deepStrictEqual(scope.sources, ['project']);
-    assert.deepStrictEqual(scope.filters, { framework: [], project: [] });
-    assert.deepStrictEqual(scope.invalid, []);
-  });
-
-  test('no targets in framework self context → framework only', () => {
-    const scope = parseTestScope([], { selfTest: true });
-    assert.deepStrictEqual(scope.sources, ['framework']);
-  });
-
-  test('bare path binds to project source', () => {
-    const scope = parseTestScope(['pages/pricing']);
-    assert.deepStrictEqual(scope.sources, ['project']);
-    assert.deepStrictEqual(scope.filters.project, ['pages/pricing']);
-    assert.deepStrictEqual(scope.filters.framework, []);
-  });
-
-  test('framework:/omega:/mgr: select the framework suite', () => {
-    for (const prefix of ['framework', 'omega', 'mgr']) {
-      const scope = parseTestScope([`${prefix}:`]);
-      assert.deepStrictEqual(scope.sources, ['framework'], prefix);
-    }
-  });
-
-  test('per-framework alias (backend:, em:) via frameworkAliases', () => {
-    const scope = parseTestScope(['backend:routes/'], { frameworkAliases: ['backend'] });
-    assert.deepStrictEqual(scope.sources, ['framework']);
-    assert.deepStrictEqual(scope.filters.framework, ['routes/']);
-  });
-
-  test('project:/brand: are explicit project aliases', () => {
-    for (const prefix of ['project', 'brand']) {
-      const scope = parseTestScope([`${prefix}:auth/`]);
-      assert.deepStrictEqual(scope.sources, ['project'], prefix);
-      assert.deepStrictEqual(scope.filters.project, ['auth/'], prefix);
-    }
-  });
-
-  test('full: selects both sources, path applies to both', () => {
-    const bare = parseTestScope(['full:']);
-    assert.deepStrictEqual(bare.sources, ['framework', 'project']);
-
-    const scoped = parseTestScope(['full:auth']);
-    assert.deepStrictEqual(scoped.filters.framework, ['auth']);
-    assert.deepStrictEqual(scoped.filters.project, ['auth']);
-  });
-
-  test('mixed targets union sources with per-source filters', () => {
-    const scope = parseTestScope(['framework:admin/', 'checkout'], { frameworkAliases: ['backend'] });
-    assert.deepStrictEqual(scope.sources, ['framework', 'project']);
-    assert.deepStrictEqual(scope.filters.framework, ['admin/']);
-    assert.deepStrictEqual(scope.filters.project, ['checkout']);
-  });
-
-  test('unknown prefix is reported invalid, not silently dropped', () => {
-    const scope = parseTestScope(['framwork:oops']);
-    assert.deepStrictEqual(scope.invalid, ['framwork:oops']);
-    // Falls back to the consumer default rather than matching nothing.
-    assert.deepStrictEqual(scope.sources, ['project']);
-  });
-
-  test('windows-style path with drive colon is not treated as a prefix', () => {
-    // `C:` would match `<word>:` — the prefix grammar is lowercase-only, so
-    // an uppercase drive letter stays a bare path.
-    const scope = parseTestScope(['C:/tests/x']);
-    assert.deepStrictEqual(scope.sources, ['project']);
-    assert.deepStrictEqual(scope.filters.project, ['C:/tests/x']);
-  });
-
-  test('frameworkIds: each target framework answers its row\'s id, a package no row names answers none', () => {
-    const { frameworkIds } = require('../src/test/scope.js');
-    const { TARGET_TYPE_ROWS } = require('@omega.js/config/target-types');
-
-    for (const row of TARGET_TYPE_ROWS.filter((entry) => entry.framework)) {
-      assert.deepStrictEqual(frameworkIds(row.framework), [row.id], row.framework);
-    }
-    assert.deepStrictEqual(frameworkIds('@omega.js/manager'), []);
-    assert.deepStrictEqual(frameworkIds('@omega.js/nope'), []);
-  });
-
-  test('a path filter means the run asked for files BY NAME (#814)', () => {
-    // The no-match rule keys off this: a named path that selects nothing is a
-    // typo, while a bare run (or a bare prefix) asked for a source, not a file.
-    assert.strictEqual(isPathTargeted(parseTestScope(['build/config'])), true);
-    assert.strictEqual(isPathTargeted(parseTestScope(['project:build/config'])), true);
-    assert.strictEqual(isPathTargeted(parseTestScope(['desktop:build/config'], { frameworkAliases: ['desktop'] })), true);
-    assert.strictEqual(isPathTargeted(parseTestScope(['full:build/config'])), true);
-
-    assert.strictEqual(isPathTargeted(parseTestScope([])), false);
-    assert.strictEqual(isPathTargeted(parseTestScope(['project:'])), false);
-    assert.strictEqual(isPathTargeted(parseTestScope(['mgr:'])), false);
-    assert.strictEqual(isPathTargeted(parseTestScope(['full:'])), false);
-  });
-
   test('the no-match line is one sentence naming the target (#814)', () => {
     assert.strictEqual(noMatchMessage('renderer/does-not-exist'), 'No test file matches "renderer/does-not-exist".');
-    assert.strictEqual(noMatchMessage('desktop:build/typo'), 'No test file matches "desktop:build/typo".');
   });
 
   test('a no-match exits 1 alone and with a distinct code inside a brand-root fan-out (#814)', () => {

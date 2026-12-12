@@ -2,10 +2,10 @@
 // context imports its own ready-made instance from its subpath instead:
 //   import omega from '@omega.js/extension/background'
 //   import omega from '@omega.js/extension/popup'
-const package = require('../package.json');
+const { PACKAGE_JSON } = require('./utils/package-root.js');
 
 module.exports = {
-  version: package.version,
+  version: PACKAGE_JSON.version,
   build:   require('./build.js'),
 
   // Load a package from @omega.js/extension's own module context, the door a consumer

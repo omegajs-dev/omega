@@ -27,7 +27,7 @@ const { describe, test, mkTmp, captureConsole } = require('@omega.js/web/test');
 const {
   CONFIG_SECTIONS, PAGE_OVERRIDE_SECTIONS, SITE_FACT_KEYS, RANDOM_ID_ASSIGN_IDIOM,
   templateReads, randomIdReads, assignsRandomId,
-} = require('../src/config-sections.js');
+} = require('../dist/config-sections.js');
 const { buildSite, BARE } = require('./lib/build.js');
 
 const { WEB } = require('./lib/web-target.js');

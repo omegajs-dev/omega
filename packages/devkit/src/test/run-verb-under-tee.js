@@ -9,8 +9,8 @@
 const path = require('path');
 const fs = require('fs');
 const { makeTempDir } = require('../temp-dir.js');
-const Module = require('module');
 const attachLogFile = require('../attach-log-file.js');
+const { stubModule } = require('./stub-module.js');
 
 /**
  * @param {object} options
@@ -27,13 +27,7 @@ async function runTestVerbUnderOuterTee({ commands, prefix, positionals }) {
 
   // ensureTarget scaffolds a real target; the verb destructures it at load, so the
   // stub rides require.cache: the verb takes no ensureTarget of its own to pass in.
-  const ensurePath = require.resolve(path.join(commands, 'lib', 'ensure-target.js'));
-  const cachedEnsure = require.cache[ensurePath];
-  const stub = new Module(ensurePath);
-  stub.filename = ensurePath;
-  stub.loaded = true;
-  stub.exports = { ensureTarget: async () => {} };
-  require.cache[ensurePath] = stub;
+  const unstubEnsure = stubModule(path.join(commands, 'lib', 'ensure-target.js'), { ensureTarget: async () => {} });
   const verbPath = require.resolve(path.join(commands, 'test.js'));
   const cachedVerb = require.cache[verbPath];
   delete require.cache[verbPath];
@@ -64,8 +58,7 @@ async function runTestVerbUnderOuterTee({ commands, prefix, positionals }) {
     process.exitCode = prior.exitCode;
     process.chdir(prior.cwd);
     restoreTee();
-    if (cachedEnsure) require.cache[ensurePath] = cachedEnsure;
-    else delete require.cache[ensurePath];
+    unstubEnsure();
     if (cachedVerb) require.cache[verbPath] = cachedVerb;
     else delete require.cache[verbPath];
   }

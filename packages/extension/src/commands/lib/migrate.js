@@ -11,7 +11,7 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const version = require('wonderful-version');
 const { readProject } = require('./dependencies.js');
-const { name: FRAMEWORK } = require('../../../package.json');
+const { PACKAGE_JSON } = require('../../utils/package-root.js');
 
 // Old hook file name → its new nested path
 const HOOK_MIGRATIONS = [
@@ -31,7 +31,7 @@ function migrateTarget(targetDir, options = {}) {
   const result = { due: [], changed: [], errors: [] };
 
   const project = readProject(targetDir);
-  const installedVersion = project.devDependencies[FRAMEWORK] || project.dependencies[FRAMEWORK] || '0.0.0';
+  const installedVersion = project.devDependencies[PACKAGE_JSON.name] || project.dependencies[PACKAGE_JSON.name] || '0.0.0';
 
   // A linked consumer builds from THIS source, so there is nothing to migrate to
   if (installedVersion.startsWith('file:') || !version.is(installedVersion, '<=', '2.0.0')) {

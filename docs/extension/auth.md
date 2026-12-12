@@ -6,7 +6,7 @@ Browser extensions have multiple isolated JavaScript contexts (background SW, po
 
 **Background's `omega.auth` is the source of truth.** The page contexts compare their auth state with background's on load, and sync up if different. Sign-in/sign-out events are broadcast from background to everyone.
 
-Every context holds the account as one `User` (`@omega.js/account`), never null. A page context's `omega.auth.user` comes from @omega.js/client. Background's `omega.auth.user` is restored by the worker itself on boot (see [Worker-boot flow](#worker-boot-flow)), then built from the WHOLE account document the page contexts push on sync, so both sides read the same `user.plan`, `user.active` and `user.roles`.
+Every context holds the account as one `User` (`@omega.js/account`), never null. A page context's `omega.auth.user` comes from @omega.js/client. Background lands its own account whenever its own session signs in: restored by the worker on boot (see [Worker-boot flow](#worker-boot-flow)) or signed in from the website's `/token` redirect (see [Sign-in flow](#sign-in-flow)), with no page context open. It is then built from the WHOLE account document the page contexts push on sync, so both sides read the same `user.plan`, `user.active` and `user.roles`.
 
 This pattern avoids `chrome.storage` (no cross-context tokens on disk, no race conditions). Firebase persists session state in IndexedDB per-context.
 
@@ -40,9 +40,13 @@ background.js's tabs.onUpdated listener detects the brand-site URL + authToken p
   ↓
 background.js calls signInWithCustomToken(authToken)
   ↓
+background.js lands its account (GET /omega/user, as at worker boot); messages to
+background wait for it, so a background feature never reads the signed-in session as signed out
+  ↓
 background.js broadcasts `omega:signInWithToken` to all open contexts over the messenger
   ↓
-background.js closes the /token tab, reactivates original tab (using authSourceTabId)
+background.js closes the /token tab, reactivates original tab (using authSourceTabId);
+a tab the user already closed is logged, and never stops the other step
   ↓
 Open contexts receive the broadcast, signInWithCustomToken() locally
 ```
@@ -65,9 +69,9 @@ Signed out → nothing to land
 The held messages reach their handlers, which read the restored omega.auth.user
 ```
 
-Firebase persistence is the source, not `chrome.storage`: it is the session background already signs into, and no account document is kept on disk outside it. A document fetch that fails or takes longer than 10 seconds (offline, the API down) lands the signed-in identity alone, the way @omega.js/client degrades a failed account read; the next page-context sync pushes the full document. A brand without `cloud.config` has no session to restore, and its messages are released at once.
+Firebase persistence is the source, not `chrome.storage`: it is the session background already signs into, and no account document is kept on disk outside it. One function lands the account for the boot restore and the `/token` sign-in alike. A document fetch that fails or takes longer than 10 seconds (offline, the API down) lands the signed-in identity alone, the way @omega.js/client degrades a failed account read; the next page-context sync pushes the full document. A brand without `cloud.config` has no session to restore, and its messages are released at once.
 
-The monorepo's root extension auth lane (`npm run test:e2e-extension`) proves the flow against the real emulator: a signed-in worker saves a note, Chrome stops it, and a `notes:count` from an extension page with no omega context wakes it and gets the signed-in count.
+The monorepo's root extension auth suite ([test/e2e/extension-auth.serial.test.js](../../test/e2e/extension-auth.serial.test.js), in root `npm test`) proves the flow against the real emulator: a signed-in worker saves a note, Chrome stops it, and a `notes:count` from an extension page with no omega context wakes it and gets the signed-in count.
 
 ## Context-load flow
 

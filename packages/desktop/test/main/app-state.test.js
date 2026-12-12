@@ -1,0 +1,208 @@
+// Main-process tests for lib/app-state.js: storage-backed launch flags + crash sentinel.
+//
+// The harness already booted omega once, which incremented launchCount and seeded
+// state. We test by calling appState.reset() then re-initializing with crafted
+// storage state to simulate first-launch / repeat-launch / crash-recovery / upgrade.
+
+const assert = require('node:assert/strict');
+const { describe, inApp } = require('@omega.js/desktop/test');
+
+const STORAGE_KEY = 'appState';
+
+describe('app-state (main)', () => {
+  inApp('main', ({ test, after, steps, omega }) => {
+    const step = steps();
+    after(async () => {
+      // Restore a sane state for any later suites that look at appState.
+      omega.appState.reset();
+      // Mark _initialized=false so we can re-init cleanly.
+      omega.appState._initialized = false;
+      await omega.appState.initialize(omega);
+    });
+
+    test('initialize ran during boot', step(() => {
+      return omega.appState._initialized;
+    }), (value) => assert.strictEqual(value, true));
+
+    test('first launch: flags + counters seeded correctly', step(async () => {
+      omega.appState.reset();
+      omega.appState._initialized = false;
+      await omega.appState.initialize(omega);
+
+      return {
+        firstLaunch: omega.appState.isFirstLaunch(),
+        launchCount: omega.appState.getLaunchCount(),
+        installedAtIsDate: omega.appState.getInstalledAt() instanceof Date,
+        lastLaunchAt: omega.appState.getLastLaunchAt(),
+        recovered: omega.appState.recoveredFromCrash(),
+      };
+    }), ({ firstLaunch, launchCount, installedAtIsDate, lastLaunchAt, recovered }) => {
+      assert.strictEqual(firstLaunch, true);
+      assert.strictEqual(launchCount, 1);
+      assert.ok(installedAtIsDate);
+      assert.strictEqual(lastLaunchAt, null);
+      assert.strictEqual(recovered, false);
+    });
+
+    test('second launch: not first, count incremented, lastLaunchAt populated', step(async () => {
+      omega.appState.reset();
+      omega.appState._initialized = false;
+      await omega.appState.initialize(omega);
+
+      // Simulate a graceful quit from the first launch.
+      const after1 = omega.storage.get(STORAGE_KEY);
+      after1.sentinel  = false;
+      after1.lastQuitAt = Date.now();
+      omega.storage.set(STORAGE_KEY, after1);
+
+      // Boot again.
+      omega.appState._initialized = false;
+      await omega.appState.initialize(omega);
+
+      return {
+        firstLaunch: omega.appState.isFirstLaunch(),
+        launchCount: omega.appState.getLaunchCount(),
+        lastLaunchAtIsDate: omega.appState.getLastLaunchAt() instanceof Date,
+        recovered: omega.appState.recoveredFromCrash(),
+      };
+    }), ({ firstLaunch, launchCount, lastLaunchAtIsDate, recovered }) => {
+      assert.strictEqual(firstLaunch, false);
+      assert.strictEqual(launchCount, 2);
+      assert.ok(lastLaunchAtIsDate);
+      assert.strictEqual(recovered, false);
+    });
+
+    test('crash detection: previous launch left sentinel and no quit timestamp', step(async () => {
+      // Seed storage with a "we were running and never gracefully quit" state.
+      omega.storage.set(STORAGE_KEY, {
+        installedAt:  Date.now() - 10000,
+        launchCount:  3,
+        lastLaunchAt: Date.now() - 1000,
+        lastQuitAt:   null,                 // never quit gracefully
+        sentinel:     true,                 // was running
+        version:      '1.0.0',
+      });
+
+      omega.appState._initialized = false;
+      await omega.appState.initialize(omega);
+
+      return { recovered: omega.appState.recoveredFromCrash(), launchCount: omega.appState.getLaunchCount() };
+    }), ({ recovered, launchCount }) => {
+      assert.strictEqual(recovered, true);
+      assert.strictEqual(launchCount, 4);
+    });
+
+    test('graceful quit: sentinel cleared on next boot, no crash flag', step(async () => {
+      omega.storage.set(STORAGE_KEY, {
+        installedAt:  Date.now() - 10000,
+        launchCount:  5,
+        lastLaunchAt: Date.now() - 1000,
+        lastQuitAt:   Date.now() - 500,    // graceful quit happened
+        sentinel:     false,
+        version:      '1.0.0',
+      });
+
+      omega.appState._initialized = false;
+      await omega.appState.initialize(omega);
+
+      return { recovered: omega.appState.recoveredFromCrash(), launchCount: omega.appState.getLaunchCount() };
+    }), ({ recovered, launchCount }) => {
+      assert.strictEqual(recovered, false);
+      assert.strictEqual(launchCount, 6);
+    });
+
+    test('version upgrade: previousVersion populated when version changes', step(async () => {
+      omega.storage.set(STORAGE_KEY, {
+        installedAt:  Date.now() - 10000,
+        launchCount:  10,
+        lastLaunchAt: Date.now() - 1000,
+        lastQuitAt:   Date.now() - 500,
+        sentinel:     false,
+        version:      '0.9.0',     // previous version
+      });
+
+      // Force the omega instance's reported version to differ.
+      const origConfig = omega.config.app;
+      omega.config.app = { ...origConfig, version: '1.0.0' };
+
+      try {
+        omega.appState._initialized = false;
+        await omega.appState.initialize(omega);
+
+        return {
+          version: omega.appState.getVersion(),
+          previousVersion: omega.appState.getPreviousVersion(),
+          upgraded: omega.appState.wasUpgraded(),
+        };
+      } finally {
+        omega.config.app = origConfig;
+      }
+    }), ({ version, previousVersion, upgraded }) => {
+      assert.strictEqual(version, '1.0.0');
+      assert.strictEqual(previousVersion, '0.9.0');
+      assert.strictEqual(upgraded, true);
+    });
+
+    test('no version change: wasUpgraded false, previousVersion preserved', step(async () => {
+      // Seed with a previousVersion that should NOT be overwritten when version doesn't change.
+      omega.storage.set(STORAGE_KEY, {
+        installedAt:     Date.now() - 10000,
+        launchCount:     20,
+        lastLaunchAt:    Date.now() - 1000,
+        lastQuitAt:      Date.now() - 500,
+        sentinel:        false,
+        version:         '1.0.0',
+        previousVersion: '0.9.0',
+      });
+
+      const origConfig = omega.config.app;
+      omega.config.app = { ...origConfig, version: '1.0.0' };
+
+      try {
+        omega.appState._initialized = false;
+        await omega.appState.initialize(omega);
+
+        return { upgraded: omega.appState.wasUpgraded(), previousVersion: omega.appState.getPreviousVersion() };
+      } finally {
+        omega.config.app = origConfig;
+      }
+    }), ({ upgraded, previousVersion }) => {
+      assert.strictEqual(upgraded, false);
+      // Should preserve the historical previousVersion rather than nuking it.
+      assert.strictEqual(previousVersion, '0.9.0');
+    });
+
+    test('launchedFromDeepLink: defaults false, set/cleared via setter', step(() => {
+      const initial = omega.appState.launchedFromDeepLink();
+      omega.appState.setLaunchedFromDeepLink(true);
+      const set = omega.appState.launchedFromDeepLink();
+      omega.appState.setLaunchedFromDeepLink(false);
+      return { initial, set, cleared: omega.appState.launchedFromDeepLink() };
+    }), ({ initial, set, cleared }) => {
+      assert.strictEqual(initial, false);
+      assert.strictEqual(set, true);
+      assert.strictEqual(cleared, false);
+    });
+
+    test('launchedAtLogin returns a boolean', step(() => {
+      return typeof omega.appState.launchedAtLogin();
+    }), (value) => assert.strictEqual(value, 'boolean'));
+
+    test('getLastQuitAt reads live storage (returns null when sentinel is active)', step(async () => {
+      omega.appState.reset();
+      omega.appState._initialized = false;
+      await omega.appState.initialize(omega);
+      // After init, sentinel=true and lastQuitAt=null.
+      return omega.appState.getLastQuitAt();
+    }), (value) => assert.strictEqual(value, null));
+
+    test('reset() wipes persisted state', step(() => {
+      const before = omega.storage.has(STORAGE_KEY);
+      omega.appState.reset();
+      return { before, after: omega.storage.has(STORAGE_KEY) };
+    }), ({ before, after: afterReset }) => {
+      assert.strictEqual(before, true);
+      assert.strictEqual(afterReset, false);
+    });
+  });
+});

@@ -823,7 +823,7 @@ describe('omega-bin', () => {
       await run({
         hostName: '@omega.js/web',
         hostRun: () => { throw new Error('the host never runs at the monorepo root'); },
-        argv: ['test', '--target=extension,backend', 'framework:'],
+        argv: ['test', '--target=extension,backend', 'test/build'],
         spawn: (command, args, options) => { calls.push({ command, args, options }); return { status: 0 }; },
       });
     } finally {
@@ -831,8 +831,8 @@ describe('omega-bin', () => {
     }
 
     assert.deepStrictEqual(calls.map((call) => call.args), [
-      [path.join(root, 'packages', 'backend', 'dist', 'cli-run.js'), 'test', 'framework:'],
-      [path.join(root, 'packages', 'extension', 'dist', 'cli-run.js'), 'test', 'framework:'],
+      [path.join(root, 'packages', 'backend', 'dist', 'cli-run.js'), 'test', 'test/build'],
+      [path.join(root, 'packages', 'extension', 'dist', 'cli-run.js'), 'test', 'test/build'],
     ], 'backend before extension (the registry order), each through its own CLI file, never the dispatcher');
     assert.strictEqual(calls[0].command, process.execPath);
     assert.strictEqual(calls[0].options.cwd, path.join(root, 'packages', 'backend'));

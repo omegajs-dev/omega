@@ -1,15 +1,14 @@
 /**
- * Monorepo-surface log tee (#197 spec item 4) — the one place that says where a
- * root surface's log file lives and attaches the devkit tee to it.
+ * Monorepo-surface log tee: the one place that says where a root surface's log
+ * file lives and attaches the devkit tee to it.
  *
- * Every root surface (`scripts/lane.js` per lane, `scripts/watch-all.js`) writes
- * its FULL output to `.temp/logs/<label>.log`: the terminal keeps its colors,
- * the file gets ANSI-stripped lines, and a new launch truncates the old file
- * (the ruled retention — no history kept). Grep the file instead of re-running
- * the surface.
+ * A root surface (`scripts/watch-all.js`) writes its FULL output to
+ * `.temp/logs/<label>.log`: the terminal keeps its colors, the file gets
+ * ANSI-stripped lines, and a new launch truncates the old file (no history
+ * kept). Grep the file instead of re-running the surface.
  *
- * A label may carry characters a filesystem dislikes (`test:packages`), so it
- * maps to a safe, predictable name: `test-packages.log`.
+ * A label may carry characters a filesystem dislikes (`release:check`), so it
+ * maps to a safe, predictable name: `release-check.log`.
  */
 
 // Libraries

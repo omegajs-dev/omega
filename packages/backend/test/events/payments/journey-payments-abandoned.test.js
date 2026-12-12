@@ -20,7 +20,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test, emulator, assertSuccess, steps, waitTimedOut } = require('@omega.js/backend/test');
+const { describe, test, emulator, assertSuccess, steps, happensWithin } = require('@omega.js/backend/test');
 const PERSONA = 'journey-payments-abandoned';
 
 describe('Payment journey: an abandoned checkout leaves a pending intent and nothing else', () => {
@@ -75,11 +75,9 @@ describe('Payment journey: an abandoned checkout leaves a pending intent and not
     const { firestore } = await emulator();
 
     // A fired webhook's pipeline writes its order seconds after the checkout, so the window outlasts that
-    await assert.rejects(
-      t.waitFor(async () => assert.ok(await firestore.exists(`payments-orders/${state.orderId}`), 'an order was minted'), { timeout: 10000, interval: 200 }),
-      waitTimedOut,
-      'An order is a record of a purchase, and an abandoned checkout made none',
-    );
+    const minted = await happensWithin(t, async () => assert.ok(await firestore.exists(`payments-orders/${state.orderId}`), 'no order yet'), { timeout: 10000, interval: 200 });
+
+    assert.strictEqual(minted, false, 'An order is a record of a purchase, and an abandoned checkout made none');
   }));
 
   test('the-account-is-exactly-as-it-was', step(async () => {
@@ -102,10 +100,8 @@ describe('Payment journey: an abandoned checkout leaves a pending intent and not
     // The persona is this suite's own, so any webhook it owns came from this checkout.
     const owned = async () => (await firestore.collection('payments-webhooks').where('owner', '==', state.uid).get()).docs.map(d => d.id);
 
-    await assert.rejects(
-      t.waitFor(async () => assert.notDeepStrictEqual(await owned(), [], 'a webhook was recorded'), { timeout: 3000, interval: 200 }),
-      waitTimedOut,
-      'An abandoned checkout produces no provider event at all',
-    );
+    const recorded = await happensWithin(t, async () => assert.notDeepStrictEqual(await owned(), [], 'no webhook yet'), { timeout: 3000, interval: 200 });
+
+    assert.strictEqual(recorded, false, 'An abandoned checkout produces no provider event at all');
   }));
 });

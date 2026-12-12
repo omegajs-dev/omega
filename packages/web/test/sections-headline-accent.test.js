@@ -13,10 +13,10 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
-const { registerLiquid } = require('@omega.js/template-kit');
-const { resolveFontAwesomeRoots } = require('@omega.js/devkit/icons');
+const { registerLiquid } = require('../dist/vendor/template-kit/index.js');
+const { resolveFontAwesomeRoots } = require('../dist/vendor/devkit/icons.js');
 
-const { registerSectionTags } = require('../src/sections.js');
+const { registerSectionTags } = require('../dist/sections.js');
 
 const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
 const CORE_ICONS = path.join(CORE_DIR, 'icons');

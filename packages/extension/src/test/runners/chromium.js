@@ -1,173 +1,78 @@
 /**
- * The `background` and `view` drivers: one headless Chrome on the harness
- * extension, shared while both rows are live. Each suite travels as ONE payload
- * (devkit's run-case.js and expect.js inlined, the suite's bodies spliced in as
- * literal functions), evaluated in the live service worker or a harness page,
- * and every case event comes back as one envelope console line (devkit's test/events.js).
+ * The Chrome half of an extension `inApp` call: one headless Chrome per call
+ * (`inChrome`), the harness extension for the `background` and `view` layers,
+ * and the two places a payload runs, the live service worker (`inWorker`) and
+ * a page (`inPage`). The payload is devkit's `appPayload` text, evaluated once
+ * by CDP (an MV3 worker and an extension page refuse every runtime compile);
+ * each case event comes back as one console line, handed to the kit.
  */
 
-const path = require('path');
 const fs = require('fs');
+const path = require('path');
 const chalk = require('chalk').default;
-const { serializeSuite, specKey } = require('@omega.js/devkit/test/serialize');
-const { EVENT_PREFIX, parseEventLine, reportEvery, createEventTracker } = require('@omega.js/devkit/test/events');
+const { EVENT_PREFIX } = require('workkit-core/test');
+const { appPayload, skipEvery } = require('@omega.js/devkit/test/in-app');
 const { evaluateHeld } = require('@omega.js/devkit/test/page-call');
 const { closeChrome } = require('@omega.js/devkit/test/browser');
 const { attachLiveWorker, whileWorkerLive, consoleText, SW_LIVE_TIMEOUT_MS } = require('./service-worker.js');
 const { loadPuppeteer, launchChrome, waitForTarget, evaluationError } = require('./helpers.js');
 
-// The two engine files a payload inlines; both stand alone, with no `require` call.
-const RUN_CASE_SRC = fs.readFileSync(require.resolve('@omega.js/devkit/test/run-case'), 'utf8');
-const EXPECT_SRC = fs.readFileSync(require.resolve('@omega.js/devkit/test/expect'), 'utf8');
-
-const HARNESS_DIR = path.join(__dirname, '..', 'harness', 'extension');
-
-const literal = (value) => (value === undefined ? 'undefined' : JSON.stringify(value));
-// A body spliced in as a literal function: an MV3 worker refuses every runtime compile (`eval`, `new Function`).
-const fnLiteral = (source) => (source === undefined ? 'undefined' : `async (ctx) => {\n${source}\n}`);
-
 /**
- * The script one suite runs as inside a worker or a page: devkit's engine
- * inlined, the suite rebuilt with its bodies as literals, `runSuite` reporting
- * each case event as one console line.
- * @param {object} suite - A normalized suite.
- * @param {{layer: string}} options - `background` (no extras) or a page layer (`ctx.page` is `window`).
- * @returns {string} The payload, an expression resolving once the suite has run.
+ * The expression that runs one `inApp` function where it is evaluated: the
+ * payload called with the layer's helpers and a writer of one console line per event.
+ * @param {string} source - The `fn` the call took, as text.
+ * @param {string} handed - The helpers' object, as an expression of the app's realm.
+ * @returns {string} An expression resolving once every case has reported.
  */
-function suitePayload(suite, { layer }) {
-  const data = serializeSuite(suite);
-  const cases = data.cases.map((caseDef) => `    {
-      id: ${literal(caseDef.id)},
-      name: ${literal(caseDef.name)},
-      timeout: ${literal(caseDef.timeout)},
-      skip: ${literal(caseDef.skip)},
-      run: ${fnLiteral(caseDef.runSource)},
-      cleanup: ${fnLiteral(caseDef.cleanupSource)},
-    },`).join('\n');
-
-  return `(async function () {
-  'use strict';
-  const { runSuite } = (function (module) {
-${RUN_CASE_SRC}
-    return module.exports;
-  })({ exports: {} });
-  const expect = (function (module) {
-${EXPECT_SRC}
-    return module.exports;
-  })({ exports: {} });
-
-  const suite = {
-    file: ${literal(data.file)},
-    description: ${literal(data.description)},
-    layer: ${literal(layer)},
-    type: ${literal(data.type)},
-    stopOnFailure: ${literal(data.stopOnFailure)},
-    timeout: ${literal(data.timeout)},
-    skip: ${literal(data.skip)},
-    setup: ${fnLiteral(data.setupSource)},
-    cleanup: ${fnLiteral(data.cleanupSource)},
-    cases: [
-${cases}
-    ],
-  };
-
-  await runSuite(suite, {
-    expect,
-    extras: ${layer === 'background' ? '{}' : '{ page: window }'},
-    report: (event) => console.log(${JSON.stringify(EVENT_PREFIX)} + JSON.stringify(event)),
-  });
-})()`;
+function appRun(source, handed) {
+  return `${appPayload(source)}(${handed}, (line) => console.log(line))`;
 }
 
 /**
- * Run one suite in the app: its case events go to `report`, any other console
- * line to stdout. A load or harness failure fails every case not yet reported,
- * and so does a malformed envelope line once the suite has run.
- * @param {object} suite - A normalized suite.
- * @param {{layer: string, report: Function, evaluate: Function}} options - `evaluate(payload, onLine)` runs the payload where the suite belongs.
- * @returns {Promise<void>}
+ * A console line from the app: an event goes to the kit, any other line to
+ * stdout as it comes, tagged with where it came from.
+ * @param {(line: string) => void} onLine - The kit's.
+ * @returns {(text: string, source: string) => void}
  */
-async function runAppSuite(suite, { layer, report, evaluate }) {
-  const events = createEventTracker(report);
-  const onLine = (text, source) => {
-    const event = parseEventLine(text);
-    if (event) events.onEvent(event);
+function consoleTo(onLine) {
+  return (text, source) => {
+    if (text.startsWith(EVENT_PREFIX)) onLine(text);
     else process.stdout.write(chalk.gray(`      [${source}] ${text}\n`));
   };
-  const failure = await evaluate(suitePayload(suite, { layer }), onLine).then(() => null, (e) => e);
-  events.settle(suite.cases, failure);
 }
 
 /**
- * An evaluator on the extension's live service worker, attached afresh per suite:
- * the worker a previous suite ran in may have been stopped or restarted since.
- * @param {object} browser - Puppeteer Browser.
- * @param {string} extId - The extension id.
- * @returns {Function} `evaluate(payload, onLine)`.
+ * Run <run> on a Chrome of its own, closed once it settles. With no puppeteer
+ * installed every case reports skipped, as it does with a `skip` reason.
+ * @param {{cases: Array<{id: string, name: string}>, onLine: Function, skip?: string, launch: (puppeteer: object) => Promise<{browser: object}>, run: (launched: object) => Promise<void>}} options
+ * @returns {Promise<void>}
  */
-function inWorker(browser, extId) {
-  return async (payload, onLine) => {
-    const session = await attachLiveWorker(browser, extId, SW_LIVE_TIMEOUT_MS);
-    const onConsole = (evt) => onLine(consoleText(evt.args), `sw:${evt.type}`);
-    session.on('Runtime.consoleAPICalled', onConsole);
-    // One crash race for the suite, run by every command: a crashed worker answers
-    // nothing more, so a command sent after the crash (the handle's release) fails at once.
-    let suiteDone;
-    const crashed = whileWorkerLive(session, extId, new Promise((resolve) => { suiteDone = resolve; }));
-    const send = (method, params) => Promise.race([session.send(method, params), crashed]);
-    try {
-      // Enabling replays the worker's stored console lines, earlier suites' events included.
-      await send('Runtime.discardConsoleEntries');
-      await send('Runtime.enable');
-      const { exceptionDetails } = await evaluateHeld(send, { expression: payload });
-      if (exceptionDetails) throw evaluationError(exceptionDetails);
-    } finally {
-      suiteDone();
-      session.off('Runtime.consoleAPICalled', onConsole);
-      // A worker that died mid-suite takes its session with it.
-      await session.detach().catch(() => {});
-    }
-  };
-}
-
-/**
- * An evaluator on a fresh page at `url`, closed once the suite has run.
- * @param {object} browser - Puppeteer Browser.
- * @param {string} url - The page to open.
- * @returns {Function} `evaluate(payload, onLine)`.
- */
-function inPage(browser, url) {
-  return async (payload, onLine) => {
-    const page = await browser.newPage();
-    const onConsole = (msg) => onLine(msg.text(), `page:${msg.type()}`);
-    page.on('console', onConsole);
-    try {
-      await page.goto(url, { waitUntil: 'domcontentloaded' });
-      // A session with no context named evaluates in the top frame's main world, as page.evaluate does.
-      const session = await page.createCDPSession();
-      try {
-        const { exceptionDetails } = await evaluateHeld((method, params) => session.send(method, params), { expression: payload, userGesture: true });
-        if (exceptionDetails) throw evaluationError(exceptionDetails);
-      } finally {
-        // A page the browser already lost took its session with it.
-        await session.detach().catch(() => {});
-      }
-    } finally {
-      page.off('console', onConsole);
-      // A page the browser already lost has nothing left to close.
-      await page.close().catch(() => {});
-    }
-  };
-}
-
-// The one harness Chrome, held by every live chromium driver and closed by the last stop.
-let harness = null;
-
-async function launchHarness(puppeteer) {
-  if (!fs.existsSync(path.join(HARNESS_DIR, 'manifest.json'))) {
-    throw new Error(`the harness extension is not built at ${HARNESS_DIR}: run \`npm run prepare\` in @omega.js/extension`);
+async function inChrome({ cases, onLine, skip, launch, run }) {
+  const puppeteer = skip ? null : loadPuppeteer();
+  const reason = skip || (puppeteer ? null : 'puppeteer is not installed: the layer runs in Chrome');
+  if (reason) {
+    skipEvery(cases, onLine, reason);
+    return;
   }
-  const browser = await launchChrome(puppeteer, HARNESS_DIR);
+  const launched = await launch(puppeteer);
+  try {
+    await run(launched);
+  } finally {
+    await closeChrome(launched.browser);
+  }
+}
+
+/**
+ * Launch Chrome with the harness extension loaded, once its worker is up.
+ * @param {object} puppeteer - The puppeteer module.
+ * @param {string} dir - The harness extension's folder (the run's facts).
+ * @returns {Promise<{browser: object, extId: string}>}
+ */
+async function launchHarness(puppeteer, dir) {
+  if (!fs.existsSync(path.join(dir, 'manifest.json'))) {
+    throw new Error(`the harness extension is not built at ${dir}: run \`npm run prepare\` in @omega.js/extension`);
+  }
+  const browser = await launchChrome(puppeteer, dir);
   const swTarget = await waitForTarget(browser, (t) => t.type() === 'service_worker' && t.url().includes('background.js'), 5000);
   if (!swTarget) {
     await closeChrome(browser);
@@ -176,52 +81,65 @@ async function launchHarness(puppeteer) {
   return { browser, extId: swTarget.url().split('/')[2] };
 }
 
-function acquireHarness(puppeteer) {
-  if (!harness) {
-    const held = { users: 0, ready: launchHarness(puppeteer) };
-    held.ready.catch(() => { if (harness === held) harness = null; });
-    harness = held;
+/**
+ * Evaluate <expression> on the extension's live service worker, each console line to <onLine>.
+ * @param {object} browser - Puppeteer Browser.
+ * @param {string} extId - The extension id.
+ * @param {string} expression - What to evaluate.
+ * @param {(text: string, source: string) => void} onLine - Takes each console line.
+ * @returns {Promise<void>}
+ */
+async function inWorker(browser, extId, expression, onLine) {
+  const session = await attachLiveWorker(browser, extId, SW_LIVE_TIMEOUT_MS);
+  const onConsole = (evt) => onLine(consoleText(evt.args), `sw:${evt.type}`);
+  session.on('Runtime.consoleAPICalled', onConsole);
+  // One crash race for the run, raced by every command: a crashed worker answers
+  // nothing more, so a command sent after the crash (the handle's release) fails at once.
+  let runDone;
+  const crashed = whileWorkerLive(session, extId, new Promise((resolve) => { runDone = resolve; }));
+  const send = (method, params) => Promise.race([session.send(method, params), crashed]);
+  try {
+    // Enabling replays the worker's stored console lines, its start-up line included.
+    await send('Runtime.discardConsoleEntries');
+    await send('Runtime.enable');
+    const { exceptionDetails } = await evaluateHeld(send, { expression });
+    if (exceptionDetails) throw evaluationError(exceptionDetails);
+  } finally {
+    runDone();
+    session.off('Runtime.consoleAPICalled', onConsole);
+    // A worker that died mid-run takes its session with it.
+    await session.detach().catch(() => {});
   }
-  harness.users += 1;
-  return harness.ready;
-}
-
-async function releaseHarness() {
-  const held = harness;
-  held.users -= 1;
-  if (held.users > 0) return;
-  harness = null;
-  const { browser } = await held.ready;
-  await closeChrome(browser);
 }
 
 /**
- * The driver of one harness row: `background` runs each suite in the live
- * worker, `view` each in a fresh page at `<context || 'popup'>.html`.
- * @param {'background'|'view'} layer - The row.
- * @returns {{start: Function}} The driver.
+ * Evaluate <expression> on a fresh page at <url>, closed once it settles, each console line to <onLine>.
+ * @param {object} browser - Puppeteer Browser.
+ * @param {string} url - The page to open.
+ * @param {string} expression - What to evaluate.
+ * @param {(text: string, source: string) => void} onLine - Takes each console line.
+ * @returns {Promise<void>}
  */
-function chromiumDriver(layer) {
-  return {
-    async start({ suites, report }) {
-      const puppeteer = loadPuppeteer();
-      if (!puppeteer) {
-        reportEvery(suites.flatMap((suite) => suite.cases), report, { status: 'skip', reason: `puppeteer is not installed: the ${layer} layer runs in Chrome` });
-        return { finished: Promise.resolve(), stop: async () => {} };
-      }
-
-      const { browser, extId } = await acquireHarness(puppeteer);
-      const finished = (async () => {
-        for (const suite of suites) {
-          const evaluate = layer === 'background'
-            ? inWorker(browser, extId)
-            : inPage(browser, `chrome-extension://${extId}/${specKey(suite, 'context') || 'popup'}.html`);
-          await runAppSuite(suite, { layer, report, evaluate });
-        }
-      })();
-      return { finished, stop: releaseHarness };
-    },
-  };
+async function inPage(browser, url, expression, onLine) {
+  const page = await browser.newPage();
+  const onConsole = (msg) => onLine(msg.text(), `page:${msg.type()}`);
+  page.on('console', onConsole);
+  try {
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    // A session with no context named evaluates in the top frame's main world, as page.evaluate does.
+    const session = await page.createCDPSession();
+    try {
+      const { exceptionDetails } = await evaluateHeld((method, params) => session.send(method, params), { expression, userGesture: true });
+      if (exceptionDetails) throw evaluationError(exceptionDetails);
+    } finally {
+      // A page the browser already lost took its session with it.
+      await session.detach().catch(() => {});
+    }
+  } finally {
+    page.off('console', onConsole);
+    // A page the browser already lost has nothing left to close.
+    await page.close().catch(() => {});
+  }
 }
 
-module.exports = { chromiumDriver, suitePayload, runAppSuite, inPage, inWorker };
+module.exports = { appRun, consoleTo, inChrome, launchHarness, inWorker, inPage };

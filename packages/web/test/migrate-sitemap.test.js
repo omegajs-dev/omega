@@ -10,7 +10,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const yaml = require('js-yaml');
-const { applyRules } = require('../src/migrate/codemod.js');
+const { applyRules } = require('../dist/migrate/codemod.js');
 
 /** The frontmatter of a converted page, parsed (a duplicate key throws). */
 function frontmatterOf(text) {

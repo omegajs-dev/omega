@@ -7,7 +7,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { purgeZoneCache, apexOf } = require('../src/purge.js');
+const { purgeZoneCache, apexOf } = require('../dist/purge.js');
 
 /** Recording fetcher: scripted responses in call order. */
 function recorder(responses) {

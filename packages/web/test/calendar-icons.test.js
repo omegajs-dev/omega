@@ -13,61 +13,26 @@
  * the status style through the core's own STATUS_STYLES.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
-const fs = require('node:fs');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { entryModule } = require('./lib/entry-module.js');
 
 const CALENDAR_DIR = path.join(CORE_DIR, 'js', 'pages', 'admin', 'calendar');
 
-const BUNDLE_DIR = mkTmp('omega-calendar-icons-');
-const ENTRY = path.join(BUNDLE_DIR, 'entry.js');
-const BUNDLE = path.join(BUNDLE_DIR, 'calendar.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  // One entry over BOTH modules: the renderer's emit and the core's map are the
-  // two halves of one contract, so the test holds the real pair.
-  fs.writeFileSync(ENTRY, [
-    `export { default as CalendarRenderer } from ${JSON.stringify(path.join(CALENDAR_DIR, 'calendar-renderer.js'))};`,
-    `export { STATUS_STYLES } from ${JSON.stringify(path.join(CALENDAR_DIR, 'calendar-core.js'))};`,
-    '',
-  ].join('\n'));
-
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+// One entry over BOTH modules: the renderer's emit and the core's map are the
+// two halves of one contract, so the test holds the real pair.
+const ENTRY = entryModule(CALENDAR_DIR, [
+  `export { default as CalendarRenderer } from './calendar-renderer.js';`,
+  `export { STATUS_STYLES } from './calendar-core.js';`,
+].join('\n'));
 
 /** The renderer, over the DOM-shaped stubs its constructor reaches for. */
 async function makeRenderer(core) {
-  await bundleOnce();
-
   globalThis.document = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
   globalThis.ResizeObserver = class { observe() {} disconnect() {} };
-  globalThis.__omegaClient = { utilities: { escapeHTML: (value) => `${value}` } };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const calendar = require(BUNDLE);
+  const calendar = await loadModule(ENTRY, { omega: { utilities: { escapeHTML: (value) => `${value}` } } });
 
   return { renderer: new calendar.CalendarRenderer(core), STATUS_STYLES: calendar.STATUS_STYLES };
 }

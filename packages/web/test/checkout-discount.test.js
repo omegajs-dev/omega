@@ -18,60 +18,9 @@
  * would have rendered.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
-const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
-const { CORE_DIR } = require('./lib/web-target.js');
-
-const MODULES_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules');
-
-const BUNDLE_DIR = mkTmp('omega-checkout-discount-');
-const BUNDLE = path.join(BUNDLE_DIR, 'discount.cjs');
-
-let building = null;
-
-// One entry exporting both seams, so the REAL discount module and the REAL
-// state module it mutates stay the same instance (a separate bundle each would
-// hand the test a second, unrelated `state`).
-function bundleOnce() {
-  building ||= esbuild.build({
-    stdin: {
-      contents: [
-        `export { applyDiscountCode } from './discount.js';`,
-        `export { state, buildBindingsState } from './state.js';`,
-      ].join('\n'),
-      resolveDir: MODULES_DIR,
-      loader: 'js',
-    },
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^wonderful-fetch$/ }, () => {
-          return { path: 'fetch', namespace: 'wonderful-fetch-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'wonderful-fetch-stub' }, () => {
-          return { contents: 'export default (...args) => globalThis.__wonderfulFetch(...args);' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const { describe, test, loadModule } = require('@omega.js/web/test');
+const { User } = require('../dist/vendor/account/index.js');
+const { DISCOUNT_ENTRY, DISCOUNT_STUBS } = require('./lib/discount-entry.js');
 
 // The plan the summary prices against: $100 a year, the state's default cycle.
 const PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
@@ -91,12 +40,10 @@ const TRIAL_PRODUCT = { ...PRODUCT, trial: { days: 14 } };
  * @param {object} [options] - `trialEligible`, the flag the trial routes read
  */
 async function applyCode(code, answer, product = PRODUCT, { trialEligible = false } = {}) {
-  await bundleOnce();
-
   const calls = [];
 
   globalThis.window = { location: { search: '' } };
-  globalThis.__omegaClient = {
+  const omega = {
     getApiUrl: () => 'https://api.test',
     auth: { user: new User() },
   };
@@ -112,10 +59,7 @@ async function applyCode(code, answer, product = PRODUCT, { trialEligible = fals
     return { ok: true, status: 200, headers: {}, json: async () => answer };
   };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const bundle = require(BUNDLE);
+  const bundle = await loadModule(DISCOUNT_ENTRY, { omega }, { stubs: DISCOUNT_STUBS });
 
   bundle.state.product = product;
   bundle.state.trialEligible = trialEligible;

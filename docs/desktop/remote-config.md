@@ -115,4 +115,4 @@ Skips the fetch + the polling timer entirely. `get()` returns `undefined`.
 
 ## Tests
 
-- `src/test/suites/main/remote-config.test.js` — URL derivation from brand.url, override URL, enabled=false short-circuit, dot-path lookup, on/off subscription, IPC handlers.
+- `test/main/remote-config.test.js`: URL derivation from brand.url, override URL, enabled=false short-circuit, dot-path lookup, on/off subscription, IPC handlers.

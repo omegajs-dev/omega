@@ -7,22 +7,21 @@
  * call is made.
  */
 
-const { defineCases } = require('@omega.js/extension/test');
+const assert = require('node:assert/strict');
+const { test, extension, callPage } = require('@omega.js/extension/test');
 
-module.exports = defineCases({
-  layer: 'boot',
-  timeout: 45000,
-  description: 'the packaged background answers notes:count over the messenger',
-  run: async (ctx) => {
-    // Any extension page can reach the worker: ask from the popup, the way it asks
-    await ctx.page.goto(ctx.extension.popupUrl, { waitUntil: 'domcontentloaded' });
+test('the packaged background answers notes:count over the messenger', async () => {
+  const { popupUrl, page } = await extension();
+  const tab = await page();
 
-    const answer = await ctx.callPage(() => chrome.runtime.sendMessage({
-      sender: 'popup',
-      destination: 'background',
-      command: 'notes:count',
-    }));
+  // Any extension page can reach the worker: ask from the popup, the way it asks
+  await tab.goto(popupUrl, { waitUntil: 'domcontentloaded' });
 
-    ctx.expect(answer).toEqual({ ok: true, count: 0 });
-  },
+  const answer = await callPage(tab, () => chrome.runtime.sendMessage({
+    sender: 'popup',
+    destination: 'background',
+    command: 'notes:count',
+  }));
+
+  assert.deepStrictEqual(answer, { ok: true, count: 0 });
 });

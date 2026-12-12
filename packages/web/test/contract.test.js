@@ -46,7 +46,7 @@ describe('contract', () => {
     // is the showcase of each theme's RESOLVED library (its own sections' entry
     // pages, plus a frame page per demo variant), derived from the collector so
     // a new theme-only section moves both sides together.
-    const { buildSectionLibrary } = require('../src/sections.js');
+    const { buildSectionLibrary } = require('../dist/sections.js');
     const libSize = (...layers) => {
       const library = buildSectionLibrary({
         baseDirs: layers.map((layer) => path.join(THEMES_DIR, layer)),

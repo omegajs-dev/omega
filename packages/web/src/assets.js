@@ -67,6 +67,7 @@ const { checkThemeVocabulary } = require('./theme-vocabulary.js');
 const { readFontMetricsFile, systemFontMetrics } = require('./font-metrics.js');
 const { readEntryOutputs } = require('./entry-outputs.js');
 const { consumerAliasPlugin } = require('./consumer-aliases.js');
+const { PACKAGE_ROOT } = require('./utils/package-root.js');
 
 // Variables
 const logger = new Logger('assets');
@@ -83,10 +84,6 @@ function isPageEntry(rel) {
   if (base === 'index.js' || base === 'index.scss') return true;
   return rel.split('/').length <= 3; // 'pages' + up to 2 segments
 }
-
-// The framework's own installation root (src/ in the monorepo, dist/ in a
-// published install — both sit one level under the package root).
-const FRAMEWORK_ROOT = path.resolve(__dirname, '..');
 
 function pageKey(rel) {
   return rel.replace(/^pages\//, '').replace(/\.(js|scss)$/, '');
@@ -270,7 +267,7 @@ async function buildAssets(options) {
       keyBySpecifier.set(firstPaintJs, ['firstPaint']);
     }
 
-    const bootRuntime = path.resolve(FRAMEWORK_ROOT, 'runtime', 'boot.js');
+    const bootRuntime = path.resolve(PACKAGE_ROOT, 'runtime', 'boot.js');
 
     const bootPlugin = {
       name: 'omega-boot',
@@ -374,7 +371,7 @@ async function buildAssets(options) {
     // boot plugin and entry shape live here. `omega dev` rebuilds one-shot from
     // its own source watcher: always mode 'build', with dev as the OUTPUT rule.
     const result = await bundle({
-      frameworkRoot: FRAMEWORK_ROOT,
+      frameworkRoot: PACKAGE_ROOT,
       entries: entryPoints,
       dev: Boolean(options.dev),
       // ESM + splitting is load-bearing: shared modules (the web runtime

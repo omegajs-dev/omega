@@ -1,12 +1,19 @@
 /**
- * What every desktop app-row driver does with the Electron child it spawns:
- * resolve the binary, read the child's envelope lines back into case events,
- * pass its other output through, wait for its end, and end it on `stop()`.
+ * What every desktop app launch does with the Electron child it spawns: resolve
+ * the binary, hand each kit event line it prints to the caller, pass its other
+ * output through to stderr, end it with this process, and wait for its end.
+ * `driveApp` is the whole of one `inApp` launch, under an idle budget.
  */
 
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
 const chalk = require('chalk').default;
-const { parseEventLine } = require('@omega.js/devkit/test/events');
 const { isCI } = require('@omega.js/devkit/ci');
+
+// Every kit event line starts with it: workkit-core's EVENT_PREFIX, spelled here
+// so an Electron process that requires this file (an e2e app) never loads the kit.
+const EVENT_PREFIX = '__WORKKIT_TEST__';
 
 const NO_ELECTRON_REASON = 'Electron is not installed in this project';
 
@@ -18,6 +25,9 @@ const STDERR_TAIL = 20;
 
 // How long a dead child's pipes get to deliver their last lines before its end counts.
 const DRAIN_GRACE_MS = 1000;
+
+// How long a launched app may print no case event before it is ended.
+const DEFAULT_IDLE_MS = 60000;
 
 /**
  * The Electron binary, resolved the way Node resolves from `root` (hoisted installs included).
@@ -44,14 +54,42 @@ function electronArgs(entry, { env = process.env, platform = process.platform } 
 }
 
 /**
- * Read a child's output: each envelope line on stdout is `onEvent(event)`, and
- * every other line, stdout and stderr alike, passes through to stdout; the last
- * stderr lines are kept for a crash report.
+ * The environment every app child gets: `testing`, the one environment input,
+ * and never `ELECTRON_RUN_AS_NODE`, which would make Electron a plain Node.
+ * @param {object} [extra] - Variables over this process's.
+ * @returns {object} The env.
+ */
+function appEnv(extra = {}) {
+  const env = { ...process.env, OMEGA_ENVIRONMENT: 'testing', ...extra };
+  delete env.ELECTRON_RUN_AS_NODE;
+  return env;
+}
+
+/**
+ * Spawn an app child with piped output, ended when this process exits: a file
+ * process the kit ends never leaves its app behind.
+ * @param {{bin: string, entry: string, cwd: string, env: object}} options - The binary, the app it loads, its cwd and env.
+ * @returns {object} The child.
+ */
+function spawnApp({ bin, entry, cwd, env }) {
+  const child = spawn(bin, electronArgs(entry, { env }), { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const onExit = () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  };
+  process.once('exit', onExit);
+  child.once('exit', () => process.removeListener('exit', onExit));
+  return child;
+}
+
+/**
+ * Read a child's output: each kit event line on stdout is `onLine(line)`, every
+ * other line, stdout and stderr alike, passes through to stderr (a suite's stdout
+ * is its runner's); the last stderr lines are kept for a crash report.
  * @param {object} child - A spawned child with piped stdout and stderr.
- * @param {Function} onEvent - Called with each case event.
+ * @param {(line: string) => void} onLine - Called with each event line.
  * @returns {{tail: Function, detach: Function}} `tail()` is the last stderr lines; `detach()` stops reading.
  */
-function readChildOutput(child, onEvent) {
+function readChildOutput(child, onLine) {
   let buffer = '';
   const stderrLines = [];
 
@@ -61,15 +99,14 @@ function readChildOutput(child, onEvent) {
     while ((nl = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, nl);
       buffer = buffer.slice(nl + 1);
-      const event = parseEventLine(line);
-      if (event) onEvent(event);
-      else if (line.trim().length > 0) process.stdout.write(chalk.gray(`      ${line}\n`));
+      if (line.startsWith(EVENT_PREFIX)) onLine(line);
+      else if (line.trim().length > 0) process.stderr.write(chalk.gray(`      ${line}\n`));
     }
   }
 
   function onStderr(chunk) {
     const lines = chunk.toString().split('\n').filter((line) => line.trim().length > 0);
-    lines.forEach((line) => process.stdout.write(chalk.gray(`      [stderr] ${line}\n`)));
+    lines.forEach((line) => process.stderr.write(chalk.gray(`      [stderr] ${line}\n`)));
     stderrLines.push(...lines);
     stderrLines.splice(0, Math.max(0, stderrLines.length - STDERR_TAIL));
   }
@@ -108,19 +145,19 @@ function childEnded(child) {
 
 /**
  * The error of a child that exited non-zero, quoting the tail of its stderr.
- * @param {string} layer - The layer the child ran.
+ * @param {string} label - What the child ran.
  * @param {{code: number|null, signal: string|null}} end - How it ended.
  * @param {string} tail - Its last stderr lines.
  * @returns {Error} The error.
  */
-function exitError(layer, { code, signal }, tail) {
+function exitError(label, { code, signal }, tail) {
   const how = signal ? `on ${signal}` : `with code ${code}`;
-  return new Error(`the ${layer} app exited ${how}${tail ? `:\n${tail}` : ''}`);
+  return new Error(`the ${label} app exited ${how}${tail ? `:\n${tail}` : ''}`);
 }
 
 /**
  * End a child still running: polite first, then SIGKILL. The grace timer is
- * unref'd so it never holds the runner open on its own.
+ * unref'd so it never holds the process open on its own.
  * @param {object} child - A spawned child.
  * @param {number} killGraceMs - How long the polite end gets.
  * @returns {void}
@@ -133,4 +170,107 @@ function endChild(child, killGraceMs) {
   if (typeof grace.unref === 'function') grace.unref();
 }
 
-module.exports = { NO_ELECTRON_REASON, KILL_GRACE_MS, resolveElectron, electronArgs, readChildOutput, childEnded, exitError, endChild };
+/**
+ * The last non-empty line of a booted project's runtime log: where a blocked boot got to.
+ * @param {string} projectRoot - The project whose `logs/runtime.log` the app writes.
+ * @returns {string} The line, or what stands in for it.
+ */
+function lastRuntimeLogLine(projectRoot) {
+  let contents;
+  try {
+    contents = fs.readFileSync(path.join(projectRoot, 'logs', 'runtime.log'), 'utf8');
+  } catch (_) {
+    return '(no runtime.log)';
+  }
+  const lines = contents.split('\n').map((line) => line.trim()).filter(Boolean);
+  return lines.length > 0 ? lines[lines.length - 1] : '(runtime.log is empty)';
+}
+
+/**
+ * The `hint` of a launch run in <projectRoot>: an idle error names where the app got to.
+ * @param {string} projectRoot - The launch's cwd, whose `logs/runtime.log` the app writes.
+ * @returns {() => string} The hint.
+ */
+function runtimeLogHint(projectRoot) {
+  return () => `last runtime.log line: "${lastRuntimeLogLine(projectRoot)}"`;
+}
+
+/**
+ * The id an event line reports, or null for a line that is no event object.
+ * @param {string} line - A line starting with EVENT_PREFIX.
+ * @returns {string|null}
+ */
+function reportedId(line) {
+  try {
+    const event = JSON.parse(line.slice(EVENT_PREFIX.length));
+    return event !== null && typeof event === 'object' ? event.id ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Launch one app and hand `onLine` each event line it prints, until it ends.
+ * Every event line rearms the idle budget. A whole budget of silence ends the
+ * child: with one of `cases` still unreported it rejects, naming `hint()` when
+ * given; with every case reported it resolves on one gray line, since the silence
+ * fails nothing. A non-zero exit rejects quoting the child's last stderr lines;
+ * a clean exit resolves.
+ * @param {{bin: string, entry: string, cwd: string, env: object, onLine: Function, label: string, cases: Array<{id: string}>, idleMs?: number, hint?: Function}} options
+ * @returns {Promise<void>}
+ */
+function driveApp({ bin, entry, cwd, env, onLine, label, cases, idleMs = DEFAULT_IDLE_MS, hint = null }) {
+  return new Promise((resolve, reject) => {
+    const child = spawnApp({ bin, entry, cwd, env });
+    const reported = new Set();
+    let timer = null;
+    let settled = false;
+    const settle = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      output.detach();
+      fn(value);
+    };
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        endChild(child, KILL_GRACE_MS);
+        if (cases.every(({ id }) => reported.has(id))) {
+          process.stderr.write(chalk.gray(`      the ${label} app went idle after its last report; ending it\n`));
+          settle(resolve);
+          return;
+        }
+        const where = hint ? `; ${hint()}` : '';
+        settle(reject, new Error(`the ${label} app printed no case event for ${Math.round(idleMs / 1000)}s${where}`));
+      }, idleMs);
+    };
+    const output = readChildOutput(child, (line) => {
+      arm();
+      reported.add(reportedId(line));
+      onLine(line);
+    });
+    child.once('exit', () => clearTimeout(timer));
+    childEnded(child).then((end) => {
+      if (end.code !== 0) settle(reject, exitError(label, end, output.tail()));
+      else settle(resolve);
+    }, (error) => settle(reject, error));
+    arm();
+  });
+}
+
+/**
+ * The idle budget of one launch: OMEGA_TEST_BOOT_TIMEOUT_MS when set, else 60s,
+ * and never less than the longest case limit the launch runs.
+ * @param {Array<{timeout?: number}>} [cases] - The cases the launch runs.
+ * @returns {number} Milliseconds.
+ */
+function idleBudget(cases = []) {
+  const override = Number(process.env.OMEGA_TEST_BOOT_TIMEOUT_MS);
+  const base = Number.isFinite(override) && override > 0 ? override : DEFAULT_IDLE_MS;
+  return Math.max(base, ...cases.map((item) => item.timeout || 0));
+}
+
+module.exports = {
+  EVENT_PREFIX, NO_ELECTRON_REASON, KILL_GRACE_MS, resolveElectron, electronArgs, appEnv, spawnApp, readChildOutput, childEnded, exitError, endChild, lastRuntimeLogLine, runtimeLogHint, driveApp, idleBudget,
+};

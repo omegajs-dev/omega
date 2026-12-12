@@ -23,7 +23,7 @@ Mirrored across all four OMEGA frameworks — same ID means the same check every
 | ID | Sev | Scope | Check |
 |----|-----|-------|-------|
 | U-01 | HIGH | B | Every feature has tests at EVERY layer it surfaces (build / background / view / boot) — never mocked, real harness only ([test-framework.md](test-framework.md)) |
-| U-02 | HIGH | B | Test hygiene — real-external-API tests gated behind `TEST_EXTENDED_MODE` in-source via `ctx.skip(...)` (not mocked); no tests that assert nothing ([test-framework.md](test-framework.md)) |
+| U-02 | HIGH | B | Test hygiene: real-external-API tests gated behind `TEST_EXTENDED_MODE` in-source via `t.skip(...)` (not mocked); no tests that assert nothing ([test-framework.md](test-framework.md)) |
 | U-03 | CRIT | B | XSS: inline `omega.utilities.escapeHTML(value)` at EVERY DOM sink, `sanitizeURL(url)` at executable URL sinks, zero local escape helpers ([xss-prevention.md](xss-prevention.md)) |
 | U-04 | HIGH | B | @omega.js/client owns Firebase: no direct `firebase` imports anywhere; `omega.auth` / `omega.firestore` ([common-mistakes.md](common-mistakes.md)) |
 | U-05 | HIGH | C | Bundled code imports a framework dependency bare (the bundler's framework-deps hook resolves it); a `hooks/` file either declares the package in the consumer `package.json` or loads it through `extension.require(name)` after `import extension from '@omega.js/extension'` ([common-mistakes.md](common-mistakes.md), [the framework guide](index.md) §Dependency Resolution) |
@@ -57,7 +57,7 @@ Only when auditing the @omega.js/extension repo itself. Mirrored across the four
 | F-01 | MED | Sister parity — mirrored sections (config shapes, test contract, guide skeleton, shared env/test conventions) in sync with UJM / @omega.js/backend / EM; deviations are deliberate and documented |
 | F-02 | HIGH | Consumer-shipped defaults in sync — what `ensureTarget()` scaffolds (`src/defaults/` via `FILE_MAP`, every verb) matches current conventions and docs ([defaults.md](defaults.md)) |
 | F-03 | MED | Docs completeness — every `docs/extension/*.md` indexed in the framework guide; every subsystem has a doc; no "(planned)" links for things that have shipped |
-| F-04 | HIGH | `npx omega test mgr:` green before treating the audit as complete |
+| F-04 | HIGH | `npm test` in `packages/extension` green before treating the audit as complete |
 
 ## See also
 

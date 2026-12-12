@@ -17,65 +17,23 @@
  * the loop runs for real here at full speed rather than being simulated.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { entryModule } = require('./lib/entry-module.js');
 
 const MODULES_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'confirmation', 'modules');
 
-const BUNDLE_DIR = mkTmp('omega-confirmation-verify-');
-const BUNDLE = path.join(BUNDLE_DIR, 'verify.cjs');
-
-let building = null;
-
-// Bundle one browser entry through the two aliases the app build resolves.
-function bundleEntry({ contents, resolveDir, outfile }) {
-  return esbuild.build({
-    stdin: {
-      contents,
-      resolveDir,
-      loader: 'js',
-    },
-    outfile,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-}
-
 // One entry exporting both seams, so the REAL verify module and the REAL state
 // module it reports against stay the same instance.
-function bundleOnce() {
-  building ||= bundleEntry({
-    contents: [
-      `export { verifyPurchase, purchaseLanded, isVerifiable, initialStatus } from './verify.js';`,
-      `export { state, buildBindingsState } from './state.js';`,
-    ].join('\n'),
-    resolveDir: MODULES_DIR,
-    outfile: BUNDLE,
-  });
-
-  return building;
-}
+const ENTRY = entryModule(MODULES_DIR, [
+  `export { verifyPurchase, purchaseLanded, isVerifiable, initialStatus } from './verify.js';`,
+  `export { state, buildBindingsState } from './state.js';`,
+].join('\n'));
 
 // The REAL User, the class the client builds, so "does the account reflect the
 // purchase" is answered by the same getters here as in a browser.
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 
 // The shopper the page reads for: every doc read is built into a User for them.
 const IDENTITY = { uid: 'test-uid' };
@@ -87,39 +45,23 @@ const asUser = (document) => new User(document, IDENTITY);
  *   from: the plan the shopper walked in with, which must never answer the poll
  */
 async function loadModules({ signedIn = {} } = {}) {
-  await bundleOnce();
-
-  globalThis.__omegaClient = {
-    auth: {
-      user: asUser(signedIn),
+  return loadModule(ENTRY, {
+    omega: {
+      auth: {
+        user: asUser(signedIn),
+      },
     },
-  };
-
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  return require(BUNDLE);
+  });
 }
 
 const PAGE_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'confirmation');
-const PAGE_BUNDLE = path.join(BUNDLE_DIR, 'page.cjs');
 
-let buildingPage = null;
-
-// The whole page module, so the ORDER of what it does — what it binds, when it
-// celebrates — is observable (Ian's QA, #232).
-function bundlePageOnce() {
-  buildingPage ||= bundleEntry({
-    contents: [
-      `export { default as initConfirmation } from './index.js';`,
-      `export { state } from './modules/state.js';`,
-    ].join('\n'),
-    resolveDir: PAGE_DIR,
-    outfile: PAGE_BUNDLE,
-  });
-
-  return buildingPage;
-}
+// The whole page module, so the ORDER of what it does (what it binds, when it
+// celebrates) is observable.
+const PAGE_ENTRY = entryModule(PAGE_DIR, [
+  `export { default as initConfirmation } from './index.js';`,
+  `export { state } from './modules/state.js';`,
+].join('\n'));
 
 /**
  * Run the real page against a scripted account, recording every binding update
@@ -131,8 +73,6 @@ function bundlePageOnce() {
  * @returns {Promise<{events: Array, listens: number, reads: number}>}
  */
 async function runPage({ search, accounts }) {
-  await bundlePageOnce();
-
   const events = [];
   let listens = 0;
   let reads = 0;
@@ -140,7 +80,7 @@ async function runPage({ search, accounts }) {
   globalThis.window = { location: { search } };
   globalThis.document = { querySelectorAll: () => [] };
 
-  globalThis.__omegaClient = {
+  const omega = {
     dom: {
       ready: async () => {},
       loadScript: async () => {
@@ -168,8 +108,7 @@ async function runPage({ search, accounts }) {
     notifications: { subscribe: async () => {} },
   };
 
-  delete require.cache[require.resolve(PAGE_BUNDLE)];
-  const page = require(PAGE_BUNDLE);
+  const page = await loadModule(PAGE_ENTRY, { omega });
 
   await page.initConfirmation();
 

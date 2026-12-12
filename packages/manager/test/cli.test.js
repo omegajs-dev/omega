@@ -5,20 +5,12 @@
  * walk this brand?" is observable in-process without running anything.
  */
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole } = require('@omega.js/devkit/test');
-const path = require('node:path');
+const { describe, test, captureConsole, stubModule } = require('@omega.js/devkit/test');
 
-const managePath = require.resolve('../src/commands/manage.js');
 const manageCalls = [];
-require.cache[managePath] = {
-  id: managePath,
-  filename: managePath,
-  path: path.dirname(managePath),
-  loaded: true,
-  exports: async (options) => {
-    manageCalls.push(options);
-  },
-};
+stubModule(require.resolve('../src/commands/manage.js'), async (options) => {
+  manageCalls.push(options);
+});
 
 const Main = require('../src/cli.js');
 

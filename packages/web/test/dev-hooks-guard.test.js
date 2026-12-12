@@ -28,20 +28,22 @@ const { WEB, CORE_DIR, THEMES_DIR, CLIENT_DIR } = require('./lib/web-target.js')
 
 // The client code a browser runs: web's own modules, the boot runtime every
 // generated bundle imports, the theme and section entries a page loads, plus
-// the shared runtime every framework embeds. Build output is not source and is
-// never scanned.
+// the shared runtime every framework embeds, as its package ships it. Web's
+// build output is not source and is never scanned.
 const SCAN_ROOTS = [
   path.join(CORE_DIR, 'js'),
   path.join(WEB, 'runtime'),
   THEMES_DIR,
-  path.join(CLIENT_DIR, 'src'),
+  path.join(CLIENT_DIR, 'dist'),
 ];
 
-// Vendored upstream trees sitting inside a scan root: Bootstrap's own source
-// and its Sass test harness are third-party code, not ours to rule on.
+// Vendored trees sitting inside a scan root: Bootstrap's own source and its
+// Sass test harness are third-party code, not ours to rule on, and the
+// client's vendored internals are not the client's own modules.
 const SCAN_EXCLUDES = [
   path.join(THEMES_DIR, 'bootstrap', 'js'),
   path.join(THEMES_DIR, 'bootstrap', 'scss'),
+  path.join(CLIENT_DIR, 'dist', 'vendor'),
 ];
 
 // Every `_dev_*` hook that may exist, and the palette control that offers it.
@@ -68,7 +70,7 @@ const DEV_HOOKS = {
 // the pattern this guard rejects: a capability you can only reach by knowing
 // its name.
 const ALLOWED_GLOBALS = {
-  Sentry: 'the vendor SDK\'s own documented global (client/src/modules/sentry.js)',
+  Sentry: 'the vendor SDK\'s own documented global (@omega.js/client/modules/sentry.js)',
   bootstrap: 'the vendor UMD bundle\'s own documented global, published by every theme entry and read in production (core/js/core/exit-popup.js)',
   adsbygoogle: 'AdSense\'s own queue, pushed the way Google documents it',
   // The consent-gated loader installs each provider's own documented globals
@@ -88,9 +90,9 @@ const ALLOWED_GLOBALS = {
   __OMEGA_REVERSING_SIGNUP: 'auth flow coordination across modules, production behaviour',
   __OMEGA_CUSTOM_TOKEN_SIGNIN: 'auth flow coordination across modules, production behaviour',
   // Kept deliberately (#342): the e2e flows lane reads `window._checkout.state`
-  // to assert the checkout bound the URL's product (test/e2e/flows.test.js). It
+  // to assert the checkout bound the URL's product (test/e2e/flows.serial.test.js). It
   // is a machine seam behind omega.isDevelopment(), not a console helper.
-  _checkout: 'the e2e flows lane\'s read seam, dev-gated (test/e2e/flows.test.js)',
+  _checkout: 'the e2e flows lane\'s read seam, dev-gated (test/e2e/flows.serial.test.js)',
 };
 
 // Modules that are themselves dev-only — nothing outside a `@dev-only` block

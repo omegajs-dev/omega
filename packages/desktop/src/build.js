@@ -12,6 +12,7 @@ const JSON5 = require('json5');
 const { force } = require('node-powertools');
 const { parseArgv } = require('@omega.js/devkit/argv');
 const { getEnvironment, isDevelopment, isProduction, isTesting, getVersion } = require('./utils/mode-helpers.js');
+const { PACKAGE_ROOT, PACKAGE_JSON } = require('./utils/package-root.js');
 
 // Logger: a named build logger
 function logger(name) {
@@ -162,12 +163,9 @@ function getConfig() {
 
 // package.json
 function getPackage(type) {
-  const basePath = type === 'project'
-    ? process.cwd()
-    : path.resolve(__dirname, '..');
+  if (type !== 'project') return PACKAGE_JSON;
 
-  const pkgPath = path.join(basePath, 'package.json');
-  const raw = jetpack.read(pkgPath);
+  const raw = jetpack.read(path.join(process.cwd(), 'package.json'));
 
   if (!raw) {
     return {};
@@ -180,7 +178,7 @@ function getPackage(type) {
 function getRootPath(type) {
   return type === 'project'
     ? process.cwd()
-    : path.resolve(__dirname, '..');
+    : PACKAGE_ROOT;
 }
 
 // Live reload port

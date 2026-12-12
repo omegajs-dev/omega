@@ -61,7 +61,7 @@ npx omega test
 - `OMEGA_TEST_BOOT_PROJECT=<path>` names another backend project to run against: the **bundled fixture project** (`dist/test/fixtures/firebase-project`, from [`src/test/fixtures/firebase-project/`](../../packages/backend/src/test/fixtures/firebase-project)), or a real consumer such as [`brands/playground-omega/targets/backend`](../../brands/playground-omega/targets/backend).
   - **Boot layer reference: [test-boot-layer.md](test-boot-layer.md).**
 - When the project is not on disk (an installed package has no sandbox brand beside it), the run stops before anything boots, naming `OMEGA_TEST_BOOT_PROJECT`.
-- A consumer run takes no framework suite but an opened [lane](#opt-in-lanes---lane)'s: a bare run is the target's own `test/`.
+- A consumer run takes no framework suite unless it asks: a bare run is the target's own `test/`, `--scope=framework` runs this package's shipped `test/` against the target (the lane folders left out), `--scope=all` both, and an opened [lane](#opt-in-lanes---lane) is the framework scope.
 
 #### The machine home
 
@@ -73,12 +73,12 @@ npx omega test
 
 ### The runner
 
-`omega test [paths] [--filter=<text>]` in a backend target ([src/cli/commands/test.js](../../packages/backend/src/cli/commands/test.js)), in order:
+`omega test [--scope=brand|framework|all] [--filter=<text>] [paths]` in a backend target ([src/cli/commands/test.js](../../packages/backend/src/cli/commands/test.js), with the stack in `test-stack.js`, the seed in `test-seed.js` and the package's own project in `test-self.js` beside it), in order:
 
-1. **It refuses a retired word or flag** by name and runs nothing: a scope word (`framework:`, `project:`, `brand:`, `full:`, `mgr:`, `omega:`, `backend:`), `--layer`, `--reporter`, `--isolation`, `--root`, `--log`, `--offline` or `--seed-campaigns`, and a `--filter` with no text (`kitArgs` in `@omega.js/devkit/test/run-kit`). The gone value-less flags (`GONE_SWITCHES` in `@omega.js/devkit/test/gone-flags`) stay declared value-less in the parse, so a path after one is never read as its value.
+1. **It refuses a retired word or flag** by name and runs nothing (`readTestArgs` in `@omega.js/devkit/test/scope`, [testing.md](../shared/testing.md#the-flags)): a prefix word (`framework:`, `project:`, `brand:`, `full:`, `mgr:`, `omega:`, `backend:`) naming `--scope`, `--layer`, `--reporter`, `--isolation`, `--root`, `--log`, `--offline` or `--seed-campaigns`, an unknown `--scope`, and a `--filter` with no text. A `--lane` with a `--scope` other than `framework` is refused too: a lane's suites are the framework's. The gone value-less flags (`GONE_SWITCHES` in `@omega.js/devkit/test/gone-flags`) stay declared value-less in the parse, so a path after one is never read as its value.
 2. **It names `testing`** for the run and tees it to `logs/test.log` ([Log Files](#log-files)); `--extended` sets `TEST_EXTENDED_MODE` and prints the warning lines.
 3. **The target checks**: `ensureTarget` scaffolds what a fresh target lacks, then the checks run, healing what they can and halting on what they cannot. The bundled fixture skips both.
-4. **The paths are checked before anything boots**, by the kit's own suite walk (`carriedPaths`, the check web's verb makes too): a path naming no suite prints `No test file matches "<path>".` and the run exits 1, so a typo costs a second rather than a whole stack.
+4. **The paths are checked before anything boots**, against each chosen scope's `test/` by the kit's own suite walk (`runScopes` in `@omega.js/devkit/test/run-kit`, the one entry every framework's verb runs through): a path naming no suite prints `No test file matches "<path>".` and the run exits 1, so a typo costs a second rather than a whole stack.
 5. **It stages `dist/`**, writes the [test-mode file](#extended-mode-test_extended_mode), reads the port map (a running emulator's published map wins) and loads the config.
    - A missing `config/omega.json5`, `cloud.config.projectId`, admin key, webhook key, `brand.id` or `brand.url` is one error line, and the run exits 1.
 6. **Boot or adopt**: it adopts a running emulator only when it proves to be this project's ([Project mismatch detection](#project-mismatch-detection)), else boots its own (Java and the Firebase CLI on the machine), and tears that one down when the run ends. A custom-server backend boots nothing.
@@ -89,10 +89,10 @@ npx omega test
    - the [connect trap](#the-connect-trap), then each `test/_init.js` `setup()` once ([below](#test_initjs--pre-test-lifecycle-hook)).
    - A custom-server backend skips the health check and the seeds.
 8. **The run facts**: the config (with the run's `apiUrl`, `emulatorPorts`, `projectDir`, `custom`, keys and `domain`), the seeded accounts and the hooks' accounts table, in one JSON file named by `OMEGA_TEST_RUN` (devkit's [src/test/run-facts.js](../../packages/devkit/src/test/run-facts.js)). [`emulator()`](#the-emulator-helpers) reads it in each suite.
-9. **The kit's runner**, `workkit test --pool=1 [paths] [--filter=<text>]`, through `runKit` from `@omega.js/devkit/test/run-kit` ([devkit/index.md](../devkit/index.md#test-modules-srctest)).
+9. **The kit's runner** over each chosen scope, brand first, `workkit test --pool=1 [paths] [--filter=<text>]`, through `runScopes` ([devkit/index.md](../devkit/index.md#test-modules-srctest)).
    - Its env is this process's with the run's over it: the resolved ports, the emulator hosts, `GCLOUD_PROJECT`, an opened lane's vars and `OMEGA_TEST_RUN`.
-   - It starts in the target root, or in the package root on a self-test or a lane run.
-   - In a consumer that package root is the install under the target's git-ignored `node_modules`, and `runKit` reads it as in no work tree, so the kit still finds its suites ([devkit/index.md](../devkit/index.md#test-modules-srctest)).
+   - The `brand` scope starts in the target root; the `framework` scope, a self-test and a lane run start in the package root, the target's root in `OMEGA_TEST_TARGET_ROOT`.
+   - In a consumer that package root is the install under the target's git-ignored `node_modules`, and `runScopes` reads it as in no work tree, so the kit still finds its suites ([devkit/index.md](../devkit/index.md#test-modules-srctest)).
 
 The verb's exit:
 
@@ -117,22 +117,23 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 
 ```bash
 npx omega test                                   # every suite under the target's test/
-npx omega test test/routes/marketing             # every suite under that folder
-npx omega test test/rules/user.test.js           # only that file
-npx omega test test/routes/user test/routes/admin   # several paths
+npx omega test routes/marketing                  # every suite under that folder
+npx omega test rules/user.test.js                # only that file
+npx omega test routes/user routes/admin          # several paths
 npx omega test --filter=owner-can-read           # only the cases whose name holds the text
+npx omega test --scope=framework rules           # @omega.js/backend's own rules suites, against this target
 
 # OMEGA_DEBUG=1 emits debug-level lines (full records, raw payloads) when diagnosing
 # Combine with extended mode for tests that hit real APIs (--extended sets the shared TEST_EXTENDED_MODE)
-npx omega test --extended test/routes/marketing/push-send.test.js
+npx omega test --extended routes/marketing/push-send.test.js
 ```
 
-- A path is a suite file or a folder, read from the target root as the kit reads it. A path naming no suite stops the run before anything boots: `No test file matches "<path>".`, exit 1 ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)).
-- A bare run is every suite the kit finds under the target; the framework's own suites run from the package ([Self-test](#self-test-the-packages-own-suites)).
+- A path is a suite file or a folder, read against each chosen scope's `test/` folder first, then the scope's root, so `routes` and `test/routes` name the same folder. A path naming no suite in any chosen scope stops the run before anything boots: `No test file matches "<path>".`, exit 1 ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)).
+- A bare run is every suite the kit finds under the target's `test/`; `--scope=framework` runs the package's shipped suites against the target, `--scope=all` both ([testing.md](../shared/testing.md#how-a-scope-runs)).
 - `--filter=<text>` runs only the cases whose name holds the text, and one that matches no case fails with the kit's `No case matches <text>`, exit 1.
 - Inside a brand-root fan-out the manager sets `OMEGA_TEST_FANOUT=1` on every forwarded run, and a miss is named to the brand instead of failing here ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)):
   - the target runs only the forwarded paths it carries and names the rest in the brand's unmatched file;
-  - carrying none, a filter that matches no case, and a scope word each answer the no-match exit 3.
+  - carrying none, and a filter that matches no case, each answer the no-match exit 3.
 
 ## Project mismatch detection
 
@@ -261,7 +262,7 @@ export default ({ config }) => ({
 
 Several routes/handlers skip external API calls (Beehiiv, Stripe webhooks, dispute handlers, marketing libraries) when `process.env.TEST_EXTENDED_MODE` is unset, so unit tests don't fire real webhook side effects. Transactional email is the one that no longer SKIPS: it is built, rendered and [captured](#testing-mode-email-capture--how-a-test-reads-what-was-sent) instead of delivered, which is what makes an email assertable offline ([#774](https://github.com/Omega-JS-Stack/omega/issues/774)). Set the flag (or pass `--extended`) to opt **in** to real delivery and the rest of those side effects for a full end-to-end run.
 
-**@omega.js/backend propagates the mode to BOTH spawned environments, the distinctive @omega.js/backend detail.** The mode reaches (1) the **kit's runner and every suite process** (`runKit` hands them this process's env, so `TEST_EXTENDED_MODE` carries through) AND (2) the **running emulator's function workers** (via the `.temp/test-mode.json` shared state file written pre-flight by `src/test/utils/test-mode-file.js`, allowlisted in `SYNCED_ENV_KEYS`). That's why a single `--extended` on the test command flips both the runner's in-source gates and the live emulator without restarting it.
+**@omega.js/backend propagates the mode to BOTH spawned environments, the distinctive @omega.js/backend detail.** The mode reaches (1) the **kit's runner and every suite process** (`runScopes` hands them this process's env, so `TEST_EXTENDED_MODE` carries through) AND (2) the **running emulator's function workers** (via the `.temp/test-mode.json` shared state file written pre-flight by `src/test/utils/test-mode-file.js`, allowlisted in `SYNCED_ENV_KEYS`). That's why a single `--extended` on the test command flips both the runner's in-source gates and the live emulator without restarting it.
 
 The marketing library gates at the SSOT level: `Marketing.add()`, `Marketing.sync()`, and `Marketing.remove()` each short-circuit with `if (ctx.isTesting() && !process.env.TEST_EXTENDED_MODE) return {}` before touching any provider. Callers (auth `onDelete`, webhook providers, contact-delete route) inherit the gate for free — do NOT rely on a per-caller guard for provider safety; add the gate to the library method itself when introducing a new provider-touching method.
 
@@ -346,7 +347,7 @@ The verb tees its whole run to `logs/test.log` at the target root: its setup lin
 A LANE is a suite that needs something the default run must never depend on: credentials, the network, an external CLI. It is off by default and stays off — `npx omega test --lane=<name>` is the only way in, and a lane that cannot satisfy its gate prints **one line** saying which condition failed and exits clean. A skipped lane is a normal outcome, not a failure.
 
 - Lanes are unreachable by anything else: the lane list's one home is `declaredLanes()` in `src/utils/test-lanes.js`, read from the package's `omega.testLanes` through devkit's `./test/declared-lanes`.
-- A name the framework does not declare is refused before any lane opens, `Unknown lane "<name>" (lanes: stripe-live)`, and exit 1: the refusal every framework's verb prints (devkit's `unknownLane`).
+- A name the framework does not declare is refused before the run tees, stages or boots, `Unknown lane "<name>" (lanes: stripe-live)`, and exit 1: the verb hands `declaredLanes()` to `readTestArgs`, whose refusal every framework's verb prints (devkit's `unknownLane`).
 - An opened lane names itself in `OMEGA_TEST_LANE` for the runner and every suite; its one home is `LANE_ENV` in the same module, and a suite reads it off the door (`const { LANE_ENV } = require('@omega.js/backend/test')`).
 - A lane's suites are the framework's, under `test/<lane>/`, so an opened lane starts the runner in the package with `test/<lane>` added to the paths, beside any typed ones.
   - In a consumer the package is the installed copy, and the kit's runner takes no path outside the folder it starts in, so a typed path into the target's own suites is refused before the target checks, so nothing is scaffolded or healed: one line naming the path to run in its own `omega test`, and exit 1.
@@ -651,7 +652,11 @@ after(async () => {
 
 | File | Purpose |
 |------|---------|
-| `src/cli/commands/test.js` | The verb: refusals, the path check, staging, boot or adopt, then the kit's runner |
+| `src/cli/commands/test.js` | The verb: refusals, the target checks, then `runScopes` with the stack as its once-per-run work |
+| `src/cli/commands/test-stack.js` | The verb's stack: staging, the config, an opened lane, boot or adopt |
+| `src/cli/commands/test-seed.js` | The verb's seed: the stack checked and seeded once, each chosen scope's `test/_init.js` setup |
+| `src/cli/commands/test-self.js` | The package's own run: the sandbox target or the bundled fixture project, wired up to boot |
+| `src/utils/package-root.js` | `PACKAGE_ROOT`: the package root, the framework scope's folder; `PACKAGE_JSON`: its manifest; `TEMPLATES_DIR`: its shipped `templates/` |
 | `src/cli/utils/test-run.js` | The once-per-run pre-flight in the verb's process: the env, the checks, the seed, the `test/_init.js` setups |
 | `src/cli/utils/emulator-adoption.js` | Adopt the running emulator, or boot this project's own |
 | `src/cli/utils/emulator-hosts.js` | `emulatorHostsEnv()`: one emulator host var per emulated service, from the resolved ports |

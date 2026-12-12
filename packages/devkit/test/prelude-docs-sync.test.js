@@ -15,28 +15,7 @@ const path = require('node:path');
 
 const docsSync = require('../src/preludes/docs-sync.js');
 const { PRELUDES } = require('../src/preludes/index.js');
-
-const DEVKIT = path.join(__dirname, '..');
-
-// A monorepo (docs/ + a manager package + the real devkit) and a brand whose
-// node_modules/@omega.js/manager links into it.
-function linkedBrand() {
-  const root = mkTmp('omega-docs-sync-');
-  const monorepo = path.join(root, 'omega');
-  const manager = path.join(monorepo, 'packages', 'manager');
-  fs.mkdirSync(path.join(monorepo, 'docs', 'shared'), { recursive: true });
-  fs.mkdirSync(manager, { recursive: true });
-  fs.writeFileSync(path.join(monorepo, 'package.json'), JSON.stringify({ name: 'omega' }));
-  fs.writeFileSync(path.join(manager, 'package.json'), JSON.stringify({ name: '@omega.js/manager' }));
-  fs.symlinkSync(DEVKIT, path.join(monorepo, 'packages', 'devkit'));
-  fs.writeFileSync(path.join(monorepo, 'docs', 'omega.md'), '# the map\n');
-  fs.writeFileSync(path.join(monorepo, 'docs', 'shared', 'config.md'), '# config\n');
-
-  const brand = path.join(root, 'brand');
-  fs.mkdirSync(path.join(brand, 'node_modules', '@omega.js'), { recursive: true });
-  fs.symlinkSync(manager, path.join(brand, 'node_modules', '@omega.js', 'manager'));
-  return { monorepo, manager, brand };
-}
+const { linkedBrand } = require('../src/test/linked-brand.js');
 
 describe('prelude-docs-sync', () => {
   test('docs-sync: it is on the boot list for every verb', () => {
@@ -45,7 +24,7 @@ describe('prelude-docs-sync', () => {
   });
 
   test('docs-sync: a linked manager is synced, and a re-run writes only what changed', () => {
-    const { monorepo, manager, brand } = linkedBrand();
+    const { monorepo, manager, brand } = linkedBrand('omega-docs-sync-');
     const lines = [];
     const log = (line) => lines.push(line);
 
@@ -65,7 +44,7 @@ describe('prelude-docs-sync', () => {
   });
 
   test('docs-sync: with no injected log, the sync line goes to stderr, never stdout', (t) => {
-    const { brand } = linkedBrand();
+    const { brand } = linkedBrand('omega-docs-sync-');
     const out = captureConsole(t, ['log']);
     const err = captureConsole(t, ['error']);
 

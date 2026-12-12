@@ -6,7 +6,7 @@
     "targets/*"
   ],
   "scripts": {
-    "test": "omega test --target=backend"
+    "test": "omega test"
   },
   "devDependencies": {
     "@omega.js/manager": "file:../../packages/manager"

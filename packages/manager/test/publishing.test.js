@@ -27,8 +27,7 @@ const { REQUIRES, SERVICE_ORDER, OPERATIONS, serviceInputs, serviceInputSpec } =
 const { run } = require('../src/services/publishing/index.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
-
-const DOWN = '\x1B[B';
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 const SHIP_KEYS = [
   'WIN_EV_TOKEN_PATH', 'WIN_CSC_KEY_PASSWORD',
@@ -330,7 +329,7 @@ describe('publishing', () => {
     try {
       await withShipEnv(EDGE_KEYS, async () => {
         const running = run(context(brandRoot, brandConfig));
-        await tty.answer('Set up now?', `${DOWN}\r`);                             // Skip for now: not yet
+        await tty.answer('Set up now?', `${DOWN_ARROW}\r`);                             // Skip for now: not yet
         const result = await running;
 
         assert.strictEqual(result.status, 'warned');

@@ -16,47 +16,16 @@
  * honest route into `loadSrcset`.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const ENTRY = path.join(CORE_DIR, 'js', 'core', 'lazy-loading.js');
 
-const BUNDLE = path.join(mkTmp('omega-lazy-srcset-'), 'lazy-loading.cjs');
-
 // The build stamp the runtime cache-buster appends, fixed so the expected
 // output is written out in full.
 const BUILD_TIME = 1699;
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /** The minimum <source> the srcset path touches; records what it was handed. */
 function makeSourceElement(lazyValue) {
@@ -83,11 +52,9 @@ function makeSourceElement(lazyValue) {
  * `data-lazy="@srcset …"` element on the page, and hand back its srcset.
  */
 async function rewriteSrcset(value) {
-  await bundleOnce();
-
   const element = makeSourceElement(`@srcset ${value}`);
 
-  globalThis.__omegaClient = {
+  const omega = {
     config: {
       buildTime: BUILD_TIME,
       lazyLoading: {
@@ -109,8 +76,7 @@ async function rewriteSrcset(value) {
   globalThis.window = { location: { href: 'https://brand.test/pricing' } };
   globalThis.document = { querySelectorAll: () => [element] };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  require(BUNDLE).default({ omega: globalThis.__omegaClient });
+  (await loadModule(ENTRY, { omega })).default({ omega });
 
   // The module starts inside omega.dom.ready(): let that microtask land.
   await delay(0);
@@ -167,7 +133,7 @@ describe('lazy-loading-srcset', () => {
   // CJS build-time, the other ESM browser code, and they must agree on what a
   // candidate is or the passes and the runtime cut markup differently.
   test('the browser grammar twin and the build-time original parse identically', () => {
-    const { mapSrcset: buildTime } = require('../src/srcset.js');
+    const { mapSrcset: buildTime } = require('../dist/srcset.js');
     const { mapSrcset: runtime } = require('../core/js/libs/srcset.js');
 
     const cases = [

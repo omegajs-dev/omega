@@ -13,7 +13,7 @@ The directory is a convention: every suite is plain Node, so keep each file in t
 |---|---|---|
 | `test/build/` | Plain Node | Config resolution and the built site in `dist/`: a page renders, carries the right content, links where it should |
 | `test/pages/` | Plain Node | Page modules (`src/assets/js/pages/`): one that imports framework code loads through `loadModule` from `@omega.js/web/test`, with the browser objects it touches passed in |
-| `<brandRoot>/test/e2e/` | A real browser against the real local stack | End-to-end: the brand's own browser lane, which `npx omega test` at the brand root runs after every target |
+| `<brandRoot>/test/e2e/` | A real browser against the real local stack | End-to-end: the brand's own browser lane, which `npx omega test` at the brand root runs before every target |
 
 `npx omega test` builds `dist/` before the suites run, so a suite reads it directly; run `npx omega build` first when calling `node <file>` on one suite. `test/_init.js`, an ES module whose default export is a factory (`export default ({ projectRoot }) => ({ setup })`), runs its `setup()` once before the runner starts, for a fixture a suite needs.
 

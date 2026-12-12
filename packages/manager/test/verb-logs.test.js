@@ -17,7 +17,7 @@
  * them — the behavior here is WHERE the tee opens, not what the fan-out does.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, stubModule } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -25,31 +25,17 @@ const { withoutCI } = require('@omega.js/devkit/test/without-ci');
 
 const WALK_MARKER = 'walking the fixture brand';
 
-const managePath = require.resolve('../src/manage.js');
-require.cache[managePath] = {
-  id: managePath,
-  filename: managePath,
-  path: path.dirname(managePath),
-  loaded: true,
-  exports: {
-    runManage: async () => {
-      console.log(WALK_MARKER);
-      return { hasErrors: false, results: {}, brand: {} };
-    },
+stubModule(require.resolve('../src/manage.js'), {
+  runManage: async () => {
+    console.log(WALK_MARKER);
+    return { hasErrors: false, results: {}, brand: {} };
   },
-};
+});
 
 // The per-target runner every fan-out ends in — stubbed so nothing spawns and
 // the only lines reaching the log are the fan-out's OWN (deploy-command.test.js
 // stubs the delivery lane the same way).
-const runCommandPath = require.resolve('../src/lib/run-command.js');
-require.cache[runCommandPath] = {
-  id: runCommandPath,
-  filename: runCommandPath,
-  path: path.dirname(runCommandPath),
-  loaded: true,
-  exports: { runCommand: async () => ({ success: true }) },
-};
+stubModule(require.resolve('../src/lib/run-command.js'), { runCommand: async () => ({ success: true }) });
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega (#677).

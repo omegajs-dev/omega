@@ -9,14 +9,13 @@
  * This is @omega.js/backend's equivalent of EM/BXM's defaults-scaffold build suites.
  */
 
-const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 
 const { scaffoldDefaults } = require('../../dist/utils/scaffold-defaults.js');
 const { DEFAULT_MARKER, CUSTOM_MARKER, sectionMarkers } = require('../../dist/utils/merge-line-files.js');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run } = require('@omega.js/backend/test');
+const { describe, test, writeLinkedTree, run } = require('@omega.js/backend/test');
 const { childEnv } = require('../runner/_backend-target.js');
 
 const { defaultMarker: MD_DEFAULT, customMarker: MD_CUSTOM } = sectionMarkers('README.md');
@@ -39,8 +38,9 @@ service firebase.storage {
 // The engine logs per-file by default; tests only want failures surfaced.
 const quiet = { log() {}, warn: console.warn, error: console.error };
 
-function makeTmp() {
-  return mkTmp('backend-defaults-');
+// A fresh scratch target, with `links` ({ name: path }) in its node_modules.
+function makeTmp(links = {}) {
+  return writeLinkedTree({}, 'backend-defaults-', links);
 }
 
 describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', () => {
@@ -139,10 +139,8 @@ describe('Defaults scaffold: devkit engine + real @omega.js/backend file map', (
   test('rules-posture-reads-a-commented-storage-deny-all-as-deny-all', async () => {
     // A note between the catch-all match and its allow is still the deny-all
     // default: the scaffolded posture suite, run on such a storage.rules, passes its storage case.
-    const tmp = makeTmp();
+    const tmp = makeTmp({ '@omega.js/backend': BACKEND });
     scaffoldDefaults({ outputDir: tmp, logger: quiet });
-    fs.mkdirSync(path.join(tmp, 'node_modules', '@omega.js'), { recursive: true });
-    fs.symlinkSync(BACKEND, path.join(tmp, 'node_modules', '@omega.js', 'backend'), 'dir');
     jetpack.write(path.join(tmp, 'storage.rules'), COMMENTED_DENY_ALL);
 
     const suite = path.join(tmp, 'test', 'unit', 'rules-posture.test.js');

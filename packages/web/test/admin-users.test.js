@@ -5,71 +5,29 @@
  *
  * The wrapper's snapshot exposes `exists()` as a FUNCTION, so a property read
  * is always truthy and a missing user used to come back as `{ id }` instead of
- * null. The page and the wrapper go through esbuild together (the harness
+ * null. The page and the wrapper load through loadModule together (the harness
  * security-session-devices.test.js established); only the Firebase SDK calls
  * under the wrapper are answered in memory.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
-const fs = require('node:fs');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { entryModule } = require('./lib/entry-module.js');
+const { FORM_MANAGER_STUB } = require('./lib/client-stubs.js');
 
 const USERS_PAGE = path.join(CORE_DIR, 'js', 'pages', 'admin', 'users', 'index.js');
 const FIRESTORE = require.resolve('@omega.js/client/modules/firestore.js');
 
-const BUNDLE_DIR = mkTmp('omega-admin-users-');
-const ENTRY = path.join(BUNDLE_DIR, 'entry.js');
-const BUNDLE = path.join(BUNDLE_DIR, 'admin-users.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  fs.writeFileSync(ENTRY, [
-    `export { fetchFullUser } from ${JSON.stringify(USERS_PAGE)};`,
-    `export { default as Firestore } from ${JSON.stringify(FIRESTORE)};`,
-    '',
-  ].join('\n'));
-
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return { contents: 'export class FormManager {}' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const ENTRY = entryModule(path.dirname(USERS_PAGE), [
+  `export { fetchFullUser } from './index.js';`,
+  `export { default as Firestore } from ${JSON.stringify(FIRESTORE)};`,
+].join('\n'));
 
 /** The page's fetchFullUser over the real wrapper, whose SDK answers from `docs`. */
 async function makeFetch(docs) {
-  await bundleOnce();
-
-  globalThis.__omegaClient = {};
-  delete require.cache[require.resolve(BUNDLE)];
-  const page = require(BUNDLE);
+  const omega = {};
+  const page = await loadModule(ENTRY, { omega }, { stubs: FORM_MANAGER_STUB });
 
   const firestore = new page.Firestore({});
   firestore._initialized = true;
@@ -82,7 +40,7 @@ async function makeFetch(docs) {
       data: () => docs[ref.path],
     }),
   };
-  globalThis.__omegaClient.firestore = firestore;
+  omega.firestore = firestore;
 
   return page.fetchFullUser;
 }

@@ -1,81 +1,78 @@
 /**
- * The `main` and `renderer` drivers: each row launches its own Electron on the
- * harness directory (harness/main-entry.js), hands it a spec file naming this
- * row's suites, and reports every envelope line the harness writes. `main`
- * names each suite file and its cases by id and name (the harness requires the file and
- * normalizes it the same way); `renderer` sends the suites serialized, since
- * their bodies run in a page.
+ * The `main` and `renderer` drives: each inApp call launches its own Electron on
+ * the harness directory (harness/main-entry.js) with a spec file naming the call,
+ * in the run's project root (the facts' `projectRoot`). `main` names the suite
+ * file, the call's number and the engine text, since the whole file loads in the
+ * app; `renderer` sends the payload, which runs in a hidden window. Both name the
+ * helpers the call is handed. `driveCall` is the launch every desktop layer drives.
  */
 
 const path = require('path');
-const os = require('os');
-const jetpack = require('fs-jetpack');
-const { spawn } = require('child_process');
-const { serializeSuite } = require('@omega.js/devkit/test/serialize');
-const { reportEvery, createEventTracker } = require('@omega.js/devkit/test/events');
+const { makeTempDir } = require('@omega.js/devkit/temp-dir');
+const { appPayload, appEngine, skipEvery } = require('@omega.js/devkit/test/in-app');
+const { readRunFacts } = require('@omega.js/devkit/test/run-facts');
 const {
-  NO_ELECTRON_REASON, KILL_GRACE_MS, resolveElectron, electronArgs, readChildOutput, childEnded, exitError, endChild,
+  NO_ELECTRON_REASON, resolveElectron, appEnv, driveApp, idleBudget, runtimeLogHint,
 } = require('./app-child.js');
 
 const HARNESS_DIR = path.join(__dirname, '..', 'harness');
 
-function specSuites(layer, suites) {
-  if (layer === 'main') {
-    return suites.map((suite) => ({ file: suite.file, cases: suite.cases.map(({ id, name }) => ({ id, name })) }));
+/**
+ * One inApp call's launch: every case skipped with `skip` when it is set, else
+ * `spec` written to a scratch `spec.json`, one app launched in `cwd` with the
+ * file's path at `specVar` in its env, under the idle budget, and the scratch
+ * folder removed however the launch ends.
+ * @param {{skip?: string, label: string, bin: string, entry: string, cwd: string, spec: object, specVar: string, env: object, cases: object[], onLine: Function}} call
+ * @returns {Promise<void>}
+ */
+async function driveCall({ skip, label, bin, entry, cwd, spec, specVar, env, cases, onLine }) {
+  if (skip) {
+    skipEvery(cases, onLine, skip);
+    return;
   }
-  return suites.map(serializeSuite);
+
+  const scratch = makeTempDir(`omega-desktop-${label}-`);
+  const specFile = scratch.path('spec.json');
+  scratch.write(specFile, spec);
+  try {
+    await driveApp({
+      bin,
+      entry,
+      cwd,
+      env: appEnv({ ...env, [specVar]: specFile }),
+      onLine,
+      label,
+      cases,
+      idleMs: idleBudget(cases),
+      hint: runtimeLogHint(cwd),
+    });
+  } finally {
+    scratch.remove();
+  }
 }
 
 /**
- * The driver of one harness row.
- * @param {'main'|'renderer'} layer - The row it drives.
- * @returns {{start: Function}} `start({ projectRoot, suites, report })` resolves `{ finished, stop() }`.
+ * The drive of one harness layer.
+ * @param {'main'|'renderer'} layer - The layer it drives.
+ * @returns {Function} `drive({ source, file, call, helpers, cases, onLine })`, as devkit's createInApp calls it.
  */
-function electronDriver(layer) {
-  return {
-    async start({ projectRoot, suites, report }) {
-      const electronBin = resolveElectron(projectRoot);
-      if (!electronBin) {
-        reportEvery(suites.flatMap((suite) => suite.cases), report, { status: 'skip', reason: NO_ELECTRON_REASON });
-        return { finished: Promise.resolve(), stop() {} };
-      }
-
-      const specFile = path.join(os.tmpdir(), `desktop-${layer}-spec-${process.pid}-${Date.now()}.json`);
-      jetpack.write(specFile, { layer, suites: specSuites(layer, suites) });
-
-      const env = {
-        ...process.env,
-        OMEGA_ENVIRONMENT: 'testing',
-        OMEGA_TEST_SPEC: specFile,
-        ELECTRON_NO_ATTACH_CONSOLE: '1',
-        NODE_OPTIONS: '',
-      };
-      // Electron run as plain node cannot host the harness.
-      delete env.ELECTRON_RUN_AS_NODE;
-
-      // The harness DIRECTORY is the app: its package.json names main-entry.js, never the project's main.
-      const child = spawn(electronBin, electronArgs(HARNESS_DIR, { env }), { cwd: projectRoot, env, stdio: ['ignore', 'pipe', 'pipe'] });
-      const events = createEventTracker(report);
-      const output = readChildOutput(child, events.onEvent);
-      const finished = childEnded(child)
-        .finally(() => {
-          output.detach();
-          jetpack.remove(specFile);
-          events.settle(suites.flatMap((suite) => suite.cases));
-        })
-        .then((end) => {
-          if (end.code !== 0 && !end.signal) throw exitError(layer, end, output.tail());
-        });
-
-      return {
-        finished,
-        async stop() {
-          if (child.exitCode === null && child.signalCode === null) endChild(child, KILL_GRACE_MS);
-          await finished.catch(() => {});
-        },
-      };
-    },
+function harnessDrive(layer) {
+  return function drive({ source, file, call, helpers, cases, onLine }) {
+    const { projectRoot } = readRunFacts();
+    const bin = resolveElectron(projectRoot);
+    return driveCall({
+      skip: bin ? null : NO_ELECTRON_REASON,
+      label: layer,
+      bin,
+      entry: HARNESS_DIR,
+      cwd: projectRoot,
+      spec: layer === 'main' ? { layer, file, call, helpers, engine: appEngine() } : { layer, helpers, payload: appPayload(source) },
+      specVar: 'OMEGA_TEST_SPEC',
+      env: { ELECTRON_NO_ATTACH_CONSOLE: '1', NODE_OPTIONS: '' },
+      cases,
+      onLine,
+    });
   };
 }
 
-module.exports = { electronDriver };
+module.exports = { harnessDrive, driveCall };

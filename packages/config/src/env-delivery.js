@@ -1,48 +1,14 @@
 /**
- * The delivery renderer — every workflow secrets block, bake list and
- * push-secrets set, derived from the env schema alone
- * ([#627](https://github.com/Omega-JS-Stack/omega/issues/627)).
- *
- * HOW a key reaches its consumer used to be decided in three unrelated places:
- * the web target scanned the resolved .env to render its workflow block, the
- * extension and desktop workflows carried hand-written `${{ secrets.KEY }}`
- * lists, and each build's bake was hand-coded per framework. Three systems for
- * one concern. The schema's `delivery` field is now the single declaration
- * (see env-schema.js's header for the three modes) and this module is its ONE
- * reader — no framework keeps a list.
- *
- * Two rules ride on every list here:
- *
- *   - `deliverAs` is honored: the DELIVERED name is what a runner and an
- *     artifact ever see (the brand's `GOOGLE_ANALYTICS_SECRET_WEB` is
- *     `GOOGLE_ANALYTICS_SECRET` in CI), so a repo secret is named for what
- *     reads it, not for the brand-level slot it came from.
- *   - `machineLocal` keys never leave the developer's machine
- *     ([#454](https://github.com/Omega-JS-Stack/omega/issues/454)), so they
- *     drop out of every rendered and published set.
- *
- * The schema NAMES most of what travels, and two kinds of key it cannot name
- * ride the same pipeline through the target's COMPOSED production values
- * (`values`, from composeTargetEnv), which every list here takes as an option:
- *
- *   - a PATTERN family member (`match`, no `name`): the schema knows
- *     `CONNECTIONS_<PROVIDER>_CLIENT_ID` as a shape, so only a composed set can
- *     say which providers this brand actually configured
- *     ([#876](https://github.com/Omega-JS-Stack/omega/issues/876)).
- *   - a CUSTOM key the schema does not know at all: a consumer's own line in
- *     the brand `.env`, which used to reach no runner and fail the consumer's
- *     own workflow step silently
- *     ([#835](https://github.com/Omega-JS-Stack/omega/issues/835)). It travels
- *     in the target's FILE mode: written into the `.env` the runner builds on
- *     the backend, the runner env alone everywhere else.
- *
- * Both halves come out of ONE primitive (`deliveredKeys`), so what a workflow
- * injects, what push-secrets publishes, and what the backend's `.env` writer
- * names can never disagree inside a run. No `values` = the schema half alone,
- * which is what a lane with no brand to compose from gets.
- *
- * Every function takes an optional `schema` so a caller (the tests) can
- * exercise the rules against a fixture; the default is the real one.
+ * The one delivery renderer: every workflow secrets block, bake list and
+ * push-secrets set, derived from the env schema's `delivery` field (the three
+ * modes: docs/shared/config.md § The env schema). Lists carry the DELIVERED
+ * name (`deliverAs`), and `machineLocal` keys never appear in one.
+ * Keys the schema cannot name (a `match` family member, a consumer's own key)
+ * come from the target's composed production `values`; a custom key travels
+ * in the target's file mode. Every list comes out of one primitive,
+ * `deliveredKeys`, so a workflow, push-secrets and the backend's `.env` writer
+ * never disagree. No `values` means the schema half alone. Every function
+ * takes an optional `schema` (a test fixture); the default is the real one.
  */
 
 const { ENV_SCHEMA, envSchemaEntry } = require('./env-schema.js');

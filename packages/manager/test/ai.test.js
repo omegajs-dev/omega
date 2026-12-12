@@ -14,9 +14,9 @@ const { REQUIRES, SERVICE_ORDER, OPERATIONS, serviceInputs, serviceInputSpec } =
 const { run } = require('../src/services/ai/index.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 const KEYS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY'];
-const DOWN = '\x1B[B';
 
 /** Stub the real browser launch — pressEnterToOpen's seam. */
 function stubBrowser(t) {
@@ -125,7 +125,7 @@ describe('ai', () => {
     const tty = openTtyPrompt();
     try {
       const running = run(context(brandRoot, brandConfig));
-      await tty.answer('Set up now?', `${DOWN}${DOWN}\r`);          // Disable
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`);          // Disable
       const result = await running;
 
       assert.strictEqual(result.status, 'skipped');

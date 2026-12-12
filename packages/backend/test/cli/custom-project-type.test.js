@@ -203,7 +203,7 @@ describe("Backend custom-server mode (#584): the config switch, the boot, and th
     const dir = backendTarget({
       'test/probe/trivial.test.js': "const { test } = require('@omega.js/backend/test');\ntest('trivial-case', () => {});\n",
     }, { custom: true });
-    const run = await runVerb(dir, ['test/probe'], { deadline: VERB_DEADLINE });
+    const run = await runVerb(dir, ['probe'], { deadline: VERB_DEADLINE });
 
     assert.strictEqual(run.status, 0, run.output);
     assert.match(run.output, /✓ trivial-case/, 'the discovered suite ran and passed');
@@ -242,7 +242,7 @@ describe("Backend custom-server mode (#584): the config switch, the boot, and th
         '',
       ].join('\n'),
     }, { custom: true });
-    const run = await runVerb(dir, ['test/probe'], { deadline: VERB_DEADLINE });
+    const run = await runVerb(dir, ['probe'], { deadline: VERB_DEADLINE });
     assert.strictEqual(run.status, 0, run.output);
 
     const seen = JSON.parse(fs.readFileSync(path.join(dir, 'test', 'seen.json'), 'utf8'));
@@ -265,7 +265,7 @@ describe("Backend custom-server mode (#584): the config switch, the boot, and th
         '',
       ].join('\n'),
     }, { custom: true });
-    const run = await runVerb(dir, ['test/probe'], { deadline: VERB_DEADLINE });
+    const run = await runVerb(dir, ['probe'], { deadline: VERB_DEADLINE });
 
     assert.strictEqual(run.status, 1, run.output);
     assert.match(run.output, /_init\.js/, 'the failure names the broken file');

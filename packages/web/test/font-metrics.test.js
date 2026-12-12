@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const fs = require('fs-jetpack');
 
-const { readFontMetrics, systemFontMetrics } = require('../src/font-metrics.js');
+const { readFontMetrics, systemFontMetrics } = require('../dist/font-metrics.js');
 const { THEMES_DIR } = require('./lib/web-target.js');
 
 const CLASSY_FONTS = path.join(THEMES_DIR, 'classy', 'fonts');

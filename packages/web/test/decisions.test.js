@@ -12,9 +12,9 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree, applyEnv } = require('@omega.js/web/test');
 
-const reads = require('@omega.js/devkit/reads');
-const { setEnvironment } = require('@omega.js/config/environment');
-const { createDecisions } = require('../src/decisions.js');
+const reads = require('../dist/vendor/devkit/reads.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
+const { createDecisions } = require('../dist/decisions.js');
 
 // A consumer tree ({ 'relative/path': contents }) inside an open capture scope
 // — the shape configureOmega builds these in.

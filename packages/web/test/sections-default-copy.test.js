@@ -13,9 +13,9 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
-const { registerLiquid } = require('@omega.js/template-kit');
+const { registerLiquid } = require('../dist/vendor/template-kit/index.js');
 
-const { registerSectionTags } = require('../src/sections.js');
+const { registerSectionTags } = require('../dist/sections.js');
 const { buildWith, miniData } = require('./lib/build.js');
 
 const { BASE_THEME } = require('./lib/web-target.js');

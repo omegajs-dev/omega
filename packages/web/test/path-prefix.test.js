@@ -20,9 +20,9 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, after } = require('@omega.js/web/test');
 
-const { resolvePathPrefix, prefixUrl, stripPathPrefix, readPathPrefixStamp, prefixHtml, prefixCss } = require('../src/path-prefix.js');
+const { resolvePathPrefix, prefixUrl, stripPathPrefix, readPathPrefixStamp, prefixHtml, prefixCss } = require('../dist/path-prefix.js');
 const { pathPrefix, siteUrl } = require('../core/js/libs/path-prefix.js');
-const { buildAssets } = require('../src/assets.js');
+const { buildAssets } = require('../dist/assets.js');
 const { buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 

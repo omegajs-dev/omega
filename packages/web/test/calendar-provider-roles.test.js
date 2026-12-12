@@ -9,20 +9,16 @@
  * Node has no DOM, so each field is a plain object carrying what both read.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const cheerio = require('cheerio');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { entryModule } = require('./lib/entry-module.js');
 
 const CALENDAR_DIR = path.join(CORE_DIR, 'js', 'pages', 'admin', 'calendar');
 const LAYOUT = path.join(CORE_DIR, '_layouts', 'blueprint', 'admin', 'calendar', 'index.html');
 const FORM_MANAGER = require.resolve('@omega.js/client/modules/form-manager.js');
-
-const BUNDLE_DIR = mkTmp('omega-calendar-roles-');
-const ENTRY = path.join(BUNDLE_DIR, 'entry.js');
-const BUNDLE = path.join(BUNDLE_DIR, 'calendar.cjs');
 
 const FILLED = {
   'campaign.type': 'email',
@@ -32,43 +28,16 @@ const FILLED = {
   'campaign.time': '10:00',
 };
 
-let building = null;
-
-function bundleOnce() {
-  fs.writeFileSync(ENTRY, [
-    `export { default as CalendarEvents } from ${JSON.stringify(path.join(CALENDAR_DIR, 'calendar-events.js'))};`,
-    `export { FormManager } from ${JSON.stringify(FORM_MANAGER)};`,
-    '',
-  ].join('\n'));
-
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    logLevel: 'error',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => ({ path: 'client', namespace: 'omega-client-stub' }));
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => ({ contents: 'export default globalThis.__omegaClient;' }));
-      },
-    }],
-  });
-
-  return building;
-}
+const ENTRY = entryModule(CALENDAR_DIR, [
+  `export { default as CalendarEvents } from './calendar-events.js';`,
+  `export { FormManager } from ${JSON.stringify(FORM_MANAGER)};`,
+].join('\n'));
 
 async function loadPage() {
-  await bundleOnce();
-
   globalThis.document = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} };
   globalThis.window = { addEventListener() {} };
-  globalThis.__omegaClient = { utilities: { escapeHTML: (value) => `${value}` } };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  return require(BUNDLE);
+  return loadModule(ENTRY, { omega: { utilities: { escapeHTML: (value) => `${value}` } } });
 }
 
 /** The editor form's fields as the layout renders them, filled like a person would. */

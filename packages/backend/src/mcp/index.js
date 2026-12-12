@@ -22,7 +22,7 @@ const BEMClient = require('./client.js');
 const { callTool } = require('./call-tool.js');
 const builtinTools = require('./tools.js');
 const { resolveAuthInfo, filterToolsByRole, loadConsumerTools, buildToolMap } = require('./utils.js');
-const packageJSON = require('../../package.json');
+const { PACKAGE_JSON } = require('../utils/package-root.js');
 const { CLASSIC_PORTS } = require('@omega.js/config');
 
 // The local backend a session talks to when nothing names one.
@@ -74,7 +74,7 @@ async function startServer(options) {
   const server = new Server(
     {
       name: 'omega-backend',
-      version: packageJSON.version,
+      version: PACKAGE_JSON.version,
     },
     {
       capabilities: {

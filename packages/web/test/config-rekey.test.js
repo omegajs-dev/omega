@@ -17,7 +17,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { toSiteGlobal } = require('@omega.js/config');
+const { toSiteGlobal } = require('../dist/vendor/config/index.js');
 
 const { buildWith: sharedBuildWith, readBuildJson, readPageConfig, miniData } = require('./lib/build.js');
 const { WEB, CORE_DIR, CLIENT_ENTRY } = require('./lib/web-target.js');

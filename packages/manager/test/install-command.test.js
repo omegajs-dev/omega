@@ -7,7 +7,7 @@
  * devkit's local.test.js. `claude` is a fake machine (test/lib/fake-claude.js).
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole, stubModule } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -19,35 +19,28 @@ const LOCAL_MANIFEST_PATH = path.join(MONOREPO, '.claude-plugin', 'marketplace.l
 const managerLink = (dir) => path.join(dir, 'node_modules', '@omega.js', 'manager');
 
 const calls = [];
-const localPath = require.resolve('@omega.js/devkit/local');
-require.cache[localPath] = {
-  id: localPath,
-  filename: localPath,
-  path: path.dirname(localPath),
-  loaded: true,
-  exports: {
-    ...require('@omega.js/devkit/local'),
-    resolveMonorepoRoot: () => MONOREPO,
-    linkLocalPackages: async (options) => {
-      calls.push({ fn: 'link', ...options });
-      if (!options.dryRun) {
-        fs.mkdirSync(path.dirname(managerLink(options.dir)), { recursive: true });
-        fs.rmSync(managerLink(options.dir), { recursive: true, force: true });
-        fs.symlinkSync(path.join(MONOREPO, 'packages', 'manager'), managerLink(options.dir));
-      }
-      return [{ action: 'link' }];
-    },
-    restoreRegistrySpecs: async (options) => {
-      calls.push({ fn: 'restore', ...options });
-      if (!options.dryRun) {
-        fs.rmSync(managerLink(options.dir), { recursive: true, force: true });
-        fs.mkdirSync(managerLink(options.dir), { recursive: true });
-        fs.writeFileSync(path.join(managerLink(options.dir), 'package.json'), JSON.stringify({ name: '@omega.js/manager', version: '1.0.0' }));
-      }
-      return [{ action: 'flip' }];
-    },
+stubModule(require.resolve('@omega.js/devkit/local'), {
+  ...require('@omega.js/devkit/local'),
+  resolveMonorepoRoot: () => MONOREPO,
+  linkLocalPackages: async (options) => {
+    calls.push({ fn: 'link', ...options });
+    if (!options.dryRun) {
+      fs.mkdirSync(path.dirname(managerLink(options.dir)), { recursive: true });
+      fs.rmSync(managerLink(options.dir), { recursive: true, force: true });
+      fs.symlinkSync(path.join(MONOREPO, 'packages', 'manager'), managerLink(options.dir));
+    }
+    return [{ action: 'link' }];
   },
-};
+  restoreRegistrySpecs: async (options) => {
+    calls.push({ fn: 'restore', ...options });
+    if (!options.dryRun) {
+      fs.rmSync(managerLink(options.dir), { recursive: true, force: true });
+      fs.mkdirSync(managerLink(options.dir), { recursive: true });
+      fs.writeFileSync(path.join(managerLink(options.dir), 'package.json'), JSON.stringify({ name: '@omega.js/manager', version: '1.0.0' }));
+    }
+    return [{ action: 'flip' }];
+  },
+});
 
 const { parseArgv } = require('@omega.js/devkit/argv');
 const Main = require('../src/cli.js');

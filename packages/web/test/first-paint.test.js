@@ -22,7 +22,7 @@ const sass = require('sass');
 
 const { buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
-const { buildAssets } = require('../src/assets.js');
+const { buildAssets } = require('../dist/assets.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'first-paint-test');
 
@@ -137,7 +137,7 @@ describe('first-paint', () => {
     assert.ok(!css.includes('--omega-reveal-wait'), 'the 1s safety net is deleted');
 
     // The build-time mirror that only fed the deleted lane goes with it.
-    assert.ok(!fs.existsSync(path.join(WEB, 'src', 'reveal-stagger.js')), 'the stagger mirror that only served the paint-time lane is deleted');
+    assert.ok(!fs.existsSync(path.join(WEB, 'dist', 'reveal-stagger.js')), 'the stagger mirror that only served the paint-time lane is deleted');
 
     // The main bundle owns no starter: that is the whole fix.
     const motionJs = fs.readFileSync(MOTION_JS, 'utf8');

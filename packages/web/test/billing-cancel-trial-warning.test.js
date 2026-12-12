@@ -23,53 +23,13 @@
  * real client calls, so "trialing" here means what it means in production.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { FORM_MANAGER_STUB } = require('./lib/client-stubs.js');
 
 const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
-
-const BUNDLE_DIR = mkTmp('omega-billing-trial-warning-');
-const BUNDLE = path.join(BUNDLE_DIR, 'billing.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [BILLING_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        // Same reason billing-actions.test.js keeps it a name: the published
-        // FormManager build's `module.exports =` tail clobbers the harness
-        // bundle's own exports, and init() never runs here anyway.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return { contents: 'export class FormManager {}' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 const PAYMENT_CONFIG = {
   currency: 'USD',
@@ -110,8 +70,6 @@ function paidAccount(subscription) {
 }
 
 async function billingStateFor(account) {
-  await bundleOnce();
-
   const updates = [];
 
   globalThis.document = {
@@ -124,7 +82,7 @@ async function billingStateFor(account) {
     location: { pathname: '/dashboard/account', search: '', hash: '#billing' },
     history: { replaceState: () => {} },
   };
-  globalThis.__omegaClient = {
+  const omega = {
     bindings: { update: (state) => updates.push(state) },
     utilities: {
       showNotification: () => {},
@@ -133,10 +91,7 @@ async function billingStateFor(account) {
     request: async () => ({}),
   };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const billing = require(BUNDLE);
+  const billing = await loadModule(BILLING_ENTRY, { omega }, { stubs: FORM_MANAGER_STUB });
 
   await billing.loadData(account, PAYMENT_CONFIG);
 
@@ -160,8 +115,6 @@ async function billingStateFor(account) {
  * listener on the button itself.
  */
 async function wireCancelFlow(account, { analyticsBlocked = false } = {}) {
-  await bundleOnce();
-
   const opened = [];
   const elements = new Map();
   const handlersFor = (id) => elements.get(id).handlers;
@@ -261,7 +214,7 @@ async function wireCancelFlow(account, { analyticsBlocked = false } = {}) {
       getInstance: () => null,
     },
   };
-  globalThis.__omegaClient = {
+  const omega = {
     bindings: { update: () => {} },
     utilities: { showNotification: () => {}, escapeHTML: (v) => v },
     request: async () => ({}),
@@ -279,8 +232,7 @@ async function wireCancelFlow(account, { analyticsBlocked = false } = {}) {
     globalThis.ttq = { track: () => {} };
   }
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const billing = require(BUNDLE);
+  const billing = await loadModule(BILLING_ENTRY, { omega }, { stubs: FORM_MANAGER_STUB });
 
   await billing.init();
   await billing.loadData(account, PAYMENT_CONFIG);
@@ -432,7 +384,7 @@ describe('billing-cancel-trial-warning', () => {
 
     // The harness's browser globals are FAKES, and the build toolchain reads the
     // real ones at require time (sass probes `window`): hand it back a node one.
-    for (const name of ['window', 'document', 'bootstrap', 'gtag', 'fbq', 'ttq', '__omegaClient']) {
+    for (const name of ['window', 'document', 'bootstrap', 'gtag', 'fbq', 'ttq']) {
       delete globalThis[name];
     }
 
@@ -497,7 +449,7 @@ describe('billing-cancel-trial-warning', () => {
   });
 
   test('#267: the built questionnaire carries both the trial and the paid wording', async () => {
-    for (const name of ['window', 'document', 'bootstrap', 'gtag', 'fbq', 'ttq', '__omegaClient']) {
+    for (const name of ['window', 'document', 'bootstrap', 'gtag', 'fbq', 'ttq']) {
       delete globalThis[name];
     }
 

@@ -9,11 +9,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { emitIcons } = require('@omega.js/devkit/icons');
-const { LANGUAGE_NAMES } = require('@omega.js/devkit/translate');
+const { emitIcons } = require('../dist/vendor/devkit/icons.js');
+const { LANGUAGE_NAMES } = require('../dist/vendor/devkit/translate/index.js');
 
-const { emitLanguageFlags, FALLBACK_FLAG } = require('../src/language-flags.js');
-const { PATHS } = require('../src/paths.js');
+const { emitLanguageFlags, FALLBACK_FLAG } = require('../dist/language-flags.js');
+const { PATHS } = require('../dist/paths.js');
 const { WEB } = require('./lib/web-target.js');
 
 const OUT = path.join(WEB, '.omega', 'language-flags-test-out');

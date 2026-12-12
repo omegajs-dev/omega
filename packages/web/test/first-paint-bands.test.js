@@ -33,8 +33,8 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 
-const { registerSectionTags } = require('../src/sections.js');
-const { registerLiquid } = require('@omega.js/template-kit/register-liquid');
+const { registerSectionTags } = require('../dist/sections.js');
+const { registerLiquid } = require('../dist/vendor/template-kit/register-liquid.js');
 const { buildSite, buildWith, miniData } = require('./lib/build.js');
 const { WEB, BASE_THEME } = require('./lib/web-target.js');
 

@@ -10,15 +10,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
-const { loadConfig, toSiteGlobal } = require('@omega.js/config');
+const { loadConfig, toSiteGlobal } = require('../dist/vendor/config/index.js');
 
-const { purgeCss } = require('../src/assets.js');
+const { purgeCss } = require('../dist/assets.js');
 // The lane NAMES the environment
 // ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
 // that ONE input instead of a loose `options.environment`, and a fixture build
 // with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('@omega.js/config/environment');
-const { buildSite } = require('../src/build.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
+const { buildSite } = require('../dist/build.js');
 
 const { WEB, CLIENT_ENTRY } = require('./lib/web-target.js');
 

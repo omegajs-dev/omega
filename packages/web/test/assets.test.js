@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, after, mkTmp, captureConsole } = require('@omega.js/web/test');
-const { buildAssets, purgeCss, resolvePageAsset } = require('../src/assets.js');
+const { buildAssets, purgeCss, resolvePageAsset } = require('../dist/assets.js');
 
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 // #182: several tests here clear their out dir mid-run to count freshly built

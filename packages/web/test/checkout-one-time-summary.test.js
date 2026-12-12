@@ -19,18 +19,14 @@
  * stubbed.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 
 const { bootCheckout } = require('./lib/checkout-boot.js');
 const { CORE_DIR } = require('./lib/web-target.js');
 
-const MODULES_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules');
-
-const BUNDLE_DIR = mkTmp('omega-checkout-one-time-');
-const BUNDLE = path.join(BUNDLE_DIR, 'state.cjs');
+const STATE_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'state.js');
 
 const CADENCE_WORDS = /daily|weekly|monthly|annually|annual/i;
 
@@ -41,48 +37,17 @@ const ONE_TIME = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', 
 // The plan beside it, so the fix cannot quiet the cadence line for everyone.
 const SUBSCRIPTION = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
 
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [path.join(MODULES_DIR, 'state.js')],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /** The checkout bindings for one product, as the page would build them. */
 async function bindingsFor(product, { frequency = 'annually' } = {}) {
-  await bundleOnce();
-
   globalThis.window = { location: { search: '' } };
-  globalThis.__omegaClient = {
-    isDevelopment: () => false,
-    auth: { user: new User() },
-  };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const modules = require(BUNDLE);
+  const modules = await loadModule(STATE_ENTRY, {
+    omega: {
+      isDevelopment: () => false,
+      auth: { user: new User() },
+    },
+  });
 
   modules.state.product = product;
   modules.state.frequency = frequency;

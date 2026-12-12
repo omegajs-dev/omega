@@ -92,7 +92,7 @@ runs from a preload, e.g. the test harness).
 
 ## Testing
 
-- `src/test/suites/renderer/tooltips.test.js` — bundle loads, auto-init on
+- `test/renderer/tooltips.test.js`: bundle loads, auto-init on
   insertion, live retitle, dispose-on-removal, tip cleanup. (The harness wires
   the renderer instance in the preload world: see the suite header for the
   world-split notes; single-world hover behavior is covered by consumer boot

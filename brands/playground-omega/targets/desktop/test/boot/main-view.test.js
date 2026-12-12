@@ -1,53 +1,52 @@
 /**
  * This project's OWN main view, in a real window of the booted app.
  *
- * `layer: 'boot'` with `view: 'main'` opens `src/views/main/index.html` (built)
+ * `inApp('boot', { view: 'main' })` opens `src/views/main/index.html` (built)
  * in the staged app, so the page carries this project's real preload, IPC
  * handlers and config: the heading esbuild templated from `app.productName`,
  * the two buttons `src/assets/js/components/main/index.js` wires, and the
  * preload's `window.desktop`.
  *
- * NOTE: `run` bodies are serialized into the page, so they close over nothing
- * from this module: `ctx` (its `page` is the window) and the page globals.
+ * NOTE: the frame is sent into the page as text, so a case closes over nothing
+ * from this module: it reaches `page` (the window) and the page globals.
  */
 
-const { defineCases } = require('@omega.js/desktop/test');
+const assert = require('node:assert/strict');
+const { describe, inApp } = require('@omega.js/desktop/test');
 
-module.exports = defineCases({
-  type: 'group',
-  layer: 'boot',
-  view: 'main',
-  description: 'the main view (real page, real preload)',
-  tests: [
-    {
-      name: 'the heading renders this brand product name',
-      run: (ctx) => {
-        const h1 = document.querySelector('h1');
+describe('the main view (real page, real preload)', () => {
+  inApp('boot', { view: 'main' }, ({ test }) => {
+    test('the heading renders this brand product name', () => {
+      const h1 = document.querySelector('h1');
 
-        ctx.expect(Boolean(h1)).toBe(true);
-        ctx.expect(h1.textContent.trim()).toBe('OMEGA Playground');
-      },
-    },
+      return { heading: Boolean(h1), text: h1 ? h1.textContent.trim() : null };
+    }, ({ heading, text }) => {
+      assert.strictEqual(heading, true);
+      assert.strictEqual(text, 'OMEGA Playground');
+    });
 
-    {
-      name: 'both of the buttons this view ships are on the page',
-      run: (ctx) => {
-        const getStarted = document.getElementById('get-started');
-        const openDocs   = document.getElementById('open-docs');
+    test('both of the buttons this view ships are on the page', () => {
+      const getStarted = document.getElementById('get-started');
+      const openDocs   = document.getElementById('open-docs');
 
-        ctx.expect(Boolean(getStarted)).toBe(true);
-        ctx.expect(getStarted.tagName).toBe('BUTTON');
-        ctx.expect(Boolean(openDocs)).toBe(true);
-        ctx.expect(openDocs.tagName).toBe('BUTTON');
-      },
-    },
+      return {
+        getStarted: Boolean(getStarted),
+        getStartedTag: getStarted ? getStarted.tagName : null,
+        openDocs: Boolean(openDocs),
+        openDocsTag: openDocs ? openDocs.tagName : null,
+      };
+    }, ({ getStarted, getStartedTag, openDocs, openDocsTag }) => {
+      assert.strictEqual(getStarted, true);
+      assert.strictEqual(getStartedTag, 'BUTTON');
+      assert.strictEqual(openDocs, true);
+      assert.strictEqual(openDocsTag, 'BUTTON');
+    });
 
-    {
-      name: 'this project preload exposed window.desktop to the page',
-      run: (ctx) => {
-        ctx.expect(typeof window.desktop).toBe('object');
-        ctx.expect(Boolean(window.desktop)).toBe(true);
-      },
-    },
-  ],
+    test('this project preload exposed window.desktop to the page', () => {
+      return { type: typeof window.desktop, present: Boolean(window.desktop) };
+    }, ({ type, present }) => {
+      assert.strictEqual(type, 'object');
+      assert.strictEqual(present, true);
+    });
+  });
 });

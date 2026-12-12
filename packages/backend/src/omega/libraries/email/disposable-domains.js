@@ -17,15 +17,15 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { PACKAGE_ROOT } = require('../../../utils/package-root.js');
 
 const SOURCE_URL = 'https://raw.githubusercontent.com/disposable-email-domains/disposable-email-domains/main/disposable_email_blocklist.conf';
 
 // The committed baseline, beside the other email data files.
 const SEED_PATH = path.join(__dirname, 'data', 'disposable-domains.json');
 
-// The gitignored refresh cache. The package root is four levels up from here in
-// BOTH trees — src/manager/libraries/email/ and the staged dist/manager/libraries/email/.
-const CACHE_PATH = path.join(__dirname, '..', '..', '..', '..', '.cache', 'email', 'disposable-domains.json');
+// The gitignored refresh cache, under the package root.
+const CACHE_PATH = path.join(PACKAGE_ROOT, '.cache', 'email', 'disposable-domains.json');
 
 /**
  * The active domain list: the refresh cache if usable, else the committed seed.

@@ -18,17 +18,13 @@
  * dev-palette.test.js set.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, applyEnv } = require('@omega.js/web/test');
+const { describe, test, after, loadModule, applyEnv } = require('@omega.js/web/test');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { get: _get, set: _set } = require('lodash');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const ENTRY = path.join(CORE_DIR, 'js', 'core', 'consent.js');
-
-const BUNDLE_DIR = mkTmp('omega-consent-banner-');
-const BUNDLE = path.join(BUNDLE_DIR, 'consent.cjs');
 
 // The shape @omega.js/client normalizes `client.consent` into.
 const CONFIG = {
@@ -43,33 +39,6 @@ const CONFIG = {
   },
 };
 
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /** The minimum element the banner builds with. */
 function makeElement(tagName) {
@@ -142,8 +111,6 @@ let restoreTz = () => {};
 
 /** Boot the real banner over one document, one storage, one region. */
 async function boot({ timeZone = 'Europe/Berlin', storage = {} } = {}) {
-  await bundleOnce();
-
   restoreTz();
   restoreTz = applyEnv({ TZ: timeZone });
 
@@ -156,7 +123,7 @@ async function boot({ timeZone = 'Europe/Berlin', storage = {} } = {}) {
     addEventListener: (type, handler) => { (windowListeners[type] ||= []).push(handler); },
     removeEventListener: () => {},
   };
-  globalThis.__omegaClient = {
+  const omega = {
     config: { consent: { config: CONFIG } },
     dom: { ready: () => Promise.resolve() },
     storage: {
@@ -173,8 +140,7 @@ async function boot({ timeZone = 'Europe/Berlin', storage = {} } = {}) {
   globalThis.fbq = (...args) => tracked.push(['fbq', ...args]);
   globalThis.ttq = { track: (...args) => tracked.push(['ttq', ...args]) };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  require(BUNDLE).default({ omega: globalThis.__omegaClient });
+  (await loadModule(ENTRY, { omega })).default({ omega });
 
   // omega.dom.ready() resolves in a microtask; the mount happens behind it.
   await delay(0);

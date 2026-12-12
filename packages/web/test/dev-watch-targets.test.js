@@ -13,11 +13,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, writeLinkedTree } = require('@omega.js/web/test');
 
-const { configureOmega } = require('../src/index.js');
-const { registerTemplateWatchTargets } = require('../src/commands/dev.js');
-const { resolveThemeLayers } = require('../src/layers.js');
+const { configureOmega } = require('../dist/index.js');
+const { registerTemplateWatchTargets } = require('../dist/commands/dev.js');
+const { resolveThemeLayers } = require('../dist/layers.js');
 
 const ACTIVE_THEME = 'toy-theme';
 
@@ -75,8 +75,8 @@ function legacyWatchTargets(options) {
  * the contract (#134).
  */
 function app(t) {
-  const root = mkTmp('omega-watch-targets-');
   const packaged = mkTmp('omega-watch-pkg-');
+  const root = writeLinkedTree({}, 'omega-watch-targets-', { '@omega.js/web': packaged });
   const src = path.join(root, 'src');
   const write = (base) => (rel, contents) => {
     const abs = path.join(base, rel);
@@ -103,8 +103,6 @@ function app(t) {
   writePackaged('defaults/showcase/showcase-toy.html', '---\npermalink: /showcase-page.html\n---\n<p>showcase</p>');
 
   const linked = path.join(root, 'node_modules', '@omega.js', 'web');
-  fs.mkdirSync(path.dirname(linked), { recursive: true });
-  fs.symlinkSync(packaged, linked);
 
   const cwd = process.cwd();
   process.chdir(root);

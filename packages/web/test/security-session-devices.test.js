@@ -13,53 +13,16 @@
  * section writes, and the assertion is the HTML it wrote.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { FORM_MANAGER_STUB } = require('./lib/client-stubs.js');
 
 // A seeded persona as the page receives it: the stored document built into a User
 const persona = (document) => new User(document, { uid: 'u1' });
 
 const SECURITY_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'security.js');
-
-const BUNDLE_DIR = mkTmp('omega-security-devices-');
-const BUNDLE = path.join(BUNDLE_DIR, 'security.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [SECURITY_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return { contents: 'export class FormManager {}' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 function makeElement() {
   return { innerHTML: '', textContent: '', listeners: {}, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] };
@@ -74,8 +37,6 @@ function makeElement() {
  * @returns {Promise<string>} the list's HTML
  */
 async function renderSessions(client, others = {}) {
-  await bundleOnce();
-
   const list = makeElement();
   let answered = null;
 
@@ -86,7 +47,7 @@ async function renderSessions(client, others = {}) {
     addEventListener: () => {},
   };
   globalThis.window = { location: { search: '', href: 'https://x.test/account' }, history: { replaceState() {} }, addEventListener() {} };
-  globalThis.__omegaClient = {
+  const omega = {
     auth: { user: new User() },
     getApiUrl: () => 'https://api.test',
     request: (url) => {
@@ -96,8 +57,7 @@ async function renderSessions(client, others = {}) {
     utilities: { showNotification: () => {}, escapeHTML: (value) => `${value}` },
   };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const security = require(BUNDLE);
+  const security = await loadModule(SECURITY_ENTRY, { omega }, { stubs: FORM_MANAGER_STUB });
 
   security.loadData(persona({
     activity: {

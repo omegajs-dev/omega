@@ -3,7 +3,7 @@
  * lane renders a brand .env from this list, and every ENV_SCHEMA entry names
  * its section by `group`. `comment` is the boxed header, `notes` the plain
  * comment lines under it, and `file: false` marks a section that never
- * reaches a brand .env (env-schema.js's header says why).
+ * reaches a brand .env (docs/shared/config.md § The env schema says why).
  */
 
 const ENV_GROUPS = [

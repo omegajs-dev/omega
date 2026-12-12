@@ -10,11 +10,10 @@ const { renderTokens } = require('@omega.js/devkit/tokens');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
 const { composeTargetWorkflows, renderInstallFirewall, renderInstallWorkspace } = require('@omega.js/devkit/ci-workflows');
 const { renderSecretsBlock, renderEnvFileKeys } = require('@omega.js/config/env-delivery');
-
 // The framework's own manifest: its pinned Cloud Functions runtime is the Node
 // the deploy workflow runs on, the same one `engines.node` carries into the
 // staged manifest, so the runner can never deploy from a different major.
-const frameworkPackage = require('../../package.json');
+const { PACKAGE_JSON } = require('./package-root.js');
 
 const WORKFLOW = '.github/workflows/deploy.yml';
 
@@ -73,7 +72,7 @@ function scaffoldDefaults(options) {
   fileMap[WORKFLOW] = {
     ...fileMap[WORKFLOW],
     template: {
-      versions: { node: String(parseInt(frameworkPackage.omega.functionsRuntime, 10)) },
+      versions: { node: String(parseInt(PACKAGE_JSON.omega.functionsRuntime, 10)) },
       githubSecrets: renderSecretsBlock('backend', { indent: '  ', values: composed }),
       envFileKeys: renderEnvFileKeys('backend', { values: composed }),
     },

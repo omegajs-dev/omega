@@ -9,9 +9,9 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { readRegistry } = require('@omega.js/config');
+const { readRegistry } = require('../dist/vendor/config/index.js');
 
-const { loadSiteData } = require('../src/consumer.js');
+const { loadSiteData } = require('../dist/consumer.js');
 const { webTarget } = require('./lib/web-target.js');
 
 // The developer's registry: where the config package records with no OMEGA_HOME set.

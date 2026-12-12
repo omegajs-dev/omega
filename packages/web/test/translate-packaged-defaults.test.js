@@ -16,7 +16,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { hashKey } = require('@omega.js/devkit/translate');
+const { hashKey } = require('../dist/vendor/devkit/translate/index.js');
 const {
   SENTINEL,
   pageNamespace,
@@ -25,8 +25,8 @@ const {
   packagedLanguages,
   loadPackaged,
   resolvePackaged,
-} = require('../src/translate/packaged-defaults.js');
-const { translateSite } = require('../src/translate/index.js');
+} = require('../dist/translate/packaged-defaults.js');
+const { translateSite } = require('../dist/translate/index.js');
 
 const PAGE = (title, body) => `<!doctype html><html lang="en" dir="ltr"><head>
 <title>${title}</title>

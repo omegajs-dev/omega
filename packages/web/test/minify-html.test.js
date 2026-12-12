@@ -8,7 +8,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { minifyHtml } = require('../src/minify-html.js');
+const { minifyHtml } = require('../dist/minify-html.js');
 const { buildWith, miniData } = require('./lib/build.js');
 
 const PAGE = `<!DOCTYPE html>

@@ -36,54 +36,16 @@
  * would (the convention analytics-blocked.test.js sets).
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { ANALYTICS_PROVIDERS, clientConfig } = require('@omega.js/config');
+const { ANALYTICS_PROVIDERS, clientConfig } = require('../dist/vendor/config/index.js');
 
-const { CORE_DIR, CLIENT_ANALYTICS } = require('./lib/web-target.js');
+const { CORE_DIR } = require('./lib/web-target.js');
 const CONFIRMATION = path.join(CORE_DIR, 'js', 'pages', 'payment', 'confirmation');
+// Loaded over the REAL client analytics module: the catalog, the adapters and
+// the guarded transport are the contract under test, never a stub of them.
 const TRACKING_ENTRY = path.join(CONFIRMATION, 'modules', 'tracking.js');
-
-// The client's built module — the door web core reaches the analytics package
-// through, vendored copy and all.
-
-const BUNDLE_DIR = mkTmp('omega-confirmation-pixel-');
-const BUNDLE = path.join(BUNDLE_DIR, 'tracking.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [TRACKING_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        // The REAL client module: the catalog, the adapters and the guarded
-        // transport are the contract under test, never a stub of them.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/analytics\.js$/ }, () => {
-          return { path: CLIENT_ANALYTICS };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /** A page with the pixels loaded and the visitor consented to everything. */
 function wirePage(brandConfig) {
@@ -99,7 +61,7 @@ function wirePage(brandConfig) {
     history: { replaceState: () => {} },
   };
   globalThis.document = { title: 'Confirmation', cookie: '' };
-  globalThis.__omegaClient = {
+  const omega = {
     // The build's own bake, so the provider rows ride it as analytics.capabilities
     config: clientConfig(brandConfig),
     storage: {
@@ -112,7 +74,7 @@ function wirePage(brandConfig) {
   globalThis.fbq = (...args) => tracked.push(['fbq', ...args]);
   globalThis.ttq = { track: (...args) => tracked.push(['ttq', ...args]) };
 
-  return { tracked, stored };
+  return { tracked, stored, omega };
 }
 
 // The page global each provider row's pixel answers on
@@ -124,7 +86,7 @@ function pixelsOf(predicate) {
 }
 
 function clearPage() {
-  for (const name of ['gtag', 'fbq', 'ttq', 'window', 'document', '__omegaClient']) {
+  for (const name of ['gtag', 'fbq', 'ttq', 'window', 'document']) {
     delete globalThis[name];
   }
 }
@@ -145,12 +107,9 @@ function purchaseState(overrides = {}) {
 }
 
 async function trackOnce(state, brandConfig = { analytics: { providers: { meta: { id: 'META-1' } } } }) {
-  await bundleOnce();
-
   const page = wirePage(brandConfig);
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const tracking = require(BUNDLE);
+  const tracking = await loadModule(TRACKING_ENTRY, { omega: page.omega });
 
   tracking.trackPurchaseIfNeeded(state);
 
@@ -248,9 +207,7 @@ describe('confirmation-purchase-pixel', () => {
   });
 
   test('#386: the classifier reads the product, never the frequency string', async () => {
-    await bundleOnce();
-
-    const { buildItems } = require(BUNDLE);
+    const { buildItems } = await loadModule(TRACKING_ENTRY);
 
     assert.strictEqual(buildItems(purchaseState({ frequency: 'once' }))[0].item_category, 'one-time', 'frequency=once is a one-time purchase');
     assert.strictEqual(buildItems(purchaseState({ frequency: 'monthly' }))[0].item_category, 'subscription', 'a real billing cadence is a subscription');
@@ -258,9 +215,7 @@ describe('confirmation-purchase-pixel', () => {
   });
 
   test('#668: a one-time purchase reports itself as one to every platform', async () => {
-    await bundleOnce();
-
-    const { buildItems } = require(BUNDLE);
+    const { buildItems } = await loadModule(TRACKING_ENTRY);
 
     // A one-time buy can arrive as `frequency=annually` (a cadence checkout
     // resolved for a product that has none). The redirect carries what was

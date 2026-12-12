@@ -15,7 +15,7 @@
  * needs its `npm run prepare` before this case is meaningful.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');
+const { describe, test, writeLinkedTree, run, describeRun } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -29,16 +29,13 @@ const MANAGER_PKG = path.join(PACKAGES, 'manager');
  * @returns {string} The clone directory.
  */
 function stageFreshClone() {
-  const clone = mkTmp('omega-fresh-clone-');
-  fs.mkdirSync(path.join(clone, '.git'), { recursive: true }); // bound the dispatcher's walk
-  fs.writeFileSync(
-    path.join(clone, 'package.json'),
-    JSON.stringify({ name: 'notifly-omega', private: true, devDependencies: { '@omega.js/manager': '*' } })
-  );
+  const clone = writeLinkedTree({
+    'package.json': JSON.stringify({ name: 'notifly-omega', private: true, devDependencies: { '@omega.js/manager': '*' } }),
+  }, 'omega-fresh-clone-', { '@omega.js/manager': MANAGER_PKG });
+  fs.mkdirSync(path.join(clone, '.git')); // bound the dispatcher's walk
 
-  fs.mkdirSync(path.join(clone, 'node_modules', '@omega.js'), { recursive: true });
-  fs.symlinkSync(MANAGER_PKG, path.join(clone, 'node_modules', '@omega.js', 'manager'), 'dir');
-  fs.mkdirSync(path.join(clone, 'node_modules', '.bin'), { recursive: true });
+  // A bin is a file link, not a package: it stays by hand.
+  fs.mkdirSync(path.join(clone, 'node_modules', '.bin'));
   fs.symlinkSync(BACKEND_BIN, path.join(clone, 'node_modules', '.bin', 'omega'));
 
   return clone;

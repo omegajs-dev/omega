@@ -17,52 +17,19 @@
  * would have received.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { entryModule } = require('./lib/entry-module.js');
 
 const MODULES_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules');
 
-const BUNDLE_DIR = mkTmp('omega-checkout-trial-payload-');
-const BUNDLE = path.join(BUNDLE_DIR, 'api.cjs');
-
-let building = null;
-
 // One entry exporting both seams, so the REAL api module and the REAL state it
 // reads stay the same instance.
-function bundleOnce() {
-  building ||= esbuild.build({
-    stdin: {
-      contents: [
-        `export { createPaymentIntent } from './api.js';`,
-        `export { state, TRIAL_ELIGIBILITY_UNKNOWN } from './state.js';`,
-      ].join('\n'),
-      resolveDir: MODULES_DIR,
-      loader: 'js',
-    },
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const ENTRY = entryModule(MODULES_DIR, [
+  `export { createPaymentIntent } from './api.js';`,
+  `export { state, TRIAL_ELIGIBILITY_UNKNOWN } from './state.js';`,
+].join('\n'));
 
 // A plan that sells a 14-day trial, and one that sells none.
 const TRIAL_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', prices: { annually: 100 }, trial: { days: 14 } };
@@ -70,13 +37,11 @@ const NO_TRIAL_PRODUCT = { id: 'basic', name: 'Basic', type: 'subscription', pri
 
 /** Send one intent with the page's trial state set as named; hand back the payload. */
 async function intentFor({ trialEligibility, trialEligible, product = TRIAL_PRODUCT }) {
-  await bundleOnce();
-
   const requests = [];
 
   globalThis.window = { location: { search: '' } };
   globalThis.document = { cookie: '' };
-  globalThis.__omegaClient = {
+  const omega = {
     isDevelopment: () => false,
     getApiUrl: () => 'https://api.test',
     storage: { get: (key, fallback) => fallback, set: () => {} },
@@ -86,10 +51,7 @@ async function intentFor({ trialEligibility, trialEligible, product = TRIAL_PROD
     },
   };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const bundle = require(BUNDLE);
+  const bundle = await loadModule(ENTRY, { omega });
 
   bundle.state.product = product;
   bundle.state.frequency = 'annually';

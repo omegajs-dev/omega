@@ -21,12 +21,12 @@ const { describe, test, before, mkTmp } = require('@omega.js/web/test');
 // ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
 // that ONE input instead of a loose `options.environment`, and a fixture build
 // with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('@omega.js/config/environment');
-const { findBrandRoot } = require('@omega.js/config');
-const { buildSite } = require('../src/build.js');
-const { resolveStaticDirs, copyStaticAssets, hasFaviconSet } = require('../src/static-assets.js');
-const build = require('../src/commands/build.js');
-const { ensureTarget } = require('../src/commands/lib/ensure-target.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
+const { findBrandRoot } = require('../dist/vendor/config/index.js');
+const { buildSite } = require('../dist/build.js');
+const { resolveStaticDirs, copyStaticAssets, hasFaviconSet } = require('../dist/static-assets.js');
+const build = require('../dist/commands/build.js');
+const { ensureTarget } = require('../dist/commands/lib/ensure-target.js');
 
 const { webTarget, WEB, CLIENT_ENTRY } = require('./lib/web-target.js');
 const SITE = path.join(__dirname, 'fixtures', 'contract-site');

@@ -32,7 +32,8 @@ const FIREBASE_AUTH_PROVIDERS = [
 ];
 
 /**
- * Build the harness stub for `@firebase/auth`.
+ * Build the harness stub for `@firebase/auth`, the source a suite hands
+ * loadModule's `stubs` under that path.
  *
  * A suite that needs a member the union does not carry passes its own lists
  * (spread the exported constants to extend rather than replace).
@@ -40,18 +41,14 @@ const FIREBASE_AUTH_PROVIDERS = [
  * @param {object} [options]
  * @param {string[]} [options.members] - the forwarded SDK functions
  * @param {string[]} [options.providers] - the provider constructors
- * @returns {{ filter: RegExp, contents: string }} the specifier to intercept
- *   and the module source to serve for it
+ * @returns {string} the module source to serve for `@firebase/auth`
  */
 function firebaseAuthStub({ members = FIREBASE_AUTH_MEMBERS, providers = FIREBASE_AUTH_PROVIDERS } = {}) {
-  return {
-    filter: /^@firebase\/auth$/,
-    contents: [
-      'export default globalThis.__firebaseAuth;',
-      ...members.map((name) => `export const ${name} = (...a) => globalThis.__firebaseAuth.${name}(...a);`),
-      ...providers.map((name) => `export const ${name} = class {};`),
-    ].join(' '),
-  };
+  return [
+    'export default globalThis.__firebaseAuth;',
+    ...members.map((name) => `export const ${name} = (...a) => globalThis.__firebaseAuth.${name}(...a);`),
+    ...providers.map((name) => `export const ${name} = class {};`),
+  ].join(' ');
 }
 
 module.exports = { firebaseAuthStub, FIREBASE_AUTH_MEMBERS, FIREBASE_AUTH_PROVIDERS };

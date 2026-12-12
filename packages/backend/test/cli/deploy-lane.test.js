@@ -18,7 +18,7 @@ const frameworkPackage = require('../../package.json');
 const DEPLOY = require.resolve('../../dist/cli/commands/deploy.js');
 const DeployCommand = require(DEPLOY);
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv, captureConsole } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, withEnv, captureConsole, assertStubsLoaded } = require('@omega.js/backend/test');
 const { withoutCI } = require('../../dist/vendor/devkit/test/without-ci.js');
 require('../../dist/vendor/devkit/test/temp-home.js');
 
@@ -138,6 +138,8 @@ async function runFollowedDeploy(t, dir, follower, argv = {}) {
       return follower(args);
     }],
   ];
+  assertStubsLoaded(DEPLOY, mocks.map(([module]) => module));
+
   const restore = mocks.map(([module, key, value]) => t.mock.method(module, key, value).mock);
 
   const lines = captureConsole(t);

@@ -5,7 +5,8 @@
  * imports or holds, each `expect` check its `node:assert/strict` call. A
  * new-shape file taking `expect` from a door gets the checks pass alone. A file
  * it cannot convert safely is left byte for byte and listed with the reason.
- * Prints `converted <path> (<n> cases)` or `left <path>:<line> <why>` per file,
+ * Prints `converted <path> (<n> cases)` (`cases built in a loop` in place of
+ * the count when a loop builds them) or `left <path>:<line> <why>` per file,
  * `note <path>:<line> <what>` to check, and `hand <path>:<line> <why>` for each
  * check an in-app suite keeps in its run until a hand lifts it.
  */
@@ -13,7 +14,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const acorn = require('acorn');
 const {
-  Left, requires, walk, finds, parentMap, isFunction, patternNames, topBindings, topFunction, rebinds, refsOf, liftedNames, shadowAt,
+  Left, requires, walk, finds, parentMap, isFunction, inLoop, patternNames, topBindings, topFunction, rebinds, refsOf, liftedNames, shadowAt,
 } = require('./convert-suites-ast.js');
 const {
   doorFor, backendOnly, unhanded, HELPERS, FRAMEWORK_DOORS, BACKEND_DOOR, EMULATOR, DEFINE_CASES,
@@ -36,7 +37,11 @@ const IMPORT_ORDER = ['describe', 'test', 'before', 'after', 'emulator', 'assert
 const SPEC_KEYS = ['type', 'description', 'tests', 'setup', 'cleanup', 'timeout', 'skip', 'stopOnFailure', 'run', 'auth'];
 const CASE_KEYS = ['name', 'run', 'skip', 'timeout', 'auth'];
 
-/** One file's text in the new shape and its case count; null when it is neither a `defineCases` suite nor takes `expect` from a door. */
+/**
+ * One file's text in the new shape and its case count: `{ text, cases, notes }`, its `cases` null
+ * when a loop builds the cases. Answers null, converting nothing, for a file that is neither a
+ * `defineCases` suite nor takes `expect` from a door.
+ */
 function convertText(text, file) {
   const comments = [];
   const ast = acorn.parse(text, { ecmaVersion: 'latest', sourceType: 'script', allowHashBang: true, locations: true, onComment: comments });
@@ -106,7 +111,6 @@ function convertText(text, file) {
 
   // `after` functions a converted function or helper registers, a repeat (a loop, a callback) counting two.
   const afterCounts = new Map();
-  const inLoop = (parents) => parents.some((p) => /^(For|ForIn|ForOf|While|DoWhile)Statement$/.test(p.type));
   // A method that now awaits emulator(): fnText writes its async word.
   const madeAsync = new Set();
   // `persona` signs in the `http` it reads; `method` is whether it is written as a method.
@@ -342,6 +346,8 @@ function convertText(text, file) {
 
   // A case list an IIFE builds by pushing object literals: the IIFE's body as a block, each push a `test(...)`.
   const iifeBodies = [];
+  // A push inside a loop makes more cases than the body holds, a count the converter cannot know.
+  let looped = false;
   function loopBlock(spread, indent) {
     const call = spread.argument;
     const fn = call.type === 'CallExpression' ? call.callee : null;
@@ -363,6 +369,7 @@ function convertText(text, file) {
         || stmt.type !== 'ExpressionStatement' || push.arguments.length !== 1 || push.arguments[0].type !== 'ObjectExpression') {
         throw new Left('builds its case list in code, in a form this converter cannot read', ref.node);
       }
+      if (inLoop(ref.parents)) looped = true;
       const make = caseCall(push.arguments[0], indentAt(stmt.start) + shift);
       wrote('test', stmt);
       if (flags.step) wrote('step', stmt);
@@ -466,7 +473,7 @@ function convertText(text, file) {
       return `describe(${name}, ${opts}() => {\n${framed(sections.join('\n\n'))}\n});`;
     },
   });
-  const result = { text: render(0, text.length, 0), cases: caseCount, notes };
+  const result = { text: render(0, text.length, 0), cases: looped ? null : caseCount, notes };
   return frame ? frame.finish(result) : result;
 }
 
@@ -492,7 +499,8 @@ function convertFolder(folder, { cwd = process.cwd() } = {}) {
       const result = convertText(fs.readFileSync(file, 'utf8'), file);
       if (!result) continue;
       fs.writeFileSync(file, result.text);
-      lines.push(`converted ${rel} (${result.cases} case${result.cases === 1 ? '' : 's'})`);
+      const count = result.cases === null ? 'cases built in a loop' : `${result.cases} case${result.cases === 1 ? '' : 's'}`;
+      lines.push(`converted ${rel} (${count})`);
       for (const note of [...result.notes].sort((a, b) => a.line - b.line)) lines.push(`note ${rel}:${note.line} ${note.message}`);
       for (const hand of result.hands || []) lines.push(`hand ${rel}:${hand.line} ${hand.why}`);
     } catch (error) {

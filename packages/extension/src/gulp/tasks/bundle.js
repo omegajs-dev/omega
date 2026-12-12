@@ -568,16 +568,16 @@ function getTemplateReplaceOptions() {
 // Default Task
 module.exports = series(bundleTask, bundleWatcher);
 
-// The syntax floor and the browser Node-builtin shim list — pinned by
-// src/test/suites/build/bundle-targets.test.js. The `%%%key%%%` pass and the
-// replacement set — pinned by src/test/suites/build/template-replace.test.js.
+// The syntax floor and the browser Node-builtin shim list, pinned by
+// test/build/bundle-targets.test.js. The `%%%key%%%` pass and the
+// replacement set, pinned by test/build/template-replace.test.js.
 module.exports.BROWSER_EMPTY_MODULES = BROWSER_EMPTY_MODULES;
 module.exports.SYNTAX_TARGET = SYNTAX_TARGET;
 module.exports.resolveSyntaxTarget = resolveSyntaxTarget;
 module.exports.substituteTemplates = substituteTemplates;
 module.exports.getTemplateReplaceOptions = getTemplateReplaceOptions;
-// The OMEGA_BUILD_JSON bake (#743) — pinned by
-// src/test/suites/build/build-json-bake.test.js and auth-emulator-gate.test.js.
+// The OMEGA_BUILD_JSON bake, pinned by
+// test/build/build-json-bake.test.js and auth-emulator-gate.test.js.
 // `bundleTask` is exported so that suite can drive the REAL build and read
 // dist/build.js back out of what it emitted, rather than a stand-in esbuild call.
 module.exports.bundleTask = bundleTask;

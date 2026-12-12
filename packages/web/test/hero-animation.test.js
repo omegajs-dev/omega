@@ -22,8 +22,8 @@ const sass = require('sass');
 
 const { buildSite, buildWith: sharedBuildWith, miniData, MINI } = require('./lib/build.js');
 const { BASE_THEME } = require('./lib/web-target.js');
-const { collectHeroAnimations, HERO_DIR, HERO_FILES } = require('../src/hero-animations.js');
-const { sectionsImporter, layeredFileImporter } = require('../src/assets.js');
+const { collectHeroAnimations, HERO_DIR, HERO_FILES } = require('../dist/hero-animations.js');
+const { sectionsImporter, layeredFileImporter } = require('../dist/assets.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'hero-animation-test');
 

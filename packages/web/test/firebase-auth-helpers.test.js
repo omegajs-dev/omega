@@ -9,7 +9,7 @@ const crypto = require('node:crypto');
 const http = require('node:http');
 const path = require('node:path');
 const fs = require('node:fs');
-const { fetchFirebaseAuthHelpers, HELPER_FILES } = require('../src/firebase-auth-helpers.js');
+const { fetchFirebaseAuthHelpers, HELPER_FILES } = require('../dist/firebase-auth-helpers.js');
 
 const silentLogger = { log: () => {}, warn: () => {} };
 

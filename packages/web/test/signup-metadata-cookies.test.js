@@ -19,17 +19,14 @@
  * payload the `/user/signup` route would have received.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { get: _get, set: _set } = require('lodash');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { ANALYTICS_STUB } = require('./lib/client-stubs.js');
 
 const AUTH_ENTRY = path.join(CORE_DIR, 'js', 'core', 'auth.js');
-
-const BUNDLE_DIR = mkTmp('omega-signup-cookies-');
-const BUNDLE = path.join(BUNDLE_DIR, 'auth.cjs');
 
 // The attribution the landing capture wrote before this visitor registered.
 const STORED_ATTRIBUTION = {
@@ -37,54 +34,8 @@ const STORED_ATTRIBUTION = {
   last: { clickIds: { fbclid: 'FB-CLICK' }, referrer: 'https://facebook.com/', url: 'https://brand.test/signup', page: '/signup', timestamp: '2026-08-01T00:00:00.000Z' },
 };
 
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [AUTH_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        // The facade's own client import — the page seams it configures are not
-        // what this file drives, so the stub only has to exist.
-        build.onResolve({ filter: /^@omega\.js\/client\// }, () => {
-          return { path: 'client-modules', namespace: 'omega-client-modules-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-modules-stub' }, () => {
-          return {
-            contents: `export const analytics = {
-              configure() {},
-              event() {},
-              transports: { browser: {} },
-              createConsentGate: () => ({ granted: () => false }),
-              identity: {},
-            };`,
-          };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
-
 /** Run the REAL post-auth request once with a given cookie jar; hand back the payload. */
 async function sendMetadata({ cookie = '', attribution = STORED_ATTRIBUTION } = {}) {
-  await bundleOnce();
-
   const storage = { attribution: attribution, consent: { legal: { granted: true } }, trackingConsent: { analytics: true, marketing: true } };
   const requests = [];
 
@@ -93,7 +44,7 @@ async function sendMetadata({ cookie = '', attribution = STORED_ATTRIBUTION } = 
     cookie: cookie,
     documentElement: { getAttribute: () => '/dashboard' },
   };
-  globalThis.__omegaClient = {
+  const omega = {
     config: { environment: 'production', analytics: { providers: {} } },
     isDevelopment: () => false,
     storage: {
@@ -110,14 +61,11 @@ async function sendMetadata({ cookie = '', attribution = STORED_ATTRIBUTION } = 
     },
   };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const auth = require(BUNDLE);
+  const auth = await loadModule(AUTH_ENTRY, { omega }, { stubs: ANALYTICS_STUB });
 
-  await auth.sendUserSignupMetadata(globalThis.__omegaClient, new User({ flags: { signupProcessed: false } }));
+  await auth.sendUserSignupMetadata(omega, new User({ flags: { signupProcessed: false } }));
 
-  return { request: requests.at(-1), payload: requests.at(-1)?.options?.body, storage: storage };
+  return { request: requests.at(-1), payload: requests.at(-1)?.options?.body, storage: storage, omega };
 }
 
 describe('signup-metadata-cookies', () => {
@@ -158,8 +106,7 @@ describe('signup-metadata-cookies', () => {
   });
 
   test('signup metadata: an already-processed account posts nothing', async () => {
-    await bundleOnce();
-    const { request } = await sendMetadata({ cookie: '_ttp=TTP-COOKIE' });
+    const { request, omega } = await sendMetadata({ cookie: '_ttp=TTP-COOKIE' });
 
     assert.ok(request, 'precondition: an unprocessed account does post');
 
@@ -168,14 +115,13 @@ describe('signup-metadata-cookies', () => {
     // registration.
     globalThis.document.cookie = '_ttp=TTP-COOKIE';
     const requests = [];
-    globalThis.__omegaClient.request = async (url, options) => {
+    omega.request = async (url, options) => {
       requests.push({ url, options });
       return {};
     };
 
-    delete require.cache[require.resolve(BUNDLE)];
-    const auth = require(BUNDLE);
-    await auth.sendUserSignupMetadata(globalThis.__omegaClient, new User({ flags: { signupProcessed: true } }));
+    const auth = await loadModule(AUTH_ENTRY, { omega }, { stubs: ANALYTICS_STUB });
+    await auth.sendUserSignupMetadata(omega, new User({ flags: { signupProcessed: true } }));
 
     assert.deepStrictEqual(requests, [], 'a processed account never posts again');
   });

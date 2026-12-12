@@ -52,15 +52,11 @@ const targetDependencies = require('@omega.js/devkit/target-dependencies');
 const { scaffoldDefaults } = require('../../utils/scaffold-defaults.js');
 const { isCustomProject, frameworkOwnedScripts, FIREBASE_ONLY_SCAFFOLD, CUSTOM_OWNED_SCRIPTS } = require('./project-type');
 const { safeInstall } = require('./safe-install');
-
 // The framework's own manifest: its `omega.functionsRuntime` is the pinned
 // Cloud Functions runtime every consumer app inherits, decoupled from
 // `engines.node`, the DEV floor (`>=22.22`): Firebase provides the cloud
 // runtime, the laptop only has to meet the floor.
-const frameworkPackage = require('../../../package.json');
-
-const TEMPLATES_DIR = path.resolve(__dirname, '../../../templates');
-const FRAMEWORK_ROOT = path.resolve(__dirname, '../../..');
+const { PACKAGE_ROOT, PACKAGE_JSON, TEMPLATES_DIR } = require('../../utils/package-root.js');
 
 /** Read a JSON5 file, `{}` when it is missing or empty. */
 function loadJSON(filePath) {
@@ -233,7 +229,7 @@ function scaffoldPackageJson(projectDir, result) {
   const changes = [];
 
   if (!(manifest.engines && manifest.engines.node)) {
-    const nodeVersion = String(parseInt(frameworkPackage.omega.functionsRuntime, 10));
+    const nodeVersion = String(parseInt(PACKAGE_JSON.omega.functionsRuntime, 10));
     manifest.engines = manifest.engines || {};
     manifest.engines.node = nodeVersion;
     changes.push(`engines.node = ${nodeVersion}`);
@@ -307,7 +303,7 @@ function cleanupGeneratedArtifacts(projectDir) {
  * @returns {boolean}
  */
 function isFrameworkTree(projectDir) {
-  return loadJSON(path.join(projectDir, 'package.json')).name === frameworkPackage.name;
+  return loadJSON(path.join(projectDir, 'package.json')).name === PACKAGE_JSON.name;
 }
 
 /**
@@ -341,14 +337,14 @@ async function ensureTarget(options) {
   copyDefaults(projectDir, result, warn);
   cleanupGeneratedArtifacts(projectDir);
 
-  await targetDependencies.ensurePeerDependencies({ projectDir, package: frameworkPackage, log, warn, safeInstall });
+  await targetDependencies.ensurePeerDependencies({ projectDir, package: PACKAGE_JSON, log, warn, safeInstall });
 
   // Functions run under plain node, so a framework dependency the target never
   // declared resolves only by hoisting: name both fixes, never fail the verb.
   nudgeBareRequires({
     root: projectDir,
     srcDir: 'src',
-    frameworkRoot: FRAMEWORK_ROOT,
+    frameworkRoot: PACKAGE_ROOT,
     door: (name) => `omega.require('${name}') inside the handler body`,
     warn,
   });

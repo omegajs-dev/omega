@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 
-const { registerSectionTags } = require('../src/sections.js');
+const { registerSectionTags } = require('../dist/sections.js');
 const { buildSite, BARE } = require('./lib/build.js');
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'sections');

@@ -15,8 +15,8 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { PATHS } = require('../src/paths.js');
-const { resolveStaticDirs } = require('../src/static-assets.js');
+const { PATHS } = require('../dist/paths.js');
+const { resolveStaticDirs } = require('../dist/static-assets.js');
 const { buildWith, miniData } = require('./lib/build.js');
 
 /** The social-proof row markup out of a rendered page. */

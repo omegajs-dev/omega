@@ -11,7 +11,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/web/test');
 
-const { registerVirtualLayouts, composeSymlinkFarm } = require('../src/layouts.js');
+const { registerVirtualLayouts, composeSymlinkFarm } = require('../dist/layouts.js');
 
 // Build a fixture tree ({ 'relative/path': contents }) and return its root.
 function fixture(files) {

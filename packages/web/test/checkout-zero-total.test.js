@@ -27,19 +27,15 @@
  * of the shipped layout.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
-const { clientConfig } = require('@omega.js/config');
-const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
+const { User } = require('../dist/vendor/account/index.js');
+const { clientConfig } = require('../dist/vendor/config/index.js');
+const { BASE_THEME } = require('./lib/web-target.js');
+const { DISCOUNT_ENTRY, DISCOUNT_STUBS } = require('./lib/discount-entry.js');
 
-const MODULES_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules');
 const CHECKOUT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'payment', 'checkout.html');
-
-const BUNDLE_DIR = mkTmp('omega-checkout-zero-total-');
-const BUNDLE = path.join(BUNDLE_DIR, 'checkout.cjs');
 
 // A brand with every method switched on, so a missing button is always the
 // discount's doing and never a configuration hole
@@ -65,49 +61,6 @@ const TRIAL_PLAN = { ...CHEAP_PLAN, trial: { days: 7 } };
 const FULL_PRICE_CODE = { valid: true, code: 'WELCOME10OFF', amount: 10, duration: 'once' };
 const PARTIAL_CODE = { valid: true, code: 'SAVE10', percent: 10, duration: 'once' };
 
-let building = null;
-
-// One entry exporting both seams, so the REAL discount module and the REAL
-// state module it mutates stay the same instance
-function bundleOnce() {
-  building ||= esbuild.build({
-    stdin: {
-      contents: [
-        `export { applyDiscountCode } from './discount.js';`,
-        `export { state, buildBindingsState } from './state.js';`,
-      ].join('\n'),
-      resolveDir: MODULES_DIR,
-      loader: 'js',
-    },
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^wonderful-fetch$/ }, () => {
-          return { path: 'fetch', namespace: 'wonderful-fetch-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'wonderful-fetch-stub' }, () => {
-          return { contents: 'export default (...args) => globalThis.__wonderfulFetch(...args);' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
-
 /**
  * A loaded checkout page for one product: apply codes against a stubbed server
  * answer and read the bindings the buttons would have been drawn from.
@@ -118,12 +71,10 @@ function bundleOnce() {
  *   the DISPLAY reads
  */
 async function openCheckout(product, { providers = ALL_PROVIDERS, capabilities = CAPABILITIES, trialEligible = false } = {}) {
-  await bundleOnce();
-
   let answer = { valid: false };
 
   globalThis.window = { location: { search: '' } };
-  globalThis.__omegaClient = {
+  const omega = {
     isDevelopment: () => false,
     getApiUrl: () => 'https://api.test',
     auth: { user: new User() },
@@ -132,10 +83,7 @@ async function openCheckout(product, { providers = ALL_PROVIDERS, capabilities =
     return options.response === 'json' ? answer : { ok: true, status: 200, headers: {}, json: async () => answer };
   };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const bundle = require(BUNDLE);
+  const bundle = await loadModule(DISCOUNT_ENTRY, { omega }, { stubs: DISCOUNT_STUBS });
 
   bundle.state.product = product;
   bundle.state.frequency = product.type === 'subscription' ? 'monthly' : 'once';

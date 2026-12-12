@@ -768,7 +768,7 @@ npx omega test test/routes/user test/routes/admin   # several paths
 npx omega test --filter=owner-can-read              # only the cases whose name holds the text
 ```
 
-A path is a suite file or a folder, read from the target root. A path naming no suite stops the run before anything boots: `No test file matches "<path>".`, exit 1. A run takes the target's own suites; the framework's own run from the package (`npm test` in `packages/backend`).
+A path is a suite file or a folder, read against the target's `test/` folder first and then the target root, so `routes/user` and `test/routes/user` run the same suites. A path naming no suite stops the run before anything boots: `No test file matches "<path>".`, exit 1. A run takes the target's own suites; the framework's own run from the package (`npm test` in `packages/backend`).
 
 ### Log Files
 

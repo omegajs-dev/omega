@@ -1,36 +1,34 @@
 /**
- * `omega test [paths] [--filter=<text>]` in a web target: scaffold the target,
- * run its production build (a path run too), await its `test/_init.js`
- * `setup()` once, then start the kit's runner in the target root and exit
- * with its code. The scaffolded `test/smoke.test.js` holds the smoke cases.
- * A path naming no suite fails the run before the build; under a brand
- * fan-out, a scope word or forwarded paths this target does not carry answer
- * the no-match code instead, and each path it does not carry is named in the
- * walk's unmatched file.
+ * `omega test [--scope=brand|framework|all] [--filter=<text>] [paths]` in a web
+ * target: scaffold the target, then through devkit's one entry check the paths
+ * against each chosen scope, run the production build (a path run too), await
+ * each chosen scope's `test/_init.js` `setup()` once, and start the kit's runner
+ * over each scope (the target's own `test/`, the framework's shipped `test/`
+ * against the target), exiting with its code. The scaffolded
+ * `test/smoke.test.js` holds the smoke cases. A path naming no suite in any
+ * scope fails the run before the build; under a brand fan-out, forwarded paths
+ * this target does not carry answer the no-match code instead, and each is
+ * named in the walk's unmatched file.
  */
 const path = require('node:path');
 const Logger = require('@omega.js/devkit/logger');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
-const { runKit, kitArgs, carriedPaths } = require('@omega.js/devkit/test/run-kit');
-const { runInitSetups, InitHookError } = require('@omega.js/devkit/test/init-hooks');
+const { runScopes } = require('@omega.js/devkit/test/run-kit');
+const { readTestArgs } = require('@omega.js/devkit/test/scope');
 const { exitFlushed } = require('@omega.js/devkit/test/exit');
 const { startExtendedMode } = require('@omega.js/devkit/test/extended-mode-warning');
-const { unknownLane } = require('@omega.js/devkit/test/unknown-lane');
 const { setEnvironment } = require('@omega.js/config/environment');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { consumerPaths } = require('../consumer.js');
+const { PACKAGE_ROOT } = require('../utils/package-root.js');
 
 const logger = new Logger('test');
 
 module.exports = async function (options) {
-  const { paths, filter, refused, exitCode } = kitArgs(options);
+  // Web owns no lane runner, so it declares no lane and every one is refused.
+  const { scope, paths, filter, refused } = readTestArgs(options, 'target', []);
   if (refused !== null) {
     logger.error(refused);
-    return exitFlushed(exitCode);
-  }
-  // Web owns no lane runner, so every lane is refused.
-  if (options.lane !== undefined) {
-    logger.error(unknownLane(options.lane, []));
     return exitFlushed(1);
   }
 
@@ -45,20 +43,18 @@ module.exports = async function (options) {
 
   ensureTarget({ projectDir: root, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
 
-  // A path is typed from the cwd; the runner reads it from the target root, checked before the build.
-  const carried = carriedPaths(root, paths, (line) => logger.log(line));
-  if (carried.exitCode !== null) return exitFlushed(carried.exitCode);
-
-  // logFile: false, since this run already owns logs/test.log.
-  await require('./build.js')({ ...options, logFile: false });
-
-  try {
-    await runInitSetups([{ dir: path.join(root, 'test'), label: 'project' }], root);
-  } catch (e) {
-    if (!(e instanceof InitHookError)) throw e;
-    logger.error(e.message);
-    return exitFlushed(1);
-  }
-
-  exitFlushed(await runKit({ cwd: root, paths: carried.paths, filter }));
+  exitFlushed(await runScopes({
+    scope,
+    targetRoot: root,
+    frameworkRoot: PACKAGE_ROOT,
+    paths,
+    filter,
+    log: (line) => logger.log(line),
+    error: (line) => logger.error(line),
+    // logFile: false, since this run already owns logs/test.log.
+    prepare: async () => {
+      await require('./build.js')({ ...options, logFile: false });
+      return {};
+    },
+  }));
 };

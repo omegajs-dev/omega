@@ -8,7 +8,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { validateConfig } = require('@omega.js/config');
+const { validateConfig } = require('../dist/vendor/config/index.js');
 const { calculatePrices } = require('../core/js/pages/payment/checkout/modules/pricing.js');
 
 describe('checkout-pricing', () => {

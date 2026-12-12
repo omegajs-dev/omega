@@ -20,6 +20,7 @@ const { getBaselineKnowledge } = require('../src/services/chat/lib/baseline-know
 const service = require('../src/services/chat/index.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 // Tests must never see real credentials from the shell environment
 after(applyEnv({ CHATSY_SERVICE_ACCOUNT: undefined }));
@@ -124,8 +125,6 @@ function runService(config, { db, options = {}, serviceData = {}, brandRoot } = 
 }
 
 // ─── Interactive setup flow (config-landing) ─────────────────────────────────
-
-const DOWN_KEY = '\x1B[B';
 
 const WRITEBACK_CONFIG = `{
   // Fixture Brand — chatsy writeback target
@@ -460,7 +459,7 @@ describe('chat', () => {
 
     try {
       const run = runService(config, { db: fakeDb({}), brandRoot });
-      await tty.answer('Set up now?', `${DOWN_KEY}${DOWN_KEY}\r`); // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       const result = await run;
 
       assert.strictEqual(result.status, 'skipped');

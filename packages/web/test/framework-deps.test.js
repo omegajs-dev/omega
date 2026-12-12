@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/web/test');
-const { buildAssets } = require('../src/assets.js');
+const { buildAssets } = require('../dist/assets.js');
 
 const { CORE_DIR, THEMES_DIR, CLIENT_ENTRY } = require('./lib/web-target.js');
 

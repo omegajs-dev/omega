@@ -6,8 +6,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before, run, runOk, mkTmp, seeded, SPAWN_DEADLINE } = require('@omega.js/web/test');
-const { webTarget, childEnv, CLI_RUN } = require('./lib/web-target.js');
+const { describe, test, before, run, runOk, mkTmp, seeded, verbEnv, SPAWN_DEADLINE } = require('@omega.js/web/test');
+const { webTarget, CLI_RUN } = require('./lib/web-target.js');
 
 const DOOR = require.resolve('@omega.js/web/test');
 
@@ -25,7 +25,7 @@ const SMOKE = {
 // The fixture target, built once per process by the real build verb, copied whole per case.
 const built = seeded((dir) => {
   fs.cpSync(webTarget({}, 'omega-web-smoke-fixture-'), dir, { recursive: true });
-  runOk(process.execPath, [CLI_RUN, 'build'], { cwd: dir, env: childEnv(), deadline: BUILD_DEADLINE });
+  runOk(process.execPath, [CLI_RUN, 'build'], { cwd: dir, env: verbEnv(), deadline: BUILD_DEADLINE });
 });
 
 // A copy of the built fixture holding the scaffold's one-call smoke suite, as a brand's target holds it.
@@ -41,7 +41,7 @@ function site() {
 function runSmoke(dir) {
   const result = run(process.execPath, ['--test-reporter=tap', path.join('test', 'smoke.test.js')], {
     cwd: dir,
-    env: childEnv(),
+    env: verbEnv(),
   });
   const lines = result.stdout.split('\n').map((line) => line.trim());
   const outcome = (name) => {

@@ -9,18 +9,26 @@
  */
 const vm = require('node:vm');
 const acorn = require('acorn');
-const { defaultLayer, layersFor } = require('@omega.js/devkit/test/layers');
 const {
   Left, walk, parentMap, isFunction, topBindings, shadowAt,
 } = require('./convert-suites-ast.js');
 const { HELPERS, unhanded } = require('./convert-suites-doors.js');
 
-// What each app layer's frame hands its function, beside the frame's own words; a boot suite with a view gets its page.
+// What each app layer's frame hands its function, beside the frame's own words: each framework's
+// drivers, the one home of the `helpers` lists and of the `viewHelpers` a call with a view gets in their place.
 const HANDED = {
-  desktop: { main: ['omega'], renderer: ['page'], boot: ['omega', 'projectRoot', 'appRoot', 'frameworkDistRoot', 'distSnapshotBefore', 'require'] },
-  extension: { background: [], view: ['page'], boot: ['page'] },
+  desktop: require('../packages/desktop/src/test/drivers.js'),
+  extension: require('../packages/extension/src/test/drivers.js'),
 };
-const FRAME_WORDS = ['test', 'before', 'after', 'steps', 'waitFor'];
+// Each framework's layer rows in the old suite shape, in run order: a suite naming no layer ran on the first.
+const LAYERS = {
+  desktop: ['build', 'main', 'renderer', 'boot'],
+  extension: ['build', 'background', 'view', 'boot'],
+  web: ['build'],
+  backend: ['emulator'],
+  node: ['node'],
+};
+const FRAME_WORDS = ['test', 'before', 'after', 'steps', 'waitFor', 'thrownBy'];
 // The language's own globals, the same in the app and in Node: a check may read them.
 const LANGUAGE_GLOBALS = new Set(vm.runInNewContext('Object.getOwnPropertyNames(globalThis)'));
 // A hand line's place in the written text, cut out once the file is rendered.
@@ -32,6 +40,7 @@ const EARLY = 'a case that returns early, where a lifted check gets no value';
 const OUTSIDE = 'a check outside a case run (a hook or a helper), which runs in the app with no Node check';
 const BESIDE = 'kept in place beside its case\'s hand line';
 const IDENTITY = 'an identity check (toBe) between two app values, which their JSON copies never keep: return the identity as a named boolean';
+const SPREAD = 'a waitFor handed a spread, which has no place in its { timeout, interval }: write those by hand';
 
 const keyOf = (p) => p.type === 'Property' && !p.computed && (p.key.name || p.key.value);
 
@@ -47,11 +56,12 @@ function inAppOf({ spec, door, text, ast, editor, wrote, note }) {
   const props = spec.type === 'ObjectExpression' ? spec.properties : [];
   const [layerProp, view, context, second] = ['layer', 'view', 'context', 'secondLaunch'].map((key) => props.find((p) => keyOf(p) === key));
   const taken = new Set([layerProp, view, context, second].filter(Boolean));
-  const rows = layersFor(framework).map((row) => row.name);
+  const rows = LAYERS[framework];
+  if (!rows) throw new Error(`Unknown test framework "${framework}" (known: ${Object.keys(LAYERS).join(', ')})`);
   if (layerProp && !(layerProp.value.type === 'Literal' && rows.includes(layerProp.value.value))) {
     throw new Left(`a layer that is not one of the ${framework} rows (${rows.join(', ')}) written in place`, layerProp);
   }
-  const layer = layerProp ? layerProp.value.value : defaultLayer(framework);
+  const layer = layerProp ? layerProp.value.value : rows[0];
   if (view && layer !== 'boot') throw new Left(`uses view, which applies only to layer: 'boot', and this spec declares ${layerProp ? `layer: '${layer}'` : 'no layer'}`, view);
   if (second && framework === 'desktop' && layer === 'boot') throw new Left('uses secondLaunch, a boot suite run in Node over two launches: it becomes a Node helper, written by hand', second);
   if (framework === 'extension' && layer === 'boot' && !view) throw new Left('a boot suite with no view, run in Node on puppeteer handles: it becomes a Node helper, written by hand', layerProp);
@@ -59,20 +69,20 @@ function inAppOf({ spec, door, text, ast, editor, wrote, note }) {
   for (const p of [context, second]) {
     if (p && p !== options) note(new Left(`uses ${keyOf(p)}, which the ${layer} layer of ${framework} never reads: dropped`, p));
   }
-  const handed = (HANDED[framework] || {})[layer];
-  if (!handed) return { taken, layer, frame: null };
-  const helpers = view ? ['page'] : handed;
+  const driver = (HANDED[framework] || {})[layer];
+  if (!driver) return { taken, layer, frame: null };
+  const helpers = view ? driver.viewHelpers : driver.helpers;
   return {
     taken,
     layer,
     frame: makeFrame({
-      layer, layerProp, options, helpers, text, ast, editor, wrote,
+      layer, layerProp, options, helpers, spec, text, ast, editor, wrote,
     }),
   };
 }
 
 /** The frame of one in-app suite: what its conversion hands, lifts and lists, through the steps `convertText` calls. */
-function makeFrame({ layer, layerProp, options, helpers, text, ast, editor, wrote }) {
+function makeFrame({ layer, layerProp, options, helpers, spec, text, ast, editor, wrote }) {
   const { edits, edit, render, shiftText, indentAt } = editor;
   const used = new Set();
   const lets = [];
@@ -83,6 +93,21 @@ function makeFrame({ layer, layerProp, options, helpers, text, ast, editor, wrot
   const lifted = new Map();
   const hands = [];
   let handed = [];
+
+  // The context's `waitFor(check, ms, interval)` in the handed waitFor's call form, the kit's `(check, { timeout, interval })`.
+  // A spread argument has no place in that object: the call is a hand line.
+  function waitOptions(call) {
+    if (call && call.arguments.some((arg) => arg.type === 'SpreadElement')) {
+      checks.push({ node: call, fn: null, why: SPREAD });
+      return;
+    }
+    const [, ms, interval] = call ? call.arguments : [];
+    if (!ms) return;
+    const insert = (at, words) => edits.push({ start: at, end: at, text: () => words });
+    insert(ms.start, '{ timeout: ');
+    if (interval) insert(interval.start, 'interval: ');
+    insert((interval || ms).end, ' }');
+  }
 
   // A check left in its run: its mapped form in place, its line listed.
   const keep = (c, why) => {
@@ -145,6 +170,20 @@ function makeFrame({ layer, layerProp, options, helpers, text, ast, editor, wrot
     return out;
   }
 
+  // Whether <node> reads <name> where no binding in the file shadows it.
+  function readsFree(node, name) {
+    const parentOf = parentMap(ast);
+    let found = false;
+    walk(node, (n) => {
+      if (n.type !== 'Identifier' || n.name !== name) return !found;
+      const parent = parentOf.get(n);
+      const key = (parent.type === 'MemberExpression' && parent.property === n && !parent.computed) || (parent.type === 'Property' && parent.key === n && !parent.computed);
+      if (!key && !shadowAt(ast, parentOf, name, n, new Set())) found = true;
+      return !found;
+    });
+    return found;
+  }
+
   const matcherOf = (node) => {
     if (node.type !== 'CallExpression') return null;
     const forms = [];
@@ -156,7 +195,7 @@ function makeFrame({ layer, layerProp, options, helpers, text, ast, editor, wrot
   // Why a check's matcher has no lift in either rule, or null.
   const unliftable = (m) => {
     if (!m) return 'an expect.fail, which has no value to return';
-    if (m.name === 'toThrow' || m.forms.includes('resolves') || m.forms.includes('rejects')) return 'a toThrow: catch the error in the app, return error.message and assert.match it in Node';
+    if (m.name === 'toThrow' || m.forms.includes('resolves') || m.forms.includes('rejects')) return 'a toThrow: return thrownBy(fn) from the app, the message or null, and assert.match it in Node';
     if (m.name === 'toBeInstanceOf') return 'a toBeInstanceOf, whose live object never crosses: return typeof or a named boolean';
     return null;
   };
@@ -279,6 +318,7 @@ function makeFrame({ layer, layerProp, options, helpers, text, ast, editor, wrot
         used.add(name);
         wrote(name, target);
         if (target.type === 'MemberExpression') edits.push({ start: target.start, end: target.end, text: () => name });
+        if (name === 'waitFor') waitOptions(parent && parent.type === 'CallExpression' && parent.callee === target ? parent : null);
         return true;
       }
       if (HELPERS.includes(name)) throw new Left(unhanded(name, layer), target);
@@ -306,6 +346,8 @@ function makeFrame({ layer, layerProp, options, helpers, text, ast, editor, wrot
     state: lets,
     lets: (pad) => lets.map((key) => `${pad}let ${key};`),
     names(uses, kept, standalone) {
+      // A layer that hands Node's `require` saw it as a global in the old bodies: a bare read in the spec takes it.
+      if (helpers.includes('require') && readsFree(spec, 'require')) used.add('require');
       handed = [...FRAME_WORDS.filter((w) => uses.has(w) || used.has(w)), ...helpers.filter((h) => used.has(h))];
       return { imports: [...(standalone ? [] : ['describe']), 'inApp', ...kept], handed };
     },
@@ -337,7 +379,7 @@ function checkCount(tree) {
 /**
  * The written file with each hand line's mark cut out and its line listed, under the two gates: no check is
  * lost, and every assert or expect left in a case run is a listed hand line. A gate that fails is this converter's bug.
- * @returns {{ text: string, cases: number, notes: object[], hands: Array<{line: number, why: string}> }}
+ * @returns {{ text: string, cases: number|null, notes: object[], hands: Array<{line: number, why: string}> }}
  */
 function finish({ text, cases, notes }, hands, ast) {
   const lines = new Map();

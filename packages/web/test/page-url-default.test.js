@@ -16,9 +16,9 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/web/test');
 
-const { setEnvironment } = require('@omega.js/config/environment');
-const { configureOmega } = require('../src/index.js');
-const { pageUrlFromPath } = require('../src/page-url.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
+const { configureOmega } = require('../dist/index.js');
+const { pageUrlFromPath } = require('../dist/page-url.js');
 const { BARE } = require('./lib/build.js');
 const { WEB } = require('./lib/web-target.js');
 

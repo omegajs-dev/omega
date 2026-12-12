@@ -9,8 +9,7 @@
  * run that rewrites the file.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/devkit/test');
-const fs = require('node:fs');
+const { describe, test, mkTmp, writeLinkedTree, withEnv } = require('@omega.js/devkit/test');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -32,7 +31,8 @@ const BUILD_SCRIPT = "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recu
  * lane; `linked` symlinks it from outside the brand = the local-link lane).
  */
 function stageBrand({ linked = false, version = '0.1.0' } = {}) {
-  const root = mkTmp('omega-update-test-');
+  const linkedFramework = linked ? mkTmp('omega-update-framework-') : null;
+  const root = writeLinkedTree({}, 'omega-update-test-', linked ? { '@omega.js/web': linkedFramework } : {});
   const targetPath = path.join(root, 'targets', 'website');
 
   jetpack.write(path.join(targetPath, 'package.json'), {
@@ -47,16 +47,9 @@ function stageBrand({ linked = false, version = '0.1.0' } = {}) {
   jetpack.write(path.join(root, 'config', 'omega.json5'), `{ brand: { id: 'fixture', name: 'Fixture' } }`);
   jetpack.write(path.join(root, '.env'), 'KEY="value"\n');
 
-  const installedPath = path.join(root, 'node_modules', '@omega.js', 'web');
-  const frameworkPath = linked ? path.join(root, '..', `${path.basename(root)}-framework`) : installedPath;
-
+  const frameworkPath = linked ? linkedFramework : path.join(root, 'node_modules', '@omega.js', 'web');
   jetpack.write(path.join(frameworkPath, 'package.json'), { name: '@omega.js/web', version });
   jetpack.write(path.join(frameworkPath, 'dist', 'build.js'), 'module.exports = 1;\n');
-
-  if (linked) {
-    jetpack.dir(path.dirname(installedPath));
-    fs.symlinkSync(path.resolve(frameworkPath), installedPath);
-  }
 
   return { root, targetPath, frameworkPath };
 }

@@ -25,7 +25,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const sass = require('sass');
 
-const { layeredFileImporter, sectionsImporter } = require('../src/assets.js');
+const { layeredFileImporter, sectionsImporter } = require('../dist/assets.js');
 const { buildWith, miniData } = require('./lib/build.js');
 const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
 

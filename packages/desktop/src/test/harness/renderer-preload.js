@@ -1,8 +1,6 @@
-// Renderer test-harness preload: the page engine's bridge to main over four channels,
-// __omegaTest:ready (the engine can take suites), :suites (main sends the engine sources
-// and the serialized suites), :result (one case event per case) and :done (every suite
-// ran, or the engine failed with its error). It also exposes the production-style
-// `window.desktop` surface (mirrors src/preload.js) and builds the REAL renderer instance.
+// Renderer test-harness preload: it builds the REAL renderer instance, then tells main
+// on __omegaTest:ready, so no payload runs ahead of it. It also exposes the
+// production-style `window.desktop` surface (mirrors src/preload.js).
 
 const { contextBridge, ipcRenderer } = require('electron');
 
@@ -33,19 +31,6 @@ function makeForwardingLogger() {
   }
   return out;
 }
-
-contextBridge.exposeInMainWorld('__omegaTest', {
-  // Signal main that the harness page is loaded and ready to accept suites.
-  ready: () => { instanceBuilt.then(() => ipcRenderer.send('__omegaTest:ready')); },
-  // Forward a case event up to main, which writes its envelope line.
-  emit:  (evt) => ipcRenderer.send('__omegaTest:result', evt),
-  // Every suite ran; an error string means the engine itself failed.
-  done:  (error) => ipcRenderer.send('__omegaTest:done', error || null),
-  // Subscribe to the incoming `{ sources, suites, layer }` payload.
-  onSuites: (handler) => {
-    ipcRenderer.on('__omegaTest:suites', (_e, payload) => handler(payload));
-  },
-});
 
 // Mirror the production preload surface so renderer test suites can assert against it.
 const desktopSurface = {
@@ -218,11 +203,11 @@ async function buildInstance() {
   });
 }
 
-// Settled before the page tells main it is ready, so no suite runs ahead of the instance
-const instanceBuilt = buildInstance().catch((e) => {
+// Settled before main hears the page is ready, so no payload runs ahead of the instance
+buildInstance().catch((e) => {
   buildError = e.stack || e.message;
   console.warn('[renderer-preload] Could not build the renderer instance for tests:', e.message);
-});
+}).then(() => ipcRenderer.send('__omegaTest:ready'));
 
 // Page-world probe for the bridged client analytics: `event()` is the call a
 // renderer's own code makes (`omega.analytics.event(...)`), `state()` reads

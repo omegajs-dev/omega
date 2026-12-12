@@ -105,11 +105,11 @@ describe('omega test --lane on a consumer backend target', { skip: process.platf
     const { env } = laneEnv();
     const before = targetFiles(dir);
 
-    const result = await runVerb(dir, ['--lane=stripe-live', 'test/mark.test.js'], { env, deadline: VERB_DEADLINE, cli: path.join(installed, 'dist', 'cli', 'run.js') });
+    const result = await runVerb(dir, ['--lane=stripe-live', 'mark.test.js'], { env, deadline: VERB_DEADLINE, cli: path.join(installed, 'dist', 'cli', 'run.js') });
 
     assert.strictEqual(result.timedOut, false, result.output);
     assert.strictEqual(result.status, 1, result.output);
-    assert.ok(result.output.includes('run test/mark.test.js in its own omega test'), `the refusal names the fix\n${result.output}`);
+    assert.ok(result.output.includes('run mark.test.js in its own omega test'), `the refusal names the fix\n${result.output}`);
     assert.deepStrictEqual(targetFiles(dir), before, `the target was neither scaffolded nor healed\n${result.output}`);
     assert.ok(!fs.existsSync(path.join(dir, 'suite-ran.txt')), 'no target suite ran');
     assert.ok(!fs.existsSync(path.join(dir, 'lane-ran.txt')), 'no lane suite ran');

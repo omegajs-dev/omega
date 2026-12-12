@@ -27,9 +27,9 @@ const { describe, test } = require('@omega.js/web/test');
 // ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
 // that ONE input instead of a loose `options.environment`, and a fixture build
 // with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('@omega.js/config/environment');
-const { configureOmega } = require('../src/index.js');
-const { resolveCustomization, materialize, listCustomizable } = require('../src/customize.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
+const { configureOmega } = require('../dist/index.js');
+const { resolveCustomization, materialize, listCustomizable } = require('../dist/customize.js');
 const { miniData } = require('./lib/build.js');
 const { WEB } = require('./lib/web-target.js');
 

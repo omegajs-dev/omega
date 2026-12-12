@@ -24,7 +24,7 @@ const assert = require('node:assert/strict');
 const { describe, test, before } = require('@omega.js/web/test');
 
 const { buildWith, miniData } = require('./lib/build.js');
-const { readTargetShortlinks, targetShortlinkPages } = require('../src/target-shortlinks.js');
+const { readTargetShortlinks, targetShortlinkPages } = require('../dist/target-shortlinks.js');
 
 const RELEASES = 'https://github.com/mini-org/mini-releases/releases/latest';
 // The mini fixture's brand is "MiniCo" — @omega.js/config's one naming rule.
@@ -56,7 +56,7 @@ const TARGETS = {
 // The curated view the engine hands the generator (toSiteGlobal's output), off
 // the SAME config the build below runs on — the brand name in it is what the
 // artifact filenames derive from.
-const siteOf = (config) => require('@omega.js/config/site-global').toSiteGlobal(config);
+const siteOf = (config) => require('../dist/vendor/config/site-global.js').toSiteGlobal(config);
 const SITE = siteOf({ ...miniData, ...TARGETS });
 
 let pages;

@@ -13,17 +13,14 @@
  * surface the bindings module touches.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 
 const { buildWith, buildSite, miniData } = require('./lib/build.js');
 
-const BUNDLE_DIR = mkTmp('omega-user-bindings-');
-const BUNDLE = path.join(BUNDLE_DIR, 'bindings.cjs');
 const SELECTOR_FIXTURE = path.join(__dirname, 'fixtures', 'selector-site');
 
 const SIGNED_IN = () => new User({}, {
@@ -35,15 +32,9 @@ const SIGNED_IN = () => new User({}, {
 
 let bundling = null;
 
-// The client's REAL bindings module, bundled to CommonJS for node
+// The client's REAL bindings module, loaded once
 function bindingsModule() {
-  bundling ||= esbuild.build({
-    entryPoints: [require.resolve('@omega.js/client/modules/bindings.js')],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-  }).then(() => require(BUNDLE).default);
+  bundling ||= loadModule(require.resolve('@omega.js/client/modules/bindings.js')).then((bindings) => bindings.default);
 
   return bundling;
 }

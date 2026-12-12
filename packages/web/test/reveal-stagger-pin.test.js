@@ -13,11 +13,11 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
 const { buildWith, miniData } = require('./lib/build.js');
-const { CORE_DIR, CLIENT_DIR } = require('./lib/web-target.js');
+const { CORE_DIR } = require('./lib/web-target.js');
 const { applyStagger } = require('@omega.js/client/modules/reveal-stagger.js');
 
 const HEAD = path.join(CORE_DIR, '_includes', 'core', 'head.html');
-const MOTION = path.join(CLIENT_DIR, 'src', 'modules', 'motion.js');
+const MOTION = require.resolve('@omega.js/client/modules/motion.js');
 
 /**
  * An element carrying just the surface the stagger and the starter touch.

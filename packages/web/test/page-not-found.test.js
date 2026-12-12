@@ -18,20 +18,14 @@
  * stubbing it would prove nothing about a page that must reach GA4.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const esbuild = require('esbuild');
 
-const { WEB, CORE_DIR, THEMES_DIR, CLIENT_ANALYTICS } = require('./lib/web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR } = require('./lib/web-target.js');
 const CORE_JS = path.join(CORE_DIR, 'js');
 const PAGE_ENTRY = path.join(CORE_JS, 'pages', '404', 'index.js');
-
-// The client's built module — the door web core reaches the analytics package
-// (catalog, adapters, guarded transport) through.
-
-const BUNDLE = path.join(mkTmp('omega-page-not-found-'), 'page-404.cjs');
 
 // The census roots: every tree of ours a page can load js from — web's own
 // modules, the boot runtime every generated bundle imports, and the theme
@@ -50,41 +44,8 @@ const SCAN_EXCLUDES = [
   path.join(THEMES_DIR, 'bootstrap', 'scss'),
 ];
 
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [PAGE_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/analytics\.js$/ }, () => {
-          return { path: CLIENT_ANALYTICS };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
-
 /** Land on a dead URL and run the page's real module over it. */
 async function land(href) {
-  await bundleOnce();
-
   const tracked = [];
   const navigations = [];
   const reported = [];
@@ -103,7 +64,7 @@ async function land(href) {
     querySelectorAll: () => [],
     addEventListener: () => {},
   };
-  globalThis.__omegaClient = {
+  const omega = {
     config: { analytics: { providers: {} } },
     dom: { ready: async () => {} },
     sentry: { captureException: (e) => reported.push(e.message) },
@@ -121,10 +82,7 @@ async function land(href) {
   delete globalThis.fbq;
   delete globalThis.ttq;
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const page = require(BUNDLE);
+  const page = await loadModule(PAGE_ENTRY, { omega });
 
   await page.default();
 

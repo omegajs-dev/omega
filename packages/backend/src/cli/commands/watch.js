@@ -4,6 +4,7 @@ const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { commandOnPath } = require('@omega.js/devkit/command-path');
 const { spawnOnPath } = require('../utils/spawn-shell');
+const { PACKAGE_ROOT } = require('../../utils/package-root.js');
 
 /**
  * A path as a JS string literal, safe inside the `node -e "…"` script below.
@@ -47,10 +48,12 @@ function jsPath(value) {
  */
 function reloadTriggerExec({ triggerFile, resetPaths, message }) {
   const sentinels = resetPaths.map((resetPath) => `try{fs.writeFileSync(${jsPath(resetPath)},'');}catch(e){}`).join('');
-  const script = `var f=${jsPath(triggerFile)},fs=require('fs');`
-    + `if(!fs.existsSync(f)){fs.writeFileSync(f,'// init');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);}`
-    + `fs.writeFileSync(f,'// '+Date.now());`
-    + sentinels;
+  const script = [
+    `var f=${jsPath(triggerFile)},fs=require('fs');`,
+    `if(!fs.existsSync(f)){fs.writeFileSync(f,'// init');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);}`,
+    `fs.writeFileSync(f,'// '+Date.now());`,
+    sentinels,
+  ].join('');
 
   return `node -e "${script}" && echo "${message}"`;
 }
@@ -62,7 +65,7 @@ class WatchCommand extends BaseCommand {
   getConfig() {
     const projectDir = this.main.firebaseProjectPath;
     const functionsDir = path.join(projectDir, 'dist');
-    const bemDir = path.resolve(__dirname, '..', '..', '..');
+    const bemDir = PACKAGE_ROOT;
     const bemSrcDir = path.join(bemDir, 'src');
     const triggerFile = path.join(functionsDir, 'omega-reload-trigger.js');
 

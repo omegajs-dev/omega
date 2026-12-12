@@ -213,11 +213,11 @@ whatever its set resolves.
 - `packages/web/test/icons-runtime.test.js` — the transport and the watcher:
   a JS-created icon upgrading, a flag upgrading, dev loudness vs production
   silence, and zero fetches for what the build already inlined.
-- `packages/desktop/src/test/suites/{main,renderer}/fontawesome.test.js` —
+- `packages/desktop/test/{main,renderer}/fontawesome.test.js`:
   the real-DOM proof of the SHARED renderer + main's root chain and IPC
   sanitization.
 - `packages/web/test/icons.test.js` — the compiled icon sheet: the square
   box, `.fa-spin` / `.fa-bounce` / `.fa-beat`, their reduced-motion branch,
   and the size roster derived from `$fa-sizes`.
-- `packages/{desktop,extension}/src/test/suites/build/icon-sheet.test.js`:
+- `packages/{desktop,extension}/test/build/icon-sheet.test.js`:
   the vendored copy lands, and the entry compiles the box + the park.

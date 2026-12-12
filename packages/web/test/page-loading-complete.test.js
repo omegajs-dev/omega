@@ -24,16 +24,13 @@
  * web pulls in no jsdom).
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const esbuild = require('esbuild');
 const { buildWith, miniData } = require('./lib/build.js');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const ENTRY = path.join(CORE_DIR, 'js', 'core', 'complete.js');
-
-const BUNDLE = path.join(mkTmp('omega-page-loading-'), 'complete.cjs');
 
 // The module's own FRAMELESS_CLEAR_DELAY, written out rather than read off the
 // source: a change to the delay lands here as a failing case, deliberately.
@@ -41,20 +38,6 @@ const FRAMELESS_CLEAR_DELAY = 100;
 
 // Past the delay, with room for a loaded machine's timer slack.
 const PAST_DELAY = FRAMELESS_CLEAR_DELAY + 50;
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-  });
-
-  return building;
-}
 
 /**
  * An element the module touches, mid-load, recording every attribute removal:
@@ -88,8 +71,6 @@ function makeElement(initial) {
  * @returns {Promise<object>} The document element, the body and the frame callbacks.
  */
 async function runCompletion({ framesFire }) {
-  await bundleOnce();
-
   const documentElement = makeElement({ 'data-page-loading': 'true' });
   const body = makeElement({ 'aria-busy': 'true' });
   const frames = [];
@@ -108,8 +89,7 @@ async function runCompletion({ framesFire }) {
     return frames.length;
   };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  require(BUNDLE).default();
+  (await loadModule(ENTRY)).default();
 
   // One turn of the loop: enough for a fired frame, nowhere near the fallback.
   await delay(0);

@@ -2,6 +2,7 @@ const path = require('path');
 const BaseTest = require('./base-test');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
+const { TEMPLATES_DIR } = require('../../../utils/package-root.js');
 
 /**
  * Whether the file at `filePath` reads as JSON.
@@ -46,7 +47,7 @@ class FirestoreIndexesFileTest extends BaseTest {
     // `npx omega indexes`' job.
     if (jetpack.exists(filePath) && parses(filePath)) return;
     console.log(chalk.yellow(`Writing new ${name} file...`));
-    jetpack.copy(path.resolve(__dirname, '../../../../templates', name), filePath, { overwrite: true });
+    jetpack.copy(path.join(TEMPLATES_DIR, name), filePath, { overwrite: true });
   }
 }
 

@@ -1,8 +1,8 @@
 /**
  * The one refusal of a `--lane=` value a verb does not declare, the lanes it
  * does named beside it, with no dependency, so a verb can print it without
- * loading the kit's runner. Its callers: devkit's runner, web's and backend's
- * `omega test`, and the manager's `omega manage --lane`.
+ * loading the kit's runner. Its callers: `readTestArgs` in `./scope.js`, so
+ * every framework's `omega test`, and the manager's `omega manage --lane`.
  */
 
 /**

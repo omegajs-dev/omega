@@ -1,5 +1,5 @@
 /**
- * The flows lane's billing journeys: `npm run test:flows` drives a REAL browser
+ * The flows lane's billing journeys: test/e2e/flows.serial.test.js drives a REAL browser
  * through upgrade, cancel, a declined renewal and a trial, one DEDICATED persona
  * per journey, shared with no other journey or lane. Unlike every other journey
  * account they are ESTABLISHED users (signup-processed, legal consent granted):

@@ -19,54 +19,15 @@
  * stubbed. The layout assertions run against the real build.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
 
-const MODULES_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'confirmation', 'modules');
-
-const BUNDLE_DIR = mkTmp('omega-confirmation-copy-');
-const BUNDLE = path.join(BUNDLE_DIR, 'state.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [path.join(MODULES_DIR, 'state.js')],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const STATE_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'confirmation', 'modules', 'state.js');
 
 /** The bindings state for one redirect, as the page would build it. */
 async function bindingsFor({ frequency, hasFreeTrial = false, status = 'confirmed' }) {
-  await bundleOnce();
-
-  globalThis.__omegaClient = {};
-
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const modules = require(BUNDLE);
+  const modules = await loadModule(STATE_ENTRY, { omega: {} });
 
   Object.assign(modules.state, {
     orderId: 'ORD-282',

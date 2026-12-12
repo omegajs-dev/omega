@@ -3,10 +3,10 @@
 //   require('@omega.js/desktop/main')
 //   import omega from '@omega.js/desktop/renderer'
 //   require('@omega.js/desktop/preload')
-const package = require('../package.json');
+const { PACKAGE_JSON } = require('./utils/package-root.js');
 
 module.exports = {
-  version: package.version,
+  version: PACKAGE_JSON.version,
   build:   require('./build.js'),
 
   // Load a package from @omega.js/desktop's own module context, the door a consumer

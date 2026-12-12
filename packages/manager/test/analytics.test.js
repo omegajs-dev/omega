@@ -24,6 +24,7 @@ const jetpack = require('fs-jetpack');
 
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 /** The brand .env the analytics service writes each stream secret into (#434). */
 const readEnv = (brandRoot) => jetpack.read(join(brandRoot, '.env')) || '';
@@ -233,7 +234,6 @@ function fakePixelApi(responses = {}) {
 
 const AD_ACCOUNT = { id: '1234567890', name: 'Fixture Brand Ads' };
 const SYSTEM_USERS_URL = 'https://business.facebook.com/settings/system-users';
-const DOWN = '\x1B[B'; // arrow-down escape for select() answers
 
 // ─── Company-default GA account (cp257) ──────────────────────────────────────
 // A company-managed brand inherits `analytics.providers.google.accountId`
@@ -982,7 +982,7 @@ describe('analytics', () => {
 
     try {
       const run = runService(t, brandConfig({ google: false }), { meta, brandRoot });
-      await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       const result = await run;
 
       assert.strictEqual(meta.calls.length, 0);

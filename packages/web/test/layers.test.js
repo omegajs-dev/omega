@@ -11,7 +11,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/web/test');
 
-const { collectLayered, resolveThemeLayers } = require('../src/layers.js');
+const { collectLayered, resolveThemeLayers } = require('../dist/layers.js');
 
 // Build a fixture tree ({ 'relative/path': contents }) and return its root.
 function fixture(files) {

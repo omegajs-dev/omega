@@ -17,67 +17,31 @@
  * checkout-one-time-summary.test.js set — with the client stubbed.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
-const { clientConfig } = require('@omega.js/config');
+const { User } = require('../dist/vendor/account/index.js');
+const { clientConfig } = require('../dist/vendor/config/index.js');
 const { bootCheckout } = require('./lib/checkout-boot.js');
 const { CORE_DIR } = require('./lib/web-target.js');
 
-const MODULES_DIR = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules');
-
-const BUNDLE_DIR = mkTmp('omega-checkout-crypto-');
-const BUNDLE = path.join(BUNDLE_DIR, 'state.cjs');
+const STATE_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'state.js');
 
 // The playground's real pair: the one-time buy crypto can pay for, and the plan
 // it can never carry.
 const ONE_TIME = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: { once: 49.99 } };
 const SUBSCRIPTION = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
 
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [path.join(MODULES_DIR, 'state.js')],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /** Load the real state module fresh, with the client stubbed. */
 async function loadState() {
-  await bundleOnce();
-
   globalThis.window = { location: { search: '' } };
-  globalThis.__omegaClient = {
-    isDevelopment: () => false,
-    auth: { user: new User() },
-  };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var -> /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-
-  return require(BUNDLE);
+  return loadModule(STATE_ENTRY, {
+    omega: {
+      isDevelopment: () => false,
+      auth: { user: new User() },
+    },
+  });
 }
 
 // The capability table exactly as the build bakes it beside the providers

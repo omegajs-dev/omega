@@ -9,10 +9,10 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { ensureTarget, PROJECT_SCRIPTS } = require('../src/commands/lib/ensure-target.js');
-const { verbScripts } = require('@omega.js/devkit/verb-scripts');
-const { deployPrecheck, STEPS } = require('../src/commands/lib/deploy-precheck.js');
-const Main = require('../src/cli.js');
+const { ensureTarget, PROJECT_SCRIPTS } = require('../dist/commands/lib/ensure-target.js');
+const { verbScripts } = require('../dist/vendor/devkit/verb-scripts.js');
+const { deployPrecheck, STEPS } = require('../dist/commands/lib/deploy-precheck.js');
+const Main = require('../dist/cli.js');
 
 const quiet = { log() {}, warn() {}, error() {} };
 

@@ -1,88 +1,71 @@
 /**
  * The notes panel of this project's OWN main view, in a real window of the
- * booted app (`layer: 'boot'`, `view: 'main'`) with the real preload and the
+ * booted app (`inApp('boot', { view: 'main' })`) with the real preload and the
  * real main process behind it.
  *
  * Real events on the real DOM: a submit through FormManager, and an app-store
  * write whose change broadcast the page follows. The boot profile is signed
  * out, so the submit is refused before any request.
  *
- * NOTE: `run` bodies are serialized into the page, so they close over nothing
- * from this module (the poll helper is inlined per test).
+ * NOTE: the frame is sent into the page as text, so a case closes over nothing
+ * from this module; it waits with the frame's own `waitFor`.
  */
 
-const { defineCases } = require('@omega.js/desktop/test');
+const assert = require('node:assert/strict');
+const { describe, inApp } = require('@omega.js/desktop/test');
 
-module.exports = defineCases({
-  type: 'group',
-  layer: 'boot',
-  view: 'main',
-  description: 'the main view\'s notes panel (real page, real preload)',
-  tests: [
-    {
-      name: 'signed out: the sign-in line shows and the list stays hidden',
-      run: async (ctx) => {
-        const poll = async (fn) => {
-          for (let i = 0; i < 150; i++) {
-            if (fn()) return true;
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          }
-          return false;
-        };
+describe('the main view\'s notes panel (real page, real preload)', () => {
+  inApp('boot', { view: 'main' }, ({ test, waitFor }) => {
+    test('signed out: the sign-in line shows and the list stays hidden', async () => {
+      const signedOutShown = await waitFor(() => !document.getElementById('notes-signed-out').hidden, { timeout: 15000 });
 
-        ctx.expect(await poll(() => !document.getElementById('notes-signed-out').hidden)).toBe(true);
-        ctx.expect(document.getElementById('notes-signed-in').hidden).toBe(true);
-        ctx.expect(document.getElementById('notes-list').closest('[hidden]') !== null).toBe(true);
-      },
-    },
+      return {
+        signedOutShown,
+        signedInHidden: document.getElementById('notes-signed-in').hidden,
+        listHidden: document.getElementById('notes-list').closest('[hidden]') !== null,
+      };
+    }, ({ signedOutShown, signedInHidden, listHidden }) => {
+      assert.strictEqual(signedOutShown, true);
+      assert.strictEqual(signedInHidden, true);
+      assert.strictEqual(listHidden, true);
+    });
 
-    {
-      name: 'a submit while signed out shows the refusal and sends nothing',
-      run: async (ctx) => {
-        const poll = async (fn) => {
-          for (let i = 0; i < 150; i++) {
-            if (fn()) return true;
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          }
-          return false;
-        };
-        const $form = document.getElementById('notes-form');
+    test('a submit while signed out shows the refusal and sends nothing', async () => {
+      const $form = document.getElementById('notes-form');
 
-        // FormManager marks the form ready once it owns the submit
-        ctx.expect(await poll(() => $form.getAttribute('data-form-state') === 'ready')).toBe(true);
+      // FormManager marks the form ready once it owns the submit
+      const ready = await waitFor(() => $form.getAttribute('data-form-state') === 'ready', { timeout: 15000 });
 
-        document.getElementById('note-text').value = 'a note from the renderer test';
-        $form.requestSubmit();
+      document.getElementById('note-text').value = 'a note from the renderer test';
+      $form.requestSubmit();
 
-        const refused = await poll(() => [...document.querySelectorAll('.alert-danger')]
-          .some(($alert) => $alert.textContent.includes('Sign in to save notes.')));
+      const refused = await waitFor(() => [...document.querySelectorAll('.alert-danger')]
+        .some(($alert) => $alert.textContent.includes('Sign in to save notes.')), { timeout: 15000 });
 
-        ctx.expect(refused).toBe(true);
-      },
-    },
+      return { ready, refused };
+    }, ({ ready, refused }) => {
+      assert.strictEqual(ready, true);
+      assert.strictEqual(refused, true);
+    });
 
-    {
-      name: 'the count follows the app store: a write shows, a delete falls back to 0',
-      run: async (ctx) => {
-        const poll = async (fn) => {
-          for (let i = 0; i < 150; i++) {
-            if (fn()) return true;
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          }
-          return false;
-        };
-        const count = () => document.getElementById('notes-count').textContent;
+    test('the count follows the app store: a write shows, a delete falls back to 0', async () => {
+      const count = () => document.getElementById('notes-count').textContent;
 
-        // The first paint reads the store; the form's readiness means the
-        // change listener is attached too
-        ctx.expect(await poll(() => document.getElementById('notes-form').getAttribute('data-form-state') === 'ready')).toBe(true);
+      // The first paint reads the store; the form's readiness means the
+      // change listener is attached too
+      const ready = await waitFor(() => document.getElementById('notes-form').getAttribute('data-form-state') === 'ready', { timeout: 15000 });
 
-        await window.desktop.storage.set('notes.count', 7);
-        ctx.expect(await poll(() => count() === '7')).toBe(true);
+      await window.desktop.storage.set('notes.count', 7);
+      const written = await waitFor(() => count() === '7', { timeout: 15000 });
 
-        await window.desktop.storage.delete('notes.count');
-        ctx.expect(await poll(() => count() === '0')).toBe(true);
-      },
-    },
-  ],
+      await window.desktop.storage.delete('notes.count');
+      const deleted = await waitFor(() => count() === '0', { timeout: 15000 });
+
+      return { ready, written, deleted };
+    }, ({ ready, written, deleted }) => {
+      assert.strictEqual(ready, true);
+      assert.strictEqual(written, true);
+      assert.strictEqual(deleted, true);
+    });
+  });
 });

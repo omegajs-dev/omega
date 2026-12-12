@@ -22,9 +22,10 @@ function loadPuppeteer() {
  * start only in the new headless mode.
  * @param {object} puppeteer - The puppeteer module.
  * @param {string} extensionDir - The directory holding the extension's manifest.json.
+ * @param {string[]} [args] - Chrome switches added after the load's own, e.g. `--host-resolver-rules=...`.
  * @returns {Promise<object>} The Puppeteer Browser.
  */
-function launchChrome(puppeteer, extensionDir) {
+function launchChrome(puppeteer, extensionDir, args = []) {
   return puppeteer.launch({
     headless: 'new',
     args: [
@@ -32,6 +33,7 @@ function launchChrome(puppeteer, extensionDir) {
       `--load-extension=${extensionDir}`,
       '--no-sandbox',
       '--disable-dev-shm-usage',
+      ...args,
     ],
   });
 }

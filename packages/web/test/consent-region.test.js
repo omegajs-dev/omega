@@ -14,35 +14,15 @@
  * core/js suite so the REAL file is what runs.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, withEnv } = require('@omega.js/web/test');
+const { describe, test, loadModule, withEnv } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const CORE_JS = path.join(CORE_DIR, 'js');
 const ENTRY = path.join(CORE_JS, 'libs', 'consent-region.js');
 
-const BUNDLE_DIR = mkTmp('omega-consent-region-');
-const BUNDLE = path.join(BUNDLE_DIR, 'consent-region.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-  });
-
-  return building;
-}
-
-async function load() {
-  await bundleOnce();
-  delete require.cache[require.resolve(BUNDLE)];
-  return require(BUNDLE);
+function load() {
+  return loadModule(ENTRY);
 }
 
 describe('consent-region', () => {

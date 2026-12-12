@@ -23,81 +23,34 @@
  * last test holds it to the real catalog so the capture cannot drift from it.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { entryFor } = require('@omega.js/analytics/catalog');
+const { entryFor } = require('../dist/vendor/analytics/catalog.js');
+const { firebaseAuthStub } = require('./lib/firebase-auth-stub.js');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const FORMS_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'forms.js');
-const ANALYTICS_LIB = path.join(CORE_DIR, 'js', 'libs', 'analytics.js');
 
-const BUNDLE = path.join(mkTmp('omega-signup-funnel-'), 'forms.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [FORMS_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    // The email/oauth paths import it lazily and no test walks there.
-    external: ['@firebase/auth'],
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          const resolved = path.join(CORE_DIR, args.path.slice('__main_assets__/'.length));
-
-          if (resolved === ANALYTICS_LIB) {
-            return { path: 'analytics', namespace: 'omega-analytics-stub' };
-          }
-
-          return { path: resolved };
-        });
-        // Every canonical event this page fires, in order — the capture the
-        // facade's zero-provider entry leaves nothing else to see.
-        build.onLoad({ filter: /.*/, namespace: 'omega-analytics-stub' }, () => {
-          return {
-            contents: `
-              export function event(name, params) { globalThis.__omegaEvents.push([name, params]); }
-              export function identify() {}
-              export function reset() {}
-              export function configureAnalytics() {}
-            `,
-          };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        // Same reason analytics-blocked.test.js keeps it a name: the published
-        // FormManager build's `module.exports =` tail clobbers the harness
-        // bundle's own exports. The stub keeps the one thing this suite needs —
-        // the `$form` the funnel listeners are attached to.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return {
-            contents: `
-              export class FormManager {
-                constructor() { this.$form = globalThis.__omegaFormElement; }
-                on() {}
-              }
-            `,
-          };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const STUBS = {
+  // Every canonical event this page fires, in order: the capture the facade's
+  // zero-provider entry leaves nothing else to see.
+  '__main_assets__/js/libs/analytics.js': `
+    export function event(name, params) { globalThis.__omegaEvents.push([name, params]); }
+    export function identify() {}
+    export function reset() {}
+    export function configureAnalytics() {}
+  `,
+  // A stand-in, as in analytics-blocked.test.js. It keeps the one thing this
+  // suite needs: the `$form` the funnel listeners are attached to.
+  '@omega.js/client/modules/form-manager.js': `
+    export class FormManager {
+      constructor() { this.$form = globalThis.__omegaFormElement; }
+      on() {}
+    }
+  `,
+  // The email/oauth paths import it lazily and no test walks there.
+  '@firebase/auth': firebaseAuthStub(),
+};
 
 /** The `<form>` the auth pages render, recording what got listened for. */
 function makeFormElement() {
@@ -128,13 +81,11 @@ function providerClick(provider) {
 
 /** Wire one of the two auth forms over a fresh DOM, and hand back the form. */
 async function wireForm(initializer) {
-  await bundleOnce();
-
   const $form = makeFormElement();
 
   globalThis.__omegaEvents = [];
   globalThis.__omegaFormElement = $form;
-  globalThis.__omegaClient = {
+  const omega = {
     isDevelopment: () => false,
     storage: { get: (key, fallback) => fallback, set: () => {} },
     utilities: { showNotification: () => {} },
@@ -145,10 +96,7 @@ async function wireForm(initializer) {
     querySelectorAll: () => [],
   };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const forms = require(BUNDLE);
+  const forms = await loadModule(FORMS_ENTRY, { omega }, { stubs: STUBS });
 
   forms[initializer]({});
 

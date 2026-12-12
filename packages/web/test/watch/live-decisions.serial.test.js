@@ -14,10 +14,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, writeLinkedTree } = require('@omega.js/web/test');
 
-const { configureOmega } = require('../../src/index.js');
-const { registerTemplateWatchTargets, watchRescanTargets } = require('../../src/commands/dev.js');
+const { configureOmega } = require('../../dist/index.js');
+const { registerTemplateWatchTargets, watchRescanTargets } = require('../../dist/commands/dev.js');
 
 // The rebuild deadline scales with the lane's load knob (#211) and with this
 // machine's measured contention (#615).
@@ -37,8 +37,8 @@ const SITE_DATA = {
 // dirs are the rescan lane. The packaged tree sits OUTSIDE the target root and is
 // reached through a node_modules symlink, the way a linked brand reaches it.
 function target() {
-  const root = mkTmp('omega-live-');
   const packaged = mkTmp('omega-live-pkg-');
+  const root = writeLinkedTree({}, 'omega-live-', { '@omega.js/web': packaged });
   const src = path.join(root, 'src');
   // Every file written, so startWatch can wait until the watcher arms them.
   const files = new Set();
@@ -75,8 +75,6 @@ function target() {
   ].join('\n'));
 
   const linked = path.join(root, 'node_modules', '@omega.js', 'web');
-  fs.mkdirSync(path.dirname(linked), { recursive: true });
-  fs.symlinkSync(packaged, linked);
 
   const cwd = process.cwd();
   process.chdir(root);

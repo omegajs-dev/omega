@@ -7,7 +7,7 @@
  * gets this pass alone, its door import cut to match.
  */
 const {
-  Left, requires, walk, parentMap, isFunction, patternNames, topBindings, refsOf, topFunction, shadowAt, matcherKind,
+  Left, requires, walk, parentMap, isFunction, inLoop, patternNames, topBindings, refsOf, topFunction, shadowAt, matcherKind,
 } = require('./convert-suites-ast.js');
 const { DOORS, EXPECT_MODULE } = require('./convert-suites-doors.js');
 
@@ -96,11 +96,26 @@ const stringOf = (n) => (n.type === 'Literal' ? n.value : n.quasis[0].value.cook
 const regexOf = (value) => `/${value.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r')
   .replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')}/`;
 
+const SIDE_EFFECT_NOTE = 'a toContain on a value read with side effects reads it once, so its failure names no value: give its assert.ok a message by hand';
+
 /**
- * One `expect(a).<name>(...args)` matcher, `.not` or not, as `(s) => [assert function, ...argument texts]`.
+ * An includes check as `assert.ok`, its failure naming the value it read, after the expect's own message.
+ * The form is `named`, holding its message; a value whose reading changes something is read once, the form `noted`.
+ * @returns {Function} `(s) => ['ok', condition, message?]`.
+ */
+function includesForm(a, w, not, message) {
+  const cond = (s) => `${not ? '!' : ''}${par(a, s)}.includes(${s(w)})`;
+  if (!simple(a) || !simple(w)) return Object.assign((s) => ['ok', cond(s)], { noted: SIDE_EFFECT_NOTE });
+  const said = (s) => `expected \${JSON.stringify(${s(a)})} ${not ? 'not ' : ''}to include \${JSON.stringify(${s(w)})}`;
+  const lead = (s) => (message ? `\${${s(message)}}: ` : '');
+  return Object.assign((s) => ['ok', cond(s), `\`${lead(s)}${said(s)}\``], { named: true });
+}
+
+/**
+ * One `expect(a[, message]).<name>(...args)` matcher, `.not` or not, as `(s) => [assert function, ...argument texts]`.
  * @returns {Function|string} The form, or why it has none.
  */
-function plainForm(name, not, a, args, ast) {
+function plainForm(name, not, a, args, ast, message) {
   const [w] = args;
   const arity = args.length;
   const pick = (yes, no) => (not ? no : yes);
@@ -128,9 +143,9 @@ function plainForm(name, not, a, args, ast) {
   if (name === 'toBeTypeOf' && isString(w)) return (s) => [pick('strictEqual', 'notStrictEqual'), `typeof ${par(a, s)}`, s(w)];
   if (name === 'toBeInstanceOf') return ok((s) => `${par(a, s)} instanceof ${par(w, s)}`);
   if (name in RELATIONS) return ok((s) => `${par(a, s)} ${RELATIONS[name]} ${par(w, s)}`);
-  if (name === 'toContain') return ok((s) => `${par(a, s)}.includes(${s(w)})`, true);
+  if (name === 'toContain') return includesForm(a, w, not, message);
   if (name === 'toMatch' && textKind === 'regex') return (s) => [pick('match', 'doesNotMatch'), s(a), s(w)];
-  if (name === 'toMatch' && textKind === 'string') return ok((s) => `${par(a, s)}.includes(${s(w)})`, true);
+  if (name === 'toMatch' && textKind === 'string') return includesForm(a, w, not, message);
   const plainKey = w.type === 'Literal' && ((typeof w.value === 'string' && !/[.[]/.test(w.value)) || Number.isInteger(w.value));
   if (name === 'toHaveProperty' && plainKey && simple(a)) return ok((s) => `${s(a)} != null && ${s(w)} in Object(${s(a)})`);
   if (name === 'toBeTypeOf' || name === 'toMatch') return `a ${name} given a value this converter cannot read as text or a RegExp`;
@@ -226,6 +241,7 @@ function mapChecks({ text, ast, parentOf, callees, skip, done, edit, hand, note 
       note('toEqual becomes deepStrictEqual and not.toEqual notDeepStrictEqual, which hold Node\'s stricter equality (an undefined key, a prototype): '
         + 'read each check that now fails, and each negated one that now passes where two values differ only that way', form.node);
     }
+    if (form.noted) note(form.noted, form.node);
     edit(form.node, form.text);
   }
   // A cut parameter is cut at every call: a read of the helper other than a call handing it expect there is a hand line.
@@ -274,34 +290,34 @@ function checkForm(call, parentOf, ast) {
   }
   if (name !== 'toThrow') {
     if (how !== '' && how !== 'not') return `a ${name} under .${how}, with no Node form`;
-    const form = plainForm(name, how === 'not', actual, args, ast);
+    const form = plainForm(name, how === 'not', actual, args, ast, message);
     if (typeof form === 'string') return form;
-    return { node: matcherCall, name, reads: 'assert', text: (s) => {
+    return { node: matcherCall, name, reads: 'assert', noted: form.noted, text: (s) => {
       const [fn, ...parts] = form(s);
-      return assertCall(`assert.${fn}`, () => parts)(s);
+      return form.named ? `assert.${fn}(${parts.join(', ')})` : assertCall(`assert.${fn}`, () => parts)(s);
     } };
   }
 
   if (args.length > 1) return 'a toThrow given more than one matcher';
   const matcher = throwMatcher(args[0], ast);
   if (typeof matcher === 'string') return matcher;
-  const slot = (s) => (matcher ? [matcher(s)] : message ? ['undefined'] : []);
+  if (!matcher && ['', 'rejects'].includes(how)) return 'a toThrow with no matcher: name the error it expects';
   const asyncLiteral = isFunction(actual) && actual.async;
   const callable = isFunction(actual) && !actual.generator;
   // A function's toThrow awaited: Node's rejects reads a sync throw as a rejection only from an async function.
   const asyncFn = (s) => (asyncLiteral ? s(actual) : `async ${s(actual)}`);
   if (how === '' && settled) {
     if (!callable) return 'an awaited toThrow on a named function: assert.rejects needs a function written in place';
-    return out('rejects', (s) => [asyncFn(s), ...slot(s)]);
+    return out('rejects', (s) => [asyncFn(s), matcher(s)]);
   }
-  if (how === '') return asyncLiteral ? 'a toThrow on an async function that nothing awaits' : out('throws', (s) => [s(actual), ...slot(s)]);
+  if (how === '') return asyncLiteral ? 'a toThrow on an async function that nothing awaits' : out('throws', (s) => [s(actual), matcher(s)]);
   if (how === 'not' && args.length === 0) {
     if (!settled) return asyncLiteral ? 'a not.toThrow on an async function that nothing awaits' : out('doesNotThrow', (s) => [s(actual)]);
     return callable ? out('doesNotReject', (s) => [asyncFn(s)]) : 'an awaited not.toThrow on a named function: assert.doesNotReject needs a function written in place';
   }
   if (how === 'not') return 'a not.toThrow given a matcher: Node\'s doesNotThrow rethrows any other error, where expect passed';
   if (!settled) return `a .${how}.toThrow that nothing awaits`;
-  if (how === 'rejects') return out('rejects', (s) => [s(actual), ...slot(s)]);
+  if (how === 'rejects') return out('rejects', (s) => [s(actual), matcher(s)]);
   if (how === 'resolves.not' && args.length === 0) return out('doesNotReject', (s) => [s(actual)]);
   return `a toThrow under .${how}, with no Node form`;
 }
@@ -309,7 +325,8 @@ function checkForm(call, parentOf, ast) {
 /**
  * A new-shape file's checks rewritten as `node:assert/strict` calls, its door import cut to match.
  * @param {object} editor - The conversion's edits: `edits`, `render(from, to, shift)`, `edit(node, fn)`, `drop(statement, words)`.
- * @returns {object|null} `{ text, cases, notes }`; null when its door gives it none of `GONE` and it requires no devkit `expect`.
+ * @returns {object|null} `{ text, cases, notes }`, `cases` null when a loop calls a case;
+ *   null when its door gives it none of `GONE` and it requires no devkit `expect`.
  */
 function convertDoorChecks(text, ast, {
   edits, render, edit, drop, indentAt,
@@ -366,8 +383,10 @@ function convertDoorChecks(text, ast, {
 
   const tests = topBindings(ast).map((id) => id.name).filter((name) => name === 'test' || name === 'it');
   let cases = 0;
-  walk(ast, (n) => {
-    if (n.type === 'CallExpression' && tests.includes((n.callee.type === 'MemberExpression' ? n.callee.object : n.callee).name)) cases += 1;
+  // A case call inside a loop makes more cases than the file holds, a count the converter cannot know.
+  walk(ast, (n, parents) => {
+    if (cases === null || n.type !== 'CallExpression' || !tests.includes((n.callee.type === 'MemberExpression' ? n.callee.object : n.callee).name)) return;
+    cases = inLoop(parents) ? null : cases + 1;
   });
   // A hand line is fixed in the written file, so its note names that file's line.
   for (const note of notes) note.line = render(0, note.at, 0).split('\n').length;

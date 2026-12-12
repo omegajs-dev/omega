@@ -32,6 +32,7 @@
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
+const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 
 // The rules SCHEMA version — the stamp in the compiled artifact's header and in
 // `database.rules.json`'s marker block. Bumps ONLY when the generated rule
@@ -63,7 +64,6 @@ const RULES_MIGRATION_COMMAND = 'npx omega migrate:rules';
 const MARKER_MIGRATION_COMMAND = 'npx omega migrate:markers';
 
 // The two halves that ship inside this package.
-const TEMPLATES_DIR = path.resolve(__dirname, '..', '..', '..', 'templates');
 const FRAMEWORK_RULES_TEMPLATE = path.join(TEMPLATES_DIR, 'firestore.framework.rules');
 const BRAND_RULES_SEED = path.join(TEMPLATES_DIR, BRAND_RULES_FILE);
 

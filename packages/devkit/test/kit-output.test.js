@@ -1,9 +1,10 @@
 /**
- * `marked(text, mark, name)` and `totals(text)` from the door: a case line and
- * the totals line read back out of what the kit's runner printed.
+ * `marked(text, mark, name)`, `fileBlock(text, file)`, `failureOf(text, name)` and
+ * `totals(text)` from the door: a case line, one file's block, a failed case's
+ * lines and the totals line read back out of what the kit's runner printed.
  */
 const assert = require('node:assert/strict');
-const { describe, test, marked, totals } = require('@omega.js/devkit/test');
+const { describe, test, marked, fileBlock, failureOf, totals } = require('@omega.js/devkit/test');
 
 const OUTPUT = [
   '▶ test/a.test.js',
@@ -15,12 +16,48 @@ const OUTPUT = [
   '1 passed, 1 failed (0.2s, 1 suite)',
 ].join('\n');
 
+const TWO_FILES = [
+  '▶ test/a.test.js',
+  '  ✓ keeps alpha',
+  '▶ test/b.test.js',
+  '  ✗ drops beta',
+  '    the reason',
+  '1 passed, 1 failed (0.2s, 2 suites)',
+].join('\n');
+
 describe('kit output', () => {
   test('marked finds a case by its mark and its whole name, never a part of either', () => {
     assert.strictEqual(marked(OUTPUT, '✓', 'keeps alpha'), true);
     assert.strictEqual(marked(OUTPUT, '✗', 'drops beta'), true);
     assert.strictEqual(marked(OUTPUT, '✗', 'keeps alpha'), false, 'the wrong mark is no match');
     assert.strictEqual(marked(OUTPUT, '✓', 'keeps'), false, 'a name prefix is no match');
+  });
+
+  test('fileBlock answers one file\'s block, up to the next file or the totals, and empty for a file that never printed', () => {
+    assert.strictEqual(fileBlock(TWO_FILES, 'test/a.test.js'), '▶ test/a.test.js\n  ✓ keeps alpha');
+    assert.strictEqual(fileBlock(TWO_FILES, 'test/b.test.js'), '▶ test/b.test.js\n  ✗ drops beta\n    the reason');
+    assert.strictEqual(marked(fileBlock(TWO_FILES, 'test/b.test.js'), '✓', 'keeps alpha'), false, 'another file\'s case is outside the block');
+    assert.strictEqual(fileBlock(TWO_FILES, 'test/c.test.js'), '');
+  });
+
+  test('failureOf answers the lines under a failed case, up to the next case or heading, and empty for a case that did not fail', () => {
+    const block = [
+      '▶ test/c.test.js',
+      '  ✓ opens the cart',
+      '  ✗ pays',
+      '    Expected values to be strictly equal:',
+      '',
+      '    3 !== 2',
+      '',
+      '[refunds]',
+      '  ✗ refunds',
+      '    the card is gone',
+      '  ✓ closes the cart',
+    ].join('\n');
+
+    assert.strictEqual(failureOf(block, 'pays'), 'Expected values to be strictly equal:\n\n3 !== 2');
+    assert.strictEqual(failureOf(block, 'refunds'), 'the card is gone');
+    assert.strictEqual(failureOf(block, 'opens the cart'), '');
   });
 
   test('totals reads the counts off the totals line, and null when the run printed none', () => {

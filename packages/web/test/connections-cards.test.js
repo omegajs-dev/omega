@@ -30,16 +30,15 @@
  * makes them meet.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const cheerio = require('cheerio');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const yaml = require('js-yaml');
 const { Liquid } = require('liquidjs');
-const { registerLiquid } = require('@omega.js/template-kit/register-liquid');
-const { schemaDefaults } = require('@omega.js/config');
+const { registerLiquid } = require('../dist/vendor/template-kit/register-liquid.js');
+const { schemaDefaults } = require('../dist/vendor/config/index.js');
 const { CORE_DIR, THEMES_DIR, BASE_THEME } = require('./lib/web-target.js');
 
 const LOGOS_DIR = path.join(CORE_DIR, 'logos');
@@ -52,42 +51,7 @@ const ACCOUNT_LAYOUT = fs.readFileSync(path.join(BASE_THEME, '_layouts', 'fronte
 // brand that writes `google: { enabled: true }` resolves to all of this
 const PACKAGED = schemaDefaults().connections;
 
-const BUNDLE_DIR = mkTmp('omega-connections-cards-');
-const BUNDLE = path.join(BUNDLE_DIR, 'connections.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [CONNECTIONS_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return { contents: 'export class FormManager { on() {} }' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const STUBS = { '@omega.js/client/modules/form-manager.js': 'export class FormManager { on() {} }' };
 
 // A brand's RESOLVED config: two packaged providers it enabled (nothing else
 // declared, so the defaults are what draw them), one of its own with card
@@ -177,24 +141,21 @@ function documentFor(html) {
     createElement: () => ({ id: '', className: '', innerHTML: '' }),
   };
   globalThis.window = { location: { search: '', href: 'https://x.test/account' }, addEventListener() {} };
-  globalThis.__omegaClient = {
+  const omega = {
     getApiUrl: () => 'https://api.x.test',
     utilities: { escapeHTML: (value) => `${value}` },
     request: async () => ({}),
   };
 
-  return { elements, appended };
+  return { elements, appended, omega };
 }
 
 /** Render the markup, run the REAL section over it, hand back what it did. */
 async function runSection({ connectionsConfig = CONNECTIONS_CONFIG, account = new User({}, { uid: 'u1' }) } = {}) {
-  await bundleOnce();
-
   const html = await renderConnections(connectionsConfig);
   const dom = documentFor(html);
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const connectionsSection = require(BUNDLE);
+  const connectionsSection = await loadModule(CONNECTIONS_ENTRY, { omega: dom.omega }, { stubs: STUBS });
 
   await connectionsSection.init();
   await connectionsSection.loadData(account, connectionsConfig);
@@ -717,20 +678,17 @@ function markupDocument(html) {
 
 /** Render the markup and run the REAL section over the harness DOM. */
 async function runAccountSection({ connectionsConfig, account }) {
-  await bundleOnce();
-
   const document = markupDocument(await renderConnections(connectionsConfig));
 
   globalThis.document = document;
   globalThis.window = { location: { search: '', href: 'https://x.test/account' }, addEventListener() {} };
-  globalThis.__omegaClient = {
+  const omega = {
     getApiUrl: () => 'https://api.x.test',
     utilities: { escapeHTML: (value) => `${value}` },
     request: async () => ({}),
   };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const connectionsSection = require(BUNDLE);
+  const connectionsSection = await loadModule(CONNECTIONS_ENTRY, { omega }, { stubs: STUBS });
 
   await connectionsSection.init();
   await connectionsSection.loadData(account, connectionsConfig);

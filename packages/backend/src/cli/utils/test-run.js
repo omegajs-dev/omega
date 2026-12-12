@@ -4,8 +4,8 @@
  * health and project checks, the persona seed, the accounts' rules roles and
  * the `test/_init.js` setups. A failed check is one PreflightError line.
  *
- *   runEnv(config, laneEnv) -> the env vars every process of the run reads
- *   prepareRun(config)      -> { accounts, extraAccounts }, what emulator() hands a suite
+ *   runEnv(config, laneEnv)   -> the env vars every process of the run reads
+ *   prepareRun(config, roots) -> { accounts, extraAccounts }, what emulator() hands a suite
  */
 const os = require('node:os');
 const path = require('node:path');
@@ -16,7 +16,7 @@ const HttpClient = require('../../test/utils/http-client.js');
 const rulesClient = require('../../test/utils/firestore-rules-client.js');
 const connectTrap = require('../../test/connect-trap.js');
 const { bootRunnerHost } = require('../../test/runner-host.js');
-const { seed, testRoots } = require('../../test/seed.js');
+const { seed, frameworkFirst } = require('../../test/seed.js');
 const { ON_CREATE_NEVER_COMPLETED } = require('../../test/test-accounts.js');
 const { emulatorHostsEnv } = require('./emulator-hosts.js');
 
@@ -112,19 +112,21 @@ async function seedRulesRoles(config, { accounts, extraAccounts }) {
 }
 
 /**
- * Check the install and the stack, seed it once and run each `test/_init.js`
- * setup once, in this process. A custom-server backend has no stack to check or
- * seed, so its setups get `accounts: null`. A setup runs under the connect trap, as a suite does.
+ * Check the install and the stack, seed it once and run the `test/_init.js` setup
+ * of each root once, in this process, the framework's first as every seed reads them.
+ * A custom-server backend has no stack to check or seed, so its setups get `accounts: null`.
+ * A setup runs under the connect trap, as a suite does.
  * @param {object} config - The run's config, its env already in process.env (runEnv).
+ * @param {Array<{dir: string, label: string}>} roots - The chosen scopes' `test/` folders, in run order.
  * @returns {Promise<{accounts: object|null, extraAccounts: object}>} The seeded accounts and the hooks' table.
  * @throws {PreflightError|import('@omega.js/devkit/test/init-hooks').InitHookError} On a failed check or a broken hook.
  */
-async function prepareRun(config) {
+async function prepareRun(config, roots) {
   checkInstall();
   const { admin, omega, ctx } = await bootRunnerHost(config);
   let seeded = { accounts: null, extraAccounts: {} };
 
-  await runInitSetups(testRoots(config.projectDir), config.projectDir, {
+  await runInitSetups(frameworkFirst(roots), config.projectDir, {
     factoryArgs: { config, omega, ctx },
     setupContext: async ({ hooks }) => {
       if (!config.custom) {

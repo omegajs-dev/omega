@@ -18,11 +18,10 @@
  */
 const assert = require('node:assert/strict');
 const {
-  describe, test, after, mkTmp,
+  describe, test, after, loadModule,
 } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
 
 const ENTRY = path.join(CORE_DIR, 'js', 'libs', 'omega-copy.js');
@@ -30,36 +29,6 @@ const MAIN = path.join(CORE_DIR, 'js', 'main.js');
 const API_KEYS = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'api-keys.js');
 const SECTIONS_DIR = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections');
 const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'account', 'index.html');
-
-const BUNDLE = path.join(mkTmp('omega-copy-'), 'omega-copy.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /** Only the selector forms the handler asks for: `#id`, `.class`, `[attr]`, a tag. */
 function matches(element, selector) {
@@ -167,16 +136,12 @@ function makeClient({ fail = false } = {}) {
 
 /** Arm the real handler over one fresh document. */
 async function boot(clientOptions) {
-  await bundleOnce();
-
   const doc = makeDocument();
   const client = makeClient(clientOptions);
 
   globalThis.document = doc;
-  globalThis.__omegaClient = client;
 
-  delete require.cache[require.resolve(BUNDLE)];
-  require(BUNDLE).setupCopy();
+  (await loadModule(ENTRY, { omega: client })).setupCopy();
 
   return { doc, client };
 }
@@ -200,7 +165,6 @@ function makeRow(doc, { displayed, attributes = {} }) {
 describe('omega-copy', () => {
   after(() => {
     delete globalThis.document;
-    delete globalThis.__omegaClient;
   });
 
   test('the explicit value lane copies the real credential, not the displayed mask', async () => {

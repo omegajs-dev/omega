@@ -8,7 +8,7 @@ const beforeEachHook = clearStorage;
 
 // createRequest is pure wiring (deps-injected) — testable without the singleton.
 // The real-wire proof (live emulator, real backend, real omega-properties) is
-// the root `npm run test:auth` lane.
+// the root auth-token suite (test/e2e/auth-token.serial.test.js).
 let createRequest;
 let mergeUsageIntoBindings;
 let WAKEUP_ROUTE;

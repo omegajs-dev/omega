@@ -15,6 +15,7 @@ const { describe, test, after, withEnv, applyEnv, captureConsole } = require('@o
 const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/payment/index.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 // Tests must never see real credentials from the shell environment
 after(applyEnv({ STRIPE_SECRET_KEY: undefined, PAYPAL_CLIENT_SECRET: undefined, CHARGEBEE_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined }));
@@ -1388,7 +1389,7 @@ describe('payment', () => {
 
     try {
       const run = providerSetupFlow(context, 'stripe');
-      await tty.answer('Set up now?', '\x1B[B\x1B[B\r'); // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       const landed = await run;
 
       assert.strictEqual(landed, false);
@@ -1444,7 +1445,7 @@ describe('payment', () => {
     try {
       await withEnv({ COINBASE_COMMERCE_API_KEY: undefined }, async () => {
         const run = providerSetupFlow(context, 'coinbase');
-        await tty.answer('Set up now?', '\x1B[B\x1B[B\r'); // Disable (stop prompting)
+        await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
         const landed = await run;
 
         assert.strictEqual(landed, false);

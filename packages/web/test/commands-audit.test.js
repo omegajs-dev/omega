@@ -10,7 +10,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/web/test');
 
-const audit = require('../src/commands/audit.js');
+const audit = require('../dist/commands/audit.js');
 
 const LIVE = /^(1|true)$/i.test(process.env.OMEGA_AUDIT_LIVE || '');
 

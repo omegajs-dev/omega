@@ -15,13 +15,13 @@
  * every case reads as the list of hrefs the page tried to go to.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, captureConsole } = require('@omega.js/web/test');
+const { describe, test, loadModule, captureConsole } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { firebaseAuthStub } = require('./lib/firebase-auth-stub.js');
-const { User } = require('@omega.js/account');
+const { FORM_MANAGER_SEAM_STUB } = require('./lib/client-stubs.js');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const AUTH_ENTRY = path.join(CORE_DIR, 'js', 'core', 'auth.js');
@@ -32,77 +32,14 @@ const SESSION_PARAMS_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'session-
 // disables the form, runs the OAuth return leg, and re-enables (#701).
 const AUTH_PAGES_ENTRY = path.join(CORE_DIR, 'js', 'libs', 'auth', 'index.js');
 
-// Bundle once: the client resolves to a stub module that hands back whatever
-// globalThis.__omegaClient holds at REQUIRE time, so each test loads the bundle
-// fresh (cache-busted below) against its own stub.
-const BUNDLE_DIR = mkTmp('omega-auth-policy-');
-const BUNDLE = path.join(BUNDLE_DIR, 'auth.cjs');
-const SESSION_PARAMS_BUNDLE = path.join(BUNDLE_DIR, 'session-params.cjs');
-const AUTH_PAGES_BUNDLE = path.join(BUNDLE_DIR, 'auth-pages.cjs');
+// The custom-token and private-key lanes import the firebase SDK lazily: every
+// entry takes the shared harness stub reading its globalThis seam (shared with
+// auth-oauth.test.js), since bundling the real SDK buys nothing.
+const FIREBASE_STUBS = { '@firebase/auth': firebaseAuthStub() };
 
-// The pages boot reaches two specifiers past the shared aliases: the real
-// FormManager wants a live DOM, and the return leg lazily imports the firebase
-// SDK. Both become harness modules reading their own globalThis seam, the same
-// deal the client stub gets — the firebase one shared with auth-oauth.test.js.
-const PAGES_STUBS = [
-  firebaseAuthStub(),
-  {
-    filter: /^@omega\.js\/client\/modules\/form-manager\.js$/,
-    contents: 'export const FormManager = function (...args) { return globalThis.__makeFormManager(...args); };',
-  },
-];
-
-let building = null;
-
-/**
- * One bundle per entry. `stubs` adds harness modules for the specifiers an
- * entry pulls in beyond the two shared aliases; a stubbed specifier is no
- * longer external, since the stub IS the module the bundle should carry.
- */
-function bundleModule(entryPoint, outfile, stubs = []) {
-  return esbuild.build({
-    entryPoints: [entryPoint],
-    outfile,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    // The custom-token and private-key paths import it lazily; a suite that
-    // walks one passes the stub, and bundling the real SDK buys nothing.
-    external: ['@firebase/auth'].filter((specifier) => !stubs.some((stub) => stub.filter.test(specifier))),
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-
-        stubs.forEach((stub, index) => {
-          const namespace = `harness-stub-${index}`;
-          build.onResolve({ filter: stub.filter }, () => ({ path: namespace, namespace }));
-          build.onLoad({ filter: /.*/, namespace }, () => ({ contents: stub.contents }));
-        });
-      },
-    }],
-  });
-}
-
-function bundleOnce() {
-  building ||= Promise.all([
-    bundleModule(AUTH_ENTRY, BUNDLE),
-    // The ?authPrivateKey lane signs in through the SDK, so this bundle carries
-    // the firebase stub too (#661).
-    bundleModule(SESSION_PARAMS_ENTRY, SESSION_PARAMS_BUNDLE, [firebaseAuthStub()]),
-    bundleModule(AUTH_PAGES_ENTRY, AUTH_PAGES_BUNDLE, PAGES_STUBS),
-  ]);
-
-  return building;
-}
+// The pages boot reaches one more: the real FormManager wants a live DOM, so it
+// becomes a harness module reading its own globalThis seam too.
+const PAGES_STUBS = { ...FIREBASE_STUBS, ...FORM_MANAGER_SEAM_STUB };
 
 /** The minimum client the module reaches for, plus the captured listener. */
 function makeClient({ policy, roles = null, redirects = {} }) {
@@ -199,26 +136,19 @@ function makeBrowser({ href, pagePath = '/dashboard/account' }) {
 
 /** Boot the real module against one stub client + browser; hand back the seams. */
 async function boot({ href, policy, roles, redirects, pagePath, firebaseAuth }) {
-  await bundleOnce();
-
   const client = makeClient({ policy, roles, redirects });
   const navigations = makeBrowser({ href, pagePath });
 
-  globalThis.__omegaClient = client;
   // Only the session-params sign-in lanes reach for it (#661).
   globalThis.__firebaseAuth = firebaseAuth;
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  delete require.cache[require.resolve(SESSION_PARAMS_BUNDLE)];
-  require(BUNDLE).default({ omega: globalThis.__omegaClient });
+  (await loadModule(AUTH_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS })).default({ omega: client });
 
   return {
     navigations,
     client,
     // The ?authSignout / ?authCustomToken / ?authPrivateKey handlers, bound to
     // this same window.
-    sessionParams: require(SESSION_PARAMS_BUNDLE),
+    sessionParams: await loadModule(SESSION_PARAMS_ENTRY, { omega: client }, { stubs: FIREBASE_STUBS }),
     // The listener the module registered (undefined when policy short-circuited).
     fire: (state) => client.listeners[0](state),
   };
@@ -261,8 +191,6 @@ function makeFormManager() {
 
 /** Boot the REAL auth-pages module on one page, against one firebase stub. */
 async function bootAuthPage({ href, pagePath, firebaseAuth }) {
-  await bundleOnce();
-
   const client = makeClient({ policy: 'unauthenticated', redirects: REDIRECTS });
   const navigations = makeBrowser({ href, pagePath });
   const formManager = makeFormManager();
@@ -280,11 +208,9 @@ async function bootAuthPage({ href, pagePath, firebaseAuth }) {
   client.isDevelopment = () => false;
   client.sentry = { captureException: () => {} };
 
-  globalThis.__omegaClient = client;
   globalThis.__firebaseAuth = firebaseAuth;
   globalThis.__makeFormManager = () => formManager;
-  delete require.cache[require.resolve(AUTH_PAGES_BUNDLE)];
-  require(AUTH_PAGES_BUNDLE).default();
+  (await loadModule(AUTH_PAGES_ENTRY, { omega: client }, { stubs: PAGES_STUBS })).default();
 
   // The boot is a promise chain off dom.ready() with nothing to await from
   // out here: let it run to its end before reading what the user was left with.

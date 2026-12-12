@@ -1,16 +1,15 @@
-// runKit: the one way a verb starts workkit-core's runner. Each case calls it in
-// a node of its own over a scratch folder of suites, so the runner's output it
-// passes through and the code it answers are read off that node.
+// The kit's runner as runScopes starts it, the one way a verb starts workkit-core's
+// runner. Each case calls runScopes in a node of its own over one scratch target's
+// `test/`, so the runner's output it passes through and the code it answers are
+// read off that node.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
-const { describe, test, run, start, alive, pidIn, mkTmp, writeTree, marked, totals } = require('@omega.js/devkit/test');
-const { kitArgs, suitePaths, NO_MATCH_ENV } = require('@omega.js/devkit/test/run-kit');
-const { GONE_SWITCHES, goneFlagRefusal } = require('@omega.js/devkit/test/gone-flags');
-const { parseArgv } = require('@omega.js/devkit/argv');
-const { FANOUT_ENV, UNMATCHED_ENV } = require('@omega.js/devkit/test/scope');
+const { describe, test, run, start, alive, pidIn, mkTmp, writeTree, marked, totals, verbEnv } = require('@omega.js/devkit/test');
+const { suitePaths, NO_MATCH_ENV } = require('@omega.js/devkit/test/run-kit');
+const { FANOUT_ENV } = require('@omega.js/devkit/test/scope');
 
 const RUN_KIT = require.resolve('@omega.js/devkit/test/run-kit');
 const KIT_DOOR = require.resolve('workkit-core/test');
@@ -27,12 +26,20 @@ ${cases}
 
 // One green file with two cases and one red file, so a run's reach shows in its code and totals.
 const FOLDER = writeTree({
-  'green.test.js': suite(`test('keep alpha', () => {});
+  'test/green.test.js': suite(`test('keep alpha', () => {});
 test('keep beta', () => {});`),
-  'red.test.js': suite(`test('drop gamma', () => assert.strictEqual(1, 2));`),
+  'test/red.test.js': suite(`test('drop gamma', () => assert.strictEqual(1, 2));`),
 }, 'omega-run-kit-');
 
-// The var a caller hands runKit in its env, set in no process of this run.
+// A target whose suites sit at test/ and under test/build, so a typed path reads against either.
+const TYPED = writeTree({
+  'test/health-region.test.js': suite(`test('health region case', () => {});`),
+  'test/other.test.js': suite(`test('other case', () => {});`),
+  'test/build/home.test.js': suite(`test('build home case', () => {});`),
+  'test/build/notes.test.js': suite(`test('build notes case', () => {});`),
+}, 'omega-run-kit-typed-');
+
+// The var a caller hands runScopes in its env, set in no process of this run.
 const HANDED = 'OMEGA_RUN_KIT_HANDED';
 
 // Suite source naming the kit's runner, `runner`: a suite runs in Node's test child of a kit worker.
@@ -52,15 +59,14 @@ test(${JSON.stringify(name)}, () => {
 `;
 
 /**
- * The `node -e` script that calls runKit over `cwd`, its answer as that node's exit code.
- * @param {object} options - What the verb hands runKit
+ * The `node -e` script that calls runScopes on the brand scope of `root`, its answer as that node's exit code.
+ * @param {string} root - The target, its suites under `test/`
+ * @param {object} [options] - What the verb hands runScopes besides the scope and its roots
  * @returns {string}
  */
-const runKitCall = (options) => `require(${JSON.stringify(RUN_KIT)}).runKit(${JSON.stringify(options)})
-  .then((code) => { process.exitCode = code; });`;
-
-// The env a runKit node runs under: no runner context of this one's, plus `extra`.
-const childEnv = (extra = {}) => ({ ...process.env, NODE_TEST_CONTEXT: undefined, [FANOUT_ENV]: undefined, [NO_MATCH_ENV]: undefined, [UNMATCHED_ENV]: undefined, ...extra });
+const runScopesCall = (root, options = {}) => `require(${JSON.stringify(RUN_KIT)}).runScopes({
+  scope: 'brand', targetRoot: ${JSON.stringify(root)}, frameworkRoot: ${JSON.stringify(root)}, log: (line) => console.log(line), ...${JSON.stringify(options)},
+}).then((code) => { process.exitCode = code; });`;
 
 /**
  * A package installed in a brand's git work tree that ignores `node_modules`, as a
@@ -79,19 +85,20 @@ function installedPackage() {
 }
 
 /**
- * Call runKit over FOLDER in a node of its own, its answer as that node's exit code.
- * @param {{paths?: string[], filter?: string}} options - What the verb hands runKit besides the folder
- * @param {object} [env] - Env vars that node runs with, over childEnv's
+ * Call runScopes over `root` (FOLDER by default) in a node of its own, its answer as that node's exit code.
+ * @param {{paths?: string[], filter?: string}} options - What the verb hands runScopes besides the scope and its roots
+ * @param {object} [env] - Env vars that node runs with, over verbEnv's
+ * @param {string} [root] - The target
  * @returns {{status: number|null, output: string}}
  */
-function callRunKit(options, env) {
-  const result = run(process.execPath, ['-e', runKitCall({ cwd: FOLDER, ...options })], { env: childEnv(env) });
+function callRunScopes(options, env, root = FOLDER) {
+  const result = run(process.execPath, ['-e', runScopesCall(root, options)], { env: verbEnv(env) });
   return { status: result.status, output: stripVTControlCharacters(result.output) };
 }
 
-describe('runKit', () => {
+describe('the kit runner runScopes starts', () => {
   test('runs every suite in the folder, passes the runner\'s output through, and answers non-zero on a red run', () => {
-    const { status, output } = callRunKit({});
+    const { status, output } = callRunScopes({});
 
     assert.ok(marked(output, '✓', 'keep alpha'), output);
     assert.ok(marked(output, '✗', 'drop gamma'), output);
@@ -100,7 +107,7 @@ describe('runKit', () => {
   });
 
   test('a path narrows the run to that file, and a green run answers 0', () => {
-    const { status, output } = callRunKit({ paths: ['green.test.js'] });
+    const { status, output } = callRunScopes({ paths: ['green.test.js'] });
 
     assert.ok(!output.includes('drop gamma'), output);
     assert.deepStrictEqual(totals(output), { passed: 2, failed: 0 }, output);
@@ -108,7 +115,7 @@ describe('runKit', () => {
   });
 
   test('a filter runs only the matching cases', () => {
-    const { status, output } = callRunKit({ filter: 'alpha' });
+    const { status, output } = callRunScopes({ filter: 'alpha' });
 
     assert.ok(marked(output, '✓', 'keep alpha'), output);
     assert.ok(!output.includes('keep beta'), output);
@@ -118,16 +125,16 @@ describe('runKit', () => {
   });
 
   test('a filter that matches no case answers 1 alone, and the no-match code 3 under a brand fan-out', () => {
-    const alone = callRunKit({ filter: 'no such case' });
+    const alone = callRunScopes({ filter: 'no such case' });
     assert.ok(alone.output.includes('No case matches no such case'), alone.output);
     assert.strictEqual(alone.status, 1, alone.output);
 
-    const fanned = callRunKit({ filter: 'no such case' }, FANOUT);
+    const fanned = callRunScopes({ filter: 'no such case' }, FANOUT);
     assert.strictEqual(fanned.status, 3, fanned.output);
   });
 
   test('in a package installed under a brand\'s git-ignored node_modules, a path runs the suites under it there', () => {
-    const { status, output } = callRunKit({ cwd: installedPackage(), paths: ['test/lane'] });
+    const { status, output } = callRunScopes({ paths: ['lane'] }, {}, installedPackage());
 
     assert.ok(marked(output, '✓', 'installed lane case'), output);
     assert.deepStrictEqual(totals(output), { passed: 1, failed: 0 }, output);
@@ -136,7 +143,7 @@ describe('runKit', () => {
 
   test('a filter that matches no case still reaches the no-match file a root run handed this process', () => {
     const outer = path.join(mkTmp('omega-run-kit-outer-'), 'no-match');
-    const { status, output } = callRunKit({ filter: 'no such case' }, { [NO_MATCH_ENV]: outer });
+    const { status, output } = callRunScopes({ filter: 'no such case' }, { [NO_MATCH_ENV]: outer });
 
     assert.strictEqual(status, 1, output);
     assert.strictEqual(fs.readFileSync(outer, 'utf8'), '"no such case"\n');
@@ -144,24 +151,22 @@ describe('runKit', () => {
 
   test('the env and the pool width a caller hands it reach the runner: each suite reads the env, and one suite runs at a time', { skip: process.platform === 'win32' && 'no ps on Windows' }, () => {
     const names = ['one', 'two', 'three'];
-    const folder = writeTree(Object.fromEntries(names.map((name) => [`${name}.test.js`, POOL_SUITE(name)])), 'omega-run-kit-pool-');
-    const call = `require(${JSON.stringify(RUN_KIT)}).runKit({ cwd: ${JSON.stringify(folder)}, pool: 1, env: { ...process.env, ${HANDED}: 'handed' } })
-  .then((code) => { process.exitCode = code; });`;
-    const { status, output } = run(process.execPath, ['-e', call], { env: childEnv() });
+    const folder = writeTree(Object.fromEntries(names.map((name) => [`test/${name}.test.js`, POOL_SUITE(name)])), 'omega-run-kit-pool-');
+    const { status, output } = callRunScopes({ pool: 1, env: { [HANDED]: 'handed' } }, {}, folder);
 
     assert.strictEqual(status, 0, output);
     for (const name of names) {
-      const seen = JSON.parse(fs.readFileSync(path.join(folder, `${name}.json`), 'utf8'));
-      assert.strictEqual(seen.env, 'handed', `${name}.test.js reads the env runKit was handed`);
+      const seen = JSON.parse(fs.readFileSync(path.join(folder, 'test', `${name}.json`), 'utf8'));
+      assert.strictEqual(seen.env, 'handed', `${name}.test.js reads the env runScopes was handed`);
       assert.strictEqual(seen.workers, 1, `${name}.test.js ran alone, as pool 1 asks`);
     }
   });
 
   test('a line wider than one pipe read reaches the verb\'s log tee whole, with no character split', () => {
-    const folder = writeTree({ 'wide.test.js': suite(`test(${JSON.stringify(WIDE)}, () => {});`) }, 'omega-run-kit-wide-');
+    const folder = writeTree({ 'test/wide.test.js': suite(`test(${JSON.stringify(WIDE)}, () => {});`) }, 'omega-run-kit-wide-');
     const log = path.join(mkTmp('omega-run-kit-log-'), 'test.log');
     const tee = `require(${JSON.stringify(ATTACH_LOG_FILE)})(${JSON.stringify(log)}, { env: {} });`;
-    const { status, output } = run(process.execPath, ['-e', `${tee}\n${runKitCall({ cwd: folder })}`], { env: childEnv() });
+    const { status, output } = run(process.execPath, ['-e', `${tee}\n${runScopesCall(folder)}`], { env: verbEnv() });
 
     const teed = fs.readFileSync(log, 'utf8');
     assert.strictEqual(status, 0, output.slice(-2000));
@@ -201,7 +206,7 @@ describe('runKit', () => {
 });
 
 /**
- * A verb leading its own process group, running runKit over one suite that holds
+ * A verb leading its own process group, running runScopes over one suite that holds
  * until it is ended, once that suite has started; the runner and the worker are
  * ended at the case's end if they outlive it.
  * @param {object} t - The case
@@ -209,7 +214,7 @@ describe('runKit', () => {
  */
 async function holdingVerb(t) {
   const folder = writeTree({
-    'hold.test.js': `const fs = require('node:fs');
+    'test/hold.test.js': `const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require(${JSON.stringify(KIT_DOOR)});
 test('hold', async () => {
@@ -219,8 +224,8 @@ test('hold', async () => {
   await new Promise((resolve) => setTimeout(resolve, 100000));
 });`,
   }, 'omega-run-kit-hold-');
-  const pids = () => [pidIn(path.join(folder, 'runner.pid')), pidIn(path.join(folder, 'worker.pid'))];
-  const verb = start(process.execPath, ['-e', runKitCall({ cwd: folder })], { env: childEnv(), detached: true });
+  const pids = () => [pidIn(path.join(folder, 'test', 'runner.pid')), pidIn(path.join(folder, 'test', 'worker.pid'))];
+  const verb = start(process.execPath, ['-e', runScopesCall(folder)], { env: verbEnv(), detached: true });
   t.after(() => {
     for (const pid of pids()) if (alive(pid)) process.kill(pid, 'SIGKILL');
   });
@@ -230,55 +235,42 @@ test('hold', async () => {
   return { verb, runner, worker };
 }
 
-describe('kitArgs', () => {
-  test('a path and a filter pass through, and nothing is refused', () => {
-    assert.deepStrictEqual(kitArgs({ _: ['test', 'test/build'], filter: 'sitemap' }), { paths: ['test/build'], filter: 'sitemap', refused: null, exitCode: 1 });
-  });
+describe('a typed path, read against the target\'s test/ and then its root', () => {
+  // Each reading holds alone and under a brand fan-out, where the target runs only the paths it carries.
+  const runs = (paths) => [['alone', {}], ['fanned', FANOUT]].map(([how, env]) => ({ how, ...callRunScopes({ paths }, env, TYPED) }));
 
-  test('a universal alias or a target type id is a scope word, refused by name, exiting 1 alone and 3 under a brand fan-out', () => {
-    for (const word of ['omega:', 'backend:', 'web:routes']) {
-      const alone = kitArgs({ _: ['test', word] }, {});
-      assert.strictEqual(alone.refused, `omega test refuses the scope word "${word}": a run takes suite paths, [paths] [--filter=<text>]`);
-      assert.strictEqual(alone.exitCode, 1, word);
-      assert.strictEqual(kitArgs({ _: ['test', word] }, FANOUT).exitCode, 3, word);
+  test('a file typed bare runs that file under test/', () => {
+    for (const { how, status, output } of runs(['health-region.test.js'])) {
+      assert.ok(marked(output, '✓', 'health region case'), `${how}\n${output}`);
+      assert.deepStrictEqual(totals(output), { passed: 1, failed: 0 }, `${how}\n${output}`);
+      assert.strictEqual(status, 0, `${how}\n${output}`);
     }
   });
 
-  test('a bare --filter, or one with no text, is refused by name rather than read as a filter', () => {
-    for (const filter of [true, '']) {
-      const { refused, filter: read, exitCode } = kitArgs({ _: ['test'], filter }, FANOUT);
-      assert.strictEqual(refused, 'omega test refuses --filter with no text: a run takes suite paths, [paths] [--filter=<text>]');
-      assert.strictEqual(read, null);
-      assert.strictEqual(exitCode, 1);
+  test('the same file typed with its test/ prefix runs that file', () => {
+    for (const { how, status, output } of runs(['test/health-region.test.js'])) {
+      assert.ok(marked(output, '✓', 'health region case'), `${how}\n${output}`);
+      assert.deepStrictEqual(totals(output), { passed: 1, failed: 0 }, `${how}\n${output}`);
+      assert.strictEqual(status, 0, `${how}\n${output}`);
     }
   });
 
-  test('a gone runner flag is refused by name and exits 1, under a brand fan-out too', () => {
-    const { refused, exitCode } = kitArgs({ _: ['test'], isolation: 'process' }, FANOUT);
-    assert.ok(refused.includes('--isolation'), refused);
-    assert.strictEqual(exitCode, 1);
-  });
-
-  test('a gone value-less flag, parsed as every verb parses it, keeps the path a positional and is refused by name', () => {
-    for (const flag of ['offline', 'seed-campaigns']) {
-      const argv = parseArgv(['test', `--${flag}`, 'test/x.test.js'], { booleans: GONE_SWITCHES });
-      assert.deepStrictEqual(argv._, ['test', 'test/x.test.js'], `--${flag} took no value`);
-      const { refused, exitCode } = kitArgs(argv, FANOUT);
-      assert.ok(refused.includes(`--${flag}`), refused);
-      assert.strictEqual(exitCode, 1);
+  test('a folder typed with its test/ prefix runs every suite under it, and no other', () => {
+    for (const { how, status, output } of runs(['test/build'])) {
+      assert.ok(marked(output, '✓', 'build home case'), `${how}\n${output}`);
+      assert.ok(marked(output, '✓', 'build notes case'), `${how}\n${output}`);
+      assert.ok(!output.includes('health region case') && !output.includes('other case'), `${how}\n${output}`);
+      assert.deepStrictEqual(totals(output), { passed: 2, failed: 0 }, `${how}\n${output}`);
+      assert.strictEqual(status, 0, `${how}\n${output}`);
     }
   });
-});
 
-describe('goneFlagRefusal', () => {
-  test('names the first gone flag of the list it is given, and passes every other flag', () => {
-    assert.strictEqual(goneFlagRefusal({ offline: true }, GONE_SWITCHES), 'omega test refuses --offline: a run takes suite paths, [paths] [--filter=<text>]');
-    assert.strictEqual(goneFlagRefusal({ layer: 'background', filter: 'x' }, GONE_SWITCHES), null);
-    assert.strictEqual(goneFlagRefusal({ layer: 'background' }), 'omega test refuses --layer: a run takes suite paths, [paths] [--filter=<text>]');
-  });
+  test('a path naming no suite in either reading prints the no-match line and ends on the no-match code', () => {
+    const [alone, fanned] = runs(['nope.test.js']);
 
-  test('ends on the usage line it is given', () => {
-    assert.strictEqual(goneFlagRefusal({ offline: true }, GONE_SWITCHES, 'a root run takes scopes, [scope]'), 'omega test refuses --offline: a root run takes scopes, [scope]');
+    assert.ok(alone.output.includes('No test file matches "nope.test.js".'), alone.output);
+    assert.strictEqual(alone.status, 1, alone.output);
+    assert.strictEqual(fanned.status, 3, fanned.output);
   });
 });
 

@@ -5,7 +5,7 @@
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { dashedFiles } = require('@omega.js/devkit/test/dashed-files');
+const { dashedFiles } = require('../dist/vendor/devkit/test/dashed-files.js');
 const { WEB } = require('./lib/web-target.js');
 
 const SCAFFOLD = path.join(WEB, 'scaffold');

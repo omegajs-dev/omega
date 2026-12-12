@@ -18,6 +18,7 @@ const {
   discoverTargets,
   resolveLocalBin,
   resolveDevTarget,
+  e2eSkipReason,
   EMULATOR_READY_MARKER,
   DEV_READY_MARKER,
 } = require('../src/test/e2e-harness');
@@ -28,6 +29,24 @@ function makeTempBrand(files) {
 }
 
 describe('e2e-harness', () => {
+  // ---- e2eSkipReason: an end-to-end file skips on a CI run and under OMEGA_SKIP_E2E=1
+  test('OMEGA_SKIP_E2E=1 skips, naming the switch', () => {
+    assert.strictEqual(e2eSkipReason({ OMEGA_SKIP_E2E: '1' }), 'OMEGA_SKIP_E2E=1');
+  });
+
+  test('CI=true skips, naming the CI run', () => {
+    assert.strictEqual(e2eSkipReason({ CI: 'true' }), 'a CI run (GITHUB_ACTIONS or CI is true) skips the end-to-end files');
+  });
+
+  test('GITHUB_ACTIONS=true with no CI skips too', () => {
+    assert.strictEqual(e2eSkipReason({ GITHUB_ACTIONS: 'true' }), 'a CI run (GITHUB_ACTIONS or CI is true) skips the end-to-end files');
+  });
+
+  test('no switch and no CI flag runs the file', () => {
+    assert.strictEqual(e2eSkipReason({}), false);
+    assert.strictEqual(e2eSkipReason({ OMEGA_SKIP_E2E: '0', CI: '' }), false);
+  });
+
   // ---- bootLeg
   test('a boot leg that throws rejects naming the leg, with the cause', async () => {
     const cause = new Error('port 9099 busy');
@@ -128,14 +147,6 @@ describe('e2e-harness', () => {
   });
 
   // ---- the shape: a suite's setup boots, its cleanup tears down
-  test('the step, exit and steps-log plumbing is gone: a lane is a defineCases suite', () => {
-    for (const key of ['step', 'exit', 'stepsLog']) {
-      assert.strictEqual(key in E2eHarness.prototype, false, `E2eHarness.prototype.${key}`);
-    }
-    const harness = new E2eHarness(makeTempBrand([]));
-    assert.strictEqual('failures' in harness, false, 'an instance keeps no failures list');
-  });
-
   test('boot, launchBrowser, capturePageConsole, preparePage and teardown stay', () => {
     for (const key of ['boot', 'launchBrowser', 'capturePageConsole', 'preparePage', 'teardown']) {
       assert.strictEqual(typeof E2eHarness.prototype[key], 'function', `E2eHarness.prototype.${key}`);

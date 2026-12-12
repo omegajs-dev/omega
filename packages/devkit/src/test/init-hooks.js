@@ -1,5 +1,5 @@
 // test/_init.js: the pre-test lifecycle hook, one loader for every runner that
-// honors it (the devkit runner, and backend's persona seed for a hook's accounts).
+// honors it (`runScopes` in `./run-kit.js`, and backend's persona seed for a hook's accounts).
 //
 // A test root may carry `_init.js`, an ES module whose default export is a factory,
 // `export default ({ projectRoot, ...factoryArgs }) => ({ setup(ctx), ...data })`.

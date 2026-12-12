@@ -14,6 +14,7 @@ const jetpack = require('fs-jetpack');
 
 const { setBrowserOpener } = require('@omega.js/devkit/flows');
 const { openTtyPrompt } = require('./lib/interactive.js');
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const {
   DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, ACT_AS_ROLE, ALL_SERVICES, EXPECTED_SDK,
   tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, runService, convergedResponses,
@@ -26,7 +27,6 @@ after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined, C
 const APPSPOT_SA = `${PROJECT}@appspot.gserviceaccount.com`;
 const COMPUTE_SA = `${PROJECT_NUMBER}-compute@developer.gserviceaccount.com`;
 const SCHEDULER_ROLE = 'roles/cloudscheduler.admin';
-const DOWN = '\x1B[B'; // arrow-down escape for select() answers
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -426,7 +426,7 @@ describe('cloud', () => {
       const run = handler(handlerContext(config, api, { brandRoot }));
       await tty.answer('Set up now?', '\r'); // Yes
       // Choices: + Create new, Fixture Brand, Stay on the Spark plan — cursor on the brand match
-      await tty.answer('Select Billing account:', `${DOWN}\r`);
+      await tty.answer('Select Billing account:', `${DOWN_ARROW}\r`);
       const result = await run;
 
       assert.strictEqual(result.status, undefined); // success — an opt-out is a clean state
@@ -1007,7 +1007,7 @@ describe('cloud', () => {
 
     try {
       const run = ensureOAuthConsent(handlerContext(config, api, { brandRoot }));
-      await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       const result = await run;
 
       assert.strictEqual(result.status, undefined, 'a deliberate opt-out is not a warning');
@@ -1245,7 +1245,7 @@ describe('cloud', () => {
       await tty.answer('Enter project ID', '\r');
       await tty.answer('Enter display name', '\r');
       // DOWN past the org to "No organization — create it standalone"
-      await tty.answer('Create the project inside a Google Cloud organization?', `${DOWN}\r`);
+      await tty.answer('Create the project inside a Google Cloud organization?', `${DOWN_ARROW}\r`);
       const projectId = await run;
 
       assert.strictEqual(projectId, 'fixture-brand');

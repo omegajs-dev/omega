@@ -14,8 +14,8 @@ const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { describe, test, before, after } = require('@omega.js/web/test');
 
-const { setEnvironment } = require('@omega.js/config/environment');
-const { buildSite } = require('../src/build.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
+const { buildSite } = require('../dist/build.js');
 
 const { WEB, CLIENT_ENTRY } = require('./lib/web-target.js');
 const SITE = path.join(__dirname, 'fixtures', 'contract-site');

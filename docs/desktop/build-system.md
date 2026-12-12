@@ -106,7 +106,7 @@ The wrapper is the ONE shape every OMEGA browser surface carries, `{ config, pac
 
 The build facts ride on both: `runtime: 'electron'` ([#896](https://github.com/Omega-JS-Stack/omega/issues/896), the fact @omega.js/client cannot sniff from inside a renderer), `environment`, `version`, `buildTime`, `target`, and the resolved `dev` map on non-production builds.
 
-Pinned by `src/test/suites/build/build-json-bake.test.js`.
+Pinned by `test/build/build-json-bake.test.js`.
 
 ## electron-builder
 

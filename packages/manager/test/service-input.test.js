@@ -20,10 +20,10 @@ const { REQUIRES, SERVICE_ORDER, OPERATIONS, serviceInputSpec } = require('../sr
 const { requestServiceInput } = require('../src/lib/service-input.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 const VAR = 'OMEGA_TEST_FAKE_INPUT';
 const VAR2 = 'OMEGA_TEST_FAKE_INPUT_TWO';
-const DOWN = '\x1B[B';
 
 /** A spec with one required input, disabling into `fake.enabled`. */
 function fakeSpec(inputs = [{ name: VAR, label: 'Fake token' }]) {
@@ -190,7 +190,7 @@ describe('service-input', () => {
     const tty = openTtyPrompt();
     try {
       const run = requestServiceInput({ brandRoot, brandConfig: {}, brandId: 'b', options: {} }, fakeSpec());
-      await tty.answer('Set up now?', `${DOWN}\r`);      // Skip for now
+      await tty.answer('Set up now?', `${DOWN_ARROW}\r`);      // Skip for now
       const gate = await run;
 
       assert.strictEqual(gate.skip, true);
@@ -212,7 +212,7 @@ describe('service-input', () => {
     const tty = openTtyPrompt();
     try {
       const run = requestServiceInput({ brandRoot, brandConfig, brandId: 'b', options: {} }, fakeSpec());
-      await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       const gate = await run;
 
       assert.strictEqual(gate.skip, true);
@@ -406,7 +406,7 @@ describe('service-input', () => {
         { brandRoot, brandConfig, brandId: 'b', options: {} },
         fakeSpec([{ name: GENERATED }, { name: VAR, label: 'Fake token' }]),
       );
-      await tty.answer('Set up now?', `${DOWN}${DOWN}\r`);          // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`);          // Disable (stop prompting)
       const gate = await run;
 
       assert.strictEqual(gate.disabled, true);

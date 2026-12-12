@@ -16,10 +16,10 @@ const { describe, test } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { inlineIcons } = require('../src/inline-icons.js');
-const { createIconLoader, resolveFontAwesomeRoots } = require('@omega.js/devkit/icons');
+const { inlineIcons } = require('../dist/inline-icons.js');
+const { createIconLoader, resolveFontAwesomeRoots } = require('../dist/vendor/devkit/icons.js');
 const { buildWith, miniData } = require('./lib/build.js');
-const { WEB, CORE_DIR, TEMPLATE_KIT_SRC } = require('./lib/web-target.js');
+const { WEB, CORE_DIR, TEMPLATE_KIT } = require('./lib/web-target.js');
 
 const fa = resolveFontAwesomeRoots();
 const load = createIconLoader({
@@ -30,12 +30,12 @@ const load = createIconLoader({
 // ---- The retired mechanisms (#607 rides this issue): one system means the
 //      old two are GONE from the tree, not merely unused.
 
-const SWEPT_DIRS = ['core', 'defaults', 'themes', 'src', 'runtime', 'scaffold'];
+const SWEPT_DIRS = ['core', 'defaults', 'themes', 'dist', 'runtime', 'scaffold'];
 
 // The migration lane is the ONE place the retired names may still be spelled:
 // converting a legacy tree means recognising `{% uj_icon %}` / `{% omega_icon %}`
-// and rewriting them (src/migrate/rules.js, the icon-tag-markup rule).
-const RETIRED_NAME_EXEMPT = path.join('src', 'migrate');
+// and rewriting them (dist/migrate/rules.js, the icon-tag-markup rule).
+const RETIRED_NAME_EXEMPT = path.join('dist', 'migrate');
 
 /** Every source file under a package dir, minus build output. */
 function sourceFiles(root) {
@@ -151,7 +151,7 @@ describe('icons-inline', () => {
   });
 
   test('#619: the omega_icon tag is gone from template-kit too', () => {
-    const kit = TEMPLATE_KIT_SRC;
+    const kit = TEMPLATE_KIT;
     const offenders = sourceFiles(kit)
       .filter((file) => fs.readFileSync(file, 'utf8').includes('omega_icon'))
       .map((file) => path.relative(kit, file));

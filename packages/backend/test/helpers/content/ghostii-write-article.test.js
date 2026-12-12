@@ -8,7 +8,7 @@
  */
 const path = require('path');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/backend/test');
+const { describe, test, stubModule } = require('@omega.js/backend/test');
 const ghostiiPath = path.resolve(__dirname, '../../../dist/omega/libraries/content/ghostii.js');
 
 // Capture the request body that writeArticle would send
@@ -24,19 +24,10 @@ function loadModuleWithMock() {
   delete require.cache[ghostiiPath];
 
   // Temporarily replace wonderful-fetch in the require cache
-  const fetchPath = require.resolve('wonderful-fetch');
-  const originalFetch = require.cache[fetchPath];
-  require.cache[fetchPath] = { id: fetchPath, exports: mockFetch, loaded: true };
-
+  const unstubFetch = stubModule(require.resolve('wonderful-fetch'), mockFetch);
   const mod = require(ghostiiPath);
 
-  // Restore original
-  if (originalFetch) {
-    require.cache[fetchPath] = originalFetch;
-  } else {
-    delete require.cache[fetchPath];
-  }
-
+  unstubFetch();
   return mod;
 }
 

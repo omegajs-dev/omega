@@ -21,8 +21,8 @@ const { describe, test, before } = require('@omega.js/web/test');
 
 const { buildSite } = require('./lib/build.js');
 const { WEB } = require('./lib/web-target.js');
-const { readCollections, applyDocumentData } = require('../src/dynamic-pages.js');
-const { readLimits } = require('../src/limit-collections.js');
+const { readCollections, applyDocumentData } = require('../dist/dynamic-pages.js');
+const { readLimits } = require('../dist/limit-collections.js');
 
 const FIXTURE = path.join(WEB, 'test', 'fixtures', 'collections-site');
 const SITE_DATA = require(path.join(FIXTURE, 'site-data.json'));

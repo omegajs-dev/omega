@@ -3,68 +3,27 @@
  * (`core/js/pages/payment/checkout/index.js`) in node.
  *
  * The page is browser code behind two bundler aliases (`@omega.js/client`,
- * `__main_assets__/*`), so it is bundled through esbuild — the convention
- * auth-policy.test.js and checkout-decline.test.js set — with the client
- * package stubbed at its boundary. The client's own modules are stubbed at
- * their named exports: pulling the real ones would drag the Firebase singleton
- * into a bundle that only wants to watch a page paint.
- *
- * The trial-eligibility request is held OPEN until the caller answers it,
- * which is what makes the paint ORDER observable at all (#637).
+ * `__main_assets__/*`), so it loads through web's `loadModule` with the
+ * runtime passed in. The client's own modules are stubbed at their named
+ * exports: pulling the real ones would drag the Firebase singleton into a
+ * bundle that only wants to watch a page paint.
+ * The trial-eligibility request is held OPEN until the caller answers it, which
+ * is what makes the paint ORDER observable at all.
  */
 const assert = require('node:assert');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const esbuild = require('esbuild');
-const { mkTmp } = require('@omega.js/web/test');
-const { User } = require('@omega.js/account');
-const { clientConfig } = require('@omega.js/config');
+const { loadModule } = require('@omega.js/web/test');
+const { User } = require('../../dist/vendor/account/index.js');
+const { clientConfig } = require('../../dist/vendor/config/index.js');
 const { CORE_DIR } = require('./web-target.js');
 
 const PAGE_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'index.js');
 
-const BUNDLE_DIR = mkTmp('omega-checkout-boot-');
-const BUNDLE = path.join(BUNDLE_DIR, 'checkout.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [PAGE_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-client-stub-named' };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/analytics\.js$/ }, () => {
-          return { path: 'analytics', namespace: 'omega-client-stub-named' };
-        });
-        build.onLoad({ filter: /^form-manager$/, namespace: 'omega-client-stub-named' }, () => {
-          return { contents: 'export const FormManager = globalThis.__FormManager;' };
-        });
-        build.onLoad({ filter: /^analytics$/, namespace: 'omega-client-stub-named' }, () => {
-          return { contents: 'export const analytics = globalThis.__analytics;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const STUBS = {
+  '@omega.js/client/modules/form-manager.js': 'export const FormManager = globalThis.__FormManager;',
+  '@omega.js/client/modules/analytics.js': 'export const analytics = globalThis.__analytics;',
+};
 
 /** The brand's catalog as build config hands it over: $100/yr, also monthly, trial on offer. */
 const SUBSCRIPTION = {
@@ -122,8 +81,6 @@ function makeFormManager(record) {
  *   and `answerEligibility(eligible)`
  */
 async function bootCheckout({ search = '?product=premium', product = SUBSCRIPTION, providers = { stripe: { publishableKey: 'pk_test_123' } }, capabilities } = {}) {
-  await bundleOnce();
-
   const updates = [];
   const requests = [];
   const tracked = [];
@@ -157,7 +114,7 @@ async function bootCheckout({ search = '?product=premium', product = SUBSCRIPTIO
   // The signed-in buyer: the one User the listener delivers and the page reads
   const buyer = new User({}, { uid: 'u1', email: 'buyer@brand.test' });
 
-  globalThis.__omegaClient = {
+  const omega = {
     // Baked the way the build bakes it, so the capability table rides along
     config: bakedConfig({ providers, products: [product] }, capabilities),
     isDevelopment: () => false,
@@ -189,10 +146,7 @@ async function bootCheckout({ search = '?product=premium', product = SUBSCRIPTIO
     },
   };
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const page = require(BUNDLE);
+  const page = await loadModule(PAGE_ENTRY, { omega }, { stubs: STUBS });
 
   // The page module must resolve on its own paint, never on the server's
   // answer — a page that only finishes when the backend does is the bug, so it

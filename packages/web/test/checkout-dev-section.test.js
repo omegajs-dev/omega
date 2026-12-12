@@ -19,48 +19,16 @@
  * what the section builds with.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const SECTION_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'dev-section.js');
-
-const BUNDLE_DIR = mkTmp('omega-checkout-dev-section-');
-const BUNDLE = path.join(BUNDLE_DIR, 'dev-section.cjs');
 
 const PRODUCTS = [
   { id: 'premium', name: 'Premium', type: 'subscription' },
   { id: 'lifetime', name: 'Lifetime', type: 'one-time' },
 ];
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [SECTION_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /** The minimum element the section builds with. */
 function makeElement(tagName) {
@@ -94,8 +62,6 @@ function flatten(node) {
 
 /** Build the REAL section against one stubbed page URL; hand back its seams. */
 async function build({ search = '?product=premium' } = {}) {
-  await bundleOnce();
-
   const doc = { createElement: (tagName) => makeElement(tagName) };
   const navigations = [];
 
@@ -114,14 +80,9 @@ async function build({ search = '?product=premium' } = {}) {
 
   globalThis.window = windowStub;
   globalThis.document = doc;
-  globalThis.__omegaClient = {
-    config: { payment: { products: PRODUCTS } },
-  };
-
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const { checkoutDevSection } = require(BUNDLE);
+  const { checkoutDevSection } = await loadModule(SECTION_ENTRY, {
+    omega: { config: { payment: { products: PRODUCTS } } },
+  });
 
   const node = checkoutDevSection.buildNode(doc);
   const elements = [node, ...flatten(node)];

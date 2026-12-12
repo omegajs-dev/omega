@@ -1,22 +1,17 @@
 /**
- * The `boot` driver: Chrome with the project's built extension loaded unpacked.
- * A suite without `view` runs here, in the runner process, each case with
- * `ctx.extension` (its `worker()` attaching the live service worker), a fresh
- * `ctx.page` and `ctx.callPage` bound to it; a suite with `view: '<name>'` runs
- * inside `views/<name>/index.html` of the same loaded extension.
+ * The project's built extension, as the boot layer loads it: `bootFacts` finds
+ * it once per run (the verb writes the answer to the run's facts), and
+ * `launchBuilt` opens a Chrome with it loaded unpacked, answering the loaded
+ * extension's facts. An `inApp('boot', { view })` call and `extension()` both launch through it.
  */
 
 const path  = require('path');
 const fs    = require('fs');
-const expect = require('@omega.js/devkit/test/expect');
-const { runSuite } = require('@omega.js/devkit/test/run-case');
-const { specKey } = require('@omega.js/devkit/test/serialize');
-const { reportEvery } = require('@omega.js/devkit/test/events');
-const { callPage } = require('@omega.js/devkit/test/page-call');
 const { closeChrome } = require('@omega.js/devkit/test/browser');
-const { loadPuppeteer, launchChrome, waitForTarget } = require('./helpers.js');
-const { runAppSuite, inPage } = require('./chromium.js');
-const { attachLiveWorker, SW_LIVE_TIMEOUT_MS } = require('./service-worker.js');
+const { launchChrome, waitForTarget } = require('./helpers.js');
+
+// The bundled fixture extension: the package's own run boots it.
+const FIXTURE_PROJECT = path.join(__dirname, '..', 'fixtures', 'consumer-extension');
 
 // Why a loaded Chrome shows no extension target at all.
 const NOT_LOADED = [
@@ -28,33 +23,12 @@ const NOT_LOADED = [
 ].join(' ');
 
 /**
- * Locate the Chrome-loadable build of the consumer extension. The gulp pipeline
- * produces multiple outputs:
- *   - `dist/`                         — intermediate (JSON5 manifest, raw bundles)
- *   - `packaged/<browser>/raw/`       — per-browser, strict JSON manifest, Chrome-loadable
- *   - `packaged/<browser>/<name>.zip` — store-upload zip
- *
- * Boot tests run against `packaged/chrome/raw/` because that's the directory a
- * developer would point Chrome's "Load unpacked" at (and what zips for the Web
- * Store). It's the actual production-equivalent surface.
- *
- * Discovery order:
- *   1. OMEGA_TEST_BOOT_DIR (explicit absolute path) — full override
- *   2. <projectRoot>/packaged/chrome/raw   : default for consumers
- *   3. <projectRoot>/dist                    — for non-standard pipelines
- *
- * A directory qualifies only when its manifest is STRICT JSON — what Chrome can
- * actually parse. Existence alone used to qualify, and `dist/` exists after any
- * dev run or `omega clean`, so an unbuilt project loaded the JSON5 source
- * manifest and hard-failed every boot test instead of skipping as documented
- * ([#575](https://github.com/Omega-JS-Stack/omega/issues/575)). An explicitly
- * NAMED directory is not a fallback, so a JSON5 manifest there is still an error.
- *
- * The framework's own boot tests use the fixture extension under
- * src/test/fixtures/consumer-extension/dist (no `packaged/` step — the fixture
- * is already strict JSON), so OMEGA_TEST_BOOT_PROJECT points there and discovery
- * lands on `dist`.
- *
+ * Locate the Chrome-loadable build of the consumer extension, in order:
+ * OMEGA_TEST_BOOT_DIR (a full override), `<projectRoot>/packaged/chrome/raw`
+ * (what "Load unpacked" takes), then `<projectRoot>/dist` (non-standard pipelines).
+ * A directory qualifies only when its manifest is STRICT JSON, so an unbuilt
+ * project skips rather than loading the JSON5 source; an explicitly NAMED
+ * directory is no fallback, and a JSON5 manifest there is an error.
  * @param {string} projectRoot - the consumer project root (OMEGA_TEST_BOOT_PROJECT wins)
  * @returns {{effectiveRoot: string, dir: string|null, manifestPath: string|null, candidates: string[], rejected: object[], error: Error|null, errorPath: string|null}}
  */
@@ -95,18 +69,29 @@ function resolveBootDir(projectRoot) {
 /**
  * Why the boot layer cannot run, or null when it can.
  * @param {object} discovery - resolveBootDir()'s result.
- * @returns {{skip?: string, error?: Error}|null} A skip reason, a failure, or null.
+ * @returns {{skip?: string, error?: string}|null} A skip reason, a failure's message, or null.
  */
 function bootBlocker(discovery) {
   // An explicitly named OMEGA_TEST_BOOT_DIR is a decision, not a fallback: a broken manifest there fails.
   if (discovery.error) {
-    return { error: new Error(`${discovery.errorPath} is not strict JSON (Chrome refuses comments, trailing commas and single quotes: ${discovery.error.message}). OMEGA_TEST_BOOT_DIR names this directory: point it at a packaged/<browser>/raw/ output, or unset it and run \`npm run build\`.`) };
+    return { error: `${discovery.errorPath} is not strict JSON (Chrome refuses comments, trailing commas and single quotes: ${discovery.error.message}). OMEGA_TEST_BOOT_DIR names this directory: point it at a packaged/<browser>/raw/ output, or unset it and run \`npm run build\`.` };
   }
   if (!discovery.dir) {
     const rejected = discovery.rejected.map((r) => `; ${r.manifestPath} is not strict JSON (the JSON5 source Chrome refuses)`).join('');
     return { skip: `no built extension: no strict-JSON manifest.json in ${discovery.candidates.join(', ')}${rejected}; run \`npm run build\` first` };
   }
   return null;
+}
+
+/**
+ * The built extension of one run, as the run's facts carry it (`boot`): the project
+ * it belongs to and where it is, or why the boot layer skips (`skip`) or fails (`error`).
+ * @param {string} projectRoot - The target root.
+ * @returns {{boot: {projectRoot: string, dir: string, manifestPath: string}|{skip: string}|{error: string}}}
+ */
+function bootFacts(projectRoot) {
+  const discovery = resolveBootDir(projectRoot);
+  return { boot: bootBlocker(discovery) || { projectRoot: discovery.effectiveRoot, dir: discovery.dir, manifestPath: discovery.manifestPath } };
 }
 
 /**
@@ -134,132 +119,20 @@ async function loadedExtension(browser, manifestPath) {
 }
 
 /**
- * The live worker sessions boot cases open through `ctx.extension.worker()`,
- * each attached afresh at the call, and all detached once the case reports;
- * one still attaching then detaches itself and rejects.
- * @param {object} browser - Puppeteer Browser.
- * @param {{id: string}} loaded - loadedExtension()'s result.
- * @returns {{attach: Function, close: Function}}
+ * Launch Chrome with the built extension loaded, answering the browser and the
+ * loaded extension's facts; a load that fails closes the Chrome it launched.
+ * @param {object} puppeteer - The puppeteer module.
+ * @param {{dir: string, manifestPath: string, args?: string[]}} boot - The run's built extension, and any Chrome switches its launch adds.
+ * @returns {Promise<{browser: object, loaded: {id: string, manifest: object, popupUrl: string|null, optionsUrl: string|null}}>}
  */
-function workerSlot(browser, loaded) {
-  const sessions = [];
-  let closes = 0;
-  return {
-    async attach() {
-      const opened = closes;
-      const session = await attachLiveWorker(browser, loaded.id, SW_LIVE_TIMEOUT_MS);
-      // Its case reported while it attached, so no later close would detach it.
-      if (closes !== opened) {
-        await session.detach().catch(() => {});
-        throw new Error(`the worker for ${loaded.id} attached after its case reported, so it was detached`);
-      }
-      sessions.push(session);
-      return session;
-    },
-    async close() {
-      closes += 1;
-      // A worker that stopped took its session with it.
-      await Promise.all(sessions.splice(0).map((session) => session.detach().catch(() => {})));
-    },
-  };
-}
-
-/**
- * Run the boot suites on one loaded extension: the host set first, each case
- * on its own page and worker sessions (closed once it reports), then each view suite in its built view.
- * @param {{browser: object, dir: string, extension: object, suites: object[], report: Function, pages: {close: Function, open: Function}, workers: {close: Function}}} options
- * @returns {Promise<void>}
- */
-async function runBootSuites({ browser, dir, extension, suites, report, pages, workers }) {
-  for (const suite of suites.filter((s) => typeof specKey(s, 'view') !== 'string')) {
-    await runSuite(suite, {
-      expect,
-      extras: async () => {
-        const page = await pages.open();
-        return { extension, page, callPage: (fn, ...args) => callPage(page, fn, ...args) };
-      },
-      report: async (event) => {
-        report(event);
-        await Promise.all([pages.close(), workers.close()]);
-      },
-    });
-  }
-
-  for (const suite of suites.filter((s) => typeof specKey(s, 'view') === 'string')) {
-    const name = specKey(suite, 'view');
-    const view = path.join(dir, 'views', name, 'index.html');
-    if (!fs.existsSync(view)) {
-      reportEvery(suite.cases, report, { status: 'fail', error: new Error(`${suite.file}: the view "${name}" is not built (no ${view})`) });
-      continue;
-    }
-    const url = `chrome-extension://${extension.id}/views/${name}/index.html`;
-    await runAppSuite(suite, { layer: 'boot', report, evaluate: inPage(browser, url) });
+async function launchBuilt(puppeteer, boot) {
+  const browser = await launchChrome(puppeteer, boot.dir, boot.args);
+  try {
+    return { browser, loaded: await loadedExtension(browser, boot.manifestPath) };
+  } catch (e) {
+    await closeChrome(browser);
+    throw e;
   }
 }
 
-// One page at a time for the host cases: opening the next closes the last.
-function pageSlot(browser) {
-  let page = null;
-  const close = async () => {
-    const open = page;
-    page = null;
-    // A page the browser already lost has nothing left to close.
-    if (open) await open.close().catch(() => {});
-  };
-  return {
-    close,
-    async open() {
-      await close();
-      page = await browser.newPage();
-      return page;
-    },
-  };
-}
-
-const bootDriver = {
-  /**
-   * Load the project's built extension and run the boot row's suites on it.
-   * @param {{projectRoot: string, suites: object[], report: Function}} options - The runner's driver options.
-   * @returns {Promise<{finished: Promise<void>, stop: Function}>}
-   */
-  async start({ projectRoot, suites, report }) {
-    const cases = suites.flatMap((suite) => suite.cases);
-    const idle = { finished: Promise.resolve(), stop: async () => {} };
-
-    const discovery = resolveBootDir(projectRoot);
-    const blocker = bootBlocker(discovery);
-    if (blocker && blocker.error) reportEvery(cases, report, { status: 'fail', error: blocker.error });
-    if (blocker && blocker.skip) reportEvery(cases, report, { status: 'skip', reason: blocker.skip });
-    if (blocker) return idle;
-
-    const puppeteer = loadPuppeteer();
-    if (!puppeteer) {
-      reportEvery(cases, report, { status: 'skip', reason: 'puppeteer is not installed: the boot layer runs in Chrome' });
-      return idle;
-    }
-
-    const browser = await launchChrome(puppeteer, discovery.dir);
-    let loaded;
-    try {
-      loaded = await loadedExtension(browser, discovery.manifestPath);
-    } catch (e) {
-      await closeChrome(browser);
-      throw e;
-    }
-
-    const pages = pageSlot(browser);
-    const workers = workerSlot(browser, loaded);
-    const extension = { ...loaded, worker: workers.attach };
-    const finished = runBootSuites({ browser, dir: discovery.dir, extension, suites, report, pages, workers });
-    return {
-      finished,
-      async stop() {
-        await Promise.all([pages.close(), workers.close()]);
-        await closeChrome(browser);
-      },
-    };
-  },
-};
-
-module.exports = { bootDriver, resolveBootDir };
-
+module.exports = { bootFacts, launchBuilt, FIXTURE_PROJECT };

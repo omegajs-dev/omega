@@ -112,7 +112,7 @@ const RELATIVE_PATTERNS = [
   /import\s+(['"])(\.{1,2}\/[^'"]+)\1/g,
 ];
 
-// Map a package subpath ('' | 'logger' | 'test/expect' | 'logger.js' |
+// Map a package subpath ('' | 'logger' | 'test/scope' | 'logger.js' |
 // 'fixtures/package.json') to its module-root-relative file.
 function subpathToFile(subpath, packageRoot) {
   const name = subpath || 'index';
@@ -163,6 +163,31 @@ function findHostJsFiles(dir, vendorRoot) {
   }
 
   return files;
+}
+
+// The vendored modules a shipped test/ folder (the package's `files` carries it)
+// reaches by path, `require('../../dist/vendor/<package>/<sub>')`, which nothing
+// in dist may reach: each answers { name, subpath, file }, a seed like a dist one.
+function findTestSeeds(hostPackage, cwd, vendorRoot) {
+  const testRoot = path.join(cwd, 'test');
+  const ships = (hostPackage.files || []).some((entry) => entry.replace(/^\.\//, '').replace(/\/$/, '') === 'test');
+  if (!ships || !jetpack.exists(testRoot)) {
+    return [];
+  }
+
+  const seeds = [];
+  for (const file of findHostJsFiles(testRoot, vendorRoot)) {
+    const contents = stripComments(jetpack.read(file) || '');
+    for (const pattern of RELATIVE_PATTERNS) {
+      for (const match of contents.matchAll(pattern)) {
+        const target = path.relative(vendorRoot, path.resolve(path.dirname(file), match[2]));
+        if (target.startsWith('..') || path.isAbsolute(target)) continue;
+        const [name, ...rest] = target.split(path.sep);
+        seeds.push({ name, subpath: rest.join('/'), file });
+      }
+    }
+  }
+  return seeds;
 }
 
 // Locate a vendorable package's module root (the directory of its src/index.js
@@ -328,6 +353,16 @@ function vendorPackages(options) {
   // comment-only reference must still land in filesToRewrite or it would ship
   // unrewritten and fail the CI gate.
   const seedsByPackage = new Map();
+  const addSeed = (name, subpath, abs) => {
+    if (neverVendor(name)) return false;
+    if (!VENDORABLE_PACKAGES.includes(name)) {
+      throw new Error(`[devkit vendor] ${hostPackage.name} references '@omega.js/${name}' (${path.relative(cwd, abs)}), which is not a vendorable private utility (${VENDORABLE_PACKAGES.join(', ')}): declare it as a runtime dependency instead, or drop the reference`);
+    }
+    if (!seedsByPackage.has(name)) seedsByPackage.set(name, new Set());
+    seedsByPackage.get(name).add(subpathToFile(subpath, rootFor(name)));
+    return true;
+  };
+
   const filesToRewrite = [];
   findHostJsFiles(distPath, vendorRoot).forEach((abs) => {
     const contents = jetpack.read(abs);
@@ -337,18 +372,15 @@ function vendorPackages(options) {
     let uses = false;
     for (const pattern of REFERENCE_PATTERNS) {
       for (const match of contents.matchAll(pattern)) {
-        const name = match[3];
-        if (neverVendor(name)) continue;
-        if (!VENDORABLE_PACKAGES.includes(name)) {
-          throw new Error(`[devkit vendor] ${hostPackage.name} dist references '@omega.js/${name}' (${path.relative(cwd, abs)}), which is not a vendorable private utility (${VENDORABLE_PACKAGES.join(', ')}) — declare it as a runtime dependency instead, or drop the reference`);
-        }
-        if (!seedsByPackage.has(name)) seedsByPackage.set(name, new Set());
-        seedsByPackage.get(name).add(subpathToFile(match[4], rootFor(name)));
-        uses = true;
+        uses = addSeed(match[3], match[4], abs) || uses;
       }
     }
     if (uses) filesToRewrite.push(abs);
   });
+
+  // A shipped suite's by-path requires seed the same closure; the suite itself
+  // already names relative paths, so it is never rewritten.
+  findTestSeeds(hostPackage, cwd, vendorRoot).forEach(({ name, subpath, file }) => addSeed(name, subpath, file));
 
   // Nothing left to rewrite. Two very different states share that scan result,
   // and only one of them may touch dist/vendor (#393):

@@ -1,100 +1,78 @@
 /**
- * `omega test`: ONE devkit runner run, in this process, over extension's own
- * suites (`framework:` / `omega:` / `extension:`) and the target's `test/`.
- * `build` runs here; `background` and `view` run in Chrome on the harness
- * extension; `boot` loads the project's built extension. A self-test (the cwd
- * is @omega.js/extension) boots the bundled fixture extension.
+ * `omega test [--scope=brand|framework|all] [--filter=<text>] [paths]` in an
+ * extension target: scaffold the target, then through devkit's one entry check
+ * the paths against each chosen scope's `test/`, find the built extension and the
+ * harness once for the run's facts, await each chosen scope's `test/_init.js`
+ * `setup()` once, then start the kit's runner one suite at a time (each in-app
+ * call and each file's `extension()` opens its own Chrome) and exit with its
+ * code. In the package itself, its own `test/` runs against the bundled fixture
+ * extension, paths read from the cwd.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
-const { createRunner, exitCodeFor } = require('@omega.js/devkit/test/runner');
-const { guardStdout } = require('@omega.js/devkit/test/guard-stdout');
-const { exitFlushed, guardEarlyExit } = require('@omega.js/devkit/test/exit');
-const { frameworkIds } = require('@omega.js/devkit/test/scope');
+const { runScopes } = require('@omega.js/devkit/test/run-kit');
+const { readTestArgs } = require('@omega.js/devkit/test/scope');
+const { exitFlushed } = require('@omega.js/devkit/test/exit');
+const { startExtendedMode } = require('@omega.js/devkit/test/extended-mode-warning');
 const { setEnvironment } = require('@omega.js/config/environment');
 const build = require('../build.js');
 const { ensureTarget } = require('./lib/ensure-target.js');
-const { chromiumDriver } = require('../test/runners/chromium.js');
-const { bootDriver } = require('../test/runners/boot.js');
+const { bootFacts, FIXTURE_PROJECT } = require('../test/runners/boot.js');
+const { PACKAGE_ROOT } = require('../utils/package-root.js');
 
 const logger = build.logger('test');
 
-const SUITES_DIR = path.join(__dirname, '..', 'test', 'suites');
-const FIXTURE_EXTENSION = path.join(__dirname, '..', 'test', 'fixtures', 'consumer-extension');
+const HARNESS_DIR = path.join(__dirname, '..', 'test', 'harness', 'extension');
 
-/**
- * The runner config of one `omega test` run. A self-test has no project root;
- * the framework `boot/` suites join on a self-test alone, by the runner's own discovery rule.
- * @param {{projectRoot: string, selfTest: boolean}} options - The target root (the extension package on a self-test).
- * @returns {object} The `createRunner` config.
- */
-function runnerConfig({ projectRoot, selfTest }) {
-  const roots = [{ source: 'framework', dir: SUITES_DIR }];
-  if (!selfTest) roots.push({ source: 'project', dir: path.join(projectRoot, 'test') });
-  return {
-    framework: 'extension',
-    title: '@omega.js/extension Tests',
-    projectRoot,
-    roots,
-    packageName: '@omega.js/extension',
-    frameworkAliases: frameworkIds('@omega.js/extension'),
-    drivers: {
-      background: chromiumDriver('background'),
-      view: chromiumDriver('view'),
-      boot: bootDriver,
-    },
-    extendedModeLines: [
-      'Tests that hit real external services (Firebase via @omega.js/client, push, any network call) are ENABLED!',
-      'This makes real network calls from the background service worker, popup, and content scripts against live backends.',
-    ],
-    defaultTimeout: 30000,
-  };
-}
+// One Chrome at a time: each file's own launches never overlap another's.
+const POOL = 1;
+
+const EXTENDED_MODE_LINES = [
+  'Tests that hit real external services (Firebase via @omega.js/client, push, any network call) are ENABLED!',
+  'This makes real network calls from the background service worker, popup, and content scripts against live backends.',
+];
 
 module.exports = async function (options) {
+  const cwd = process.cwd();
+  const manifest = jetpack.read(path.join(cwd, 'package.json'), 'json');
+  const selfTest = Boolean(manifest) && manifest.name === '@omega.js/extension';
+
+  // Extension owns no lane runner, so it declares no lane and every one is refused.
+  const { scope, paths, filter, refused } = readTestArgs(options, selfTest ? 'package' : 'target', []);
+  if (refused !== null) {
+    logger.error(refused);
+    return exitFlushed(1);
+  }
+
   // Every suite, the project `_init.js` and the bundles a build case makes read `testing`.
   setEnvironment('testing');
 
-  const projectRoot = process.cwd();
-  attachLogFile(path.join(projectRoot, 'logs', 'test.log'));
+  attachLogFile(path.join(cwd, 'logs', 'test.log'));
 
-  const manifest = jetpack.read(path.join(projectRoot, 'package.json'), 'json');
-  const selfTest = Boolean(manifest) && manifest.name === '@omega.js/extension';
-  const runOptions = {
-    targets: (options._ || []).slice(1),
-    filter: options.filter,
-    layer: options.layer,
-    lane: options.lane,
-    extended: options.extended,
-    reporter: options.reporter,
-  };
+  if (options.extended) startExtendedMode((line) => logger.warn(line), EXTENDED_MODE_LINES);
 
   if (selfTest) {
     // The framework has no project extension of its own: boot the bundled fixture.
-    if (!process.env.OMEGA_TEST_BOOT_PROJECT) process.env.OMEGA_TEST_BOOT_PROJECT = FIXTURE_EXTENSION;
+    if (!process.env.OMEGA_TEST_BOOT_PROJECT) process.env.OMEGA_TEST_BOOT_PROJECT = FIXTURE_PROJECT;
   } else {
-    // Under json, stdout carries the runner's one document; the target step prints to stderr.
-    const restoreStdout = runOptions.reporter === 'json' ? guardStdout({ strict: true }) : () => {};
-    try {
-      await ensureTarget({ projectDir: projectRoot, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
-    } finally {
-      restoreStdout();
-    }
+    await ensureTarget({ projectDir: cwd, log: (line) => logger.log(line), warn: (line) => logger.warn(line) });
   }
+  const targetRoot = selfTest ? process.env.OMEGA_TEST_BOOT_PROJECT : cwd;
 
-  // A case that ends the process (process.exit) before the report is written never passes.
-  guardEarlyExit();
-
-  let results;
-  try {
-    results = await createRunner(runnerConfig({ projectRoot, selfTest })).run(runOptions);
-  } catch (e) {
-    console.error(e.stack || String(e));
-    exitFlushed(1);
-    return;
-  }
-  exitFlushed(exitCodeFor(results));
+  exitFlushed(await runScopes({
+    scope,
+    own: selfTest,
+    targetRoot,
+    frameworkRoot: PACKAGE_ROOT,
+    paths,
+    filter,
+    pool: POOL,
+    log: (line) => logger.log(line),
+    error: (line) => logger.error(line),
+    prepare: async () => {
+      const { boot } = bootFacts(targetRoot);
+      return { facts: { harness: HARNESS_DIR, boot } };
+    },
+  }));
 };
-
-module.exports.runnerConfig = runnerConfig;

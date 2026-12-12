@@ -11,46 +11,16 @@
  * resolver stubbed at their imports, since neither exists off a page.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, captureConsole } = require('@omega.js/web/test');
+const { describe, test, loadModule, captureConsole } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 
-const { WEB, CORE_DIR } = require('./lib/web-target.js');
+const { WEB } = require('./lib/web-target.js');
 const BOOT = path.join(WEB, 'runtime', 'boot.js');
 
-const BUNDLE_DIR = mkTmp('omega-runtime-boot-');
-const BUNDLE = path.join(BUNDLE_DIR, 'boot.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [BOOT],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    logLevel: 'silent',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^\.\/omega\.js$/ }, () => ({ path: 'omega', namespace: 'runtime-stub' }));
-        build.onResolve({ filter: /^\.\/icons\.js$/ }, () => ({ path: 'icons', namespace: 'runtime-stub' }));
-        build.onLoad({ filter: /^omega$/, namespace: 'runtime-stub' }, () => {
-          return { contents: 'export default globalThis.__webRuntime;' };
-        });
-        build.onLoad({ filter: /^icons$/, namespace: 'runtime-stub' }, () => {
-          return { contents: 'export function createIconResolver() { return () => null; }' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const STUBS = {
+  './omega.js': 'export default globalThis.__webRuntime;',
+  './icons.js': 'export function createIconResolver() { return () => null; }',
+};
 
 /**
  * A fresh boot runtime on a page at /pricing, with a web instance that records
@@ -60,8 +30,6 @@ function bundleOnce() {
  * @returns {Promise<object>} { boot, omega, order, errors }
  */
 async function freshBoot(t) {
-  await bundleOnce();
-
   const order = [];
   const errors = captureConsole(t, ['error']);
   const omega = {
@@ -74,9 +42,7 @@ async function freshBoot(t) {
   globalThis.document = { documentElement: { dataset: { pagePath: '/pricing' } } };
   globalThis.window = { OMEGA_BUILD_JSON: { config: {} } };
 
-  delete require.cache[require.resolve(BUNDLE)];
-
-  return { boot: require(BUNDLE), omega, order, errors };
+  return { boot: await loadModule(BOOT, {}, { stubs: STUBS }), omega, order, errors };
 }
 
 describe('runtime-boot', () => {

@@ -14,9 +14,9 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 const { Liquid } = require('liquidjs');
 
-const { registerSectionTags } = require('../src/sections.js');
-const { registerLiquid } = require('@omega.js/template-kit/register-liquid');
-const { composePricing } = require('../src/pricing.js');
+const { registerSectionTags } = require('../dist/sections.js');
+const { registerLiquid } = require('../dist/vendor/template-kit/register-liquid.js');
+const { composePricing } = require('../dist/pricing.js');
 const { buildSite, miniData, BARE } = require('./lib/build.js');
 const { BASE_THEME } = require('./lib/web-target.js');
 

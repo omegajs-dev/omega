@@ -6,7 +6,7 @@
  * names them all. The single exempt lane is a process with no consumer
  * omega.json5: the framework booting itself, where there is no brand for a
  * manage run to have minted keys into. (The self-test fixture IS brand-shaped
- * and gets its keys seeded: see ensureFixtureEnv in cli/commands/test.js.)
+ * and gets its keys seeded: see ensureFixtureEnv in cli/commands/test-self.js.)
  * The real reader and the real omega module, booted against real temp
  * project dirs. Plain-node unit test (no emulator, no network).
  */

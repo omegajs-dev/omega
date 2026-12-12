@@ -16,14 +16,13 @@ const { scaffoldDefaults, NODE_VERSION } = require('../../scaffold.js');
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { projectScripts } = require('@omega.js/devkit/verb-scripts');
-
-const frameworkPackage = require('../../../package.json');
+const { PACKAGE_JSON } = require('../../utils/package-root.js');
 
 // package.json scripts every consumer gets: the verb scripts the verb table
 // derives for this framework (`start` included), with any manifest
 // `projectScripts` merged over them. The manager's workspace walk derives the
 // same set to heal a fresh target before any verb has run.
-const PROJECT_SCRIPTS = projectScripts(frameworkPackage);
+const PROJECT_SCRIPTS = projectScripts(PACKAGE_JSON);
 
 /**
  * Sync the consumer manifest's omega scripts, engines floor + license (#884,
@@ -77,7 +76,7 @@ function ensureTarget(options) {
   // suite from packages/web puts the framework at the cwd, and a verb that
   // scaffolds unconditionally would scatter the consumer defaults through the
   // package. Refuse, quietly: this is a normal state, not a broken one.
-  if (jetpack.read(path.join(projectDir, 'package.json'), 'json')?.name === frameworkPackage.name) {
+  if (jetpack.read(path.join(projectDir, 'package.json'), 'json')?.name === PACKAGE_JSON.name) {
     return result;
   }
 

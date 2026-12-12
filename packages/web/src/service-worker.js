@@ -25,8 +25,7 @@ const { bundle } = require('@omega.js/devkit/bundle');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { getEnvironment } = require('@omega.js/config/environment');
 const { CACHE_TIMESTAMP } = require('@omega.js/template-kit/filters');
-
-const FRAMEWORK_ROOT = path.resolve(__dirname, '..');
+const { PACKAGE_ROOT } = require('./utils/package-root.js');
 
 // Fallback when @omega.js/client's package.json can't be resolved from the
 // clientEntry path — keep in step with packages/client's firebase dependency.
@@ -127,20 +126,20 @@ async function buildServiceWorker(options) {
   const consumerEntry = path.join(options.consumerDir, 'service-worker.js');
   const entry = fs.existsSync(consumerEntry)
     ? consumerEntry
-    : path.resolve(FRAMEWORK_ROOT, 'sw', 'entry.js');
+    : path.resolve(PACKAGE_ROOT, 'sw', 'entry.js');
 
   // The ONE esbuild wrapper (#736/#737): @omega.js/devkit composes the minify
   // rule and the production `@dev-only` strip this call used to spell out by
   // hand. `outfile` (#737) is why it can — the worker must land at exactly
   // `/service-worker.js`, the scope @omega.js/client registers.
   await bundle({
-    frameworkRoot: FRAMEWORK_ROOT,
+    frameworkRoot: PACKAGE_ROOT,
     entries: [entry],
     dev: Boolean(options.dev),
     // Classic worker script — importScripts() only exists outside module workers
     format: 'iife',
     outfile: path.join(options.outDir, 'service-worker.js'),
-    alias: { '@omega.js/web/service-worker': path.resolve(FRAMEWORK_ROOT, 'sw', 'omega.js') },
+    alias: { '@omega.js/web/service-worker': path.resolve(PACKAGE_ROOT, 'sw', 'omega.js') },
     define: {
       'process.env.NODE_ENV': options.dev ? '"development"' : '"production"',
       __OMEGA_FIREBASE_VERSION__: JSON.stringify(resolveFirebaseVersion(options.clientEntry)),

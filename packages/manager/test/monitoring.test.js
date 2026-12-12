@@ -14,8 +14,7 @@ const { SERVICE_ORDER, OPERATIONS } = require('../src/config.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
 const service = require('../src/services/monitoring/index.js');
-
-const DOWN = '\x1B[B';
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 // Tests must never see real credentials from the shell environment
 after(applyEnv({ SENTRY_AUTH_TOKEN: undefined }));
@@ -298,7 +297,7 @@ describe('monitoring', () => {
     const tty = openTtyPrompt();
     try {
       const run = runService(brandConfig({ targets: { web: { type: 'web' } } }), { sentry: api, brandRoot });
-      await tty.answer('Select Sentry organization:', `${DOWN}\r`); // org-b
+      await tty.answer('Select Sentry organization:', `${DOWN_ARROW}\r`); // org-b
       const result = await run;
 
       assert.strictEqual(result.status, 'success');

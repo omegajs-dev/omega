@@ -27,7 +27,8 @@
 - **Upstream-first**: consumer work on a locally linked brand that reveals a framework-level hole fixes it HERE, in the framework — never as a consumer-side patch to repeat in the next project.
   - A consumer session asks first: it surfaces the proposed framework change and waits for Ian's go (or files an issue), never editing the monorepo unprompted.
   - The rule (and its "within reason" line) lives in [docs/shared/local-dev.md](docs/shared/local-dev.md) and ships to brand sessions via the brand guide.
-- Tests run in lanes: `npm run test:packages` (unit), then `npm run release:check` (the pack smoke), then corpus/e2e/verts/auth/flows/journey. The full pipeline and when each lane gates is in [docs/shared/testing.md](docs/shared/testing.md).
+- Root `npm test` is the whole battery on the kit's runner (`TEST_DEADLINE=1200 workkit test --pool=1`, each file given 1200 seconds for the slow end-to-end files): the root's own suites (guards, corpus, the pack smoke, the end-to-end files, which skip on CI), then every workspace package one at a time.
+  - A package narrows with `npm test -- <files>` in its folder, a root suite with `npm test -- <file>` at the root. The tiers and when each gates: [docs/shared/testing.md](docs/shared/testing.md).
 
 ## Project state
 

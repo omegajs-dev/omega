@@ -10,7 +10,7 @@ const markdownIt = require('markdown-it');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { applyMarkdownImages } = require('../src/markdown-images.js');
+const { applyMarkdownImages } = require('../dist/markdown-images.js');
 const { buildWith: sharedBuildWith, miniData } = require('./lib/build.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'markdown-images-test');

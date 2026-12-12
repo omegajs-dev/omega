@@ -1,88 +1,45 @@
 /**
- * The account page's ORDERS list and the refund it makes reachable
- * ([#672](https://github.com/Omega-JS-Stack/omega/issues/672)).
+ * The account page's ORDERS list and the refund it makes reachable: the list
+ * renders the purchases `payments-orders` holds, and the refund section reaches
+ * the backend's one-time refund lane with the order's `orderId`.
  *
- * Nothing under `dashboard/**` read `payments-orders` — billing.js is
- * subscription-only — yet the confirmation copy and the receipt email both told
- * the customer their purchase was waiting in their account. And the refund
- * section gated eligibility on `account.subscription` and posted no `orderId`,
- * so the backend's complete, guarded one-time refund lane could not be reached
- * from the product at all.
- *
- * The harness is account-persona-previews.test.js's: the REAL modules through
- * esbuild with @omega.js/client stubbed, over a hand-rolled document that is
- * only what the sections touch (node has no DOM and web pulls in no jsdom). The
- * one seam is the backend: `GET /user/orders` answers whatever the case needs.
+ * The REAL sections load through web's loadModule with the runtime passed in,
+ * over a hand-rolled document that is only what the sections touch (node has no
+ * DOM and web pulls in no jsdom). The one seam is the backend: `GET
+ * /user/orders` answers whatever the case needs.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
+const { entryModule } = require('./lib/entry-module.js');
 
 const SECTIONS_DIR = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections');
 const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'account', 'index.html');
 
-const BUNDLE_DIR = mkTmp('omega-account-orders-');
-const BUNDLE = path.join(BUNDLE_DIR, 'sections.cjs');
-
 const DAY = 24 * 60 * 60;
 
-let building = null;
-
 // One entry exposing both sections, bundled the way the page bundle imports
-// them — so they share the ONE orders module, which is the point.
-function bundleOnce() {
-  building ||= esbuild.build({
-    stdin: {
-      contents: [
-        `export * as orders from './orders.js';`,
-        `export * as refund from './refund.js';`,
-      ].join('\n'),
-      resolveDir: SECTIONS_DIR,
-      loader: 'js',
-    },
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        // The refund form's manager, standing in for the real one: it hands the
-        // section's submit handler back out so a case can RUN it, which is the
-        // only way to see the body the form posts.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return {
-            contents: [
-              'export class FormManager {',
-              '  constructor() { globalThis.__refundForm = this; }',
-              '  on(name, handler) { if (name === \'submit\') { this.submit = handler; } }',
-              '  showSuccess(message) { this.success = message; }',
-              '}',
-            ].join('\n'),
-          };
-        });
-      },
-    }],
-  });
+// them, so they share the ONE orders module, which is the point.
+const ENTRY = entryModule(SECTIONS_DIR, [
+  `export * as orders from './orders.js';`,
+  `export * as refund from './refund.js';`,
+].join('\n'));
 
-  return building;
-}
+const STUBS = {
+  // The refund form's manager, standing in for the real one: it hands the
+  // section's submit handler back out so a case can RUN it, which is the
+  // only way to see the body the form posts.
+  '@omega.js/client/modules/form-manager.js': [
+    'export class FormManager {',
+    '  constructor() { globalThis.__refundForm = this; }',
+    '  on(name, handler) { if (name === \'submit\') { this.submit = handler; } }',
+    '  showSuccess(message) { this.success = message; }',
+    '}',
+  ].join('\n'),
+};
 
 /** An order summary as GET /user/orders hands it back (routes/user/orders/get.js) */
 function orderSummary(id, { type = 'one-time', name = '100 Credits', ago = DAY, status = 'completed', refundable = true, amount = 9.99 } = {}) {
@@ -127,9 +84,10 @@ function makeEl(id) {
 }
 
 // What GET /user/orders answers for the case being run. Read at CALL time: the
-// bundle captures `globalThis.__omegaClient` when it loads.
+// bundle captures the runtime when it loads.
 let ordersPayload = { orders: [] };
 let requests = [];
+let omega = null;
 
 // The reason the refund form's radios are answered with
 const REFUND_REASON = 'Too expensive';
@@ -142,8 +100,6 @@ const REFUND_REASON = 'Too expensive';
  * @returns {Promise<Map>} The elements, by id
  */
 async function renderSections(drive, { orders = [] } = {}) {
-  await bundleOnce();
-
   ordersPayload = { orders };
   requests = [];
 
@@ -163,7 +119,7 @@ async function renderSections(drive, { orders = [] } = {}) {
     querySelectorAll: () => [],
     addEventListener: () => {},
   };
-  globalThis.__omegaClient = globalThis.__omegaClient || {
+  omega ||= {
     getApiUrl: () => 'https://example.com/api',
     request: async (url, options) => {
       requests.push({ url, options });
@@ -175,8 +131,7 @@ async function renderSections(drive, { orders = [] } = {}) {
     },
   };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const bundle = require(BUNDLE);
+  const bundle = await loadModule(ENTRY, { omega }, { stubs: STUBS });
 
   await drive(bundle, elements);
 

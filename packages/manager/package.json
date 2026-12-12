@@ -63,6 +63,7 @@
     "puppeteer": "^24.43.1",
     "sharp": "^0.35.3",
     "stripe": "^22.3.0",
+    "workkit-core": "^0.112.0",
     "ws": "^8.21.0"
   },
   "peerDependencies": {
@@ -77,8 +78,7 @@
     "@omega.js/account": "*",
     "@omega.js/config": "*",
     "@omega.js/devkit": "*",
-    "prepare-package": "^2.2.0",
-    "workkit-core": "^0.112.0"
+    "prepare-package": "^2.2.0"
   },
   "engines": {
     "node": ">=24"

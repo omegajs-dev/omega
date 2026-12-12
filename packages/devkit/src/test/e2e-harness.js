@@ -5,13 +5,14 @@
  * connects to the emulator, while dev mode connects with zero flags.
  * Every CLASSIC port is HELD for the run, so both children bump onto fresh
  * ones and a live stack (or a port somebody else holds) is left alone.
- * A lane is a `defineCases` suite: `boot()` in its `setup`, `teardown()` in its
- * `cleanup`; `launchBrowser()` and `preparePage(page)` wire each page, and a
- * case awaits a promise made in the page through `callPage(page, fn, ...args)`.
+ * An end-to-end suite skips by `e2eSkipReason`, awaits `boot()` in its `before`
+ * and `teardown()` in its `after`; `launchBrowser()` and `preparePage(page)` wire
+ * each page, and a case awaits a promise made in the page through `callPage(page, fn, ...args)`.
  */
 const path = require('path');
 const fs = require('fs');
 const { readPortsFile, resolvePorts, CLASSIC_PORTS } = require('@omega.js/config');
+const { CI_FLAGS, isCI } = require('../ci.js');
 const { findTarget } = require('../omega-bin.js');
 const { startChild, stopChild } = require('./boot-child.js');
 const { holdClassicPorts, releasePorts, CLASSIC_HOLD_PORTS } = require('./port-hold.js');
@@ -23,6 +24,8 @@ const { callPage } = require('./page-call.js');
 // fires after both.
 const EMULATOR_READY_TIMEOUT = 300000;
 const DEV_READY_TIMEOUT = 300000;
+// One end-to-end case's ceiling: a case may wait out a whole stack boot.
+const CASE_TIMEOUT = 300000;
 
 // The emulator marker is the CLI's post-seed line, NOT firebase-tools' "All
 // emulators ready": persona seeding runs BETWEEN the two and STARTS with a
@@ -33,6 +36,19 @@ const DEV_READY_TIMEOUT = 300000;
 // included, because `omega dev` serves mkcert HTTPS by default.
 const EMULATOR_READY_MARKER = /Emulator ready\. Press Ctrl\+C/i;
 const DEV_READY_MARKER = /Dev server: (https?:\/\/localhost:\d+)/;
+
+/**
+ * Why an end-to-end file skips in this environment, or false when it runs: each
+ * needs a developer machine's local stack, so a CI run skips it, and
+ * `OMEGA_SKIP_E2E=1` skips it anywhere. A file hands it to its `describe`'s `skip`.
+ * @param {Object<string, string|undefined>} env - the environment to read (`process.env`, or a test's own)
+ * @returns {string|false} the skip reason, or false
+ */
+function e2eSkipReason(env) {
+  if (env.OMEGA_SKIP_E2E === '1') return 'OMEGA_SKIP_E2E=1';
+  if (isCI(env)) return `a CI run (${CI_FLAGS.join(' or ')} is true) skips the end-to-end files`;
+  return false;
+}
 
 /**
  * Run one boot leg, printing its detail; a failure rejects naming the leg.
@@ -282,4 +298,4 @@ class E2eHarness {
   }
 }
 
-module.exports = { E2eHarness, callPage, bootLeg, discoverTargets, resolveLocalBin, resolveDevTarget, EMULATOR_READY_MARKER, DEV_READY_MARKER };
+module.exports = { E2eHarness, callPage, bootLeg, discoverTargets, resolveLocalBin, resolveDevTarget, e2eSkipReason, CASE_TIMEOUT, EMULATOR_READY_MARKER, DEV_READY_MARKER };

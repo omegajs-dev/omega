@@ -94,6 +94,6 @@ Every event is tagged with `release: <brand.id>@<app.getVersion()>` automaticall
 
 - `packages/monitoring/test/` — the policy: config off-when-unset (with the SDK never loaded), the
   env switches, release formats, the scrub default, the browser bundle filter.
-- `src/test/suites/build/sentry.test.js` — the desktop WIRING: the package entry resolves to the
+- `test/build/sentry.test.js`: the desktop WIRING: the package entry resolves to the
   main-process module, a DSN-less config initializes to disabled, and every call on a disabled
   sentry is a silent no-op.

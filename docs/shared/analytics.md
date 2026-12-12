@@ -642,7 +642,7 @@ route's own `flags.signupProcessed` gate keeps it to one fire per account. The d
 
 ## Verifying
 
-- **The package**: `npm test` in `packages/analytics` (and the root `test:packages` lane) —
+- **The package**: `npm test` in `packages/analytics` (and root `npm test`, which runs every package):
   catalog shape, per-provider resolve, the guarded transport, the consent gate, the dev log.
 - **A call site**: drive the flow with a dev server running and read the fire-log line —
   that is the proof the event fired, with what, to whom. Reading the template proves nothing;

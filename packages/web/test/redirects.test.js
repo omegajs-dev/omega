@@ -155,7 +155,7 @@ describe('redirects', () => {
 
   // ─── The retired config lane ─────────────────────────────────────────────────
   test('the web build carries no redirect config engine at all', () => {
-    assert.strictEqual(fs.existsSync(path.join(WEB, 'src', 'redirects.js')), false, 'the `targets.web.redirects` pattern engine is deleted: the edge compiles templated redirects now');
+    assert.strictEqual(fs.existsSync(path.join(WEB, 'dist', 'redirects.js')), false, 'the `targets.web.redirects` pattern engine is deleted: the edge compiles templated redirects now');
 
     for (const module of ['libs/redirect-map.js', 'modules/redirect-map.js']) {
       assert.strictEqual(fs.existsSync(path.join(CORE_DIR, 'js', module)), false, `${module} was the browser half of the 404 map and goes with it`);
@@ -171,7 +171,7 @@ describe('redirects', () => {
   });
 
   test('the dev server mounts no redirect middleware: the edge owns those routes, dev sees a 404', () => {
-    const { devServerOptions } = require('../src/commands/dev.js');
+    const { devServerOptions } = require('../dist/commands/dev.js');
     const out = mkTmp('dev-redirects-');
 
     assert.strictEqual(devServerOptions(out).middleware.length, 3, 'the auth proxy, clean-urls and the image fallback are all there is');

@@ -1,31 +1,13 @@
 /**
- * Watch-deadline scaling for the rebuild-watching suites (#211, #615).
- *
- * dev-watch, live-decisions, dev-server-restart and client-dist-watch all poll
- * a built artifact until the watcher rebuilds it. The deadline that makes a
- * solo run fail FAST is the one that flakes under load, so it is DERIVED from
- * two measurements, never fixed:
- *
- *   1. The lane's load knob. The root lane runner (scripts/lane.js) exports
- *      `OMEGA_TEST_DEADLINE_SCALE` for every lane it starts.
- *   2. This machine's CONTENTION right now (#615): the 1-minute load average
- *      per CPU. A run beside other work — a second suite, another worker, a
- *      brand stack — waits proportionally longer for the watcher, and such a
- *      run never comes through the lane runner, which is how #615 was sighted
- *      three times in one day.
- *
- * Why contention and not a timed build: these fixtures build in ~20ms and
- * rebuild in ~1.7s whether the machine is idle or at load 50 (both measured
- * while fixing #615). A baseline timed from a build therefore measures nothing
- * about the pressure that makes the WATCHER late — the wait is on chokidar's
- * event, not on work.
- *
- * The floor is the old solo deadline and the load factor is capped, so a solo
- * run's failure speed is unchanged and a real hang still fails in bounded
- * time: the deadline is a multiple of a measurement, not the absence of one.
- *
- * A junk scale value throws — a mistyped knob that silently ran unscaled would
- * look exactly like the flake it exists to remove.
+ * Watch deadlines for the rebuild-watching suites: dev-watch, live-decisions,
+ * dev-server-restart and client-dist-watch poll a built artifact until the
+ * watcher rebuilds it. The deadline that makes a solo run fail FAST is the one
+ * that flakes under load, so it is DERIVED from this machine's CONTENTION right
+ * now, the 1-minute load average per CPU: a run beside other work waits
+ * proportionally longer for the watcher. Contention, not a timed build: these
+ * fixtures rebuild in the same time idle or loaded, so a timed build says nothing
+ * of what makes the WATCHER late. The floor is the solo deadline and the load
+ * factor is capped, so a real hang still fails in bounded time.
  */
 const assert = require('node:assert/strict');
 const os = require('node:os');
@@ -39,27 +21,8 @@ const BASE_REBUILD_DEADLINE_MS = 30000;
 // a verdict: 6 × 30s is the longest a hang may hide behind "it was busy".
 const MAX_LOAD_FACTOR = 6;
 
-const SCALE_VAR = 'OMEGA_TEST_DEADLINE_SCALE';
-
 // The gap between polls of the built artifact.
 const POLL_MS = 50;
-
-/**
- * The active deadline multiplier.
- * @param {object} [env] - environment to read (defaults to process.env)
- * @returns {number} the multiplier (1 when unset)
- */
-function deadlineScale(env) {
-  const raw = (env || process.env)[SCALE_VAR];
-  if (raw === undefined || raw === null || String(raw).trim() === '') return 1;
-
-  const scale = Number(raw);
-  if (!Number.isFinite(scale) || scale <= 0) {
-    throw new Error(`${SCALE_VAR} must be a positive number (the watch-deadline multiplier) — got "${raw}"`);
-  }
-
-  return scale;
-}
 
 /**
  * How oversubscribed this machine is: runnable work per CPU, floored at 1 (an
@@ -79,29 +42,24 @@ function loadFactor(options) {
 /**
  * The rebuild-watch deadline for this run.
  * @param {object} [options]
- * @param {object} [options.env] - environment to read the lane knob from
  * @param {number} [options.load] - 1-minute load average (defaults to the real one)
  * @param {number} [options.cpus] - CPU count (defaults to the real one)
  * @returns {number} milliseconds
  */
 function rebuildDeadlineMs(options) {
-  const { env, load, cpus } = options || {};
+  const { load, cpus } = options || {};
 
-  return Math.round(BASE_REBUILD_DEADLINE_MS * loadFactor({ load, cpus }) * deadlineScale(env));
+  return Math.round(BASE_REBUILD_DEADLINE_MS * loadFactor({ load, cpus }));
 }
 
 /**
  * A watch case's own timeout: the deadline's ceiling (the floor at the capped
- * load factor, times the lane scale) three times over, so a case holding
- * several sequential waits ends on its waits' verdict, never a bare timeout.
- * @param {object} [options]
- * @param {object} [options.env] - environment to read the lane knob from
+ * load factor) three times over, so a case holding several sequential waits
+ * ends on its waits' verdict, never a bare timeout.
  * @returns {number} milliseconds
  */
-function caseTimeoutMs(options) {
-  const { env } = options || {};
-
-  return Math.round(BASE_REBUILD_DEADLINE_MS * MAX_LOAD_FACTOR * deadlineScale(env) * 3);
+function caseTimeoutMs() {
+  return BASE_REBUILD_DEADLINE_MS * MAX_LOAD_FACTOR * 3;
 }
 
 /**
@@ -166,7 +124,6 @@ function buildRecorder() {
  * @param {function} [options.nudge] - re-fires the edit (needs `builds`)
  * @param {number} [options.nudgeMs] - gap between re-fires
  * @param {number} [options.pollMs] - gap between reads
- * @param {object} [options.env] - environment to read the lane knob from
  * @param {number} [options.load] - 1-minute load average (defaults to the real one)
  * @param {number} [options.cpus] - CPU count (defaults to the real one)
  * @param {function} [options.now] - clock (defaults to Date.now)
@@ -182,14 +139,13 @@ async function waitForRebuild(options) {
     nudge = null,
     nudgeMs = 2000,
     pollMs = POLL_MS,
-    env,
     load,
     cpus,
     now = Date.now,
     sleep = setTimeout,
   } = options;
 
-  const deadlineMs = rebuildDeadlineMs({ env, load, cpus });
+  const deadlineMs = rebuildDeadlineMs({ load, cpus });
   const startedAt = now();
   const startedBuilds = builds ? builds.state.started : 0;
   let lastNudgeAt = startedAt;
@@ -207,7 +163,7 @@ async function waitForRebuild(options) {
   if (pattern.test(rendered)) return;
 
   const factor = loadFactor({ load, cpus });
-  const derivation = `deadline ${deadlineMs}ms = ${BASE_REBUILD_DEADLINE_MS}ms floor × ${factor.toFixed(2)} load factor × ${deadlineScale(env)} lane scale`;
+  const derivation = `deadline ${deadlineMs}ms = ${BASE_REBUILD_DEADLINE_MS}ms floor × ${factor.toFixed(2)} load factor`;
 
   assert.match(
     rendered,
@@ -260,9 +216,7 @@ async function waitForWatched(options) {
 module.exports = {
   BASE_REBUILD_DEADLINE_MS,
   MAX_LOAD_FACTOR,
-  SCALE_VAR,
   POLL_MS,
-  deadlineScale,
   loadFactor,
   rebuildDeadlineMs,
   caseTimeoutMs,

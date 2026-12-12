@@ -12,7 +12,7 @@
 const path = require('path');
 const { verify } = require('../../dist/omega/libraries/recaptcha.js');
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, applyEnv, captureConsole } = require('@omega.js/backend/test');
+const { describe, test, withEnv, applyEnv, captureConsole, stubModule } = require('@omega.js/backend/test');
 
 const MODULE_PATH = require.resolve('../../dist/omega/libraries/recaptcha.js');
 
@@ -30,18 +30,12 @@ const MODULE_PATH = require.resolve('../../dist/omega/libraries/recaptcha.js');
  */
 async function verifyOnStubbedSiteverify(t, { answer, token }) {
   const fetchPath = require.resolve('wonderful-fetch', { paths: [path.dirname(MODULE_PATH)] });
-  const realFetch = require.cache[fetchPath];
   const calls = [];
 
-  require.cache[fetchPath] = {
-    id: fetchPath,
-    filename: fetchPath,
-    loaded: true,
-    exports: (url, options) => {
-      calls.push({ url: url, options: options });
-      return Promise.resolve(answer);
-    },
-  };
+  const unstubFetch = stubModule(fetchPath, (url, options) => {
+    calls.push({ url: url, options: options });
+    return Promise.resolve(answer);
+  });
   delete require.cache[MODULE_PATH];
 
   const restoreEnv = applyEnv({ RECAPTCHA_SECRET_KEY: 'test-secret-never-sent' });
@@ -53,12 +47,7 @@ async function verifyOnStubbedSiteverify(t, { answer, token }) {
     return { result: result, warnings: warnings, calls: calls };
   } finally {
     restoreEnv();
-
-    if (realFetch) {
-      require.cache[fetchPath] = realFetch;
-    } else {
-      delete require.cache[fetchPath];
-    }
+    unstubFetch();
     delete require.cache[MODULE_PATH];
     require(MODULE_PATH);
   }

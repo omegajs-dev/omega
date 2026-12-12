@@ -18,48 +18,14 @@
  * behind its bundler aliases, with the client stubbed at its boundary.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const PAGE = path.join(CORE_DIR, 'js', 'pages', 'connections', 'callback', 'index.js');
 const DEFAULT_LANDING = '/dashboard/account#connections';
 const RETURN_URL = '/dashboard/channels?tab=live#connections';
-
-const BUNDLE_DIR = mkTmp('omega-connections-return-');
-const BUNDLE = path.join(BUNDLE_DIR, 'callback.cjs');
-
-let building = null;
-
-// The callback page, bundled the way the site bundles it — with the client
-// stubbed, because it does not exist off a page.
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [PAGE],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  }).then(() => BUNDLE);
-
-  return building;
-}
 
 /** An inert element per id, so a test can read what the page wrote onto one. */
 function makeDocument() {
@@ -115,7 +81,6 @@ function makeDocument() {
  *   elements the page wrote to
  */
 async function bootCallback({ answer, rejection, search = '?code=auth-code-784&state=encrypted-state' } = {}) {
-  const bundle = await bundleOnce();
   const { document, elements } = makeDocument();
   const navigations = [];
 
@@ -136,7 +101,7 @@ async function bootCallback({ answer, rejection, search = '?code=auth-code-784&s
   globalThis.document = document;
   globalThis.navigator = { userAgent: 'node', language: 'en-US' };
 
-  globalThis.__omegaClient = {
+  const omega = {
     getApiUrl: () => 'https://api.test',
     dom: { ready: async () => {} },
     // The page does its whole job inside this callback
@@ -154,8 +119,7 @@ async function bootCallback({ answer, rejection, search = '?code=auth-code-784&s
     },
   };
 
-  delete require.cache[require.resolve(bundle)];
-  const page = require(bundle);
+  const page = await loadModule(PAGE, { omega });
 
   await page.default();
 

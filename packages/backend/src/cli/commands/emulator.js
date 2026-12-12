@@ -690,7 +690,7 @@ class EmulatorCommand extends BaseCommand {
       const projectDir = this.main.firebaseProjectPath;
       const functionsDir = path.join(projectDir, 'dist');
 
-      // Load project config (same pattern as test.js loadProjectConfig)
+      // Load project config (same pattern as test-stack.js loadProjectConfig)
       const { hasOmegaConfig, loadConfig, loadEnv, resolvedBrandHost } = require('@omega.js/config');
       loadEnv(functionsDir);
 

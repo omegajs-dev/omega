@@ -9,6 +9,7 @@ const {
   migratePreFamilyMarkerFile,
   preFamilyPlaceholderRegex,
 } = require('../utils/compile-rules');
+const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 
 // The realtime rules file, at the target root — still marker-managed (only
 // firestore.rules moved to the compiled model).
@@ -16,7 +17,7 @@ const REALTIME_RULES_FILE = 'database.rules.json';
 
 // The framework's own realtime template, whose family zone a placeholder-only
 // file is given wholesale.
-const REALTIME_RULES_TEMPLATE = path.resolve(__dirname, '..', '..', '..', 'templates', REALTIME_RULES_FILE);
+const REALTIME_RULES_TEMPLATE = path.join(TEMPLATES_DIR, REALTIME_RULES_FILE);
 
 /**
  * BEM's .gitignore block, byte-exact. Its own fix() deleted the WHOLE match,

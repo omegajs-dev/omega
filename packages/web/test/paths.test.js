@@ -11,7 +11,7 @@ const { spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { PATHS, resolveClientEntry } = require('../src/paths.js');
+const { PATHS, resolveClientEntry } = require('../dist/paths.js');
 
 const { WEB, CORE_DIR, THEMES_DIR } = require('./lib/web-target.js');
 
@@ -51,13 +51,17 @@ describe('paths', () => {
   test('an unresolvable client tells the consumer to reinstall, not MODULE_NOT_FOUND', () => {
     // Prove the catch branch against the REAL resolver: the module runs from a
     // temp dir outside any node_modules tree, so @omega.js/client genuinely
-    // cannot resolve: the missing-install condition, not a stubbed one.
+    // cannot resolve: the missing-install condition, not a stubbed one. The
+    // package root it reads comes along, laid out as the package ships it.
     const dir = mkTmp('omega-web-paths-');
-    fs.copyFileSync(path.join(WEB, 'src', 'paths.js'), path.join(dir, 'paths.js'));
+    fs.mkdirSync(path.join(dir, 'dist', 'utils'), { recursive: true });
+    for (const file of ['package.json', 'dist/paths.js', 'dist/utils/package-root.js']) {
+      fs.copyFileSync(path.join(WEB, file), path.join(dir, file));
+    }
 
     const result = spawnSync(process.execPath, [
       '-e',
-      `require(${JSON.stringify(path.join(dir, 'paths.js'))}).resolveClientEntry()`,
+      `require(${JSON.stringify(path.join(dir, 'dist', 'paths.js'))}).resolveClientEntry()`,
     ], { cwd: dir, encoding: 'utf8' });
 
     assert.strictEqual(result.status, 1);

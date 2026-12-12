@@ -32,51 +32,14 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
-const esbuild = require('esbuild');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const sass = require('sass');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR, THEMES_DIR } = require('./lib/web-target.js');
+const { FORM_MANAGER_STUB } = require('./lib/client-stubs.js');
 
 const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
 const ACCOUNT_STYLES = path.join(CORE_DIR, 'css', 'pages', 'dashboard', 'account', 'index.scss');
-
-const BUNDLE_DIR = mkTmp('omega-billing-switcher-');
-const BUNDLE = path.join(BUNDLE_DIR, 'billing.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [BILLING_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return { contents: 'export class FormManager {}' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 // The FEATURES CATALOG (#647): every feature DEFINED once — name, icon,
 // definition, and a `usage` block on the counted ones — in the order every
@@ -370,8 +333,6 @@ function makeWindow(search) {
  *   liveTooltips, cadenceHidden, modalsShown, url, flip(), clickCard() }
  */
 async function openSwitcher(account, config, options = {}) {
-  await bundleOnce();
-
   const elements = {
     'change-plan-modal': makeElement(),
     'change-plan-cadence': makeElement(),
@@ -397,14 +358,10 @@ async function openSwitcher(account, config, options = {}) {
   const window = makeWindow(options.search || '');
   globalThis.window = window;
   const client = makeClient();
-  globalThis.__omegaClient = client;
   const bootstrapStub = makeBootstrapStub();
   globalThis.bootstrap = bootstrapStub;
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const billing = require(BUNDLE);
+  const billing = await loadModule(BILLING_ENTRY, { omega: client }, { stubs: FORM_MANAGER_STUB });
 
   await billing.init();
   await billing.loadData(account, config || PAYMENT_CONFIG);

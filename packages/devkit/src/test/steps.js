@@ -59,4 +59,4 @@ function steps() {
   };
 }
 
-module.exports = { steps };
+module.exports = { steps, FAILED };

@@ -13,6 +13,7 @@ const { spawn } = require('child_process');
 const { force } = require('node-powertools');
 const { setEnvironment, buildLaneEnvironment } = require('@omega.js/config/environment');
 const { getEnvironment, isDevelopment, isProduction, isTesting, getVersion } = require('./utils/mode-helpers.js');
+const { PACKAGE_ROOT, PACKAGE_JSON } = require('./utils/package-root.js');
 
 // Logger: a named build logger
 function logger(name) {
@@ -164,19 +165,16 @@ function getConfig() {
 
 // getPackage: requires and parses package.json
 function getPackage(type) {
-  const basePath = type === 'project'
-    ? process.cwd()
-    : path.resolve(__dirname, '..')
+  if (type !== 'project') return PACKAGE_JSON
 
-  const pkgPath = path.join(basePath, 'package.json')
-  return JSON5.parse(jetpack.read(pkgPath))
+  return JSON5.parse(jetpack.read(path.join(process.cwd(), 'package.json')))
 }
 
 // getRootPath: returns the root path of the project or package
 function getRootPath(type) {
   return type === 'project'
     ? process.cwd()
-    : path.resolve(__dirname, '..')
+    : PACKAGE_ROOT
 }
 
 // getLiveReloadPort: (35729)

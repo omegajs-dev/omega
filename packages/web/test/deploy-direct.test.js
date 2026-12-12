@@ -16,12 +16,12 @@ const {
   describe, test, mkTmp, applyEnv,
 } = require('@omega.js/web/test');
 
-const { buildDirectPlan, pushDist } = require('../src/commands/deploy.js');
+const { buildDirectPlan, pushDist } = require('../dist/commands/deploy.js');
 const { WEB } = require('./lib/web-target.js');
 // The Pages domain derivation is the config's ONE `pagesHost` (#883): the plan
 // and the build both ask it, so this file pins WHAT the lanes do with it and
 // packages/config/test/repo.test.js pins the derivation itself.
-const { pagesHost } = require('@omega.js/config');
+const { pagesHost } = require('../dist/vendor/config/index.js');
 
 // The target NAME is the one thing a plan reads off the filesystem (the
 // target's folder inside its brand), so every plan below runs from a real one.
@@ -120,7 +120,7 @@ describe('deploy-direct', () => {
   });
 
   test('the deploy path writes a CNAME only for the domain shape, and reports the plan address', () => {
-    const source = fs.readFileSync(path.join(WEB, 'src', 'commands', 'deploy.js'), 'utf8');
+    const source = fs.readFileSync(path.join(WEB, 'dist', 'commands', 'deploy.js'), 'utf8');
 
     assert.match(source, /if \(plan\.cname\) \{\s*\n\s*fs\.writeFileSync\(path\.join\(dist, 'CNAME'\), plan\.cname\);/, 'the CNAME step is skipped for a project site');
     assert.match(source, /Deployed \u2014 \$\{plan\.url\} serves/, 'the deploy reports the address it published to');
@@ -131,9 +131,9 @@ describe('deploy-direct', () => {
   // points Pages at it (and at the domain). The manage walk reconciles the same
   // two facts, which is why a machine without `gh` warns instead of failing.
   test('the deploy path configures Pages on what it just pushed (#883)', () => {
-    const source = fs.readFileSync(path.join(WEB, 'src', 'commands', 'deploy.js'), 'utf8');
+    const source = fs.readFileSync(path.join(WEB, 'dist', 'commands', 'deploy.js'), 'utf8');
 
-    assert.match(source, /require\('@omega\.js\/devkit\/github-repo'\)\.ensurePages\(\{/, 'through the ONE github-repo helper, never a second gh call');
+    assert.match(source, /require\('\.\.\/vendor\/devkit\/github-repo\.js'\)\.ensurePages\(\{/,'through the ONE github-repo helper, never a second gh call');
     assert.match(source, /ensurePages\(\{[\s\S]{0,220}owner: plan\.owner,[\s\S]{0,220}branch: plan\.branch,[\s\S]{0,220}cname: plan\.cname/, 'with the repo, branch and domain the push used');
     assert.ok(source.indexOf('pushDist(plan') < source.indexOf('ensurePages('), 'after the push: Pages cannot be configured before the branch exists');
   });
@@ -199,7 +199,7 @@ describe('deploy-direct', () => {
   // deploy lanes publish it. It asks the same one derivation, so a project site's
   // brand.url can never make a build claim `<owner>.github.io`.
   test('the production build writes a CNAME only for a real custom domain, never *.github.io (#366)', () => {
-    const source = fs.readFileSync(path.join(WEB, 'src', 'commands', 'build.js'), 'utf8');
+    const source = fs.readFileSync(path.join(WEB, 'dist', 'commands', 'build.js'), 'utf8');
 
     assert.match(source, /const cname = pagesHost\(siteData, targetNameFromDir\(paths\.root\) \|\| 'web'\);\s*\n\s*if \(cname\) \{/, 'the build asks the ONE derivation whether a custom domain exists');
     assert.strictEqual(pagesHost({ brand: { id: 'b', url: 'https://omega-js-stack.github.io/omega-brand' }, targets: { web: { type: 'web' } } }, 'web'), '', 'so a project-site url writes no CNAME at all');
@@ -252,7 +252,7 @@ describe('deploy-direct', () => {
   // Through the REAL loader: the resolved url and the target name are
   // what the plan reads, so the two derivations are pinned against a real file.
   test('direct plan: the composed config of a named target resolves to its own host and repo', () => {
-    const { loadConfig } = require('@omega.js/config');
+    const { loadConfig } = require('../dist/vendor/config/index.js');
 
     const root = mkTmp('omega-deploy-named-');
 
@@ -305,7 +305,7 @@ describe('deploy-direct', () => {
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'acme-website', private: true }));
 
     process.chdir(dir);
-    await assert.rejects(require('../src/commands/deploy.js')({ direct: true, dryRun: true }), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ }, 'the findings surface as a thrown fatal, not a silently-ignored array');
+    await assert.rejects(require('../dist/commands/deploy.js')({ direct: true, dryRun: true }), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ }, 'the findings surface as a thrown fatal, not a silently-ignored array');
   });
 
   // Both deploy lanes publish a PRODUCTION site, so the config they read is
@@ -331,6 +331,6 @@ describe('deploy-direct', () => {
     t.after(applyEnv({ OMEGA_ENVIRONMENT: undefined, ENVIRONMENT: 'development' }));
     process.chdir(dir);
 
-    await assert.rejects(require('../src/commands/deploy.js')({ direct: true, dryRun: true }), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ }, 'the production overlay is a layer of the deploy config, so its retired key refuses the lane');
+    await assert.rejects(require('../dist/commands/deploy.js')({ direct: true, dryRun: true }), { message: /config\/omega\.json5 is invalid:[\s\S]*payment\.processors\.stripe is not a key the schema declares/ }, 'the production overlay is a layer of the deploy config, so its retired key refuses the lane');
   });
 });

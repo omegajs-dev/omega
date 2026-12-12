@@ -15,12 +15,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, writeLinkedTree } = require('@omega.js/web/test');
 
-const { configureOmega } = require('../../src/index.js');
-const { buildAssets } = require('../../src/assets.js');
-const { registerTemplateWatchTargets, watchAssetSources } = require('../../src/commands/dev.js');
-const { refreshLiveManifest } = require('../../src/live-manifest.js');
+const { configureOmega } = require('../../dist/index.js');
+const { buildAssets } = require('../../dist/assets.js');
+const { registerTemplateWatchTargets, watchAssetSources } = require('../../dist/commands/dev.js');
+const { refreshLiveManifest } = require('../../dist/live-manifest.js');
 
 // A rebuild is chokidar's write-settle window (150ms) plus one build of the
 // fixture; the deadline is the point at which "the edit never landed" is the
@@ -44,13 +44,13 @@ const SITE_DATA = {
 // and a packaged layer reached through a `node_modules/@omega.js/web` symlink,
 // as a linked brand reaches it. One page per layer renders that layer's layout.
 function app() {
-  const root = mkTmp('omega-dev-watch-');
-  const src = path.join(root, 'src');
   // The packaged tree lives OUTSIDE the target root: in a real linked brand the
   // symlink resolves to the monorepo, far outside cwd, and an escaping `../`
   // relative watch target makes Eleventy re-root its watcher and drop EVERY
   // reset. In-root would hide that regression.
   const packaged = mkTmp('omega-dev-pkg-');
+  const root = writeLinkedTree({}, 'omega-dev-watch-', { '@omega.js/web': packaged });
+  const src = path.join(root, 'src');
   // Every file written, so startWatch can wait until the watcher arms them.
   const files = new Set();
   const writer = (base) => (rel, contents) => {
@@ -106,8 +106,6 @@ function app() {
   // The linked-brand shape: the framework is reached through node_modules,
   // whose subtree Eleventy's watcher ignores wholesale.
   const linked = path.join(root, 'node_modules', '@omega.js', 'web');
-  fs.mkdirSync(path.dirname(linked), { recursive: true });
-  fs.symlinkSync(packaged, linked);
 
   const cwd = process.cwd();
   process.chdir(root);

@@ -1,5 +1,5 @@
 // The fixture's context menu, an ES module: its default export adds one item
-// named for this folder on every right-click, which suites/boot/integration-esm.test.js looks for.
+// named for this folder on every right-click, which test/boot/integration-esm.test.js looks for.
 import path from 'node:path';
 
 export default ({ menu }) => {

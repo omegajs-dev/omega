@@ -6,7 +6,7 @@
 // it goes live. Only the omega keys are ever touched. Real files, no mocks.
 
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, writeLinkedTree, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -33,10 +33,10 @@ const PRIVATE = path.join('.claude', 'settings.local.json');
 
 // The root manifest onboarding scaffolds: the manager is a declared dependency,
 // which is what devkit reads to tell a linked brand from a live one.
-function brandRoot() {
-  const dir = mkTmp('omega-claude-settings-');
-  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'a-brand', private: true, devDependencies: { '@omega.js/manager': '1.0.0' } }));
-  return dir;
+function brandRoot(links = {}) {
+  return writeLinkedTree({
+    'package.json': JSON.stringify({ name: 'a-brand', private: true, devDependencies: { '@omega.js/manager': '1.0.0' } }),
+  }, 'omega-claude-settings-', links);
 }
 
 // A brand on a published install: its manager is a plain folder in node_modules.
@@ -50,10 +50,7 @@ function liveBrand() {
 
 // A brand after `omega i local`: its manager is a link into this monorepo.
 function linkedBrand() {
-  const dir = brandRoot();
-  fs.mkdirSync(path.join(dir, 'node_modules', '@omega.js'), { recursive: true });
-  fs.symlinkSync(path.join(MONOREPO, 'packages', 'manager'), path.join(dir, 'node_modules', '@omega.js', 'manager'));
-  return dir;
+  return brandRoot({ '@omega.js/manager': path.join(MONOREPO, 'packages', 'manager') });
 }
 
 // The `omega i live` flip: the link is replaced by a registry install.

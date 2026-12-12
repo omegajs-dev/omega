@@ -4,7 +4,7 @@
  * dist assertions read the export, and release-check scans with scanTree.
  * Each reader must catch every whitespace form a shipped raw reference can take.
  *
- * Run: npx workkit test scripts/private-refs.test.js
+ * Run: npm test -- scripts/private-refs.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/devkit/test');

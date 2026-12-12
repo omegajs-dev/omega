@@ -184,6 +184,7 @@ const EARLY = 'a case that returns early, where a lifted check gets no value';
 const OUTSIDE = 'a check outside a case run (a hook or a helper), which runs in the app with no Node check';
 const BESIDE = 'kept in place beside its case\'s hand line';
 const IDENTITY = 'an identity check (toBe) between two app values, which their JSON copies never keep: return the identity as a named boolean';
+const SPREAD = 'a waitFor handed a spread, which has no place in its { timeout, interval }: write those by hand';
 const inApp = (name) => `a check whose wanted value reads ${name}, which lives in the app: return it beside the actual`;
 
 const RENDERER = `${HEAD}
@@ -224,6 +225,36 @@ module.exports = defineCases({
 });
 `;
 
+// The context's waitFor with a limit and a pause, with a limit, and handed a spread.
+const WAITS = `${HEAD}
+module.exports = defineCases({
+  type: 'group',
+  layer: 'main',
+  description: 'waits',
+  tests: [
+    { name: 'waits with a limit and a pause', run: async (ctx) => { await ctx.waitFor(() => ctx.omega.ready, 2000, 50); } },
+    { name: 'waits with a limit', run: async (ctx) => { await ctx.waitFor(() => ctx.omega.ready, 2000); } },
+    {
+      name: 'waits on a spread',
+      run: async (ctx) => {
+        const limits = [2000, 50];
+        await ctx.waitFor(() => ctx.omega.ready, ...limits);
+      },
+    },
+  ],
+});
+`;
+
+// A run reading Node's require bare, as the old context's bodies did: on a boot frame and on a main one.
+const requires = (layer, actual) => `${HEAD}
+module.exports = defineCases({
+  type: 'group',
+  layer: '${layer}',
+  description: 'reads a file',
+  tests: [{ name: 'the folder exists', run: (ctx) => { const fs = require('node:fs'); ctx.expect(fs.existsSync(${actual})).toBe(true); } }],
+});
+`;
+
 const FILES = {
   desktopBuild: `${DESKTOP}/build/sums.test.js`,
   desktopPlain: `${DESKTOP}/build/sums-plain.test.js`,
@@ -238,6 +269,9 @@ const FILES = {
   bootView: `${EXTENSION}/boot/popup-view.test.js`,
   worker: `${EXTENSION}/boot/worker.test.js`,
   relaunch: `${DESKTOP}/boot/second-launch.test.js`,
+  waits: `${DESKTOP}/main/waits.test.js`,
+  bootRequire: `${DESKTOP}/boot/reads-file.test.js`,
+  mainRequire: `${DESKTOP}/main/reads-file.test.js`,
 };
 
 const inputs = {
@@ -253,6 +287,9 @@ const inputs = {
   [FILES.bootView]: BOOT_VIEW,
   [FILES.worker]: WORKER,
   [FILES.relaunch]: RELAUNCH,
+  [FILES.waits]: WAITS,
+  [FILES.bootRequire]: requires('boot', 'ctx.appRoot'),
+  [FILES.mainRequire]: requires('main', 'ctx.omega.root'),
 };
 
 /** The converter over <dir>: its whole output. */
@@ -523,9 +560,9 @@ describe('the converter on in-app suites', () => {
     ]);
   });
 
-  test('a toThrow is a hand line, its error caught in the app by hand', () => {
+  test('a toThrow is a hand line, its message read in the app by the handed thrownBy', () => {
     sameHands(FILES.refusals, 'refuses a missing key', [[
-      'a toThrow: catch the error in the app, return error.message and assert.match it in Node',
+      'a toThrow: return thrownBy(fn) from the app, the message or null, and assert.match it in Node',
       "assert.throws(() => omega.storage.set(), { message: /a key/ });",
     ]]);
   });
@@ -573,6 +610,24 @@ describe('the converter on in-app suites', () => {
     sameCode(returns, ["return t.skip('no network in this run');"]);
   });
 
+  test('the context waitFor\'s limit and pause become the handed waitFor\'s { timeout, interval }', () => {
+    const text = afterFirst[FILES.waits];
+    const frame = frameOf(text);
+    const body = (name) => text.slice(caseOf(frame, name).run.body.start, caseOf(frame, name).run.body.end);
+    assert.deepStrictEqual(frame.handed, ['omega', 'test', 'waitFor']);
+    sameCode([body('waits with a limit and a pause')], ['{ await waitFor(() => omega.ready, { timeout: 2000, interval: 50 }); }']);
+    sameCode([body('waits with a limit')], ['{ await waitFor(() => omega.ready, { timeout: 2000 }); }']);
+  });
+
+  test('a waitFor handed a spread is a hand line, its run throwing first, since a spread has no place in its options', () => {
+    sameHands(FILES.waits, 'waits on a spread', [[SPREAD, 'await waitFor(() => omega.ready, ...limits);']]);
+  });
+
+  test('a bare require in a boot run is handed by the frame, and a main file, loaded whole in the app, keeps its own', () => {
+    assert.deepStrictEqual(frameOf(afterFirst[FILES.bootRequire]).handed, ['appRoot', 'require', 'test']);
+    assert.deepStrictEqual(frameOf(afterFirst[FILES.mainRequire]).handed, ['omega', 'test']);
+  });
+
   test('a suite of type suite chains every case through steps() from the frame', () => {
     const frame = frameOf(afterFirst[FILES.session]);
     assert.ok(frame.handed.includes('steps'), frame.handed.join(', '));
@@ -616,5 +671,60 @@ describe('the converter on in-app suites', () => {
         assert.deepStrictEqual(named.map((n) => n.name), [], `${caseName} in ${name}:\n${afterFirst[name]}`);
       }
     }
+  });
+});
+
+describe('the names a desktop frame hands', () => {
+  // A main suite reading page, a name the desktop main driver does not list.
+  const READS_PAGE = `${HEAD}
+module.exports = defineCases({
+  type: 'group',
+  layer: 'main',
+  description: 'reads the page',
+  tests: [
+    { name: 'reads the page title', run: (ctx) => { ctx.expect(ctx.page.document.title).toBe('harness'); } },
+  ],
+});
+`;
+
+  test('are the desktop driver\'s helpers list: a name it does not list is refused, and the same name once listed is handed', () => {
+    const { convertText } = require('./convert-suites.js');
+    const drivers = require('../packages/desktop/src/test/drivers.js');
+    const file = path.join(DESKTOP, 'main', 'reads-page.test.js');
+
+    assert.throws(() => convertText(READS_PAGE, file), { message: 'reads page, which the main layer does not hand' });
+    // The list is this file process's own module object, so the added name reaches no other run.
+    drivers.main.helpers.push('page');
+    assert.deepStrictEqual(frameOf(convertText(READS_PAGE, file).text).handed, ['page', 'test']);
+  });
+
+  test('on boot with a view are the driver\'s viewHelpers list in place of its helpers', () => {
+    const { convertText } = require('./convert-suites.js');
+    const drivers = require('../packages/desktop/src/test/drivers.js');
+    const file = path.join(DESKTOP, 'boot', 'view-root.test.js');
+    const readsInView = (actual) => `${HEAD}
+module.exports = defineCases({
+  type: 'group',
+  layer: 'boot',
+  view: 'main',
+  description: 'the main view',
+  tests: [{ name: 'reads it', run: (ctx) => { ctx.expect(Boolean(${actual})).toBe(true); } }],
+});
+`;
+
+    assert.deepStrictEqual(frameOf(convertText(readsInView('ctx.page.document'), file).text).handed, ['page', 'test']);
+    assert.throws(() => convertText(readsInView('ctx.appRoot'), file), { message: 'reads appRoot, which the boot layer does not hand' });
+    // The list is this file process's own module object, so the added name reaches no other run.
+    drivers.boot.viewHelpers.push('appRoot');
+    assert.deepStrictEqual(frameOf(convertText(readsInView('ctx.appRoot'), file).text).handed, ['appRoot', 'test']);
+  });
+});
+
+describe('the layer rows', () => {
+  test('a door naming a framework with no layer rows throws, naming it and every framework that has them', () => {
+    const { inAppOf } = require('./convert-suites-inapp.js');
+    const spec = { type: 'ObjectExpression', properties: [] };
+
+    assert.throws(() => inAppOf({ spec, door: '@omega.js/client/test' }), { message: 'Unknown test framework "client" (known: desktop, extension, web, backend, node)' });
   });
 });

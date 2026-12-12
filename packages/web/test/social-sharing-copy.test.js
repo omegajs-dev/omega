@@ -17,52 +17,18 @@
  * jsdom) — the convention dev-palette.test.js set.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp } = require('@omega.js/web/test');
+const { describe, test, after, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const ENTRY = path.join(CORE_DIR, 'js', 'core', 'social-sharing.js');
 
-const BUNDLE_DIR = mkTmp('omega-social-sharing-');
-const BUNDLE = path.join(BUNDLE_DIR, 'social-sharing.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        // The analytics facade is a seam here, not the subject: the events the
-        // bar fires are pinned where they are owned (analytics-blocked.test.js).
-        build.onResolve({ filter: /^__main_assets__\/js\/libs\/analytics\.js$/ }, () => {
-          return { path: 'analytics', namespace: 'omega-analytics-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-analytics-stub' }, () => {
-          return { contents: 'export const event = (...args) => globalThis.__omegaEvents.push(args);' };
-        });
-        build.onResolve({ filter: /^__main_assets__\//, namespace: 'file' }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
+const STUBS = {
+  // The analytics facade is a seam here, not the subject: the events the
+  // bar fires are pinned where they are owned (analytics-blocked.test.js).
+  '__main_assets__/js/libs/analytics.js': 'export const event = (...args) => globalThis.__omegaEvents.push(args);',
+};
 
 /** Only the selector forms the module asks for: `[attr]`, `[attr="v"]`, a tag, `tag:not(.class)`. */
 function matches(element, selector) {
@@ -174,8 +140,6 @@ function makeClient(showLabels, { fail = false } = {}) {
 
 /** Render one sharing bar and hand back its copy button. */
 async function boot({ showLabels = true, fail = false } = {}) {
-  await bundleOnce();
-
   const container = makeElement('div');
   container.setAttribute('data-social-share', '');
   container.setAttribute('data-url', 'https://example.com/blog/post');
@@ -184,11 +148,9 @@ async function boot({ showLabels = true, fail = false } = {}) {
 
   globalThis.document = makeDocument(container);
   globalThis.window = { location: { href: 'https://example.com/blog/post' }, open: () => {} };
-  globalThis.__omegaClient = client;
   globalThis.__omegaEvents = [];
 
-  delete require.cache[require.resolve(BUNDLE)];
-  require(BUNDLE).default({ omega: globalThis.__omegaClient });
+  (await loadModule(ENTRY, { omega: client }, { stubs: STUBS })).default({ omega: client });
 
   // The bar renders behind `omega.dom.ready()`: one turn of the microtask queue.
   await new Promise((resolve) => setImmediate(resolve));
@@ -222,7 +184,6 @@ describe('social-sharing-copy', () => {
   after(() => {
     delete globalThis.document;
     delete globalThis.window;
-    delete globalThis.__omegaClient;
     delete globalThis.__omegaEvents;
   });
 

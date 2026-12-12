@@ -21,8 +21,8 @@ const jetpack = require('fs-jetpack');
 // ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)): the engine reads
 // that ONE input instead of a loose `options.environment`, and a fixture build
 // with no verb above it is a development build, which is what it always was.
-const { setEnvironment } = require('@omega.js/config/environment');
-const { processImages, devImageFallback } = require('../src/imagemin.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
+const { processImages, devImageFallback } = require('../dist/imagemin.js');
 const { WEB, CLIENT_ENTRY } = require('./lib/web-target.js');
 
 let sourceDir; // pristine sources (simulates src/assets/images post-copy)
@@ -154,8 +154,8 @@ describe('imagemin', () => {
 
   // ─── buildSite wiring: the imagemin phase over a real build ──────────────────
   test('buildSite: imagemin phase processes the shipped images and reports back', async () => {
-    const { buildSite } = require('../src/build.js');
-    const { resolveStaticDirs } = require('../src/static-assets.js');
+    const { buildSite } = require('../dist/build.js');
+    const { resolveStaticDirs } = require('../dist/static-assets.js');
     const SITE = path.join(__dirname, 'fixtures', 'contract-site');
     const siteData = JSON.parse(fs.readFileSync(path.join(SITE, 'site-data.json'), 'utf8'));
 

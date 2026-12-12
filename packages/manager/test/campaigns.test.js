@@ -19,9 +19,8 @@ const { buildQueryDsl } = require('../src/services/campaigns/lib/segment-query.j
 const service = require('../src/services/campaigns/index.js');
 const { GROUP_DEFINITIONS } = require('../src/services/campaigns/ensure/unsubscribe-groups.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const { emailProviderForRole } = require('@omega.js/config');
-
-const DOWN = '\x1B[B';
 
 // Tests must never see real credentials from the shell environment
 after(applyEnv({ SENDGRID_API_KEY: undefined, OMEGA_WEBHOOK_KEY: undefined, CLOUDFLARE_TOKEN: undefined }));
@@ -717,7 +716,7 @@ describe('campaigns', () => {
     const tty = openTtyPrompt();
     try {
       const run = runService(t, brandConfig({ address: null }), { sendgrid: api, serviceData: { listId: 'lst_1' }, brandRoot });
-      await tty.answer('Set up now?', `${DOWN}\r`);                 // Skip for now
+      await tty.answer('Set up now?', `${DOWN_ARROW}\r`);                 // Skip for now
       const result = await run;
 
       assert.strictEqual(result.status, 'warned');

@@ -12,24 +12,18 @@
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const assert = require('node:assert/strict');
+const { describe, test, after, withEnv, mkTmp, stubModule } = require('@omega.js/backend/test');
 
 // Stand wonderful-fetch in BEFORE the lane is required: `_grant.js` and the
 // packaged providers reach it at module load. Restored after the file.
-const originalFetchPath = require.resolve('wonderful-fetch');
-const originalFetchCacheEntry = require.cache[originalFetchPath];
-
 const identityCalls = [];
 let identityResponse = {};
 
-require.cache[originalFetchPath] = {
-  id: originalFetchPath,
-  filename: originalFetchPath,
-  loaded: true,
-  exports: async (url, options) => {
-    identityCalls.push({ url, options });
-    return identityResponse;
-  },
-};
+const unstubFetch = stubModule(require.resolve('wonderful-fetch'), async (url, options) => {
+  identityCalls.push({ url, options });
+  return identityResponse;
+});
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const postRoute = loadHandler(require.resolve('../../../dist/omega/routes/user/connections/post.js'));
@@ -37,8 +31,6 @@ const deleteRoute = loadHandler(require.resolve('../../../dist/omega/routes/user
 const twitch = require('../../../dist/omega/routes/user/connections/providers/twitch.js');
 const kick = require('../../../dist/omega/routes/user/connections/providers/kick.js');
 const spotify = require('../../../dist/omega/routes/user/connections/providers/spotify.js');
-const assert = require('node:assert/strict');
-const { describe, test, after, withEnv, mkTmp } = require('@omega.js/backend/test');
 
 const {
   generatePkcePair,
@@ -54,14 +46,6 @@ const {
   REVOKE_UNSUPPORTED,
 } = require('../../../dist/omega/routes/user/connections/_grant.js');
 const { loadProvider } = require('../../../dist/omega/routes/user/connections/_providers.js');
-
-function restoreFetch() {
-  if (originalFetchCacheEntry) {
-    require.cache[originalFetchPath] = originalFetchCacheEntry;
-  } else {
-    delete require.cache[originalFetchPath];
-  }
-}
 
 // RFC 7636 appendix B — the one published verifier/challenge pair, so the S256
 // math is checked against something other than itself.
@@ -154,9 +138,7 @@ function postedBody(call) {
 }
 
 describe('Connections grant: brand providers, PKCE, and the overridable steps', () => {
-  after(() => {
-    restoreFetch();
-  });
+  after(unstubFetch);
 
   test('the-pkce-pair-is-the-rfc-7636-one', async () => {
     assert.strictEqual(pkceChallenge(RFC_VERIFIER), RFC_CHALLENGE, 'S256 of the published verifier is the published challenge');

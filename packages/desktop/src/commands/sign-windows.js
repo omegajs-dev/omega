@@ -556,9 +556,9 @@ module.exports.SIGN_ATTEMPTS          = SIGN_ATTEMPTS;
 module.exports.SIGN_RETRY_DELAY_MS    = SIGN_RETRY_DELAY_MS;
 module.exports.SIGN_TIME_LIMIT_MS     = SIGN_TIME_LIMIT_MS;
 
-// Exports for the Windows-gated end-to-end suite — the halves that shell out to
+// Exports for the Windows-gated end-to-end suite: the halves that shell out to
 // signtool for real. They only run where signtool and the EV token are
-// (suites/build/sign-windows-e2e.test.js gates on exactly that).
+// (test/build/sign-windows-e2e.test.js gates on exactly that).
 module.exports.signWithSigntool       = signWithSigntool;
 module.exports.verifyOnly             = verifyOnly;
 module.exports.copySampleExe          = copySampleExe;

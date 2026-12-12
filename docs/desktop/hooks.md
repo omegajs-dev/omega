@@ -89,5 +89,5 @@ export default async (context) => {
 ## Tests
 
 - `packages/devkit/test/run-consumer-hook.test.js`: the one hook runner, desktop's and extension's alike (a missing file skips, an ES module hook runs with its args, a `module.exports` hook is refused by name).
-- `src/test/suites/build/deploy-hook.test.js`: `omega deploy` runs `hooks/deploy/pre.js` after the scaffold and before the precheck; a dry run skips it.
-- `src/test/suites/build/build-config.test.js` — `injectAfterSign` always points at @omega.js/desktop's notarize.
+- `test/build/deploy-hook.test.js`: `omega deploy` runs `hooks/deploy/pre.js` after the scaffold and before the precheck; a dry run skips it.
+- `test/build/build-config.test.js`: `injectAfterSign` always points at @omega.js/desktop's notarize.

@@ -13,7 +13,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { registerCollections } = require('../src/collections.js');
+const { registerCollections } = require('../dist/collections.js');
 
 // Stand-in for the Eleventy config: collect the registered callbacks.
 function registry(holder) {

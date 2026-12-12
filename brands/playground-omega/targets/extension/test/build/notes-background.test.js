@@ -1,20 +1,18 @@
 /**
  * Build-layer test: background's notes commands (src/assets/js/components/background/notes.js).
  *
- * The handlers ride the REAL messenger (@omega.js/extension/lib/messaging),
- * driven through the same seam the framework's own messenger test uses: a
- * `chrome.runtime` that records the one listener the messenger registers, so a
- * message is handed to it exactly as the browser would hand it.
+ * The handlers ride the REAL messenger (@omega.js/extension/lib/messaging), handed each
+ * message through a `chrome.runtime` that records its one listener, as the browser would.
  *
  * Two narrow stubs, each a dependency a build-layer run cannot provide
- * (@omega.js/manager/docs/extension/test-framework.md, exception 2): background's `omega.request` (a real
- * call is an extended-mode concern and needs a signed-in session), and
- * background's auth and action badge (they exist only inside a service worker). The boot layer
- * covers the wired path in the real packaged extension
- * (test/boot/notes-count.test.js).
+ * (@omega.js/manager/docs/extension/test-framework.md, exception 2): background's
+ * `omega.request` (a real call needs extended mode and a signed-in session), and its
+ * auth and action badge (they exist only in a service worker). The boot layer covers
+ * the wired path in the real packaged extension (test/boot/notes-count.test.js).
  */
 const path = require('path');
-const { defineCases } = require('@omega.js/extension/test');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/extension/test');
 
 const NOTES_MODULE = path.join(__dirname, '..', '..', 'src', 'assets', 'js', 'components', 'background', 'notes.js');
 
@@ -90,111 +88,93 @@ function setup({ authenticated, notes = [] }) {
   return { omega, send, calls, badges, authListeners, cleanup };
 }
 
-module.exports = defineCases({
-  type: 'group',
-  layer: 'build',
-  description: 'background notes commands over the real messenger',
-  tests: [
-    {
-      name: 'signed out: notes:count answers 0 without calling the API, and notes:list refuses',
-      run: async (ctx) => {
-        const { send, calls, cleanup } = setup({ authenticated: false });
-        try {
-          ctx.expect(await send({ command: 'notes:count' })).toEqual({ ok: true, count: 0 });
-          ctx.expect(await send({ command: 'notes:list' })).toEqual({ ok: false, error: 'Sign in to use notes.' });
-          ctx.expect(calls.length).toBe(0);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-    {
-      name: 'signed in: the first notes:count lists once, the next answers from the cache, and the badge follows',
-      run: async (ctx) => {
-        const { send, calls, badges, cleanup } = setup({ authenticated: true, notes: [{ id: 'a' }, { id: 'b' }] });
-        try {
-          ctx.expect(await send({ command: 'notes:count' })).toEqual({ ok: true, count: 2 });
-          ctx.expect(await send({ command: 'notes:count' })).toEqual({ ok: true, count: 2 });
+describe('background notes commands over the real messenger', () => {
+  test('signed out: notes:count answers 0 without calling the API, and notes:list refuses', async () => {
+    const { send, calls, cleanup } = setup({ authenticated: false });
+    try {
+      assert.deepStrictEqual(await send({ command: 'notes:count' }), { ok: true, count: 0 });
+      assert.deepStrictEqual(await send({ command: 'notes:list' }), { ok: false, error: 'Sign in to use notes.' });
+      assert.strictEqual(calls.length, 0);
+    } finally {
+      cleanup();
+    }
+  });
 
-          ctx.expect(calls).toEqual([{ url: '/notes?limit=100', method: 'GET', body: undefined }]);
-          ctx.expect(badges[badges.length - 1]).toBe('2');
-        } finally {
-          cleanup();
-        }
-      },
-    },
-    {
-      name: 'notes:create posts the offscreen-parsed text and moves the count up; notes:delete moves it down',
-      run: async (ctx) => {
-        const { send, calls, badges, cleanup } = setup({ authenticated: true, notes: [{ id: 'a' }] });
-        try {
-          await send({ command: 'notes:count' });
+  test('signed in: the first notes:count lists once, the next answers from the cache, and the badge follows', async () => {
+    const { send, calls, badges, cleanup } = setup({ authenticated: true, notes: [{ id: 'a' }, { id: 'b' }] });
+    try {
+      assert.deepStrictEqual(await send({ command: 'notes:count' }), { ok: true, count: 2 });
+      assert.deepStrictEqual(await send({ command: 'notes:count' }), { ok: true, count: 2 });
 
-          const created = await send({ command: 'notes:create', payload: { text: '<b>hi</b>' } });
-          ctx.expect(created).toEqual({ ok: true, note: { id: 'new', text: 'parsed:<b>hi</b>' } });
-          ctx.expect(calls[1]).toEqual({ url: '/notes', method: 'POST', body: { text: 'parsed:<b>hi</b>' } });
-          ctx.expect(await send({ command: 'notes:count' })).toEqual({ ok: true, count: 2 });
+      assert.deepStrictEqual(calls, [{ url: '/notes?limit=100', method: 'GET', body: undefined }]);
+      assert.strictEqual(badges[badges.length - 1], '2');
+    } finally {
+      cleanup();
+    }
+  });
 
-          ctx.expect(await send({ command: 'notes:delete', payload: { id: 'a' } })).toEqual({ ok: true, id: 'a' });
-          ctx.expect(calls[2]).toEqual({ url: '/notes', method: 'DELETE', body: { id: 'a' } });
-          ctx.expect(await send({ command: 'notes:count' })).toEqual({ ok: true, count: 1 });
-          ctx.expect(badges[badges.length - 1]).toBe('1');
+  test('notes:create posts the offscreen-parsed text and moves the count up; notes:delete moves it down', async () => {
+    const { send, calls, badges, cleanup } = setup({ authenticated: true, notes: [{ id: 'a' }] });
+    try {
+      await send({ command: 'notes:count' });
 
-          // No list beyond the first: create and delete moved the cache
-          ctx.expect(calls.filter((call) => call.method === 'GET').length).toBe(1);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-    {
-      name: 'a payload that is not a non-empty string is refused before any call',
-      run: async (ctx) => {
-        const { send, calls, cleanup } = setup({ authenticated: true });
-        try {
-          const created = await send({ command: 'notes:create', payload: { text: 42 } });
-          const deleted = await send({ command: 'notes:delete', payload: { id: '  ' } });
+      const created = await send({ command: 'notes:create', payload: { text: '<b>hi</b>' } });
+      assert.deepStrictEqual(created, { ok: true, note: { id: 'new', text: 'parsed:<b>hi</b>' } });
+      assert.deepStrictEqual(calls[1], { url: '/notes', method: 'POST', body: { text: 'parsed:<b>hi</b>' } });
+      assert.deepStrictEqual(await send({ command: 'notes:count' }), { ok: true, count: 2 });
 
-          ctx.expect(created.ok).toBe(false);
-          ctx.expect(created.error).toContain('"text"');
-          ctx.expect(deleted.ok).toBe(false);
-          ctx.expect(deleted.error).toContain('"id"');
-          ctx.expect(calls.length).toBe(0);
-        } finally {
-          cleanup();
-        }
-      },
-    },
-    {
-      name: 'a sign-out drops the cached count and clears the badge',
-      run: async (ctx) => {
-        const { omega, send, badges, authListeners, cleanup } = setup({ authenticated: true, notes: [{ id: 'a' }] });
-        try {
-          await send({ command: 'notes:count' });
-          ctx.expect(badges[badges.length - 1]).toBe('1');
+      assert.deepStrictEqual(await send({ command: 'notes:delete', payload: { id: 'a' } }), { ok: true, id: 'a' });
+      assert.deepStrictEqual(calls[2], { url: '/notes', method: 'DELETE', body: { id: 'a' } });
+      assert.deepStrictEqual(await send({ command: 'notes:count' }), { ok: true, count: 1 });
+      assert.strictEqual(badges[badges.length - 1], '1');
 
-          omega.auth.user = { authenticated: false };
-          authListeners.forEach((callback) => callback({ user: omega.auth.user }));
+      // No list beyond the first: create and delete moved the cache
+      assert.strictEqual(calls.filter((call) => call.method === 'GET').length, 1);
+    } finally {
+      cleanup();
+    }
+  });
 
-          ctx.expect(badges[badges.length - 1]).toBe('');
-          ctx.expect(await send({ command: 'notes:count' })).toEqual({ ok: true, count: 0 });
-        } finally {
-          cleanup();
-        }
-      },
-    },
-    {
-      name: 'commands it does not own, and messages addressed elsewhere, are left alone',
-      run: async (ctx) => {
-        const { send, cleanup } = setup({ authenticated: true });
-        try {
-          ctx.expect(await send({ command: 'omega:syncAuth' })).toEqual({ declined: true });
-          ctx.expect(await send({ command: 'toString' })).toEqual({ declined: true });
-          ctx.expect(await send({ command: 'notes:count', destination: 'popup' })).toEqual({ declined: true });
-        } finally {
-          cleanup();
-        }
-      },
-    },
-  ],
+  test('a payload that is not a non-empty string is refused before any call', async () => {
+    const { send, calls, cleanup } = setup({ authenticated: true });
+    try {
+      const created = await send({ command: 'notes:create', payload: { text: 42 } });
+      const deleted = await send({ command: 'notes:delete', payload: { id: '  ' } });
+
+      assert.strictEqual(created.ok, false);
+      assert.ok(created.error.includes('"text"'), `expected ${JSON.stringify(created.error)} to include ${JSON.stringify('"text"')}`);
+      assert.strictEqual(deleted.ok, false);
+      assert.ok(deleted.error.includes('"id"'), `expected ${JSON.stringify(deleted.error)} to include ${JSON.stringify('"id"')}`);
+      assert.strictEqual(calls.length, 0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('a sign-out drops the cached count and clears the badge', async () => {
+    const { omega, send, badges, authListeners, cleanup } = setup({ authenticated: true, notes: [{ id: 'a' }] });
+    try {
+      await send({ command: 'notes:count' });
+      assert.strictEqual(badges[badges.length - 1], '1');
+
+      omega.auth.user = { authenticated: false };
+      authListeners.forEach((callback) => callback({ user: omega.auth.user }));
+
+      assert.strictEqual(badges[badges.length - 1], '');
+      assert.deepStrictEqual(await send({ command: 'notes:count' }), { ok: true, count: 0 });
+    } finally {
+      cleanup();
+    }
+  });
+
+  test('commands it does not own, and messages addressed elsewhere, are left alone', async () => {
+    const { send, cleanup } = setup({ authenticated: true });
+    try {
+      assert.deepStrictEqual(await send({ command: 'omega:syncAuth' }), { declined: true });
+      assert.deepStrictEqual(await send({ command: 'toString' }), { declined: true });
+      assert.deepStrictEqual(await send({ command: 'notes:count', destination: 'popup' }), { declined: true });
+    } finally {
+      cleanup();
+    }
+  });
 });

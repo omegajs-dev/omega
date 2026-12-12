@@ -5,19 +5,18 @@
  * `__UJM_*` window flags were renamed to their `omega` spellings in one sweep
  * with no aliases, so a single re-introduced `uj_icon` (copy-pasted from a
  * legacy repo or an old brand) renders nothing and fails silently at build.
- * This walks the SHIPPED surfaces — core, defaults, themes, runtime, src, and
- * the template-kit source web registers — and fails on the first sighting.
- *
- * Prose naming the legacy managers (UJM, jekyll-uj-powertools, the migrate
- * lane's `ultimate-jekyll-manager.json` reader) is history, not API: only the
- * prefixed identifiers below are banned.
+ * This walks the SHIPPED surfaces (core, defaults, themes, runtime, and dist,
+ * which carries the template kit web registers) and fails on the first sighting.
+ * Prose naming the legacy managers is history, not API: only the prefixed
+ * identifiers below are banned.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { WEB, TEMPLATE_KIT_SRC } = require('./lib/web-target.js');
+const { WEB } = require('./lib/web-target.js');
+const { COMPAT_REPLACEMENTS } = require('../dist/vendor/template-kit/jekyll-compat.js');
 
 // The retired spellings, each with the name that replaced it.
 const RETIRED = [
@@ -29,17 +28,17 @@ const RETIRED = [
   [/\b_ujLibrary\b/, 'omega._library'],
 ];
 
-const SURFACES = ['core', 'defaults', 'runtime', 'src', 'themes', TEMPLATE_KIT_SRC];
+const SURFACES = ['core', 'defaults', 'runtime', 'dist', 'themes'];
 
 // The Jekyll-era filters retired behind omega_* names; each old name throws at
 // render, so a shipped template still calling one breaks every consumer build.
-const JEKYLL_FILTERS = Object.keys(require(path.join(TEMPLATE_KIT_SRC, 'jekyll-compat.js')).COMPAT_REPLACEMENTS);
+const JEKYLL_FILTERS = Object.keys(COMPAT_REPLACEMENTS);
 const JEKYLL_FILTER_CALL = new RegExp(`\\|\\s*(${JEKYLL_FILTERS.join('|')})\\b`);
 const TEMPLATE_SURFACES = ['core', 'defaults', 'themes', 'scaffold'];
 
 // The ONE file that must still spell the retired names: `omega migrate`'s
 // codemod reads them out of a legacy consumer and writes the omega spellings.
-const EXEMPT = path.join(WEB, 'src', 'migrate', 'rules.js');
+const EXEMPT = path.join(WEB, 'dist', 'migrate', 'rules.js');
 
 // Vendored third-party trees carry their own vocabulary and never see the sweep.
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'bootstrap']);

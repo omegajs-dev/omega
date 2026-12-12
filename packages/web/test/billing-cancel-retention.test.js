@@ -22,51 +22,14 @@
  * THREE dialogs, because this is the ordering suite and it reads the whole page.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
-const { resolveWinbackOffer } = require('@omega.js/config/winback');
+const { User } = require('../dist/vendor/account/index.js');
+const { resolveWinbackOffer } = require('../dist/vendor/config/winback.js');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { FORM_MANAGER_STUB } = require('./lib/client-stubs.js');
 
 const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
-
-const BUNDLE_DIR = mkTmp('omega-billing-retention-');
-const BUNDLE = path.join(BUNDLE_DIR, 'billing.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [BILLING_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return { contents: 'export class FormManager {}' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 const PRODUCTS = [
   { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
@@ -124,8 +87,6 @@ function unreachableAccount() {
  * bindings render.
  */
 async function wireCancelFlow(account, { winback, without = [] } = {}) {
-  await bundleOnce();
-
   const opened = [];
   const requests = [];
   const updates = [];
@@ -234,7 +195,7 @@ async function wireCancelFlow(account, { winback, without = [] } = {}) {
       getInstance: () => null,
     },
   };
-  globalThis.__omegaClient = {
+  const omega = {
     bindings: { update: (state) => updates.push(state) },
     utilities: { showNotification: () => {}, escapeHTML: (v) => v },
     request: async (url, options) => {
@@ -248,8 +209,7 @@ async function wireCancelFlow(account, { winback, without = [] } = {}) {
   globalThis.fbq = () => {};
   globalThis.ttq = { track: () => {} };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const billing = require(BUNDLE);
+  const billing = await loadModule(BILLING_ENTRY, { omega }, { stubs: FORM_MANAGER_STUB });
 
   await billing.init();
   await billing.loadData(account, paymentConfig(winback));

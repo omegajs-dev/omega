@@ -27,7 +27,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { KINDS } = require('../src/sections.js');
+const { KINDS } = require('../dist/sections.js');
 const { buildResults, buildWith: sharedBuildWith, miniData, MINI } = require('./lib/build.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'components-gallery-test');

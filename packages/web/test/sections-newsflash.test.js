@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { describe, test, writeTree } = require('@omega.js/web/test');
 
-const { collectSectionAssets } = require('../src/sections.js');
+const { collectSectionAssets } = require('../dist/sections.js');
 const { buildSite, buildWith: sharedBuildWith, miniData, BARE } = require('./lib/build.js');
 const { THEMES_DIR, BASE_THEME } = require('./lib/web-target.js');
 

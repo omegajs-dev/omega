@@ -18,6 +18,7 @@ const omegaConfig = require('@omega.js/config');
 const { escapeRegex } = require('@omega.js/devkit/escape-regex');
 
 const ui = require('./ui');
+const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 
 // Rules-marker regex shared with the rules checks (used by getRulesFile)
 const { omegaAllRulesRegex } = require('../commands/setup-tests/helpers.js');
@@ -80,7 +81,7 @@ function loadFiles(main) {
  */
 function getRulesFile(main) {
   main.default.databaseRulesWhole = jetpack
-    .read(path.resolve(`${__dirname}/../../../templates/database.rules.json`))
+    .read(path.join(TEMPLATES_DIR, 'database.rules.json'))
     .replace('(v0.0.0)', `(v${RULES_VERSION})`);
   main.default.databaseRulesCore = main.default.databaseRulesWhole.match(omegaAllRulesRegex)[0];
 

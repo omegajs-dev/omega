@@ -9,7 +9,7 @@
  * Real processes, real bin files: what npm links is exactly what runs here.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, run, runOk, describeRun, withOrigin } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeLinkedTree, run, runOk, describeRun, withOrigin } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -52,12 +52,18 @@ function spawnBin(name, args, cwd, env = Object.assign({}, process.env, { OMEGA_
   return run(process.execPath, [path.join(PKG, 'bin', name), ...args], { cwd, env });
 }
 
-/** A scratch dir with a .git so the dispatcher's walk stays inside it. */
-function scratchRepo(prefix) {
-  const dir = mkTmp(prefix);
-  fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+/** A scratch dir holding `files` and `links`, with a .git so the dispatcher's walk stays inside it. */
+function scratchRepo(prefix, files = {}, links = {}) {
+  const dir = writeLinkedTree(files, prefix, links);
+  fs.mkdirSync(path.join(dir, '.git'));
   return dir;
 }
+
+// The manager installed at a brand root, as an install links it to this package.
+const MANAGER_LINK = { '@omega.js/manager': PKG };
+
+// A brand root's manifest, declaring the manager.
+const BRAND_PACKAGE = JSON.stringify({ name: 'acme', private: true, workspaces: ['targets/*'], devDependencies: { '@omega.js/manager': '*' } });
 
 /**
  * A brand with the manager installed at its root (linked to this package) and
@@ -65,31 +71,15 @@ function scratchRepo(prefix) {
  * @returns {{ scratch: string, targetDir: string }}
  */
 function stageBrandWithTarget(prefix) {
-  const scratch = scratchRepo(prefix);
-  fs.mkdirSync(path.join(scratch, 'config'), { recursive: true });
-  fs.writeFileSync(
-    path.join(scratch, 'package.json'),
-    JSON.stringify({ name: 'acme', private: true, workspaces: ['targets/*'], devDependencies: { '@omega.js/manager': '*' } })
-  );
-  fs.writeFileSync(path.join(scratch, 'config', 'omega.json5'), '{ brand: { id: "acme" }, targets: { site: { type: "web" } } }\n');
-  fs.mkdirSync(path.join(scratch, 'node_modules', '@omega.js'), { recursive: true });
-  fs.symlinkSync(PKG, path.join(scratch, 'node_modules', '@omega.js', 'manager'), 'dir');
+  const scratch = scratchRepo(prefix, {
+    'package.json': BRAND_PACKAGE,
+    'config/omega.json5': '{ brand: { id: "acme" }, targets: { site: { type: "web" } } }\n',
+    'targets/site/package.json': JSON.stringify({ name: 'acme-website', devDependencies: { '@omega.js/web': '*' } }),
+    'node_modules/@omega.js/web/package.json': JSON.stringify({ name: '@omega.js/web', exports: { './cli': './cli.js' } }),
+    'node_modules/@omega.js/web/cli.js': "module.exports = { run() { console.log('WEB-CLI-RAN'); } };",
+  }, MANAGER_LINK);
 
-  const targetDir = path.join(scratch, 'targets', 'site');
-  fs.mkdirSync(targetDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(targetDir, 'package.json'),
-    JSON.stringify({ name: 'acme-website', devDependencies: { '@omega.js/web': '*' } })
-  );
-  const fwDir = path.join(scratch, 'node_modules', '@omega.js', 'web');
-  fs.mkdirSync(fwDir, { recursive: true });
-  fs.writeFileSync(
-    path.join(fwDir, 'package.json'),
-    JSON.stringify({ name: '@omega.js/web', exports: { './cli': './cli.js' } })
-  );
-  fs.writeFileSync(path.join(fwDir, 'cli.js'), "module.exports = { run() { console.log('WEB-CLI-RAN'); } };");
-
-  return { scratch, targetDir };
+  return { scratch, targetDir: path.join(scratch, 'targets', 'site') };
 }
 
 describe('bin', () => {
@@ -132,15 +122,10 @@ describe('bin', () => {
   test('bin: at a brand root with the manager installed, the bin runs the INSTALLED manager\'s CLI', () => {
     // The fresh-clone case proper: the brand template declares @omega.js/manager,
     // `npm install` links its bin, and `npx omega onboard` has to land here.
-    const scratch = scratchRepo('omega-manager-bin-brand-');
-    fs.mkdirSync(path.join(scratch, 'config'), { recursive: true });
-    fs.writeFileSync(
-      path.join(scratch, 'package.json'),
-      JSON.stringify({ name: 'acme', private: true, workspaces: ['targets/*'], devDependencies: { '@omega.js/manager': '*' } })
-    );
-    fs.writeFileSync(path.join(scratch, 'config', 'omega.json5'), '{ brand: { id: "acme" } }\n');
-    fs.mkdirSync(path.join(scratch, 'node_modules', '@omega.js'), { recursive: true });
-    fs.symlinkSync(PKG, path.join(scratch, 'node_modules', '@omega.js', 'manager'), 'dir');
+    const scratch = scratchRepo('omega-manager-bin-brand-', {
+      'package.json': BRAND_PACKAGE,
+      'config/omega.json5': '{ brand: { id: "acme" } }\n',
+    }, MANAGER_LINK);
 
     const { stdout, stderr } = runBin('omega', [], scratch);
 

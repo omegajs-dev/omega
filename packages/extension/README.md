@@ -50,14 +50,14 @@ Every verb (`npm start`, `npx omega build`, `npx omega test`, `npx omega deploy`
 
 ## 🧪 Testing
 
-@omega.js/extension ships a built-in four-layer test framework. Write tests under `test/<layer>/*.test.js` and run with:
+@omega.js/extension runs its suites on the kit's test runner (`workkit test`), each file in its own process. Write tests under `test/<layer>/*.test.js` (the folder names the layer: `build`, `background`, `view`, `boot`) and run with:
 
 ```bash
-npx omega test                   # YOUR project's tests only (C5 scoping — docs/shared/testing.md)
-npx omega test framework:        # the framework's own suite (aliases: omega:, mgr:, extension:)
-npx omega test full:             # both sources
-npx omega test --layer=build    # build layer only (plain Node, fast; orthogonal to scoping)
-npx omega test --layer=boot     # real-Chromium end-to-end test
+npx omega test                   # YOUR project's tests only (docs/shared/testing.md)
+npx omega test build             # one folder (or a file), read against test/
+npx omega test --scope=framework # the framework's own shipped suites, against this target
+npx omega test --scope=all       # both, yours first
+npx omega test --filter=storage  # only the cases whose name holds the text
 npx omega test --extended        # also run extended suites against REAL external services (Firebase, etc.)
 ```
 
@@ -65,23 +65,24 @@ Tests run against the **real** harness: a real MV3 service worker, a real Chromi
 
 All CLI output also lands in `logs/` (ANSI-stripped, truncated each run) — `test.log` from `npx omega test`, `dev.log` from `npm start`, `build.log` from `npm run build`. Details: [docs/extension/logging.md](../../docs/extension/logging.md).
 
-Test files use Jest-compatible matchers:
+A suite registers its cases with `describe` and `test` from the door `@omega.js/extension/test` and checks with Node's own `node:assert/strict`:
 
 ```js
 // test/build/manifest.test.js
+const assert = require('node:assert/strict');
 const build = require('@omega.js/extension/build');
-const { defineCases } = require('@omega.js/extension/test');
+const { describe, test } = require('@omega.js/extension/test');
 
-module.exports = defineCases({
-  layer: 'build',
-  description: 'manifest is valid MV3',
-  run: (ctx) => {
+describe('manifest', () => {
+  test('is valid MV3', () => {
     const m = build.getManifest();
-    ctx.expect(m.manifest_version).toBe(3);
-    ctx.expect(m.permissions).toContain('storage');
-  },
+    assert.strictEqual(m.manifest_version, 3);
+    assert.ok(m.permissions.includes('storage'));
+  });
 });
 ```
+
+A case that must run inside Chrome is listed through `inApp(layer, [options], fn)` from the same door.
 
 Full guide: [docs/extension/test-framework.md](../../docs/extension/test-framework.md). End-to-end "did my packaged extension actually boot in Chrome?" tests: [docs/extension/test-boot-layer.md](../../docs/extension/test-boot-layer.md).
 

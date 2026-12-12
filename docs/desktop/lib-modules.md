@@ -36,7 +36,7 @@ Don't use `EventEmitter` unless the lib genuinely emits multiple event types. Fo
 1. Create `src/lib/<name>.js` exporting one object with `initialize(omega)`.
 2. Wire it into the boot order in `src/main.js` (or the renderer/preload class if it's a per-context lib): check [boot-sequence.md](boot-sequence.md) for where it belongs and what it may depend on.
 3. Set it on the instance in the `Omega` constructor as `this.<camelCaseName>`, so consumers reach it at runtime as `omega.<camelCaseName>`.
-4. Write tests at every layer the lib has a surface in (see [test-framework.md](test-framework.md)) — at minimum `src/test/suites/main/<name>.test.js`.
+4. Write tests at every layer the lib has a surface in (see [test-framework.md](test-framework.md)), at minimum `test/main/<name>.test.js`.
 5. Add a `docs/desktop/<name>.md` deep reference, add the module's row to the Lib modules table in the framework guide (`docs/desktop/index.md`), and link it from the Documentation index.
 
 ## Flat file vs directory split

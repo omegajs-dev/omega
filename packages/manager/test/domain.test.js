@@ -15,7 +15,7 @@ const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/domain/index.js');
 const { NamecheapAPI, API_ACCESS_URL, isWhitelistError } = require('../src/services/domain/lib/namecheap-api.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
-const { waitForOutput } = require('@omega.js/devkit/test/prompt-streams');
+const { waitForOutput, DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 
 // Tests must never see real credentials from the shell environment
@@ -27,7 +27,6 @@ const CF_NS = ['rita.ns.cloudflare.com', 'abe.ns.cloudflare.com'];
 const CF_NS_SORTED = [...CF_NS].sort();
 // The caller IP Namecheap refuses until it is whitelisted (TEST-NET-3)
 const CLIENT_IP = '203.0.113.7';
-const DOWN = '\x1B[B'; // arrow-down escape for select() answers
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -169,7 +168,7 @@ describe('domain', () => {
 
     try {
       const run = runService(brandConfig({ provider: null }), { brandRoot });
-      await tty.answer('Set up now?', `${DOWN}${DOWN}\r`); // Disable (stop prompting)
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`); // Disable (stop prompting)
       const result = await run;
 
       assert.strictEqual(JSON5.parse(readConfigSource(brandRoot)).domain.enabled, false);

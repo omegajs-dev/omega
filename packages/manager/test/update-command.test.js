@@ -133,7 +133,7 @@ Nothing to do.
 
 ## 2026-09-30: the backend and the router have exports maps ([#1009](https://github.com/Omega-JS-Stack/omega/issues/1009))
 
-Load \`defineCases\` from \`@omega.js/backend/test\`.
+Load \`emulator\` from \`@omega.js/backend/test\`.
 
 ## 2026-09-20: an older shape
 

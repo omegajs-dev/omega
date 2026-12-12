@@ -13,6 +13,7 @@ const { OPERATIONS, DEFAULTS } = require('../src/config.js');
 const service = require('../src/services/advertising/index.js');
 const { makeBrandRoot, readConfigSource } = require('./lib/config-fixture.js');
 const { openTtyPrompt } = require('./lib/interactive.js');
+const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 
 // Tests must never see real credentials from the shell environment
 after(applyEnv({ GOOGLE_CLIENT_ID: undefined, GOOGLE_CLIENT_SECRET: undefined }));
@@ -285,7 +286,7 @@ describe('advertising', () => {
     try {
       const run = runService(brandConfig({ client: null }), { adsense: api, brandRoot });
       // Arrow down twice: Yes → Skip → Disable (stop prompting)
-      await tty.answer('Set up now?', '\x1B[B\x1B[B\r');
+      await tty.answer('Set up now?', `${DOWN_ARROW}${DOWN_ARROW}\r`);
       const result = await run;
 
       assert.strictEqual(result.status, 'skipped');

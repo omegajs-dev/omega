@@ -20,18 +20,15 @@
  * renders.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR } = require('./lib/web-target.js');
 
+// The section, loaded the way the site bundles it: the page's aliases, the real
+// FormManager, and the runtime answering with the case's client.
 const CONNECTIONS_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'connections.js');
-// Where the REAL FormManager lives, so its own `../index.js` reach for the
-// client singleton can be pointed at the harness stub without dragging the
-// whole runtime (and firebase) into the bundle.
-const CLIENT_MODULES_DIR = path.dirname(require.resolve('@omega.js/client/modules/form-manager.js'));
 
 const PROVIDER = 'twitch';
 const AUTHORIZE_URL = 'https://id.twitch.tv/oauth2/authorize?x=1';
@@ -39,46 +36,6 @@ const CONNECTIONS_CONFIG = {
   [PROVIDER]: { enabled: true, name: 'Twitch', logo: 'twitch', description: 'Connect your Twitch account' },
 };
 
-const BUNDLE_DIR = mkTmp('omega-connections-connect-state-');
-const BUNDLE = path.join(BUNDLE_DIR, 'connections.cjs');
-
-let building = null;
-
-// The section, bundled the way the site bundles it: the page's aliases, the
-// real FormManager, and the client answering from globalThis at require time.
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [CONNECTIONS_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        // The client's own modules import the singleton as `../index.js`
-        build.onResolve({ filter: /^\.\.\/index\.js$/ }, (args) => {
-          if (path.dirname(args.importer) !== CLIENT_MODULES_DIR) {
-            return null;
-          }
-
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  }).then(() => BUNDLE);
-
-  return building;
-}
 
 /** One compound selector against one element: tags, classes, `[attr="value"]`. */
 function matchesToken(element, token) {
@@ -219,7 +176,6 @@ function tick() {
  * page assigned.
  */
 async function bootConnections() {
-  const bundle = await bundleOnce();
   const { $form } = makeDocument();
   const windowListeners = {};
 
@@ -238,7 +194,7 @@ async function bootConnections() {
   };
 
   globalThis.navigator = { userAgent: 'node', language: 'en-US' };
-  globalThis.__omegaClient = {
+  const omega = {
     getApiUrl: () => 'https://api.test',
     utilities: {
       escapeHTML: (value) => `${value}`,
@@ -248,8 +204,7 @@ async function bootConnections() {
     request: async () => ({ url: AUTHORIZE_URL }),
   };
 
-  delete require.cache[require.resolve(bundle)];
-  const section = require(bundle);
+  const section = await loadModule(CONNECTIONS_ENTRY, { omega });
 
   await section.init();
   await section.loadData(new User({}, { uid: 'u1' }), CONNECTIONS_CONFIG);

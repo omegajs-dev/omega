@@ -675,6 +675,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
   default:     'value',                // …or a static default, where one applies
   secret:      true,                   // never printed, never in omega.json5
   required:    true,                   // absent = the backend refuses to boot
+  deliverAs:   'GOOGLE_ANALYTICS_SECRET', // the name it lands under in the target
   delivery:    { backend: 'env' },     // per target, HOW the value gets there
   requiredWhen: holds('captcha.providers.recaptcha.siteKey'), // the config now depends on it
   askedWhen:   asks({ captcha: SERVICE_SWITCHES.captcha }), // per asking service
@@ -699,10 +700,14 @@ own list derives from it, so a new key is **one entry**, never four edits.
   The sweep test (`packages/manager/test/service-input.test.js`) holds the line: no
   label/url/hint in the registry, a label on every pasted key, and a url (or an explicit
   null plus a hint) on every one that is not machine-local.
+  - `label` is what the setup gate opens with, and `hint` is the one line saying what to do on the `url` page.
+  - `url` is the page a human pastes the value from: the manage walk's Enter-to-open ask walks to it, and a publish prints it when the key is missing.
+  - A `url: null` entry's `hint` names the real source, such as a token a portal authorization returns or a path on the developer's own machine.
 
 - **`generated:` is the mint switch.** Those keys have no dashboard behind them, so the
   manager writes them into a brand `.env` — at onboard, and on every manage that finds
   one missing. Everything else is a credential a human provides.
+  - A key is minted OR given a static `default`, never both.
 - **Only a key OMEGA can produce may be `required`.** Refusing every boot over a secret
   nobody can mint would be a hostage note, not a guard — the config test pins it.
 - **`targets:` is the composition domain.** Every verb composes its target's RUNTIME env
@@ -722,6 +727,9 @@ own list derives from it, so a new key is **one entry**, never four edits.
 - **`deliverAs:` renames on delivery**: the entry's brand-level name is what the cascade
   carries (`GOOGLE_ANALYTICS_SECRET_BACKEND`), and the target receives it under the name
   its own code reads (`GOOGLE_ANALYTICS_SECRET`). One entry, both names.
+  - The GA4 secrets carry one brand-level name per target because a brand holds one secret per stream, while a target only ever has one stream.
+  - `applyDeliverAs` (`src/env.js`) is the one place the rename happens, on every verb: composed into `dist/.env` for the backend, loaded into `process.env` at CLI boot for every other target.
+  - An entry with no `deliverAs` is delivered under its own name.
 - **`delivery:` says HOW a value reaches each target**
   ([#627](https://github.com/Omega-JS-Stack/omega/issues/627)): `'env'` (read from the
   composed `.env` at runtime — the backend), `'ci'` (the generated workflow injects it
@@ -731,6 +739,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
   `@omega.js/config/env-delivery` derives everything from these declarations: each
   target's workflow secrets block, its bake list, and its publish-step secret set. No
   hand-kept `${{ secrets.KEY }}` list survives anywhere.
+  - A target absent from an entry's `delivery` gets nothing of that key: no workflow line, no bake, no repo secret.
 - **The delivered set is the schema PLUS what only the composed env can name**
   ([#835](https://github.com/Omega-JS-Stack/omega/issues/835),
   [#876](https://github.com/Omega-JS-Stack/omega/issues/876)). `deliveredKeys(target, modes,
@@ -851,8 +860,8 @@ own list derives from it, so a new key is **one entry**, never four edits.
   served the moment it is dropped.
 - **`group:` picks the .env section**, and `ENV_GROUPS` owns the file order plus each
   section's comment. A group marked `file: false` (the `runtime` group) never reaches a
-  brand `.env` at all — those keys resolve some other way (from config at boot, from the
-  developer's own shell), so they are neither rendered as placeholders nor composed.
+  brand `.env` at all: those keys resolve some other way (from config at boot, from the
+  target's own `.env`, from the developer's own shell), so they are neither rendered as placeholders nor composed.
 - **Runtime/platform vars are NOT in the schema**: `FIREBASE_CONFIG`,
   `FUNCTIONS_EMULATOR`, `GCLOUD_PROJECT`, the `OMEGA_*_PORT` map, the test-mode
   switches. They are the runtime's facts about itself, not a brand's credentials, and

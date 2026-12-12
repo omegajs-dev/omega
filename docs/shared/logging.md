@@ -88,7 +88,7 @@ headers included, so it never rides a request carrying ANY credential header —
 
 ### Enforcement
 
-`scripts/log-tags.test.js` (runs in root `test:packages`) scans `packages/*/src` and `packages/web/core/js`
+`scripts/log-tags.test.js` (runs in root `npm test`) scans `packages/*/src` and `packages/web/core/js`
 for any log call whose message starts with a static bracket tag that is neither the full
 `@omega.js/<package>:<module>` form nor the dry-run marker, so an `@omega.js/` tag with no `:<module>` part fails too. It self-tests its own red path. New
 code uses the surface's shared logger — never a hand-written bracket prefix.
@@ -134,7 +134,7 @@ surface attaches it at its entry point.
 | **Per target** — every framework, same three names | | |
 | `omega dev` (web) · `omega serve` / `omega emulator` (backend) · `npm start` (desktop, extension) | `<targetRoot>/logs/dev.log` | the whole dev run: boot, ports, watcher rebuilds, the crash — plus every child chunk the verb mirrored (see below) |
 | `omega build` (web, backend) · production gulp build (desktop, extension) | `<targetRoot>/logs/build.log` | the whole production build |
-| `omega test` | `<targetRoot>/logs/test.log` | suite names, pass/fail, harness boot lines; on web and backend, the kit's runner's whole output too (it writes no log of its own) |
+| `omega test` | `<targetRoot>/logs/test.log` | the verb's own lines, harness boot lines, and the kit's runner's whole output for every chosen scope (it writes no log of its own) |
 | `omega deploy` (web, backend, extension, desktop) | `<targetRoot>/logs/deploy.log` | the whole deploy: the scaffold, the precheck and its refusals, the dispatch, then the followed run's job logs and its verdict ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)) |
 | **Backend children** — firebase's own processes, beside firebase-tools' debug logs. The verb mirrors every child chunk to its own terminal, so the `logs/<verb>.log` above is a SUPERSET of these; a child file is the child-ONLY view (and the one that `roll()`s mid-run) | | |
 | the firebase emulator child | `<targetRoot>/dist/emulator.log` | emulator traffic: function invocations, Firestore/auth calls |
@@ -154,23 +154,22 @@ surface attaches it at its entry point.
 | `omega build` / `omega clean` (the fan-outs) | `<brandRoot>/logs/build.log` · `<brandRoot>/logs/clean.log` | the walk order, every loud skip, the per-target summary |
 | `omega deploy` (the fan-out) | `<brandRoot>/logs/deploy.log` | the delivery lane, then which target published in which order and the summary. Every target additionally keeps its own `<targetRoot>/logs/deploy.log` ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)), and the backend its firebase transcript `targets/backend/dist/deploy.log` |
 | `omega update` (the fan-out) | `<brandRoot>/logs/update.log` | which target was checked and what it reported/installed |
-| `omega test` (the fan-out) | `<brandRoot>/logs/test.log` | which target ran which scope, the brand's own `test/e2e` suites (run in this process, so every case's line lands here), and the aggregate verdict |
+| `omega test` (the fan-out) | `<brandRoot>/logs/test.log` | which target ran which scope, the brand's own `test/e2e` suites (their runner's output passes through this process, so every case's line lands here), and the aggregate verdict |
 | `omega pipeline` (the live full-cycle test) | `<brandRoot>/logs/pipeline.log` | the child invocation, the deploy/verify legs, the scorecard and the PASS/FAIL verdict |
 | the brand's cross-stack e2e (`@omega.js/devkit/test/e2e-harness`) | `<brandRoot>/test/e2e/.logs/` | `emulator.log`, `dev.log`, `page.log`; the cases' verdicts are in `logs/test.log` (one row up) |
 | **This monorepo** | | |
-| every root test lane (`npm test`, `npm run test:packages`, …) | `.temp/logs/<lane>.log` | a composite lane (`test`, `test:packages`, `test:corpus`): its own lines plus every child command's output, through `scripts/lane.js`. Every other lane: the runner's whole run over its suite, one line per case, through `--log` (`test:auth` → `.temp/logs/test-auth.log`) |
-| a library package's `npm test` (account, analytics, client, config, devkit, manager, mcp-router, monitoring, template-kit) | the terminal; in the root `test:packages` lane, `.temp/logs/test-packages.log` | the kit's runner (`workkit test`) writes no log file: its suite blocks and totals line print, under the package's `━━━ <name> ━━━` header in the lane |
-| the root `scripts/` suites (the first command of `test:packages`) | `.temp/logs/test-packages.log` | the kit's runner's run over `scripts/` (`workkit test scripts`), teed with the rest of the lane by `scripts/lane.js`, truncated on each run |
+| root `npm test` (`workkit test --pool=1`) | the terminal; the kit's script shell saves the whole run to `.workkit/logs/suite.log` | the root's own suites under `scripts/` and `test/e2e/`, then each workspace package's block under `▶ <name>: npm test`, one row per package and the totals line |
+| a narrowed run (`npm test -- <file>` at the root, `npm test -- <files>` in a package) | the terminal; the kit's script shell saves an `npm test` to `.workkit/logs/test-run.log.<start>-<pid>` | one line per case and the totals line; the runner itself writes no log file |
 | `npm start` (the watcher) | `.temp/logs/watch-all.log` | is it alive, did it respawn, what did it rebuild |
 | every e2e lane's environment | `.temp/<lane>/` | `emulator.log`, `page.log`, `sw.log`, `screenshots/`, the journey's numbered stage logs |
 
 The e2e lane dirs are `.temp/flows-e2e/`, `.temp/auth-token-e2e/`, `.temp/verts-e2e/`,
 `.temp/desktop-auth-e2e/`, `.temp/extension-auth-e2e/`, `.temp/plugin-lane-e2e/`, and `.temp/journey/`.
-None holds a verdict: a failed case is a `✗` line in the lane log, so one grep finds every
+None holds a verdict: a failed case is a `✗` line in the run's log, so one grep finds every
 failure:
 
 ```bash
-grep '✗' .temp/logs/*.log brands/*/logs/test.log
+grep '✗' .workkit/logs/suite.log brands/*/logs/test.log
 ```
 
 ### Retention (ruled 2026-08-05)
@@ -193,6 +192,6 @@ just to see output.
 ```bash
 tail -50 targets/web/logs/dev.log                # is the dev server up, what did it last build
 grep -i error targets/backend/dist/emulator.log  # what the emulator actually served
-grep '✗' .temp/logs/*.log                     # which lane case broke
-tail -100 .temp/logs/test-packages.log        # what the last lane printed
+grep '✗' .workkit/logs/suite.log              # which case of the last root run broke
+tail -100 .workkit/logs/suite.log             # what the last root run printed
 ```

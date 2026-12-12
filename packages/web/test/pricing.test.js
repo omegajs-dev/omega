@@ -18,8 +18,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, captureConsole } = require('@omega.js/web/test');
-const { composePricing } = require('../src/pricing.js');
-const { catalogWarning } = require('../src/commands/build.js');
+const { composePricing } = require('../dist/pricing.js');
+const { catalogWarning } = require('../dist/commands/build.js');
 const { buildSite, buildWith: sharedBuildWith, readBuildJson, miniData, BARE } = require('./lib/build.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));

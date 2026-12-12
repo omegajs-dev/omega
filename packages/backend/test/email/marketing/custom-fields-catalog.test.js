@@ -6,8 +6,7 @@
  *
  * Plain-node: the real catalog and `resolveFieldValues()` over a user doc that
  * fills EVERY field, and the real `buildFields()` of both providers, with
- * SendGrid's field_definitions call stubbed in the require cache (the idiom of
- * helpers/webhook-forward.test.js).
+ * SendGrid's field_definitions call stubbed with `stubModule`.
  */
 const {
   FIELDS,
@@ -17,7 +16,7 @@ const {
 const omega = require('../../../dist/omega/index.js');
 const beehiivProvider = require('../../../dist/omega/libraries/email/providers/beehiiv.js');
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole } = require('@omega.js/backend/test');
+const { describe, test, captureConsole, stubModule } = require('@omega.js/backend/test');
 
 const CONFIG = { brand: { id: 'acme' } };
 
@@ -75,20 +74,14 @@ function fieldDefinitions() {
  * case's `console.warn` lines are recorded for the rest of the case.
  */
 async function withSendgrid(t, run) {
-  const originalFetchEntry = require.cache[FETCH_PATH];
   const originalSendgridEntry = require.cache[SENDGRID_PATH];
   const originalConfig = omega.config;
 
-  require.cache[FETCH_PATH] = {
-    id: FETCH_PATH,
-    filename: FETCH_PATH,
-    loaded: true,
-    exports: async (url) => {
-      assert.strictEqual(url, FIELD_DEFINITIONS_URL, `buildFields only reads field definitions, got ${url}`);
+  const unstubFetch = stubModule(FETCH_PATH, async (url) => {
+    assert.strictEqual(url, FIELD_DEFINITIONS_URL, `buildFields only reads field definitions, got ${url}`);
 
-      return fieldDefinitions();
-    },
-  };
+    return fieldDefinitions();
+  });
 
   delete require.cache[SENDGRID_PATH];
   omega.config = CONFIG;
@@ -105,11 +98,7 @@ async function withSendgrid(t, run) {
       delete require.cache[SENDGRID_PATH];
     }
 
-    if (originalFetchEntry) {
-      require.cache[FETCH_PATH] = originalFetchEntry;
-    } else {
-      delete require.cache[FETCH_PATH];
-    }
+    unstubFetch();
   }
 }
 

@@ -13,9 +13,9 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 const jetpack = require('fs-jetpack');
 
-const { auditDist, FRAMEWORK_HASH_ROUTES } = require('../src/dist-audit.js');
-const { loadExceptions, loadLinkExceptions, EXCEPTIONS_FILE } = require('../src/link-resolver.js');
-const { auditCheckFailures } = require('../src/test/smoke.js');
+const { auditDist, FRAMEWORK_HASH_ROUTES } = require('../dist/dist-audit.js');
+const { loadExceptions, loadLinkExceptions, EXCEPTIONS_FILE } = require('../dist/link-resolver.js');
+const { auditCheckFailures } = require('../dist/test/smoke.js');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 /** A target root with a `dist/` written from `{ relativePath: contents }`. */

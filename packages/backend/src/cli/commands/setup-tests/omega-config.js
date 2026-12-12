@@ -3,11 +3,7 @@ const jetpack = require('fs-jetpack');
 const chalk = require('chalk').default;
 const path = require('path');
 const { loadConfig, hasOmegaConfig, findBrandRoot } = require('@omega.js/config');
-
-// The framework template seeds STANDALONE consumers at the target root; brand
-// targets carry NO local-layer file at all — brand `targets.*` is the per-target
-// home and the stage step composes the runtime file (src/dist pillar).
-const TEMPLATES_DIR = path.resolve(__dirname, '../../../../templates');
+const { TEMPLATES_DIR } = require('../../../utils/package-root.js');
 
 class OmegaConfigTest extends BaseTest {
   getName() {

@@ -17,7 +17,7 @@ const Context = require('../omega/context.js');
 const { handleAuthorize, handleToken, handleRegister } = require('./oauth.js');
 const { callTool } = require('./call-tool.js');
 const { resolveAuthInfo, filterToolsByRole, loadConsumerTools, buildToolMap, sendJson } = require('./utils.js');
-const packageJSON = require('../../package.json');
+const { PACKAGE_JSON } = require('../utils/package-root.js');
 
 // Consumer tools are cached at module scope (loaded once per cold start)
 let _consumerToolsCache = null;
@@ -171,7 +171,7 @@ async function handleMcpProtocol(req, res, options) {
   const server = new Server(
     {
       name: '@omega.js/backend',
-      version: packageJSON.version,
+      version: PACKAGE_JSON.version,
     },
     {
       capabilities: {

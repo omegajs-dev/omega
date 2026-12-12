@@ -144,15 +144,11 @@ function assertRules(config, target = 'backend') {
 /**
  * Whether a boot that FAILED assertRequired() may warn and continue instead
  * of refusing. Exactly one lane qualifies: a process with no consumer
- * omega.json5 is not a brand's backend at all — it is the framework booting
- * itself (its offline unit lanes, a bare require of the package), where there
- * is no brand for a manage run to have minted keys into. Anything shaped like
- * a brand refuses in EVERY environment, development included (#569's
- * production-only branch is gone): the key is one `npx omega manage` away,
- * and a dev loop that boots without it just moves the crash to a customer.
- * The self-test fixture IS brand-shaped, so it gets its required keys seeded
- * the same way a real brand does — see ensureFixtureEnv in cli/commands/test.js.
- *
+ * omega.json5 is the framework booting itself, where no manage run minted keys.
+ * Anything shaped like a brand refuses in EVERY environment, development
+ * included: the key is one `npx omega manage` away. The self-test fixture IS
+ * brand-shaped, so its required keys are seeded (ensureFixtureEnv in
+ * cli/commands/test-self.js).
  * @param {object} context
  * @param {boolean} context.hasConsumerConfig - Whether a consumer omega.json5 resolved.
  * @returns {boolean} True when the fault is advisory.

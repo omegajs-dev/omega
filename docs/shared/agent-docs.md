@@ -50,7 +50,7 @@ ONE builder writes every project-root `AGENTS.md`: devkit's `agents-md` (`packag
 | A locally linked manager (its real path is `packages/manager` in a monorepo checkout) | Before every omega verb but a read-only one: its `docs/` synced from the monorepo's `docs/`, writing only the files that changed, so a linked brand reads the live map |
 | A published manager | Left alone: it ships the docs of its own version |
 
-Pinned by `packages/devkit/test/agents-md.test.js` (path resolution, the retired link and import, the marked shape, create/heal/converge from every older shape/idempotence, content preservation, the brand-target sweep, the scaffold step), `packages/manager/test/agents-md.test.js` (the manager's one-line AGENTS.md and its files entry, the workspace op, the two-import chain (three files) on a linked fixture brand, no `CLAUDE.md` written or read), each framework's scaffold suite (backend `test/boot/defaults-scaffold.test.js`, desktop and extension `src/test/suites/build/defaults-scaffold.test.js`, web `packages/web/test/cli.test.js`: a standalone scaffold writes the builder's file, an old template converges, a brand target gets none; web's `test/ensure-target.test.js` sees the builder's warning reach the verb), and `packages/devkit/test/prelude-docs-sync.test.js` (the local docs sync).
+Pinned by `packages/devkit/test/agents-md.test.js` (path resolution, the retired link and import, the marked shape, create/heal/converge from every older shape/idempotence, content preservation, the brand-target sweep, the scaffold step), `packages/manager/test/agents-md.test.js` (the manager's one-line AGENTS.md and its files entry, the workspace op, the two-import chain (three files) on a linked fixture brand, no `CLAUDE.md` written or read), each framework's scaffold suite (backend `test/boot/defaults-scaffold.test.js`, desktop and extension `test/build/defaults-scaffold.test.js`, web `packages/web/test/cli.test.js`: a standalone scaffold writes the builder's file, an old template converges, a brand target gets none; web's `test/ensure-target.test.js` sees the builder's warning reach the verb), and `packages/devkit/test/prelude-docs-sync.test.js` (the local docs sync).
 
 ## The manager ships the docs
 
@@ -105,7 +105,10 @@ Claude Code keeps ONE source record per marketplace name for the whole machine, 
 
 Every step that reaches Claude Code takes its runner injected as `execFn(file, args, options)` (in the workspace op's context, in `runOnboard`'s and the install verb's options), the one runner shape the steps that run `gh` take too, `execFileSync` on the real `claude` by default, and the journey and corpus lanes point `CLAUDE_CONFIG_DIR` at a throwaway folder, so no test reaches the developer's own config.
 
-Pinned by `packages/manager/test/claude-settings.test.js` (both files, every verdict), `packages/manager/test/claude-machine.test.js` (the machine helper on an injected `execFn`), and the `npm run test:plugin` lane, which runs real Claude Code in a throwaway config folder and checks which copy each session loads ([testing.md](testing.md)).
+Pinned by:
+
+- `packages/manager/test/claude-settings.test.js` (both files, every verdict) and `packages/manager/test/claude-machine.test.js` (the machine helper on an injected `execFn`);
+- the plugin matrix, `OMEGA_PLUGIN_E2E=1 npm test -- test/e2e/plugin.serial.test.js` from the repo root (root `npm test` skips it), which runs real Claude Code in a throwaway config folder and checks which copy each session loads ([testing.md](testing.md)).
 
 Once loaded, the plugin's hooks make the chain BINDING in that brand: the inject hook discovers every target the brand declares and asks for each one's skill plus this map as required reading, and the gate hook refuses a write under `targets/<t>/` or to `config/omega.json5` until the skill owning that surface has been invoked. Mechanics and the surface table: [the plugin README](../../agent-plugins/claude/README.md).
 

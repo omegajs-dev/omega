@@ -66,9 +66,8 @@ function isFrameworkScript(command, verb) {
  * @param {object} entry - A discoverTargets entry ({ name, dir, path, target, custom, projectType }).
  * @param {string} verb - The verb as typed ('deploy', 'firestore:set', '--build', ...).
  * @param {string[]} [forwarded] - Brand-level flags and args, handed to the script after `--`.
- * @param {object} [options]
- * @param {boolean} [options.dryRun] - The run is a dry run: a script that cannot
- *   honor the flag returns kind:'plan' instead of a command.
+ * @param {{ dryRun?: boolean, toBrandScript?: boolean }} [options] - A dry run (a script that cannot honor
+ *   it answers kind:'plan'); a brand-owned script hearing `forwarded` too (test's paths and filter).
  * @returns {{ kind: 'framework'|'custom'|'plan'|'skip'|'error', label?: string,
  *   command?: string, args?: string[], framework?: string, frameworkScript?: boolean, detail?: string }}
  */
@@ -103,20 +102,20 @@ function resolveTargetRun(entry, verb, forwarded = [], options = {}) {
     return { kind: 'plan', ...owner, frameworkScript, detail: `would run npm run ${script} in ${entry.dir}` };
   }
 
-  const args = ['run', script, ...(frameworkScript && forwarded.length ? ['--', ...forwarded] : [])];
+  const hears = frameworkScript || options.toBrandScript === true;
+  const args = ['run', script, ...(hears && forwarded.length ? ['--', ...forwarded] : [])];
   return { kind: framework ? 'framework' : 'custom', ...owner, frameworkScript, command: 'npm', args, label: `npm ${args.join(' ')}` };
 }
 
 /**
  * How the brand root runs a single-target command (`fanout: 'none'`) on the one
- * target `--target=` picked: the target framework's own CLI, through its bin by
- * path, in the target dir, with the argv exactly as typed (an alias included).
- *
+ * target `--target=` picked, or a fan-out verb past a target's brand-owned script
+ * (a custom-mode backend's framework suites): the target framework's own CLI,
+ * through its bin by path, in the target dir, with the argv exactly as given.
  * @param {object} entry - A discoverTargets entry ({ name, dir, path, target, custom }).
  * @param {string} verb - The verb as typed ('firestore:set', 'emulators', ...).
  * @param {string[]} argv - The whole argv the CLI receives, the verb included.
- * @param {object} [options]
- * @param {boolean} [options.dryRun] - The run is a dry run: return the plan, spawn nothing.
+ * @param {{ dryRun?: boolean }} [options] - A dry run: return the plan, spawn nothing.
  * @returns {{ kind: 'framework'|'plan'|'skip'|'error', label?: string, command?: string,
  *   args?: string[], framework?: string, detail?: string }}
  */

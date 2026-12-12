@@ -1,8 +1,8 @@
 /**
  * Standalone persona-seeding module: the single orchestration point for
  * populating an emulator with test accounts. Called by BOTH the test verb (its
- * once-per-run preparation, cli/utils/test-run.js) and the standalone emulator
- * command (emulator.js).
+ * once-per-run preparation, cli/utils/test-run.js, over its chosen scopes' hooks)
+ * and the standalone emulator command (emulator.js).
  *
  * The `test/_init.js` hooks load through devkit's one loader; a hook's
  * `accounts` are the extra personas seeded beside the framework's own.
@@ -12,6 +12,7 @@ const chalk = require('chalk').default;
 const testAccounts = require('./test-accounts.js');
 const { assertEmulator } = require('./emulator-admin.js');
 const { loadInitHooks, runInitSetups, InitHookError } = require('@omega.js/devkit/test/init-hooks');
+const { PACKAGE_ROOT } = require('../utils/package-root.js');
 
 /**
  * The extra accounts the loaded hooks declare, keyed on `id`: a hook's
@@ -37,16 +38,26 @@ function hookAccounts(hooks) {
 }
 
 /**
- * The backend's two test roots, in run order: the roots whose `_init.js`
- * hooks a run's seed and setups read.
+ * The backend's two test roots: the roots whose `_init.js` hooks the emulator
+ * verb's seed and the roster read. A test run reads only its chosen scopes'.
  * @param {string} projectDir - Firebase project directory (holds test/)
  * @returns {Array<{dir: string, label: string}>} The framework root, then the project's
  */
 function testRoots(projectDir) {
   return [
-    { dir: path.resolve(__dirname, '../../test'), label: 'framework' },
+    { dir: path.join(PACKAGE_ROOT, 'test'), label: 'framework' },
     { dir: path.join(projectDir, 'test'), label: 'project' },
   ];
+}
+
+/**
+ * Test roots in the one order every seed reads `_init.js` hooks in, testRoots'
+ * order: the framework's first, so a project persona of the same id wins.
+ * @param {Array<{dir: string, label: string}>} roots - Test roots, as a run chose them
+ * @returns {Array<{dir: string, label: string}>} The framework's root, then the rest in their order
+ */
+function frameworkFirst(roots) {
+  return [...roots.filter(({ label }) => label === 'framework'), ...roots.filter(({ label }) => label !== 'framework')];
 }
 
 // The accounts the last loadSeedAccounts() resolved, kept per project dir. A
@@ -197,4 +208,4 @@ async function seedProject({ admin, domain, config, projectDir }) {
   return seedOnce(hooks);
 }
 
-module.exports = { seed, seedProject, loadSeedAccounts, testRoots };
+module.exports = { seed, seedProject, loadSeedAccounts, testRoots, frameworkFirst };

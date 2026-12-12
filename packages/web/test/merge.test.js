@@ -9,7 +9,7 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 
-const { deepMerge } = require('../src/merge.js');
+const { deepMerge } = require('../dist/merge.js');
 
 describe('merge', () => {
   test('later keys win and absent keys survive', () => {

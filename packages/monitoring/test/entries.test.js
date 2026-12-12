@@ -7,7 +7,7 @@
  * require cache, not a stub.
  */
 const assert = require('node:assert/strict');
-const { describe, test, withEnv, silenceConsole } = require('@omega.js/devkit/test');
+const { describe, test, withEnv, silenceConsole, stubModule } = require('@omega.js/devkit/test');
 
 const node = require('../src/node.js');
 const main = require('../src/main.js');
@@ -22,13 +22,9 @@ function sentryModulesLoaded() {
 // bare Node process (no app, no ipc) would take the run down. Everything the
 // test asserts — the gates, the identity read, the tag — is the real code path.
 function withStubbedElectronSDK(t, entry, run) {
-  const stubbed = [];
-
-  for (const request of ['@sentry/electron/main', '@sentry/electron/renderer']) {
-    const file = require.resolve(request);
-    require.cache[file] = { id: file, filename: file, loaded: true, exports: { init: (options) => { stubbed.init = options; } } };
-    stubbed.push(file);
-  }
+  const stubbed = {};
+  const undos = ['@sentry/electron/main', '@sentry/electron/renderer']
+    .map((request) => stubModule(require.resolve(request), { init: (options) => { stubbed.init = options; } }));
 
   // A packaged production artifact: nothing kills reporting, and the process
   // names no environment, so the gates read the environment the BUILD baked
@@ -41,7 +37,7 @@ function withStubbedElectronSDK(t, entry, run) {
       return stubbed.init;
     } finally {
       entry.shutdown();
-      for (const file of stubbed) delete require.cache[file];
+      undos.forEach((undo) => undo());
     }
   });
 }

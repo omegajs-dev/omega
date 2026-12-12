@@ -23,55 +23,13 @@
  * production. The assertion is the buttons object.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { FORM_MANAGER_STUB } = require('./lib/client-stubs.js');
 
 const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
-
-const BUNDLE_DIR = mkTmp('omega-billing-actions-');
-const BUNDLE = path.join(BUNDLE_DIR, 'billing.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [BILLING_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        // The cancel form's manager is a class the section only CONSTRUCTS
-        // against a real #cancel-subscription-form (init(), which this suite
-        // never calls). Its published build is a hybrid ESM/CJS file whose
-        // `module.exports =` tail clobbers the harness bundle's own exports,
-        // so it stays a name here.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return { contents: 'export class FormManager {}' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 const PAYMENT_CONFIG = {
   currency: 'USD',
@@ -117,8 +75,6 @@ function makeClient() {
 
 /** Load the REAL section against one stub client, hand back its bindings state. */
 async function billingStateFor(account) {
-  await bundleOnce();
-
   const client = makeClient();
 
   globalThis.document = {
@@ -133,12 +89,7 @@ async function billingStateFor(account) {
     location: { pathname: '/dashboard/account', search: '', hash: '#billing' },
     history: { replaceState: () => {} },
   };
-  globalThis.__omegaClient = client;
-
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const billing = require(BUNDLE);
+  const billing = await loadModule(BILLING_ENTRY, { omega: client }, { stubs: FORM_MANAGER_STUB });
 
   await billing.loadData(account, PAYMENT_CONFIG);
 

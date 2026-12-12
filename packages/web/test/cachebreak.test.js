@@ -2,7 +2,7 @@
 // integration proof that BOTH dev and prod builds stamp local imgs.
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { cachebreakHtml } = require('../src/cachebreak-html.js');
+const { cachebreakHtml } = require('../dist/cachebreak-html.js');
 const { buildWith, miniData } = require('./lib/build.js');
 
 const STAMP = '1752000000000';

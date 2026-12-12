@@ -1,5 +1,5 @@
 // The fixture's application menu, an ES module: its default export adds one
-// top-level menu named for this folder, which suites/boot/integration-esm.test.js looks for.
+// top-level menu named for this folder, which test/boot/integration-esm.test.js looks for.
 import path from 'node:path';
 
 export default ({ menu }) => {

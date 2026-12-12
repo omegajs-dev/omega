@@ -20,7 +20,7 @@ const {
 } = require('@omega.js/web/test');
 const { execFileSync } = require('node:child_process');
 
-const deploy = require('../src/commands/deploy.js');
+const deploy = require('../dist/commands/deploy.js');
 
 /**
  * A brand root with a web target whose framework dep is LINKED, or REGISTRY

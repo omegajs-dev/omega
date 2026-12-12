@@ -1,6 +1,6 @@
 // @omega.js/backend self-test fixture config: shared sections top-level,
 // targets.backend presence = backend enabled. The fixture's test-only admin
-// keys are the harness's own (cli/commands/test.js), never config.
+// keys are the harness's own (FIXTURE_ENV in cli/commands/test-self.js), never config.
 {
   brand: {
     id: 'omega-backend-fixture',

@@ -7,10 +7,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
-const { applyRules } = require('../src/migrate/codemod.js');
-const { lintText } = require('../src/migrate/lint.js');
-const { setEnvironment } = require('@omega.js/config/environment');
-const { configureOmega } = require('../src/index.js');
+const { applyRules } = require('../dist/migrate/codemod.js');
+const { lintText } = require('../dist/migrate/lint.js');
+const { setEnvironment } = require('../dist/vendor/config/environment.js');
+const { configureOmega } = require('../dist/index.js');
 
 const MINI = path.join(__dirname, 'fixtures', 'mini-site');
 

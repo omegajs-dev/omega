@@ -18,44 +18,12 @@
  * re-reads the same storage object the previous one wrote.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, applyEnv } = require('@omega.js/web/test');
+const { describe, test, loadModule, applyEnv } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { get: _get, set: _set } = require('lodash');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const ENTRY = path.join(CORE_DIR, 'js', 'libs', 'tracking-consent.js');
-
-const BUNDLE_DIR = mkTmp('omega-tracking-consent-');
-const BUNDLE = path.join(BUNDLE_DIR, 'tracking-consent.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 /**
  * One page load in one region, over a storage object the caller keeps between
@@ -63,13 +31,11 @@ function bundleOnce() {
  * until the case `t` ends.
  */
 async function pageLoad(t, { timeZone, storage = {} } = {}) {
-  await bundleOnce();
-
   t.after(applyEnv({ TZ: timeZone || 'America/New_York' }));
 
   // Lodash-pathed exactly like @omega.js/client's Storage, so a nested path
   // behaves the way it does in a browser.
-  globalThis.__omegaClient = {
+  const omega = {
     storage: {
       get: (keyPath, defaultValue) => _get(storage, keyPath, defaultValue),
       set: (keyPath, value) => _set(storage, keyPath, value),
@@ -77,9 +43,7 @@ async function pageLoad(t, { timeZone, storage = {} } = {}) {
     },
   };
 
-  delete require.cache[require.resolve(BUNDLE)];
-
-  return { module: require(BUNDLE), storage };
+  return { module: await loadModule(ENTRY, { omega }), storage };
 }
 
 describe('tracking-consent', () => {

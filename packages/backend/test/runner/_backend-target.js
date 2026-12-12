@@ -9,8 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const JSON5 = require('json5');
-const { stripVTControlCharacters } = require('node:util');
-const { start, mkTmp, writeTree, LANE_ENV } = require('@omega.js/backend/test');
+const { writeLinkedTree, verbEnv, startTestVerb, runTestVerb } = require('@omega.js/backend/test');
 const { resolvePorts, portsToEnv, CLASSIC_PORTS } = require('@omega.js/backend/config');
 const { emulatorHostsEnv } = require('../../dist/cli/utils/emulator-hosts.js');
 
@@ -23,12 +22,8 @@ const CLI_RUN = path.join(BACKEND, 'dist', 'cli', 'run.js');
 // The emulators a config `ports` section pins.
 const EMULATORS = ['auth', 'functions', 'firestore', 'database', 'hosting', 'storage', 'pubsub', 'ui'];
 
-// What a verb child must not inherit: a runner's context, a CI flag, a run mode, a brand walk's channels, an outer run's emulator.
-const DROPPED_ENV = [
-  'CI', 'GITHUB_ACTIONS', 'ENVIRONMENT', 'OMEGA_ENVIRONMENT', 'TEST_EXTENDED_MODE', LANE_ENV, 'WORKKIT_TEST_NO_MATCH',
-  ...Object.keys(emulatorHostsEnv({})), 'GCLOUD_PROJECT', 'GOOGLE_CLOUD_PROJECT', 'FIREBASE_CONFIG',
-];
-const DROPPED_PREFIXES = ['NODE_TEST', 'OMEGA_TEST'];
+// What a backend verb child must not inherit besides verbEnv's drops: an outer run's emulator.
+const DROPPED_ENV = [...Object.keys(emulatorHostsEnv({})), 'GCLOUD_PROJECT', 'GOOGLE_CLOUD_PROJECT', 'FIREBASE_CONFIG'];
 
 // An OMEGA_<NAME>_PORT var, the block a boot publishes into its process.
 const PORT_VAR = /^OMEGA_[A-Z0-9]+_PORT$/;
@@ -87,38 +82,28 @@ function backendTarget(files = {}, { custom = false, ports = null } = {}) {
     'firestore.indexes.json': fixture('firestore.indexes.json'),
     'storage.rules': fixture('storage.rules'),
   };
-  const dir = writeTree({
+  return writeLinkedTree({
     ...firebaseFiles,
     'config/omega.json5': targetConfig(projectId, custom ? { type: 'backend', projectType: 'custom' } : { type: 'backend' }, ports),
     'package.json': JSON.stringify({ name: 'runner-fixture-backend', private: true, dependencies: { '@omega.js/backend': '*', ...peerDependencies } }),
     '.env': `OMEGA_ADMIN_KEY="runner-admin-key"\nOMEGA_WEBHOOK_KEY="runner-webhook-key"\nOMEGA_NAMESPACE="${crypto.randomUUID()}"\nUNSUBSCRIBE_HMAC_KEY="runner-hmac-key"\n`,
     'src/index.js': fixture(path.join('src', 'index.js')),
     ...files,
-  }, 'omega-backend-target-');
-  const links = {
+  }, 'omega-backend-target-', {
     '@omega.js/backend': BACKEND,
     'firebase-admin': path.join(REPO_ROOT, 'node_modules', 'firebase-admin'),
     'firebase-functions': path.join(REPO_ROOT, 'node_modules', 'firebase-functions'),
-  };
-  for (const [name, target] of Object.entries(links)) {
-    fs.mkdirSync(path.dirname(path.join(dir, 'node_modules', name)), { recursive: true });
-    fs.symlinkSync(target, path.join(dir, 'node_modules', name), 'dir');
-  }
-  return dir;
+  });
 }
 
 /**
- * This process's env for a verb child, without DROPPED_ENV, the runner and test
- * prefixes and any emulator port, on a scratch machine home and the dist as
- * built, plus `extra`.
+ * verbEnv's env for a verb child, also without DROPPED_ENV and any emulator port,
+ * on the dist as built, plus `extra`.
  * @param {object} [extra] - Vars set over the rest
  * @returns {object}
  */
 function childEnv(extra = {}) {
-  const kept = Object.entries(process.env).filter(([key]) => !DROPPED_ENV.includes(key)
-    && !DROPPED_PREFIXES.some((prefix) => key.startsWith(prefix))
-    && !PORT_VAR.test(key));
-  return { ...Object.fromEntries(kept), OMEGA_HOME: mkTmp('omega-runner-home-'), OMEGA_SKIP_FRESHNESS: '1', ...extra };
+  return verbEnv({ OMEGA_SKIP_FRESHNESS: '1', ...extra }, (key) => DROPPED_ENV.includes(key) || PORT_VAR.test(key));
 }
 
 /**
@@ -136,28 +121,25 @@ function portEnvNow(ports = {}) {
 }
 
 /**
- * Start `omega test <args>` in `dir`, leading its own process group, so a
- * deadline ends the verb and all it started.
+ * Start `omega test <args>` in `dir` through startTestVerb, on childEnv's env.
  * @param {string} dir - The target
  * @param {string[]} args - The verb's arguments after `test`
  * @param {{env?: object, deadline: number, cli?: string}} options - Vars over childEnv's, the run's deadline, and the CLI file run (this package's own by default)
  * @returns {object} The kit's started child
  */
 function startVerb(dir, args, { env = {}, deadline, cli = CLI_RUN }) {
-  return start(process.execPath, [cli, 'test', ...args], { cwd: dir, env: childEnv(env), detached: true, deadline });
+  return startTestVerb(cli, dir, args, { env: childEnv(env), deadline });
 }
 
 /**
- * Run `omega test <args>` in `dir` to its end.
+ * Run `omega test <args>` in `dir` to its end through runTestVerb, on childEnv's env.
  * @param {string} dir - The target
  * @param {string[]} args - The verb's arguments after `test`
  * @param {{env?: object, deadline: number, cli?: string}} options - Vars over childEnv's, the run's deadline, and the CLI file run
  * @returns {Promise<{status: number|null, pid: number, output: string, timedOut: boolean}>}
  */
-async function runVerb(dir, args, options) {
-  const verb = startVerb(dir, args, options);
-  const { status, timedOut } = await verb.done;
-  return { status, pid: verb.pid, output: stripVTControlCharacters(verb.output()), timedOut };
+function runVerb(dir, args, { env = {}, deadline, cli = CLI_RUN }) {
+  return runTestVerb(cli, dir, args, { env: childEnv(env), deadline });
 }
 
 module.exports = { backendTarget, freePins, startVerb, runVerb, childEnv, portEnvNow, MARK_SUITE };

@@ -16,31 +16,13 @@
  * consent-banner.test.js set.
  */
 const assert = require('node:assert/strict');
-const { describe, test, after, mkTmp } = require('@omega.js/web/test');
+const { describe, test, after, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { CORE_DIR } = require('./lib/web-target.js');
 
 const ENTRY = path.join(CORE_DIR, 'js', 'libs', 'alert-dismiss.js');
 const BODY_INCLUDE = path.join(CORE_DIR, '_includes', 'core', 'body.html');
-
-const BUNDLE_DIR = mkTmp('omega-alert-dismiss-');
-const BUNDLE = path.join(BUNDLE_DIR, 'alert-dismiss.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-  });
-
-  return building;
-}
 
 /** The minimum element the handler walks: classes, a parent chain, `hidden`. */
 function makeElement(tagName, className = '') {
@@ -117,13 +99,10 @@ function makeDocument() {
 
 /** Arm the real handler over one fresh document. */
 async function boot() {
-  await bundleOnce();
-
   const doc = makeDocument();
   globalThis.document = doc;
 
-  delete require.cache[require.resolve(BUNDLE)];
-  require(BUNDLE).setupAlertDismiss();
+  (await loadModule(ENTRY)).setupAlertDismiss();
 
   return doc;
 }

@@ -49,11 +49,10 @@ const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
 const { resolveServiceAccountPath, SECRETS_DIR } = require('@omega.js/devkit/service-account');
 const { compileFirestoreRules, COMPILED_RULES_FILE, BRAND_RULES_FILE } = require('./compile-rules');
 const { isCustomProject } = require('./project-type');
-
-// The framework's pinned Cloud Functions runtime — the engines fallback when
-// a target manifest carries none (never the ambient node: staging must produce
+// The framework's manifest: its pinned Cloud Functions runtime is the engines fallback
+// when a target manifest carries none (never the ambient node: staging must produce
 // the same artifact under any shell)
-const frameworkPackage = require('../../../package.json');
+const { PACKAGE_JSON, TEMPLATES_DIR } = require('../../utils/package-root.js');
 
 // dist/ entries that survive a re-stage (runtime artifacts, never authored)
 const PRESERVE = [/^node_modules$/, /\.log$/];
@@ -61,7 +60,7 @@ const PRESERVE = [/^node_modules$/, /\.log$/];
 const CONFIG_BANNER = '// Staged by `omega build` (brand+local config layers flattened for the runtime\n'
   + '// and the deploy upload boundary). GENERATED — edit the brand/local omega.json5.\n';
 
-const PUBLIC_TEMPLATE_DIR = path.resolve(__dirname, '../../../templates/public');
+const PUBLIC_TEMPLATE_DIR = path.join(TEMPLATES_DIR, 'public');
 
 // Firebase's own .env reader decodes \n \r \t \v \\ \' \" inside double quotes where
 // dotenv decodes only \n and \r, so a value with a backslash before one of those (or
@@ -139,8 +138,8 @@ function stageFunctions(options) {
   // CLI it is running from — and then died on the missing omega.json5, leaving
   // the CLI unbootable ([#308](https://github.com/Omega-JS-Stack/omega/issues/308)).
   // Refuse BEFORE the wipe: there is no target here to stage.
-  if (targetPackage.name === frameworkPackage.name) {
-    throw new Error(`Refusing to stage ${projectDir}: that is the ${frameworkPackage.name} framework package itself, not a backend target. Its dist/ is build output of \`npm run prepare\`, never a stage target. Run omega commands from a backend TARGET root (the directory with src/ and config/omega.json5).`);
+  if (targetPackage.name === PACKAGE_JSON.name) {
+    throw new Error(`Refusing to stage ${projectDir}: that is the ${PACKAGE_JSON.name} framework package itself, not a backend target. Its dist/ is build output of \`npm run prepare\`, never a stage target. Run omega commands from a backend TARGET root (the directory with src/ and config/omega.json5).`);
   }
 
   // ─── Wipe previous stage (preserve runtime artifacts) ─────────────────────
@@ -194,7 +193,7 @@ function stageFunctions(options) {
     // UNLICENSED when a manifest states none.
     license: targetPackage.license || 'UNLICENSED',
     main: 'index.js',
-    engines: targetPackage.engines || { node: String(parseInt(frameworkPackage.omega.functionsRuntime, 10)) },
+    engines: targetPackage.engines || { node: String(parseInt(PACKAGE_JSON.omega.functionsRuntime, 10)) },
     dependencies,
   };
   writeJson(path.join(distDir, 'package.json'), manifest);

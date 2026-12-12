@@ -16,11 +16,11 @@ const assert = require('node:assert/strict');
 const { describe, test, after, mkTmp } = require('@omega.js/web/test');
 const sass = require('sass');
 
-const { collectLayered, resolveThemeLayers } = require('../src/layers.js');
-const { consumerPaths } = require('../src/consumer.js');
-const { resolveAssetThemeLayers } = require('../src/commands/dev.js');
-const { buildAssets, firstPaintFontFaces, layeredFileImporter, sectionsImporter } = require('../src/assets.js');
-const { checkThemeVocabulary } = require('../src/theme-vocabulary.js');
+const { collectLayered, resolveThemeLayers } = require('../dist/layers.js');
+const { consumerPaths } = require('../dist/consumer.js');
+const { resolveAssetThemeLayers } = require('../dist/commands/dev.js');
+const { buildAssets, firstPaintFontFaces, layeredFileImporter, sectionsImporter } = require('../dist/assets.js');
+const { checkThemeVocabulary } = require('../dist/theme-vocabulary.js');
 const { buildWith: sharedBuildWith, miniData, MINI } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 

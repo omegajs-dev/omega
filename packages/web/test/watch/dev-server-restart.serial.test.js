@@ -21,10 +21,10 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
-const { resolvePorts } = require('@omega.js/config');
+const { resolvePorts } = require('../../dist/vendor/config/index.js');
 
-const { configureOmega } = require('../../src/index.js');
-const { registerTemplateWatchTargets, devServerOptions } = require('../../src/commands/dev.js');
+const { configureOmega } = require('../../dist/index.js');
+const { registerTemplateWatchTargets, devServerOptions } = require('../../dist/commands/dev.js');
 
 // A rebuild is chokidar's write-settle window plus one build of this (tiny)
 // fixture; the deadline is the point at which "the edit never landed" is the

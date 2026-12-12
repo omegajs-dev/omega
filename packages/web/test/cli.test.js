@@ -10,11 +10,11 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
-const { loadInitHooks } = require('@omega.js/devkit/test/init-hooks');
+const { loadInitHooks } = require('../dist/vendor/devkit/test/init-hooks.js');
 
-const Main = require('../src/cli.js');
-const { scaffoldDefaults, FILE_MAP, NODE_VERSION } = require('../src/scaffold.js');
-const { loadConfig } = require('@omega.js/config');
+const Main = require('../dist/cli.js');
+const { scaffoldDefaults, FILE_MAP, NODE_VERSION } = require('../dist/scaffold.js');
+const { loadConfig } = require('../dist/vendor/config/index.js');
 
 const { WEB } = require('./lib/web-target.js');
 const quiet = { log() {}, warn() {}, error() {} };
@@ -25,8 +25,8 @@ function tmpConsumer() {
 
 describe('cli', () => {
   test('the value-LESS flags are declared, so none of them eats the next token (#920)', () => {
-    const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
-    const { parseArgv } = require('@omega.js/devkit/argv');
+    const { BOOLEAN_FLAGS } = require('../dist/cli-run.js');
+    const { parseArgv } = require('../dist/vendor/devkit/argv.js');
     const parse = (args) => parseArgv(args, { booleans: BOOLEAN_FLAGS });
 
     for (const flag of ['dry-run', 'major', 'force-fresh', 'https']) {
@@ -49,10 +49,10 @@ describe('cli', () => {
   });
 
   test('update: --dry-run reaches devkit runUpdate as dryRun, and a bare run installs', async () => {
-    const devkitUpdate = require('@omega.js/devkit/update');
-    const { BOOLEAN_FLAGS } = require('../src/cli-run.js');
-    const { parseArgv } = require('@omega.js/devkit/argv');
-    const commandFile = require.resolve('../src/commands/update.js');
+    const devkitUpdate = require('../dist/vendor/devkit/update.js');
+    const { BOOLEAN_FLAGS } = require('../dist/cli-run.js');
+    const { parseArgv } = require('../dist/vendor/devkit/argv.js');
+    const commandFile = require.resolve('../dist/commands/update.js');
 
     // The command destructures runUpdate at load, so the stub lands before a fresh require
     async function run(args) {

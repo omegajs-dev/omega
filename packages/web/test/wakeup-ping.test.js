@@ -19,64 +19,20 @@
  * (pricing-switch-cta.test.js, checkout-paint.test.js).
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 
 const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
 const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
 
-
-const BUNDLE_DIR = mkTmp('omega-wakeup-ping-');
-
-const bundles = new Map();
-
-// One bundle per entry, cached: several tests boot the same page.
-function bundleOnce(entry) {
-  if (!bundles.has(entry)) {
-    const outfile = path.join(BUNDLE_DIR, `${bundles.size}.cjs`);
-
-    bundles.set(entry, esbuild.build({
-      entryPoints: [entry],
-      outfile,
-      bundle: true,
-      format: 'cjs',
-      platform: 'browser',
-      plugins: [{
-        name: 'harness-aliases',
-        setup(build) {
-          build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-            return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-          });
-          build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-            return { path: 'client', namespace: 'omega-client-stub' };
-          });
-          build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-            return { contents: 'export default globalThis.__omegaClient;' };
-          });
-          // FormManager is a whole state machine over a real form; nothing here
-          // submits one.
-          build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-            return { path: 'form-manager', namespace: 'omega-form-stub' };
-          });
-          build.onLoad({ filter: /.*/, namespace: 'omega-form-stub' }, () => {
-            return { contents: 'export class FormManager { constructor() {} on() { return this; } addGate() { return this; } resolveGate() { return this; } ready() {} setData() {} getData() { return {}; } setDirty() {} showSuccess() {} }' };
-          });
-          build.onResolve({ filter: /^@omega\.js\/client\/modules\/analytics\.js$/ }, () => {
-            return { path: 'analytics', namespace: 'omega-analytics-stub' };
-          });
-          build.onLoad({ filter: /.*/, namespace: 'omega-analytics-stub' }, () => {
-            return { contents: 'export const analytics = { transports: { browser: {} }, createConsentGate: () => () => true, configure: () => {}, event: () => {} };' };
-          });
-        },
-      }],
-    }).then(() => outfile));
-  }
-
-  return bundles.get(entry);
-}
+const STUBS = {
+  // FormManager is a whole state machine over a real form; nothing here
+  // submits one.
+  '@omega.js/client/modules/form-manager.js': 'export class FormManager { constructor() {} on() { return this; } addGate() { return this; } resolveGate() { return this; } ready() {} setData() {} getData() { return {}; } setDirty() {} showSuccess() {} }',
+  '@omega.js/client/modules/analytics.js': 'export const analytics = { transports: { browser: {} }, createConsentGate: () => () => true, configure: () => {}, event: () => {} };',
+};
 
 /**
  * A document for a page that only has to boot far enough to have pinged.
@@ -136,8 +92,6 @@ function makeDocument(found = false, present = []) {
  *   omega stub, so a caller can drive whatever the page wired onto it.
  */
 async function bootPage(entry, { found = false, present = [] } = {}) {
-  const bundle = await bundleOnce(entry);
-
   const requests = [];
 
   globalThis.window = {
@@ -169,10 +123,7 @@ async function bootPage(entry, { found = false, present = [] } = {}) {
     },
   };
 
-  globalThis.__omegaClient = omega;
-
-  delete require.cache[require.resolve(bundle)];
-  const page = require(bundle);
+  const page = await loadModule(entry, { omega }, { stubs: STUBS });
 
   // The page runs on its own clock from here; a boot that throws behind the
   // ping is another suite's subject.
@@ -256,7 +207,6 @@ describe('wakeup-ping', () => {
     // ping: a passive visitor scrolling past would warm a function they are never
     // going to POST to. The focus is the intent.
     const entry = path.join(BASE_THEME, '_sections', 'marketing', 'newsletter-cta', 'section.js');
-    const bundle = await bundleOnce(entry);
 
     const requests = [];
     const listeners = {};
@@ -271,8 +221,6 @@ describe('wakeup-ping', () => {
       request: async (url, options = {}) => { requests.push({ url, options }); return {}; },
       sentry: { captureException: () => {} },
     };
-    globalThis.__omegaClient = omega;
-
     const $form = {
       addEventListener: (event, handler) => { (listeners[event] ||= []).push(handler); },
       querySelector: () => null,
@@ -280,8 +228,7 @@ describe('wakeup-ping', () => {
       reset: () => {},
     };
 
-    delete require.cache[require.resolve(bundle)];
-    require(bundle).default({ querySelector: () => $form }, { omega, options: {} });
+    (await loadModule(entry, { omega }, { stubs: STUBS })).default({ querySelector: () => $form }, { omega, options: {} });
 
     assert.deepStrictEqual(requests, [], 'nothing is warmed for a visitor who only scrolled past');
 

@@ -2,6 +2,7 @@ const BaseTest = require('./base-test');
 const jetpack = require('fs-jetpack');
 const path = require('path');
 const chalk = require('chalk').default;
+const { TEMPLATES_DIR } = require('../../../utils/package-root.js');
 
 class RemoteconfigTemplateFileTest extends BaseTest {
   getName() {
@@ -23,7 +24,7 @@ class RemoteconfigTemplateFileTest extends BaseTest {
 
     if (!exists) {
       console.log(chalk.yellow(`Writing new ${name} file...`));
-      jetpack.write(filePath, jetpack.read(path.resolve(`${__dirname}/../../../../templates/${name}`)));
+      jetpack.write(filePath, jetpack.read(path.join(TEMPLATES_DIR, name)));
       contents = jetpack.read(filePath) || '';
     }
   }

@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/web/test');
 const { webTarget, WEB, RETIRED_KEY_CONFIG } = require('./lib/web-target.js');
 
-const build = require('../src/commands/build.js');
+const build = require('../dist/commands/build.js');
 
 // A temp web target whose config carries ONE retired key: the rest of the tree is
 // a valid target, so nothing but that finding can fail the build. `extraFiles` are written over these.

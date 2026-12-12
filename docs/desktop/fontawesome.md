@@ -96,12 +96,12 @@ own **prod dependency** so the set ships inside the asar.
 
 ## Testing
 
-- `src/test/suites/main/fontawesome.test.js` — resolution, aliases (via the
+- `test/main/fontawesome.test.js`: resolution, aliases (via the
   metadata map), sanitization (traversal attempts), caching, IPC round-trip,
   the `overflow="visible"` serve attribute, and the cp111 root chain
   (`OMEGA_FONTAWESOME_ROOT` wins, free set falls through for icons and
   metadata the brand set lacks).
-- `src/test/suites/renderer/fontawesome.test.js` — the real-DOM proof of
+- `test/renderer/fontawesome.test.js`: the real-DOM proof of
   the SHARED icon-renderer: inserted `<i>` elements get SVGs on the live
   DOM, class changes re-render in place and class removal clears (cp112),
   modifier classes are never mistaken for names, Pro family/weight classes

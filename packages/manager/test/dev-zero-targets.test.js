@@ -6,7 +6,7 @@
  * stubbed before dev.js loads, so nothing real can boot.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole, stubModule } = require('@omega.js/devkit/test');
 const { setTimeout: delay } = require('node:timers/promises');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -30,15 +30,9 @@ const { CONSOLE_METHODS, calls } = require('./lib/onboard-seams.js');
 /** The target folders a leg was started in, since `from`. */
 const legsSince = (from) => calls.slice(from).filter((call) => call.kind === 'dev').map((call) => path.basename(call.cwd));
 
-/** Put `exports` in the require cache as the module `request` resolves to. */
-function stubModule(request, exports) {
-  const resolved = require.resolve(request);
-  require.cache[resolved] = { id: resolved, filename: resolved, path: path.dirname(resolved), loaded: true, exports };
-}
-
-stubModule('../src/manage.js', { runManage: async () => ({ hasErrors: false, results: {}, brand: {} }) });
+stubModule(require.resolve('../src/manage.js'), { runManage: async () => ({ hasErrors: false, results: {}, brand: {} }) });
 // A registry-shaped brand with every dist fresh: no sweep heal, no monorepo watch
-stubModule('@omega.js/devkit/local', {
+stubModule(require.resolve('@omega.js/devkit/local'), {
   ...require('@omega.js/devkit/local'),
   freshnessSweep: () => ({ checked: [], healed: [], staleLinked: [], healFailed: [], failed: [] }),
   resolveLinkedMonorepo: () => null,

@@ -1,6 +1,6 @@
 /**
  * Unit pins for the journey harness: the JourneyRun shape, its pure helpers, and
- * startServer's ready/fail scan on a plain node child. The stages themselves are the root `test:journey` lane, a real
+ * startServer's ready/fail scan on a plain node child. The stages themselves are the root test/e2e/journey.serial.test.js, a real
  * outside-monorepo brand birth, and are exercised there, not here.
  */
 const assert = require('node:assert/strict');

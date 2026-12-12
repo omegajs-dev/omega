@@ -257,6 +257,39 @@ describe('vendor', () => {
     assert.deepStrictEqual(require(path.join(root, 'dist', 'a.js')), { name: 'stand-in', version: '9.9.9' });
   });
 
+  test("a shipped test/ folder's dist/vendor requires seed the vendoring nothing in dist reaches", (t) => {
+    const root = makeFixture('vendor-test-seeds', {
+      packageJSON: { name: 'fixture-test-seeds', version: '1.0.0', files: ['dist/', 'test/'], dependencies: HOST_DEPS },
+      files: {
+        'dist/untouched.js': `module.exports = 42;`,
+        'test/build/x.test.js': `module.exports = require('../../dist/vendor/devkit/test/with-env.js');`,
+        'test/a/b/y.test.js': `module.exports = require('../../../dist/vendor/devkit/test/dashed-files');`,
+      },
+    });
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    vendorDevkit({ cwd: root });
+
+    assert.strictEqual(typeof require(path.join(root, 'test', 'build', 'x.test.js')).withEnv, 'function');
+    assert.strictEqual(fs.existsSync(path.join(root, 'dist', 'vendor', 'devkit', 'test', 'after-settle.js')), true);
+    assert.strictEqual(typeof require(path.join(root, 'test', 'a', 'b', 'y.test.js')), 'object');
+  });
+
+  test('a test/ folder the package does not ship seeds nothing', (t) => {
+    const root = makeFixture('vendor-test-unshipped', {
+      packageJSON: { name: 'fixture-test-unshipped', version: '1.0.0', files: ['dist/'], dependencies: HOST_DEPS },
+      files: {
+        'dist/untouched.js': `module.exports = 42;`,
+        'test/x.test.js': `module.exports = require('../dist/vendor/devkit/test/with-env.js');`,
+      },
+    });
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    vendorDevkit({ cwd: root });
+
+    assert.strictEqual(fs.existsSync(path.join(root, 'dist', 'vendor')), false);
+  });
+
   test('is idempotent: running twice leaves dist identical, dist/vendor included (#393)', (t) => {
     // The real case: the after-hook run standalone (node -e
     // "require('@omega.js/devkit/vendor')()") against an ALREADY-prepared dist.

@@ -10,14 +10,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, applyEnv, captureConsole, escapeRegex } = require('@omega.js/web/test');
-const { withoutCI } = require('@omega.js/devkit/test/without-ci');
+const { describe, test, mkTmp, applyEnv, captureConsole, escapeRegex, stubModule } = require('@omega.js/web/test');
+const { withoutCI } = require('../dist/vendor/devkit/test/without-ci.js');
 const { webTarget } = require('./lib/web-target.js');
 
-const { translateSite } = require('../src/translate/index.js');
-const translateCommand = require('../src/commands/translate.js');
-const { scaffoldDefaults } = require('../src/scaffold.js');
-const { hashKey, CONTROL } = require('@omega.js/devkit/translate');
+const { translateSite } = require('../dist/translate/index.js');
+const translateCommand = require('../dist/commands/translate.js');
+const { scaffoldDefaults } = require('../dist/scaffold.js');
+const { hashKey, CONTROL } = require('../dist/vendor/devkit/translate/index.js');
 
 // This file is about the PROVIDER pass. The framework's own default pages ride
 // a second, PACKAGED cache (#621) that would otherwise put copies under
@@ -514,13 +514,9 @@ describe('translate', () => {
     }, 'omega-wtr-'));
 
     // The default provider's SDK, stubbed so a call is counted and fails, never reaching the service
-    const sdkPath = require.resolve('@anthropic-ai/claude-agent-sdk', { paths: [path.dirname(require.resolve('@omega.js/devkit/translate'))] });
+    const sdkPath = require.resolve('@anthropic-ai/claude-agent-sdk', { paths: [path.dirname(require.resolve('../dist/vendor/devkit/translate/index.js'))] });
     let sdkCalls = 0;
-    require.cache[sdkPath] = {
-      id: sdkPath, filename: sdkPath, loaded: true,
-      exports: { query: () => (async function* () { sdkCalls++; yield { type: 'result', subtype: 'error_during_execution', result: 'a runner must never call the provider' }; })() },
-    };
-    t.after(() => { delete require.cache[sdkPath]; });
+    t.after(stubModule(sdkPath, { query: () => (async function* () { sdkCalls++; yield { type: 'result', subtype: 'error_during_execution', result: 'a runner must never call the provider' }; })() }));
     t.after(applyEnv({ CI: 'true' }));
     const captured = captureConsole(t, ['warn']);
     t.mock.method(process, 'exit', (code) => { throw new Error(`the command exited ${code}`); });
@@ -710,7 +706,7 @@ describe('translate', () => {
   });
 
   test('updateSitemap: a loc with query-string ampersands stays valid XML, and an unproduced prefixed entry is dropped with a warning', () => {
-    const { updateSitemap } = require('../src/translate/sitemap.js');
+    const { updateSitemap } = require('../dist/translate/sitemap.js');
     const root = mkTmp('omega-sitemap-');
     const sitemapFile = path.join(root, 'sitemap.xml');
     fs.writeFileSync(sitemapFile, [

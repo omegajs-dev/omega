@@ -1,12 +1,9 @@
 /**
- * The dispatch lane's run follower
- * ([#873](https://github.com/Omega-JS-Stack/omega/issues/873)).
- *
- * The dispatch used to BE the verb's answer: it printed the runs page and
- * exited 0 while the run it started went red minutes later. Now the ONE devkit
- * follower (`@omega.js/devkit/deploy-follow`) is called with the repo and
- * workflow the dispatch used, and its verdict is the verb's exit code. The
- * follower's own behavior is pinned in devkit's `test/deploy-follow.test.js`.
+ * The dispatch lane's run follower: the ONE devkit follower
+ * (`@omega.js/devkit/deploy-follow`) is called with the repo and workflow the
+ * dispatch used, and its verdict is the verb's exit code, so a run that goes
+ * red after the dispatch fails the verb. The follower's own behavior is pinned
+ * in devkit's `test/deploy-follow.test.js`.
  *
  * Offline by construction: the dispatch, the scaffold, the precheck and the
  * token read are all swapped for stubs, so nothing here touches git, `gh` or
@@ -16,20 +13,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const {
-  describe, test, mkTmp, captureConsole,
+  describe, test, mkTmp, captureConsole, assertStubsLoaded,
 } = require('@omega.js/web/test');
 
-const DEPLOY = require.resolve('../src/commands/deploy.js');
+const DEPLOY = require.resolve('../dist/commands/deploy.js');
 
-const devkitDeploy = require('@omega.js/devkit/deploy');
-const devkitFollow = require('@omega.js/devkit/deploy-follow');
-const devkitRecord = require('@omega.js/devkit/deploy-record');
-const attachLogFile = require('@omega.js/devkit/attach-log-file');
-const { withoutCI } = require('@omega.js/devkit/test/without-ci');
-const ensureTargetLib = require('../src/commands/lib/ensure-target.js');
-const deployPrecheckLib = require('../src/commands/lib/deploy-precheck.js');
+const devkitDeploy = require('../dist/vendor/devkit/deploy.js');
+const devkitFollow = require('../dist/vendor/devkit/deploy-follow.js');
+const devkitRecord = require('../dist/vendor/devkit/deploy-record.js');
+const attachLogFile = require('../dist/vendor/devkit/attach-log-file.js');
+const { withoutCI } = require('../dist/vendor/devkit/test/without-ci.js');
+const ensureTargetLib = require('../dist/commands/lib/ensure-target.js');
+const deployPrecheckLib = require('../dist/commands/lib/deploy-precheck.js');
 
-// The dispatch a stub stands in for: accepted, on the ONE lane (#915).
+// The dispatch a stub stands in for: accepted, on the ONE lane.
 const DISPATCHED = {
   plan: { method: 'POST', url: 'https://api.github.com/x', body: {}, runsUrl: 'https://github.com/Acme-Org/acme-omega/actions' },
   dispatched: true,
@@ -38,8 +35,8 @@ const DISPATCHED = {
 
 /**
  * The executor's answer for one run, the sha included. That field is part of
- * the shape (#902): the verb labels the dispatch with it and holds the followed
- * run's head to it, so a stub that dropped it hid both.
+ * the shape: the verb labels the dispatch with it and holds the followed run's
+ * head to it, so a stub that dropped it hid both.
  *
  * @param {object} [args] - What the verb asked the executor for.
  * @returns {object} The dispatch answer.
@@ -94,6 +91,9 @@ async function runDeploy(t, follower, options = {}) {
       return follower(args);
     }],
   ];
+
+  assertStubsLoaded(DEPLOY, patched.map(([module]) => module));
+
   const restore = patched.map(([module, key]) => [module, key, module[key]]);
   for (const [module, key, value] of patched) module[key] = value;
 

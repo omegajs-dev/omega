@@ -22,7 +22,7 @@ const {
   describe, test, after, mkTmp,
 } = require('@omega.js/web/test');
 
-const { buildAssets } = require('../src/assets.js');
+const { buildAssets } = require('../dist/assets.js');
 const { MINI } = require('./lib/build.js');
 const { WEB, CORE_DIR, THEMES_DIR, BASE_THEME, CLIENT_ENTRY } = require('./lib/web-target.js');
 

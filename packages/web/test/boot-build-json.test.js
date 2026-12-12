@@ -12,53 +12,21 @@
  * behind its bundler aliases, with the instance stubbed at its boundary.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
 const { WEB } = require('./lib/web-target.js');
 
 const RUNTIME = path.join(WEB, 'runtime', 'boot.js');
-const BUNDLE_DIR = mkTmp('omega-boot-build-json-');
 
-let bundled = null;
-
-// The boot runtime, bundled once: the instance is the stub every assertion
-// reads, and the icon transport is a fetcher with nothing to say here.
-function bundleOnce() {
-  if (!bundled) {
-    const outfile = path.join(BUNDLE_DIR, 'boot.cjs');
-
-    bundled = esbuild.build({
-      entryPoints: [RUNTIME],
-      outfile,
-      bundle: true,
-      format: 'cjs',
-      platform: 'browser',
-      plugins: [{
-        name: 'harness-aliases',
-        setup(build) {
-          build.onResolve({ filter: /^\.\/omega\.js$/ }, () => ({ path: 'omega', namespace: 'omega-instance-stub' }));
-          build.onLoad({ filter: /.*/, namespace: 'omega-instance-stub' }, () => ({
-            contents: 'export default globalThis.__omegaInstance;',
-          }));
-          // The dev palette is a development-only dynamic import; a run with no
-          // bake reads as development, so it is answered rather than left to
-          // fail loudly into the log.
-          build.onResolve({ filter: /^__main_assets__\// }, () => ({ path: 'dev', namespace: 'omega-dev-stub' }));
-          build.onLoad({ filter: /.*/, namespace: 'omega-dev-stub' }, () => ({
-            contents: 'export default () => {};',
-          }));
-          build.onResolve({ filter: /\/icons\.js$/ }, () => ({ path: 'icons', namespace: 'omega-icons-stub' }));
-          build.onLoad({ filter: /.*/, namespace: 'omega-icons-stub' }, () => ({
-            contents: 'export const createIconResolver = () => () => null;',
-          }));
-        },
-      }],
-    }).then(() => outfile);
-  }
-
-  return bundled;
-}
+// The instance is the stub every assertion reads, and the icon transport is a
+// fetcher with nothing to say here.
+const STUBS = {
+  './omega.js': 'export default globalThis.__omegaInstance;',
+  // The dev palette is a development-only dynamic import; a run with no bake
+  // reads as development, so it is answered rather than left to fail loudly.
+  '__main_assets__/js/libs/dev.js': 'export default () => {};',
+  './icons.js': 'export const createIconResolver = () => () => null;',
+};
 
 /**
  * Boot the real runtime against a page that baked `buildJson`.
@@ -66,7 +34,6 @@ function bundleOnce() {
  * @returns {Promise<object>} the calls the instance stub recorded
  */
 async function boot(buildJson) {
-  const bundle = await bundleOnce();
   const initialized = [];
 
   globalThis.window = {
@@ -85,8 +52,7 @@ async function boot(buildJson) {
     icons: { start: () => {} },
   };
 
-  delete require.cache[require.resolve(bundle)];
-  const runtime = require(bundle);
+  const runtime = await loadModule(RUNTIME, {}, { stubs: STUBS });
   await runtime.bootMain(() => {});
 
   return { initialized };

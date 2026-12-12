@@ -21,53 +21,14 @@
  * exactly as the client does.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { MOTION_STUB } = require('./lib/client-stubs.js');
 
 const PRICING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'pricing', 'index.js');
-
-const BUNDLE_DIR = mkTmp('omega-pricing-cta-');
-const BUNDLE = path.join(BUNDLE_DIR, 'pricing.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [PRICING_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        // The price TWEEN is the motion module's job and nothing this suite
-        // touches renders a price.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/motion\.js$/ }, () => {
-          return { path: 'motion', namespace: 'omega-motion-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-motion-stub' }, () => {
-          return { contents: 'export function parseCountTarget() { return null; } export function formatCount() { return \'\'; }' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 const HOUR_FROM_NOW = Math.floor(Date.now() / 1000) + 3600;
 
@@ -132,8 +93,6 @@ function makeCadence(frequency, checked) {
  * @returns {Promise<object>} { button(id), navigate(id), cadence(frequency) }
  */
 async function loadPricingPage(account) {
-  await bundleOnce();
-
   const buttons = [makeButton('premium', 'subscription'), makeButton('pro', 'subscription'), makeButton('credits', 'one-time')];
   const cadences = [makeCadence('monthly', true), makeCadence('annually', false)];
 
@@ -160,7 +119,7 @@ async function loadPricingPage(account) {
   // Every omega.request the page makes — today that is the wakeup ping alone
   const requests = [];
 
-  globalThis.__omegaClient = {
+  const omega = {
     config: { analytics: { providers: {} } },
     dom: { ready: async () => {} },
     request: async (url, options = {}) => { requests.push({ url, options }); },
@@ -188,14 +147,16 @@ async function loadPricingPage(account) {
   globalThis.fbq = (kind, event) => tracked.push(`fbq:${event}`);
   globalThis.ttq = { track: (event) => tracked.push(`ttq:${event}`) };
 
+  // Loaded before the scheduler is swapped, so the bundler keeps real timers.
+  const page = await loadModule(PRICING_ENTRY, { omega }, { stubs: MOTION_STUB });
+
   // The promo countdown's poll would outlive the test by a second and prove
-  // nothing — the page schedules it unconditionally.
+  // nothing: the page schedules it unconditionally.
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = () => 0;
 
   try {
-    delete require.cache[require.resolve(BUNDLE)];
-    await require(BUNDLE).default();
+    await page.default();
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }

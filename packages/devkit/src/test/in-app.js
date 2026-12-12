@@ -7,8 +7,8 @@
  *     test('reads a key', () => omega.storage.get('k'), (value) => assert.equal(value, 'v'));
  *   });
  *
- * Node lists `fn`'s cases and checks, the kit's `appCases` settles each by the
- * app's event and runs its check; `appPayload` is the text an app evaluates.
+ * Node lists `fn`'s cases, `appCases` settles each by the app's event and runs
+ * its check; `appPayload` and `appEngine` are the texts an app evaluates.
  */
 
 const fs = require('node:fs');
@@ -17,12 +17,35 @@ const { getCallSites } = require('node:util');
 const {
   appCases, eventLine, parseEventLine, CASE_DEADLINE,
 } = require('workkit-core/test');
+const { FAILED: STEP_FAILED } = require('./steps.js');
 
 // The texts a payload inlines; both stand alone, with no `require` call.
 const STEPS_SOURCE = fs.readFileSync(require.resolve('./steps.js'), 'utf8');
 const ENGINE_SOURCE = fs.readFileSync(require.resolve('./app-engine.js'), 'utf8');
 // Devkit's own source, whose frames are never the suite calling inApp.
 const DEVKIT_SRC = `${path.resolve(__dirname, '..')}${path.sep}`;
+
+/**
+ * The text of an expression answering app-engine's `runInApp(fn, handed, emit)`,
+ * with the kit's `eventLine` and devkit's `steps` in its scope: what an app that
+ * holds the real `fn` evaluates (a desktop `main` file, loaded whole in the app).
+ * @returns {string} The engine.
+ */
+function appEngine() {
+  return `(function () {
+  'use strict';
+  const eventLine = ${eventLine.toString()};
+  const { steps } = (function (module) {
+${STEPS_SOURCE}
+    return module.exports;
+  })({ exports: {} });
+  const { runInApp } = (function (module) {
+${ENGINE_SOURCE}
+    return module.exports;
+  })({ exports: {} });
+  return runInApp;
+})()`;
+}
 
 /**
  * The text an app evaluates to run one `inApp` function: a function expression
@@ -34,16 +57,7 @@ const DEVKIT_SRC = `${path.resolve(__dirname, '..')}${path.sep}`;
 function appPayload(source) {
   return `(function (handed, emit) {
   'use strict';
-  const eventLine = ${eventLine.toString()};
-  const { steps } = (function (module) {
-${STEPS_SOURCE}
-    return module.exports;
-  })({ exports: {} });
-  const { runInApp } = (function (module) {
-${ENGINE_SOURCE}
-    return module.exports;
-  })({ exports: {} });
-  return runInApp(${source}, handed, emit);
+  return ${appEngine()}(${source}, handed, emit);
 })`;
 }
 
@@ -60,17 +74,26 @@ const standIn = (name) => {
  * @param {string} layer - For the refusal.
  * @param {Function} fn - The suite's function.
  * @param {Array<string>} helpers - The layer's helper names.
- * @returns {Array<{id: string, name: string, check?: Function, timeout?: number}>} Each with its own options' timeout.
+ * @returns {Array<{id: string, name: string, check?: Function, timeout?: number, flow?: object}>} Each with its own
+ *   options' timeout, and a step with the flow its steps() call made.
  */
 function listCases(layer, fn, helpers) {
   const cases = [];
+  const flows = new WeakMap();
   const test = (name, ...rest) => {
-    const [options, , check] = typeof rest[0] === 'function' ? [{}, ...rest] : [rest[0] || {}, ...rest.slice(1)];
-    cases.push({ id: String(cases.length), name, check, timeout: options.timeout });
+    const [options, run, check] = typeof rest[0] === 'function' ? [{}, ...rest] : [rest[0] || {}, ...rest.slice(1)];
+    cases.push({ id: String(cases.length), name, check, timeout: options.timeout, flow: flows.get(run) });
+  };
+  const steps = () => {
+    const flow = {};
+    return (run) => {
+      flows.set(run, flow);
+      return run;
+    };
   };
   const handed = Object.fromEntries(helpers.map((name) => [name, standIn(name)]));
   const returned = fn({
-    ...handed, test, before: () => {}, after: () => {}, steps: () => (run) => run, waitFor: standIn('waitFor'),
+    ...handed, test, before: () => {}, after: () => {}, steps, waitFor: standIn('waitFor'), thrownBy: standIn('thrownBy'),
   });
   if (typeof returned?.then === 'function') {
     throw new Error(`inApp('${layer}') takes a function that lists its cases and returns, and this one returned a promise: await inside a case, never at the top`);
@@ -109,10 +132,72 @@ function matchNames(cases, onLine) {
 }
 
 /**
+ * Node's half of steps(): the app stops a flow only at a step that fails in it, so
+ * a step's Node check runs as its line arrives, and once one fails, each later step
+ * of its flow the app ran reaches the kit skipped with steps()'s reason.
+ * @param {Array<{id: string, name: string, check?: Function, flow?: object}>} cases - The listed cases.
+ * @returns {{cases: Array<object>, settle: Function}} The cases for the kit, each step's check
+ *   answering the outcome already found; `settle(onLine)` answers `{ onLine, drained }`, the line
+ *   writer for the app and the promise of the last line handed on.
+ */
+function stepChecks(cases) {
+  const failures = new Map();
+  const stopped = new Set();
+  const handle = async (line, onLine) => {
+    let event = null;
+    try {
+      event = parseEventLine(line);
+    } catch {
+      // A malformed line goes on as it is, for the kit to name.
+    }
+    const item = event && cases.find((listed) => listed.id === event.id);
+    if (!item?.flow) return onLine(line);
+    if (stopped.has(item.flow) && event.status !== 'skipped') {
+      return onLine(eventLine({ id: item.id, name: item.name, status: 'skipped', reason: STEP_FAILED, durationMs: event.durationMs }));
+    }
+    if (event.status === 'passed' && item.check && Object.hasOwn(event, 'value')) {
+      try {
+        await item.check(event.value);
+      } catch (error) {
+        failures.set(item.id, { error });
+        stopped.add(item.flow);
+      }
+    }
+    return onLine(line);
+  };
+
+  return {
+    cases: cases.map((item) => (item.flow && item.check ? {
+      ...item,
+      check: () => {
+        if (failures.has(item.id)) throw failures.get(item.id).error;
+      },
+    } : item)),
+    settle(onLine) {
+      let queue = Promise.resolve();
+      return { onLine: (line) => { queue = queue.then(() => handle(line, onLine)); }, drained: () => queue };
+    },
+  };
+}
+
+/**
+ * Report every case of a call skipped for <reason>, as its app would: a drive
+ * whose app cannot start here (no Electron, no puppeteer, no build).
+ * @param {Array<{id: string, name: string}>} cases - The call's cases.
+ * @param {(line: string) => void} onLine - The kit's.
+ * @param {string} reason - Why.
+ * @returns {void}
+ */
+function skipEvery(cases, onLine, reason) {
+  cases.forEach(({ id, name }) => onLine(eventLine({ id, name, status: 'skipped', reason, durationMs: 0 })));
+}
+
+/**
  * The `inApp` a framework door exports, over its layers' drivers. A driver is
- * `{ helpers, options, timeout?, drive }`: the helper names its app hands `fn`,
- * the option keys a call may pass, each case's limit in Node, and
- * `drive({ source, file, call, options, cases, onLine })`, which runs the app.
+ * `{ helpers, viewHelpers?, options, timeout?, drive }`: the helper names its app
+ * hands `fn` (a call passing `view` gets `viewHelpers` in their place, when the
+ * driver has them), the option keys a call may pass, each case's limit in Node, and
+ * `drive({ source, file, call, options, helpers, cases, onLine })`, which runs the app.
  * `inApp` reads its file from the first frame outside devkit's source, so a suite
  * calls it directly: a frame that is no `*.test.js` (a wrapping door) is refused.
  * Node waits on each case as long as the largest of the driver's limit and the cases' own.
@@ -138,12 +223,22 @@ function createInApp(drivers) {
       throw new Error(`inApp('${layer}') takes no option "${unknown}": its options are ${driver.options.join(', ') || 'none'}`);
     }
 
-    const cases = listCases(layer, fn, driver.helpers);
+    const helpers = options.view !== undefined && driver.viewHelpers ? driver.viewHelpers : driver.helpers;
+    const cases = listCases(layer, fn, helpers);
     const timeout = Math.max(driver.timeout ?? CASE_DEADLINE, ...cases.map((item) => item.timeout ?? 0));
-    appCases(cases, (onLine) => driver.drive({
-      source: fn.toString(), file, call, options, cases, onLine: matchNames(cases, onLine),
-    }), { timeout });
+    const checks = stepChecks(cases);
+    appCases(checks.cases, async (onLine) => {
+      const { onLine: settled, drained } = checks.settle(onLine);
+      try {
+        await driver.drive({
+          source: fn.toString(), file, call, options, helpers, cases, onLine: matchNames(cases, settled),
+        });
+      } finally {
+        // The kit fails each case still unreported once the drive settles, so every line goes on first.
+        await drained();
+      }
+    }, { timeout });
   };
 }
 
-module.exports = { createInApp, appPayload };
+module.exports = { createInApp, appPayload, appEngine, skipEvery };

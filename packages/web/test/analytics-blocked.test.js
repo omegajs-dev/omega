@@ -26,23 +26,29 @@
  * adapters and transport, which is what decides who hears an event.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 
-const { WEB, CORE_DIR, THEMES_DIR, CLIENT_ANALYTICS } = require('./lib/web-target.js');
+const { WEB, CORE_DIR, THEMES_DIR } = require('./lib/web-target.js');
 const CORE_JS = path.join(CORE_DIR, 'js');
 const REFUND_ENTRY = path.join(CORE_JS, 'pages', 'dashboard', 'account', 'sections', 'refund.js');
 
-// The client's built module — the door web core reaches the analytics package
-// (catalog, adapters, guarded transport) through.
-
-const BUNDLE_DIR = mkTmp('omega-analytics-blocked-');
-const BUNDLE = path.join(BUNDLE_DIR, 'refund.cjs');
-
-let building = null;
+// The client's analytics module stays the REAL one: the catalog is what decides
+// which provider hears an event, so stubbing it would prove nothing.
+const STUBS = {
+  // A stand-in, as lib/client-stubs.js's FormManager is: the real build's `module.exports =`
+  // tail clobbers a bundle's own exports. It keeps the ONE thing this suite needs,
+  // the submit handler the page registers, so a test can press the button.
+  '@omega.js/client/modules/form-manager.js': `
+    export class FormManager {
+      constructor() { this.handlers = {}; this.successes = []; globalThis.__omegaForms.push(this); }
+      on(event, handler) { this.handlers[event] = handler; }
+      showSuccess(message) { this.successes.push(message); }
+    }
+  `,
+};
 
 /** The file with its comments blanked, line structure intact. */
 /**
@@ -65,56 +71,6 @@ function codeOnly(source) {
     .replace(/(^|[^:])\/\/.*$/gm, (match, before) => before + ' '.repeat(match.length - before.length));
 }
 
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [REFUND_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        // The REAL client module: the catalog is what decides which provider
-        // hears an event, so stubbing it would prove nothing.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/analytics\.js$/ }, () => {
-          return { path: CLIENT_ANALYTICS };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        // Same reason billing-actions.test.js keeps it a name: the published
-        // FormManager build's `module.exports =` tail clobbers the harness
-        // bundle's own exports. The stub keeps the ONE thing this suite needs
-        // — the submit handler the page registers, so the test can press the
-        // button the way the form does.
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return {
-            contents: `
-              export class FormManager {
-                constructor() { this.handlers = {}; this.successes = []; globalThis.__omegaForms.push(this); }
-                on(event, handler) { this.handlers[event] = handler; }
-                showSuccess(message) { this.successes.push(message); }
-              }
-            `,
-          };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
-
 /** A cancelled subscription — the state the refund form is offered for. */
 function refundableAccount() {
   return new User({
@@ -134,8 +90,6 @@ function refundableAccount() {
  * run, so the names are simply not there.
  */
 async function wireRefund({ analyticsBlocked }) {
-  await bundleOnce();
-
   const requests = [];
   const tracked = [];
   const elements = new Map();
@@ -164,7 +118,7 @@ async function wireRefund({ analyticsBlocked }) {
     history: { replaceState: () => {} },
   };
   globalThis.__omegaForms = [];
-  globalThis.__omegaClient = {
+  const omega = {
     config: { analytics: { providers: {} } },
     bindings: { update: () => {} },
     utilities: { showNotification: () => {}, escapeHTML: (value) => value },
@@ -191,10 +145,7 @@ async function wireRefund({ analyticsBlocked }) {
     globalThis.ttq = { track: (...args) => tracked.push(['ttq', ...args]) };
   }
 
-  // require.resolve, not BUNDLE: the cache is keyed by the REAL path, and
-  // macOS's tmpdir is a symlink (/var → /private/var).
-  delete require.cache[require.resolve(BUNDLE)];
-  const refund = require(BUNDLE);
+  const refund = await loadModule(REFUND_ENTRY, { omega }, { stubs: STUBS });
 
   await refund.init();
   await refund.loadData(refundableAccount());

@@ -18,13 +18,14 @@
  * only what the panels touch (node has no DOM and web pulls in no jsdom).
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
+const { User } = require('../dist/vendor/account/index.js');
 const { CORE_DIR, BASE_THEME } = require('./lib/web-target.js');
+const { entryModule } = require('./lib/entry-module.js');
+const { FORM_MANAGER_STUB } = require('./lib/client-stubs.js');
 
 // A seeded persona as the page receives it: the stored document built into a User
 const persona = (document) => new User(document, { uid: 'u1' });
@@ -32,58 +33,22 @@ const persona = (document) => new User(document, { uid: 'u1' });
 const SECTIONS_DIR = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections');
 const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'account', 'index.html');
 
-const BUNDLE_DIR = mkTmp('omega-account-previews-');
-const BUNDLE = path.join(BUNDLE_DIR, 'sections.cjs');
-
-let building = null;
-
 // One entry exposing both panels, bundled the way a page bundle imports them.
-function bundleOnce() {
-  building ||= esbuild.build({
-    stdin: {
-      contents: [
-        `export * as referrals from './referrals.js';`,
-        `export * as security from './security.js';`,
-      ].join('\n'),
-      resolveDir: SECTIONS_DIR,
-      loader: 'js',
-    },
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return { contents: 'export class FormManager {}' };
-        });
-        // The security panel imports Firebase auth lazily, on a path only
-        // init() reaches — never bundled against a real SDK here.
-        build.onResolve({ filter: /^@firebase\/auth$/ }, () => {
-          return { path: 'firebase-auth', namespace: 'omega-firebase-auth-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-firebase-auth-stub' }, () => {
-          return { contents: 'export const getRedirectResult = async () => null;' };
-        });
-      },
-    }],
-  });
+const ENTRY = entryModule(SECTIONS_DIR, [
+  `export * as referrals from './referrals.js';`,
+  `export * as security from './security.js';`,
+].join('\n'));
 
-  return building;
-}
+const STUBS = {
+  ...FORM_MANAGER_STUB,
+  // The security panel imports Firebase auth lazily, on a path only
+  // init() reaches, never bundled against a real SDK here.
+  '@firebase/auth': 'export const getRedirectResult = async () => null;',
+};
+
+// The panels, loaded once with the one client stub every case reads through.
+let loading = null;
+let omega = null;
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -145,8 +110,8 @@ function makeEl(id) {
 }
 
 // What `GET /user/sessions` answers for the case being run. Read at CALL time
-// by the one client stub: the bundle captures `globalThis.__omegaClient` when
-// it loads, so a second stub object would never reach the modules.
+// by the one client stub: the bundle captures the runtime when it loads, so a
+// second stub object would never reach the modules.
 let sessionsPayload = {};
 
 /**
@@ -155,8 +120,6 @@ let sessionsPayload = {};
  * them from the backend, and there is no server here.
  */
 async function renderPanels(render, { sessions } = {}) {
-  await bundleOnce();
-
   sessionsPayload = sessions || {};
 
   const ids = [
@@ -186,7 +149,7 @@ async function renderPanels(render, { sessions } = {}) {
     querySelectorAll: () => [],
     addEventListener: () => {},
   };
-  globalThis.__omegaClient = globalThis.__omegaClient || {
+  omega ||= {
     isDevelopment: () => true,
     getApiUrl: () => 'https://example.com/api',
     request: async () => sessionsPayload,
@@ -197,7 +160,8 @@ async function renderPanels(render, { sessions } = {}) {
     },
   };
 
-  const bundle = require(BUNDLE);
+  loading ||= loadModule(ENTRY, { omega }, { stubs: STUBS });
+  const bundle = await loading;
 
   await render(bundle);
 

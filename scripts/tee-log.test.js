@@ -35,7 +35,7 @@ function runTeed(label, body, env = {}) {
 
 describe('tee-log', () => {
   test('tee-log: a lane label maps to a predictable filesystem-safe file', () => {
-    assert.strictEqual(logFilePath('test:packages'), path.join(__dirname, '..', '.temp', 'logs', 'test-packages.log'));
+    assert.strictEqual(logFilePath('release:check'), path.join(__dirname, '..', '.temp', 'logs', 'release-check.log'));
     assert.strictEqual(logFilePath('watch-all'), path.join(__dirname, '..', '.temp', 'logs', 'watch-all.log'));
   });
 

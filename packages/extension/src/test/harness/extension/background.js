@@ -1,6 +1,6 @@
 // The test-harness service worker: it stays alive for the background driver to
-// attach over CDP and evaluate each suite's payload, whose cases report as
-// `__OMEGA_TEST__` console lines. It answers a ping so a view suite can prove
+// attach over CDP and evaluate each suite's payload, whose cases report as the
+// kit's `__WORKKIT_TEST__` console lines. It answers a ping so a view suite can prove
 // the worker is alive.
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

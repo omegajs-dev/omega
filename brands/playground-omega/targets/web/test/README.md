@@ -13,7 +13,7 @@ The directory is a convention: every suite is plain Node, so keep each file in t
 |---|---|---|
 | `test/build/` | Plain Node | Config resolution and the built site in `dist/`: a page renders, carries the right content, links where it should |
 | `test/pages/` | Plain Node | Page modules (`src/assets/js/pages/`): one that imports framework code loads through `loadModule` from `@omega.js/web/test`, with the browser objects it touches passed in |
-| `<brandRoot>/test/e2e/` | A real browser against the real local stack | End-to-end: the brand's own browser lane, which `npx omega test` at the brand root runs after every target |
+| `<brandRoot>/test/e2e/` | A real browser against the real local stack | End-to-end: the brand's own browser lane, which `npx omega test` at the brand root runs before every target |
 
 `npx omega test` builds `dist/` before the suites run, so a suite reads it directly; run `npx omega build` first when calling `node <file>` on one suite. `test/_init.js`, an ES module whose default export is a factory (`export default ({ projectRoot }) => ({ setup })`), runs its `setup()` once before the runner starts, for a fixture a suite needs.
 
@@ -58,4 +58,4 @@ Name every file `<concern>.test.js`: the suffix is how the runner finds it, so a
 - `build/download.test.js`: /download carries the brand name and a link to every desktop installer.
 - `build/notes.test.js`: /notes as the production build ships it.
 - `pages/notes.test.js`: the /notes page module draws what GET /notes answers.
-- The browser proof is the brand lane, `test/e2e/auth-return.test.js` at the brand root.
+- The browser proof is the brand lane, `test/e2e/auth-return.serial.test.js` at the brand root.

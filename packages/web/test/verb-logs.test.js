@@ -13,10 +13,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/web/test');
-const { webTarget, childEnv, WEB } = require('./lib/web-target.js');
+const { describe, test, verbEnv } = require('@omega.js/web/test');
+const { webTarget, WEB } = require('./lib/web-target.js');
 
-const COMMANDS = path.join(WEB, 'src', 'commands');
+const COMMANDS = path.join(WEB, 'dist', 'commands');
 
 // Run a command module for real in its own process, rooted at the temp target.
 // CI/GITHUB_ACTIONS are stripped because the tee deliberately skips under a
@@ -30,7 +30,7 @@ function runVerb(root, verb, marker) {
     `  .then(() => console.log(${JSON.stringify(marker)}));`,
   ].join('\n');
 
-  const env = childEnv({ FORCE_COLOR: '1' });
+  const env = verbEnv({ FORCE_COLOR: '1' });
 
   // A script file, never `-e`: node hands an eval script to every child the test runner spawns.
   const file = path.join(root, `run-${verb}.js`);

@@ -81,9 +81,9 @@ describe('argv', () => {
   });
 
   test('a declared boolean never swallows the next token', () => {
-    const argv = parseArgv(['test', '--extended', 'project:foo'], { booleans: ['extended'] });
+    const argv = parseArgv(['test', '--extended', 'test/foo'], { booleans: ['extended'] });
     assert.strictEqual(argv.extended, true);
-    assert.deepStrictEqual(argv._, ['test', 'project:foo'], 'the scope stays a positional');
+    assert.deepStrictEqual(argv._, ['test', 'test/foo'], 'the path stays a positional');
   });
 
   test('--flag=value always wins, even for a declared boolean-looking name', () => {
@@ -105,7 +105,7 @@ describe('argv', () => {
   });
 
   test('positionals land at _, in order, after a -- terminator too', () => {
-    assert.deepStrictEqual(parseArgv(['test', 'mgr:build/foo'], {})._, ['test', 'mgr:build/foo']);
+    assert.deepStrictEqual(parseArgv(['test', 'test/build/foo'], {})._, ['test', 'test/build/foo']);
     assert.deepStrictEqual(parseArgv(['--', '--raw', 'x'], {})._, ['--raw', 'x']);
   });
 

@@ -18,8 +18,8 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { configureOmega } = require('../src/index.js');
-const { SITE_FACT_KEYS } = require('../src/config-sections.js');
+const { configureOmega } = require('../dist/index.js');
+const { SITE_FACT_KEYS } = require('../dist/config-sections.js');
 const { buildSite, readBuildJson, readPageConfig, BARE } = require('./lib/build.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));

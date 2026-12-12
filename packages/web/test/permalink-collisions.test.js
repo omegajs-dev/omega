@@ -15,8 +15,8 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/web/test');
 
-const { servedUrl, findPermalinkCollisions } = require('../src/consumer-scan.js');
-const { configureOmega } = require('../src/index.js');
+const { servedUrl, findPermalinkCollisions } = require('../dist/consumer-scan.js');
+const { configureOmega } = require('../dist/index.js');
 
 const collisionsOf = (input) => findPermalinkCollisions(input).map((collision) => ({
   url: collision.url,

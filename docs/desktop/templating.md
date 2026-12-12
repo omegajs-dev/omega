@@ -86,4 +86,4 @@ For theme-related styling (Bootstrap, classy theme), see [docs/desktop/themes.md
 
 ## Tests
 
-`src/test/suites/build/templating.test.js` — render, dot-notation, buildPageVars, renderPage end-to-end, and the html task: a leftover token fails the build, a resolved view renders. 9 tests. The renderer's own tests are devkit's `test/tokens.test.js`.
+`test/build/templating.test.js`: render, dot-notation, buildPageVars, renderPage end-to-end, and the html task: a leftover token fails the build, a resolved view renders. 9 tests. The renderer's own tests are devkit's `test/tokens.test.js`.

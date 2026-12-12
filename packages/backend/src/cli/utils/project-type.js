@@ -24,10 +24,9 @@ const chalk = require('chalk').default;
 const { hasOmegaConfig, loadConfig, backendProjectType, targetNameFromDir } = require('@omega.js/config');
 const { projectScripts } = require('@omega.js/devkit/verb-scripts');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
-
 // The framework's own manifest: its `projectScripts` are the target scripts the
 // verb table cannot derive.
-const frameworkPackage = require('../../../package.json');
+const { PACKAGE_JSON } = require('../../utils/package-root.js');
 
 // verb → what replaces it in custom mode. A refusal that doesn't name the
 // lane is just a wall.
@@ -50,7 +49,7 @@ function verbOfCommand(command) {
 
 // The target scripts a custom-server backend owns instead of the framework: every
 // one whose command runs a verb this mode refuses (its own server, its own host deploy).
-const CUSTOM_OWNED_SCRIPTS = Object.entries(projectScripts(frameworkPackage))
+const CUSTOM_OWNED_SCRIPTS = Object.entries(projectScripts(PACKAGE_JSON))
   .filter(([, command]) => FIREBASE_ONLY_VERBS[verbOfCommand(command)])
   .map(([key]) => key);
 
@@ -127,7 +126,7 @@ function isCustomProject(targetRoot) {
  * @returns {Object} Script key to the command this framework owns it as.
  */
 function frameworkOwnedScripts(targetRoot) {
-  const declared = projectScripts(frameworkPackage);
+  const declared = projectScripts(PACKAGE_JSON);
   if (!isCustomProject(targetRoot)) return declared;
 
   return Object.fromEntries(Object.entries(declared).filter(([key]) => !CUSTOM_OWNED_SCRIPTS.includes(key)));

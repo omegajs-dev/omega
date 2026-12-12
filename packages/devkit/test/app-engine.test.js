@@ -191,6 +191,69 @@ describe('runInApp', () => {
     assert.equal(both.error.message, 'the run broke');
   });
 
+  test('waitFor polls past a falsy return and a throw alike, resolving the first truthy value', async () => {
+    const [waited] = await eventsOf(({ test, waitFor }) => {
+      test('waits', async () => {
+        const answers = [false, 0, null, 'ready'];
+        let calls = 0;
+        const value = await waitFor(() => {
+          calls += 1;
+          if (calls === 2) throw new Error('not ready');
+          return answers[calls - 1];
+        }, { interval: 1 });
+        return { value, calls };
+      });
+    });
+
+    assert.deepEqual(waited.value, { value: 'ready', calls: 4 });
+  });
+
+  test('waitFor with { timeout } gives up at that limit, naming it', async () => {
+    const [waited] = await eventsOf(({ test, waitFor }) => {
+      test('never ready', () => waitFor(() => false, { timeout: 50, interval: 10 }));
+    });
+
+    assert.equal(waited.status, 'failed');
+    assert.equal(waited.error.message, 'waitFor timed out after 50ms');
+  });
+
+  test('waitFor with { interval } pauses that long between polls', async () => {
+    const [waited] = await eventsOf(({ test, waitFor }) => {
+      test('polls slowly', async () => {
+        let calls = 0;
+        const started = Date.now();
+        await waitFor(() => { calls += 1; }, { timeout: 50, interval: 300 }).catch(() => {});
+        return { calls, elapsed: Date.now() - started };
+      });
+    });
+
+    assert.equal(waited.value.calls, 1);
+    assert.ok(waited.value.elapsed >= 300, `the one pause lasted ${waited.value.elapsed}ms`);
+  });
+
+  test('thrownBy answers the message a call throws, null when it returns, and a thrown non-error as text', async () => {
+    const [thrown] = await eventsOf(({ test, thrownBy }) => {
+      test('throws', () => ({
+        message: thrownBy(() => { throw new Error('no card on file'); }),
+        returned: thrownBy(() => 'paid'),
+        text: thrownBy(() => { throw 'declined'; }),
+      }));
+    });
+
+    assert.deepEqual(thrown.value, { message: 'no card on file', returned: null, text: 'declined' });
+  });
+
+  test('thrownBy on an async call answers a promise of the message it rejects with, null when it resolves', async () => {
+    const [thrown] = await eventsOf(({ test, thrownBy }) => {
+      test('rejects', async () => ({
+        message: await thrownBy(async () => { throw new Error('the charge failed'); }),
+        resolved: await thrownBy(async () => 'paid'),
+      }));
+    });
+
+    assert.deepEqual(thrown.value, { message: 'the charge failed', resolved: null });
+  });
+
   test('ids are the case indexes, and each event carries its case name', async () => {
     const events = await eventsOf(({ test }) => {
       test('alpha', () => {});

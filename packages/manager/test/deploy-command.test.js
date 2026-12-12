@@ -5,7 +5,7 @@
  * forwarding, filtering, and the stop-on-failure bail are asserted from what
  * actually got spawned.
  */
-const { describe, test, after, mkTmp, withEnv, applyEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, after, mkTmp, withEnv, applyEnv, captureConsole, stubModule } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,23 +17,16 @@ const { stripVTControlCharacters } = require('node:util');
 // (dev.test.js's pattern) so the ORDER — lane first, then the targets — is
 // observable in the same call log the fake framework bins write to, and no
 // service walk ever touches a fixture brand.
-const managePath = require.resolve('../src/manage.js');
 const manageCalls = [];
 let manageReport = { hasErrors: false, results: {}, brand: {} };
 
-require.cache[managePath] = {
-  id: managePath,
-  filename: managePath,
-  path: path.dirname(managePath),
-  loaded: true,
-  exports: {
-    runManage: async (startDir, options) => {
-      manageCalls.push({ startDir, options });
-      fs.appendFileSync(path.join(startDir, 'calls.log'), `${JSON.stringify({ name: 'delivery-lane', cwd: startDir, argv: [] })}\n`);
-      return manageReport;
-    },
+stubModule(require.resolve('../src/manage.js'), {
+  runManage: async (startDir, options) => {
+    manageCalls.push({ startDir, options });
+    fs.appendFileSync(path.join(startDir, 'calls.log'), `${JSON.stringify({ name: 'delivery-lane', cwd: startDir, argv: [] })}\n`);
+    return manageReport;
   },
-};
+});
 
 // ─── The root's ONE delivery (#901, #915) ────────────────────────────────────
 // The lane and its delivery are devkit's, patched HERE the way runManage is
@@ -91,17 +84,7 @@ const laneSteps = {
   },
 };
 
-function patchModule(filename, exports) {
-  require.cache[filename] = {
-    id: filename,
-    filename,
-    path: path.dirname(filename),
-    loaded: true,
-    exports,
-  };
-}
-
-patchModule(devkitDeployPath, {
+stubModule(devkitDeployPath, {
   ...realDevkitDeploy,
   resolveDeployLane: ({ dir }) => ({
     mode: 'snapshot',

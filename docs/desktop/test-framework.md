@@ -1,410 +1,245 @@
 # Test Framework
 
-Built-in test framework for both @omega.js/desktop itself and consumer projects. Jest-like assertion syntax (`expect(actual).toBe(expected)`), layered runners, @omega.js/backend-style output.
+- @omega.js/desktop's own suites and every desktop target's suites run on the kit's test runner (`workkit test`, from the installed `workkit-core`), each suite file in its own process, one file at a time.
+- A suite registers its cases with `describe` and `test` from the door `@omega.js/desktop/test` and checks with Node's own `node:assert/strict`: the kit's shape ([testing.md](../shared/testing.md)).
+- A case that must run inside Electron is listed through `inApp(layer, [options], fn)`: it runs in the app and returns plain JSON, and its check runs in Node on that value.
 
-## 🚫 NEVER mock — test against the real harness (HARD RULE)
+## 🚫 NEVER mock: test against the real harness (HARD RULE)
 
-**Do NOT hand-roll fake/stub/mock objects**: no mock `omega`, fake `ipc`/`storage`/`window`/`tray`, stubbed `app`/`BrowserWindow`, or fake IPC channels. Every test gets the **real** framework context:
-
-- `build` runs real @omega.js/desktop helper code in plain Node.
-- `main` / `renderer` / `boot` run inside a **real spawned Electron process**, where `ctx.omega` is the **real booted main-process instance**: real `omega.storage`, `omega.ipc`, `omega.tray`, `omega.windows`, etc. Use them; exercise the code the way production does.
-
-**Pure functions are the ONLY exception.** A function with zero I/O (config-defaults merge, icon-path resolver, schema validator, CLI alias resolver, a string/number transform) can be `require()`d and called directly with plain inputs — that's not mocking, there's nothing to mock. The moment a function touches `app.*` / `BrowserWindow` / `ipcMain` / `Tray` / the real bundle / an external service, it MUST run against the real harness in the appropriate layer (`main` / `renderer` / `boot`), not a stub.
-
-**Real external APIs are gated behind extended mode (`TEST_EXTENDED_MODE`), NOT mocked** (see [Extended vs normal mode](#extended-vs-normal-mode) below). Normal mode skips them *in the source*; extended mode runs them for real. The test never fakes them. **Anything an extended test creates in a real external system MUST be cleaned up** by the test (via the suite's `cleanup(ctx)` hook) — external systems are not reset between runs.
-
-If you find yourself writing `const mockX = {...}` to satisfy code under test, STOP: pass the real `ctx.omega` (or its real sub-object), or, if the function is genuinely pure, call it directly with plain data.
+- **Do NOT hand-roll fake/stub/mock objects**: no mock `omega`, fake `ipc`/`storage`/`window`/`tray`, stubbed `app`/`BrowserWindow`, or fake IPC channels. Every test gets the **real** framework context.
+  - `test/build/` runs real @omega.js/desktop helper code in plain Node.
+  - `inApp('main' | 'renderer' | 'boot', fn)` runs inside a **real spawned Electron process**, where the handed `omega` is the **real booted main-process instance**: real `omega.storage`, `omega.ipc`, `omega.tray`, `omega.windows`. Use them; exercise the code the way production does.
+- **Pure functions are the ONLY exception.** A function with zero I/O (config-defaults merge, icon-path resolver, schema validator, CLI alias resolver, a string transform) can be `require()`d and called directly with plain inputs: there is nothing to mock.
+  - The moment a function touches `app.*` / `BrowserWindow` / `ipcMain` / `Tray` / the real bundle / an external service, it MUST run against the real harness in the layer that owns it, not a stub.
+- **Real external APIs are gated behind extended mode (`TEST_EXTENDED_MODE`), NOT mocked** ([Extended vs normal mode](#extended-vs-normal-mode)). Normal mode skips them *in the source*; extended mode runs them for real.
+  - **Anything an extended test creates in a real external system MUST be cleaned up** by the test, in an `after` hook: external systems are not reset between runs.
+- If you find yourself writing `const mockX = {...}` to satisfy code under test, STOP: use the handed `omega` (or its real sub-object), or, if the function is genuinely pure, call it directly with plain data.
 
 ### The ONLY two exceptions where a narrow stub is allowed
 
-Mock **nothing** by default. There are exactly two cases where the real dependency genuinely cannot run in the test environment — and even then, stub the *smallest possible seam* (one method / one object), restore it immediately, and comment *why*:
+- Mock **nothing** by default. Where the real dependency genuinely cannot run in the test environment, stub the *smallest possible seam* (one method, one object), restore it at once, and comment *why*:
+  1. **A side effect that would destroy the test run itself.** If the real call would kill or corrupt the harness (`app.quit()`, a process exit, `autoUpdater.quitAndInstall()`, a destructive wipe), stub *that one call* to a no-op, assert the surrounding decision logic, then restore. (`window-manager.test.js` stubs `app.quit`; `auto-updater.test.js` stubs `installNow`/`_promptToInstall`.)
+  2. **A real dependency the test environment can't provide.** When the real object only exists from infra a unit test can't stand up (a live `webContents` from a not-yet-created window, a second running app), a unit test may hand a minimal stub to verify a *narrow side effect*. Prefer the real object from the harness when you can.
+- If you can run it for real, you must. These exceptions are not a license to unit-test in isolation when an in-app layer would work.
 
-1. **A side effect that would destroy the test run itself.** If the real call would kill or corrupt the harness — `app.quit()`, a process-exit, `autoUpdater.quitAndInstall()`, a destructive wipe — stub *that one call* to a no-op, assert the surrounding decision logic (e.g. that `_allowQuit` was set first), then restore. You are preventing the harness from terminating mid-assertion, not faking behavior. (Examples: `window-manager.test.js` stubs `app.quit`; `auto-updater.test.js` stubs `installNow`/`_promptToInstall`.)
-2. **A real dependency the test environment can't provide.** When the real object only exists from infra you can't stand up in a unit test (e.g. a live `webContents` from a not-yet-created window, a second running app instance), a unit test may hand a minimal stub to verify a *narrow side effect* (e.g. that `attach()` registers the right listener). Prefer obtaining the real object from the harness if you can; only stub when you genuinely can't.
+## Test coverage: every surface gets a test (HARD RULE)
 
-If you can run it for real, you must. These exceptions are not a license to unit-test in isolation when a real-harness layer (`main`/`renderer`/`boot`) would work.
-
-## Test coverage — every surface gets a test (HARD RULE)
-
-A feature is not done when it works — it's done when every surface it exposes is covered in the layer that owns that surface:
+- A feature is not done when it works: it's done when every surface it exposes is covered in the layer that owns that surface.
 
 | Coverage | Layer | Proves |
 |---|---|---|
 | **Logic** | `build` / `main` | The feature's functions do the right thing when called directly (the real booted `omega`, real storage, real IPC) |
-| **UI** | `renderer` | The feature's interface is WIRED — a real event on the real DOM triggers the behavior and the visible result appears |
-| **End-to-end** | `boot` | The feature survives in the consumer's actual built bundle (extend the boot suite's `run(ctx)` cases) |
+| **UI** | `renderer` | The feature's interface is WIRED: a real event on the real DOM triggers the behavior and the visible result appears |
+| **End-to-end** | `boot` | The feature survives in the consumer's actual built bundle |
 
-**Skipping a layer is the exception, not the default.** A layer may be skipped ONLY when the feature genuinely has no surface there — a pure build-time utility has no UI; a CSS-only tweak has no logic to call. Convenience is never a reason: "the logic test already covers it" does NOT excuse the UI test — logic tests prove the logic, UI tests prove the wiring (a button can come unhooked while every logic test stays green), boot tests prove the packaging. When in doubt, write the test.
+- **Skipping a layer is the exception, not the default.** Skip one ONLY when the feature genuinely has no surface there: a pure build-time utility has no UI; a CSS-only tweak has no logic to call.
+- Convenience is never a reason: logic tests prove the logic, UI tests prove the wiring (a button can come unhooked while every logic test stays green), boot tests prove the packaging. When in doubt, write the test.
 
 ## Running tests
 
 ```bash
-npx omega test                          # consumer: runs YOUR project suites (bare runs never include the framework corpus)
-npx omega test --layer=main             # one row only: build, main, renderer or boot (default: every row, in that order)
-npx omega test --filter="storage"       # only suites/tests whose name contains "storage"
-npx omega test --extended               # opt into extended mode: real external APIs (also: TEST_EXTENDED_MODE=true)
-npx omega test --reporter=json          # stdout is ONE JSON document, the run's result; every other line goes to stderr
-OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # the boot lane's budget (default 60s)
+npx omega test                          # the target's own suites in test/
+npx omega test build/config.test.js     # one file, read against test/
+npx omega test boot                     # one folder
+npx omega test --filter="storage"       # only the cases whose name holds "storage"
+npx omega test --scope=framework        # @omega.js/desktop's shipped suites, against this target
+npx omega test --scope=all              # the target's suites, then the framework's
+npx omega test --extended               # extended mode: real external APIs (also: TEST_EXTENDED_MODE=true)
+OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget (default 60s)
 ```
 
-The verb is ONE run of devkit's runner, in the verb's own process ([devkit/index.md](../devkit/index.md#the-case-runner)): one Results block, one tee to `logs/test.log`, and the exit code devkit's `exitCodeFor` gives. In @omega.js/desktop itself, `npm test` runs the framework's own suite: the self-test context flips the no-target default.
+- The flag set is the one every target takes ([testing.md](../shared/testing.md#the-flags)): a prefix word (`desktop:`, `framework:`, `full:`, ...) is refused naming `--scope`, and the gone `--layer`, `--reporter`, `--isolation`, `--root` and `--log` by name.
+- A path is a suite file or folder read against each chosen scope's `test/` folder first, then the scope's root, so `build/config.test.js` and `test/build/config.test.js` run the same file; one that matches nothing in any chosen scope fails before anything builds, naming it, exit 1.
+- Under a brand fan-out a path the target does not carry is named to the brand instead, and the no-match code 3 answers only a run where nothing ran ([testing.md](../shared/testing.md#brand-root-cp94b)).
+- `--lane` is refused for every name: desktop owns no lane.
 
-- The code is `1` on a failed case or a path that matched nothing, else `0`.
-- Under a brand fan-out (below) a path that matched nothing is named to the brand instead, and the no-match code 3 answers only a run where no case ran.
+### What a run does, in order
 
-- A self-test that boots the bundled fixture runs on a scratch machine home: the verb's `fixtureScratchHome` (`@omega.js/devkit/test/scratch-home`) requires `temp-home` before any config load so every child inherits it, and the machine's brand list stays as it was; a consumer named in `OMEGA_TEST_BOOT_PROJECT` keeps the real home.
+1. **It names `testing`** for the whole run (`OMEGA_ENVIRONMENT=testing`) and tees it to `logs/test.log` at the target root, ANSI-stripped and truncated per run.
+2. **`ensureTarget`** heals the target's framework-owned files, as every verb does.
+3. **The paths are checked** against each chosen scope, before anything builds ([`runScopes`](../devkit/index.md#test-modules-srctest)).
+4. **The boot app is built**, once, when the run selects a `test/boot/` suite (a run with no path selects one when a chosen scope holds it): staged at `<project>/.omega/test-app/` and built there, never into the project's `dist/` ([test-boot-layer.md](test-boot-layer.md)).
+5. **Each chosen scope's `test/_init.js` `setup()`**, awaited once (below).
+6. **The run's facts** (the project root and the built app's `boot` entry) are written to one file named by `OMEGA_TEST_RUN`; every suite process reads them.
+7. **The kit's runner** over each chosen scope, `--pool=1`: every in-app file launches its own app, so files never share one.
 
-### Filtering tests
-
-Pass a path (relative to `test/`) as a positional **target** to select which test FILES run:
-
-```bash
-# Run project test files under a path (a bare path binds to the PROJECT source)
-npx omega test build/config
-
-# Run BOTH sources — reaching the framework suite is always an explicit choice
-npx omega test full:
-npx omega test full:build/config
-
-# Run ONLY consumer project tests (no framework suites at all)
-npx omega test project:
-
-# Run a single project test file
-npx omega test project:main/tab-manager
-
-# Run ONLY framework tests (universal cross-framework alias)
-npx omega test mgr:
-
-# Run ONLY @omega.js/desktop framework tests (desktop-specific aliases, equivalent to mgr:)
-npx omega test desktop:
-npx omega test framework:
-
-# Run framework tests matching a path
-npx omega test mgr:build/config
-npx omega test desktop:build/config
-
-# Combine with extended mode
-TEST_EXTENDED_MODE=true npx omega test build/config
-```
-
-The target matches against the test file path. The source prefix scopes selection to framework-only or project-only tests — a prefixed target excludes the other source entirely:
-
-- `mgr:`: the **universal cross-framework alias** for "the framework's own tests" (framework-only). Works identically in @omega.js/desktop, @omega.js/extension, @omega.js/web, and @omega.js/backend.
-- `desktop:` / `framework:` — desktop-specific aliases for framework-only tests, equivalent to `mgr:`.
-- `project:` — consumer project tests only.
-
-A bare prefix (`mgr:` / `desktop:` / `project:` with no path) runs every test in that source. A bare path (no prefix) binds to the PROJECT source; `full:<path>` searches both sources by path.
-
-A target that names a path and matches NO file is a hard error: the run prints `No test file matches "<target>"` and exits 1, so a typo'd path, or a suite renamed out from under a target, can never run silently green ([#814](https://github.com/Omega-JS-Stack/omega/issues/814)). A run that named no file (bare, or a bare source prefix) still exits 0 when there is nothing to run. Inside a brand-root fan-out the manager sets `OMEGA_TEST_FANOUT=1` on every forwarded run, and a miss is named to the brand in its unmatched file instead of failing here: the run answers exit 3 only when no case ran, and the brand run fails naming each path no target ran ([docs/shared/testing.md](../shared/testing.md#brand-root-cp94b)).
-
-> **Target vs `--filter`.** The positional target selects test FILES (by path + source). The `--filter=<substring>` flag is orthogonal: it matches test NAMES/descriptions within the selected files. Use them together, e.g. `npx omega test project: --filter="reorder"`.
-
-### Layers
-
-The rows run in this order, every row by default, one row under `--layer=<name>`:
-
-- **build**: runs in the runner's own process, plain Node. Fast.
-  - One framework suite is the exception: `suites/build/about-view.test.js` stages a consumer and builds and boots its app once per case, through the boot driver. Each case needs its own brand config, and the boot row runs every suite in the one project it built.
-- **main**: its own Electron, launched on the harness app, runs inside the main process. Required for anything touching `app`/`ipcMain`/`BrowserWindow`.
-- **renderer**: a second Electron of its own, launched on the same harness app, runs inside a hidden `BrowserWindow` on the harness page. Bodies travel as text (devkit's `fnSource`) and are rebuilt in the page as `async (ctx) => { body }`, so a body sees only `ctx` and the page's globals (`window`, `document`, `window.desktop.*`): no closures over module scope, and a function whose parameters are anything but `()` or `(ctx)` fails its case naming the file.
-- **boot**: rebuilds the project and spawns Electron against the real bundle. The build goes to a staged app root of its own (`<project>/.omega/test-app/`, via `OMEGA_BUILD_OUTPUT`), never the project's `dist/`, so a boot-test run and a live `npm start` watcher never write the same tree. A boot suite with `view: '<name>'` runs in that built view's window. See [test-boot-layer.md](test-boot-layer.md).
+- The verb exits with the runner's code: 0 on a green run, non-zero on a failed case or a run error.
+- In @omega.js/desktop itself, `npm test` (`node dist/cli-run.js test`) runs the package's own `test/` against the bundled fixture app; its paths are read from the package root (`npm test -- test/boot/theme.test.js`).
+  - That run boots the bundled fixture on a scratch machine home: the verb's `fixtureScratchHome` (`@omega.js/devkit/test/scratch-home`) requires `temp-home` before any config load, so the machine's brand list stays as it was. A consumer named in `OMEGA_TEST_BOOT_PROJECT` keeps the real home.
 
 ### Extended vs normal mode
 
-Suites that hit a live backend (a real GitHub API call, a store publish, etc.) are gated behind **extended mode**: `npx omega test --extended` or `TEST_EXTENDED_MODE=true`. `TEST_EXTENDED_MODE` is the **shared, unprefixed env var across @omega.js/backend, @omega.js/extension, UJM, and @omega.js/desktop** (cross-framework parity): once set on `process.env` it propagates to every spawned test environment (the Electron main/renderer/boot children, the gulp boot build) automatically via `{ ...process.env }`. These external calls are **skipped in-source, NOT mocked**: the suite short-circuits / `ctx.skip()`s when `TEST_EXTENDED_MODE` is unset; with it set, it calls the real service. Default is to skip them so `npx omega test` is fast + green offline, and a warning prints when extended mode is on. The CI workflow runs normal mode by default; add a separate workflow that sets `TEST_EXTENDED_MODE: 'true'` for extended coverage.
-
-Anything an extended suite creates externally must be torn down in its `cleanup(ctx)` — the harness only resets local Electron state between runs, never external systems.
+- Suites that hit a live backend (a real GitHub API call, a store publish) are gated behind **extended mode**: `npx omega test --extended` or `TEST_EXTENDED_MODE=true`.
+- `TEST_EXTENDED_MODE` is the **shared, unprefixed env var across every OMEGA framework**: set on `process.env`, it reaches every suite process and every app it launches.
+- These external calls are **skipped in-source, NOT mocked**: a Node case calls `t.skip('extended mode off')` when `TEST_EXTENDED_MODE` is unset; an in-app case returns early, or sits behind a `skip` option the app reads. With it set, the case calls the real service.
+- Default is to skip them so `npx omega test` is fast and green offline; a warning prints when extended mode is on.
+- Anything an extended suite creates externally is torn down in its own `after` hook: the harness only resets local Electron state between runs, never external systems.
 
 ### `OMEGA_ENVIRONMENT=testing`, the one input a test run names
 
-Both @omega.js/desktop test runners (`runners/electron.js`, `runners/boot.js`) spawn their child with `OMEGA_ENVIRONMENT=testing`, the ONE environment input ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)), and nothing writes over an explicit one: the word a build baked into the artifact is the fallback for a packaged app, never an override ([#925](https://github.com/Omega-JS-Stack/omega/issues/925)). That powers `omega.isTesting()` (and the build module's `isTesting()`), the cross-context helper everything in @omega.js/desktop checks when it needs to behave differently in tests:
+- The verb names `testing` for the run, and every app it launches inherits it ([#817](https://github.com/Omega-JS-Stack/omega/issues/817)); nothing writes over an explicit one, and the word a build baked into the artifact is the fallback for a packaged app, never an override ([#925](https://github.com/Omega-JS-Stack/omega/issues/925)).
+- That powers `omega.isTesting()` (and the build module's `isTesting()`), the helper everything in @omega.js/desktop checks when it behaves differently in tests:
+  - `auto-updater` flips its idle threshold from 15min to 3s and its periodic tick from 60s to 500ms, and short-circuits the native install-prompt dialog.
+  - **Every BrowserWindow surfaces stealth**: named windows through `window-manager._surface()`, raw `new BrowserWindow()` ones through a global `browser-window-created` hook in `main.js`. The recipe lives in `src/utils/stealth-window.js` ([windows.md](windows.md)).
+    - A window shows INACTIVE (keyboard focus never leaves your editor), at opacity 0 and click-through; a raw window's `show()` reroutes to `showInactive()` and its `focus()` is a no-op. Synthetic input (`executeJavaScript`, `sendInputEvent`, CDP) still lands.
+    - **`webContents.focus()` is suppressed separately** (a global `web-contents-created` hook): it reaches the native window directly and would make the invisible window key mid-typing.
+    - Deliberately NOT `hide()`/`minimize()`: Chromium throttles an occluded window (`requestAnimationFrame` pauses, `document.visibilityState` flips to `hidden`), so tests would run a different runtime.
+    - **`OMEGA_TEST_SHOW=1`** surfaces windows normally to watch a run live; the predicate is read per window.
+  - **App-level activation is suppressed too (macOS).** Under the same predicate (`src/utils/test-stealth.js`: testing and `OMEGA_TEST_SHOW` unset), `main.js` and the test harness flip the app to the **accessory activation policy** (`app.dock.hide()`): no activation, no dock icon, no focus steal, windows rendering the same.
+  - `main.js#initialize` isolates userData per environment: a testing run gets `<userData> (Testing)`, **wiped at boot** (`OMEGA_TEST_KEEP_USERDATA=1` skips the wipe). See [boot-sequence.md](boot-sequence.md).
+  - **The main-layer harness exposes a CDP endpoint.** `src/test/harness/main-entry.js` appends `--remote-debugging-port=0` (loopback, OS-assigned) and publishes the port as **`process.env.OMEGA_CDP_PORT`** before the call runs, overwriting any inherited value. Pinned by `test/main/harness-cdp.test.js`.
+  - Other lib code branches on `omega.isTesting()` to suppress dock bounce, login-item changes and OS protocol-handler registration.
+- A consumer's own runner names the same input (`"test": "OMEGA_ENVIRONMENT=testing vitest"`), and its code gates test-only behavior on `omega.isTesting()`.
 
-- `auto-updater` flips its idle threshold from 15min → 3s and its periodic tick from 60s → 500ms, AND short-circuits the native install-prompt dialog (so tests don't pop modal windows).
-- **Every BrowserWindow surfaces stealth** — named windows via `window-manager._surface()` AND raw `new BrowserWindow()` ones (e.g. a consumer's automation popup) via a global `browser-window-created` hook registered in `main.js` step 1a-ii. The shared recipe lives in `src/utils/stealth-window.js`: shown INACTIVE (keyboard focus never leaves your editor), opacity 0, click-through (`setIgnoreMouseEvents`), and raw windows get `show()` rerouted to `showInactive()` + `focus()` no-op'd — a test run never interrupts you, and a stray real click physically can't land in the app, while synthetic test input (`executeJavaScript`, `sendInputEvent`, CDP) is unaffected. **`webContents.focus()` is suppressed separately** (a global `web-contents-created` hook in the same main.js block): it bypasses the window-level patches — it's a different object whose `focus()` reaches the native window directly and makes the invisible window KEY, grabbing the keyboard mid-typing even under the accessory policy (which only prevents *launch* activation, not key-window steals). Consumers call it legitimately (e.g. address-bar focus on tab select), so it's no-op'd per-contents under the same predicate. Set **`OMEGA_TEST_SHOW=1`** to surface windows normally and watch a run live (the predicate is evaluated per window, so flipping it mid-run works). Deliberately NOT `hide()`/`minimize()`: occluded windows get throttled by Chromium (`requestAnimationFrame` pauses, `document.visibilityState` flips to `hidden`) — tests would exercise a DIFFERENT runtime, whereas an opacity-0 shown-inactive window renders and behaves identically to a visible one. See [windows.md](windows.md).
-- **App-level activation is suppressed too (macOS).** Launching a regular-policy app activates it — the menu bar and keyboard focus switch to the test process at launch even though every window surfaces inactive. Under the same stealth predicate (`src/utils/test-stealth.js` — Testing mode + `OMEGA_TEST_SHOW` unset), `main.js` (step 1a, before app ready) and the spawned test harness flip the app to the **accessory activation policy** (`app.dock.hide()` — the same switch `LSUIElement` bakes for packaged hidden-mode apps): the process never activates, never shows a dock icon, and never steals focus, while windows still render identically. `OMEGA_TEST_SHOW=1` restores normal activation along with visible windows. Verified by frontmost-app sampling across a full run: zero focus changes (previously four steals per run).
-- `main.js#initialize` isolates userData per environment: testing runs get `<userData> (Testing)` — **wiped at boot**, so every test run starts from a clean slate (post-run state stays on disk for inspection until the next run; set `OMEGA_TEST_KEEP_USERDATA=1` to skip the wipe). Dev runs get ` (Development)`; production is untouched. See [boot-sequence.md](boot-sequence.md).
-- **The main-layer harness exposes a CDP endpoint.** `test/harness/main-entry.js` appends `--remote-debugging-port=0` at require time (loopback-only, OS-assigned port) and publishes the resolved port as **`process.env.OMEGA_CDP_PORT`** before suites run (read from Chromium's `DevToolsActivePort` file; any value inherited from your shell is overwritten — that one points at your dev app, not the harness). Consumer suites can drive real browser automation against the harness Electron itself, e.g. `playwright-core`'s `connectOverCDP('http://127.0.0.1:' + process.env.OMEGA_CDP_PORT)`. Covered by `suites/main/harness-cdp.test.js`.
-- Other lib code can branch on `omega.isTesting()` to suppress dock bounce, login-item changes, OS protocol-handler registration, etc.
+## Where suites live
 
-Consumers writing their own tests name the same input in their own runner, for example in `package.json`:
-```json
-"test": "OMEGA_ENVIRONMENT=testing vitest"
-```
-Then in your code, gate test-only behavior on `omega.isTesting()` instead of inventing yet another env var.
+- **The framework's**: `packages/desktop/test/<layer>/`, shipped in the published package, run by the package's `npm test` and by a target's `--scope=framework`.
+- **A target's**: `<target>/test/**/*.test.js`.
+- The `.test.js` suffix is the discovery signal: a `_`-prefixed file or folder at any depth (`test/_fixtures/`, `test/main/_helper.js`) and a file without the suffix are never suites, so helpers and fixture data live there.
+- **A framework case that asserts what only the bundled fixture app has** skips on a real target through the door's `fixtureOnly()`, saying why, and never fails there:
+  - a Node case: `test('...', { skip: fixtureOnly() }, () => { ... })`;
+  - in-app cases: an in-app case's options are read inside the app, where a `renderer` or `boot` `fn` reaches no door, so fixture-only cases go in an `inApp` call of their own inside `describe('...', { skip: fixtureOnly() }, () => { inApp(...) })`. A `main` file runs that `describe` in the app too, and the app door's `fixtureOnly()` reads the same run facts as Node's, so both skip it alike.
 
-## Test discovery
+## `test/_init.js`: pre-test lifecycle hook
 
-- **Framework defaults**: `<@omega.js/desktop>/dist/test/suites/**/*.test.js`
-- **Consumer suites**: `<cwd>/test/**/*.test.js`
-
-**The underscore convention** (devkit's discovery, [devkit/index.md](../devkit/index.md#the-case-runner)): `_`-prefixed FILES (`test/_init.js`, `test/main/_helper.js`) and everything under a `_`-prefixed DIRECTORY at **any depth** (`test/_fixtures/**`, `test/boot/_private/**`) are excluded from suite discovery. Put shared helpers, fixture data, and non-test support files in `_`-prefixed paths: e.g. `test/_fixtures/`, `test/_helpers/`. The runner still specifically loads `test/_init.js` as the lifecycle hook. Matches the same convention in @omega.js/backend/BXM/UJM. Files load alphabetically (sorted globally per source).
-
-**Framework boot suites are scoped to @omega.js/desktop self-test runs only.** When a consumer runs `npx omega test`, the framework's `dist/test/suites/boot/**` is excluded from discovery — those tests are meant to assert on @omega.js/desktop's own internal fixtures and would fail noisily against a real consumer app. Detection: the runner checks `cwd`'s `package.json#name === '@omega.js/desktop'`. Consumers write their own boot tests under `<cwd>/test/boot/`. Matches the same exclusion pattern in BXM and UJM. See [test-boot-layer.md](test-boot-layer.md).
-
-## `test/_init.js` — pre-test lifecycle hook
-
-The runner loads an optional `test/_init.js` from **both** test roots — the framework (`<@omega.js/desktop>/test/_init.js`) and the consumer project (`<cwd>/test/_init.js`) — and runs it **once, before any suite** (it is NOT itself run as a test; the `_`-prefix keeps it out of discovery). Mirrors the same hook in @omega.js/backend/UJM/BXM so all four frameworks share one shape.
-
-The file **is an ES module whose one default export is a synchronous factory** (a factory that returns a promise stops the run):
-
-- Its form is `export default (ctx) => ({ ... })`.
-- The runner calls it with `{ projectRoot }`, and it returns the hook object.
-- The hook object may declare:
-  - `async setup({ projectRoot })`: runs once before the suites, e.g. to scaffold a fixture file the boot layer needs.
-
-There is **no `cleanup` hook** and **no `accounts` field** (unlike @omega.js/backend — these frameworks have no auth/user system): tests clean up after themselves, so there is nothing project-level to tear down.
-
-A broken hook fails the run before any suite:
-
-- It fails to load, is of the wrong form, its factory throws, returns a promise or returns a non-object, or its `setup` throws.
-- The loader (`@omega.js/devkit/test/init-hooks`) throws an `InitHookError` naming the file and carrying the cause.
-- The runner reports it as a failed entry with no case run, and `omega test` exits 1.
-- The wrong form is a `module.exports` file, or a default export that is not a function, refused by name: `must be an ES module with one default export`.
+- `omega test` loads an optional `test/_init.js` from each chosen scope and awaits its `setup()` **once, before the runner starts** (without the `.test.js` suffix it is never a suite). Every OMEGA framework shares the shape, through devkit's one loader (`@omega.js/devkit/test/init-hooks`).
+- The file **is an ES module whose one default export is a synchronous factory**, `export default ({ projectRoot }) => ({ ... })`, returning an object whose `async setup({ projectRoot })` seeds any fixture a suite needs. A factory that returns a promise stops the run.
+- There is **no `cleanup` hook** and **no `accounts` field**: tests clean up after themselves.
+- A broken hook stops the run before any suite, on one line naming the file and the cause, and `omega test` exits 1: one that fails to load, a `module.exports` file or a default export that is not a function (`must be an ES module with one default export`), a factory that throws, returns a promise or returns a non-object, or a `setup` that throws.
 
 ```javascript
-// <cwd>/test/_init.js
+// <target>/test/_init.js
 import fs from 'fs';
 import path from 'path';
 
 export default ({ projectRoot }) => ({
   async setup() {
-    // Seed any fixture a suite needs before it runs.
     fs.mkdirSync(path.join(projectRoot, '.temp'), { recursive: true });
   },
 });
 ```
 
-## Test file shapes
-
-Three forms; pick whichever fits. Every one exports through `defineCases`, from the public test API: `const { defineCases } = require('@omega.js/desktop/test');`. It hands the spec to the OMEGA runner unchanged. Run on its own with `node --test`, a `build`-layer file runs its own cases, and a file on any other layer registers one failing case naming `npx omega test` ([testing.md](../shared/testing.md#mirrored-suite-shape)). The framework's own suites take the same function from `@omega.js/devkit/test/define-cases`, which prepare vendors into `dist/`.
-
-### Suite (sequential, share state, stop on first failure)
-
-```js
-const { defineCases } = require('@omega.js/desktop/test');
-
-module.exports = defineCases({
-  type: 'suite',
-  layer: 'main',                    // 'build' | 'main' | 'renderer' | 'boot'
-  description: 'storage (main)',
-  cleanup: async (ctx) => {         // runs after the last test
-    ctx.omega.storage.clear();
-  },
-  tests: [
-    {
-      name: 'set + get round-trip',
-      run: (ctx) => {
-        ctx.omega.storage.set('hello', 'world');
-        ctx.expect(ctx.omega.storage.get('hello')).toBe('world');
-      },
-    },
-    {
-      name: 'has reflects presence',
-      run: (ctx) => { /* ... */ },
-      cleanup: (ctx) => { /* ... */ },     // per-test cleanup
-      skip: 'reason',                       // skip this test
-    },
-  ],
-});
-```
-
-Tests share `ctx.state` across the suite. If one fails, remaining tests are skipped (`stopOnFailure: false` to disable).
-
-- A suite's `setup` and `cleanup` and each `ctx.after` function run under the limit a case has (the suite's `timeout`, else 30s): a `setup` past it fails every case, and an `after` past it fails its case.
-- A suite `cleanup` past it fails a `build` run, but only warns on stderr in the in-app `main`, `renderer` and `boot` suites ([testing.md](../shared/testing.md#mirrored-suite-shape)).
-
-### Group (parallel-ish, share state, run all regardless of failures)
-
-```js
-const { defineCases } = require('@omega.js/desktop/test');
-
-module.exports = defineCases({
-  type: 'group',
-  layer: 'main',
-  description: 'boot sequence (main)',
-  tests: [ /* same shape as suite */ ],
-});
-```
-
-Same shape as suite, but all tests run even if some fail.
-
-### Standalone (single test per file)
-
-```js
-const { defineCases } = require('@omega.js/desktop/test');
-
-module.exports = defineCases({
-  layer: 'build',
-  description: 'CLI alias resolves to a command file',
-  run: (ctx) => { /* ... */ },
-  cleanup: (ctx) => { /* ... */ },
-  timeout: 10000,
-  skip: false,
-});
-```
-
-### Array shorthand (group of tests, no metadata)
-
-```js
-const { defineCases } = require('@omega.js/desktop/test');
-
-module.exports = defineCases([
-  { name: 'A', run: (ctx) => { /* ... */ } },
-  { name: 'B', run: (ctx) => { /* ... */ } },
-]);
-```
-
 ## Layers
 
-| Layer | Where it runs | Use for |
-|---|---|---|
-| `build` | The runner's own process, plain Node | CLI, package.json, config schema, gulp tasks |
-| `main` | A spawned Electron's main process, booted on the harness app | `omega.initialize()`, lib modules, IPC, windows |
-| `renderer` | A hidden BrowserWindow on the framework's harness page, in a second spawned Electron | `window.desktop.*`, preload bridge, UI logic |
-| `boot` | The project's own built app: its main process, or one of its built views when the suite declares `view: '<name>'` | the real bundle end to end, your own views |
+| Folder | The call | Where it runs | Use for |
+|---|---|---|---|
+| `test/build/` | none: plain Node | the suite's own process | CLI, package.json, config schema, gulp tasks |
+| `test/main/` | `inApp('main', fn)` | the framework's harness app, main process | `omega.initialize()`, lib modules, IPC, windows |
+| `test/renderer/` | `inApp('renderer', fn)` | a hidden window on the framework's harness page | `window.desktop.*`, the preload bridge, UI logic |
+| `test/boot/` | `inApp('boot', fn)`, `inApp('boot', { view }, fn)`, `secondLaunch()` | the target's own built app: its main process, or one of its views | the real bundle end to end, your own views |
 
-Every suite file loads once in the runner, which hands each app row's suites to that row's driver (`src/test/runners/`). The driver runs the cases inside the app, through devkit's own `run-case.js` and `expect.js`, and each case reports back by id as one `__OMEGA_TEST__` line on the app's stdout (devkit's `./test/events`, the one envelope).
+- The folder is a convention: the call a file makes decides where it runs.
+- What `fn` is handed: `{ test, before, after, steps, waitFor, thrownBy }`, plus the layer's helpers:
+  - `main`: `omega`, the harness's booted main-process instance;
+  - `renderer`: `page`, the page's `window`;
+  - `boot`: `omega` (YOUR booted instance), `projectRoot`, `appRoot`, `frameworkDistRoot`, `distSnapshotBefore` and Node's `require`; with a `view`, `page`.
+- The list of each layer's helpers has one home, `src/test/drivers.js`.
 
-## ctx (context object)
-
-Every test fn receives a `ctx`:
-
-```js
-ctx.expect(actual)          // devkit's expect(), below
-ctx.waitFor(condition, timeoutMs?, intervalMs?)  // poll until condition() returns a truthy value
-ctx.state                   // shared object across tests in a suite/group
-ctx.layer                   // 'build' | 'main' | 'renderer' | 'boot'
-ctx.skip(reason)            // skip from inside the test
-ctx.omega                   // (main and boot) the booted @omega.js/desktop main-process instance
-ctx.page                    // (renderer, and a boot suite with `view`) the page's `window`
-ctx.projectRoot, ctx.appRoot, ctx.frameworkDistRoot, ctx.distSnapshotBefore   // (boot, main process)
-```
-
-## expect() matchers
-
-On every layer `ctx.expect` is devkit's one assertion library ([packages/devkit/src/test/expect.js](../../packages/devkit/src/test/expect.js)), the same `expect` the door `@omega.js/desktop/test` exports; a page receives its source text and runs it as is. `expect(actual, message?)`: a failed check throws an `AssertionError`, its message prefixed `<message>: ` when you pass one.
+## In-app cases: `inApp(layer, [options], fn)`
 
 ```js
-.toBe(expected)                         // Object.is: NaN is NaN, 0 is not -0
-.toEqual(expected)                      // strict deep equality: Date, RegExp, Map, Set, typed arrays, Error,
-                                        //   boxed primitives, prototypes, symbol keys and undefined-valued keys count
-.toBeTruthy() / .toBeFalsy()
-.toBeDefined() / .toBeUndefined() / .toBeNull()
-.toContain(item)                        // array member or substring
-.toHaveProperty(path, value?)           // 'a.b', or ['a.b'] for a key holding a dot; own or inherited; value by Object.is
-.toMatch(regexOrString)
-.toBeInstanceOf(Class)
-.toBeGreaterThan(n) / .toBeGreaterThanOrEqual(n)
-.toBeLessThan(n) / .toBeLessThanOrEqual(n)
-.toBeTypeOf(type)                       // typeof, plus 'array'
-.toBeSuccess() / .toBeError(status?)    // a response's .success is truthy / falsy (and .status equals status)
-.toThrow(matcher?)                      // below
+// test/main/storage.test.js
+const assert = require('node:assert/strict');
+const { describe, inApp } = require('@omega.js/desktop/test');
 
-.not.<matcher>                          // negates every matcher
-await expect(promise).rejects.<matcher> // applies to the rejection reason; a promise that fulfils fails
-expect.fail(message)                    // throws
-```
+describe('storage (main)', () => {
+  inApp('main', ({ test, after, omega }) => {
+    after(() => omega.storage.clear());
 
-`toThrow` on a function that throws synchronously checks at once and returns nothing; on a function that returns a promise it returns a promise to `await`. Its matcher is a string (a substring of the message), a RegExp (tested on the message), an Error class (`instanceof`), a validator function (passes only when it returns `true`; its own throw propagates) or an object (each key checked on the thrown error: a RegExp value is tested, any other value compared by strict deep equality). A matcher of any other type throws a usage error naming `toThrow`.
-
-## Output
-
-```
-  @omega.js/desktop Tests
-
-    ⤷ storage (main)
-      ✓ set + get round-trip (7ms)
-      ✓ has reflects presence (8ms)
-      ...
-
-  Results
-    149 passing
-    1 failing
-    2 skipped
-
-    Total: 152 tests in 1850ms
-```
-
-One Results block for the whole run, every row included; the failing and skipped lines appear when not 0, and a failed case prints its message and stack under its line. Lines the apps print pass through as they come. Under `--reporter=json` stdout carries only the JSON document the run resolves to (`{ passed, failed, skipped, unmatched, durationMs, tests }`); everything else goes to stderr.
-
-All test output is also teed (ANSI-stripped) to `<projectRoot>/logs/test.log`, truncated fresh on each run, the same pattern as `dev.log` (and @omega.js/backend's `test.log`). Grep it after a run instead of scrolling terminal output.
-
-## Test harness internals (main and renderer rows)
-
-- `runners/electron.js` is the `main` and `renderer` driver: each row writes a spec file (`{ layer, suites }`) and spawns its own Electron on the harness directory (`harness/package.json` names `main-entry.js`) with `OMEGA_TEST_SPEC` naming the file.
-- `harness/main-entry.js` boots `omega` with `skipWindowCreation: true`, then removes the `window-all-closed` listeners, so a suite that closes its last window on Windows or Linux does not quit the app mid-run (the boot harness does the same before its first suite). For `main` it `require`s each suite file, normalizes it with the same file path (so the case ids match the runner's), keeps the cases the spec lists (a file that fails to load reports each of them failed, by id and name), and runs `runSuite` with ctx extras `{ omega }`. For `renderer` it opens the hidden harness window and sends the page engine (`harness/renderer-entry.js`) the suites serialized by devkit's `./test/serialize` plus the text of devkit's `run-case.js` and `expect.js`; the page runs `runSuite` with ctx extras `{ page: window }`. A harness page that sends no end event in 60s, fails to load, loses its renderer, or whose page engine ends with an error fails every case it has not reported with that cause (`renderer harness timed out (no end event in 60s)` for the first), and the app exits 1 (`harness/renderer-run.js`).
-- Every case event is one `__OMEGA_TEST__{json}` line on stdout (`eventLine` and `parseEventLine` in devkit's `./test/events`, the one envelope every harness writes and every driver reads, extension's included). Every other line the app prints, stdout and stderr alike, passes through to the run's output as it comes.
-- Each driver reads its app's events through devkit's `createEventTracker(report)` (`./test/events`), which keeps the ids reported. An app that ends before reporting every case leaves the rest to the runner (`the <layer> layer ended before this case reported`); one that exits non-zero adds its last stderr lines to that message. A malformed envelope line (the prefix with no JSON after it) fails every case the app had not reported by its end, with the parse error.
-- `ELECTRON_RUN_AS_NODE` is stripped from the spawn env (would otherwise make Electron behave as Node and break the harness).
-- On a Linux CI runner both drivers, these rows and the boot lane, launch Electron with `--no-sandbox` (`electronArgs` in `runners/app-child.js`): Electron's SUID sandbox helper aborts the launch where unprivileged user namespaces are restricted, as on ubuntu 24.04, and the app under test is a fixture.
-- **Consumer-scheme containment.** The consumer's `main.js` (where the real `protocol.handle('<brand.id>', …)` lives) never runs in this harness, so `brand://` URLs loaded by main-layer suites would be UNHANDLED. Chromium treats a load on an unhandled scheme as an *external protocol* and hands it to the OS: and if an installed copy of the app owns the scheme (e.g. `/Applications/Brand.app` on macOS, registered via its `Info.plist`), Launch Services launches the installed production app mid-test-run. The harness contains this two ways after `omega` boots: (1) it registers a stub handler for the consumer's brand scheme (read from `<cwd>/config/omega.json5`) on the default session, so `brand://` loads commit in-process as a blank page; (2) it denies the `openExternal` permission on the default session and every session created after it (partitions included), so no navigation can hand ANY scheme to the OS during a test run. Suites that need real page content for `brand://` URLs belong in the boot layer, where the real app (and its real protocol handler) runs. A main-layer suite that genuinely needs its OWN handler for the brand scheme must call `protocol.unhandle(brand.id)` first: the harness stub holds the scheme on the default session.
-
-## A test run never touches the OS keychain, and a blocked boot reports
-
-The harness resolves auth persistence to the **`none`** strategy on every layer, main and boot alike, before any config is read: a brand that declares `omega.authPersistence: 'safeStorage'` still runs its tests with Firebase auth in memory, because the lanes never sign a real user in. That is a hard rule, not a nicety. The boot lane spawns the raw, unsigned `Electron` binary, which carries no keychain ACL, so one `safeStorage` read parks the entire run behind a macOS SecurityAgent prompt ([#907](https://github.com/Omega-JS-Stack/omega/issues/907)). ONE signal answers "is this a test run" on both layers, `omega.isTesting()`: the boot lane boots the consumer's PRODUCTION artifact, and the word baked into it no longer writes over the `OMEGA_ENVIRONMENT=testing` the runner spawned it with ([#925](https://github.com/Omega-JS-Stack/omega/issues/925)), so the booted app reports the lane it is running in. And since a boot can block long before `main.js` requires the harness (where the per-test timeout lives), the boot runner carries its own budget, measured as SILENCE: every harness line rearms it, so a suite that legitimately runs longer keeps going, and a boot that produces no harness output for 60s (`OMEGA_TEST_BOOT_TIMEOUT_MS` overrides) ends the child instead of hanging `npx omega test`. While a case is still waiting, the budget fails every case it has not reported and prints `✗ boot: no harness output after 60s; last runtime.log line: "<line>"` from the booted app's `logs/runtime.log`. When every case has already reported, the silence fails nothing: one gray line says the app went idle after its last report, and the child ends.
-
-## Writing consumer tests
-
-In a consumer project, drop files in `test/` (or `test/**`):
-
-```js
-// test/login-flow.test.js
-const { defineCases } = require('@omega.js/desktop/test');
-
-module.exports = defineCases({
-  type: 'suite',
-  layer: 'main',
-  description: 'login flow',
-  tests: [
-    {
-      name: 'storage starts empty',
-      run: (ctx) => {
-        ctx.expect(ctx.omega.storage.get('user')).toBeUndefined();
-      },
-    },
-  ],
+    test('a stored value reads back', () => {
+      omega.storage.set('greeting', 'hello');
+      return omega.storage.get('greeting');
+    }, (value) => assert.strictEqual(value, 'hello'));
+  });
 });
 ```
 
-`npx omega test` runs your project suites; scope `framework:` or `full:` to reach the framework's own.
+- **A case is `test(name, [options], run, check)`.** `run` runs in the app and returns plain JSON (facts, never a verdict); `check(value)` runs in Node with `node:assert/strict`, so a failing check fails the case with Node's message and diff. A case with nothing to check takes two arguments.
+- **The value must be plain JSON.** A function, a symbol, a Map, a Set, a Date, any class instance, a cycle or a NaN fails the case naming its path (`value.items[2] is a Map instance`).
+- **Where `fn` runs.** A `main` file loads whole inside the harness app, so code outside `fn` is reachable there; `renderer` and `boot` send `fn` into the app as text, so a case reaches only what it is handed and the app's globals.
+  - In Node, `fn` is called once to list its cases: a helper read outside a case fails loudly there (`omega is reachable only inside a case`), and an `async` `fn` is refused.
+- **Each `inApp` call launches its own app** at its first selected case, runs its `before` hooks, each case under its limit, then its `after` hooks, and reports each case by name in the kit's output.
+  - A failed `before` fails every case; an app that ends early fails every case it had not reported.
+  - An in-app case's limit is 30s unless its `timeout` option says otherwise; every launch has an idle budget, `OMEGA_TEST_BOOT_TIMEOUT_MS` or 60s and never less than the longest case limit, past which the app is ended and its unreported cases fail naming the last `logs/runtime.log` line (with every case reported, the end fails nothing).
+- **A flow of steps** wraps each case with `steps()`: `const step = steps(); test('...', step(() => ...), check)`. After a step fails, in the app or in its Node check, every later step of the flow is reported skipped, `an earlier step failed`.
+- **Inside the app**: `waitFor(condition, { timeout, interval })` polls until the condition returns a truthy value; `thrownBy(fn)` answers the message `fn` throws (null when it returns, a promise for an async `fn`), for a case that returns it where Node would call `assert.throws`.
+- **The app door.** Inside the harness app a `main` file's `require('@omega.js/desktop/test')` answers the app door: `inApp`, `describe`, `steps`, `fixtureOnly()` (Node's answer, read off the same run facts), and `scratchDir()`, a new empty folder of the call's own that its runner removes when the call ends. Every other export is a no-op there.
+  - So in-app code that needs a devkit helper requires the vendored copy by path, `require('../../dist/vendor/devkit/test/free-port.js')`, never through the door.
+- **The harness ends its run with `endRun`** (`src/utils/end-run.js`): it flushes stdout and stderr, runs the `exit` listeners and ends the process at once, never through Electron's `app.exit()`, which waits on the profile's shutdown work.
+- **A Node case beside them** takes the kit's helpers from the same door (`mkTmp`, `withEnv`, ...), cleans up through `t.after(fn)`, waits through `t.waitFor` and skips through `t.skip(reason)`.
 
 ### Testing your own views
 
-A `boot` suite that declares **`view: '<name>'`** runs against `src/views/<name>/` of YOUR app, as built:
-
 ```js
 // test/boot/main-view.test.js
-const { defineCases } = require('@omega.js/desktop/test');
+const assert = require('node:assert/strict');
+const { describe, inApp } = require('@omega.js/desktop/test');
 
-module.exports = defineCases({
-  type: 'group',
-  layer: 'boot',
-  view: 'main',                       // <- src/views/main/, as built
-  description: 'the main view',
-  tests: [
-    {
-      name: 'the heading renders the product name',
-      run: (ctx) => {
-        ctx.expect(ctx.page.document.querySelector('h1').textContent.trim()).toBe('My App');
-      },
-    },
-    {
-      name: 'the preload reached the page',
-      run: (ctx) => {
-        ctx.expect(typeof window.desktop).toBe('object');
-      },
-    },
-  ],
+describe('the main view', () => {
+  inApp('boot', { view: 'main' }, ({ test, waitFor }) => {
+    test('the heading renders the product name', async () => {
+      await waitFor(() => document.querySelector('h1'));
+      return document.querySelector('h1').textContent.trim();
+    }, (value) => assert.strictEqual(value, 'My App'));
+
+    test('the preload reached the page', () => typeof window.desktop, (value) => assert.strictEqual(value, 'object'));
+  });
 });
 ```
 
-Such a suite runs in the **boot lane**, because only that lane stages and builds the real app (`<project>/.omega/test-app/`) before running: the page gets the project's real `dist/preload.bundle.js`, the real IPC handlers of the booted main process, and the real config. The window is created through the app's own window manager (hidden, no bounds persistence) and destroyed when the suite ends. Cost is the boot lane's: one build (~10-30s) shared with your boot tests.
+- `inApp('boot', { view: '<name>' }, fn)` runs in `src/views/<name>/` of YOUR app, as built: the page carries the project's real `dist/preload.bundle.js`, the real IPC handlers of the booted main process and the real config.
+- The window is created through the app's own window manager (hidden, no bounds persistence) and destroyed when the call ends; `page` is its `window`.
+- `inApp('renderer', fn)` always means the framework's harness page; a `view` on any layer but `boot` is refused naming the option.
+- A view that fails to load fails every case of the call, naming the view.
 
-Consequences worth knowing:
+### Two launches: `secondLaunch()`
 
-- **`layer: 'renderer'` always means the framework's harness page.** A `view` key on any layer but `boot` fails the file at load, naming it. A suite that tests your own view declares `layer: 'boot'`, and runs under `--layer=boot` or the default every-row run.
-- The standalone form (one `run`, no `tests`) works too: it runs as one test named for its `description`, and `--filter` matches that name.
-- The bodies run inside the page, rebuilt from their text: no closures over module scope, only `ctx` (`expect`, `waitFor`, `state`, `layer`, `skip`, `page`) and the page globals (`window`, `document`, `window.desktop.*`). `ctx.page` is the page's `window`.
-- A view that fails to load fails every test of the suite with `view "<name>" did not load`, rather than reporting an empty page.
-- A view suite that throws (a crashed page, a destroyed window) or whose page engine ends with an error fails the tests it has not reported with that error, and the next view suite still runs.
-- Each case has its own timeout (the case's, then the suite's, then 30s); a page that stops answering altogether is the boot lane's idle budget to end.
+```js
+const assert = require('node:assert/strict');
+const { describe, test, before, secondLaunch } = require('@omega.js/desktop/test');
+
+describe('a forwarded launch exits as a duplicate', () => {
+  let exits;
+  before(async () => { exits = await secondLaunch({ afterLine: 'main initialized' }); });
+
+  test('the duplicate exits first, then the primary', () => {
+    assert.deepStrictEqual(exits.map((exit) => exit.role), ['duplicate', 'primary']);
+  });
+});
+```
+
+- A Node helper, as backend's `emulator()` is: it launches the run's built app as a user would (no harness), and once the primary prints `afterLine`, launches it again ([test-boot-layer.md](test-boot-layer.md#two-launches)).
+- On a run with no app to launch (no Electron), it throws, and the door's `test`, `it`, `before` and `beforeEach` turn that into a skip naming the reason, for that case and every later one in the file.
+
+## Output
+
+- The kit's runner prints each file's block whole (`▶ <file>`, a line per case, `✓`, `✗` or a skip with its reason), a failed case's message and diff under its line, then one totals line.
+- Lines an app prints that are not case events pass through as they come.
+- The whole run is teed (ANSI-stripped) to `<targetRoot>/logs/test.log`, truncated fresh on each run: grep it after a run instead of scrolling.
+
+## Test harness internals (main and renderer)
+
+- `src/test/runners/electron.js` is the `main` and `renderer` drive: each call writes a spec file and spawns its own Electron on the harness directory (`src/test/harness/package.json` names `main-entry.js`) with `OMEGA_TEST_SPEC` naming the file.
+- `src/test/harness/main-entry.js` boots `omega` with `skipWindowCreation: true`, then removes the `window-all-closed` listeners, so a case that closes its last window does not quit the app mid-run.
+  - For `main` it requires the suite file whole, with the app door's global set, so the call numbered in the spec runs its real `fn`.
+  - For `renderer` it opens the hidden harness window and runs the payload in the page (`src/test/harness/window-run.js`); a page that fails to load or loses its renderer fails every case it has not reported.
+- Every case event is one kit event line on stdout (the kit's `eventLine`, `__WORKKIT_TEST__`); every other line the app prints passes through.
+- `ELECTRON_RUN_AS_NODE` is stripped from the spawn env (it would make Electron behave as Node).
+- On a Linux CI runner every launch passes `--no-sandbox` (`electronArgs` in `src/test/runners/app-child.js`): Electron's SUID sandbox helper aborts where unprivileged user namespaces are restricted, and the app under test is a fixture.
+- **Consumer-scheme containment.** The consumer's `main.js` (where the real `protocol.handle('<brand.id>', ...)` lives) never runs in the harness, so a `brand://` load there would be handed to the OS, which could launch an installed copy of the app.
+  - The harness registers a stub handler for the brand scheme on the default session, so a `brand://` load commits in-process as a blank page.
+  - It denies the `openExternal` permission on the default session and every later one, so no navigation hands any scheme to the OS.
+  - A suite that needs real `brand://` content belongs in `boot`; a `main` case that needs its own handler calls `protocol.unhandle(brand.id)` first.
+
+## A test run never touches the OS keychain, and a blocked boot reports
+
+- The harness resolves auth persistence to the **`none`** strategy on every layer before any config is read: a brand that declares `omega.authPersistence: 'safeStorage'` still runs its tests with Firebase auth in memory ([#907](https://github.com/Omega-JS-Stack/omega/issues/907)).
+  - The boot layer spawns the raw, unsigned `Electron` binary, which carries no keychain ACL, so one `safeStorage` read would park the run behind a macOS SecurityAgent prompt.
+- The booted app reports the lane it runs in: the word baked into a production artifact no longer writes over the `OMEGA_ENVIRONMENT=testing` the launch names ([#925](https://github.com/Omega-JS-Stack/omega/issues/925)).
+- A boot that blocks before it reports is ended by the idle budget (above), and its cases fail naming the last `logs/runtime.log` line, instead of hanging `npx omega test`.
+
+## See also
+
+- [test-boot-layer.md](test-boot-layer.md): the boot layer, the staged app, the bundled fixture
+- [docs/shared/testing.md](../shared/testing.md): the layered mantra, the flag set, the brand-root fan-out
+- [docs/devkit/index.md](../devkit/index.md#test-modules-srctest): `inApp`, `runScopes` and the run's facts

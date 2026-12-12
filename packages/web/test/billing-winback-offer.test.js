@@ -28,51 +28,14 @@
  * data-api modelled faithfully because the gate exists to beat it.
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, loadModule } = require('@omega.js/web/test');
 const path = require('node:path');
-const esbuild = require('esbuild');
-const { User } = require('@omega.js/account');
-const { resolveWinbackOffer } = require('@omega.js/config/winback');
+const { User } = require('../dist/vendor/account/index.js');
+const { resolveWinbackOffer } = require('../dist/vendor/config/winback.js');
 const { CORE_DIR } = require('./lib/web-target.js');
+const { FORM_MANAGER_STUB } = require('./lib/client-stubs.js');
 
 const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
-
-const BUNDLE_DIR = mkTmp('omega-billing-winback-');
-const BUNDLE = path.join(BUNDLE_DIR, 'billing.cjs');
-
-let building = null;
-
-function bundleOnce() {
-  building ||= esbuild.build({
-    entryPoints: [BILLING_ENTRY],
-    outfile: BUNDLE,
-    bundle: true,
-    format: 'cjs',
-    platform: 'browser',
-    plugins: [{
-      name: 'harness-aliases',
-      setup(build) {
-        build.onResolve({ filter: /^__main_assets__\// }, (args) => {
-          return { path: path.join(CORE_DIR, args.path.slice('__main_assets__/'.length)) };
-        });
-        build.onResolve({ filter: /^@omega\.js\/web\/runtime$/ }, () => {
-          return { path: 'client', namespace: 'omega-client-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-client-stub' }, () => {
-          return { contents: 'export default globalThis.__omegaClient;' };
-        });
-        build.onResolve({ filter: /^@omega\.js\/client\/modules\/form-manager\.js$/ }, () => {
-          return { path: 'form-manager', namespace: 'omega-form-manager-stub' };
-        });
-        build.onLoad({ filter: /.*/, namespace: 'omega-form-manager-stub' }, () => {
-          return { contents: 'export class FormManager {}' };
-        });
-      },
-    }],
-  });
-
-  return building;
-}
 
 const PRODUCTS = [
   { id: 'basic', name: 'Basic', type: 'subscription', prices: {} },
@@ -148,8 +111,6 @@ function trialingAccount() {
  * real module.
  */
 async function wireCancelFlow(account, { winback, requestFails, without = [] } = {}) {
-  await bundleOnce();
-
   const opened = [];
   const requests = [];
   const notifications = [];
@@ -259,7 +220,7 @@ async function wireCancelFlow(account, { winback, requestFails, without = [] } =
       getInstance: () => null,
     },
   };
-  globalThis.__omegaClient = {
+  const omega = {
     bindings: { update: (state) => updates.push(state) },
     utilities: {
       showNotification: (message, type) => notifications.push({ message, type }),
@@ -284,8 +245,7 @@ async function wireCancelFlow(account, { winback, requestFails, without = [] } =
   globalThis.fbq = () => {};
   globalThis.ttq = { track: () => {} };
 
-  delete require.cache[require.resolve(BUNDLE)];
-  const billing = require(BUNDLE);
+  const billing = await loadModule(BILLING_ENTRY, { omega }, { stubs: FORM_MANAGER_STUB });
 
   await billing.init();
   await billing.loadData(account, paymentConfig(winback));
@@ -712,7 +672,7 @@ describe('billing-winback-offer', () => {
   test('#268: the built account page carries the dialog the gate opens', async () => {
     // The gate stops the questionnaire and opens `#cancel-winback-modal` by id.
     // If the markup ever loses it, a paid cancel becomes a dead button.
-    for (const name of ['window', 'document', 'bootstrap', 'gtag', 'fbq', 'ttq', '__omegaClient']) {
+    for (const name of ['window', 'document', 'bootstrap', 'gtag', 'fbq', 'ttq']) {
       delete globalThis[name];
     }
 
@@ -738,7 +698,7 @@ describe('billing-winback-offer', () => {
     // The 50% default has ONE home (@omega.js/config). The browser must never
     // apply it itself, so the build bakes the resolved offer into the client blob:
     // a brand that configured nothing still ships an explicit answer.
-    for (const name of ['window', 'document', 'bootstrap', 'gtag', 'fbq', 'ttq', '__omegaClient']) {
+    for (const name of ['window', 'document', 'bootstrap', 'gtag', 'fbq', 'ttq']) {
       delete globalThis[name];
     }
 

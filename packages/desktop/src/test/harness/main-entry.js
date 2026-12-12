@@ -1,16 +1,20 @@
-// The harness app of the `main` and `renderer` rows: runners/electron.js spawns
-// Electron on this directory with OMEGA_TEST_SPEC naming `{ layer, suites }`.
-// It boots the real main-process `omega`, then runs the row's suites through
-// devkit's run-case.js and writes one envelope line per case (devkit's test/events.js).
-// `main` requires each suite file here; `renderer` runs the serialized suites in a
-// hidden window through the page engine (renderer-entry.js). A fatal goes to stderr.
+/**
+ * The harness app of one `main` or `renderer` inApp call: runners/electron.js
+ * spawns Electron on this directory with OMEGA_TEST_SPEC naming the call. It boots
+ * the real main-process `omega`, runs the call's cases and writes one kit event
+ * line per case on stdout. `main` requires the suite file here, its call taking
+ * the real `fn`; `renderer` runs the payload in a hidden window on the harness
+ * page. A fatal goes to stderr and exits 1.
+ */
 
 const path = require('path');
+const vm = require('vm');
 const jetpack = require('fs-jetpack');
 const { app, BrowserWindow, ipcMain } = require('electron');
-const { eventLine, reportEvery } = require('@omega.js/devkit/test/events');
-const { engineSources } = require('./engine-sources.js');
-const { awaitRendererRun } = require('./renderer-run.js');
+const { IN_APP_GLOBAL } = require('../app-door.js');
+const { runInWindow } = require('./window-run.js');
+const { endRun } = require('../../utils/end-run.js');
+const { handedValues } = require('@omega.js/devkit/test/handed');
 
 // macOS: suppress app activation BEFORE ready — launching a regular-policy app
 // steals keyboard focus app-wide even when no window is ever focused. This file
@@ -34,7 +38,7 @@ if (!app.commandLine.hasSwitch('remote-debugging-port')) {
 const devtoolsPortDir = app.getPath('userData');
 
 // A brand's own `second-instance` listener, registered before the framework module loads,
-// as a brand's main.js registers it: suites/main/deep-link.test.js reads the order it ran in.
+// as a brand's main.js registers it: test/main/deep-link.test.js reads the order it ran in.
 global.__omegaTestSecondInstanceOrder = [];
 app.on('second-instance', () => { global.__omegaTestSecondInstanceOrder.push('brand'); });
 
@@ -70,7 +74,7 @@ async function bootOmega() {
   await omega.initialize(defaultConfig, { skipWindowCreation: true });
 
   // window-manager quits on `window-all-closed` (win/linux): a suite closing its last
-  // window must not end the run. The harness ends the run itself, with app.exit.
+  // window must not end the run. The harness ends the run itself, with endRun.
   app.removeAllListeners('window-all-closed');
 
   // Consumer-scheme containment. Main-layer suites exercise consumer code that
@@ -112,32 +116,28 @@ async function bootOmega() {
   return omega;
 }
 
-// One case event as an envelope line on stdout, for the driver to read back.
-function emit(event) {
-  process.stdout.write(`${eventLine(event)}\n`);
+// One kit event line on stdout, for the driver to read back.
+function writeLine(line) {
+  process.stdout.write(`${line}\n`);
 }
 
-// Each suite file is required and normalized here as the host normalized it, so the ids match.
-async function runMainSuites(spec, omega) {
-  const { normalizeSpec, runSuite } = require('@omega.js/devkit/test/run-case');
-  const expect = require('@omega.js/devkit/test/expect');
-  for (const { file, cases: wanted } of spec.suites) {
-    let suite;
-    try {
-      delete require.cache[require.resolve(file)];
-      suite = normalizeSpec(require(file), { file });
-    } catch (e) {
-      reportEvery(wanted, emit, { status: 'fail', error: e });
-      continue;
-    }
-    const ids = wanted.map((caseDef) => caseDef.id);
-    const cases = suite.cases.filter((caseDef) => ids.includes(caseDef.id));
-    await runSuite({ ...suite, layer: 'main', cases }, { expect, extras: { omega }, report: emit });
-  }
+// The suite file loads whole here: its door (app-door.js) hands call number `spec.call` its real `fn`.
+async function runMainFile(spec, omega) {
+  const runInApp = vm.runInThisContext(spec.engine, { filename: 'in-app-engine.js' });
+  let started = null;
+  global[IN_APP_GLOBAL] = {
+    call: spec.call,
+    start: (fn) => { started = runInApp(fn, handedValues({ omega }, spec.helpers), writeLine); },
+    // The spec's own folder, which runners/electron.js removes when the call ends.
+    scratchRoot: path.dirname(process.env.OMEGA_TEST_SPEC),
+  };
+  require(spec.file);
+  if (!started) throw new Error(`${spec.file} made no inApp call number ${spec.call} when it loaded in the app`);
+  await started;
 }
 
-// The serialized suites run in a hidden window, through the page engine (renderer-entry.js).
-async function runRendererSuites(spec, omega) {
+// The payload runs in a hidden window on the harness page, once its preload built the renderer instance.
+async function runRendererPayload(spec, omega) {
   const harnessDir = __dirname;
   // Tell the renderer-preload (running in the BrowserWindow's preload) where to
   // require() the renderer instance from. We resolve by absolute path because the
@@ -160,6 +160,9 @@ async function runRendererSuites(spec, omega) {
   // forwarded log payload. Returns null if none yet.
   try { ipcMain.removeHandler('desktop:__test:read-last-log'); } catch (_) { /* ignore */ }
   ipcMain.handle('desktop:__test:read-last-log', () => global.__omegaTestLastForwardedLog);
+  // A real crash of the asking page, so a suite can see a lost renderer end its run.
+  try { ipcMain.removeHandler('desktop:__test:crash-renderer'); } catch (_) { /* ignore */ }
+  ipcMain.handle('desktop:__test:crash-renderer', (evt) => { evt.sender.forcefullyCrashRenderer(); });
   // Analytics sender tap ([#411](https://github.com/Omega-JS-Stack/omega/issues/411)):
   // renderer-originated omega.analytics() calls forward over IPC and must fire
   // through main's ONE sender, so a renderer suite needs to read back what that
@@ -209,16 +212,10 @@ async function runRendererSuites(spec, omega) {
   });
 
   try {
-    ipcMain.on('__omegaTest:ready', () => {
-      win.webContents.send('__omegaTest:suites', { sources: engineSources(), suites: spec.suites, layer: 'renderer' });
-    });
-    await awaitRendererRun({
-      ipc: ipcMain,
-      contents: win.webContents,
-      load: () => win.loadFile(path.join(harnessDir, 'renderer.html')),
-      cases: spec.suites.flatMap((suite) => suite.cases),
-      report: emit,
-    });
+    const ready = new Promise((resolve) => { ipcMain.once('__omegaTest:ready', resolve); });
+    await win.loadFile(path.join(harnessDir, 'renderer.html'));
+    await ready;
+    await runInWindow(win.webContents, spec, writeLine);
   } finally {
     win.destroy();
   }
@@ -228,11 +225,12 @@ app.whenReady()
   .then(async () => {
     const spec = jetpack.read(process.env.OMEGA_TEST_SPEC, 'json');
     const omega = await bootOmega();
-    if (spec.layer === 'main') await runMainSuites(spec, omega);
-    else await runRendererSuites(spec, omega);
-    app.exit(0);
+    if (spec.layer === 'main') await runMainFile(spec, omega);
+    else await runRendererPayload(spec, omega);
+    return 0;
   })
   .catch((e) => {
     process.stderr.write(`${e.stack || e}\n`);
-    app.exit(1);
-  });
+    return 1;
+  })
+  .then(endRun);

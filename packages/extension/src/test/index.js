@@ -1,10 +1,22 @@
-// The public test door: `const { defineCases, expect, evaluateInWorker } = require('@omega.js/extension/test');`
-// A boot case is `{ name, run(ctx) }` like any other, with `ctx.extension` and a fresh `ctx.page`;
-// a suite that runs inside a built view declares `layer: 'boot'` and `view: '<name>'`, where
-// `ctx.page` is the view's `window`. The full reference: docs/extension/test-framework.md.
+// Public test API: what a brand's extension suites require. It passes on everything
+// devkit's door exports (describe, test and the helpers) and adds `inApp(layer,
+// [options], fn)`, cases run inside Chrome (`background`, `view`, `boot` with a
+// `view`), `extension()`, the built extension in Node, `callPage(tab, fn)`, `fixtureOnly()`:
+// const { describe, test, inApp, extension, callPage } = require('@omega.js/extension/test');
+// `inApp` is devkit's own, unwrapped: it reads its suite file from the frame that calls it.
+// `test`, `it`, `before`, `beforeEach` skip a case when `extension()` finds no build (devkit's missing-app);
+// `evaluateInWorker` reads a `worker()` session.
+
+const devkit = require('@omega.js/devkit/test');
+const { createInApp } = require('@omega.js/devkit/test/in-app');
+const { skipMissingApp } = require('@omega.js/devkit/test/missing-app');
 
 module.exports = {
-  defineCases: require('@omega.js/devkit/test/define-cases'),
-  expect: require('@omega.js/devkit/test/expect'),
+  ...devkit,
+  ...skipMissingApp(devkit),
+  inApp: createInApp(require('./drivers.js')),
+  extension: require('./extension.js').extension,
+  fixtureOnly: require('./fixture-only.js').fixtureOnly,
+  callPage: require('@omega.js/devkit/test/page-call').callPage,
   evaluateInWorker: require('./runners/service-worker.js').evaluateInWorker,
 };
