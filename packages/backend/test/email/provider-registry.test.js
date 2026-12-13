@@ -14,7 +14,7 @@ const { describe, test, withEnv } = require('@omega.js/backend/test');
 const { EMAIL_PROVIDERS, emailProviderForRole } = require('../../dist/vendor/config/index.js');
 const { FIELDS, fieldsForProvider } = require('../../dist/omega/libraries/email/constants.js');
 const Marketing = require('../../dist/omega/libraries/email/marketing/index.js');
-const { fakeProviderApi, withProviderApi, campaignCtx } = require('./_campaign-harness.js');
+const { fakeProviderApi, withProviderApi, campaignCtx } = require('../lib/_campaign-harness.js');
 
 const PROVIDERS_DIR = path.join(__dirname, '..', '..', 'dist', 'omega', 'libraries', 'email', 'providers');
 const ROWS = Object.values(EMAIL_PROVIDERS);

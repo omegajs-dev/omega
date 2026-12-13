@@ -152,7 +152,7 @@ Meta still counts Google. The same reasoning covers this module's own storage
 reads (consent, attribution): a read that fails is a denial or an absence, never
 a raise.
 
-`test/analytics-blocked.test.js` keeps it the SSOT with two static sweeps: no
+`test/analytics/blocked.test.js` keeps it the SSOT with two static sweeps: no
 file under `core/js` or the theme layer calls a provider global bare, and none
 names a provider at all — the retired `trackGoogle` / `trackMeta` / `trackTikTok`
 wrappers cannot regrow one page module at a time. Two files may name the globals:
@@ -225,7 +225,7 @@ chart, plus `fraction` on a doughnut).
 `chartDefinition(kind, data)` — `'bar'`, `'stacked'`, `'doughnut'`, `'line'` —
 returns the definition `chart` would draw for that kind, without drawing it. A definition is
 renderer-neutral and DOM-free, which is what lets the package's own suite
-(`test/dataviz.test.js`) compile all four through `createChartScene` and assert
+(`test/runtime/charts.test.js`) compile all four through `createChartScene` and assert
 real geometry in node. The PAINT still needs a browser: the sandbox e2e lane's
 chart case (`brands/sandbox-brand/test/e2e/cross-stack.serial.test.js` → `window.__omega.drawCharts()`)
 fails a chart whose host holds no SVG mark with a non-zero box. An unknown kind

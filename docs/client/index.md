@@ -108,7 +108,7 @@ Defaults fill everything a brand left unsaid (the whole `defaults` object in
 exception, and it is deliberate: **`environment` has no default**. A page whose build
 forgot to bake the fact would otherwise read as some environment and talk to the wrong
 stack. Every OMEGA build bakes it, so its absence is a broken artifact. Pinned by
-`test/config.test.js`.
+`test/runtime/config.test.js`.
 
 ### The environment (`getEnvironment()` + the three checks)
 

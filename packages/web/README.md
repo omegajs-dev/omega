@@ -301,13 +301,13 @@ than baking it into a bundle. Page IDENTITY stays site-relative:
 against. `omega dev` serves at the root and never sets one. ABSOLUTE URLs
 (canonical, `og:url`, the sitemap) are built from `brand.url`, which for a
 project site already carries the path — nothing prefixes them twice. Pinned by
-`test/path-prefix.test.js`.
+`test/pages/routing/path-prefix.test.js`.
 
 The translation pass reads the same stamp and composes **prefix, then
 language** ([#359](https://github.com/Omega-JS-Stack/omega/issues/359)): a mounted link's route is read from
 underneath the base path — which is also the route the exclusion list is
 matched on — and the language segment mounts after it, `/workkit/es/pricing`.
-Pinned by `test/translate.test.js`.
+Pinned by `test/translate/site.test.js`.
 
 ## Service worker (dev AND production)
 
@@ -320,10 +320,10 @@ script served from there can claim — and hands the prefix to the worker as the
 read the `data-omega-path-prefix` stamp from. The worker mounts every site URL
 it builds (`/build.js`, the default notification icon, the default click
 target) under it; at the domain root nothing changes. Pinned by
-`test/service-worker-mount.test.js`. Its `/build.js` import carries the same
+`test/runtime/service-worker-mount.test.js`. Its `/build.js` import carries the same
 `?cb=` stamp as the page's head tag, baked into the worker at build
 (`__OMEGA_BUILD_STAMP__`), which is why the edge can cache `/build.js` for a
-year. Pinned by `test/service-worker-stamp.test.js`. Push (FCM background messages) rides it —
+year. Pinned by `test/runtime/service-worker-stamp.test.js`. Push (FCM background messages) rides it —
 `notifications.getToken({ serviceWorkerRegistration })` uses THIS
 registration. **Cross-project safety on one localhost port**: registering
 replaces whatever worker last claimed the origin (one registration per
@@ -641,7 +641,7 @@ original, so build-time markup resolves in dev too.
     (`<srcDir>/<srcDirName>.11tydata.json`) sits ABOVE layout front matter and
     BELOW each page's own front matter — the one-place override for
     layout/blueprint sample content (jekyll-uj-powertools 1.8.1's `defaults:`
-    layer; pinned in slice.test.js).
+    layer; pinned in engine/mini-site.test.js).
 
 The bake-off's findings and scorecard are summarized in the CHANGELOG's Phase 2
 Task 2.3, 2.3b, 2.4 and 2.5 entries. The codemod rule table from that decision

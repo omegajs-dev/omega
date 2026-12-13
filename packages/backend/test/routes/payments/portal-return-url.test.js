@@ -10,7 +10,7 @@
  * The `test` portal provider answers with the returnUrl it was handed, so the
  * response IS the assertion about what the provider would have received.
  */
-const { buildUser, callHandler } = require('./_route-harness.js');
+const { buildUser, callHandler } = require('../../lib/_route-harness.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/portal/post.js'));

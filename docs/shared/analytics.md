@@ -51,7 +51,7 @@ Nothing in that walk throws at a visitor. A transport that could not deliver ret
 unconfigured or blocked provider ([#606](https://github.com/Omega-JS-Stack/omega/issues/606)):
 no surface defines a placeholder `gtag`/`fbq`/`ttq`, because a stub only makes a pixel
 that never loaded read as present. @omega.js/web's page chrome carries none, and
-`test/analytics-blocked.test.js` fails any template or module that names one.
+`test/analytics/blocked.test.js` fails any template or module that names one.
 
 **The host injects its seams** — nothing is sniffed:
 

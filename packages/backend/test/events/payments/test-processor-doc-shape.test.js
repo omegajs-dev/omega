@@ -20,7 +20,7 @@
  * route uses, so this compares two real shapes rather than one shape and a copy of
  * itself in a fixture.
  */
-const { buildAdmin, CONFIG } = require('./_webhook-harness.js');
+const { buildAdmin, CONFIG } = require('../../lib/_webhook-harness.js');
 
 const cancelProcessor = require('../../../dist/omega/routes/payments/cancel/providers/test.js');
 const refundProcessor = require('../../../dist/omega/routes/payments/refund/providers/test.js');

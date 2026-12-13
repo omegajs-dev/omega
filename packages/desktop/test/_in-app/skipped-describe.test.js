@@ -1,4 +1,4 @@
-// Fixture for build/in-app-run.test.js: inApp calls inside describes Node never
+// Fixture for build/runner/in-app-run.test.js: inApp calls inside describes Node never
 // runs, then the one call Node lists, which the app must number the same. The
 // door's other forms load in the app as Node takes them.
 

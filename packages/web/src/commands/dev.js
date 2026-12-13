@@ -423,7 +423,7 @@ function devServerOptions(outDir, authPort, devChrome) {
  * time, and Eleventy reuses one config unless a changed file asks for a reset; it runs
  * this first, arming the registration for the engine's scope. A dir inside cwd registers
  * its absolute and relative forms, the pair that delivers a packaged layer's events
- * (test/watch/dev-watch.serial.test.js): never drop the relative form. One outside only
+ * (test/commands/dev/watch/rebuild.serial.test.js): never drop the relative form. One outside only
  * absolute, as a `../` target re-roots the watcher. Rescans go to `options.onRescans`.
  * @param {object} eleventyConfig
  * @param {object} [options]

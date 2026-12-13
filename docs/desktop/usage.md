@@ -55,4 +55,4 @@ const snap = await window.desktop.usage.get();
 
 ## Tests
 
-- `test/main/usage.test.js`: opens-bumps-on-reinit, hoursTotal accumulation from clean prior session, no-credit for crashed sessions, installedAt persistence, IPC handler.
+- `test/main/runtime/usage.test.js`: opens-bumps-on-reinit, hoursTotal accumulation from clean prior session, no-credit for crashed sessions, installedAt persistence, IPC handler.

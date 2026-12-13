@@ -6,7 +6,7 @@
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
-const { loadConfig } = require('../helpers/_shared-config.js');
+const { loadConfig } = require('../lib/_shared-config.js');
 
 const FIXTURE = path.join(__dirname, '..', '..', 'dist', 'test', 'fixtures', 'firebase-project');
 

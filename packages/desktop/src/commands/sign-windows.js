@@ -347,7 +347,7 @@ async function signWithRetry(cmd, options) {
 // one seam (`deps.exec` runs signtool, `deps.logger` prints), so the ORDER that
 // makes the proof line true (sign, verify, THEN the line) is provable without a
 // Windows box. Production passes neither: the real signtool and the real logger
-// are the defaults, and the deliberate end-to-end sign is sign-windows-e2e.
+// are the defaults, and the deliberate end-to-end sign is build/signing/windows-e2e.test.js.
 async function signWithSigntool(targets, inDir, outDir, deps) {
   deps = deps || {};
   const exec = deps.exec;
@@ -558,7 +558,7 @@ module.exports.SIGN_TIME_LIMIT_MS     = SIGN_TIME_LIMIT_MS;
 
 // Exports for the Windows-gated end-to-end suite: the halves that shell out to
 // signtool for real. They only run where signtool and the EV token are
-// (test/build/sign-windows-e2e.test.js gates on exactly that).
+// (test/build/signing/windows-e2e.test.js gates on exactly that).
 module.exports.signWithSigntool       = signWithSigntool;
 module.exports.verifyOnly             = verifyOnly;
 module.exports.copySampleExe          = copySampleExe;

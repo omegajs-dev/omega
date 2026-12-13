@@ -1,4 +1,4 @@
-// Fixture for build/in-app-run.test.js: renderer-layer cases run in the harness page,
+// Fixture for build/runner/in-app-run.test.js: renderer-layer cases run in the harness page,
 // one passing, one failing its Node check, one off plain JSON.
 
 const assert = require('node:assert/strict');

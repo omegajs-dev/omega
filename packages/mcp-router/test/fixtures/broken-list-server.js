@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * An upstream for refresh-cleanup.test.js that completes the MCP handshake and
+ * An upstream for refresh/cleanup.test.js that completes the MCP handshake and
  * then FAILS the tools/list read: the post-handshake half of the refresh
  * one-shot's failure shapes (hang-server.js is the other half: it never
  * handshakes at all).

@@ -5,7 +5,7 @@
  * so the development-only folder has zero exceptions. The wiring half
  * round-trips over real HTTP against the emulator. The "answers in production"
  * half is the folder gate's pure decision, the same technique
- * test/helpers/dev-only-routes.test.js uses, since no emulator runs in production.
+ * test/pipeline/dev-only-routes.test.js uses, since no emulator runs in production.
  */
 const pipeline = require('../../dist/omega/pipeline.js');
 const assert = require('node:assert/strict');

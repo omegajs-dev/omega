@@ -10,7 +10,7 @@
 // same and no skin has to restyle it. The MARKUP is still per-theme — base and
 // newsflash each render their own conditional — so what stops a forked blog
 // template from dropping the warning is the packaged-theme sweep in
-// test/sample-generated-badge.test.js, not this file.
+// test/pages/blog/sample-generated-badge.test.js, not this file.
 // Colors come off the --omega-warn status token family, so it reads correctly
 // in light and dark and against any brand ramp.
 //

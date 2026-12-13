@@ -236,7 +236,7 @@
 // card border). The omega dotfield mirrors this exact palette in canvas
 // (`@omega.js/client` src/modules/motion.js, RAINBOW_STOPS), interpolating
 // between adjacent stops instead of sampling a hue wheel. Change the
-// palette in both places or in neither — packages/web/test/rainbow-pin.test.js
+// palette in both places or in neither — packages/web/test/styles/rainbow.test.js
 // holds them equal.
 // ============================================
 @property --omega-ring-angle {

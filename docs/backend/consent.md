@@ -326,12 +326,12 @@ After the migration: optionally run a re-opt-in drip campaign to legally recover
 
 **@omega.js/backend tests:**
 
-- [test/helpers/user.test.js](../../packages/backend/test/helpers/user.test.js) — 31 tests covering the canonical schema, defaults, granted/revoked states, round-tripping
-- [test/routes/user/signup.test.js](../../packages/backend/test/routes/user/signup.test.js) — 3 tests for signup-time consent capture (granted both, marketing declined, missing payload)
+- [test/user/model.test.js](../../packages/backend/test/user/model.test.js) — 31 tests covering the canonical schema, defaults, granted/revoked states, round-tripping
+- [test/routes/user/signup/flow.test.js](../../packages/backend/test/routes/user/signup/flow.test.js) — 3 tests for signup-time consent capture (granted both, marketing declined, missing payload)
 - [test/routes/marketing/email-preferences.test.js](../../packages/backend/test/routes/marketing/email-preferences.test.js) — 14 tests for the email-preferences route (anonymous HMAC + authenticated)
 - [test/routes/marketing/webhook.test.js](../../packages/backend/test/routes/marketing/webhook.test.js) — 15+ tests covering SendGrid + Beehiiv providers against the emulator
 - [test/routes/marketing/webhook-forward.test.js](../../packages/backend/test/routes/marketing/webhook-forward.test.js): verifies the forwarder route returns 404 on non-parent backends
-- [test/helpers/webhook-forward.test.js](../../packages/backend/test/helpers/webhook-forward.test.js) — 12 unit-style tests with mocked admin + fetch, covering fan-out, URL derivation, failure isolation, self-inclusion, edge cases
+- [test/routes/marketing/webhook-forward-fan-out.test.js](../../packages/backend/test/routes/marketing/webhook-forward-fan-out.test.js) — 12 unit-style tests with mocked admin + fetch, covering fan-out, URL derivation, failure isolation, self-inclusion, edge cases
 - [test/email/marketing/consent-gate.test.js](../../packages/backend/test/email/marketing/consent-gate.test.js) — 21 plain-node tests for the library consent gate (revoked-only skip semantics, `{ blocked: 'consent' }` returns from `sync()`/`add()`, by-email lookup query + normalization, fail-open on lookup errors); the tests themselves touch no emulator and no network (the runner still boots its standard harness)
 
 **Total: 75+ tests across the consent system.**
@@ -340,7 +340,7 @@ Run with `npm test` in `packages/backend` (full suite) or `npm test -- test/rout
 
 ### Live-provider tests (extended mode only)
 
-Most @omega.js/backend tests are self-contained against the local emulator. The marketing-consent system has one test that's an exception — [test/email/consent-lifecycle.test.js](../../packages/backend/test/email/consent-lifecycle.test.js) — which makes real API calls to SendGrid + Beehiiv to verify the full round-trip works end-to-end.
+Most @omega.js/backend tests are self-contained against the local emulator. The marketing-consent system has one test that's an exception — [test/email/marketing/consent-lifecycle.test.js](../../packages/backend/test/email/marketing/consent-lifecycle.test.js) — which makes real API calls to SendGrid + Beehiiv to verify the full round-trip works end-to-end.
 
 The validation pipeline (`src/omega/libraries/email/validation.js`) blocks all `_test.*` emails from reaching providers via the `/^_test\.(?!allow_)/` pattern in `blocked-local-patterns.js`. The two `_test.allow_*` sentinels (`_test.allow_consent-granted` and `_test.allow_consent-declined`) used by the lifecycle test bypass that gate intentionally, and the test cleans up after itself (phase-3 removes the granted contact via `omega.email.remove()`).
 

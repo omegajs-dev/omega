@@ -2,7 +2,7 @@
  * Test: POST /admin/email
  * Route-level tests: auth, permissions, HTTP status codes, basic send/queue
  *
- * Library-level tests (validation, dedup, recipients, features) are in test/helpers/email.js
+ * Library-level tests (validation, dedup, recipients, features) are in test/email/
  */
 
 const assert = require('node:assert/strict');

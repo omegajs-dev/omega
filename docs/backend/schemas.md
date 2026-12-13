@@ -168,7 +168,7 @@ Webhook routes (`payments/webhook`, `marketing/webhook`, ...) keep an empty decl
 
 ## Reference implementation
 
-The schema exercising every field option and a plan split: [`src/omega/schemas/test/schema/post.js`](../../packages/backend/src/omega/schemas/test/schema/post.js). `test/helpers/settings.test.js` pins its resolved output, one case per split kind, and every refusal.
+The schema exercising every field option and a plan split: [`src/omega/schemas/test/schema/post.js`](../../packages/backend/src/omega/schemas/test/schema/post.js). `test/pipeline/settings.test.js` pins its resolved output, one case per split kind, and every refusal.
 
 ## Field sanitization
 

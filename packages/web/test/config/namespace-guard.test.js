@@ -1,0 +1,278 @@
+/**
+ * The template guard lane for the three namespaces.
+ *
+ * Config lives at `resolved.config.*` and build facts at `site.*`. Any other spelling
+ * renders an empty string instead of failing, so this greps the shipped templates:
+ *   1. `site.<config section>`: config never rides the build-fact global.
+ *   2. `resolved.<config section>`: never flat. `resolved.meta` is not one: meta is
+ *      PAGE machinery, never a config section, so it keeps its flat spelling.
+ *
+ * A CONSUMER's pages are guarded at BUILD time by the same census: the last test
+ * proves a brand still on a wrong spelling fails loudly.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/web/test');
+
+const {
+  CONFIG_SECTIONS, PAGE_OVERRIDE_SECTIONS, SITE_FACT_KEYS, RANDOM_ID_ASSIGN_IDIOM,
+  templateReads, randomIdReads, assignsRandomId,
+} = require('../../dist/config-sections.js');
+const { buildSite, BARE } = require('../lib/build.js');
+
+const { WEB } = require('../lib/web-target.js');
+const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
+
+// The shipped template surfaces plus the scaffold a new brand starts from.
+const SURFACES = ['core', 'defaults', 'themes', 'scaffold'];
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'bootstrap']);
+const SCAN_EXTENSIONS = new Set(['.html', '.md', '.liquid', '.json', '.json5', '.txt', '.xml', '.js']);
+
+// The census is src/config-sections.js's `templateReads` — the SAME one the
+// engine's build guard and `omega migrate`'s rule 24 run. One home, so
+// this lane and a consumer's build can never disagree about what a read is: a
+// hostname, a filename, a fenced code sample and a `{% raw %}` body are not
+// reads on any of the three.
+
+function walk(dir) {
+  const files = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (SKIP_DIRS.has(entry.name)) continue;
+      files.push(...walk(path.join(dir, entry.name)));
+      continue;
+    }
+    const name = entry.name.endsWith('.txt') ? entry.name.replace(/\.txt$/, '') : entry.name;
+    if (SCAN_EXTENSIONS.has(path.extname(name)) || SCAN_EXTENSIONS.has(path.extname(entry.name))) {
+      files.push(path.join(dir, entry.name));
+    }
+  }
+  return files;
+}
+
+/** Every read off one root in the shipped templates, as { file, line, key }. */
+function reads(root) {
+  const found = [];
+  for (const surface of SURFACES) {
+    for (const file of walk(path.join(WEB, surface))) {
+      const source = fs.readFileSync(file, 'utf8');
+      for (const read of templateReads(source)) {
+        if (read.root !== root) continue;
+        found.push({ file: path.relative(WEB, file), line: read.line, key: read.key });
+      }
+    }
+  }
+  return found;
+}
+
+describe('config-namespace-guard', () => {
+  test('no template reads a config section off the `site` global', () => {
+    const offenders = reads('site').filter((entry) => !SITE_FACT_KEYS.includes(entry.key));
+
+    assert.deepStrictEqual(offenders, [], offenders.map((entry) => (
+      `${entry.file}:${entry.line} reads site.${entry.key}: `
+      + `\`site.*\` is BUILD FACTS only (${SITE_FACT_KEYS.join(', ')}); config reads are resolved.config.${entry.key}`
+    )).join('\n'));
+  });
+
+  // A section that is ALSO a page-machinery name (`translation`, whose
+  // page half is `translation.include`) reads off `resolved.<key>` legally, the
+  // same way `resolved.meta` does. It is the page's own value there, never the
+  // config one, which stays at `resolved.config.<key>`.
+  test('no template reads a config section straight off `resolved`', () => {
+    const offenders = reads('resolved')
+      .filter((entry) => CONFIG_SECTIONS.has(entry.key) && !PAGE_OVERRIDE_SECTIONS.includes(entry.key));
+
+    assert.deepStrictEqual(offenders, [], offenders.map((entry) => (
+      `${entry.file}:${entry.line} reads resolved.${entry.key}, which holds no config section; `
+      + `spell it resolved.config.${entry.key}`
+    )).join('\n'));
+  });
+
+  test('no shipped template reads a `random_id` it never assigned', () => {
+    const offenders = [];
+    for (const surface of SURFACES) {
+      for (const file of walk(path.join(WEB, surface))) {
+        const source = fs.readFileSync(file, 'utf8');
+        if (assignsRandomId(source)) continue;
+        for (const read of randomIdReads(source)) offenders.push(`${path.relative(WEB, file)}:${read.line}`);
+      }
+    }
+
+    assert.deepStrictEqual(offenders, [], offenders.map((where) => (
+      `${where} reads a bare \`random_id\`: UJM's per-render global is gone and the read renders EMPTY; `
+      + `assign it first (${RANDOM_ID_ASSIGN_IDIOM})`
+    )).join('\n'));
+  });
+
+  test('a CONSUMER page that reads `random_id` without assigning it is named at build, with the idiom', async (t) => {
+    const tmp = mkTmp('omega-randomid-');
+    const consumerDir = path.join(tmp, 'src');
+    fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
+    fs.writeFileSync(path.join(consumerDir, 'pages', 'index.md'), [
+      '---', 'layout: blueprint/index', 'permalink: /', '---',
+      '<div class="accordion" id="faq-{{ random_id }}"></div>', '',
+    ].join('\n'));
+    fs.writeFileSync(path.join(consumerDir, 'pages', 'ok.md'), [
+      '---', 'layout: blueprint/index', 'permalink: /ok/', '---',
+      '{% assign random_id = 100 | omega_random %}',
+      '<div class="accordion" id="faq-{{ random_id }}"></div>', '',
+    ].join('\n'));
+
+    const warnings = captureConsole(t, ['warn']);
+    try {
+      const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'random-id-census');
+      assert.ok(pages.get('/'), 'an empty id is not a build failure: a leftover is FLAGGED, never fatal (the assign may live in a layout)');
+
+      const warning = warnings.find((line) => line.includes('random_id'));
+      assert.ok(warning, `the leftover read is named: ${warnings.join(' | ')}`);
+      assert.match(warning, /index\.md/, 'the warning names the file');
+      assert.match(warning, /omega_random/, '…and the idiom that replaces the global');
+      assert.ok(!warnings.some((line) => line.includes('ok.md')), 'a page that assigns it first is not a leftover');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('a CONSUMER page reading a config section off `site` fails the build, naming the file and the expression', async () => {
+    const cases = [
+      { label: 'a body read', frontmatter: [], body: '<h1>{{ site.brand.name }}</h1>' },
+      { label: 'a frontmatter read', frontmatter: ['meta:', '  title: "{{ site.brand.name }} · Home"'], body: '' },
+    ];
+
+    for (const scenario of cases) {
+      const tmp = mkTmp('omega-configreads-');
+      const consumerDir = path.join(tmp, 'src');
+      fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
+      fs.writeFileSync(path.join(consumerDir, 'pages', 'index.md'), [
+        '---', 'layout: blueprint/index', 'permalink: /', ...scenario.frontmatter, '---', scenario.body, '',
+      ].join('\n'));
+
+      try {
+        await assert.rejects((() => buildSite(consumerDir, bareData, { environment: 'development' }, 'config-reads-build-guard'))(), (error) => {
+            // Eleventy wraps a preprocessor throw: the engine's message is down
+            // the originalError/cause chain.
+            const parts = [];
+            for (let node = error; node; node = node.originalError || node.cause) parts.push(node.message);
+            const message = parts.join(' | ');
+            assert.match(message, /index\.md/, `${scenario.label}: the error names the file`);
+            assert.match(message, /site\.brand\.name/, `${scenario.label}: …and the expression it found`);
+            assert.match(message, /resolved\.config\.brand\.name/, `${scenario.label}: …and the one that replaces it`);
+            assert.match(message, /omega migrate/, `${scenario.label}: …and the verb that rewrites it`);
+            return true;
+          });
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test('a CONFIG VALUE reading a config section off `site` fails the build, naming the config key', async () => {
+    // The per-template census never sees this one: `targets.web.meta.title:
+    // "Agency - {{ site.brand.name }}"` is a CONFIG value, which would render
+    // the brand name empty in every page's <title> with no error.
+    const tmp = mkTmp('omega-configvalue-');
+    const consumerDir = path.join(tmp, 'src');
+    fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
+    fs.writeFileSync(path.join(consumerDir, 'pages', 'index.md'), ['---', 'layout: blueprint/index', 'permalink: /', '---', 'Home', ''].join('\n'));
+
+    const dead = { ...bareData, meta: { ...(bareData.meta || {}), title: 'Creative agency - {{ site.brand.name }}' } };
+
+    try {
+      await assert.rejects((() => buildSite(consumerDir, dead, { environment: 'development' }, 'config-value-guard'))(), (error) => {
+          const parts = [];
+          for (let node = error; node; node = node.originalError || node.cause) parts.push(node.message);
+          const message = parts.join(' | ');
+          assert.match(message, /meta\.title/, 'the error names the config KEY, the only address a config value has');
+          assert.match(message, /site\.brand\.name/, '…and the expression it found');
+          assert.match(message, /resolved\.config\.brand\.name/, '…and the one that replaces it');
+          assert.match(message, /omega migrate/, '…and the verb that rewrites it');
+          return true;
+        });
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * The false-positive floor: a dead read fails LOUDLY, so every false positive
+   * is a build a brand cannot fix. Four shapes must build:
+   *   - `{{ site.url }}`, the idiom `omega migrate` rule 7 writes (a derived
+   *     top-level `url`, never config).
+   *   - `{{ site.omega.* }}` / `{{ site.characters.* }}` on a brand that
+   *     OVERRIDES those keys in omega.json5.
+   *   - the old spelling in a fenced code block or `{% raw %}`: display.
+   *   - a hostname (`https://site.company.com/x`), not a Liquid read at all.
+   * The census is config-sections.js's section list, in LIQUID context only.
+   */
+  test('the guard answers to the schema\'s config sections alone: build facts and brand overrides build', async () => {
+    const tmp = mkTmp('omega-configreads-ok-');
+    const consumerDir = path.join(tmp, 'src');
+    fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
+    fs.writeFileSync(path.join(consumerDir, 'pages', 'index.md'), [
+      '---', 'layout: blueprint/index', 'permalink: /', '---',
+      // The canonical idiom rule 7 writes.
+      '<link rel="canonical" href="{{ site.url }}{{ page.url }}">',
+      // Build facts this brand OVERRIDES in its own omega.json5.
+      '<p>{{ site.omega.date.year }} · {{ site.characters.copyright }} · {{ site.posts.size }}</p>',
+      '<p>{{ resolved.config.brand.name }}</p>',
+      '',
+    ].join('\n'));
+
+    // A brand that really does override both: these are build facts, not config.
+    const overriding = {
+      ...bareData,
+      omega: { date: { year: 1999 } },
+      characters: { copyright: '(c)' },
+    };
+
+    try {
+      const pages = await buildSite(consumerDir, overriding, { environment: 'development' }, 'config-reads-build-ok');
+      assert.ok(pages.get('/'), 'the page built');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('code DISPLAY and plain prose are not reads: a fence, a raw block, a hostname', async () => {
+    const tmp = mkTmp('omega-configreads-display-');
+    const consumerDir = path.join(tmp, 'src');
+    fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
+    fs.writeFileSync(path.join(consumerDir, 'pages', 'index.md'), [
+      '---', 'layout: blueprint/index', 'permalink: /',
+      // A hostname in a frontmatter value: not a Liquid read.
+      'meta:', '  title: "Docs"', '  image: "https://site.company.com/og.png"', '---',
+      'Before the migration a page wrote it like this:',
+      '',
+      '```liquid',
+      '{{ site.brand.name }} - {{ site.theme.id }}',
+      '```',
+      '',
+      'The escape hatch spells it the same way:',
+      '',
+      '{% raw %}{{ site.inbound.chat.providers.chatsy.enabled }}{% endraw %}',
+      '',
+      'Read more at https://site.company.com/x and at site.marketing.example.com.',
+      '',
+    ].join('\n'));
+
+    try {
+      const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'config-reads-build-display');
+      const html = pages.get('/');
+      assert.ok(html, 'the page built: none of that is a read');
+      assert.ok(html.includes('https://site.company.com/x'), 'and the hostname is still a hostname');
+      // What the guard owes a display block is a build that RUNS. What the
+      // rendered fence then shows is the content pipeline's business, and the
+      // SOURCE side is pinned where it is owned: test/commands/migrate/codemods.test.js holds
+      // rule 24 off fences and raw blocks.
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('`meta` keeps its flat spelling: it is PAGE machinery, never a config section', () => {
+    assert.ok(!CONFIG_SECTIONS.has('meta'), 'omega.json5 declares no meta section');
+    assert.ok(reads('resolved').some((entry) => entry.key === 'meta'), 'the head include still reads resolved.meta: the merged page → layout walk');
+  });
+});

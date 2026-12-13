@@ -38,7 +38,7 @@ npx omega test --scope=all                   # build, then your suites, then the
 ```
 
 - A path is a suite file, a folder or a quoted glob, read from the folder the command runs in ([testing.md](../shared/testing.md#the-flags)).
-  - One of @omega.js/web's own suites is named by where it is, with no `--scope`: `npx omega test ../../node_modules/@omega.js/web/test/orphans.test.js`.
+  - One of @omega.js/web's own suites is named by where it is, with no `--scope`: `npx omega test ../../node_modules/@omega.js/web/test/styles/orphan-properties.test.js`.
   - A path picking no suite stops the run before the build: `No test file matches "<path>".`, exit 1, so a typo costs a second rather than a whole build.
   - A `--filter` that matches no case fails after it with the kit's `No case matches <text>`, exit 1.
 - `--scope=framework` starts the kit's runner in @omega.js/web's own package folder (the installed copy in a brand), with this target's root in `OMEGA_TEST_TARGET_ROOT` ([testing.md](../shared/testing.md#how-a-scope-runs)).
@@ -142,7 +142,13 @@ Pages the build **copies** rather than renders are not audited: Firebase's self-
 
 ### Web's own suite
 
-- **Web's own `npm test` is `workkit test test`**: the kit's runner over `packages/web/test/`, each file with the package root as its cwd. `test/fixtures/` and `test/lib/` are support, not suites.
+- **Web's own `npm test` is `workkit test test`**: the kit's runner over `packages/web/test/`, each file with the package root as its cwd.
+- The suites sit in folders named for what they test, so `npm test -- test/pages/account/*` runs one page ([the rule](../shared/testing.md#mirrored-suite-shape)). The top folders:
+  - what a page is made of: `pages/`, `sections/`, `shell/`, `styles/`, `themes/`, `icons/`, `images/`, `content/`, `translate/`, `verts/`;
+  - how a site is built: `engine/`, `bundle/`, `config/`, `scaffold/`, `package/`, `performance/`, `seo/`;
+  - what runs in the browser: `runtime/`, `auth/`, `analytics/`, `monitoring/`, `dev-palette/`;
+  - the verbs and the test door: `commands/` (with `build/`, `deploy/`, `dev/`, `migrate/` and `test/`) and `runner/`.
+  - Support, not suites: `test/lib/` (helpers) and `test/fixtures/` (fixtures).
 - The run names `test/` because `scaffold/test/smoke.test.js` is a target's suite, never the package's own.
 - The package ships `test/`, so a web target reaches the same suites with `npx omega test --scope=framework`, from a published install as from the monorepo ([docs/shared/testing.md](../shared/testing.md#how-a-scope-runs)).
   - Its suites reach web through `dist/` and the vendored internals under `dist/vendor/`, never `../src`.
@@ -153,7 +159,7 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 
 - **Each file runs in its own process**, so one file's module state, env or `require.cache` never reaches another, with the folder the runner started in as its cwd: the target root, or the web package on a `--scope=framework` run and on web's own run.
 - **Up to the machine's cores less one run at once.**
-- **A file named `*.serial.test.js` runs alone, after every other file has ended.** Web's five rebuild-polling suites under `test/watch/` carry the name, so they never share the machine with another file ([docs/shared/testing.md](../shared/testing.md)).
+- **A file named `*.serial.test.js` runs alone, after every other file has ended.** Web's five rebuild-polling suites under `test/commands/dev/watch/` carry the name, so they never share the machine with another file ([docs/shared/testing.md](../shared/testing.md)).
 - **Each file's output prints whole, in sorted order**, so two files never interleave; the run ends on one totals line and the slowest files.
 - **A case's limit is the kit's `CASE_TIMEOUT`** (120000 ms) unless its own `timeout` option says otherwise; a file's process lives at most the kit's `SUITE_TIMEOUT` (600000 ms) unless the file states its own with `suiteTimeout(<ms>)` ([shared/testing.md](../shared/testing.md#mirrored-suite-shape)).
 

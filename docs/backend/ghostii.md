@@ -189,10 +189,10 @@ The brand's `instructions` field is injected into both templates and can overrid
 
 ```bash
 # In packages/backend
-npm test -- test/helpers/content/feed-parser.test.js          # 32 tests: RSS/Atom/JSON parsing, edge cases
-npm test -- test/helpers/content/ghostii-write-article.test.js # 15 tests: override pass-through, sourceContent
-npm test -- test/helpers/content/blog-auto-publisher.test.js   # 25+ tests: source detection, feed processing, tracking
-npm test -- test/helpers/content/ghostii-blocks.test.js        # 8 tests: blocksToPost()
+npm test -- test/content/feed-parser.test.js          # 32 tests: RSS/Atom/JSON parsing, edge cases
+npm test -- test/content/ghostii-write-article.test.js # 15 tests: override pass-through, sourceContent
+npm test -- test/content/blog-auto-publisher.test.js   # 25+ tests: source detection, feed processing, tracking
+npm test -- test/content/ghostii-blocks.test.js        # 8 tests: blocksToPost()
 ```
 
 ### Blog generation (full AI pipeline)
@@ -220,11 +220,11 @@ BLOG_SOURCE='$feed:https://feeds.arstechnica.com/arstechnica/index' \
 
 ```bash
 # Fixture render only (fast, free)
-npm test -- test/email/newsletter-generate.test.js
+npm test -- test/email/newsletter/generate.test.js
 
 # Full AI pipeline with feed source — generates newsletter, does NOT publish article
 NEWSLETTER_SOURCE='$feed:https://feeds.arstechnica.com/arstechnica/index' \
-  NEWSLETTER_NO_IMAGES=1 TEST_EXTENDED_MODE=1 npm test -- test/email/newsletter-generate.test.js
+  NEWSLETTER_NO_IMAGES=1 TEST_EXTENDED_MODE=1 npm test -- test/email/newsletter/generate.test.js
 ```
 
 | Env var | Description |

@@ -7,7 +7,7 @@
  * modules swapped in the require cache, the seam since the cron requires them by
  * path. Firestore is a minimal in-memory stand-in. Both lanes call the providers'
  * DELETE paths, never an unsubscribe, which would revoke marketing consent for
- * good; the live provider surface is the extended marketing-lifecycle suite.
+ * good; the live provider surface is the extended contact-lifecycle suite.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const cron = loadHandler(require.resolve('../../../dist/omega/events/cron/daily/marketing-prune.js'));
@@ -17,7 +17,7 @@ const sendgridProvider = require('../../../dist/omega/libraries/email/providers/
 const beehiivProvider = require('../../../dist/omega/libraries/email/providers/beehiiv.js');
 const assert = require('node:assert/strict');
 const { describe, test, withEnv } = require('@omega.js/backend/test');
-const { onPruneDay, fakeProviderApi, withProviderApi, campaignCtx } = require('../_campaign-harness.js');
+const { onPruneDay, fakeProviderApi, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
 
 const {
   stagePrune,

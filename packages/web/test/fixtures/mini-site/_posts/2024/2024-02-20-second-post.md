@@ -1,6 +1,6 @@
 ---
 layout: blueprint/blog/post
-# The per-post vert opt-out lives here (verts-config.test.js asserts it) —
+# The per-post vert opt-out lives here (verts/config.test.js asserts it) —
 # first-post stays the "verts on" case, this one the opt-out case.
 verts: false
 post:

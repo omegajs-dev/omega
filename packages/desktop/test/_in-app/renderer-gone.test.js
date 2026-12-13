@@ -1,4 +1,4 @@
-// Fixture for build/in-app-run.test.js: a renderer page whose second case asks
+// Fixture for build/runner/in-app-run.test.js: a renderer page whose second case asks
 // main to crash its renderer for real, once the first case's line has left the page.
 
 const assert = require('node:assert/strict');

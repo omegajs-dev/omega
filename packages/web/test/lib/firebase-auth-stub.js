@@ -1,6 +1,6 @@
 /**
  * The shared esbuild stub for `@firebase/auth`, for suites that drive REAL auth
- * modules through esbuild (auth-oauth.test.js, auth-policy.test.js).
+ * modules through esbuild (auth/oauth.test.js, auth/policy.test.js).
  *
  * The modules import the SDK lazily, so a harness bundle must carry something
  * at that specifier — and bundling the real SDK to watch a redirect decision

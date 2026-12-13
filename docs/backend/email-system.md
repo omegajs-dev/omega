@@ -163,7 +163,7 @@ All marketing contact operations (`add`, `sync`) pass through `validate()` befor
 - The `dns` check blocks only on an answer (`ENOTFOUND`, `ENODATA`, null or loopback MX): a DNS server failure (`ESERVFAIL`) or a network error skips it and never blocks
 - The `typo` check uses prefix matching (`"gamil."` catches `gamil.com`, `gamil.con`, `gamil.co`) — see `data/typo-domains.js`
 - Custom disposable domains go in `data/custom-disposable-domains.json` (not the vendor list)
-- Run `npm test -- test/email/validation-cases.test.js` in `packages/backend` to verify all checks against the address corpus
+- Run `npm test -- test/email/validation/case-corpus.test.js` in `packages/backend` to verify all checks against the address corpus
 
 ### The disposable-domain dataset: seed + refresh cache
 
@@ -424,23 +424,23 @@ All email tests live under `test/email/`, mirroring the source at `src/omega/lib
 
 | Test file | What it tests | Extended? |
 |---|---|---|
-| `templates.js` | MJML rendering for all 4 email templates (11 tests) | No |
-| `testing-capture.js` | The [testing-mode capture](#the-testing-mode-capture-the-sendgrid-stand-in): the gate, the store, the summary, the mailer's seam (6 tests) | No |
-| `transactional.js` | Transactional email building (assertions on output shape) | No |
-| `validation.js` | Email format/disposable/corporate/local-part/typo/dns checks (55 tests) | No |
-| `transactional-send.js` | Single transactional email send via SendGrid | Yes |
-| `campaign-send.js` | Marketing campaign send with title + CTA + discount code | Yes |
-| `feedback-and-plain-send.js` | Feedback + plain template visual test sends | Yes |
-| `newsletter-templates.js` | Newsletter MJML rendering (16 tests) | No |
-| `newsletter-generate.js` | Full AI newsletter generation pipeline (5min timeout) | Yes |
-| `marketing-lifecycle.js` | Contact lifecycle (add/sync/remove) | Yes |
-| `consent-lifecycle.js` | Consent webhook round-trip | Yes |
-| `render-content.js` | The [content-trust](#content-trust) render lanes (15 tests) | No |
-| `identity.js` | Config-driven identity + the loud failures (16 tests) | No |
-| `validation-cases.js` | Address corpus for the free checks + NeverBounce parsing (69 tests) | No |
-| `sanitize-images.js` | Brand-image absolutization (5 tests) | No |
-| `marketing/consent-gate.js` | The marketing consent gate (21 tests) | No |
-| `unsubscribe-groups.js` | [Unsubscribe groups](#unsubscribe-groups) resolve from config, and a missing id fails loudly (7 tests) | No |
+| `content/templates.test.js` | MJML rendering for all 4 email templates (11 tests) | No |
+| `testing-capture.test.js` | The [testing-mode capture](#the-testing-mode-capture-the-sendgrid-stand-in): the gate, the store, the summary, the mailer's seam (6 tests) | No |
+| `transactional.test.js` | Transactional email building (assertions on output shape) | No |
+| `validation/rules.test.js` | Email format/disposable/corporate/local-part/typo/dns checks (55 tests) | No |
+| `transactional-send.test.js` | Single transactional email send via SendGrid | Yes |
+| `campaigns/send.test.js` | Marketing campaign send with title + CTA + discount code | Yes |
+| `feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
+| `newsletter/templates.test.js` | Newsletter MJML rendering (16 tests) | No |
+| `newsletter/generate.test.js` | Full AI newsletter generation pipeline (5min timeout) | Yes |
+| `marketing/contact-lifecycle.test.js` | Contact lifecycle (add/sync/remove) | Yes |
+| `marketing/consent-lifecycle.test.js` | Consent webhook round-trip | Yes |
+| `content/render-content.test.js` | The [content-trust](#content-trust) render lanes (15 tests) | No |
+| `identity.test.js` | Config-driven identity + the loud failures (16 tests) | No |
+| `validation/case-corpus.test.js` | Address corpus for the free checks + NeverBounce parsing (69 tests) | No |
+| `content/sanitize-images.test.js` | Brand-image absolutization (5 tests) | No |
+| `marketing/consent-gate.test.js` | The marketing consent gate (21 tests) | No |
+| `unsubscribe-groups.test.js` | [Unsubscribe groups](#unsubscribe-groups) resolve from config, and a missing id fails loudly (7 tests) | No |
 
 Extended tests (`TEST_EXTENDED_MODE`) send real emails to `_test-*@{domain}` addresses. See [test-framework.md](test-framework.md) for the full test framework reference.
 
@@ -476,7 +476,7 @@ All extended email tests send to `_test-<purpose>@{domain}` addresses (e.g. `_te
 | NeverBounce provider | `src/omega/libraries/email/validation-provider-neverbounce.js` |
 | Testing-mode capture (the SendGrid stand-in) | `src/test/utils/email-capture.js` |
 | ZeroBounce provider | `src/omega/libraries/email/validation-provider-zerobounce.js` |
-| Validation tests | `test/email/validation.test.js`, `test/email/validation-cases.test.js` |
-| Content-trust test (render lanes + escaping) | `test/email/render-content.test.js` |
+| Validation tests | `test/email/validation/rules.test.js`, `test/email/validation/case-corpus.test.js` |
+| Content-trust test (render lanes + escaping) | `test/email/content/render-content.test.js` |
 | Identity test (config-driven + loud failures) | `test/email/identity.test.js` |
 | Transition email dispatcher | `src/omega/events/firestore/payments-webhooks/transitions/send-email.js` |

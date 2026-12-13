@@ -1,0 +1,689 @@
+/**
+ * Test: PayPal toUnifiedSubscription()
+ * Unit tests for the PayPal library's raw subscription → unified subscription transformation
+ *
+ * Tests the pure function directly — no emulator, no Firestore, no HTTP
+ * Mirrors stripe/to-unified-subscription.js for consistent coverage
+ */
+const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
+
+// Real PayPal sandbox fixtures
+const FIXTURE_ACTIVE = require('../../fixtures/paypal/subscription-active.json');
+const FIXTURE_CANCELLED = require('../../fixtures/paypal/subscription-cancelled.json');
+const FIXTURE_SUSPENDED = require('../../fixtures/paypal/subscription-suspended.json');
+const assert = require('node:assert/strict');
+const { describe, test } = require('@omega.js/backend/test');
+
+// Mock config matching the @omega.js/backend template (new flat price structure)
+const MOCK_CONFIG = {
+  payment: {
+    products: [
+      { id: 'basic', name: 'Basic', type: 'subscription', limits: { requests: 100 } },
+      {
+        id: 'plus', name: 'Plus', type: 'subscription',
+        prices: { monthly: 9.99, annually: 99.99 },
+        paypal: { productId: 'PROD-plus' },
+      },
+      {
+        id: 'pro', name: 'Pro', type: 'subscription',
+        prices: { monthly: 29.99, annually: 299.99 },
+        paypal: { productId: 'PROD-pro' },
+      },
+    ],
+  },
+};
+
+function toUnifiedSubscription(rawSubscription, options) {
+  return PayPal.toUnifiedSubscription(rawSubscription, { config: MOCK_CONFIG, ...options });
+}
+
+describe('PayPal toUnifiedSubscription() transformation', () => {
+  // ─── Status mapping ───
+  test('status-active', async () => {
+    const result = toUnifiedSubscription({ status: 'ACTIVE' });
+    assert.strictEqual(result.status, 'active', 'PayPal ACTIVE → unified active');
+  });
+
+  test('status-approved', async () => {
+    const result = toUnifiedSubscription({ status: 'APPROVED' });
+    assert.strictEqual(result.status, 'active', 'PayPal APPROVED → unified active');
+  });
+
+  test('status-suspended', async () => {
+    const result = toUnifiedSubscription({ status: 'SUSPENDED' });
+    assert.strictEqual(result.status, 'suspended', 'PayPal SUSPENDED → unified suspended');
+  });
+
+  test('status-cancelled', async () => {
+    const result = toUnifiedSubscription({ status: 'CANCELLED' });
+    assert.strictEqual(result.status, 'cancelled', 'PayPal CANCELLED → unified cancelled');
+  });
+
+  test('status-expired', async () => {
+    const result = toUnifiedSubscription({ status: 'EXPIRED' });
+    assert.strictEqual(result.status, 'cancelled', 'PayPal EXPIRED → unified cancelled');
+  });
+
+  test('status-approval-pending', async () => {
+    const result = toUnifiedSubscription({ status: 'APPROVAL_PENDING' });
+    assert.strictEqual(result.status, 'cancelled', 'PayPal APPROVAL_PENDING → unified cancelled');
+  });
+
+  test('status-unknown-defaults-to-cancelled', async () => {
+    const result = toUnifiedSubscription({ status: 'SOME_FUTURE_STATUS' });
+    assert.strictEqual(result.status, 'cancelled', 'Unknown status → cancelled');
+  });
+
+  // ─── Product resolution ───
+  test('product-resolves-from-plan-product-id', async () => {
+    const result = toUnifiedSubscription({
+      _plan: { product_id: 'PROD-plus' },
+    });
+    assert.strictEqual(result.product.id, 'plus', 'Should resolve to plus');
+    assert.strictEqual(result.product.name, 'Plus', 'Should have correct name');
+  });
+
+  test('product-resolves-pro-from-plan-product-id', async () => {
+    const result = toUnifiedSubscription({
+      _plan: { product_id: 'PROD-pro' },
+    });
+    assert.strictEqual(result.product.id, 'pro', 'Should resolve to pro');
+    assert.strictEqual(result.product.name, 'Pro', 'Should have correct name');
+  });
+
+  test('product-falls-back-to-basic-on-unknown-product', async () => {
+    const result = toUnifiedSubscription({
+      _plan: { product_id: 'PROD-nonexistent' },
+    });
+    assert.strictEqual(result.product.id, 'basic', 'Unknown product → basic');
+    assert.strictEqual(result.product.name, 'Basic', 'Unknown product → Basic name');
+  });
+
+  test('product-falls-back-to-basic-on-missing-plan', async () => {
+    const result = toUnifiedSubscription({});
+    assert.strictEqual(result.product.id, 'basic', 'No _plan → basic');
+  });
+
+  test('product-falls-back-to-basic-without-config', async () => {
+    const result = PayPal.toUnifiedSubscription(
+      { _plan: { product_id: 'PROD-plus' } },
+      {},
+    );
+    assert.strictEqual(result.product.id, 'basic', 'No config → basic');
+  });
+
+  // ─── Frequency resolution ───
+  test('frequency-month-from-plan', async () => {
+    const result = toUnifiedSubscription({
+      _plan: {
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    });
+    assert.strictEqual(result.payment.frequency, 'monthly', 'MONTH → monthly');
+  });
+
+  test('frequency-year-from-plan', async () => {
+    const result = toUnifiedSubscription({
+      _plan: {
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'YEAR', interval_count: 1 } },
+        ],
+      },
+    });
+    assert.strictEqual(result.payment.frequency, 'annually', 'YEAR → annually');
+  });
+
+  test('frequency-week-from-plan', async () => {
+    const result = toUnifiedSubscription({
+      _plan: {
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'WEEK', interval_count: 1 } },
+        ],
+      },
+    });
+    assert.strictEqual(result.payment.frequency, 'weekly', 'WEEK → weekly');
+  });
+
+  test('frequency-day-from-plan', async () => {
+    const result = toUnifiedSubscription({
+      _plan: {
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'DAY', interval_count: 1 } },
+        ],
+      },
+    });
+    assert.strictEqual(result.payment.frequency, 'daily', 'DAY → daily');
+  });
+
+  test('frequency-null-when-missing', async () => {
+    const result = toUnifiedSubscription({});
+    assert.strictEqual(result.payment.frequency, null, 'Missing plan → null');
+  });
+
+  test('frequency-from-inline-plan', async () => {
+    // PayPal ?fields=plan returns plan inline
+    const result = toUnifiedSubscription({
+      plan: {
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'YEAR', interval_count: 1 } },
+        ],
+      },
+    });
+    assert.strictEqual(result.payment.frequency, 'annually', 'Inline plan year → annually');
+  });
+
+  test('frequency-prefers-plan-over-inline', async () => {
+    const result = toUnifiedSubscription({
+      _plan: {
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+      plan: {
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'YEAR', interval_count: 1 } },
+        ],
+      },
+    });
+    assert.strictEqual(result.payment.frequency, 'monthly', '_plan takes priority over inline plan');
+  });
+
+  // ─── Trial resolution ───
+  test('trial-claimed-when-plan-has-trial-cycle', async () => {
+    const result = toUnifiedSubscription({
+      start_time: '2024-01-01T00:00:00Z',
+      _plan: {
+        billing_cycles: [
+          {
+            tenure_type: 'TRIAL',
+            frequency: { interval_unit: 'DAY', interval_count: 1 },
+            total_cycles: 14,
+          },
+          {
+            tenure_type: 'REGULAR',
+            frequency: { interval_unit: 'MONTH', interval_count: 1 },
+          },
+        ],
+      },
+    });
+    assert.strictEqual(result.trial.claimed, true, 'Plan with trial cycle → claimed');
+    assert.ok(result.trial.expires.timestampUNIX > 0, 'Trial expires should be set');
+  });
+
+  test('trial-not-claimed-when-no-trial-cycle', async () => {
+    const result = toUnifiedSubscription({
+      _plan: {
+        billing_cycles: [
+          {
+            tenure_type: 'REGULAR',
+            frequency: { interval_unit: 'MONTH', interval_count: 1 },
+          },
+        ],
+      },
+    });
+    assert.strictEqual(result.trial.claimed, false, 'No trial cycle → not claimed');
+  });
+
+  test('trial-not-claimed-when-no-plan', async () => {
+    const result = toUnifiedSubscription({});
+    assert.strictEqual(result.trial.claimed, false, 'No plan → not claimed');
+  });
+
+  test('trial-claimed-with-no-start-time-has-epoch-expiry', async () => {
+    const result = toUnifiedSubscription({
+      _plan: {
+        billing_cycles: [
+          {
+            tenure_type: 'TRIAL',
+            frequency: { interval_unit: 'DAY', interval_count: 1 },
+            total_cycles: 7,
+          },
+        ],
+      },
+    });
+    assert.strictEqual(result.trial.claimed, true, 'Trial cycle exists → claimed');
+    assert.strictEqual(result.trial.expires.timestampUNIX, 0, 'No start_time → epoch expiry');
+  });
+
+  test('trial-month-based-cycle', async () => {
+    const result = toUnifiedSubscription({
+      start_time: '2024-01-01T00:00:00Z',
+      _plan: {
+        billing_cycles: [
+          {
+            tenure_type: 'TRIAL',
+            frequency: { interval_unit: 'MONTH', interval_count: 1 },
+            total_cycles: 1,
+          },
+        ],
+      },
+    });
+    assert.strictEqual(result.trial.claimed, true, 'Monthly trial → claimed');
+    assert.ok(result.trial.expires.timestampUNIX > 0, 'Should have computed trial end');
+  });
+
+  // ─── Cancellation resolution ───
+  test('cancellation-when-status-cancelled', async () => {
+    const result = toUnifiedSubscription({
+      status: 'CANCELLED',
+      status_update_time: '2024-06-15T12:00:00Z',
+    });
+    assert.strictEqual(result.cancellation.pending, false, 'Already cancelled → not pending');
+    assert.ok(result.cancellation.date.timestampUNIX > 0, 'Should have cancellation date');
+  });
+
+  test('cancellation-cancelled-no-update-time', async () => {
+    const result = toUnifiedSubscription({
+      status: 'CANCELLED',
+    });
+    assert.strictEqual(result.cancellation.pending, false, 'Already cancelled → not pending');
+    assert.strictEqual(result.cancellation.date.timestampUNIX, 0, 'No update time → epoch');
+  });
+
+  test('cancellation-none-when-active', async () => {
+    const result = toUnifiedSubscription({
+      status: 'ACTIVE',
+    });
+    assert.strictEqual(result.cancellation.pending, false, 'Active → not pending');
+    assert.strictEqual(result.cancellation.date.timestampUNIX, 0, 'No cancellation date');
+  });
+
+  // ─── Expiration resolution ───
+  test('expires-from-next-billing-time', async () => {
+    const result = toUnifiedSubscription({
+      billing_info: { next_billing_time: '2024-07-01T00:00:00Z' },
+    });
+    assert.ok(result.expires.timestampUNIX > 0, 'Should have expiration');
+  });
+
+  test('expires-defaults-to-epoch-when-missing', async () => {
+    const result = toUnifiedSubscription({});
+    assert.strictEqual(result.expires.timestampUNIX, 0, 'Missing billing_info → epoch');
+  });
+
+  // ─── Start date resolution ───
+  test('start-date-from-start-time', async () => {
+    const result = toUnifiedSubscription({ start_time: '2024-01-15T00:00:00Z' });
+    assert.ok(result.payment.startDate.timestampUNIX > 0, 'Should have start date from start_time');
+  });
+
+  test('start-date-from-create-time-fallback', async () => {
+    const result = toUnifiedSubscription({ create_time: '2024-01-10T00:00:00Z' });
+    assert.ok(result.payment.startDate.timestampUNIX > 0, 'Should have start date from create_time');
+  });
+
+  test('start-date-defaults-to-epoch-when-missing', async () => {
+    const result = toUnifiedSubscription({});
+    assert.strictEqual(result.payment.startDate.timestampUNIX, 0, 'Missing start_time → epoch');
+  });
+
+  // ─── Payment metadata ───
+  test('payment-provider-always-paypal', async () => {
+    const result = toUnifiedSubscription({});
+    assert.strictEqual(result.payment.provider, 'paypal', 'Provider should always be paypal');
+  });
+
+  test('payment-resource-id-from-subscription-id', async () => {
+    const result = toUnifiedSubscription({ id: 'I-ABC123' });
+    assert.strictEqual(result.payment.resourceId, 'I-ABC123', 'resourceId should be subscription ID');
+  });
+
+  test('payment-resource-id-null-when-missing', async () => {
+    const result = toUnifiedSubscription({});
+    assert.strictEqual(result.payment.resourceId, null, 'Missing ID → null resourceId');
+  });
+
+  test('payment-order-id-from-custom-id', async () => {
+    const result = toUnifiedSubscription({ custom_id: 'uid:user-abc,orderId:1234-5678' });
+    assert.strictEqual(result.payment.orderId, '1234-5678', 'orderId should come from custom_id');
+  });
+
+  test('payment-order-id-null-when-missing', async () => {
+    const result = toUnifiedSubscription({});
+    assert.strictEqual(result.payment.orderId, null, 'Missing custom_id → null orderId');
+  });
+
+  test('payment-event-metadata-passed-through', async () => {
+    const result = toUnifiedSubscription({}, { eventName: 'BILLING.SUBSCRIPTION.ACTIVATED', eventId: 'WH-123' });
+    assert.strictEqual(result.payment.updatedBy.event.name, 'BILLING.SUBSCRIPTION.ACTIVATED', 'Event name passed through');
+    assert.strictEqual(result.payment.updatedBy.event.id, 'WH-123', 'Event ID passed through');
+  });
+
+  test('payment-event-metadata-null-when-missing', async () => {
+    const result = toUnifiedSubscription({});
+    assert.strictEqual(result.payment.updatedBy.event.name, null, 'Missing event name → null');
+    assert.strictEqual(result.payment.updatedBy.event.id, null, 'Missing event ID → null');
+  });
+
+  // ─── Price resolution ───
+  test('price-resolves-from-config', async () => {
+    const result = toUnifiedSubscription({
+      _plan: {
+        product_id: 'PROD-plus',
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    });
+    assert.strictEqual(result.payment.price, 9.99, 'Price should match config for plus/monthly');
+  });
+
+  test('price-resolves-annually', async () => {
+    const result = toUnifiedSubscription({
+      _plan: {
+        product_id: 'PROD-pro',
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'YEAR', interval_count: 1 } },
+        ],
+      },
+    });
+    assert.strictEqual(result.payment.price, 299.99, 'Price should match config for pro/annually');
+  });
+
+  test('price-zero-when-product-unknown', async () => {
+    const result = toUnifiedSubscription({
+      _plan: { product_id: 'PROD-nonexistent' },
+    });
+    assert.strictEqual(result.payment.price, 0, 'Unknown product → price 0');
+  });
+
+  // ─── Custom ID parsing ───
+  test('custom-id-parses-uid-and-order-id', async () => {
+    const result = toUnifiedSubscription({
+      custom_id: 'uid:user-123,orderId:ord-456',
+    });
+    assert.strictEqual(result.payment.orderId, 'ord-456', 'orderId from custom_id');
+  });
+
+  test('custom-id-handles-colons-in-values', async () => {
+    const result = toUnifiedSubscription({
+      custom_id: 'uid:user:with:colons,orderId:ord-789',
+    });
+    assert.strictEqual(result.payment.orderId, 'ord-789', 'orderId parsed correctly');
+  });
+
+  test('custom-id-handles-empty-string', async () => {
+    const result = toUnifiedSubscription({ custom_id: '' });
+    assert.strictEqual(result.payment.orderId, null, 'Empty custom_id → null');
+  });
+
+  // ─── Full unified shape ───
+  test('full-active-subscription-shape', async () => {
+    const result = toUnifiedSubscription({
+      id: 'I-FULL-TEST',
+      status: 'ACTIVE',
+      custom_id: 'uid:user-full,orderId:ord-full',
+      start_time: '2024-01-01T00:00:00Z',
+      billing_info: { next_billing_time: '2024-02-01T00:00:00Z' },
+      _plan: {
+        product_id: 'PROD-pro',
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    }, { eventName: 'BILLING.SUBSCRIPTION.ACTIVATED', eventId: 'WH-FULL' });
+
+    // Verify all top-level keys exist
+    assert.ok(result.product, 'Should have product');
+    assert.ok(result.status, 'Should have status');
+    assert.ok(result.expires, 'Should have expires');
+    assert.ok(result.trial, 'Should have trial');
+    assert.ok(result.cancellation, 'Should have cancellation');
+    assert.ok(result.payment, 'Should have payment');
+
+    // Verify values
+    assert.strictEqual(result.product.id, 'pro', 'Product should be pro');
+    assert.strictEqual(result.status, 'active', 'Status should be active');
+    assert.strictEqual(result.trial.claimed, false, 'Trial should not be claimed');
+    assert.strictEqual(result.cancellation.pending, false, 'Should not be pending cancellation');
+    assert.strictEqual(result.payment.provider, 'paypal', 'Provider should be paypal');
+    assert.strictEqual(result.payment.resourceId, 'I-FULL-TEST', 'Resource ID should match');
+    assert.strictEqual(result.payment.frequency, 'monthly', 'Frequency should be monthly');
+    assert.strictEqual(result.payment.orderId, 'ord-full', 'Order ID should match');
+    assert.strictEqual(result.payment.updatedBy.event.name, 'BILLING.SUBSCRIPTION.ACTIVATED', 'Event name should match');
+  });
+
+  test('empty-subscription-gets-safe-defaults', async () => {
+    const result = toUnifiedSubscription({});
+
+    assert.strictEqual(result.product.id, 'basic', 'Empty → basic product');
+    assert.strictEqual(result.status, 'cancelled', 'Empty → cancelled (no status field)');
+    assert.strictEqual(result.trial.claimed, false, 'Empty → trial not claimed');
+    assert.strictEqual(result.cancellation.pending, false, 'Empty → not pending');
+    assert.strictEqual(result.payment.provider, 'paypal', 'Empty → still paypal');
+    assert.strictEqual(result.payment.orderId, null, 'Empty → null orderId');
+    assert.strictEqual(result.payment.resourceId, null, 'Empty → null resourceId');
+    assert.strictEqual(result.payment.frequency, null, 'Empty → null frequency');
+  });
+
+  // ─── Combination / edge-case scenarios ───
+  test('combo-active-with-trial', async () => {
+    const result = toUnifiedSubscription({
+      id: 'I-TRIAL-ACTIVE',
+      status: 'ACTIVE',
+      start_time: '2024-01-01T00:00:00Z',
+      _plan: {
+        product_id: 'PROD-plus',
+        billing_cycles: [
+          {
+            tenure_type: 'TRIAL',
+            frequency: { interval_unit: 'DAY', interval_count: 1 },
+            total_cycles: 14,
+          },
+          {
+            tenure_type: 'REGULAR',
+            frequency: { interval_unit: 'MONTH', interval_count: 1 },
+          },
+        ],
+      },
+    });
+
+    assert.strictEqual(result.status, 'active', 'Active with trial → active');
+    assert.strictEqual(result.trial.claimed, true, 'Trial should be claimed');
+    assert.strictEqual(result.product.id, 'plus', 'Should resolve product');
+    assert.strictEqual(result.payment.frequency, 'monthly', 'Regular cycle → monthly');
+  });
+
+  test('combo-suspended-subscription', async () => {
+    const result = toUnifiedSubscription({
+      id: 'I-SUSPENDED',
+      status: 'SUSPENDED',
+      custom_id: 'uid:user-sus,orderId:ord-sus',
+      _plan: {
+        product_id: 'PROD-pro',
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'YEAR', interval_count: 1 } },
+        ],
+      },
+    });
+
+    assert.strictEqual(result.status, 'suspended', 'SUSPENDED → suspended');
+    assert.strictEqual(result.product.id, 'pro', 'Should resolve product');
+    assert.strictEqual(result.payment.frequency, 'annually', 'Year → annually');
+    assert.strictEqual(result.cancellation.pending, false, 'Not cancelled, just suspended');
+  });
+
+  test('combo-cancelled-with-update-time', async () => {
+    const result = toUnifiedSubscription({
+      id: 'I-CANCEL',
+      status: 'CANCELLED',
+      status_update_time: '2024-06-15T18:30:00Z',
+      custom_id: 'uid:user-cancel,orderId:ord-cancel',
+      _plan: {
+        product_id: 'PROD-plus',
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    });
+
+    assert.strictEqual(result.status, 'cancelled', 'CANCELLED → cancelled');
+    assert.strictEqual(result.cancellation.pending, false, 'Already cancelled → not pending');
+    assert.ok(result.cancellation.date.timestampUNIX > 0, 'Should have cancellation date');
+    assert.strictEqual(result.payment.orderId, 'ord-cancel', 'Order ID preserved');
+  });
+
+  test('combo-cancelled-during-a-trial-keeps-no-access', async () => {
+    // Cancelling a trial ends access NOW. A trial can still carry a
+    // `last_payment`: a plan with a setup fee charges one on day zero, and
+    // pricing the "remaining period" off it would hand a cancelled trialer
+    // a full paid month for free.
+    const threeDaysAgo = new Date(Date.now() - (3 * 24 * 60 * 60 * 1000)).toISOString();
+
+    const result = toUnifiedSubscription({
+      id: 'I-TRIAL-CANCEL',
+      status: 'CANCELLED',
+      status_update_time: new Date().toISOString(),
+      start_time: threeDaysAgo,
+      billing_info: { last_payment: { amount: { currency_code: 'USD', value: '1.0' }, time: threeDaysAgo } },
+      _plan: {
+        product_id: 'PROD-plus',
+        billing_cycles: [
+          { tenure_type: 'TRIAL', frequency: { interval_unit: 'DAY', interval_count: 1 }, total_cycles: 14 },
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    });
+
+    assert.strictEqual(result.trial.claimed, true, 'the subscription is three days into a fourteen-day trial');
+    assert.strictEqual(result.status, 'cancelled', 'a cancelled trial is cancelled NOW, setup fee or not');
+    assert.strictEqual(result.cancellation.pending, false, 'there is no paid period to serve out');
+    assert.ok(result.expires.timestampUNIX <= Math.floor(Date.now() / 1000), 'and no future expiry is handed out');
+  });
+
+  test('combo-cancelled-after-the-trial-converted-serves-out-the-period', async () => {
+    // The other half: once the trial has converted, the customer HAS paid
+    // for the period they are in, and cancelling still runs to its end.
+    const sixtyDaysAgo = new Date(Date.now() - (60 * 24 * 60 * 60 * 1000)).toISOString();
+    const fiveDaysAgo = new Date(Date.now() - (5 * 24 * 60 * 60 * 1000)).toISOString();
+
+    const result = toUnifiedSubscription({
+      id: 'I-CONVERTED-CANCEL',
+      status: 'CANCELLED',
+      status_update_time: new Date().toISOString(),
+      start_time: sixtyDaysAgo,
+      billing_info: { last_payment: { amount: { currency_code: 'USD', value: '9.99' }, time: fiveDaysAgo } },
+      _plan: {
+        product_id: 'PROD-plus',
+        billing_cycles: [
+          { tenure_type: 'TRIAL', frequency: { interval_unit: 'DAY', interval_count: 1 }, total_cycles: 14 },
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    });
+
+    assert.strictEqual(result.status, 'active', 'a paid period still runs to its end');
+    assert.strictEqual(result.cancellation.pending, true, 'so the cancellation is pending, not done');
+    assert.ok(result.expires.timestampUNIX > Math.floor(Date.now() / 1000), 'with the period end as the expiry');
+  });
+
+  test('combo-expired-subscription', async () => {
+    const result = toUnifiedSubscription({
+      id: 'I-EXPIRED',
+      status: 'EXPIRED',
+      _plan: {
+        product_id: 'PROD-pro',
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    });
+
+    assert.strictEqual(result.status, 'cancelled', 'EXPIRED → cancelled');
+    assert.strictEqual(result.product.id, 'pro', 'Should still resolve product');
+  });
+
+  // ─── Unified shape matches Stripe output ───
+  test('shape-matches-stripe-output-keys', async () => {
+    const result = toUnifiedSubscription({
+      id: 'I-SHAPE',
+      status: 'ACTIVE',
+      custom_id: 'uid:u1,orderId:o1',
+      start_time: '2024-01-01T00:00:00Z',
+      billing_info: { next_billing_time: '2024-02-01T00:00:00Z' },
+      _plan: {
+        product_id: 'PROD-plus',
+        billing_cycles: [
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+        ],
+      },
+    });
+
+    // Top-level keys
+    const topKeys = Object.keys(result).sort();
+    assert.deepStrictEqual(topKeys, ['cancellation', 'expires', 'payment', 'product', 'status', 'trial'], 'Should have same top-level keys as Stripe unified');
+
+    // Product shape
+    assert.ok(result.product.id, 'product.id exists');
+    assert.ok(result.product.name, 'product.name exists');
+
+    // Expires shape
+    assert.strictEqual(typeof result.expires.timestamp, 'string', 'expires.timestamp is string');
+    assert.strictEqual(typeof result.expires.timestampUNIX, 'number', 'expires.timestampUNIX is number');
+
+    // Trial shape
+    assert.strictEqual(typeof result.trial.claimed, 'boolean', 'trial.claimed is boolean');
+    assert.ok(result.trial.expires, 'trial.expires exists');
+
+    // Cancellation shape
+    assert.strictEqual(typeof result.cancellation.pending, 'boolean', 'cancellation.pending is boolean');
+    assert.ok(result.cancellation.date, 'cancellation.date exists');
+
+    // Payment shape
+    assert.strictEqual(result.payment.provider, 'paypal', 'payment.provider');
+    assert.ok('orderId' in result.payment, 'payment.orderId exists');
+    assert.ok('resourceId' in result.payment, 'payment.resourceId exists');
+    assert.ok('frequency' in result.payment, 'payment.frequency exists');
+    assert.ok('price' in result.payment, 'payment.price exists');
+    assert.ok(result.payment.startDate, 'payment.startDate exists');
+    assert.ok(result.payment.updatedBy, 'payment.updatedBy exists');
+    assert.ok(result.payment.updatedBy.event, 'payment.updatedBy.event exists');
+    assert.ok(result.payment.updatedBy.date, 'payment.updatedBy.date exists');
+  });
+
+  // ─── Real PayPal sandbox fixtures ───
+  test('fixture-active-produces-valid-shape', async () => {
+    const result = toUnifiedSubscription(FIXTURE_ACTIVE);
+
+    assert.strictEqual(result.status, 'active', 'ACTIVE fixture → active');
+    assert.strictEqual(result.payment.provider, 'paypal', 'Provider is paypal');
+    assert.strictEqual(result.payment.resourceId, 'I-MTPRX0B9LV4R', 'Resource ID from fixture');
+    assert.strictEqual(result.payment.orderId, 'ord-sub-123', 'orderId from custom_id');
+    assert.strictEqual(typeof result.expires.timestamp, 'string', 'expires.timestamp is string');
+    assert.strictEqual(typeof result.expires.timestampUNIX, 'number', 'expires.timestampUNIX is number');
+    assert.strictEqual(result.trial.claimed, false, 'No trial in fixture');
+    assert.strictEqual(result.cancellation.pending, false, 'Not cancelled');
+  });
+
+  test('fixture-cancelled-produces-valid-shape', async () => {
+    const result = toUnifiedSubscription(FIXTURE_CANCELLED);
+
+    assert.strictEqual(result.status, 'cancelled', 'CANCELLED fixture → cancelled');
+    assert.strictEqual(result.payment.resourceId, 'I-MTPRX0B9LV4R', 'Resource ID from fixture');
+    assert.strictEqual(result.payment.orderId, 'ord-sub-123', 'orderId from custom_id');
+    assert.strictEqual(result.cancellation.pending, false, 'Already cancelled');
+  });
+
+  test('fixture-suspended-produces-valid-shape', async () => {
+    const result = toUnifiedSubscription(FIXTURE_SUSPENDED);
+
+    assert.strictEqual(result.status, 'suspended', 'SUSPENDED fixture → suspended');
+    assert.strictEqual(result.payment.resourceId, 'I-MTPRX0B9LV4R', 'Resource ID from fixture');
+    assert.strictEqual(result.cancellation.pending, false, 'Not cancelled, just suspended');
+  });
+
+  test('fixture-all-produce-valid-unified-keys', async () => {
+    const fixtures = [FIXTURE_ACTIVE, FIXTURE_CANCELLED, FIXTURE_SUSPENDED];
+    const expectedKeys = ['cancellation', 'expires', 'payment', 'product', 'status', 'trial'];
+
+    for (let i = 0; i < fixtures.length; i++) {
+      const result = toUnifiedSubscription(fixtures[i]);
+      const keys = Object.keys(result).sort();
+      assert.deepStrictEqual(keys, expectedKeys, `Fixture ${i} should have correct top-level keys`);
+      assert.strictEqual(typeof result.payment.updatedBy.date.timestamp, 'string', `Fixture ${i}: updatedBy.date.timestamp is string`);
+      assert.strictEqual(typeof result.payment.updatedBy.date.timestampUNIX, 'number', `Fixture ${i}: updatedBy.date.timestampUNIX is number`);
+    }
+  });
+});

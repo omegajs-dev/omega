@@ -35,11 +35,11 @@ scope_lib="$(dirname "${BASH_SOURCE[0]}")/../lib/omega-scope.sh"
 omega_scope "$file_path" || exit 0
 
 cat >&2 <<EOF
-omega:shape — test suite shape violation: $file_path
+omega:shape: test suite shape violation: $file_path
 The omega ecosystem's mirrored suite shape (docs/shared/testing.md in the
-Omega repo) has one home for tests: top-level test/ mirroring the source
-tree, *.test.js filenames (desktop/extension FRAMEWORK suites live at
-src/test/ — the recorded exception). Never __tests__/ directories, *.spec.*
-names, or test/tests/ nesting. Write it as test/<mirror>/<name>.test.js.
+Omega repo) has one home for tests: top-level test/, its suites in folders
+named for what they test, *.test.js filenames. Never __tests__/ directories,
+*.spec.* names, or test/tests/ nesting. Write it as
+test/<subject>/<name>.test.js.
 EOF
 exit 2

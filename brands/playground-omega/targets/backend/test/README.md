@@ -17,16 +17,16 @@ A test that needs a real network client passes a stub, or runs under `--extended
 
 ## Layout
 
-Name every test file `<concern>.test.js`: the suffix is how the runner finds it, and a plain `.js` file under `test/` is support code that never runs. Match the framework's layout. OMEGA Backend's test runner discovers files by the directory they sit in. Mirror the same per-area split as the framework's own `test/` (see `node_modules/@omega.js/backend/test/`):
+Name every test file `<concern>.test.js`: the suffix is how the runner finds it, and a plain `.js` file under `test/` is support code that never runs. A folder is named for the part of your project its suites test, so `npx omega test test/<folder>` runs that part alone:
 
-| Directory | Use for |
+| Path | Use for |
 |---|---|
 | `test/unit/` | No-emulator suites: registration, rules posture, socket-free (above) |
 | `test/routes/` | Custom HTTP route handlers (`src/routes/<path>/<method>.js`) |
 | `test/events/` | Pub/Sub / Firestore-trigger handlers |
 | `test/helpers/` | Shared test utilities for your project |
 | `test/fixtures/` | Static test data (JSON, sample docs) |
-| `test/_init/` | Per-suite setup (Firestore seed data, user accounts) |
+| `test/_init.js` | Once-per-run setup (Firestore seed data, user accounts), below |
 
 Tests run against the Firebase emulator. Use what `await emulator()` answers (the real `omega` instance, a real `ctx`, `firestore`, `http`, `accounts`, `admin`, `rules`, `pubsub`, `config`, `payments`) instead of mocking, and check with Node's `node:assert/strict`: `npx omega emulator` boots the same environment the tests run against.
 
@@ -70,7 +70,7 @@ describe('GET /hello', () => {
 
 ## See also
 
-The framework's own test suites at `node_modules/@omega.js/backend/test/` are the canonical reference for how each layer is structured.
+The framework's own suites at `node_modules/@omega.js/backend/test/` are worked examples of each kind of suite.
 
 <!-- ========== Custom Values ========== -->
 ## This project's suites

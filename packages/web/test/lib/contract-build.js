@@ -68,7 +68,7 @@ if (require.main === module) {
     outDir: themeOutDir(theme),
     version: FIXTURE_VERSION,
     clientEntry: CLIENT_ENTRY,
-    skipPurge: true, // purge is pinned in assets.test.js; contract pins rendering
+    skipPurge: true, // purge is pinned in bundle/asset-layers.test.js; contract pins rendering
   }).then((result) => process.send(result));
 }
 

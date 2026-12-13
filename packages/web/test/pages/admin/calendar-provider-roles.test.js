@@ -1,0 +1,93 @@
+/**
+ * A campaign saved from the admin calendar names its providers by the role
+ * words the backend send matches (`campaigns`, `newsletter`), so a box ticked
+ * on the page takes effect.
+ *
+ * The REAL page pieces through esbuild (the harness calendar-icons.test.js
+ * set): the editor form's fields come from the calendar layout, the client's
+ * FormManager collects them, and the events module builds the saved payload.
+ * Node has no DOM, so each field is a plain object carrying what both read.
+ */
+const assert = require('node:assert/strict');
+const { describe, test, loadModule } = require('@omega.js/web/test');
+const fs = require('node:fs');
+const path = require('node:path');
+const cheerio = require('cheerio');
+const { CORE_DIR } = require('../../lib/web-target.js');
+const { entryModule } = require('../../lib/entry-module.js');
+
+const CALENDAR_DIR = path.join(CORE_DIR, 'js', 'pages', 'admin', 'calendar');
+const LAYOUT = path.join(CORE_DIR, '_layouts', 'blueprint', 'admin', 'calendar', 'index.html');
+const FORM_MANAGER = require.resolve('@omega.js/client/modules/form-manager.js');
+
+const FILLED = {
+  'campaign.type': 'email',
+  'campaign.name': 'Calendar campaign',
+  'campaign.subject': 'Calendar subject',
+  'campaign.date': '2026-12-01',
+  'campaign.time': '10:00',
+};
+
+const ENTRY = entryModule(CALENDAR_DIR, [
+  `export { default as CalendarEvents } from './calendar-events.js';`,
+  `export { FormManager } from ${JSON.stringify(FORM_MANAGER)};`,
+].join('\n'));
+
+async function loadPage() {
+  globalThis.document = { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [], addEventListener() {} };
+  globalThis.window = { addEventListener() {} };
+
+  return loadModule(ENTRY, { omega: { utilities: { escapeHTML: (value) => `${value}` } } });
+}
+
+/** The editor form's fields as the layout renders them, filled like a person would. */
+function editorFields() {
+  const $ = cheerio.load(fs.readFileSync(LAYOUT, 'utf8'));
+  const form = $('#campaign-editor-form');
+
+  return form.find('input, select, textarea').toArray().map((node) => {
+    const $node = $(node);
+    const name = $node.attr('name') || '';
+    const type = node.tagName === 'input' ? ($node.attr('type') || 'text') : node.tagName;
+    const value = $node.attr('value') ?? '';
+
+    return {
+      name,
+      type,
+      value: type === 'radio' || type === 'checkbox' ? value : (FILLED[name] ?? value),
+      checked: type === 'radio' ? value === FILLED[name] : $node.attr('checked') !== undefined,
+      dataset: {},
+      matches: () => false,
+    };
+  });
+}
+
+const providerBox = (field) => field.type === 'checkbox' && field.name.startsWith('campaign.providers');
+
+/** What the page saves with exactly `ticked` among the provider boxes checked. */
+function savedProviders(page, fields, ticked) {
+  fields.filter(providerBox).forEach((field) => { field.checked = field === ticked; });
+
+  const form = {
+    $form: { querySelectorAll: (selector) => (selector.includes('checkbox') ? fields.filter((field) => field.type === 'checkbox' && selector.includes(`"${field.name}"`)) : fields) },
+    _isFieldInGroup: () => true,
+  };
+  const data = page.FormManager.prototype.getData.call(Object.assign(Object.create(page.FormManager.prototype), form));
+
+  return Object.create(page.CalendarEvents.prototype)._buildPayload(data).providers;
+}
+
+describe('calendar-provider-roles', () => {
+  test('each provider box saves one role word, and the two boxes are the two roles', async () => {
+    const page = await loadPage();
+    const fields = editorFields();
+    const boxes = fields.filter(providerBox);
+
+    assert.strictEqual(boxes.length, 2, 'the editor offers one box per role');
+
+    const saved = boxes.map((box) => savedProviders(page, fields, box));
+
+    saved.forEach((providers) => assert.strictEqual(providers?.length, 1, `one ticked box saves one word, got ${JSON.stringify(providers)}`));
+    assert.deepStrictEqual(saved.map((providers) => providers[0]).sort(), ['campaigns', 'newsletter'], 'the saved words are the roles the send matches');
+  });
+});

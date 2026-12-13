@@ -1,4 +1,4 @@
-// Fixture: two inApp calls whose listings in-app.test.js reads back.
+// Fixture: two inApp calls whose listings runner/in-app/door.test.js reads back.
 
 const assert = require('node:assert/strict');
 const { createInApp } = require('../../src/test/in-app.js');

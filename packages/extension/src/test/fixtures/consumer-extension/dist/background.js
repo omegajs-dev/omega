@@ -2,7 +2,7 @@ importScripts('/build.js');
 
 // Fixture consumer: stands in for a REAL built extension's background. Line 1 above
 // is a real service worker's first line, the ONE build.js the build writes, loaded
-// before anything reads OMEGA_BUILD_JSON; build/build-json-bake.test.js pins it
+// before anything reads OMEGA_BUILD_JSON; build/bundle/build-json-bake.test.js pins it
 // against the live writer. Boot tests read the probe hooks below.
 
 globalThis.__bxmFixtureBooted = true;

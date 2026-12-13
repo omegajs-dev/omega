@@ -104,7 +104,7 @@ function parseColor(ctx, value) {
 // order, so the dots sweep the exact colors of the gradient ring (Ian
 // 2026-07-31 — a generic HSL rainbow reads wrong). Mirrored from
 // `@omega.js/web` themes/classy/css/base/_utilities.scss
-// (--classy-gradient-stops); packages/web/test/rainbow-pin.test.js holds the
+// (--classy-gradient-stops); packages/web/test/styles/rainbow.test.js holds the
 // two lists equal. Last stop repeats the first so the sweep wraps seamlessly.
 const RAINBOW_STOPS = ['#f2d478', '#f2a288', '#f094c2', '#bd97f2', '#88b4f2', '#7fd9cf', '#a5e08c', '#f2d478'];
 const RAINBOW_RGB = RAINBOW_STOPS.map((hex) => [

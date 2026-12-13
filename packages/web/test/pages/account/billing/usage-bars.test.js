@@ -1,0 +1,289 @@
+/**
+ * The account page's usage cards (`core/js/pages/dashboard/account/sections/billing.js`):
+ * what a customer is told about what they have left.
+ *  - one card per counted feature the plan prices; a perk draws none;
+ *  - the month figure is the headline, warned at half and in danger past 80%;
+ *  - a paced feature adds a day row; `pace: false` shows none;
+ *  - each counter says when it resets, in local time;
+ *  - override credits are in the limit and named in a chip;
+ *  - unlimited says "Unlimited"; theme tokens only.
+ * The real module through esbuild, over a document with only the usage ids. The accounts
+ * are the usage persona's five states (`USAGE_SPREAD_STATES`, backend `persona-usage.js`).
+ */
+const assert = require('node:assert/strict');
+const { describe, test, loadModule } = require('@omega.js/web/test');
+const fs = require('node:fs');
+const path = require('node:path');
+const { User, dayShare } = require('../../../../dist/vendor/account/index.js');
+const { CORE_DIR, BASE_THEME } = require('../../../lib/web-target.js');
+const { FORM_MANAGER_STUB } = require('../../../lib/client-stubs.js');
+
+const BILLING_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'dashboard', 'account', 'sections', 'billing.js');
+const ACCOUNT_LAYOUT = path.join(BASE_THEME, '_layouts', 'frontend', 'pages', 'account', 'index.html');
+
+// The FEATURES CATALOG: `saves` is counted and paced (the default), `exports`
+// is counted but opted out of pacing, `support` is a perk.
+// A catalog `icon` carries the FULL Font Awesome class string, so a
+// brand can name any family its set carries: `saves` proves a brand mark.
+const FEATURE_CATALOG = {
+  saves: { name: 'Saves', icon: 'fa-brands fa-figma', definition: 'Notes you can save each month.', usage: {} },
+  exports: { name: 'Exports', icon: 'fa-solid fa-file-export', usage: { pace: false } },
+  support: { name: 'Priority support', icon: 'fa-solid fa-headset' },
+};
+
+const PAYMENT_CONFIG = {
+  currency: 'USD',
+  products: [
+    { id: 'basic', name: 'Basic', type: 'subscription', prices: {}, features: { saves: 100 } },
+    {
+      id: 'premium',
+      name: 'Premium',
+      type: 'subscription',
+      prices: { monthly: 10 },
+      features: { saves: 3100, exports: 50, support: true },
+    },
+  ],
+};
+
+function makeElement() {
+  return { innerHTML: '', listeners: {}, addEventListener() {}, querySelectorAll: () => [] };
+}
+
+function paidAccount(usage) {
+  return new User({
+    subscription: {
+      product: { id: 'premium' },
+      status: 'active',
+      expires: { timestampUNIX: Math.floor(Date.now() / 1000) + 86400 },
+    },
+    usage: usage,
+  }, { uid: 'user-647' });
+}
+
+/** Render the usage section for an account and hand back the HTML it wrote. */
+async function renderUsage(account, config) {
+  const elements = {
+    'usage-metrics-container': makeElement(),
+    'change-plan-modal': makeElement(),
+    'change-plan-cadence': makeElement(),
+    'change-plan-options': makeElement(),
+    'change-plan-confirm-btn': makeElement(),
+  };
+
+  globalThis.document = {
+    getElementById: (id) => elements[id] || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  globalThis.window = { location: { search: '', href: 'https://x.test/account' }, history: { replaceState() {} }, addEventListener() {} };
+  globalThis.bootstrap = { Tooltip: class { static getInstance() { return null; } dispose() {} }, Modal: class { show() {} hide() {} static getOrCreateInstance() { return { show() {}, hide() {} }; } } };
+  const omega = {
+    config: { features: FEATURE_CATALOG },
+    library: () => ({ motion: { scan: () => {} } }),
+    bindings: { update: () => {} },
+    utilities: { showNotification: () => {}, escapeHTML: (value) => `${value}` },
+    request: async () => ({}),
+  };
+
+  const billing = await loadModule(BILLING_ENTRY, { omega }, { stubs: FORM_MANAGER_STUB });
+
+  await billing.init();
+  await billing.loadData(account, config || PAYMENT_CONFIG);
+
+  return elements['usage-metrics-container'].innerHTML;
+}
+
+/** Every opening tag in the HTML, with its class tokens and its style attribute. */
+function tags(html) {
+  return [...html.matchAll(/<[a-z][a-z0-9]*\b[^>]*>/g)].map((match) => {
+    const cls = match[0].match(/\bclass="([^"]*)"/);
+    const style = match[0].match(/\bstyle="([^"]*)"/);
+    return {
+      index: match.index,
+      classes: cls ? cls[1].split(/\s+/).filter(Boolean) : [],
+      style: style ? style[1] : null,
+    };
+  });
+}
+
+/** Each `.omega-usage-card`: its class tokens, its markup up to the next card, and the text it reads as. */
+function cards(html) {
+  const starts = tags(html).filter((tag) => tag.classes.includes('omega-usage-card'));
+  return starts.map((tag, i) => {
+    const markup = html.slice(tag.index, i + 1 < starts.length ? starts[i + 1].index : html.length);
+    return { classes: tag.classes, html: markup, text: markup.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ') };
+  });
+}
+
+/** The one card naming a feature; fails loudly when there is none or several. */
+function cardFor(html, name) {
+  const found = cards(html).filter((card) => card.html.includes(name));
+  if (found.length !== 1) {
+    throw new Error(`expected one usage card for ${name}, found ${found.length}: ${html}`);
+  }
+  return found[0];
+}
+
+/** The fill's width in percent, or null when the card draws no fill. */
+function fillWidth(card) {
+  const fill = tags(card.html).find((tag) => tag.classes.includes('omega-usage-card__fill'));
+  if (!fill) return null;
+  const width = (fill.style || '').match(/width:\s*([\d.]+)%/);
+  return width ? Number(width[1]) : NaN;
+}
+
+// The cron's UTC boundaries, formatted the way the viewer's browser shows them
+const nextUtcDay = () => {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+};
+const nextUtcMonth = () => {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+};
+const dayResetText = () => `Day resets ${nextUtcDay().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`.replace(/\s+/g, ' ');
+const monthResetText = () => `Month resets ${nextUtcMonth().toLocaleDateString([], { month: 'short', day: 'numeric' })}`.replace(/\s+/g, ' ');
+
+// The usage persona's five states on `saves` (3,100 a month); `exports` stays
+// untouched beside it
+const SAVES_LIMIT = 3100;
+const PERSONA_STATES = {
+  'untouched': { saves: { monthly: 0, daily: 0 } },
+  'half spent': { saves: { monthly: 1550, daily: 0 } },
+  'day cap hit': { saves: { monthly: 775, daily: dayShare(SAVES_LIMIT) } },
+  'month cap hit': { saves: { monthly: 3100, daily: 0 } },
+  'override credits': { saves: { monthly: 3100, daily: 0 }, overrides: { saves: 6200 } },
+};
+
+describe('billing-usage-bars', () => {
+  test('usage cards: a card per counted feature, named and iconed from the catalog', async () => {
+    const html = await renderUsage(paidAccount(PERSONA_STATES['untouched']));
+
+    assert.strictEqual(cards(html).length, 2, `saves and exports, never the perk: ${html}`);
+    assert.ok(cardFor(html, 'Saves').html.includes('class="fa-brands fa-figma'), 'the catalog icon, emitted exactly as authored');
+    assert.ok(!html.includes('fa-solid fa-fa-'), 'and never re-wrapped by the card');
+    assert.ok(!html.includes('Priority support'), 'a perk draws no card');
+
+    // The real layout lays the cards out: the container the section writes into is the grid
+    const container = fs.readFileSync(ACCOUNT_LAYOUT, 'utf8').match(/<[a-z][a-z0-9]*\b[^>]*\bid="usage-metrics-container"[^>]*>/);
+    const containerClasses = container ? tags(container[0])[0].classes : [];
+    assert.ok(containerClasses.includes('omega-usage-grid'), `the layout's usage container: ${container && container[0]}`);
+  });
+
+  test('half spent on a paced feature: the month headline, a 50% warn fill, a day row', async () => {
+    const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['half spent'])), 'Saves');
+
+    assert.ok(saves.text.includes('1,550 of 3,100'), `the month figure is the headline: ${saves.html}`);
+    assert.strictEqual(fillWidth(saves), 50, 'the fill is the share used');
+    assert.ok(saves.classes.includes('omega-usage-card--warn'), `half spent warns: ${saves.classes}`);
+    assert.ok(!saves.classes.includes('omega-usage-card--danger'), 'and is not yet danger');
+    assert.ok(/left today/.test(saves.text), 'a paced feature carries a day row');
+    assert.ok(saves.text.includes(dayResetText()), `with the day's reset: ${saves.html}`);
+  });
+
+  test('a feature that opted out of pacing has no day row and no day reset', async () => {
+    const exports_ = cardFor(await renderUsage(paidAccount({ exports: { monthly: 10, daily: 10 } })), 'Exports');
+
+    assert.ok(exports_.text.includes('10 of 50'), `the month headline: ${exports_.html}`);
+    assert.ok(!exports_.text.includes('left today'), 'no day cap exists, so no day row');
+    assert.ok(!exports_.text.includes('Day resets'), 'and no day reset');
+  });
+
+  test("day cap hit: nothing left today, and when the day resets in the viewer's time", async () => {
+    const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['day cap hit'])), 'Saves');
+
+    // 3,100 a month over a 28-31 day month is 100..111 a day
+    const day = saves.text.match(/(\d[\d,]*) of (\d[\d,]*) left today/);
+    assert.strictEqual(day && day[1], '0', `the day row: ${saves.html}`);
+    assert.ok(Number(day[2]) >= 100 && Number(day[2]) <= 111, `today's share: ${day[2]}`);
+    assert.ok(saves.text.includes(dayResetText()), `expected "${dayResetText()}": ${saves.html}`);
+    assert.ok(saves.text.includes('775 of 3,100'), 'the month still has room');
+  });
+
+  test('month cap hit: a full danger fill and the month reset date', async () => {
+    const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['month cap hit'])), 'Saves');
+
+    assert.ok(saves.text.includes('3,100 of 3,100'), `the headline: ${saves.html}`);
+    assert.strictEqual(fillWidth(saves), 100, 'the fill is full');
+    assert.ok(saves.classes.includes('omega-usage-card--danger'), `a spent month is danger: ${saves.classes}`);
+    assert.ok(saves.text.includes(monthResetText()), `expected "${monthResetText()}": ${saves.html}`);
+  });
+
+  test('override credits are IN the headline limit and named in a chip', async () => {
+    const saves = cardFor(await renderUsage(paidAccount(PERSONA_STATES['override credits'])), 'Saves');
+
+    assert.ok(saves.text.includes('3,100 of 6,200'), `the override is the limit that counts: ${saves.html}`);
+    assert.ok(saves.text.includes('+3,100 credits'), 'and the extra credits are named, not silently folded in');
+  });
+
+  test('usage cards: an override AT or BELOW the plan sets the limit and claims no credit', async () => {
+    // An override is not always a grant: support can also DIAL A PLAN DOWN for
+    // one account, and a negative difference must never read as a gift.
+    const lower = cardFor(await renderUsage(paidAccount({
+      saves: { monthly: 100, daily: 0 },
+      overrides: { saves: 500 },
+    })), 'Saves');
+
+    assert.ok(lower.text.includes('100 of 500'), `the override is still the limit that counts: ${lower.html}`);
+    assert.ok(!lower.text.includes('credits'), 'but nothing was granted, so no chip claims it was');
+    assert.ok(!lower.text.includes('+-'), 'and no negative is dressed up as a credit');
+
+    const equal = cardFor(await renderUsage(paidAccount({
+      saves: { monthly: 100, daily: 0 },
+      overrides: { saves: 3100 },
+    })), 'Saves');
+
+    assert.ok(!equal.text.includes('credits'), 'an override equal to the plan grants nothing either');
+  });
+
+  test('unlimited says so, with no fill and no reset rows', async () => {
+    const html = await renderUsage(paidAccount({ saves: { monthly: 90000, daily: 10 } }), {
+      currency: 'USD',
+      products: [{ id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10 }, features: { saves: -1 } }],
+    });
+    const saves = cardFor(html, 'Saves');
+
+    assert.ok(saves.text.includes('Unlimited'), `unlimited is stated: ${saves.html}`);
+    assert.strictEqual(fillWidth(saves), null, 'no percentage of nothing');
+    assert.ok(!saves.text.includes('Day resets') && !saves.text.includes('Month resets'), 'nothing to reset');
+    assert.ok(!saves.text.includes('left today'), 'and no day share to be refused by');
+    assert.ok(!html.includes('NaN') && !html.includes('Infinity'), 'and no arithmetic leaks');
+  });
+
+  test('a plan that meters nothing says so', async () => {
+    const html = await renderUsage(new User({
+      subscription: { product: { id: 'basic' }, status: 'active' },
+      usage: {},
+    }, { uid: 'user-647' }), { currency: 'USD', products: [{ id: 'basic', name: 'Basic', type: 'subscription', prices: {}, features: { support: true } }] });
+
+    assert.ok(html.includes('Usage tracking not available for this plan.'), html);
+  });
+
+  test('every persona state renders from theme tokens: no Bootstrap progress, no color class, no inline color', async () => {
+    const FORBIDDEN = ['bg-success', 'bg-warning', 'bg-danger', 'progress', 'progress-bar'];
+
+    for (const [state, usage] of Object.entries(PERSONA_STATES)) {
+      const html = await renderUsage(paidAccount(usage));
+      assert.strictEqual(cards(html).length, 2, `${state}: the cards rendered`);
+
+      for (const tag of tags(html)) {
+        const bad = tag.classes.filter((name) => FORBIDDEN.includes(name));
+        assert.deepStrictEqual(bad, [], `${state}: a forbidden class`);
+        if (tag.style === null) continue;
+        assert.ok(/^\s*width:\s*[\d.]+%;?\s*$/.test(tag.style), `${state}: the fill's width is the one inline value, not "${tag.style}"`);
+        assert.ok(tag.classes.includes('omega-usage-card__fill'), `${state}: only the fill carries a style`);
+      }
+    }
+  });
+
+  test('the cards read the plan off the User: a cancelled paid plan draws the basic limits', async () => {
+    const html = await renderUsage(new User({
+      subscription: { product: { id: 'premium' }, status: 'cancelled' },
+      usage: { saves: { monthly: 40, daily: 5 } },
+    }, { uid: 'user-647' }));
+
+    assert.ok(cardFor(html, 'Saves').text.includes('40 of 100'), `the basic plan's number, not premium's: ${html}`);
+    assert.ok(!html.includes('Exports'), 'and none of the premium-only meters');
+  });
+});

@@ -29,9 +29,9 @@ const SCOPES = ['packages/*/src/**', 'packages/*/test/**', 'packages/*/README.md
 // set one on purpose; none is a file waiting on a group.
 const STANDING = new Set([
   'docs/shared/breaking-changes.md',
-  'packages/config/test/env.test.js',
+  'packages/config/test/env/cascade.test.js',
   'packages/monitoring/test/env.test.js',
-  'packages/backend/test/helpers/environment.test.js',
+  'packages/backend/test/runtime/environment.test.js',
 ]);
 
 // Empty by design: every group has converted its files. A line here would be a

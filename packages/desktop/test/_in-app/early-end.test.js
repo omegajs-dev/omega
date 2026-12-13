@@ -1,4 +1,4 @@
-// Fixture for build/in-app-run.test.js: a main-layer app that ends in its second
+// Fixture for build/runner/in-app-run.test.js: a main-layer app that ends in its second
 // case, after its first case reported and before the third ran.
 
 const assert = require('node:assert/strict');

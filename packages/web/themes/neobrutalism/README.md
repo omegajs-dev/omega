@@ -19,7 +19,7 @@ the feature-comparison table) all work here unchanged.
 ## Forks
 
 Identity forks, all wearing `neo-*` BEM classes. This list is
-machine-checked (packages/web/test/theme-convention.test.js): every markup
+machine-checked (packages/web/test/themes/convention.test.js): every markup
 file in the theme must appear here, and every listed path must exist.
 
 - `themes/neobrutalism/_layouts/frontend/core/base.html`: the smallest

@@ -7,9 +7,10 @@
  *
  * The route is called directly against a real ctx (the _route-harness technique),
  * so one test can choose a provider, a product and a frequency without minting a
- * persona per permutation. The full pipeline run is journey-payments-plan-switch.
+ * persona per permutation. The full pipeline run is
+ * events/payments/plans/journey-plan-switch.test.js.
  */
-const { buildUser, callHandler, recordingResponse } = require('./_route-harness.js');
+const { buildUser, callHandler, recordingResponse } = require('../../lib/_route-harness.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/plan/post.js'));

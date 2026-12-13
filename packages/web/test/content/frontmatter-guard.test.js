@@ -1,0 +1,129 @@
+/**
+ * The meta-only frontmatter guard: content keys in a consumer page's frontmatter
+ * are STRIPPED from the cascade with a warning. The build succeeds, but
+ * sections/components can never see the values: the override lane doesn't
+ * silently work, it doesn't exist. Meta keys (meta, schema), the `config:`
+ * override block and plumbing (layout, permalink) stay legal, and collection docs
+ * (_posts/…) are content entries the guard never touches. A config section
+ * restated BARE is the one frontmatter mistake that FAILS the build
+ * (test/config/page-overrides.test.js).
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const {
+  describe, test, mkTmp, captureConsole,
+} = require('@omega.js/web/test');
+
+const { buildSite, BARE } = require('../lib/build.js');
+
+const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
+
+function makeConsumer(pageFrontmatter, layout = 'blueprint/index') {
+  const consumerDir = path.join(mkTmp('omega-fmguard-'), 'src');
+  fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
+  fs.writeFileSync(path.join(consumerDir, 'pages', 'index.md'), [
+    '---',
+    `layout: ${layout}`,
+    'permalink: /',
+    ...pageFrontmatter,
+    '---',
+    '',
+  ].join('\n'));
+  return consumerDir;
+}
+
+describe('frontmatter-guard', () => {
+  test('content keys in page frontmatter are stripped (never rendered) and warned about', async (t) => {
+    const consumerDir = makeConsumer([
+      'hero:',
+      '  headline: "Smuggled content"',
+      'mission:',
+      '  title: "Also smuggled"',
+    ]);
+    const warnings = captureConsole(t, ['warn']);
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'fm-guard-strip');
+    const html = pages.get('/');
+    assert.ok(html, 'build succeeds: content keys are inert, not fatal');
+    assert.ok(!html.includes('Smuggled content'), 'frontmatter hero value never reaches the render');
+    assert.ok(!html.includes('Also smuggled'), 'frontmatter mission value never reaches the render');
+    const warning = warnings.find((line) => line.includes('ignoring frontmatter content keys'));
+    assert.ok(warning, `build warns about the stripped keys: ${warnings.join(' | ')}`);
+    assert.ok(/hero/.test(warning) && /mission/.test(warning), 'warning lists the offending keys');
+    assert.ok(/section/.test(warning), 'warning points at section calls as the home');
+  });
+
+  // `client` (the @omega.js/client settings blob) is a CONFIG section, so it
+  // lives under the page's `config:` parent: a page may set it, and the value must
+  // survive to resolved.config.client with the layout chain merging underneath it.
+  test('a page may set `client` under `config:`: it reaches resolved.config.client, layout chain merged underneath', async (t) => {
+    const consumerDir = makeConsumer([
+      'config:',
+      '  client:',
+      '    auth:',
+      '      config:',
+      '        policy: "authenticated"',
+    ], 'blueprint/auth/signin');
+    const warnings = captureConsole(t, ['warn']);
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'fm-guard-client');
+    const html = pages.get('/');
+    assert.ok(html, 'page built');
+
+    // The page's own `config:` delta after the loader tag is the emitted view
+    // of resolved.config for this page.
+    assert.ok(/"policy":\s*"authenticated"/.test(html), 'page frontmatter client.auth.config.policy wins');
+    assert.ok(!/"policy":\s*"unauthenticated"/.test(html), 'the layout value is overridden, not appended');
+
+    // …and the rest of the layout's client blob still merges underneath.
+    assert.ok(/"authenticated":\s*"\/"/.test(html), 'the signin layout\'s auth.config.redirects survives the page override');
+
+    assert.ok(!warnings.some((line) => line.includes('ignoring frontmatter content keys') && line.includes('client')), `client is not treated as smuggled content: ${warnings.join(' | ')}`);
+  });
+
+  // A SHIPPED layout contract reads page frontmatter: the redirect layout's
+  // `redirect.url` (documented in docs/web/index.md). Exempting only defaults/
+  // and _layouts/ from the /pages/ guard would lose it on a consumer's own page,
+  // silently: a redirect page bouncing to site.url instead of its target.
+  test('a consumer page keeps redirect through the guard', async (t) => {
+    const consumerDir = makeConsumer([
+      'redirect:',
+      '  url: "https://example.com/target"',
+    ], 'modules/utilities/redirect');
+    const warnings = captureConsole(t, ['warn']);
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'fm-guard-shipped-keys');
+    const html = pages.get('/');
+    assert.ok(html, 'page built');
+
+    assert.ok(html.includes('data-url="https://example.com/target"'), 'the page redirect.url reaches the redirect config');
+    assert.ok(!html.includes(`data-url="${bareData.url}"`), 'the layout never falls back to site.url when the page names a target');
+    assert.ok(!warnings.some((line) => line.includes('ignoring frontmatter content keys')), `neither key is treated as smuggled content: ${warnings.join(' | ')}`);
+  });
+
+  test('meta-only frontmatter (meta, schema) builds clean', async () => {
+    const consumerDir = makeConsumer([
+      'meta:',
+      '  title: "Legal meta"',
+      'schema:',
+      '  faq_page:',
+      '    enabled: false',
+    ]);
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'fm-guard-allow');
+    assert.ok(pages.get('/'), 'page built');
+    assert.ok(pages.get('/').includes('<title>Legal meta</title>'), 'meta.title consumed: meta is the sanctioned lane');
+  });
+
+  // A page-level `sitemap` block is retired: the sitemap follows meta.index,
+  // so a page still carrying it is stripped with the meta-only warning.
+  test('a retired sitemap block in page frontmatter is stripped and the warning names it', async (t) => {
+    const consumerDir = makeConsumer([
+      'sitemap:',
+      '  include: false',
+    ]);
+    const warnings = captureConsole(t, ['warn']);
+    const pages = await buildSite(consumerDir, bareData, { environment: 'development' }, 'fm-guard-sitemap');
+    assert.ok(pages.get('/'), 'build succeeds');
+    const warning = warnings.find((line) => line.includes('ignoring frontmatter content keys'));
+    assert.ok(warning, `build warns about the stripped block: ${warnings.join(' | ')}`);
+    assert.ok(/sitemap/.test(warning), 'warning names sitemap');
+  });
+});

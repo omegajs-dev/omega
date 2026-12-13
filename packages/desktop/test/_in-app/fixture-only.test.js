@@ -1,4 +1,4 @@
-// Fixture for build/in-app-run.test.js: an inApp call inside a describe skipped by
+// Fixture for build/runner/in-app-run.test.js: an inApp call inside a describe skipped by
 // fixtureOnly(), then the one call Node lists. On a run that boots no bundled
 // fixture the app must skip that describe as Node does, so the calls number alike.
 

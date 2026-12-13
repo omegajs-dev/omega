@@ -201,23 +201,23 @@ whatever its set resolves.
 
 ## Testing
 
-- `packages/client/test/icon-core.test.js` — parsing/validation, the flags
+- `packages/client/test/icons/core.test.js` — parsing/validation, the flags
   namespace, plus the 12-size roster the modifier list must carry.
-- `packages/client/test/icon-renderer.test.js` — the shared watcher on a real
+- `packages/client/test/icons/renderer.test.js` — the shared watcher on a real
   class list: insert, re-class, clear, flags.
-- `packages/devkit/test/{fontawesome-roots,icons}.test.js` — chain resolution,
+- `packages/devkit/test/icons/{fontawesome-roots,emit}.test.js` — chain resolution,
   the build-side loader, and the emission merge.
-- `packages/web/test/icons-inline.test.js` — the build pass (native markup,
+- `packages/web/test/icons/inline.test.js` — the build pass (native markup,
   modifiers, brands fallback, aliases, flags, misses), one real mini-site
   build, and the grep guard that the retired mechanisms are gone.
-- `packages/web/test/icons-runtime.test.js` — the transport and the watcher:
+- `packages/web/test/icons/runtime.test.js` — the transport and the watcher:
   a JS-created icon upgrading, a flag upgrading, dev loudness vs production
   silence, and zero fetches for what the build already inlined.
-- `packages/desktop/test/{main,renderer}/fontawesome.test.js`:
+- `packages/desktop/test/{main/runtime,renderer}/fontawesome.test.js`:
   the real-DOM proof of the SHARED renderer + main's root chain and IPC
   sanitization.
-- `packages/web/test/icons.test.js` — the compiled icon sheet: the square
+- `packages/web/test/icons/sheet.test.js` — the compiled icon sheet: the square
   box, `.fa-spin` / `.fa-bounce` / `.fa-beat`, their reduced-motion branch,
   and the size roster derived from `$fa-sizes`.
-- `packages/{desktop,extension}/test/build/icon-sheet.test.js`:
+- `packages/{desktop,extension}/test/build/styles/icon-sheet.test.js`:
   the vendored copy lands, and the entry compiles the box + the park.

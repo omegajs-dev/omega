@@ -40,7 +40,7 @@ asks for it (`chosen('domain.providers', 'namecheap')`), and the domain service 
 what `missingEnvKeys` says it owes ([config.md](../shared/config.md)); a mailbox entry carries its MX records and match domain (`mx`,
 `mxDomain`), its SPF include (`spf`), its MX comment (`label`) and whether Email Routing
 forwards its mail (`routing`). The config schema declares one row per entry
-(`packages/config/src/schema-domain.js`) and `test/domain-providers.test.js` holds the two
+(`packages/config/src/schema-domain.js`) and `test/services/domain/providers.test.js` holds the two
 equal, so a new provider is a registry entry plus its schema row; any other key fails the
 load naming `npx omega migrate`.
 

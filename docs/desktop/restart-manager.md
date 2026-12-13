@@ -140,5 +140,5 @@ Terminal-smoke gotcha: a leaked `ELECTRON_RUN_AS_NODE=1` makes any packaged Elec
 ## Source
 
 - Lib: [`src/lib/restart-manager/`](../../packages/desktop/src/lib/restart-manager/) — `index.js` (singleton), `protocol.js` (the SSOT), `install.js` (feed/download/extract/lock)
-- Tests: [`test/main/restart-manager.test.js`](../../packages/desktop/test/main/restart-manager.test.js) (+ build suites `restart-manager-protocol` / `restart-manager-install`, boot suite `restart-manager`)
+- Tests: [`test/main/updates/restart-manager.test.js`](../../packages/desktop/test/main/updates/restart-manager.test.js) (+ build suites `restart-manager-protocol` / `restart-manager-install`, boot suite `restart-manager`)
 - The RM app: <https://github.com/restart-manager/restart-manager-desktop>

@@ -4,14 +4,14 @@
  * through the client
  *
  * The Context is REAL, built on an Omega instance booted from the bundled
- * fixture (test/helpers/_boot-omega.js), with its caller set the way
+ * fixture (test/lib/_boot-omega.js), with its caller set the way
  * authenticate() stores one, so the file runs with or without an emulator. The
- * route case stubs the client: its wire is pinned by helpers/mcp-client.
+ * route case stubs the client: its wire is pinned by test/mcp/client.test.js.
  */
 const Context = require('../../dist/omega/context.js');
 const { User } = require('../../dist/omega/helpers/account.js');
 const { callTool } = require('../../dist/mcp/call-tool.js');
-const { bootOmega } = require('../helpers/_boot-omega.js');
+const { bootOmega } = require('../lib/_boot-omega.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 

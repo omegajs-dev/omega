@@ -697,7 +697,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
   where Disable writes `false`, whether the ask is pasted mid-run, whether it gates, the
   Google scopes): no key name and no "when". `url: null` is a deliberate statement that
   no page mints the value, and such an entry owes a `hint` saying where it does come from.
-  The sweep test (`packages/manager/test/service-input.test.js`) holds the line: no
+  The sweep test (`packages/manager/test/commands/manage/service-input.test.js`) holds the line: no
   label/url/hint in the registry, a label on every pasted key, and a url (or an explicit
   null plus a hint) on every one that is not machine-local.
   - `label` is what the setup gate opens with, and `hint` is the one line saying what to do on the `url` page.

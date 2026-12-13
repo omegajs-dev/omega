@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * An upstream for refresh-timeout.test.js that completes the MCP handshake and
+ * An upstream for refresh/read-timeout.test.js that completes the MCP handshake and
  * then STALLS on the tools/list read: the third of the refresh one-shot's
  * failure shapes (hang-server.js never handshakes; broken-list-server.js
  * answers the read with an error).

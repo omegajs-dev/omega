@@ -17,7 +17,7 @@ If the boot smoke passes, the framework at minimum *boots a consumer backend end
 ## Test file shape
 
 - The same shape as every other @omega.js/backend suite ([test-framework.md](test-framework.md#the-shape-of-a-suite)): `describe` and `test` from the door, helpers from `emulator()`.
-- The boot suites sit in the package's `test/boot/`, so only the package's own run reaches them.
+- The package's `test/boot/` holds only what proves the boot itself: `emulator-boots`, `seeded-accounts` (every persona the run seeds) and `fixture-config` (the bundled fixture's config loads clean).
 
 ```js
 const { describe, test, emulator, assertSuccess } = require('@omega.js/backend/test');
@@ -57,7 +57,7 @@ Two packaging details keep the fixture sound: the fixture's `.firebaserc` is **r
 
 ## What happens in a consumer run
 
-- A consumer's `omega test` starts the kit's runner in its own target, so the framework's `test/boot/` is never among its suites.
+- A consumer's bare `omega test` starts the kit's runner in its own target, so the framework's `test/boot/` is never among its suites. `--scope=framework` runs it against the target, with the rest of the shipped `test/`.
 - Consumers run their own `routes`/`events`/`rules` suites against their own emulator as normal.
 
 ## Why this exists

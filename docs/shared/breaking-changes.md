@@ -30,6 +30,15 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-12: the frameworks' own suites sit in folders named for what they test ([#1268](https://github.com/omegajs-dev/omega/issues/1268))
+
+- Most suites under a framework package's `test/` moved: `node_modules/@omega.js/backend/test/`, and the same folder in `web`, `desktop` and `extension`. A brand's own suites and its `test/` stay where they are.
+- It hits a brand whose script, CI step or notes name one framework suite or folder by path. The run ends on 1 with `No test file matches "<path>"`. A bare `--scope=framework` names no path and stays as it was.
+- By hand, a backend folder: `test/cli` becomes `test/commands`, and a few of its suites went to `test/scaffold`, `test/runner` and `test/runtime`. `test/helpers` is gone, its suites split by subject into `test/payments`, `test/pipeline`, `test/runtime`, `test/runner`, `test/ai` and others, so name the subject.
+- By hand, a suite: `omega test ../../node_modules/@omega.js/backend/test/helpers/mcp-client.test.js` becomes `omega test ../../node_modules/@omega.js/backend/test/mcp/client.test.js`. A name drops what its folders already say, so look under the subject's folder for the rest of the old name.
+- Unmoved folders keep their path, `test/rules` and `test/routes` among them, but a suite inside one may sit deeper.
+- Two backend folders keep their path and run less, with no error: `test/boot` now holds only the three suites of the boot itself, and `test/runner` gave the `omega test` suites to `test/commands/test`. Name the subject where a step relied on the rest.
+
 ## 2026-12-12: every test time limit is a timeout, in milliseconds ([#1260](https://github.com/omegajs-dev/omega/issues/1260))
 
 - Omega's test doors stand on workkit-core 0.119, which renamed its time limits and kept no old name. `@omega.js/web/test`, `@omega.js/backend/test`, `@omega.js/desktop/test`, `@omega.js/extension/test` and `@omega.js/manager/test` hand out the new names alone.

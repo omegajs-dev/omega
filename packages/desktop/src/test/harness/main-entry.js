@@ -40,7 +40,7 @@ if (!app.commandLine.hasSwitch('remote-debugging-port')) {
 const devtoolsPortDir = app.getPath('userData');
 
 // A brand's own `second-instance` listener, registered before the framework module loads,
-// as a brand's main.js registers it: test/main/deep-link.test.js reads the order it ran in.
+// as a brand's main.js registers it: test/main/links/deep-link.test.js reads the order it ran in.
 global.__omegaTestSecondInstanceOrder = [];
 app.on('second-instance', () => { global.__omegaTestSecondInstanceOrder.push('brand'); });
 

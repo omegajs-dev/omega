@@ -13,7 +13,7 @@ const jetpack = require('fs-jetpack');
 const { loadAndExecuteJobs } = require('../../dist/omega/cron.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, mkTmp, captureConsole } = require('@omega.js/backend/test');
-const { frameworkDoc } = require('../helpers/_framework-doc.js');
+const { frameworkDoc } = require('../lib/_framework-doc.js');
 
 const ROUTES_DOC = frameworkDoc('backend', 'routes.md');
 const HEADING = '## New Cron Job (Consumer Project)';

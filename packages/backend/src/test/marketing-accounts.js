@@ -18,7 +18,7 @@ const MARKETING_ACCOUNTS = {
       personal: { name: { first: 'Webb', last: 'Revoke' } },
     },
   },
-  // The live-provider sync round-trip (test/email/marketing-lifecycle, extended mode
+  // The live-provider sync round-trip (test/email/marketing/contact-lifecycle, extended mode
   // only). The `_test.allow_*` prefix bypasses the `_test.*` marketing block so sync()
   // reaches real SendGrid/Beehiiv; the suite's cleanup DELETE mirrors revoked consent
   // here, never onto the shared `consent-granted` sentinel.

@@ -9,7 +9,7 @@
  * (it sends for real). These probes are rejected before SendGrid is ever touched, so
  * they run in normal mode.
  *
- * The policy itself is unit-tested in test/email/content-html-policy.test.js.
+ * The policy itself is unit-tested in test/email/content/html-policy.test.js.
  */
 
 const assert = require('node:assert/strict');

@@ -1,6 +1,6 @@
 /**
- * Watch timeouts for the rebuild-watching suites: dev-watch, live-decisions,
- * dev-server-restart and client-dist-watch poll a built artifact until the
+ * Watch timeouts for the rebuild-watching suites in commands/dev/watch/: rebuild,
+ * live-decisions, server-restart and client-dist poll a built artifact until the
  * watcher rebuilds it. The timeout that makes a solo run fail FAST is the one
  * that flakes under load, so it is DERIVED from this machine's CONTENTION right
  * now, the 1-minute load average per CPU: a run beside other work waits

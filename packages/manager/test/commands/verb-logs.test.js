@@ -1,0 +1,186 @@
+/**
+ * Verb log targets: EVERY brand-root verb tees its own run to its OWN file,
+ * `<brandRoot>/logs/<verb>.log`. `omega dev` is pinned in commands/dev/boot-sequence.test.js, which owns
+ * the spawn/runManage stubs the boot needs.
+ *
+ * A fanned-out target's own output is NOT here by design: `runCommand` spawns with
+ * stdio inherit, so a child writes its own `targets/<target>/logs/<verb>.log`.
+ *
+ * The walk and the per-target runner are stubbed before the commands resolve them:
+ * the behavior here is WHERE the tee opens, not what the fan-out does.
+ */
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp, stubModule } = require('@omega.js/devkit/test');
+const fs = require('node:fs');
+const path = require('node:path');
+const jetpack = require('fs-jetpack');
+const { withoutCI } = require('@omega.js/devkit/test/without-ci');
+
+const WALK_MARKER = 'walking the fixture brand';
+
+stubModule(require.resolve('../../src/manage.js'), {
+  runManage: async () => {
+    console.log(WALK_MARKER);
+    return { hasErrors: false, results: {}, brand: {} };
+  },
+});
+
+// The per-target runner every fan-out ends in — stubbed so nothing spawns and
+// the only lines reaching the log are the fan-out's OWN (commands/deploy.test.js
+// stubs the delivery lane the same way).
+stubModule(require.resolve('../../src/lib/run-command.js'), { runCommand: async () => ({ success: true }) });
+
+// The machine registry is per-machine state: this file's fixtures write into a
+// temp home, never the developer's ~/.omega.
+require('@omega.js/devkit/test/temp-home');
+
+const manageCommand = require('../../src/commands/manage.js');
+const buildCommand = require('../../src/commands/build.js');
+const cleanCommand = require('../../src/commands/clean.js');
+const deployCommand = require('../../src/commands/deploy.js');
+const updateCommand = require('../../src/commands/update.js');
+const testCommand = require('../../src/commands/test.js');
+const pipelineCommand = require('../../src/commands/pipeline.js');
+
+/** Stage a brand monorepo — a config/omega.json5 root is all the verb needs. */
+function stageBrand() {
+  const root = mkTmp('omega-manager-verb-logs-');
+
+  fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  targets: { web: { type: 'web' } },
+}
+`);
+
+  return root;
+}
+
+/**
+ * A brand the FAN-OUT verbs can walk: one framework target (a fake
+ * @omega.js/web whose bin the climb finds, and whose `./ensure-target` the
+ * deploy's in-process scaffold calls) and one custom target with its own
+ * scripts, so both lanes are represented in every summary.
+ */
+function stageFanoutBrand() {
+  const root = stageBrand();
+
+  jetpack.write(path.join(root, 'package.json'), JSON.stringify({ name: 'fixture-brand', private: true, workspaces: ['targets/*'] }));
+  jetpack.write(path.join(root, 'config', 'omega.json5'), `{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  targets: { web: { type: 'web' }, api: { type: 'custom' } },
+}
+`);
+  jetpack.write(path.join(root, 'targets', 'web', 'package.json'), JSON.stringify({ name: 'web', private: true, devDependencies: { '@omega.js/web': '*' } }));
+  jetpack.write(path.join(root, 'targets', 'api', 'package.json'), JSON.stringify({
+    name: 'api', private: true, scripts: { build: 'tsc', clean: 'rm -rf dist', deploy: 'echo publish' },
+  }));
+
+  const pkgDir = path.join(root, 'node_modules', '@omega.js', 'web');
+  jetpack.write(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@omega.js/web', bin: { omega: './bin.js' } }));
+  jetpack.write(path.join(pkgDir, 'bin.js'), '#!/usr/bin/env node\n');
+  jetpack.write(path.join(pkgDir, 'ensure-target.js'),'exports.ensureTarget = async () => ({ written: [], merged: [], changed: [] });\n');
+
+  return root;
+}
+
+/**
+ * Run a brand-root verb from inside `root` with the tee's CI opt-out lifted
+ * (the tee declines under a runner by design; these assert what it does when it
+ * does not decline), then detach so the next verb starts from clean writers.
+ * Answers the exit code the verb returns.
+ */
+async function runVerb(command, root, options = {}) {
+  const cwd0 = process.cwd();
+  const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
+
+  try {
+    process.chdir(root);
+    return await withoutCI(() => command(options));
+  } finally {
+    restoreTee();
+    process.chdir(cwd0);
+  }
+}
+
+/** The verb's log, read from the brand root. */
+function readVerbLog(root, verb) {
+  return fs.readFileSync(path.join(root, 'logs', `${verb}.log`), 'utf8');
+}
+
+describe('verb-logs', () => {
+  test('omega manage tees the service walk to <brandRoot>/logs/manage.log', async () => {
+    const root = stageBrand();
+
+    await runVerb(manageCommand, root);
+
+    const contents = readVerbLog(root, 'manage');
+    assert.match(contents, new RegExp(WALK_MARKER), "the walk's output is in the brand's manage log");
+    assert.strictEqual(fs.existsSync(path.join(root, 'logs', 'dev.log')), false, 'dev.log belongs to `omega dev` — a walk never truncates it');
+  });
+
+  // ─── The fan-outs: one file per verb, the fan-out's own verdict in it ────────
+  test('omega build tees the fan-out to <brandRoot>/logs/build.log', async () => {
+    const root = stageFanoutBrand();
+
+    await runVerb(buildCommand, root);
+
+    const contents = readVerbLog(root, 'build');
+    assert.match(contents, /OMEGA brand build/, 'the fan-out header opens the log');
+    assert.match(contents, /Build summary/, "and the fan-out's own verdict closes it");
+    assert.match(contents, /api/, 'every target the walk covered is named');
+  });
+
+  test('omega clean tees the fan-out to <brandRoot>/logs/clean.log — never build.log', async () => {
+    const root = stageFanoutBrand();
+
+    await runVerb(cleanCommand, root);
+
+    assert.match(readVerbLog(root, 'clean'), /Clean summary/);
+    assert.strictEqual(fs.existsSync(path.join(root, 'logs', 'build.log')), false, 'one verb never truncates another verb\'s record');
+  });
+
+  test('omega deploy tees the fan-out (delivery lane included) to <brandRoot>/logs/deploy.log', async () => {
+    const root = stageFanoutBrand();
+
+    await runVerb(deployCommand, root);
+
+    const contents = readVerbLog(root, 'deploy');
+    assert.match(contents, /OMEGA brand deploy/);
+    assert.match(contents, new RegExp(WALK_MARKER), 'the delivery lane runs under the tee too');
+    assert.match(contents, /Deploy summary/);
+  });
+
+  test('omega update tees the fan-out to <brandRoot>/logs/update.log', async () => {
+    const root = stageFanoutBrand();
+
+    await runVerb(updateCommand, root);
+
+    const contents = readVerbLog(root, 'update');
+    assert.match(contents, /OMEGA brand update/);
+    assert.match(contents, /Update summary/);
+  });
+
+  test('omega test tees the fan-out to <brandRoot>/logs/test.log', async () => {
+    const root = stageFanoutBrand();
+
+    await runVerb(testCommand, root, { _: ['test'] });
+
+    const contents = readVerbLog(root, 'test');
+    assert.match(contents, /OMEGA brand tests/);
+    assert.match(contents, /Test summary/);
+  });
+
+  test('omega pipeline tees its scorecard to <brandRoot>/logs/pipeline.log, and its failing verdict returns exit code 1', async () => {
+    const root = stageFanoutBrand();
+
+    // An unknown service makes the child manage run throw on its own argument
+    // check — no service ever walks, nothing touches the network, and the
+    // pipeline's verdict (no run record) is the fan-out output being asserted.
+    assert.strictEqual(await runVerb(pipelineCommand, root, { service: 'no-such-service' }), 1);
+
+    const contents = readVerbLog(root, 'pipeline');
+    assert.match(contents, /Pipeline — live full-cycle test/, 'the pipeline header opens the log');
+    assert.match(contents, /PIPELINE FAIL/, 'and its own verdict is on disk');
+  });
+});

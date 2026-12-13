@@ -1,4 +1,4 @@
-// The bare-class allowlist for test/theme-convention.test.js.
+// The bare-class allowlist for test/themes/convention.test.js.
 //
 // The rule (docs/web/sections.md, "Markup convention: base, skin, fork"):
 // markup classes are omega-* BEM in base, <theme>-* BEM in a theme's forks,

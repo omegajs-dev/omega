@@ -1,0 +1,107 @@
+/**
+ * /payment/checkout: a one-time product's summary line prices what is actually
+ * being bought.
+ *
+ * `frequency` is the URL default (`annually`) for every product, and a one-time
+ * product has no `annually` price, so a line priced off it reads "$0.00
+ * annually" beside a correct total. `once` is not a cadence: nothing may say a
+ * cadence word about it.
+ *
+ * The harness drives the REAL state module through esbuild with the client
+ * stubbed.
+ */
+const assert = require('node:assert/strict');
+const { describe, test, loadModule } = require('@omega.js/web/test');
+const path = require('node:path');
+const { User } = require('../../../dist/vendor/account/index.js');
+
+const { bootCheckout } = require('../../lib/checkout-boot.js');
+const { CORE_DIR } = require('../../lib/web-target.js');
+
+const STATE_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'state.js');
+
+const CADENCE_WORDS = /daily|weekly|monthly|annually|annual/i;
+
+// The playground's real one-time product: OMEGA Playground's Starter Library,
+// the $49.99 buy the live drive found this on.
+const ONE_TIME = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: { once: 49.99 } };
+
+// The plan beside it, so the fix cannot quiet the cadence line for everyone.
+const SUBSCRIPTION = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
+
+
+/** The checkout bindings for one product, as the page would build them. */
+async function bindingsFor(product, { frequency = 'annually' } = {}) {
+  globalThis.window = { location: { search: '' } };
+
+  const modules = await loadModule(STATE_ENTRY, {
+    omega: {
+      isDevelopment: () => false,
+      auth: { user: new User() },
+    },
+  });
+
+  modules.state.product = product;
+  modules.state.frequency = frequency;
+
+  return modules.buildBindingsState();
+}
+
+describe('checkout-one-time-summary', () => {
+  test('a one-time product\'s summary line reads the one-time price', async () => {
+    const bound = await bindingsFor(ONE_TIME);
+
+    assert.strictEqual(bound.checkout.product.isSubscription, false, 'a one-time buy is not a subscription');
+    assert.strictEqual(bound.checkout.pricing.frequencyPaymentText, '$49.99 one-time', 'the line under the product name prices the thing being bought');
+    assert.strictEqual(bound.checkout.pricing.subtotal, '$49.99', 'and agrees with the SUBTOTAL row');
+    assert.strictEqual(bound.order.total, '$49.99', 'and with TOTAL DUE TODAY');
+  });
+
+  test('nothing a one-time summary renders says a cadence word or $0.00', async () => {
+    // The whole pricing block is what the summary renders: no value in it may
+    // claim a recurring charge that does not exist, or a zero the card will not
+    // be charged. Both halves of it: the build-config prices and the money line
+    // eligibility settles.
+    const bound = await bindingsFor(ONE_TIME);
+
+    for (const [key, value] of Object.entries({ ...bound.checkout.pricing, ...bound.order })) {
+      if (typeof value !== 'string' || value === '') {
+        continue;
+      }
+
+      assert.doesNotMatch(value, CADENCE_WORDS, `${key} claims no billing cycle: ${value}`);
+      assert.ok(!value.includes('$0.00'), `${key} quotes no zero amount: ${value}`);
+    }
+
+    assert.strictEqual(bound.order.showTerms, false, 'and no subscription terms sentence rides along');
+  });
+
+  test('a subscription has its cadence line, annual and monthly alike', async () => {
+    const annual = await bindingsFor(SUBSCRIPTION, { frequency: 'annually' });
+    assert.strictEqual(annual.checkout.pricing.frequencyPaymentText, '$100.00 annually', 'the annual cycle still names itself');
+
+    const monthly = await bindingsFor(SUBSCRIPTION, { frequency: 'monthly' });
+    assert.strictEqual(monthly.checkout.pricing.frequencyPaymentText, '$10.00 monthly', 'and so does the monthly one');
+    assert.strictEqual(monthly.checkout.product.isSubscription, true, 'the cadence tiles still render for a plan');
+  });
+
+  test('a one-time buy never waits on trial eligibility: its money line paints at once', async () => {
+    // A one-time product has no trial to be eligible for, so asking the server
+    // buys nothing and costs the buyer a shimmering total and a "Checking your
+    // plan" placeholder for as long as a cold backend takes to answer.
+    const { updates, requests, form } = await bootCheckout({
+      search: '?product=launch-kit',
+      product: ONE_TIME,
+    });
+
+    assert.ok(!requests.some((request) => request.url.includes('trial-eligibility')), 'the page never asks a question a one-time buy cannot have an answer to');
+
+    const orderPaint = updates.find((update) => update.order);
+    assert.ok(orderPaint, 'the order root is published in the first frame, not after a wait');
+    assert.strictEqual(orderPaint.order.total, '$49.99', 'the total is the one-time price');
+    assert.strictEqual(orderPaint.order.showTerms, false, 'and no subscription terms ride along');
+    assert.strictEqual(orderPaint.order.trial.show, false, 'nor a trial note');
+
+    assert.deepStrictEqual([...form.resolved].sort(), ['eligibility', 'recaptcha'], 'both gates are already settled, so the pay buttons are armed');
+  });
+});

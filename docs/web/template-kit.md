@@ -9,7 +9,7 @@ into frameworks at prepare time like the other shared packages.
 aliases: `{% uj_icon %}` is an undefined tag, `| uj_liquify` an undefined
 filter, and `site.uj.*` is `site.omega.*`. A legacy consumer gets the rename
 mechanically from `omega migrate`'s `legacy-prefix` rule; a shipped surface
-that reintroduces one fails web's `test/legacy-prefixes.test.js` guard.
+that reintroduces one fails web's `test/package/legacy-prefixes.test.js` guard.
 
 Two consumption paths (plan §4 A0):
 - **Eleventy / any LiquidJS host**: `registerLiquid(engine, options)` — registers everything under the `omega_*` names (the Ruby's behavior, one spelling newer).

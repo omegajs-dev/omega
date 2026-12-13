@@ -19,13 +19,13 @@ describe('agent-plugins-shape', () => {
       const result = shape(path.join(dir, bad));
       assert.strictEqual(result.status, 2, `${bad} did not bounce`);
       assert.match(result.stderr, /omega:shape/, `${bad} bounce lacks the hook name`);
-      assert.match(result.stderr, /test\/<mirror>\/<name>\.test\.js/, `${bad} bounce lacks the fix`);
+      assert.match(result.stderr, /test\/<subject>\/<name>\.test\.js/, `${bad} bounce lacks the fix`);
     }
   });
 
   test('shape: the sanctioned shape passes untouched', () => {
     const dir = project({ name: 'a-brand', dependencies: { '@omega.js/desktop': '^1.0.0' } });
-    for (const good of ['test/build/x.test.js', 'src/test/suites/main/x.test.js', 'src/lib/helper.js']) {
+    for (const good of ['test/build/x.test.js', 'test/main/windows/x.test.js', 'src/lib/helper.js']) {
       const result = shape(path.join(dir, good));
       assert.strictEqual(result.status, 0, `${good} was bounced: ${describeRun(result)}`);
     }

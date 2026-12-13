@@ -190,7 +190,7 @@ omega.deepLink.dispatch('myapp://auth/token?token=test');
 // Fires source='manual'. Handlers run synchronously.
 ```
 
-See `test/main/deep-link.test.js` for the full coverage.
+See `test/main/links/deep-link.test.js` for the full coverage.
 
 ## Implementation notes
 

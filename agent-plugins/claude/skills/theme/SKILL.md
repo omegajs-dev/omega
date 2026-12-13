@@ -20,7 +20,7 @@ A theme is a LAYER, not a folder of files you own: resolution picks a winner per
 ## The checklist
 
 1. **The change lands in the LOWEST layer that owns it.** Structure is base's; look is the skin's; identity is a bounded fork. A skin that forks shared markup to restyle it is the finding — `docs/web/sections.md` § Markup convention.
-2. **A fork is declared.** Each skin theme's README carries a `## Forks` section whose bullets name its markup files, and the list must equal what is on disk in both directions — pinned by `packages/web/test/theme-convention.test.js`, which also polices the class prefixes.
+2. **A fork is declared.** Each skin theme's README carries a `## Forks` section whose bullets name its markup files, and the list must equal what is on disk in both directions — pinned by `packages/web/test/themes/convention.test.js`, which also polices the class prefixes.
 3. **Classes follow the convention.** `omega-*` BEM everywhere, `<theme>-*` BEM only inside that theme's own forks; a bare class needs the allowlist entry the same test reads.
 4. **Color, spacing, radii, and speeds come from the tokens**, never from a literal — `docs/shared/theming.md` names the token families and the light/dark pairing rule.
 5. **An override folder is whole.** Taking a section means taking its folder; a lone `section.scss` does nothing. The one exception is a json5 `inherit: ['js']` / `['scss']` declaration, which also makes the inherited js's selectors part of your markup contract — `docs/web/sections.md` § Resolution.
@@ -30,4 +30,4 @@ A theme is a LAYER, not a folder of files you own: resolution picks a winner per
 
 ## Verifying
 
-Read the BUILT output, not the source layer: `omega build --target=<name>` at the brand root, then check that the winning file is the one you meant (`npx omega customize --target=<name> --list` names the layer it resolved from) and that the compiled sheet carries your rules. The framework's own cascade guards are `packages/web/test/themes.test.js`, `overrides.test.js`, `customize.test.js`, and `theme-convention.test.js`: a theme change that does not keep those green has moved a contract, not a style.
+Read the BUILT output, not the source layer: `omega build --target=<name>` at the brand root, then check that the winning file is the one you meant (`npx omega customize --target=<name> --list` names the layer it resolved from) and that the compiled sheet carries your rules. The framework's own cascade guards are `packages/web/test/themes/tiers.test.js`, `packages/web/test/commands/customize-overrides.test.js`, `packages/web/test/commands/customize.test.js`, and `packages/web/test/themes/convention.test.js`: a theme change that does not keep those green has moved a contract, not a style.

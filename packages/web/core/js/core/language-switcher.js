@@ -27,7 +27,7 @@
  */
 // Relative, not the __main_assets__ alias: the alias only resolves inside the
 // esbuild pass, and this module's logic is unit-tested by loading the file
-// directly (test/language-switcher.test.js) — same reason modules/redirect.js
+// directly (test/translate/language-switcher.test.js) — same reason modules/redirect.js
 // imports the logger relatively.
 import { createLogger } from '../libs/logger.js';
 import { siteUrl } from '../libs/path-prefix.js';

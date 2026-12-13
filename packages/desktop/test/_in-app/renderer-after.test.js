@@ -1,4 +1,4 @@
-// Fixture for build/in-app-run.test.js: a renderer page run whose `after` hook throws
+// Fixture for build/runner/in-app-run.test.js: a renderer page run whose `after` hook throws
 // once its one case has reported.
 
 const assert = require('node:assert/strict');

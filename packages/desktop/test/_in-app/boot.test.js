@@ -1,4 +1,4 @@
-// Fixture for build/in-app-run.test.js: boot-layer cases run in the booted app's main
+// Fixture for build/runner/in-app-run.test.js: boot-layer cases run in the booted app's main
 // process, one passing, one failing its Node check, one off plain JSON.
 
 const assert = require('node:assert/strict');

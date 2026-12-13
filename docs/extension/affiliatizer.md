@@ -31,7 +31,7 @@ content script's `omega` ([src/content.js](../../packages/extension/src/content.
 The shipped map covers Amazon, Factor, Honeygain, JumpTask, Pawns, Capital One
 Shopping, Coupert, Honey, Lolli, PayPal, Rakuten, Upside, and NordVPN. `Affiliatizer.get()`
 returns it; the build-layer suite
-([test/build/affiliatizer.test.js](../../packages/extension/test/build/affiliatizer.test.js))
+([test/build/runtime/affiliatizer.test.js](../../packages/extension/test/build/runtime/affiliatizer.test.js))
 pins the map's shape — unique ids, a RegExp `match`, and a parseable URL on every
 entry that carries a `replace.href` (entries without one are not checked).
 

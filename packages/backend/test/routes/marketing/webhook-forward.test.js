@@ -7,7 +7,7 @@
  * `company: { id: 'itw-creative-works' }`), so the route should return 404.
  *
  * The actual fan-out behavior (reading brands collection, derive API URLs,
- * POST to each child) is verified by unit-style tests in test/helpers/webhook-forward.js
+ * POST to each child) is verified by unit-style tests in webhook-forward-fan-out.test.js
  * which exercise the forwarder logic against a mock admin + mock fetch — no emulator
  * round-trip required.
  *

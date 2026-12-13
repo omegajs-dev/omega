@@ -1,0 +1,124 @@
+/**
+ * /payment/checkout: the crypto button shows only where crypto can be paid.
+ *
+ * Two conditions: the provider is on (`payment.providers.coinbase.enabled`),
+ * and the product is one-time. A Coinbase Commerce hosted charge is a single
+ * payment, so the backend's intent provider refuses a subscription outright.
+ *
+ * The harness drives the REAL state module through esbuild with the client
+ * stubbed.
+ */
+const assert = require('node:assert/strict');
+const { describe, test, loadModule } = require('@omega.js/web/test');
+const path = require('node:path');
+const { User } = require('../../../dist/vendor/account/index.js');
+const { clientConfig } = require('../../../dist/vendor/config/index.js');
+const { bootCheckout } = require('../../lib/checkout-boot.js');
+const { CORE_DIR } = require('../../lib/web-target.js');
+
+const STATE_ENTRY = path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'state.js');
+
+// The playground's real pair: the one-time buy crypto can pay for, and the plan
+// it can never carry.
+const ONE_TIME = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: { once: 49.99 } };
+const SUBSCRIPTION = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
+
+
+/** Load the real state module fresh, with the client stubbed. */
+async function loadState() {
+  globalThis.window = { location: { search: '' } };
+
+  return loadModule(STATE_ENTRY, {
+    omega: {
+      isDevelopment: () => false,
+      auth: { user: new User() },
+    },
+  });
+}
+
+// The capability table exactly as the build bakes it beside the providers
+const CAPABILITIES = clientConfig({ payment: {} }).payment.capabilities;
+
+/** The checkout bindings for one product against one `payment.providers` block. */
+async function bindingsFor(product, providers, { frequency = 'annually', capabilities = CAPABILITIES } = {}) {
+  const modules = await loadState();
+
+  modules.state.product = product;
+  modules.state.frequency = product.type === 'subscription' ? frequency : 'once';
+  modules.state.providers = providers;
+  modules.state.capabilities = capabilities;
+
+  return modules.buildBindingsState();
+}
+
+describe('checkout-crypto', () => {
+  test('the crypto button shows when the coinbase provider is switched on', async () => {
+    const bound = await bindingsFor(ONE_TIME, { coinbase: { enabled: true } });
+
+    assert.strictEqual(bound.checkout.paymentMethods.crypto, true, 'an enabled provider offers the button');
+  });
+
+  test('an unconfigured brand never sees a crypto button', async () => {
+    // Three shapes of "not configured", because the config default materializes
+    // the block into EVERY brand (`{ enabled: false }`): a block that exists is
+    // not an ON, and only the literal `true` is.
+    for (const providers of [{}, { coinbase: {} }, { coinbase: { enabled: false } }]) {
+      const bound = await bindingsFor(ONE_TIME, providers);
+
+      assert.strictEqual(bound.checkout.paymentMethods.crypto, false, `no button without an explicit enable: ${JSON.stringify(providers)}`);
+    }
+  });
+
+  test('a subscription never offers crypto, however the provider is configured', async () => {
+    // Coinbase Commerce has no recurring anything: the backend's intent provider
+    // refuses a subscription, so the button must not be reachable there at all.
+    const bound = await bindingsFor(SUBSCRIPTION, { coinbase: { enabled: true } });
+
+    assert.strictEqual(bound.checkout.paymentMethods.crypto, false, 'a plan cannot be bought in crypto');
+    assert.strictEqual(bound.checkout.product.isSubscription, true, 'and it really is the subscription branch');
+  });
+
+  test('the crypto button starts a coinbase intent', async () => {
+    const { resolveProvider } = await loadState();
+
+    assert.strictEqual(resolveProvider('crypto'), 'coinbase', 'the method maps to the provider the backend loads');
+
+    // The siblings are untouched by the new entry
+    assert.strictEqual(resolveProvider('paypal'), 'paypal');
+  });
+
+  test('switching the provider on adds nothing to the other methods', async () => {
+    const { crypto, ...others } = (await bindingsFor(ONE_TIME, { coinbase: { enabled: true } })).checkout.paymentMethods;
+
+    assert.strictEqual(crypto, true);
+    assert.deepStrictEqual(others, { card: false, paypal: false, applePay: false, googlePay: false }, 'a crypto-only brand offers crypto and nothing else');
+  });
+
+  test('which product types crypto sells is its capability row, never its name', async () => {
+    const sellsPlans = { ...CAPABILITIES, coinbase: { ...CAPABILITIES.coinbase, subscriptions: true } };
+    const bound = await bindingsFor(SUBSCRIPTION, { coinbase: { enabled: true } }, { capabilities: sellsPlans });
+
+    assert.strictEqual(bound.checkout.paymentMethods.crypto, true, 'a row that sells subscriptions offers the button on a plan');
+
+    const noOneTime = { ...CAPABILITIES, coinbase: { ...CAPABILITIES.coinbase, oneTime: false } };
+    const hidden = await bindingsFor(ONE_TIME, { coinbase: { enabled: true } }, { capabilities: noOneTime });
+
+    assert.strictEqual(hidden.checkout.paymentMethods.crypto, false, 'and a row that sells no one-time purchase hides it');
+  });
+
+  test('a crypto-only brand can sell a plan only where the table says crypto sells plans', async () => {
+    // The page's "no payment methods" check reads the same rows as the buttons
+    const refused = await bootCheckout({ providers: { coinbase: { enabled: true } } });
+    const error = refused.updates[refused.updates.length - 1].checkout.error;
+
+    assert.strictEqual(error.show, true, 'no method can pay for a plan');
+    assert.match(error.message, /No payment methods/);
+
+    const sellsPlans = { ...CAPABILITIES, coinbase: { ...CAPABILITIES.coinbase, subscriptions: true } };
+    const offered = await bootCheckout({ providers: { coinbase: { enabled: true } }, capabilities: sellsPlans });
+
+    assert.strictEqual(offered.updates[0].checkout.error.show, false, 'a row that sells plans paints the checkout');
+    assert.strictEqual(offered.updates[0].checkout.paymentMethods.crypto, true, 'with the crypto button on it');
+    await offered.answerEligibility(false);
+  });
+});

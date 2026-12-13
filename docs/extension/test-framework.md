@@ -83,9 +83,13 @@ npx omega test --extended               # extended suites against REAL external 
 
 ## Where suites live
 
-- **The framework's**: `packages/extension/test/<layer>/`, shipped in the published package, run by the package's `npm test` and by a target's `--scope=framework`.
+- **The framework's**: `packages/extension/test/<layer>/<subject>/`, shipped in the published package, run by the package's `npm test` and by a target's `--scope=framework`.
+  - `npm test -- test/build/commands/*` runs one subject ([the rule](../shared/testing.md#mirrored-suite-shape)). The subjects of each layer:
+    - `build/`: `auth/`, `bundle/`, `commands/`, `config/`, `package/`, `runner/`, `runtime/`, `scaffold/`, `styles/`;
+    - `background/`, `view/` and `boot/` hold their suites straight.
+  - Support, not suites: `test/lib/` (helpers) and `test/_in-app/` (the suites the in-app runner's own tests start). A fixture goes in `test/fixtures/`.
 - **A target's**: `<target>/test/**/*.test.js`.
-- The `.test.js` suffix is the discovery signal: a `_`-prefixed file or folder at any depth and a file without the suffix are never suites, so helpers and fixture data live there.
+- The `.test.js` suffix is the discovery signal. A file without it is never a suite, nor is a `_`-prefixed file or folder at any depth, so a target's own `test/` may keep a helper beside the suites that use it (`test/build/_helper.js`).
 - **A framework case that asserts what only the bundled fixture extension has** skips on a real target through the door's `fixtureOnly()`, saying why:
   - a Node case: `test('...', { skip: fixtureOnly() }, async () => { ... })`;
   - in-app cases: an in-app case's options are read inside Chrome, where `fixtureOnly()` cannot answer (it reads the run's facts in Node), so fixture-only cases go in an `inApp` call of their own inside `describe('...', { skip: fixtureOnly() }, () => { inApp(...) })`.

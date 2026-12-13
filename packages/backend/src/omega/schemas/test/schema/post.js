@@ -1,6 +1,6 @@
 /**
  * The reference schema: every field option of the declaration vocabulary, and
- * a plan split. test/helpers/settings.test.js pins its resolved output.
+ * a plan split. test/pipeline/settings.test.js pins its resolved output.
  */
 export default({ user }) => {
   const isPremium = user.plan !== 'basic';

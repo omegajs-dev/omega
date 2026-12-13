@@ -267,7 +267,7 @@ omega.deepLink.on('user/profile/:id', (ctx) => {
 
 ### Unit tests (always run)
 
-`auth.test.js` covers the dispatch logic, IPC handler shape, sync-request comparison, and the `auth/token` deep-link integration, all without hitting Firebase.
+`test/main/auth/module.test.js` covers the dispatch logic, IPC handler shape, sync-request comparison, and the `auth/token` deep-link integration, all without hitting Firebase.
 
 ### The real-surface e2e lane (monorepo root)
 
@@ -275,7 +275,7 @@ The root suite [test/e2e/desktop-auth.serial.test.js](../../test/e2e/desktop-aut
 
 ### Extended tests (skip without the opt-in)
 
-`auth.integration.test.js` talks to REAL Firebase, so it is gated behind extended mode (the cross-framework `TEST_EXTENDED_MODE` opt-in; see [test-framework.md](test-framework.md#extended-vs-normal-mode)):
+`test/main/auth/integration.test.js` talks to REAL Firebase, so it is gated behind extended mode (the cross-framework `TEST_EXTENDED_MODE` opt-in; see [test-framework.md](test-framework.md#extended-vs-normal-mode)):
 
 ```bash
 npx omega test --extended                                   # or: TEST_EXTENDED_MODE=true npx omega test

@@ -186,7 +186,7 @@ proven:
   classy's theme as the default skin css) and emits classy's whole
   chain (Bootstrap included, configured through the forward); the theme's
   own rules land after and win the cascade. Pinned in
-  `test/themes.test.js` ("inheritance hatch").
+  `test/themes/tiers.test.js` ("inheritance hatch").
 - **Full sibling themes** (own Bootstrap config — newsflash): do NOT
   inherit wholesale (two Bootstraps); import classy's app/auth partials
   directly as the vocabulary FLOOR — they are deliberately TOKEN-PURE
@@ -217,7 +217,7 @@ non-classy theme missing ANY of them gets one loud build WARNING (never a failur
 naming the theme, the missing piece (hatch vs floor — decided by whether the
 bundle defines `--bs-body-bg`, i.e. whether the theme ships its own Bootstrap),
 and the exact line to add. `packages/web/src/theme-vocabulary.js`; every bundled
-theme is silent, pinned in `test/themes.test.js` ("fall-through guard").
+theme is silent, pinned in `test/themes/tiers.test.js` ("fall-through guard").
 
 Rule for classy authors: app/auth vocabulary partials MUST stay token-pure
 — a Sass config dependency there breaks every sibling theme's floor.
@@ -341,7 +341,7 @@ Bootstrap's hook, and `omega-*` is only for concepts Bootstrap has no name for.
 A call site NEVER paints a check its own color (#11's call-site rule stands).
 
 **A theme that re-values a status hue MUST re-value its `-rgb` twin** (only
-newsflash does today) or the two drift apart again. `test/tokens.test.js` pins
+newsflash does today) or the two drift apart again. `test/styles/tokens.test.js` pins
 both halves: the twins exist in every stamp, and the bridge is the LAST
 `--bs-success` in every theme's compiled css.
 
@@ -409,7 +409,7 @@ Resilience rules (load-bearing):
   (the `revealStagger` global, registered in `packages/web/src/head-globals.js`
   the way web's build already requires `icon-core`). That function closes over
   nothing, because the inlined copy has no module scope, and
-  `packages/web/test/reveal-stagger-pin.test.js` runs the rendered starter and
+  `packages/web/test/styles/reveal-stagger.test.js` runs the rendered starter and
   the module side by side and holds head.html and motion.js to carrying no
   formula of their own. `DOMContentLoaded` disconnects the
   observer after one last pass, as a backstop. The engine's `observeReveal`
@@ -423,7 +423,7 @@ Resilience rules (load-bearing):
   built page painted its copy VISIBLE, stamped it, and met the deferred sheet
   with the element already resolved — no fade at all. The critical extractor
   safelists that one lane (`src/assets.js`, ~1.1 KB), pinned by
-  `test/critical-css.test.js`. So the marketing
+  `test/performance/critical-css.test.js`. So the marketing
   hero's copy stack (badge, headline, sub, CTAs, meta, frame) is back on the
   lane behind its `data-omega-reveal-stagger="40"` container, and so is any
   markup the template never sees (an authored `demo_html` slot, a custom hero
@@ -465,7 +465,7 @@ Resilience rules (load-bearing):
   found them: the starter animates whatever a first-paint band carries, and
   these bands carry nothing. Below the fold on every one of these pages,
   nothing changed. Pinned by
-  `packages/web/test/first-paint-bands.test.js`.
+  `packages/web/test/performance/first-paint-bands.test.js`.
 - **The first-paint script is the one early seam, and it stays small.** Anything
   that must beat the big bundle belongs there (brand custom hero animations,
   [#441](https://github.com/Omega-JS-Stack/omega/issues/441), ride the same
@@ -529,7 +529,7 @@ Resilience rules (load-bearing):
   download/extension walkthrough pointers, and the theme loops (the typing
   dots, the org-chart flow lines, the ticker pulse, the CTA rings, the
   infinite-scroll track). The one-shot fades, slides, and popups already end on
-  their final state. `test/animations.test.js` derives its roster from every
+  their final state. `test/styles/reduced-motion.test.js` derives its roster from every
   core and theme sheet that declares `infinite`, so a new unparked loop fails
   the suite.
 - **Autoplaying video parks in JS, because CSS cannot pause one**
@@ -559,7 +559,7 @@ Raises classy owns alone are gone from their own files instead. The legacy
 `.hover-up` utility needs one specificity step (`html .hover-up:hover`) because
 `core/css/core/_animations.scss` lands AFTER every theme, and a re-declared
 hover transform carries its `prefers-reduced-motion` park with it, since a
-media query adds no specificity. `test/hover-raise.test.js` compiles both the
+media query adds no specificity. `test/styles/hover-raise.test.js` compiles both the
 classy and a sibling bundle, so a new raise reaching classy fails the suite.
 
 **Every loading state carries a visible animation** (Ian 2026-08-15). Any

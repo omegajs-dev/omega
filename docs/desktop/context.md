@@ -78,4 +78,4 @@ const country = omega.context.geolocation.country
 
 ## Tests
 
-- `test/main/context.test.js`: session shape, deviceId stability across re-init, the injected seed + persistence of the shared derivation, client info, IPC handler, JSON-roundtrippability.
+- `test/main/runtime/context.test.js`: session shape, deviceId stability across re-init, the injected seed + persistence of the shared derivation, client info, IPC handler, JSON-roundtrippability.

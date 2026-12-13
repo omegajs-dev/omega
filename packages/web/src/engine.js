@@ -1444,7 +1444,7 @@ function jekyllPermalink(data, collections) {
  * `eleventyExcludeFromCollections` off the raw frontmatter when it expands
  * pagination, before any computed value exists. Every paginated default
  * therefore spells the key in its own frontmatter (pinned by
- * test/collections-gate.test.js).
+ * test/content/collections-gate.test.js).
  * @param {function} isActive - () => boolean, asked at data time
  * @param {function} resolvePermalink - the build's shared permalink resolver (jekyllPermalink plus the production /test omission)
  * @returns {object} addTemplate data

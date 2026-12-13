@@ -173,7 +173,7 @@ from source) over the cascade with the shared `deepMerge` inside the
 replace, scalars beat objects, partial object overrides keep layout
 siblings. Virtual templates (blueprints, sample content) have no source
 file and keep pure cascade behavior. Pinned in
-`test/resolved-page-wins.test.js` against the real classy alternative
+`test/content/entry-wins.test.js` against the real classy alternative
 layout.
 
 ### Context-freeness (load-bearing)
@@ -224,7 +224,7 @@ hatch. The rules:
 
 Classy is a skin like the others; its former structural markup IS the base.
 
-Enforcement is mechanical: `packages/web/test/theme-convention.test.js`
+Enforcement is mechanical: `packages/web/test/themes/convention.test.js`
 pins the class discipline and the README fork lists, so drift fails the
 suite.
 
@@ -263,7 +263,7 @@ another page's words.
   (`static-assets.js`) — or the surface carries none and its designed
   fallback renders (e.g. the testimonial initial badge). No theme or section
   default may point at a third-party image host; the guard test
-  `packages/web/test/external-images.test.js` fails the retired hosts across
+  `packages/web/test/images/external-images.test.js` fails the retired hosts across
   the whole theme layer and `defaults/`
   ([#154](https://github.com/Omega-JS-Stack/omega/issues/154),
   [#158](https://github.com/Omega-JS-Stack/omega/issues/158)).
@@ -295,7 +295,7 @@ another page's words.
   `prefers-reduced-motion` branch; the hero's `Custom animation` demo variant is
   it, rendered. The other custom lane is unchanged: `demo.options.content` is
   finished markup authored at the call site, and a named folder wins over it.
-  Pinned by `test/hero-animation.test.js`.
+  Pinned by `test/sections/marketing/hero-animation.test.js`.
 
   Whichever lane fills it, that markup animates with the document: the hero band
   is a first-paint band (`data-omega-first-paint`,
@@ -487,7 +487,7 @@ never render) and deleting the file returns the URL to the packaged default.
   a sidecar array REPLACES the layout's default array outright (Eleventy's
   cascade concats it; `resolved` re-applies the sidecar with the engine's
   deepMerge), while object and string keys merge over the defaults as they
-  always did. Pinned by `test/sidecar-data.test.js`.
+  always did. Pinned by `test/content/sidecar-data.test.js`.
 
 A default page whose permalink is a TEMPLATE — the blog hub's pagination, the
 per-term tag/category pages — is addressed by its SOURCE PATH, because no URL
@@ -496,7 +496,7 @@ can ever equal a Liquid permalink ([#458](https://github.com/Omega-JS-Stack/omeg
 `/blog/tags/tag` materializes the tag generator. Both list like any other
 customizable URL. The permalink is copied BYTE-IDENTICAL, which is the only
 thing build-time suppression keys on, so the materialized page takes the
-default's place with no duplicate output. Pinned by `test/customize.test.js`.
+default's place with no duplicate output. Pinned by `test/commands/customize.test.js`.
 
 The `{% composition %}` wrap is tri-state, byte-parity with the
 `{{ content | omega_content_format }}` line it replaces in the layout:
@@ -509,7 +509,7 @@ The `{% composition %}` wrap is tri-state, byte-parity with the
 Materialize-then-build is identity: the only sanctioned output delta is
 blank-line runs (the materialized body passes through the blueprint's
 content wrap, which frames it with one extra newline each side). Pinned in
-`test/customize.test.js`, along with divergence (a call-site arg
+`test/commands/customize.test.js`, along with divergence (a call-site arg
 override lands — frontmatter is meta-only; a deleted one-liner drops exactly
 that band) and the theme-honest
 lanes. The update-semantics table above is unchanged — customize writes
@@ -594,7 +594,7 @@ testimonials, trusted-by, and faq deliberately fall through to the classy
 base under newsflash (the lede/splash family serves the hero role) and
 the skin styles them; team's charter slab and join band stay inline
 (per-page uniques borrowing the panel visual, not instances of the
-contract). Newsflash pins live in `test/sections-newsflash.test.js` on a
+contract). Newsflash pins live in `test/sections/newsflash.test.js` on a
 theme-override build lane over the posts-rich fixture (17 posts — every
 index slot lit).
 
@@ -716,7 +716,7 @@ animation, and the `tone` arg rides the shared categorical ramp
 ([docs/shared/theming.md](../shared/theming.md)) so a node's chip matches the
 same name's chart series. The class vocabulary is `omega-`-namespaced on
 purpose — a live page rendering it from JS keeps the connectors AND survives
-the PurgeCSS content scan. Pinned in `test/dataviz.test.js`.
+the PurgeCSS content scan. Pinned in `test/runtime/charts.test.js`.
 
 The porting pass (#513, #500, #515, #493) — four gaps the operst and
 playlisteer ports found, each closed in the library rather than brand-side:

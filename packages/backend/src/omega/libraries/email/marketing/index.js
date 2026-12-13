@@ -151,7 +151,7 @@ async function findUserByEmail(admin, ctx, email) {
 }
 
 // Exposed as statics for plain-node unit tests (consent-gate.test.js,
-// campaign-config-fault.test.js)
+// email/campaigns/config-fault.test.js)
 Marketing.isMarketingRevoked = isMarketingRevoked;
 Marketing.findUserByEmail = findUserByEmail;
 Marketing.readUserByEmail = readUserByEmail;

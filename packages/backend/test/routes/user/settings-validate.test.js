@@ -8,8 +8,8 @@
  */
 const path = require('node:path');
 const { dispatch } = require('../../../dist/omega/router.js');
-const { bootOmega } = require('../../helpers/_boot-omega.js');
-const { serveOnce } = require('../../helpers/_handler-cases.js');
+const { bootOmega } = require('../../lib/_boot-omega.js');
+const { serveOnce } = require('../../lib/_handler-cases.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, writeTree } = require('@omega.js/backend/test');
 

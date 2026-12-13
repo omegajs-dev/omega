@@ -406,7 +406,7 @@ const DEFINITIONS = {
  * A definition is renderer-neutral and DOM-free: it is what `mountChart`
  * mounts in a browser and what `createChartScene` compiles into geometry in
  * node, which is how every kind is pinned by the package's own suite
- * (`test/dataviz.test.js`) rather than only in a real browser.
+ * (`test/runtime/charts.test.js`) rather than only in a real browser.
  *
  * @param {'bar'|'stacked'|'doughnut'|'line'} kind - which shape the data draws as
  * @param {object} data - that kind's data (see `chart`)

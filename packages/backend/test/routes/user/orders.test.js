@@ -14,7 +14,7 @@
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/user/orders/get.js'));
-const { buildAdmin } = require('../../events/payments/_webhook-harness.js');
+const { buildAdmin } = require('../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 

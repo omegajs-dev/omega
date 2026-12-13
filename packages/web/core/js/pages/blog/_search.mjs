@@ -1,7 +1,7 @@
 /**
  * Blog search ranking and index loading — the pure half of the blog page
  * module: index in, ranked matches out. No DOM, no client import, so it is
- * unit-testable on its own (test/blog-search.test.js imports this file
+ * unit-testable on its own (test/pages/blog/search.test.js imports this file
  * directly — the .mjs extension is what lets node import it from the
  * CommonJS test lane).
  */

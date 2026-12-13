@@ -13,7 +13,7 @@
  * can call the framework's helpers across the seam.
  */
 const { assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { compiledWith, environment } = require('./_environment.js');
+const { compiledWith, environment } = require('../lib/_environment.js');
 const { describe, test } = require('@omega.js/backend/test');
 
 const UID = 'field-helpers-user';

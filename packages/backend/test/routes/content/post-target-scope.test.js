@@ -15,7 +15,7 @@ const {
   recordingCtx,
   githubDouble,
   withGithub,
-} = require('../../helpers/_cms-target-harness.js');
+} = require('../../lib/_cms-target-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 

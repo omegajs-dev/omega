@@ -1,0 +1,175 @@
+/**
+ * The idle close: a real router process, driven by the real MCP client,
+ * against a fixture upstream that answers and is then left alone.
+ *
+ * A spawned child left alone goes away on its own, so a session left open never
+ * holds a browser-shaped upstream with it, and the NEXT call answers from a new
+ * pid. A call IN FLIGHT survives a sweep that runs under it (the counter, not
+ * the clock, protects it), and a call landing WHILE a close runs is served by a
+ * fresh child. The limit is shrunk through its env seam (MCP_ROUTER_IDLE_MS),
+ * which drags the sweep cadence down with it; the shipped default is untouched.
+ */
+
+const assert = require('node:assert/strict');
+const { describe, test, before, after, alive, endTree, mkTmp } = require('@omega.js/devkit/test');
+const fs = require('node:fs');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+
+const { writeOverlay } = require('../lib/helpers.js');
+
+const SLEEP_SERVER = path.join(__dirname, '..', 'fixtures', 'sleep-server.js');
+const STUBBORN_SERVER = path.join(__dirname, '..', 'fixtures', 'stubborn-server.js');
+const ROUTER = path.join(__dirname, '..', '..', 'src', 'router.js');
+
+// Shorter than any call the suite makes, so "idle" is reached the moment a
+// call ends. The sweep cadence derived from it floors at 1s.
+const IDLE_MS = 300;
+const SWEEP_MS = 1000;
+
+const schema = { type: 'object', properties: {} };
+
+let client;
+let firstPid;
+let stubbornPidFile;
+
+const callTool = async (name, args) => {
+  const result = await client.callTool({ name, arguments: args });
+  return {
+    text: result.content.map((part) => part.text).join(''),
+    isError: result.isError === true,
+  };
+};
+
+const idleRow = async (name = 'fixture-idle') => {
+  const rows = JSON.parse((await callTool('router__list_upstreams', {})).text);
+  return rows.find((entry) => entry.name === name);
+};
+
+describe('idle-close', () => {
+  before(async () => {
+    const root = mkTmp('mcp-router-idle-');
+    const overlayDir = path.join(root, 'servers');
+    stubbornPidFile = path.join(root, 'stubborn.pids');
+
+    writeOverlay(overlayDir, {
+      'fixture-idle': {
+        enabled: true,
+        command: 'node',
+        args: [SLEEP_SERVER],
+        tools: [
+          { name: 'ping', description: 'Answer with pong.', inputSchema: schema },
+          { name: 'sleep', description: 'Answer after the given number of milliseconds.', inputSchema: schema },
+        ],
+      },
+      'fixture-stubborn': {
+        enabled: true,
+        command: 'node',
+        args: [STUBBORN_SERVER],
+        env: { SLEEP_PID_FILE: stubbornPidFile },
+        tools: [{ name: 'ping', description: 'Answer with pong.', inputSchema: schema }],
+      },
+    });
+
+    client = new Client({ name: 'router-idle-e2e', version: '1.0.0' }, { capabilities: {} });
+    await client.connect(new StdioClientTransport({
+      command: process.execPath,
+      args: [ROUTER],
+      env: {
+        ...process.env,
+        MCP_ROUTER_SERVERS_DIR: overlayDir,
+        MCP_ROUTER_IDLE_MS: String(IDLE_MS),
+      },
+      stderr: 'ignore',
+    }));
+  });
+  after(async () => {
+    await client.close();
+    // The stubborn fixture outlives a polite close by design, and the client's
+    // own teardown can cut the router off mid-shutdown: whatever this run
+    // started, this run ends.
+    if (fs.existsSync(stubbornPidFile)) {
+      for (const line of fs.readFileSync(stubbornPidFile, 'utf8').trim().split('\n').filter(Boolean)) endTree(Number(line), 'SIGKILL');
+    }
+  });
+
+  test('a cold call spawns a child the row can name', async () => {
+    const result = await callTool('fixture-idle__ping', {});
+    assert.strictEqual(result.isError, false, result.text);
+    assert.strictEqual(result.text, 'pong');
+
+    const row = await idleRow();
+    assert.strictEqual(row.spawned, true);
+    assert.ok(Number.isInteger(row.pid), `expected a child pid on the row, got ${JSON.stringify(row.pid)}`);
+    assert.ok(row.idle_ms >= 0 && row.idle_ms < 5000, `idle_ms was ${row.idle_ms}`);
+    assert.ok(alive(row.pid), 'the child is running');
+
+    firstPid = row.pid;
+  });
+
+  test('an upstream nobody is using is closed under the idle limit', async (t) => {
+    // Meta-tools are not upstream traffic: polling the row does not keep the
+    // child alive, which is the whole point of measuring PROXIED calls.
+    const row = await t.waitFor(async () => {
+      const current = await idleRow();
+      assert.strictEqual(current.spawned, false, `the child was still spawned ${SWEEP_MS * 4}ms after its last call`);
+      return current;
+    }, { timeout: SWEEP_MS * 4 });
+
+    assert.strictEqual(row.pid, null, 'no pid is reported for a closed upstream');
+    assert.strictEqual(row.idle_ms, null, 'idle is only measured for a spawned child');
+    assert.strictEqual(row.active_this_session, true, 'a closed upstream stays active for the session');
+    await t.waitFor(() => assert.ok(!alive(firstPid), `pid ${firstPid} outlived the idle close`), { timeout: 2000 });
+  });
+
+  test('the next call spawns a fresh child through the unchanged lazy path', async () => {
+    const result = await callTool('fixture-idle__ping', {});
+    assert.strictEqual(result.isError, false, result.text);
+    assert.strictEqual(result.text, 'pong');
+
+    const row = await idleRow();
+    assert.strictEqual(row.spawned, true);
+    assert.notStrictEqual(row.pid, firstPid, 'a NEW child answered the call');
+    assert.ok(alive(row.pid));
+  });
+
+  test('a call landing while a close runs is served by a fresh child', async () => {
+    // This fixture only dies on SIGKILL, so its close walks the SDK's whole
+    // escalation and runs for ~4s. That is the window: long enough to fire a
+    // call INTO it, which is what a call arriving mid-sweep really is.
+    assert.strictEqual((await callTool('fixture-stubborn__ping', {})).text, 'pong');
+    const closingPid = (await idleRow('fixture-stubborn')).pid;
+
+    // A tick later the sweep has started closing it, with seconds of close left
+    // to run.
+    await delay(SWEEP_MS + 500);
+    assert.ok(alive(closingPid), `the close of ${closingPid} was already over`);
+    assert.strictEqual((await idleRow('fixture-stubborn')).spawned, false, 'the slot is emptied when the close STARTS');
+
+    const result = await callTool('fixture-stubborn__ping', {});
+
+    // The call never fails against the client still closing: that would hand the
+    // session an error for a close it never asked about.
+    assert.strictEqual(result.isError, false, result.text);
+    assert.strictEqual(result.text, 'pong');
+    assert.notStrictEqual((await idleRow('fixture-stubborn')).pid, closingPid, 'a NEW child served it');
+  });
+
+  test('a call in flight is never closed under it', async () => {
+    assert.strictEqual((await callTool('fixture-idle__ping', {})).text, 'pong');
+    const pid = (await idleRow()).pid;
+
+    // Longer than the sweep cadence, so a sweep RUNS while the call is in
+    // flight: by the clock alone this child is long past the limit, and only the
+    // in-flight counter stands between it and a kill mid-answer.
+    const result = await callTool('fixture-idle__sleep', { ms: SWEEP_MS + 500 });
+
+    assert.strictEqual(result.isError, false, result.text);
+    assert.strictEqual(result.text, `slept ${SWEEP_MS + 500}ms`);
+    assert.ok(alive(pid), 'the child that served the call was killed under it');
+    assert.strictEqual((await idleRow()).pid, pid, 'the same child answered, not a respawn');
+  });
+});

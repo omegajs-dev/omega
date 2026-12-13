@@ -18,7 +18,7 @@
 ### The ONLY two exceptions where a narrow stub is allowed
 
 - Mock **nothing** by default. Where the real dependency genuinely cannot run in the test environment, stub the *smallest possible seam* (one method, one object), restore it at once, and comment *why*:
-  1. **A side effect that would destroy the test run itself.** If the real call would kill or corrupt the harness (`app.quit()`, a process exit, `autoUpdater.quitAndInstall()`, a destructive wipe), stub *that one call* to a no-op, assert the surrounding decision logic, then restore. (`window-manager.test.js` stubs `app.quit`; `auto-updater.test.js` stubs `installNow`/`_promptToInstall`.)
+  1. **A side effect that would destroy the test run itself.** If the real call would kill or corrupt the harness (`app.quit()`, a process exit, `autoUpdater.quitAndInstall()`, a destructive wipe), stub *that one call* to a no-op, assert the surrounding decision logic, then restore. (`main/windows/manager.test.js` stubs `app.quit`; `auto-updater.test.js` stubs `installNow`/`_promptToInstall`.)
   2. **A real dependency the test environment can't provide.** When the real object only exists from infra a unit test can't stand up (a live `webContents` from a not-yet-created window, a second running app), a unit test may hand a minimal stub to verify a *narrow side effect*. Prefer the real object from the harness when you can.
 - If you can run it for real, you must. These exceptions are not a license to unit-test in isolation when an in-app layer would work.
 
@@ -89,15 +89,20 @@ OMEGA_TEST_BOOT_TIMEOUT_MS=120000 npx omega test   # an app launch's idle budget
     - **`OMEGA_TEST_SHOW=1`** surfaces windows normally to watch a run live; the predicate is read per window.
   - **App-level activation is suppressed too (macOS).** Under the same predicate (`src/utils/test-stealth.js`: testing and `OMEGA_TEST_SHOW` unset), `main.js` and the test harness flip the app to the **accessory activation policy** (`app.dock.hide()`): no activation, no dock icon, no focus steal, windows rendering the same.
   - `main.js#initialize` isolates userData per environment: a testing run gets `<userData> (Testing)`, **wiped at boot** (`OMEGA_TEST_KEEP_USERDATA=1` skips the wipe). See [boot-sequence.md](boot-sequence.md).
-  - **The main-layer harness exposes a CDP endpoint.** `src/test/harness/main-entry.js` appends `--remote-debugging-port=0` (loopback, OS-assigned) and publishes the port as **`process.env.OMEGA_CDP_PORT`** before the call runs, overwriting any inherited value. Pinned by `test/main/harness-cdp.test.js`.
+  - **The main-layer harness exposes a CDP endpoint.** `src/test/harness/main-entry.js` appends `--remote-debugging-port=0` (loopback, OS-assigned) and publishes the port as **`process.env.OMEGA_CDP_PORT`** before the call runs, overwriting any inherited value. Pinned by `test/main/runner/harness-cdp.test.js`.
   - Other lib code branches on `omega.isTesting()` to suppress dock bounce, login-item changes and OS protocol-handler registration.
 - A consumer's own runner names the same input (`"test": "OMEGA_ENVIRONMENT=testing vitest"`), and its code gates test-only behavior on `omega.isTesting()`.
 
 ## Where suites live
 
-- **The framework's**: `packages/desktop/test/<layer>/`, shipped in the published package, run by the package's `npm test` and by a target's `--scope=framework`.
+- **The framework's**: `packages/desktop/test/<layer>/<subject>/`, shipped in the published package, run by the package's `npm test` and by a target's `--scope=framework`.
+  - `npm test -- test/build/commands/*` runs one subject ([the rule](../shared/testing.md#mirrored-suite-shape)). The subjects of each layer:
+    - `build/`: `auth/`, `bundle/`, `commands/`, `config/`, `package/`, `runner/`, `runtime/`, `scaffold/`, `security/`, `signing/`, `styles/`, `updates/`;
+    - `main/`: `auth/`, `links/`, `menus/`, `runner/`, `runtime/`, `startup/`, `updates/`, `windows/`;
+    - `renderer/` and `boot/` hold their suites straight.
+  - Support, not suites: `test/_in-app/` (the suites the in-app runner's own tests start). A helper goes in `test/lib/` and a fixture in `test/fixtures/`.
 - **A target's**: `<target>/test/**/*.test.js`.
-- The `.test.js` suffix is the discovery signal: a `_`-prefixed file or folder at any depth (`test/_fixtures/`, `test/main/_helper.js`) and a file without the suffix are never suites, so helpers and fixture data live there.
+- The `.test.js` suffix is the discovery signal. A file without it is never a suite, nor is a `_`-prefixed file or folder at any depth, so a target's own `test/` may keep a helper beside the suites that use it (`test/main/_helper.js`).
 - **A framework case that asserts what only the bundled fixture app has** skips on a real target through the door's `fixtureOnly()`, saying why, and never fails there:
   - a Node case: `test('...', { skip: fixtureOnly() }, () => { ... })`;
   - in-app cases: an in-app case's options are read inside the app, where a `renderer` or `boot` `fn` reaches no door, so fixture-only cases go in an `inApp` call of their own inside `describe('...', { skip: fixtureOnly() }, () => { inApp(...) })`. A `main` file runs that `describe` in the app too, and the app door's `fixtureOnly()` reads the same run facts as Node's, so both skip it alike.

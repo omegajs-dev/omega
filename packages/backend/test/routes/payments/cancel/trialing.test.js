@@ -1,0 +1,338 @@
+/**
+ * Test: POST /payments/cancel — a TRIAL cancel ends access immediately.
+ *
+ * A trial that will not convert is not served any longer, and two rules follow:
+ *  - the 24-hour young-subscription guard skips a trial. It stops a cancellation
+ *    racing a PAID checkout that is still settling; a trial has nothing to settle.
+ *  - `_is-trialing.js` is the ONE definition of "still inside the trial", shared by
+ *    the route and every cancel provider, so they can never disagree.
+ *
+ * The route cases carry an unknown provider, so past the guard the 400 reads "Unknown
+ * provider". Each provider case stubs the SDK/HTTP seam alone.
+ */
+const { buildUser, callHandler, PRODUCTION_ENVIRONMENT } = require('../../../lib/_route-harness.js');
+
+const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
+const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/cancel/post.js'));
+const isTrialing = require('../../../../dist/omega/routes/payments/cancel/_is-trialing.js');
+
+const StripeLib = require('../../../../dist/omega/libraries/payment/providers/stripe.js');
+const ChargebeeLib = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
+const PayPalLib = require('../../../../dist/omega/libraries/payment/providers/paypal.js');
+
+const stripeCancel = require('../../../../dist/omega/routes/payments/cancel/providers/stripe.js');
+const chargebeeCancel = require('../../../../dist/omega/routes/payments/cancel/providers/chargebee.js');
+const paypalCancel = require('../../../../dist/omega/routes/payments/cancel/providers/paypal.js');
+const testCancel = require('../../../../dist/omega/routes/payments/cancel/providers/test.js');
+const assert = require('node:assert/strict');
+const { describe, test, emulator, withEnv } = require('@omega.js/backend/test');
+
+const DAY = 24 * 60 * 60;
+
+/**
+ * A subscriber whose subscription started minutes ago — the age the guard
+ * exists for. A trialing one expires exactly when its trial does; a paid one
+ * carries no trial at all.
+ */
+function youngSubscriber(omega, { uid, trialing }) {
+  const nowUNIX = Math.floor(Date.now() / 1000);
+  const trialEndUNIX = nowUNIX + (14 * DAY);
+  const stamp = (unix) => ({ timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix });
+
+  return buildUser({
+    auth: { uid: uid, email: `${uid}@example.com` },
+    roles: {},
+    subscription: {
+      product: { id: 'premium', name: 'Premium' },
+      status: 'active',
+      cancellation: { pending: false },
+      // A live trial expires WITH its trial; a paid subscription runs to the end
+      // of the period it paid for.
+      expires: stamp(trialing ? trialEndUNIX : nowUNIX + (30 * DAY)),
+      trial: trialing
+        ? { claimed: true, expires: stamp(trialEndUNIX) }
+        : { claimed: false },
+      payment: {
+        // Deliberately unknown: getting PAST the age guard must not reach a real provider
+        provider: 'unknown-provider',
+        resourceId: 'sub_test_trial_cancel',
+        startDate: stamp(nowUNIX),
+      },
+    },
+  });
+}
+
+// Cancel the way a real customer does — no privileged `skipGuards` anywhere.
+function cancel(omega, user) {
+  return callHandler({
+    omega,
+    handler,
+    functionName: 'payments-cancel',
+    user,
+    data: { confirmed: true, skipGuards: false, reason: 'Not for me', feedback: null },
+  });
+}
+
+// The guards have to be driven in a PRODUCTION environment: in a testing run
+// every caller may bypass them by design, so a testing-run assertion would
+// prove nothing (the reasoning skip-guards.test.js sets out in full).
+function cancelInProduction(omega, user) {
+  return withEnv(PRODUCTION_ENVIRONMENT, () => cancel(omega, user));
+}
+
+// The subscription shapes the pipeline writes, as the classifier sees them.
+const nowUNIX = Math.floor(Date.now() / 1000);
+const at = (unix) => ({ timestamp: new Date(unix * 1000).toISOString(), timestampUNIX: unix });
+
+// ─── the providers ──────────────────────────────────────────────────────────
+
+/**
+ * The subscription each provider is handed, in the two states that decide its
+ * branch. A live trial expires WITH its trial; a paid one runs to its period end.
+ */
+function subscriptionInState(trialing) {
+  const trialEndUNIX = nowUNIX + (7 * DAY);
+
+  return {
+    product: { id: 'premium', name: 'Premium' },
+    status: 'active',
+    cancellation: { pending: false },
+    expires: at(trialing ? trialEndUNIX : nowUNIX + (30 * DAY)),
+    trial: trialing
+      ? { claimed: true, expires: at(trialEndUNIX) }
+      : { claimed: false },
+    payment: { resourceId: 'sub_test_immediacy', startDate: at(nowUNIX - (60 * DAY)) },
+  };
+}
+
+// A ctx that records the log line, which is how each provider names the cancel
+// it performed. Everything else the providers touch is the REAL ctx — the
+// recorder delegates to it (rather than copying it, which would drop every
+// method the providers call, `isProduction()` and `omega` among them).
+function recordingCtx(ctx) {
+  const logs = [];
+  const recorder = Object.create(ctx);
+
+  recorder.log = (message) => logs.push(message);
+
+  return { ctx: recorder, logs };
+}
+
+/** Run fn with a library method replaced by a stand-in, restored afterwards. */
+async function withStub(library, method, replacement, fn) {
+  const real = library[method];
+
+  library[method] = replacement;
+
+  try {
+    return await fn();
+  } finally {
+    library[method] = real;
+  }
+}
+
+/** Cancel through a provider, in the trialing or the paid state. */
+async function cancelVia(provider, { trialing, ctx }) {
+  const recorder = recordingCtx(ctx);
+
+  await provider.cancelAtPeriodEnd({
+    resourceId: 'sub_test_immediacy',
+    uid: '_test-cancel-immediacy',
+    subscription: subscriptionInState(trialing),
+    ctx: recorder.ctx,
+  });
+
+  return recorder.logs;
+}
+
+describe('Payment cancel endpoint: a trial cancels immediately', () => {
+  // ─── the route ───
+  test('a-trial-cancel-is-not-blocked-by-the-24-hour-guard', async () => {
+    const { omega } = await emulator();
+    const user = youngSubscriber(omega, { uid: '_test-cancel-trialing-young', trialing: true });
+
+    const sent = await cancelInProduction(omega, user);
+
+    assert.strictEqual(sent.code, 400, `Expected the request to reach the provider lookup, got ${sent.code}: ${sent.body}`);
+    assert.ok(!/still being set up/i.test(`${sent.body}`), `A trial must never be told it is still being set up, got: ${sent.body}`);
+    assert.match(`${sent.body}`, /Unknown provider/i, 'The trial cancel should get PAST the age guard');
+  });
+
+  test('a-paid-cancel-that-young-is-still-guarded', async () => {
+    const { omega } = await emulator();
+    // A paid cancel still meets the guard. Same age, same everything; only the
+    // trial differs.
+    const user = youngSubscriber(omega, { uid: '_test-cancel-paid-young', trialing: false });
+
+    const sent = await cancelInProduction(omega, user);
+
+    assert.strictEqual(sent.code, 400, `A young PAID subscription must still be guarded, got ${sent.code}: ${sent.body}`);
+    assert.match(`${sent.body}`, /still being set up/i, 'The age guard should be the rejection for a paid subscription');
+  });
+
+  // ─── the classifier ───
+  test('classifies-a-live-trial-as-trialing', async () => {
+    const trialEnd = nowUNIX + (14 * DAY);
+
+    assert.strictEqual(isTrialing({
+      status: 'active',
+      trial: { claimed: true, expires: at(trialEnd) },
+      expires: at(trialEnd),
+    }), true, 'A live trial expires exactly when its trial does');
+  });
+
+  test('classifies-a-converted-trial-as-paid', async () => {
+    // Conversion moves `expires` out to the end of the first paid period
+    // while `trial.expires` stays put: that gap IS the conversion.
+    assert.strictEqual(isTrialing({
+      status: 'active',
+      trial: { claimed: true, expires: at(nowUNIX - DAY) },
+      expires: at(nowUNIX + (30 * DAY)),
+    }), false, 'A converted trial is a paid subscription and cancels at period end');
+  });
+
+  test('classifies-a-subscription-that-never-trialed-as-paid', async () => {
+    assert.strictEqual(isTrialing({
+      status: 'active',
+      trial: { claimed: false },
+      expires: at(nowUNIX + (30 * DAY)),
+    }), false, 'No trial claimed, no immediate cancel');
+  });
+
+  test('classifies-a-suspended-trial-as-not-trialing', async () => {
+    // A suspended subscription is already out of the live path; the route
+    // handles it through the force-cancel branch instead.
+    const trialEnd = nowUNIX + (14 * DAY);
+
+    assert.strictEqual(isTrialing({
+      status: 'suspended',
+      trial: { claimed: true, expires: at(trialEnd) },
+      expires: at(trialEnd),
+    }), false, 'Only a live subscription can be in its trial');
+  });
+
+  test('classifies-an-expired-but-unswept-trial-as-trialing', async () => {
+    // The lapse sweep has not run yet. Nothing was ever paid, so there is
+    // no period to let ride: this still cancels now.
+    const trialEnd = nowUNIX - DAY;
+
+    assert.strictEqual(isTrialing({
+      status: 'active',
+      trial: { claimed: true, expires: at(trialEnd) },
+      expires: at(trialEnd),
+    }), true, 'An unswept expired trial has no paid period to serve out');
+  });
+
+  test('a-missing-expiry-never-reads-as-trialing', async () => {
+    // Comparing the two timestamps directly matches a subscription carrying
+    // NEITHER on `undefined`. This answer waives a guard, and a guard must
+    // never be waived by absent data.
+    assert.strictEqual(isTrialing({
+      status: 'active',
+      trial: { claimed: true },
+    }), false, 'No expiry on either side is not a trial');
+
+    assert.strictEqual(isTrialing({}), false, 'An empty subscription is not a trial');
+    assert.strictEqual(isTrialing(null), false, 'No subscription at all is not a trial');
+  });
+
+  // ─── the providers ───
+  test('stripe-cancels-a-trial-now-and-a-paid-subscription-at-period-end', async () => {
+    const { ctx } = await emulator();
+    const calls = [];
+    const sdk = {
+      subscriptions: {
+        cancel: async (id) => { calls.push({ verb: 'cancel', id }); return {}; },
+        update: async (id, params) => { calls.push({ verb: 'update', id, params }); return {}; },
+      },
+    };
+
+    const trialLogs = await withStub(StripeLib, 'init', () => sdk, () => cancelVia(stripeCancel, { trialing: true, ctx }));
+
+    assert.deepStrictEqual(calls, [{ verb: 'cancel', id: 'sub_test_immediacy' }], 'A trial must reach subscriptions.cancel; cancel_at_period_end would serve the trial out');
+    assert.match(trialLogs.join('\n'), /immediate \(trialing\)/, 'and the log names the cancel it performed');
+
+    calls.length = 0;
+    const paidLogs = await withStub(StripeLib, 'init', () => sdk, () => cancelVia(stripeCancel, { trialing: false, ctx }));
+
+    assert.strictEqual(calls.length, 1, 'A paid cancel is one call too');
+    assert.strictEqual(calls[0].verb, 'update', 'A paid subscription is scheduled, never cancelled outright');
+    assert.deepStrictEqual(calls[0].params, { cancel_at_period_end: true }, 'with the period-end flag');
+    assert.match(paidLogs.join('\n'), /at period end/, 'and the log says so');
+  });
+
+  test('chargebee-cancels-a-trial-immediately-and-a-paid-subscription-at-end-of-term', async () => {
+    const { ctx } = await emulator();
+    const calls = [];
+    const request = async (path, options) => { calls.push({ path, options }); return {}; };
+
+    const trialLogs = await withStub(ChargebeeLib, 'init', () => ({}), () => (
+      withStub(ChargebeeLib, 'request', request, () => cancelVia(chargebeeCancel, { trialing: true, ctx }))
+    ));
+
+    assert.strictEqual(calls.length, 1, 'One cancel call');
+    assert.strictEqual(calls[0].path, '/subscriptions/sub_test_immediacy/cancel_for_items', 'Chargebee\'s cancel endpoint');
+    assert.strictEqual(calls[0].options.body.cancel_option, 'immediately', 'A trial takes the immediate path');
+    assert.match(trialLogs.join('\n'), /immediate \(trialing\)/, 'and the log names it');
+
+    calls.length = 0;
+    const paidLogs = await withStub(ChargebeeLib, 'init', () => ({}), () => (
+      withStub(ChargebeeLib, 'request', request, () => cancelVia(chargebeeCancel, { trialing: false, ctx }))
+    ));
+
+    assert.strictEqual(calls[0].options.body.cancel_option, 'end_of_term', 'A paid subscription runs to the end of its term');
+    assert.match(paidLogs.join('\n'), /at period end/, 'and the log says so');
+  });
+
+  test('paypal-cancels-through-the-one-endpoint-and-names-the-trial', async () => {
+    const { ctx } = await emulator();
+    // PayPal exposes no second cancel mode, so the CALL is the same one in
+    // both states; what differs is the reason it carries and the log it
+    // writes. The immediacy itself lives in the unified transform, pinned in
+    // payments/paypal/to-unified-subscription.test.js.
+    const calls = [];
+    const request = async (path, options) => { calls.push({ path, body: JSON.parse(options.body) }); return {}; };
+
+    const trialLogs = await withStub(PayPalLib, 'request', request, () => cancelVia(paypalCancel, { trialing: true, ctx }));
+
+    assert.strictEqual(calls.length, 1, 'One cancel call');
+    assert.strictEqual(calls[0].path, '/v1/billing/subscriptions/sub_test_immediacy/cancel', 'PayPal\'s cancel endpoint');
+    assert.match(calls[0].body.reason, /free trial/i, 'The reason PayPal records says this was a trial cancel');
+    assert.match(trialLogs.join('\n'), /immediate \(trialing\)/, 'and our log names it');
+
+    calls.length = 0;
+    const paidLogs = await withStub(PayPalLib, 'request', request, () => cancelVia(paypalCancel, { trialing: false, ctx }));
+
+    assert.strictEqual(calls[0].path, '/v1/billing/subscriptions/sub_test_immediacy/cancel', 'The same endpoint: PayPal has only the one');
+    assert.match(calls[0].body.reason, /requested cancellation/i, 'with the ordinary reason');
+    assert.match(paidLogs.join('\n'), /at period end/, 'and the log says which cancel this was');
+  });
+
+  test('the-test-provider-fabricates-the-immediate-cancel-event', async () => {
+    const { firestore, ctx } = await emulator();
+    // The test provider's "provider" is Firestore, so this one runs for
+    // real: the webhook doc it writes IS the cancel, and the pipeline folds
+    // it exactly as a Stripe delivery.
+    const trialLogs = await cancelVia(testCancel, { trialing: true, ctx });
+    const trialEventId = trialLogs.join('\n').match(/payments-webhooks\/([\w-]+)/)?.[1];
+
+    assert.ok(trialEventId, `The provider should name the event it wrote, got: ${trialLogs.join('\n')}`);
+
+    const trialEvent = await firestore.get(`payments-webhooks/${trialEventId}`);
+    const trialSubscription = trialEvent.raw.data.object;
+
+    assert.strictEqual(trialEvent.raw.type, 'customer.subscription.deleted', 'A trial cancel is the DELETED event: the subscription ends now');
+    assert.strictEqual(trialSubscription.status, 'canceled', 'with the subscription already cancelled');
+    assert.strictEqual(trialSubscription.cancel_at_period_end, false, 'and nothing scheduled for later');
+    assert.ok(trialSubscription.current_period_end <= Math.floor(Date.now() / 1000), 'the period ends now, not in a month');
+
+    const paidLogs = await cancelVia(testCancel, { trialing: false, ctx });
+    const paidEventId = paidLogs.join('\n').match(/payments-webhooks\/([\w-]+)/)?.[1];
+    const paidEvent = await firestore.get(`payments-webhooks/${paidEventId}`);
+    const paidSubscription = paidEvent.raw.data.object;
+
+    assert.strictEqual(paidEvent.raw.type, 'customer.subscription.updated', 'A paid cancel is the UPDATED event');
+    assert.strictEqual(paidSubscription.status, 'active', 'the subscription is still live');
+    assert.strictEqual(paidSubscription.cancel_at_period_end, true, 'with the cancellation scheduled at its period end');
+  });
+});

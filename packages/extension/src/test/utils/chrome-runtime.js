@@ -1,7 +1,7 @@
 // The one runtime seam Node lacks for the extension's own modules:
 // `chrome.runtime`. lib/extension.js reads it once at load, so it is present
 // while a module loads, and it records nothing and answers nothing
-// (wave5-messenger.test.js drives the messaging).
+// (build/runtime/messaging.test.js drives the messaging).
 const path = require('path');
 const { pathToFileURL } = require('url');
 

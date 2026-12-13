@@ -16,9 +16,9 @@ If you're writing `const mockX = {...}` to satisfy a function under test, STOP a
 Mock **nothing** by default. There are exactly three narrow cases where the real dependency genuinely cannot run in the test environment, and even then, stub the *smallest possible seam*, never a whole `omega`/`ctx`:
 
 1. **A side effect that would destroy the test run itself.** If invoking the real method would kill or corrupt the harness — e.g. a process-exit, an `app.quit()`, a destructive filesystem wipe, a recursive re-invocation of the test/build command — you may stub *that one call* to a no-op, assert the surrounding logic, then restore it. You are not faking behavior; you are preventing the harness from terminating mid-assertion.
-2. **Cross-project fan-out that needs infrastructure you can't run locally.** Some routes fan out to *other* @omega.js/backend backends (parent → child brand servers). Only **one** @omega.js/backend emulator runs locally, so the real cross-project call has no second backend to hit. A unit test may hand-roll the minimal inputs (`makeManager`/`makeAdminMock`/mocked `wonderful-fetch`) to exercise the *fan-out logic* in isolation — but a companion integration test MUST still verify the real route's gate/wiring against the emulator. (Example: `test/helpers/webhook-forward.test.js`.)
+2. **Cross-project fan-out that needs infrastructure you can't run locally.** Some routes fan out to *other* @omega.js/backend backends (parent → child brand servers). Only **one** @omega.js/backend emulator runs locally, so the real cross-project call has no second backend to hit. A unit test may hand-roll the minimal inputs (`makeManager`/`makeAdminMock`/mocked `wonderful-fetch`) to exercise the *fan-out logic* in isolation — but a companion integration test MUST still verify the real route's gate/wiring against the emulator. (Example: `test/routes/marketing/webhook-forward-fan-out.test.js`.)
 3. **A write order no real input can force (a race between two real writers).** A case may prove what code does when another real writer (the webhook pipeline in the emulator's process) lands between two of its own writes.
-   - No config or input fixes that order, so a stand-in may hold or follow the code's own write on a real instance. (Example: the `forward` stand-ins in `test/routes/payments/intent.test.js`.)
+   - No config or input fixes that order, so a stand-in may hold or follow the code's own write on a real instance. (Example: the `forward` stand-ins in `test/routes/payments/checkout/intent.test.js`.)
 
 **Rules for every exception:** stub the narrowest seam (one method / one module), restore it immediately, and add a comment stating *why the real thing can't run here*. If you can run it for real, you must.
 
@@ -376,18 +376,23 @@ What the lane does on the way in: creates the Stripe products and prices the bra
 
 **Nothing prints a secret.** The gate's refusals name the KEY and the fix; the CLI's ready line carries a signing secret nothing here reads, and it is held back from the forwarder's own output.
 
-The gate and the fixture plan are pure functions with their own offline suite (`test/cli/stripe-live-lane.test.js`), so the safety property is proven on every normal run without an account, a CLI, or the network.
+The gate and the fixture plan are pure functions with their own offline suite (`test/commands/test/stripe-live-lane.test.js`), so the safety property is proven on every normal run without an account, a CLI, or the network.
 
 ## Test Locations
 
-- **@omega.js/backend core tests:** `test/` (in the framework repo)
+- **@omega.js/backend core tests:** `test/` (in the framework repo), in folders named for what they test, so `npm test -- test/routes/payments/*` runs one part ([the rule](../shared/testing.md#mirrored-suite-shape)). The top folders:
+  - the surfaces: `routes/`, `events/`, `rules/`, `mcp/`, `email/`;
+  - the libraries: `ai/`, `analytics/`, `content/`, `payments/`, `pipeline/`, `runtime/`, `security/`, `user/`;
+  - the verbs and the target: `commands/` (with `deploy/`, `emulator/`, `firestore/`, `migrate/` and `test/`), `scaffold/` and `package/`;
+  - the run itself: `boot/` (the boot alone: [test-boot-layer.md](test-boot-layer.md)), `runner/` and the opt-in `stripe-live/` lane.
+  - Support, not suites: `test/lib/` (helpers) and `test/fixtures/` (fixtures).
 - **Project tests:** the consumer project's repo-root `test/` directory (NOT inside `functions/`)
 
 **Mirror the source path so a test reads like what it tests.** Route tests live under `test/routes/<route-path>/<concern>.test.js`, mirroring `src/routes/<route-path>/`, e.g. `src/routes/write/article/` → `test/routes/write/article/generate.test.js`, `src/routes/sponsorship/post.js` → `test/routes/sponsorship/post.test.js`. Split each route into **one file per concern** under its mirrored dir (`test/routes/sponsorship/post.test.js`, `.../manual-validation.test.js`), never one giant `test/test.js`. A path runs a folder or a file, so the split also drives a path run: `npx omega test test/routes/write` runs a whole route's tests, `test/routes/write/markdown.test.js` one concern.
 
 **The `.test.js` suffix IS discovery:** the runner only picks up files ending in `.test.js` (the mirrored suite shape shared by every OMEGA package — monorepo `docs/shared/testing.md`). A `.js` file under `test/` without the suffix is support code, never a test, and never runs.
 
-**The underscore convention:** `_`-prefixed files and directories at any depth under `test/` are excluded from suite discovery. Put shared helpers, fixture data, and non-test support files in `_`-prefixed paths, e.g. `test/_fixtures/`, `test/_helpers/`, `test/routes/_shared-utils.js`. The verb still loads `test/_init.js` as the lifecycle hook. Matches the same convention in desktop, extension and web.
+**The underscore convention:** the runner skips a `_`-prefixed file or folder at any depth under `test/`, so a project's own `test/` may keep a helper beside the suites that use it (`test/routes/_shared-utils.js`). In this package a helper goes in `test/lib/` and a fixture in `test/fixtures/`. The verb still loads `test/_init.js` as the lifecycle hook. Desktop, extension and web follow the same convention.
 
 ## The shape of a suite
 
@@ -518,17 +523,17 @@ All email tests live under `test/email/`, mirroring `src/omega/libraries/email/`
 
 | Test file | What it tests | Extended? |
 |---|---|---|
-| `templates.js` | MJML rendering for card/plain/order/feedback (11 tests) | No |
-| `testing-capture.js` | The [testing-mode capture](#testing-mode-email-capture--how-a-test-reads-what-was-sent): the gate, the store, the summary, and the mailer's seam (6 tests) | No |
-| `transactional.js` | Transactional email building (output shape assertions) | No |
-| `validation.js` | Email format/disposable/corporate/local-part checks (80+ tests) | No |
-| `transactional-send.js` | Single transactional send via SendGrid | Yes |
-| `campaign-send.js` | Single marketing campaign send | Yes |
-| `feedback-and-plain-send.js` | Feedback + plain template visual test sends | Yes |
-| `newsletter-templates.js` | Newsletter MJML rendering (16 tests) | No |
-| `newsletter-generate.js` | Full AI newsletter generation (5min timeout) | Yes |
-| `marketing-lifecycle.js` | Contact lifecycle (add/sync/remove) | Yes |
-| `consent-lifecycle.js` | Consent webhook round-trip | Yes |
+| `content/templates.test.js` | MJML rendering for card/plain/order/feedback (11 tests) | No |
+| `testing-capture.test.js` | The [testing-mode capture](#testing-mode-email-capture--how-a-test-reads-what-was-sent): the gate, the store, the summary, and the mailer's seam (6 tests) | No |
+| `transactional.test.js` | Transactional email building (output shape assertions) | No |
+| `validation/rules.test.js` | Email format/disposable/corporate/local-part checks (80+ tests) | No |
+| `transactional-send.test.js` | Single transactional send via SendGrid | Yes |
+| `campaigns/send.test.js` | Single marketing campaign send | Yes |
+| `feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
+| `newsletter/templates.test.js` | Newsletter MJML rendering (16 tests) | No |
+| `newsletter/generate.test.js` | Full AI newsletter generation (5min timeout) | Yes |
+| `marketing/contact-lifecycle.test.js` | Contact lifecycle (add/sync/remove) | Yes |
+| `marketing/consent-lifecycle.test.js` | Consent webhook round-trip | Yes |
 
 Extended email tests send to `_test-<purpose>@{domain}` addresses (e.g. `_test-email-send@somiibo.com`). See [docs/backend/email-system.md](email-system.md) for the full email system reference.
 
@@ -569,7 +574,7 @@ describe('Item rules', () => {
 
 A suite that needs a DIFFERENT ruleset (proving what a brand's own rules do to
 the framework's, for instance) compiles one and loads it into its own emulator
-project with `initializeTestEnvironment` — `test/rules/_environment.js` is the
+project with `initializeTestEnvironment` — `test/lib/_environment.js` is the
 shared plumbing, and `test/rules/brand-merge.test.js` the worked example.
 
 **Realtime Database rules** ride the same emulator through the same library, but
@@ -600,7 +605,7 @@ const response = await http.as('journey-payments-intent-discount').post('payment
 
 **Shared accounts are safe for:** validation-only tests (missing fields, invalid input, auth rejection, unknown provider), read-only operations, and tests with no async side effects.
 
-**A FABRICATED payment uid needs an auth user.** A suite that invents a uid instead of using a persona — a shape no persona holds, a doc the pipeline is meant to write itself — must stand the Firebase auth user up itself first, with seeding's own `admin.auth().createUser` shape, password included ([test/routes/payments/intent-purchaser-guard.test.js](../../packages/backend/test/routes/payments/intent-purchaser-guard.test.js)). Both payment seams refuse a uid this project has no Firebase auth user for ([#399](https://github.com/Omega-JS-Stack/omega/issues/399)): the checkout answers 403 and the webhook pipeline completes the event with `refusal.reason: 'user-without-auth'`, writing nothing. A seeded user doc alone is not enough.
+**A FABRICATED payment uid needs an auth user.** A suite that invents a uid instead of using a persona — a shape no persona holds, a doc the pipeline is meant to write itself — must stand the Firebase auth user up itself first, with seeding's own `admin.auth().createUser` shape, password included ([test/routes/payments/checkout/purchaser-guard.test.js](../../packages/backend/test/routes/payments/checkout/purchaser-guard.test.js)). Both payment seams refuse a uid this project has no Firebase auth user for ([#399](https://github.com/Omega-JS-Stack/omega/issues/399)): the checkout answers 403 and the webhook pipeline completes the event with `refusal.reason: 'user-without-auth'`, writing nothing. A seeded user doc alone is not enough.
 
 ## Test Naming Conventions
 
@@ -682,5 +687,5 @@ after(async () => {
 | `src/test/order-fixtures.js` | A persona's `payments-orders` record: `buildOrderFixture()`, `seedOrderFixture()` |
 | `src/test/session-fixtures.js` | A persona's active sessions in the Realtime Database: `buildSessionFixtures()`, `seedSessionFixture()` |
 | `test/routes/test/schema.test.js` | Schema-validation reference test |
-| `test/routes/user/signup.test.js` | Full-lifecycle route suite reference |
+| `test/routes/user/signup/flow.test.js` | Full-lifecycle route suite reference |
 | `test/rules/user.test.js` | Rules-test reference |

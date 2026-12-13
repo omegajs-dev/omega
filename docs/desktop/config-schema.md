@@ -117,4 +117,4 @@ The schema only enforces shape for the few well-defined publishable keys — the
 ## Source
 
 - Schema definitions + validator engine: `@omega.js/config` (`packages/config/src/{schema,validate}.js` in the Omega monorepo; vendored copy at `dist/vendor/config/`)
-- @omega.js/desktop integration tests: [`test/build/validate-config.test.js`](../../packages/desktop/test/build/validate-config.test.js)
+- @omega.js/desktop integration tests: [`test/build/config/validate.test.js`](../../packages/desktop/test/build/config/validate.test.js)

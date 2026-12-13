@@ -21,7 +21,7 @@
 // nothing listens for a theme flip: a light/dark switch takes effect on the
 // consumer's next redraw.
 //
-// `drawGraph` is not unit-tested (test/graph.test.js pins everything around
+// `drawGraph` is not unit-tested (test/runtime/graph.test.js pins everything around
 // it): mermaid renders against a real DOM, which node has none of — the same
 // line the four chart builders sit on.
 

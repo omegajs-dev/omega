@@ -96,7 +96,7 @@ own **prod dependency** so the set ships inside the asar.
 
 ## Testing
 
-- `test/main/fontawesome.test.js`: resolution, aliases (via the
+- `test/main/runtime/fontawesome.test.js`: resolution, aliases (via the
   metadata map), sanitization (traversal attempts), caching, IPC round-trip,
   the `overflow="visible"` serve attribute, and the cp111 root chain
   (`OMEGA_FONTAWESOME_ROOT` wins, free set falls through for icons and

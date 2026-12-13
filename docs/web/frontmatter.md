@@ -12,7 +12,7 @@ in frontmatter, a lane that does not exist: the build strips it from the
 cascade with a warning and sections never see it.
 
 The engine's allow-list is `PAGE_FRONTMATTER_ALLOW` in
-[engine.js](../../packages/web/src/engine.js); `test/scaffold-example.test.js`
+[engine.js](../../packages/web/src/engine.js); `test/scaffold/example-page.test.js`
 pins the scaffolded walkthrough against it, so this page and that file can
 never drift from the code.
 

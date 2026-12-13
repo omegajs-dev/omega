@@ -65,7 +65,7 @@ never REMOVES the dep (uninstalling on a config flip is riskier than leaving
 it). Only web targets are provisioned, since backend and extension declare the
 SDK as a real dependency of the framework. The loud error above stays the backstop
 for hand-managed brands (`packages/manager/src/services/workspace/ensure/translation-sdk.js`,
-pinned by `packages/manager/test/workspace-translation-sdk.test.js`).
+pinned by `packages/manager/test/services/workspace/translation-sdk.test.js`).
 
 ## Engine protocol (`@omega.js/devkit/translate`)
 
@@ -364,16 +364,16 @@ list in `gulp/config/locales.js` is gone (only the CWS `limits` remain there).
 
 ## Testing
 
-- devkit `test/translate.test.js`: engine protocol, providers, cache, the
+- devkit `test/translate/engine.test.js`: engine protocol, providers, cache, the
   cached call, language SSOT, settings reader (fake `send`).
-- web `test/translate.test.js` — handcrafted dist through the real pipeline:
+- web `test/translate/site.test.js` — handcrafted dist through the real pipeline:
   copies/chrome/links/exclusions/alternates/cache/override/only-filter, the
   produced-languages-only alternates, and the untranslated-copy fallback
   (cold and failed pairs land unadvertised, no language link dangles).
-- web `test/language-switcher.test.js` — the switcher's DOM read (x-default
+- web `test/translate/language-switcher.test.js` — the switcher's DOM read (x-default
   dropped, duplicates collapsed, current marked, escaping) and the built footer
   mount in classy and newsflash.
-- extension `build/translate.test.js`: the translate task's compose,
+- extension `test/build/bundle/translate.test.js`: the translate task's compose,
   description and cache-only glue.
 - Live canary (cp96, local Claude): omega-brand `/about` → es (102 strings,
   rerun 0 calls) and the extension's 4 messages (2 unique) + 2,703-char

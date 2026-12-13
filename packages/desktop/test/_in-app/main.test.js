@@ -1,4 +1,4 @@
-// Fixture for build/in-app-run.test.js: main-layer cases whose run part runs in the
+// Fixture for build/runner/in-app-run.test.js: main-layer cases whose run part runs in the
 // app and whose check runs in Node, one passing, one failing, one off plain JSON.
 
 const assert = require('node:assert/strict');

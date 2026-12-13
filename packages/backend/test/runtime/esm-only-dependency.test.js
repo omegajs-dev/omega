@@ -1,0 +1,57 @@
+/**
+ * Test: an ESM-only dependency loads in the functions runtime. Every other
+ * OMEGA target BUNDLES (where esbuild turns `import.meta` into `{}`);
+ * @omega.js/backend never bundles (`stage-functions` copies `src/**` into
+ * `dist/**` 1:1), so its half of the promise is the plain one: the CommonJS
+ * functions tree can depend on a package that ships ESM ONLY, because Node 22
+ * requires an ES module synchronously. The dependency is the ONE fixture every
+ * target proves this with, installed into a staged tree the way npm installs one.
+ *
+ * Run (from packages/backend): npm test -- test/runtime/esm-only-dependency.test.js
+ */
+const fs = require('fs');
+const path = require('path');
+const jetpack = require('fs-jetpack');
+
+const assert = require('node:assert/strict');
+const { describe, test, mkTmp } = require('@omega.js/backend/test');
+const { installEsmOnlyFixture, FIXTURE_NAME, NODE_MARKER } = require('../../dist/vendor/devkit/test/esm-only-fixture.js');
+
+/**
+ * A staged functions tree: a CommonJS module that pulls the dependency in by
+ * bare name, exactly as a consumer's `src/**` file would, beside the installed
+ * package.
+ * @returns {string} the module to require
+ */
+function stageFunctionsTree() {
+  const root = fs.realpathSync(mkTmp('backend-esm-only-'));
+
+  jetpack.write(path.join(root, 'package.json'), JSON.stringify({ name: 'staged-functions', version: '1.0.0' }));
+  jetpack.write(path.join(root, 'index.js'), [
+    `const fixture = require(${JSON.stringify(FIXTURE_NAME)});`,
+    'module.exports = { fileUrl: fixture.fileUrl, viaRequire: fixture.viaRequire, marker: fixture.marker };',
+    '',
+  ].join('\n'));
+
+  installEsmOnlyFixture(root);
+
+  return path.join(root, 'index.js');
+}
+
+describe('An ESM-only dependency loads in the CommonJS functions runtime', () => {
+  test('a-commonjs-function-requires-an-esm-only-package', async () => {
+    const entry = stageFunctionsTree();
+    try {
+      const loaded = require(entry);
+
+      assert.strictEqual(loaded.marker, NODE_MARKER);
+      // Unbundled, `import.meta.url` is the dependency's own file, and the
+      // require it opens from it works.
+      assert.ok(loaded.fileUrl.startsWith('file://'), `import.meta.url answered a file URL, got ${loaded.fileUrl}`);
+      assert.strictEqual(loaded.viaRequire, true);
+    } finally {
+      delete require.cache[entry];
+      jetpack.remove(path.dirname(entry));
+    }
+  });
+});

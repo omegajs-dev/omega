@@ -199,7 +199,7 @@ describe('verts company-mode e2e (OMEGA Playground serves, The Daily Build consu
     // Browser globals exactly as the client test suite provides them, then
     // the consumer's own dev identity: The Daily Build's pinned site port
     // and the resolved parent port map (the devkit harness channel).
-    require(path.join(ROOT, 'packages', 'client', 'test', 'setup.js'));
+    require(path.join(ROOT, 'packages', 'client', 'test', 'lib', 'setup.js'));
     global.window.location = {
       href: `http://${CONSUMER_HOST}/`,
       search: '',

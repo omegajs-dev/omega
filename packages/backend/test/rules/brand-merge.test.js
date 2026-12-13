@@ -17,7 +17,7 @@
  * engine in one run.
  */
 const { assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { compiledWith, environment } = require('./_environment.js');
+const { compiledWith, environment } = require('../lib/_environment.js');
 const { describe, test } = require('@omega.js/backend/test');
 
 const UID = 'brand-merge-user';
